@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.SpeedControllable
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -100,6 +101,15 @@ internal class SimulationController(
 	 */
 	@Volatile
 	var lastRunFinalPacedTime: Double = 0.0
+		private set
+
+	/**
+	 * The failure that ended the most recent run (Issue #1112): [SimulationRunner.lastFailure], a process
+	 * failure or the kernel's retry bound, captured with the natural STOPPED transition; `null` after a
+	 * manual [stop] or a run that ended without one. Same read protocol as [lastStopWasNatural].
+	 */
+	@Volatile
+	var lastRunFailure: SimulationException? = null
 		private set
 
 	/** Listener registered on the active runner for speed changes; removed on stop. */
@@ -247,6 +257,7 @@ internal class SimulationController(
 							speedControllable = null
 							detachAgentPacing()
 							onSpeedChanged(SimulationRunner.DEFAULT_SPEED)
+							lastRunFailure = newRunner.lastFailure
 							lastStopWasNatural = true
 							onStateChanged(SimulationStatus.STOPPED)
 							onCompleted()
@@ -282,6 +293,7 @@ internal class SimulationController(
 		speedControllable = null
 		detachAgentPacing()
 		onSpeedChanged(SimulationRunner.DEFAULT_SPEED)
+		lastRunFailure = null
 		lastStopWasNatural = false
 		onStateChanged(SimulationStatus.STOPPED)
 	}

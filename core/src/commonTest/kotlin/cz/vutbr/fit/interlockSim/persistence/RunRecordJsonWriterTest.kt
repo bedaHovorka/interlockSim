@@ -15,6 +15,7 @@ import assertk.assertions.isNotEqualTo
 import assertk.assertions.matches
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
@@ -101,14 +102,16 @@ class RunRecordJsonWriterTest {
 	private fun run(
 		record: RunRecord = record(),
 		requestedEndTime: Double? = 600.0,
-		mainProcessFailed: Boolean = false
+		processFailure: ProcessFailure? = null,
+		engineRetryBound: Boolean = false
 	): RecordedRun =
 		RecordedRun(
 			record = record,
 			runId = "native-run-1",
 			example = ExampleNames.CERVENY_UJEZD,
 			requestedEndTime = requestedEndTime,
-			mainProcessFailed = mainProcessFailed
+			processFailure = processFailure,
+			engineRetryBound = engineRetryBound
 		)
 
 	private fun parse(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
@@ -143,10 +146,37 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
-	fun `a run whose main process failed terminated early even at its horizon`() {
-		val run = run(mainProcessFailed = true)
+	fun `a run that a process failure ended is PROCESS_FAILED even at its horizon - Issue 1112`() {
+		val run = run(processFailure = FAILURE)
 
-		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
+	}
+
+	@Test
+	fun `a run that the kernel retry bound ended is ENGINE_RETRY_BOUND - Issue 1112`() {
+		val run = run(record(endTime = 0.0), engineRetryBound = true)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_ENGINE_RETRY_BOUND)
+	}
+
+	@Test
+	fun `the snapshot carries the process failure and its end cause - Issue 1112`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run(processFailure = FAILURE)))
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("PROCESS_FAILED")
+		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
+		val failure = json.getValue("processFailure").jsonObject
+		assertThat(failure.getValue("processName").jsonPrimitive.content).isEqualTo("T7")
+		assertThat(failure.getValue("exceptionType").jsonPrimitive.content).isEqualTo("SimulationException")
+		assertThat(failure.getValue("message").jsonPrimitive.content).isEqualTo("Fault injected into process T7")
+		assertThat(failure.getValue("time").jsonPrimitive.content).isEqualTo("120.5")
+	}
+
+	@Test
+	fun `a run without a process failure writes it as null - Issue 1112`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		assertThat(json.getValue("processFailure")).isEqualTo(JsonNull)
 	}
 
 	@Test
@@ -343,7 +373,11 @@ class RunRecordJsonWriterTest {
 
 	@Test
 	fun `the schema version is a number the store accepts`() {
-		// Schema 17: #1514 added generationCutCycles (16); #1476 added the clean-run rule rows.
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(17)
+		// Schema 18: #1476 added the clean-run rule rows (17); #1112 added processFailure and two end causes.
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(18)
+	}
+
+	private companion object {
+		val FAILURE = ProcessFailure("T7", "SimulationException", "Fault injected into process T7", 120.5)
 	}
 }

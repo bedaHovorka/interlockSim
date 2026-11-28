@@ -1,0 +1,67 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim
+
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
+import cz.vutbr.fit.interlockSim.exceptions.runFailureOf
+
+/**
+ * How a run that `SimulationContext.run()` ended with a throw is recorded (Issue #1112): the end cause of its
+ * run JSON and the process failure, if one ended it. Shared by the headless `Main.runAndReport` and the GUI's
+ * STOPPED transition, so both record a failed run the same way.
+ *
+ * @property cause The end cause the run JSON records.
+ * @property processFailure The process failure that ended the run; `null` when none did.
+ */
+internal class RunFailureEnd(
+	val cause: RunEndCause,
+	val processFailure: ProcessFailure?
+) {
+	companion object {
+		/**
+		 * The run failure [thrown] stands for (Issue #1112), for the headless and the GUI path alike: the
+		 * shared lookup [runFailureOf] of `:core`, which also finds a failure a run-end cancellation carries as
+		 * suppressed.
+		 */
+		fun failureOf(thrown: Throwable): SimulationException? = runFailureOf(thrown)
+
+		/**
+		 * The end of a run that threw [failure]: [RunEndCause.PROCESS_FAILED] with its record for a
+		 * [ProcessFailedException], [RunEndCause.ENGINE_RETRY_BOUND] for an [EngineRetryBoundException],
+		 * [RunEndCause.TERMINATED_EARLY] for bare process control (`null`) or anything else.
+		 */
+		fun of(failure: Throwable?): RunFailureEnd =
+			when (failure) {
+				is ProcessFailedException -> RunFailureEnd(RunEndCause.PROCESS_FAILED, failure.processFailure)
+				is EngineRetryBoundException -> RunFailureEnd(RunEndCause.ENGINE_RETRY_BOUND, null)
+				else -> RunFailureEnd(RunEndCause.TERMINATED_EARLY, null)
+			}
+
+		/**
+		 * The end cause of a GUI run: the failure that ended it ([of]) when there is one, else
+		 * [RunEndCause.NATURAL_COMPLETION] for a run that stopped on its own and [RunEndCause.MANUAL_STOP] for
+		 * one the user stopped. Before Issue #1112 a GUI run a process failure ended read as a natural
+		 * completion, because the simulation thread swallowed the failure.
+		 */
+		fun guiRunEndCause(
+			stoppedOnItsOwn: Boolean,
+			failure: Throwable?
+		): RunEndCause =
+			when {
+				failure != null -> of(failure).cause
+				stoppedOnItsOwn -> RunEndCause.NATURAL_COMPLETION
+				else -> RunEndCause.MANUAL_STOP
+			}
+	}
+}

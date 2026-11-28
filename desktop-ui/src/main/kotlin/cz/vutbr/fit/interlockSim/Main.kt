@@ -26,11 +26,13 @@ import cz.vutbr.fit.interlockSim.di.windowLayoutModule
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.AiSweepDriver
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGridException
-import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.gui.Frame
 import cz.vutbr.fit.interlockSim.sim.TextReporter
@@ -220,9 +222,12 @@ class Main {
 
 	/**
 	 * The body of [runExampleContext] inside the context's `use`: runs [context], prints the summary and the
-	 * run record, classifies the run and persists its JSON. A run whose main process died
-	 * ([MainProcessFailedException], Issue #1361) is reported as [RunOutcome.TERMINATED_EARLY] and still
-	 * persisted: the context delivered its run end, so the run record exists. The same outcome covers the
+	 * run record, classifies the run and persists its JSON. A run that a process failure ended
+	 * ([ProcessFailedException], Issue #1112; the main process's death, Issue #1361, is its
+	 * [cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException] case) or the kernel's integration retry
+	 * bound ended ([EngineRetryBoundException]) is reported as [RunOutcome.TERMINATED_EARLY] and still
+	 * persisted, with the end cause [RunEndCause.PROCESS_FAILED] or [RunEndCause.ENGINE_RETRY_BOUND]: the
+	 * context delivered its run end, so the run record exists. The same outcome covers the
 	 * run-end process control the listener-guard contract lets leave [SimulationContext.run] (Issue #1324):
 	 * a cancellation that escaped the run-end delivery, bare or carrying the main-process failure as its
 	 * suppressed throwable. Any other failure propagates.
@@ -235,23 +240,28 @@ class Main {
 		requestedEndTime: Double?,
 		name: String
 	): RunOutcome {
-		val endedByProcessControl =
+		val earlyEnd =
 			try {
 				context.run(controller)
-				false
-			} catch (e: MainProcessFailedException) {
+				null
+			} catch (e: ProcessFailedException) {
 				logger.error(e) {
-					"Example simulation ended early: its main process failed. " +
+					"Example simulation ended early: process ${e.processFailure.processName} failed. " +
 						"Exiting ${RunOutcome.TERMINATED_EARLY.exitCode}."
 				}
-				true
+				RunFailureEnd.of(e)
+			} catch (e: EngineRetryBoundException) {
+				logger.error(e) {
+					"Example simulation ended early: the kernel reached its integration retry bound. " +
+						"Exiting ${RunOutcome.TERMINATED_EARLY.exitCode}."
+				}
+				RunFailureEnd.of(e)
 			} catch (e: Exception) {
 				// The run-end process control of the listener-guard contract (Issue #1324): the escapee of the
 				// run-end delivery, either a bare cancellation of a listener or one that carries the
-				// main-process failure the run itself threw as its suppressed throwable -- `endRun` added it
-				// there, and the promise of its KDoc is that a headless report can still read the failure.
-				val runFailure =
-					e.suppressed.firstOrNull { it is MainProcessFailedException } as? MainProcessFailedException
+				// failure the run itself threw as its suppressed throwable -- `endRun` added it there, and the
+				// promise of its KDoc is that a headless report can still read the failure.
+				val runFailure = RunFailureEnd.failureOf(e)
 				if (runFailure == null && !isProcessControl(e)) {
 					// Any other failure keeps its classification: it propagates and `runExample` reports it (Issue #1361).
 					throw e
@@ -261,12 +271,12 @@ class Main {
 						if (runFailure == null) {
 							"the run end delivered kDisco process control (Issue #1324)"
 						} else {
-							"its main process failed behind the run-end process control (Issue #1324)"
+							"the run failed behind the run-end process control (Issue #1324)"
 						}
 					"Example simulation ended early: $detail. " +
 						"Exiting ${RunOutcome.TERMINATED_EARLY.exitCode}."
 				}
-				true
+				RunFailureEnd.of(runFailure)
 			}
 		reporter.printSummary()
 		// Issue #676 / #1306 (Goal 6 SP5, SP8): the run record and its performance row, the same two
@@ -282,7 +292,7 @@ class Main {
 		val dispatcherGaveUp = context.scope.agentDriverLoopOrNull()?.stoppedByFailures == true
 		val reachedSimTime = resolveReachedSimTime(simTimeTracker.lastSimTime, context.lastRunEndTime)
 		val outcome =
-			if (endedByProcessControl) {
+			if (earlyEnd != null) {
 				RunOutcome.TERMINATED_EARLY
 			} else {
 				classifyRun(reachedSimTime, requestedEndTime, dispatcherGaveUp)
@@ -310,7 +320,15 @@ class Main {
 		// railway achieved nothing. The process exit code is deliberately left alone — it is
 		// already decided above from reached-versus-requested sim time, and a starved run did
 		// reach its horizon. The sweep reads the verdict from the run JSON, not from `$?`.
-		DispatcherRunSummaries.finishAndPersist(context.scope, outcome.toRunEndCause(), name)
+		//
+		// Issue #1112: a run a process failure or the kernel's retry bound ended keeps exit code 1
+		// (TERMINATED_EARLY), but its run JSON names the cause and the process failure.
+		DispatcherRunSummaries.finishAndPersist(
+			context.scope,
+			earlyEnd?.cause ?: outcome.toRunEndCause(),
+			name,
+			earlyEnd?.processFailure
+		)
 		return outcome
 	}
 

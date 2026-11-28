@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.context
 
 import cz.ksimulantenbande.kdisco.DiscoException
+import cz.ksimulantenbande.kdisco.IntegrationRetryLimitException
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Random
 import cz.ksimulantenbande.kdisco.Simulation
@@ -19,7 +20,9 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.exceptions.requireSimulation
 import cz.vutbr.fit.interlockSim.exceptions.requireSimulationNotNull
@@ -61,6 +64,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.MetricsServices
 import cz.vutbr.fit.interlockSim.util.DynamicWrapperUtils
 import cz.vutbr.fit.interlockSim.util.Point
 import cz.vutbr.fit.interlockSim.util.Util
+import cz.vutbr.fit.interlockSim.util.isPlatformInterrupt
 import cz.vutbr.fit.interlockSim.util.monotonicNanosKMP
 import cz.vutbr.fit.interlockSim.util.platformIdentityCode
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -258,10 +262,18 @@ open class DefaultSimulationContext(
 	private var endTimeReachedThisRun: Boolean = false
 
 	/**
-	 * The failure [run] throws when the main process died in this run (Issue #1361), built by
-	 * [stopOnMainProcessFailure]; `null` otherwise. Reset at the start of each run.
+	 * The failure [run] throws when a simulation process died in this run (Issue #1112; the main process,
+	 * Issue #1361, is its [MainProcessFailedException] case), built by [stopOnProcessFailure]; `null`
+	 * otherwise. Reset at the start of each run.
 	 */
-	private var mainProcessFailure: MainProcessFailedException? = null
+	private var processFailure: ProcessFailedException? = null
+
+	/**
+	 * The kernel's integration retry bound for the next [run] (`Simulation.integrationRetryLimit`,
+	 * kDisco#85); `null` keeps the kDisco default, as production does. A test seam (Issue #1112): a test sets
+	 * a small bound to reach it without depending on the default.
+	 */
+	internal var integrationRetryLimit: Int? = null
 
 	/** Collision warning listeners registered before run(); wired into the service at run() time. */
 	private val pendingCollisionWarningListeners: MutableList<(CollisionWarning) -> Unit> = mutableListOf()
@@ -1399,11 +1411,12 @@ open class DefaultSimulationContext(
 			Simulation.create {
 				Process.activate(requireNotNull(mainProcess) { "mainProcess must be initialized before activation" })
 			}
+		integrationRetryLimit?.let { sim.integrationRetryLimit = it }
 		simulation = sim
 		endTimeReachedThisRun = false
-		mainProcessFailure = null
+		processFailure = null
 		sim.onEvent(::noteEndTimeReached) // Issue #1304
-		sim.onEvent(::stopOnMainProcessFailure) // Issue #1361
+		sim.onProcessFailure(::stopOnProcessFailure) // Issue #1112 (and #1361 for the main process)
 		// Wire pre-registered listeners into kdisco simulation, each behind the delivery guard (Issue #1361)
 		pendingSimEventListeners.forEach { sim.onEvent(customPayloadGuarded(it)) }
 		wireCustomEventListeners(sim, pendingBlockEventListeners)
@@ -1419,12 +1432,11 @@ open class DefaultSimulationContext(
 					stepState = advanceControlledStep(sim, controller, stepState)
 				}
 			}
-			mainProcessFailure?.let { throw it }
+			processFailure?.let { throw it }
 		} catch (e: DiscoException) {
-			// A kernel-level failure must not shadow the recorded main-process one (PR #1419): the
+			// A kernel-level failure must not shadow the recorded process failure (PR #1419): the
 			// wrapped SimulationException would make headless report a failed run as NOT_STARTED.
-			val failure =
-				mainProcessFailure ?: SimulationException(e).also { logger.error(e) { "Simulation run failed" } }
+			val failure = processFailure ?: kernelFailureOf(e)
 			runFailure = failure
 			throw failure
 		} catch (t: Throwable) {
@@ -1434,6 +1446,21 @@ open class DefaultSimulationContext(
 			endRun(sim, (monotonicNanosKMP() - kernelStartNanos) / NANOS_PER_SECOND, runFailure)
 		}
 	}
+
+	/**
+	 * The failure [run] throws for a kernel-level [DiscoException] when no process failure was recorded.
+	 * The kernel's integration retry bound (kDisco#85, Issue #1112) is not a process failure and not a crash
+	 * -- the run ran and its run end is delivered -- so it becomes [EngineRetryBoundException] and a caller
+	 * records its own end cause. Any other kernel failure is wrapped in [SimulationException].
+	 */
+	private fun kernelFailureOf(e: DiscoException): Throwable =
+		if (e is IntegrationRetryLimitException) {
+			EngineRetryBoundException(e).also {
+				logger.error(e) { "Simulation run ended at the kernel's integration retry bound" }
+			}
+		} else {
+			SimulationException(e).also { logger.error(e) { "Simulation run failed" } }
+		}
 
 	/**
 	 * The run end of [run], from its `finally`: the contention flush, the delivery of [RunEnded], then the
@@ -1502,44 +1529,55 @@ open class DefaultSimulationContext(
 		}
 
 	/**
-	 * Stop the kernel when the main process has died of a plain failure (Issue #1361). The main loop is the
-	 * only process that ends a run -- the kernel runs to `Double.MAX_VALUE` -- and kDisco reports a process
-	 * that threw as an ordinary [KDiscoSimulationEvent.ProcessTerminated], keeping the others running, so
-	 * without this stop the train generator went on making trains until the heap ran out. [run] throws
-	 * [mainProcessFailure] once the kernel has returned, after the run end has been delivered. The exception
-	 * is built here, while the run is still active, so its [MainProcessFailedException.time] is the model time of
-	 * the failure.
+	 * Stop the kernel when a simulation process has died of a plain failure (Issue #1112): kDisco's
+	 * `onProcessFailure` calls this synchronously in the failing process's turn, at the model time of the
+	 * failure, and a registered listener counts as handling the failure, so it no longer reaches the thread's
+	 * uncaught-exception handler. Before, the failed process was gone while it still held its blocks and the
+	 * run went on with the others; for the main process (Issue #1361) the train generator went on making
+	 * trains until the heap ran out. [run] throws [processFailure] once the kernel has returned, after the run
+	 * end has been delivered. The exception is built here, while the run is still active, so its
+	 * [ProcessFailedException.time] is the model time of the failure. One listener covers every process, the
+	 * main one included, so no second path can race it.
 	 *
-	 * The recording happens only while no stop has been requested yet (PR #1419): a graceful stop
-	 * ([stop], with the process terminations that follow it) can surface a plain failure during its
-	 * unwind, and that failure is the consequence of the stop that was asked for, not a failure of a
-	 * run the user did not ask to stop. On a record, the end-time marker and a [ShuntingLoop] main
-	 * process's liveness flag are cleared before the kernel itself is stopped: an end time announced
-	 * before the failure is revoked (Issue #1304), and by the time [run] throws, the async dispatcher
-	 * driver's next poll already sees [ShuntingLoop.isSimActive] as `false` (Issue #1032).
+	 * kDisco's process control ([isProcessControl]) and a thread interrupt (a GUI stop) are not failures. The
+	 * recording happens only while no stop has been requested yet (PR #1419): a graceful stop ([stop], with
+	 * the process terminations that follow it) can surface a plain failure during its unwind, and that failure
+	 * is the consequence of the stop that was asked for. On a record, the end-time marker and a [ShuntingLoop]
+	 * main process's liveness flag are cleared before the kernel itself is stopped: an end time announced
+	 * before the failure is revoked (Issue #1304), and by the time [run] throws, the async dispatcher driver's
+	 * next poll already sees [ShuntingLoop.isSimActive] as `false` (Issue #1032).
 	 */
-	private fun stopOnMainProcessFailure(event: KDiscoSimulationEvent) {
-		val main = mainProcess
-		val failure = main?.failure
-		if (event is KDiscoSimulationEvent.ProcessTerminated &&
-			event.process === main &&
-			failure != null &&
-			simulation?.isStopRequested() == false
-		) {
-			mainProcessFailure = MainProcessFailedException(failure, main)
-			// The run-end marker only -- the accounting event counters stay untouched, they are
-			// the metrics record (Issue #1304).
-			endTimeReachedThisRun = false
-			// Flag first, kernel stop last (Issue #1032): the dispatcher driver's next poll must
-			// already see the stopped run. `is` check, not an `as?` cast: Sonar's S6530 flags the
-			// cast as one that can never succeed, although ShuntingLoop IS-A LoopProcess via
-			// Interlocking (on the local `main`, a `var` property cannot be smart-cast). A no-op
-			// for a non-ShuntingLoop main process.
-			if (main is ShuntingLoop) {
-				main.signalStopped()
+	private fun stopOnProcessFailure(
+		process: Process,
+		failure: Throwable
+	) {
+		if (isProcessControl(failure) || failure.isPlatformInterrupt()) return
+		if (simulation?.isStopRequested() != false) {
+			logger.debug {
+				"Simulation process ${ProcessFailedException.processNameOf(process)} failed during a requested " +
+					"stop with ${failure::class.simpleName}; ignored"
 			}
-			simulation?.stop()
+			return
 		}
+		val main = mainProcess
+		val recorded =
+			if (process === main) MainProcessFailedException(failure, main) else ProcessFailedException(failure, process)
+		processFailure = recorded
+		logger.error(failure) {
+			"Simulation process ${recorded.processFailure.processName} failed at t=${recorded.time}; ending the run"
+		}
+		// The run-end marker only -- the accounting event counters stay untouched, they are
+		// the metrics record (Issue #1304).
+		endTimeReachedThisRun = false
+		// Flag first, kernel stop last (Issue #1032): the dispatcher driver's next poll must
+		// already see the stopped run. `is` check, not an `as?` cast: Sonar's S6530 flags the
+		// cast as one that can never succeed, although ShuntingLoop IS-A LoopProcess via
+		// Interlocking (on the local `main`, a `var` property cannot be smart-cast). A no-op
+		// for a non-ShuntingLoop main process.
+		if (main is ShuntingLoop) {
+			main.signalStopped()
+		}
+		simulation?.stop()
 	}
 
 	/**
@@ -1676,7 +1714,7 @@ open class DefaultSimulationContext(
 		// end-time branch, so without this the flag would stay true forever after such a stop.
 		// A no-op for non-ShuntingLoop main processes (e.g. MultiTrainLoop). `is` check, not an `as?` cast:
 		// Sonar's S6530 flags the cast as one that can never succeed, although ShuntingLoop IS-A LoopProcess
-		// (as in stopOnMainProcessFailure; a `var` property cannot be smart-cast, hence the local).
+		// (as in stopOnProcessFailure; a `var` property cannot be smart-cast, hence the local).
 		val main = mainProcess
 		if (main is ShuntingLoop) main.signalStopped()
 		logger.info { "Stopping simulation: terminating ${workers.size} workers and main process" }
