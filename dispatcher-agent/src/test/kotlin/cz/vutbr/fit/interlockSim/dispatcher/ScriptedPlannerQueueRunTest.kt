@@ -18,16 +18,18 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
-import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import assertk.assertions.messageContains
 import assertk.assertions.prop
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
@@ -84,6 +86,11 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 				.transform { byAuthor -> byAuthor.filterValues { it != 0L } }
 				.isEqualTo(mapOf(ActionAuthor.LLM.name to SCRIPTED_COMMANDS))
 			prop(DispatcherRunSnapshot::unattributedApplies).isZero()
+			// The run end records the measured railway outcome, and it survives the JSON round trip.
+			prop(DispatcherRunSnapshot::railwayOutcome).all {
+				prop(RailwayOutcome::trainsExited).isEqualTo(2L)
+				prop(RailwayOutcome::blockTransitions).isEqualTo(4L)
+			}
 		}
 		assertThat(CleanRunRule.violations(read)).isEmpty()
 		assertThat(run.railwayOutcome.trainsExited).isEqualTo(2)
@@ -112,10 +119,44 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		)
 		assertThat(run.snapshot.totalTicks).isEqualTo(run.controlTicks)
 		assertThat(run.snapshot.commandSource).isEqualTo(CommandSource(CommandSourceKind.SCRIPTED, SILENT_SCRIPT))
-		// Holds until the #1485 idle-work trigger: in silent mode trains wait with actionable work, so
-		// #1485 ends such a run as failed and flips this to not clean with its end cause. #1485
-		// converts this assertion; it does not delete it.
-		assertThat(CleanRunRule.isClean(run.snapshot), name = "a silent run is clean").isTrue()
+		// The run end mirrors production (#930, DispatcherRunSummaries.starvationAdjusted): a natural
+		// completion in which no train exited is recorded as STARVED, so a silent run is not clean.
+		// The #1485 idle-work trigger changes the cause again (a failed run with its own end cause);
+		// #1485 converts this assertion, it does not delete it.
+		assertThat(run.snapshot.endCause, name = "end cause of a silent run").isEqualTo(RunEndCause.STARVED)
+		assertThat(CleanRunRule.violations(run.snapshot), name = "why a silent run is not clean")
+			.isEqualTo(listOf(CleanRunRule.Violation.NOT_NATURAL_COMPLETION))
+	}
+
+	@Test
+	fun `a reservation the script lets expire is counted under EXPIRY and makes the run not clean`() {
+		val context = TestFixtures.newShuntingSimulationContext().tracked()
+		val inOuts = context.getInOuts()
+		// A route granted to a train that never exists: nothing enters or cancels it, so the loop's own
+		// expiry tick releases it once its 60 s TTL has passed, well before the end time.
+		val planted =
+			context.getRoutingServices().getPathReservationService().reservePath(
+				PHANTOM_TRAIN,
+				context.toDynamic(inOuts.single { it.name == "A" }),
+				context.toDynamic(inOuts.single { it.name == "B" })
+			)
+		assertThat(planted, name = "planted route").isInstanceOf(PathReservationService.ReservationResult.Success::class)
+
+		val snapshot =
+			runScriptedThroughQueue(
+				context = context,
+				planner = ScriptedPlanner.silent(EXPIRY_SCRIPT),
+				endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME
+			).snapshot
+
+		assertThat(snapshot.countedAutomatics?.get(CountedAutomatic.EXPIRY_WHOLE_HOLDING.name), name = "C1 row")
+			.isEqualTo(1L)
+		assertThat(snapshot.actionsByAuthor[ActionAuthor.EXPIRY.name], name = "EXPIRY actions").isEqualTo(1L)
+		assertThat(snapshot.railwayOutcome.expiredHoldingCount, name = "expired holdings").isEqualTo(1L)
+		// No train exited, so the run is STARVED as well (#930); the expiry is its own violation.
+		assertThat(CleanRunRule.violations(snapshot)).isEqualTo(
+			listOf(CleanRunRule.Violation.NOT_NATURAL_COMPLETION, CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
+		)
 	}
 
 	@Test
@@ -205,6 +246,10 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 
 	private companion object {
 		const val SILENT_SCRIPT = "silent"
+		const val EXPIRY_SCRIPT = "lets-a-route-expire"
+
+		/** A train name the generator never produces. */
+		const val PHANTOM_TRAIN = "Phantom"
 
 		/** The tick at which [ScriptedPlannerScripts.shuntingLoopTwoTrains] admits its first train. */
 		const val ADMISSION_TICK = 2L

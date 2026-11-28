@@ -18,16 +18,23 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayProgress
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
+import cz.vutbr.fit.interlockSim.dispatcher.planner.countedAutomaticsFrom
+import cz.vutbr.fit.interlockSim.dispatcher.planner.progress
+import cz.vutbr.fit.interlockSim.dispatcher.planner.toRailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRunEndCause
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
 import cz.vutbr.fit.interlockSim.testutil.scriptedRailwayOutcome
@@ -67,7 +74,12 @@ class ScriptedQueueRun(
  *   under the `NO_OP` silent-cycle cause). After #1478 the two become distinct:
  *   an explicit `NoOp` command maps to `NO_OP` and an empty list maps to `EMPTY_PLAN`;
  * - the run-level command source is [CommandSourceKind.SCRIPTED] with the script name;
- * - the end cause follows the run-end classification of the context.
+ * - the run end ([finishScriptedRun]) mirrors production: the measured railway outcome and the
+ *   counted automatics are recorded before the snapshot freezes, and the end cause follows the run
+ *   record's classification with the #930 starvation adjustment (a natural completion in which no
+ *   train exited is STARVED);
+ * - the twin wires no `OrphanReservationSweeper`, so the sweeper rows C4-C6 cannot act; they stay 0
+ *   and are present. A sweeper is wired when an SP6/SP7 twin needs C4-C6 fidelity.
  */
 fun runScriptedThroughQueue(
 	context: DefaultSimulationContext,
@@ -116,11 +128,13 @@ fun runScriptedThroughQueue(
 	context.setMainProcess(loop)
 	context.run()
 
-	val summary = context.getMetricsServices().getMetricsCollectionService().runEndSummary()
-	val cause = checkNotNull(summary.classification) { "The run ended without a run-end classification" }
+	val record =
+		checkNotNull(context.getMetricsServices().getMetricsCollectionService().runRecord()) {
+			"The scripted run ended without a run record"
+		}
 	return ScriptedQueueRun(
 		loop = loop,
-		snapshot = recorder.finish(cause.toRunEndCause()),
+		snapshot = recorder.finishScriptedRun(record),
 		railwayOutcome = context.scriptedRailwayOutcome(),
 		controlTicks = controlTicks
 	)
@@ -153,6 +167,30 @@ internal fun requireDistinctCommandReferences(
 			"tick $tick: the command queue correlates commands by reference, so the repeat would be applied " +
 			"without an author. Return a new instance for each command."
 	}
+}
+
+/**
+ * Finishes a scripted run from its run [record] the way the production run end does
+ * (`DispatcherRunSummaries.finishAndPersist` in `:desktop-ui`): it records the measured railway
+ * outcome and the counted automatics without an action path BEFORE [DispatcherRunRecorder.finish]
+ * freezes the snapshot, so an expiry the script lets happen is counted under `EXPIRY` (ADR part 1b.1).
+ *
+ * The end cause follows the record's run-end classification, adjusted like
+ * `DispatcherRunSummaries.starvationAdjusted` (Issue #930), which `:dispatcher-agent` cannot reach:
+ * a natural completion in which the railway achieved nothing ([RailwayProgress.STARVED], no train
+ * exited) is recorded as [RunEndCause.STARVED].
+ *
+ * The scripted run wires no `OrphanReservationSweeper`, so the sweeper rows C4-C6 cannot act: they
+ * stay 0 and are present (the recorder writes every row). A sweeper is wired when an SP6/SP7 twin
+ * needs C4-C6 fidelity.
+ */
+internal fun DispatcherRunRecorder.finishScriptedRun(record: RunRecord): DispatcherRunSnapshot {
+	val outcome = record.toRailwayOutcome()
+	recordRailwayOutcome(outcome)
+	onCountedAutomatics(countedAutomaticsFrom(record, sweeper = null))
+	val cause = record.classification.toRunEndCause()
+	val starved = cause == RunEndCause.NATURAL_COMPLETION && outcome.progress() == RailwayProgress.STARVED
+	return finish(if (starved) RunEndCause.STARVED else cause)
 }
 
 /** Run parameters of a scripted run: no model, so the model field names the script. */
