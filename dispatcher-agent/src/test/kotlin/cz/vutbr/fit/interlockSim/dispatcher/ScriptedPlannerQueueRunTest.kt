@@ -10,12 +10,17 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import assertk.all
+import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.cause
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
+import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
+import assertk.assertions.messageContains
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
@@ -25,9 +30,12 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.ScriptedQueueRun
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
@@ -130,8 +138,76 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 			.isEqualTo(RunEndCause.NATURAL_COMPLETION)
 	}
 
+	// ── Correlation by reference: a repeated command reference (PR #1522 review) ──
+
+	@Test
+	fun `a rule-driven script that repeats one command reference fails the run loudly`() {
+		val planner =
+			ScriptedPlanner.ruleDriven("repeated-reference") { observation, trains ->
+				if (observation.tick == ADMISSION_TICK) {
+					DispatchDecision.ApproveTrain(trains.nameOf(1)).let { listOf(it, it) }
+				} else {
+					emptyList()
+				}
+			}
+
+		assertFailure { run(planner) }
+			.isInstanceOf(MainProcessFailedException::class)
+			.cause()
+			.isNotNull()
+			.messageContains("same ApproveTrain instance more than once at tick $ADMISSION_TICK")
+	}
+
+	@Test
+	fun `a repeated NoAction is not a repeated command`() {
+		val noActionTwice = listOf(DispatchDecision.NoAction, DispatchDecision.NoAction)
+		val run = run(ScriptedPlanner.ruleDriven("no-action-twice") { _, _ -> noActionTwice })
+
+		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isZero()
+		assertThat(run.snapshot.silentCyclesByCause?.get(SilentCycleCause.NO_OP.name), name = "no_op cycles")
+			.isEqualTo(run.controlTicks)
+	}
+
+	@Test
+	fun `equal but distinct commands are both attributed to LLM`() {
+		val planner =
+			ScriptedPlanner.ruleDriven("equal-distinct") { observation, trains ->
+				if (observation.tick == ADMISSION_TICK) {
+					// Two instances with equal values: the second is refused or a no-op, but attributed.
+					listOf(DispatchDecision.ApproveTrain(trains.nameOf(1)), DispatchDecision.ApproveTrain(trains.nameOf(1)))
+				} else {
+					emptyList()
+				}
+			}
+
+		val run = run(planner)
+
+		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isZero()
+		assertThat(run.snapshot.actionsByAuthor[ActionAuthor.LLM.name], name = "LLM actions").isEqualTo(2L)
+	}
+
+	// ── A tick of only NoAction is an explicit no_op (PR #1522 review) ─────────────
+
+	@Test
+	fun `a rule-driven script of only NoAction is counted as no_op silent cycles`() {
+		val run = run(ScriptedPlanner.ruleDriven("explicit-no-op") { _, _ -> listOf(DispatchDecision.NoAction) })
+
+		assertThat(run.snapshot.silentCyclesByCause?.get(SilentCycleCause.NO_OP.name), name = "no_op cycles")
+			.isEqualTo(run.controlTicks)
+		assertThat(run.snapshot.ticksByOutcome[TickOutcome.LLM_ACTIONS.name], name = "action ticks").isEqualTo(0L)
+		assertThat(
+			run.snapshot.actionsByAuthor.values
+				.sum(),
+			name = "recorded actions"
+		).isZero()
+		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isZero()
+	}
+
 	private companion object {
 		const val SILENT_SCRIPT = "silent"
+
+		/** The tick at which [ScriptedPlannerScripts.shuntingLoopTwoTrains] admits its first train. */
+		const val ADMISSION_TICK = 2L
 		const val RUNS = 10
 
 		/** Commands of [ScriptedPlannerScripts.shuntingLoopTwoTrains]: two approvals, four path reservations. */

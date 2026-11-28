@@ -26,10 +26,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.toRunEndCause
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
+import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
 import cz.vutbr.fit.interlockSim.testutil.scriptedRailwayOutcome
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * What [runScriptedThroughQueue] returns: the loop, the frozen run snapshot, the railway outcome and
@@ -56,10 +59,12 @@ class ScriptedQueueRun(
  * Recording, so the run is judged like an LLM run (ruling Q2 of #1474):
  * - every command is posted with author [ActionAuthor.LLM], explicitly, and registered in a
  *   [CommandCorrelationMap], so the applier never falls back to a default author and an applied
- *   command is never unattributed;
- * - each control step is one tick: [TickOutcome.LLM_ACTIONS] when the planner wrote a command,
- *   [TickOutcome.LLM_NO_OP] when it was silent (a scripted silence is an explicit decision to do
- *   nothing, counted under the `NO_OP` silent-cycle cause). After #1478 the two become distinct:
+ *   command is never unattributed; a script that returns one command reference twice in a tick
+ *   fails the run ([requireDistinctCommandReferences]), since the map keys commands by reference;
+ * - each control step is one tick ([scriptedTickOutcome]): [TickOutcome.LLM_ACTIONS] when the
+ *   planner wrote at least one command other than `NoAction`, [TickOutcome.LLM_NO_OP] when it wrote
+ *   nothing or only `NoAction` (a scripted silence is an explicit decision to do nothing, counted
+ *   under the `NO_OP` silent-cycle cause). After #1478 the two become distinct:
  *   an explicit `NoOp` command maps to `NO_OP` and an empty list maps to `EMPTY_PLAN`;
  * - the run-level command source is [CommandSourceKind.SCRIPTED] with the script name;
  * - the end cause follows the run-end classification of the context.
@@ -100,11 +105,11 @@ fun runScriptedThroughQueue(
 			val observation = loop.latestDispatchLoopSnapshot()
 			queue.advanceCorrelationCycle()
 			val commands = planner.commandsAt(observation)
+			requireDistinctCommandReferences(commands, planner.name, observation.tick)
 			check(queue.postAll(commands, ActionAuthor.LLM, "script ${planner.name}")) {
 				"The command queue refused the scripted commands of tick ${observation.tick}"
 			}
-			val outcome = if (commands.isEmpty()) TickOutcome.LLM_NO_OP else TickOutcome.LLM_ACTIONS
-			recorder.onTick(TickRecord(outcome, simTime = observation.snapshot.simTime))
+			recorder.onTick(TickRecord(scriptedTickOutcome(commands), simTime = observation.snapshot.simTime))
 			controlTicks++
 			applier.onControlStep()
 		}
@@ -119,6 +124,35 @@ fun runScriptedThroughQueue(
 		railwayOutcome = context.scriptedRailwayOutcome(),
 		controlTicks = controlTicks
 	)
+}
+
+/**
+ * The tick outcome the adapter records for the [commands] of one control step:
+ * [TickOutcome.LLM_ACTIONS] when at least one of them is not [DispatchDecision.NoAction], and
+ * [TickOutcome.LLM_NO_OP] when there is none or only `NoAction`. The applier applies and records
+ * nothing for a `NoAction`, so a tick of only `NoAction` is the explicit no_op of ADR part 1b.1.
+ */
+internal fun scriptedTickOutcome(commands: List<DispatchDecision>): TickOutcome =
+	if (commands.any { it !is DispatchDecision.NoAction }) TickOutcome.LLM_ACTIONS else TickOutcome.LLM_NO_OP
+
+/**
+ * Fails the run when [commands] hold one command reference more than once ([DispatchDecision.NoAction]
+ * exempt). [CommandCorrelationMap] keys commands by reference and drops an entry when the command is
+ * applied, so the repeat would be applied without an author and counted as unattributed although
+ * the script posted it as `LLM`. `NoAction` is a single object and is never recorded as an action.
+ */
+internal fun requireDistinctCommandReferences(
+	commands: List<DispatchDecision>,
+	scriptName: String,
+	tick: Long
+) {
+	val seen: MutableSet<DispatchDecision> = Collections.newSetFromMap(IdentityHashMap())
+	val repeated = commands.filter { it !is DispatchDecision.NoAction && !seen.add(it) }
+	check(repeated.isEmpty()) {
+		"Script '$scriptName' returned the same ${repeated.first()::class.simpleName} instance more than once at " +
+			"tick $tick: the command queue correlates commands by reference, so the repeat would be applied " +
+			"without an author. Return a new instance for each command."
+	}
 }
 
 /** Run parameters of a scripted run: no model, so the model field names the script. */
