@@ -27,7 +27,9 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
  * - [silent]: never a command (for the R7 tests).
  *
  * Train names come from a process-wide counter, so a script addresses trains by generation
- * ordinal ([GeneratedTrains]), never by name.
+ * ordinal ([GeneratedTrains]), never by name. A command for a train not yet generated at its tick
+ * fails the run loudly ([GeneratedTrains.nameOf]); a train generated earlier than the script expects
+ * is still addressed by its ordinal.
  *
  * The planner names no author. The feeder writes author `LLM` for its commands and records the
  * run-level command source as scripted with [name] (ruling Q2 of #1474; the `:dispatcher-agent`

@@ -91,40 +91,11 @@ fun runScriptedThroughQueue(
 	val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 	val correlationMap = CommandCorrelationMap()
 	val queue = ActuatorCommandQueue(correlationMap = correlationMap)
-	val recorder =
-		DefaultDispatcherRunRecorder(
-			runId = "scripted-${planner.name}",
-			arm = DispatcherArm.LLM_TOOL_CALLING,
-			params = scriptedRunParameters(planner)
-		)
-	recorder.recordCommandSource(CommandSource(CommandSourceKind.SCRIPTED, planner.name))
-	val applier =
-		DispatchDecisionApplier(
-			queue = queue,
-			networkActuator = DefaultNetworkActuatorPort(env = context),
-			onApproveTrain = loop::approveQueuedTrain,
-			activeTrainCountProvider = { loop.getApprovedTrains().size },
-			maxConcurrentTrains = loop.stationCapacity,
-			onBlockTransition = loop::incrementBlockTransition,
-			onFailedReservation = loop::incrementFailedReservation,
-			correlationMap = correlationMap,
-			actionOutcomeSink = recorder::onActionOutcome
-		)
-	var controlTicks = 0L
+	val recorder = scriptedRecorder(planner)
+	val applier = scriptedApplier(context, loop, queue, correlationMap, recorder)
+	val step = ScriptedControlStep(planner, loop, queue, recorder, applier)
 	loop.snapshotCaptureHook = perception::captureSnapshot
-	loop.controlStepListener =
-		ControlStepListener {
-			val observation = loop.latestDispatchLoopSnapshot()
-			queue.advanceCorrelationCycle()
-			val commands = planner.commandsAt(observation)
-			requireDistinctCommandReferences(commands, planner.name, observation.tick)
-			check(queue.postAll(commands, ActionAuthor.LLM, "script ${planner.name}")) {
-				"The command queue refused the scripted commands of tick ${observation.tick}"
-			}
-			recorder.onTick(TickRecord(scriptedTickOutcome(commands), simTime = observation.snapshot.simTime))
-			controlTicks++
-			applier.onControlStep()
-		}
+	loop.controlStepListener = step
 	context.setMainProcess(loop)
 	context.run()
 
@@ -136,8 +107,66 @@ fun runScriptedThroughQueue(
 		loop = loop,
 		snapshot = recorder.finishScriptedRun(record),
 		railwayOutcome = context.scriptedRailwayOutcome(),
-		controlTicks = controlTicks
+		controlTicks = step.controlTicks
 	)
+}
+
+/** The run recorder of a scripted run: an LLM arm, with the command source scripted under the script name. */
+private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunRecorder =
+	DefaultDispatcherRunRecorder(
+		runId = "scripted-${planner.name}",
+		arm = DispatcherArm.LLM_TOOL_CALLING,
+		params = scriptedRunParameters(planner)
+	).also { it.recordCommandSource(CommandSource(CommandSourceKind.SCRIPTED, planner.name)) }
+
+/** The applier that drains [queue] on [loop], correlating through [correlationMap] and reporting to [recorder]. */
+private fun scriptedApplier(
+	context: DefaultSimulationContext,
+	loop: ShuntingLoop,
+	queue: ActuatorCommandQueue,
+	correlationMap: CommandCorrelationMap,
+	recorder: DispatcherRunRecorder
+): DispatchDecisionApplier =
+	DispatchDecisionApplier(
+		queue = queue,
+		networkActuator = DefaultNetworkActuatorPort(env = context),
+		onApproveTrain = loop::approveQueuedTrain,
+		activeTrainCountProvider = { loop.getApprovedTrains().size },
+		maxConcurrentTrains = loop.stationCapacity,
+		onBlockTransition = loop::incrementBlockTransition,
+		onFailedReservation = loop::incrementFailedReservation,
+		correlationMap = correlationMap,
+		actionOutcomeSink = recorder::onActionOutcome
+	)
+
+/**
+ * One control step of a scripted run, on the simulation thread: calls [planner] once with the tick's
+ * observation, posts its commands with author `LLM`, records the tick and drains the queue through
+ * [applier] in the same step (O = N = D).
+ */
+private class ScriptedControlStep(
+	private val planner: ScriptedPlanner,
+	private val loop: ShuntingLoop,
+	private val queue: ActuatorCommandQueue,
+	private val recorder: DispatcherRunRecorder,
+	private val applier: DispatchDecisionApplier
+) : ControlStepListener {
+	/** The control ticks the planner was called on. */
+	var controlTicks: Long = 0L
+		private set
+
+	override fun onControlStep() {
+		val observation = loop.latestDispatchLoopSnapshot()
+		queue.advanceCorrelationCycle()
+		val commands = planner.commandsAt(observation)
+		requireDistinctCommandReferences(commands, planner.name, observation.tick)
+		check(queue.postAll(commands, ActionAuthor.LLM, "script ${planner.name}")) {
+			"The command queue refused the scripted commands of tick ${observation.tick}"
+		}
+		recorder.onTick(TickRecord(scriptedTickOutcome(commands), simTime = observation.snapshot.simTime))
+		controlTicks++
+		applier.onControlStep()
+	}
 }
 
 /**

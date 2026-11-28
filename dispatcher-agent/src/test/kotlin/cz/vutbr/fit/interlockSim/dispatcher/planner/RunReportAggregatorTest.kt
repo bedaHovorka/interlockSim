@@ -1224,7 +1224,9 @@ class RunReportAggregatorTest {
 
 	@Test
 	fun `the rule-based arm keeps its runs whatever their command source`() {
-		val control = runSnapshot(runId = "control", arm = DispatcherArm.RULE_BASED)
+		val control =
+			runSnapshot(runId = "control", arm = DispatcherArm.RULE_BASED)
+				.copy(commandSource = CommandSource(CommandSourceKind.SCRIPTED, "x"))
 
 		val report = aggregator.aggregate(listOf(control))
 

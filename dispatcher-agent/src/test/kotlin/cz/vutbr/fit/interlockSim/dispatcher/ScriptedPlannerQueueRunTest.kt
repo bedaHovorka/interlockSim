@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
+import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
@@ -227,6 +228,23 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		assertThat(run.snapshot.actionsByAuthor[ActionAuthor.LLM.name], name = "LLM actions").isEqualTo(2L)
 	}
 
+	// ── Generation ordinals: a command for a train not yet generated (PR #1522 review) ──
+
+	@Test
+	fun `a fixed-list command for a train not yet generated fails the run loudly`() {
+		val planner =
+			ScriptedPlanner.fixedList(
+				"too-early",
+				mapOf(ADMISSION_TICK to listOf(ScriptedCommand.ApproveTrain(LATE_ORDINAL)))
+			)
+
+		assertFailure { run(planner) }
+			.isInstanceOf(MainProcessFailedException::class)
+			.cause()
+			.isNotNull()
+			.messageContains("Train number $LATE_ORDINAL has not been generated yet")
+	}
+
 	// ── A tick of only NoAction is an explicit no_op (PR #1522 review) ─────────────
 
 	@Test
@@ -253,6 +271,9 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 
 		/** The tick at which [ScriptedPlannerScripts.shuntingLoopTwoTrains] admits its first train. */
 		const val ADMISSION_TICK = 2L
+
+		/** A generation ordinal no train has reached by [ADMISSION_TICK]. */
+		const val LATE_ORDINAL = 5
 		const val RUNS = 10
 
 		/** Commands of [ScriptedPlannerScripts.shuntingLoopTwoTrains]: two approvals, four path reservations. */
