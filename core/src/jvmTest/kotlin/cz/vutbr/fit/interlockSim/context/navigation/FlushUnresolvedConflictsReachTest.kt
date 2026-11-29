@@ -27,10 +27,13 @@ import kotlin.reflect.KVisibility
  * kernel-side [RunEndContentionFlush], so `:dispatcher-agent` (and every module but `:core`) cannot
  * compile a call. The live read the dispatcher needs is [ContentionQuery], which stays public.
  *
- * Three checks, so a move back fails here and not in a run:
+ * Four checks, so a move back fails here and not in a run:
  * 1. [PathReservationService] has no `flushUnresolvedConflicts` member.
- * 2. [RunEndContentionFlush] is `internal`.
- * 3. No `:dispatcher-agent` main source names `flushUnresolvedConflicts` in code.
+ * 2. [DefaultPathReservationService] has no public one: it does not implement [RunEndContentionFlush]
+ *    (an override of an internal interface member stays public) but hands out the internal
+ *    [DefaultPathReservationService.runEndContentionFlush].
+ * 3. [RunEndContentionFlush] is `internal`.
+ * 4. No `:dispatcher-agent` main source names `flushUnresolvedConflicts` in code.
  */
 class FlushUnresolvedConflictsReachTest {
 	@Test
@@ -38,6 +41,18 @@ class FlushUnresolvedConflictsReachTest {
 		val members = PathReservationService::class.java.methods.map { it.name }
 
 		assertThat(members.filter { it == FLUSH }).isEmpty()
+	}
+
+	@Test
+	fun `the service class has no public flush member`() {
+		// An override of an internal interface member would stay public in the class (TSE review of
+		// #1460): a cast to the class would reach it from any module.
+		val publicFlush =
+			DefaultPathReservationService::class.members.filter {
+				it.name == FLUSH && it.visibility == KVisibility.PUBLIC
+			}
+
+		assertThat(publicFlush.map { it.name }).isEmpty()
 	}
 
 	@Test

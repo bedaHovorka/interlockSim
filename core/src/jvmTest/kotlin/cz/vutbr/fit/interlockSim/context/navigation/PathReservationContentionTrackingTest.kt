@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test
 class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 	/** The kernel-side end-of-run flush (internal since Issue #1460). */
 	private fun flush(simulationEndTime: Double) =
-		(service as RunEndContentionFlush).flushUnresolvedConflicts(simulationEndTime)
+		(service as DefaultPathReservationService).runEndContentionFlush.flushUnresolvedConflicts(simulationEndTime)
 
 	private fun blockTrain2BehindTrain1(): List<DynamicTrackBlock> {
 		val held = assertReservationSuccess(service.reservePath("train1", inOut1, inOut2)).reservedBlocks

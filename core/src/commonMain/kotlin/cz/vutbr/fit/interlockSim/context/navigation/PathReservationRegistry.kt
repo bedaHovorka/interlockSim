@@ -537,7 +537,7 @@ class PathReservationRegistry(
 	 * the owner and the physical lock unchanged (Issue #1218). Only a caller that knows the claim was
 	 * plain before its own failed registration may call it -- a route rollback, for a switch a failed
 	 * route listed as flank over the train's earlier plain claim (the deleted facade's rollback until
-	 * Issue #1460; kept for flank protection on the service path, Goal 4). Once plain, the
+	 * Issue #1460; kept for flank protection on the service path, Goal 4, #1501). Once plain, the
 	 * claim is subject to the [isStaleSwitchOwnership] rule again.
 	 *
 	 * @return `true` if demoted; `false` (and no change) when [switch] has no claim, another train

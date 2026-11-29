@@ -96,8 +96,7 @@ class DefaultPathReservationService(
 	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null
 ) : PathReservationService,
 	ReservationTargetQuery,
-	BlockRollbackStep,
-	RunEndContentionFlush {
+	BlockRollbackStep {
 	companion object {
 		/**
 		 * Default reservation TTL, in simulated seconds (Issue #1174).
@@ -722,9 +721,14 @@ class DefaultPathReservationService(
 	override val requestExpiryActs: Int
 		get() = expiry.requestExpiryActs
 
-	/** Delegates to [ReservationContentionTracker.flushUnresolvedConflicts] (Issue #612, #1167). */
-	override fun flushUnresolvedConflicts(simulationEndTime: Double): List<BlockEvent.ReservationConflictDetected> =
-		contention.flushUnresolvedConflicts(simulationEndTime)
+	/**
+	 * The end-of-run flush, delegating to [ReservationContentionTracker.flushUnresolvedConflicts]
+	 * (Issue #612, #1167). A held `internal` value, not an implemented interface: an override of an
+	 * internal interface member would stay public in this public class, and a cast would reach it
+	 * from any module (Issue #1460 review). Its only reader is `DefaultSimulationContext.run`.
+	 */
+	internal val runEndContentionFlush: RunEndContentionFlush =
+		RunEndContentionFlush(contention::flushUnresolvedConflicts)
 
 	/** See [RouteReleaser.releasePath]. */
 	override fun releasePath(trainId: String): List<DynamicTrackBlock> = releaser.releasePath(trainId)

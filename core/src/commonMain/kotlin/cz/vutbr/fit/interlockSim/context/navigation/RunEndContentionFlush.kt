@@ -19,9 +19,11 @@ package cz.vutbr.fit.interlockSim.context.navigation
  * `:core` can reach it (`FlushUnresolvedConflictsReachTest` pins that). The live, non-destructive
  * read of the same tracking is [ContentionQuery], which stays public.
  *
- * Implemented by [DefaultPathReservationService]; a test double of [PathReservationService] that does
- * not implement it is skipped at the run end, which is what a relaxed mock returning an empty list
- * did before.
+ * [DefaultPathReservationService] does not implement it: it holds one as the internal
+ * [DefaultPathReservationService.runEndContentionFlush], because an override of an internal interface
+ * member would stay public in that public class. A test double of [PathReservationService] that is not
+ * a [DefaultPathReservationService] has no flush and is skipped at the run end (logged at debug), which
+ * is what a relaxed mock returning an empty list did before.
  *
  * @since Issue #1460 (the method since Issue #612)
  */

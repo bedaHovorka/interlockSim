@@ -241,9 +241,10 @@ asks for now reaches the kernel through one branch, `DefaultNetworkActuatorPort.
 - **Flank claims leave with the facade.** Its `lockRouteAtomic` was the only production code that
   made flank claims (`PathReservationRegistry.registerFlankSwitches`) and undid a flank promotion
   (`demoteFlankClaim`). `reservePath` registers plain claims only, so no production run makes a flank
-  claim any more. Flank protection on the service path is Goal 4. The flank machinery
+  claim any more. Flank protection on the service path is Goal 4 (#1501). The flank machinery
   (`registerFlankSwitches`, `demoteFlankClaim`, the flank exemption of `isStaleSwitchOwnership`) and
-  the `SwitchClaimsReleased` wake stay, as the kernel side Goal 4 will write to; their tests
+  the `SwitchClaimsReleased` wake stay, as the kernel side #1501 will write to (it reuses
+  `registerFlankSwitches`); their tests
   (`flankClaimReleasedAtTrainExitWakesTheWaiter`, `Issue1076RegressionTest`, `SwitchConfiguratorTest`,
   `SwitchOwnershipTableTest`) keep pinning them.
 - No new path appeared: the port's `setSignalAspect` writes an aspect only (the signal-reset row: no
@@ -266,7 +267,7 @@ audit as it stands after #1460.
 | Expiry phase 1, loop tick or another train's `reservePath` | `DefaultReservationExpiry.expireStale` (whole holding) | `BlockReleased` + `ReservationExpired` | `wholeHoldingExpiryWakesTheWaiter` |
 | Expiry phase 2 (stalled tail of a standing train) | `DefaultReservationExpiry.expireStale` -> `releaseAllBut` | `BlockReleased` + `ReservationExpired` | `tailExpiryOfAStandingTrainWakesTheWaiter` |
 | Plain switch claim freed with its last adjacent block | `PathReservationRegistry.unregisterBlock` reclaims before `dropFreedBlock` emits | the block's `BlockReleased` | `switchReleaseRidesOnTheEventOfItsLastAdjacentBlock` |
-| **New:** flank claim released at train exit after the last block is gone (no production writer since #1460; kept for Goal 4) | `RouteReleaser.unregister` | **`SwitchClaimsReleased`** (internal) | `flankClaimReleasedAtTrainExitWakesTheWaiter` (red before) |
+| **New:** flank claim released at train exit after the last block is gone (no production writer since #1460; kept for Goal 4, #1501) | `RouteReleaser.unregister` | **`SwitchClaimsReleased`** (internal) | `flankClaimReleasedAtTrainExitWakesTheWaiter` (red before) |
 | **New:** a block left by a train the registry does not attribute it to (the #893 shape) | `DynamicTrackBlock.leave`; `unregisterBlock` has nothing to drop | **`OccupancyCleared`** (now a wake) | `leavingABlockTheRegistryDoesNotAttributeWakesTheWaiter` (red before) |
 
 The two lost wake-ups the audit found, both fixed:
@@ -279,7 +280,7 @@ The two lost wake-ups the audit found, both fixed:
    `SwitchClaimsReleased` for any claim it releases, and the loop wakes on it. `MultiTrainLoop`
    itself makes no flank claims (`reservePath` registers plain claims, and none born stale since
    #1173), so this closed the gap for a run that mixed it with a facade dispatcher; since #1460 no such
-   dispatcher exists, and the event waits for the Goal 4 flank writer. `releaseAllBlocks`
+   dispatcher exists, and the event waits for the Goal 4 flank writer (#1501). `releaseAllBlocks`
    needs no such event: `RouteReleaser.release` reaches it only for a train that still holds blocks,
    whose `BlockReleased` events go out in the same call.
 2. **Unattributed occupancy.** The Tail's `unregisterBlock` drops only a block the leaving train

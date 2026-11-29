@@ -405,7 +405,8 @@ interface PathReservationService :
 	 * cleared-signal ledger. Any OTHER code path that lit a semaphore directly --
 	 * the block-list `requestRoute` of the four-condition interlocking facade chief among them
 	 * (deleted by Issue #1460; the caller left is
-	 * [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.setSignalAspect]) -- left this service's ledger blind to it, so a release
+	 * [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.setSignalAspect]) -- left this
+	 * service's ledger blind to it, so a release
 	 * routed through this service (the `OrphanReservationSweeper`, via
 	 * [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort.releaseRoute]) never reset a
 	 * facade-granted entry signal: it stayed lit forever after a sweep. This method closes that

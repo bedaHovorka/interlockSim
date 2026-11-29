@@ -16,10 +16,10 @@ import cz.ksimulantenbande.kdisco.Random
 import cz.ksimulantenbande.kdisco.Simulation
 import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
+import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
-import cz.vutbr.fit.interlockSim.context.navigation.RunEndContentionFlush
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
@@ -1518,7 +1518,12 @@ open class DefaultSimulationContext(
 	 */
 	private fun flushUnresolvedReservationConflicts(simulationEndTime: Double) {
 		// Kernel-side only (Issue #1460): a service without the internal flush has nothing to report.
-		val flush = pathReservationServiceInstance as? RunEndContentionFlush ?: return
+		val flush =
+			(pathReservationServiceInstance as? DefaultPathReservationService)?.runEndContentionFlush
+				?: run {
+					logger.debug { "No run-end contention flush: the reservation service is a test double" }
+					return
+				}
 		runCatching { flush.flushUnresolvedConflicts(simulationEndTime) }
 			.onSuccess { events ->
 				events.forEach { event -> pendingBlockEventListeners.forEach { deliverContained(it, event) } }

@@ -108,7 +108,7 @@ through `releasePathDetailed` only.
 
 | Seam | Owner | Why |
 | --- | --- | --- |
-| `RunEndContentionFlush.flushUnresolvedConflicts` (was `PathReservationService.flushUnresolvedConflicts`) | `DefaultSimulationContext.run` | End-of-run only; it clears the tracking, and a mid-run call reintroduces the Issue #612 false-positive auto-pause. Since #1460 it is off the dispatcher-visible `PathReservationService`, on the `internal` kernel-side `RunEndContentionFlush`, so no module but `:core` can call it (`FlushUnresolvedConflictsReachTest`). The read-only snapshot of demand D1 is `ContentionQuery` (#1305). |
+| `RunEndContentionFlush.flushUnresolvedConflicts` (was `PathReservationService.flushUnresolvedConflicts`) | `DefaultSimulationContext.run` | End-of-run only; it clears the tracking, and a mid-run call reintroduces the Issue #612 false-positive auto-pause. Since #1460 it is off the dispatcher-visible `PathReservationService`: `DefaultPathReservationService` does not implement the `internal` `RunEndContentionFlush` (an override would stay public in the public class) but holds one as the internal `runEndContentionFlush`, which the context reads through the concrete service. No module but `:core` can call it (`FlushUnresolvedConflictsReachTest`, which also pins that the class has no public flush member). The read-only snapshot of demand D1 is `ContentionQuery` (#1305). |
 | `releasePath`, `unregister`, `unregisterBlock` | teardown and tests; `DefaultSimulationContext`; `Train.Tail` | Unconditional / wholesale / physical-progress driven (see the reconciliation above). |
 | `rollbackBlock` (`BlockRollbackStep`), `rollbackReservation` | `RouteReleaser`, reservation code (the facade's rollback left with it in #1460) | Undo a reservation that was never announced; they publish no release event. |
 | `emitBlockReleased`, the approach-lock deferral state (`approachLockedBlocks`, `approachLockDeferredUntil`) | `RouteReleaser` | Internal to a normal release: `emitBlockReleased` publishes both `BlockEvent.BlockReleased` and the legacy block-occupancy event, and the deferral state encodes the Issue #1050 booking window. Called alone they announce a release that did not happen or reopen the #1050 FATAL. |
@@ -280,7 +280,7 @@ A switch claim is checked at four levels, each for a different failure mode:
 4. `SwitchOwnershipTable.wouldBeStaleClaim` / `isStaleSwitchOwnership`, applied by `SwitchConfigurator.registerSwitches`
    (born-stale claims, #1173) and by `reclaimStaleSwitchOwnership` on every block release (#1103).
 
-Plus one step in the transaction, added by SP3.10 (#1465): the **commit-time re-check** at the top of
+Plus one step in the transaction, to be added by SP3.10 (#1465): the **commit-time re-check** at the top of
 `CandidateCommitter.registerAndFinalizeCandidate` checks `isOwnedByOtherTrain` for every running switch
 of the candidate against the precondition the request carries (SP3.1 #1456 Q4, Q7).
 

@@ -40,7 +40,8 @@ private val logger: KLogger = registryLogger
  * **No production writer since Issue #1460.** The four-condition interlocking facade, the only code
  * that registered flank claims, was deleted. The flank machinery ([registerFlankSwitches],
  * [demoteFlankClaim], the flank exemption of [isStaleSwitchOwnership]) stays as the kernel side of
- * flank protection on the service path (Goal 4), pinned by its tests until that writer exists.
+ * flank protection on the service path (Goal 4, #1501, which reuses [registerFlankSwitches]), pinned
+ * by its tests until that writer exists.
  *
  * **NOT thread-safe**, like the registry.
  *
