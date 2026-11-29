@@ -67,7 +67,6 @@ import cz.vutbr.fit.interlockSim.util.Util
 import cz.vutbr.fit.interlockSim.util.isPlatformInterrupt
 import cz.vutbr.fit.interlockSim.util.monotonicNanosKMP
 import cz.vutbr.fit.interlockSim.util.platformIdentityCode
-import cz.vutbr.fit.interlockSim.xml.NodeNameIndex
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
 import cz.ksimulantenbande.kdisco.SimulationEvent as KDiscoSimulationEvent
@@ -467,9 +466,10 @@ open class DefaultSimulationContext(
 			// Create base simulation context
 			val grid = editingContext.getRailWayNetGrid()
 			// A context built in code rejects what the XML load rejects: a blank switch's generated
-			// name held by another NodeCell (Issue #1534). Checked before the context exists, so a
+			// name held by another NodeCell (Issue #1534). An XML-loaded context passes trivially
+			// here, as the reader leaves no blank switches. Checked before the context exists, so a
 			// rejected network leaves no Koin scope behind.
-			NodeNameIndex.requireCodeBuiltNamesUnique(grid)
+			NodeNameCheck.requireCodeBuiltNamesUnique(grid)
 			val cols = grid.cols
 			val rows = grid.rows
 

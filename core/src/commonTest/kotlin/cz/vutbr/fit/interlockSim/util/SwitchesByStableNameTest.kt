@@ -30,7 +30,7 @@ import kotlin.test.Test
  *
  * A FALLBACK-involved name collision (#1516 review round, Copilot thread PRRT_kwDOQyJ9Cc68uzeu) is
  * no longer the scan's business: the context rejects it when it is made (Issue #1534). The two
- * collision pins of this class moved to `NodeNameIndexTest`, onto that shared check.
+ * collision pins of this class moved to `NodeNameCheckTest`, onto that shared check.
  */
 class SwitchesByStableNameTest : CommonKoinTestBase() {
 	@Test

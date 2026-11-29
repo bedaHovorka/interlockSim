@@ -1,6 +1,7 @@
 package cz.vutbr.fit.interlockSim.xml
 
 import cz.vutbr.fit.interlockSim.context.DefaultEditingContext
+import cz.vutbr.fit.interlockSim.context.NodeNameCheck
 import cz.vutbr.fit.interlockSim.context.RailwayNetGrid
 import cz.vutbr.fit.interlockSim.objects.cells.CellUtilities
 import cz.vutbr.fit.interlockSim.objects.cells.InOut
@@ -235,7 +236,7 @@ class XmlContextReader {
 	) {
 		try {
 			// The one NodeCell-wide check a context built in code also runs (Issue #1534).
-			NodeNameIndex.requireGeneratedNamesUnique(ctx.getRailWayNetGrid(), generatedNames, NodeNameIndex.XML_FIX)
+			NodeNameCheck.requireGeneratedNamesUnique(ctx.getRailWayNetGrid(), generatedNames, NodeNameCheck.XML_FIX)
 		} catch (e: IllegalArgumentException) {
 			ctx.close()
 			throw e
