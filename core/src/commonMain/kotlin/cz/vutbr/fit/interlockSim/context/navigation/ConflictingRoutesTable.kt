@@ -77,8 +77,11 @@ internal data class TableRoute(
 	val entries: List<Point>,
 	val switches: Map<String, RailSwitch.Conf>
 ) {
-	/** The route key `from→to[sw1:POS,sw2:POS…]` (spec #1487 Question 2). */
-	val key: String = "$from→$to[" + switches.entries.joinToString(",") { "${it.key}:${it.value}" } + "]"
+	/** The switch part of [key]: `name:POS,name:POS`, in `String` order. */
+	private val switchEntries: String = switches.entries.sortedBy { it.key }.joinToString(",") { "${it.key}:${it.value}" }
+
+	/** The route key `from→to[sw1:POS,sw2:POS…]` (spec #1487 Question 2), switches in `String` order. */
+	val key: String = "$from→$to[$switchEntries]"
 }
 
 /**
@@ -149,7 +152,11 @@ internal class ConflictingRoutesTable private constructor(
 
 	private val rowByPairKey: Map<String, ConflictRow> = rows.associateBy { it.pairKey }
 
-	/** The row of the pair ([keyA], [keyB]) in either order, or `null` when the two do not conflict. */
+	/**
+	 * The row of the pair ([keyA], [keyB]) in either order, or `null` when the two do not conflict.
+	 * Pair keys join the route keys with `|`, so keys must not contain it — the generator's signal and
+	 * InOut names on the shipped networks never do.
+	 */
 	fun conflictBetween(
 		keyA: String,
 		keyB: String
@@ -169,9 +176,11 @@ internal class ConflictingRoutesTable private constructor(
 		 * Derive the table of [environment], a freshly loaded context with no train, using [navigator]
 		 * for the route variants.
 		 *
-		 * @throws IllegalStateException on a derivation error: a duplicate or `"unknown"` section name,
-		 *   a collinear overlap or a pass-through section, a duplicate route key, or a route over one
-		 *   switch twice
+		 * @throws IllegalStateException on a derivation error: a graph block with a missing, duplicated
+		 *   or `"unknown"` section name, or an end-cell count other than two; a collinear overlap or a
+		 *   section that passes through a node cell; a route over a section that is no graph block; a
+		 *   separator with no name or grid location; a switch joining no position between two route
+		 *   legs; or a duplicated route key or one route over one switch twice
 		 */
 		fun derive(
 			environment: SimulationEnvironment,
@@ -295,7 +304,6 @@ internal class ConflictingRoutesTable private constructor(
 			return static is InOut ||
 				(
 					reached is OrientedPathSeparator &&
-						static !is RailSwitch &&
 						semaphoreFacesArrivalVia(environment, environment.toDynamic(reached) as OrientedPathSeparator, arrival) ==
 						true
 				)
