@@ -164,39 +164,32 @@ class StableElementNamesTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun aGeneratedSwitchNameCollidingWithAnEarlierExplicitNameFailsAtConstruction() {
+	fun aGeneratedSwitchNameCollidingWithAnEarlierExplicitNameFailsTheContext() {
 		// Copilot review (PRRT_kwDOQyJ9Cc68puGU): the fallback would name the blank switch at
 		// (20,10) SW_20_10, and that name is already the explicit name of the switch at (5,10) --
-		// the one the x-outer scan reaches first. The XML load rejects the match in
-		// requireGeneratedNamesUnique, so a context built in code must fail the same way, at
-		// construction time, instead of giving one name to two switches.
-		val ctx =
+		// the one the x-outer scan reaches first. The XML load rejects the match, so a context
+		// built in code fails the same way when it is made (Issue #1534: the check moved from the
+		// actuator port into DefaultSimulationContext.fromEditingContext), instead of giving one
+		// name to two switches.
+		assertFailure {
 			laneJunction(EXPLICIT_AT to COLLISION_NAME, COLLISION_AT to null)
-				.use { DefaultSimulationContext.fromEditingContext(it, get()) }
-				.tracked()
-		ctx.getInOuts()
-
-		assertFailure { DefaultNetworkActuatorPort(env = ctx) }
-			.isInstanceOf<IllegalArgumentException>()
+				.use { DefaultSimulationContext.fromEditingContext(it, get()).tracked() }
+		}.isInstanceOf<IllegalArgumentException>()
 			.message()
 			.isNotNull()
 			.contains(COLLISION_NAME, "RailSwitch at ${label(COLLISION_AT)}", label(EXPLICIT_AT))
 	}
 
 	@Test
-	fun aGeneratedSwitchNameCollidingWithALaterExplicitNameAlsoFailsAtConstruction() {
+	fun aGeneratedSwitchNameCollidingWithALaterExplicitNameAlsoFailsTheContext() {
 		// The mirror scan order: the blank switch at (5,10) claims the generated SW_5_10 first and
-		// the switch explicitly named SW_5_10 at (20,10) reaches the cache second. Last-wins would
-		// silently re-point the shared name at the explicit switch, so the mirror must fail too and
-		// the outcome must not depend on the order.
-		val ctx =
+		// the switch explicitly named SW_5_10 at (20,10) comes second. Last-wins would silently
+		// re-point the shared name at the explicit switch, so the mirror must fail too and the
+		// outcome must not depend on the order.
+		assertFailure {
 			laneJunction(EXPLICIT_AT to null, COLLISION_AT to MIRROR_NAME)
-				.use { DefaultSimulationContext.fromEditingContext(it, get()) }
-				.tracked()
-		ctx.getInOuts()
-
-		assertFailure { DefaultNetworkActuatorPort(env = ctx) }
-			.isInstanceOf<IllegalArgumentException>()
+				.use { DefaultSimulationContext.fromEditingContext(it, get()).tracked() }
+		}.isInstanceOf<IllegalArgumentException>()
 			.message()
 			.isNotNull()
 			.contains(MIRROR_NAME, "RailSwitch at ${label(EXPLICIT_AT)}", label(COLLISION_AT))

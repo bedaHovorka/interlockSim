@@ -7,14 +7,9 @@
  */
 package cz.vutbr.fit.interlockSim.util
 
-import assertk.assertFailure
 import assertk.assertThat
-import assertk.assertions.contains
 import assertk.assertions.containsExactly
-import assertk.assertions.isInstanceOf
-import assertk.assertions.isNotNull
 import assertk.assertions.isSameInstanceAs
-import assertk.assertions.message
 import cz.vutbr.fit.interlockSim.context.DefaultEditingContext
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -30,15 +25,12 @@ import org.koin.core.component.get
 import kotlin.test.Test
 
 /**
- * [switchesByStableName] (Issue #1468 review): the scan the perception port keys its switches by —
- * the XML name, or for a blank name the generated `SW_<x>_<y>` of the grid position. The actuator
- * port still scans its own rejecting cache (`DefaultNetworkActuatorPort.buildSwitchCache`); folding
- * that scan onto this helper is a recorded follow-up of the #1516 review round.
+ * [switchesByStableName] (Issue #1468 review): the scan both network ports key their switches by --
+ * the XML name, or for a blank name the generated `SW_<x>_<y>` of the grid position.
  *
- * A FALLBACK-involved name collision fails the scan (#1516 review round, Copilot thread
- * PRRT_kwDOQyJ9Cc68uzeu): a blank switch whose generated name meets a name indexed earlier throws
- * at list construction, and so does an explicit name that arrives after a generated one — the same
- * diagnostic the actuator's scan throws, so one message fragment pins both rejections.
+ * A FALLBACK-involved name collision (#1516 review round, Copilot thread PRRT_kwDOQyJ9Cc68uzeu) is
+ * no longer the scan's business: the context rejects it when it is made (Issue #1534). The two
+ * collision pins of this class moved to `NodeNameIndexTest`, onto that shared check.
  */
 class SwitchesByStableNameTest : CommonKoinTestBase() {
 	@Test
@@ -61,50 +53,21 @@ class SwitchesByStableNameTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun aGeneratedSwitchNameCollidingWithAnEarlierExplicitNameFailsAtListConstruction() {
-		// Copilot thread PRRT_kwDOQyJ9Cc68uzeu: the blank switch at (30,30) generates SW_30_30,
-		// which is already the explicit name of the switch at (10,30) -- the one the x-outer scan
-		// reaches first. The actuator's scan rejects this shape at construction (Issue #1473), so
-		// the perception-side scan must reject it at list construction instead of listing two
-		// switches under one name.
+	fun twoBlankSwitchesAreListedUnderTheirOwnPositionFormsInScanOrder() {
+		// Issue #1534: the scan no longer rejects; it lists every switch under its stable name.
 		val ctx =
-			laneJunction(EXPLICIT_AT to COLLISION_NAME, BLANK_AT to null)
+			laneJunction(FIRST_BLANK_AT to null, SECOND_BLANK_AT to null)
 				.use { DefaultSimulationContext.fromEditingContext(it, get()) }
 				.tracked()
-		ctx.getInOuts()
 
-		assertFailure { ctx.getRailWayNetGrid().switchesByStableName() }
-			.isInstanceOf<IllegalArgumentException>()
-			.message()
-			.isNotNull()
-			.contains(COLLISION_NAME, "RailSwitch at ${label(BLANK_AT)}", label(EXPLICIT_AT), FIX_HINT)
-	}
-
-	@Test
-	fun aGeneratedSwitchNameCollidingWithALaterExplicitNameAlsoFailsAtListConstruction() {
-		// The mirror scan order (all collision outcomes must be order-independent, as the actuator's
-		// mirror pin of Issue #1473 is): the blank switch at (20,30) claims the generated SW_20_30
-		// first, and the switch explicitly named SW_20_30 at (40,30) reaches the scan second.
-		// Last-wins would silently re-point the shared name at the explicit switch, so the mirror
-		// must fail too.
-		val ctx =
-			laneJunction(MIRROR_BLANK_AT to null, MIRROR_EXPLICIT_AT to MIRROR_NAME)
-				.use { DefaultSimulationContext.fromEditingContext(it, get()) }
-				.tracked()
-		ctx.getInOuts()
-
-		assertFailure { ctx.getRailWayNetGrid().switchesByStableName() }
-			.isInstanceOf<IllegalArgumentException>()
-			.message()
-			.isNotNull()
-			.contains(MIRROR_NAME, "RailSwitch at ${label(MIRROR_BLANK_AT)}", label(MIRROR_EXPLICIT_AT), FIX_HINT)
+		assertThat(ctx.getRailWayNetGrid().switchesByStableName().map { it.first })
+			.containsExactly(GeneratedElementName.switchAt(FIRST_BLANK_AT), GeneratedElementName.switchAt(SECOND_BLANK_AT))
 	}
 
 	/**
 	 * A straight `entry → switch(es) → exit` lane on one shared row whose switches carry the
-	 * [placements] names at their grid positions, `null` for blank (the fallback case under
-	 * test). The lane mirrors the shape of `StableElementNamesTest.laneJunction`, with the same
-	 * one-row wiring so every collision party sits on one joined track.
+	 * [placements] names at their grid positions, `null` for blank. The shape of
+	 * `StableElementNamesTest.laneJunction`.
 	 */
 	private fun laneJunction(vararg placements: Pair<Point, String?>): DefaultEditingContext {
 		val row = placements.first().first.y
@@ -131,28 +94,7 @@ class SwitchesByStableNameTest : CommonKoinTestBase() {
 		/** The gap between a lane's InOut and its nearest switch, in columns. */
 		const val LANE_MARGIN = 4
 
-		/** The blank switch of the first pin: its position form meets the explicit holder scanned before it. */
-		val BLANK_AT = Point(30, 30)
-
-		/** The explicit holder of [BLANK_AT]'s generated form, reached by the scan first. */
-		val EXPLICIT_AT = Point(10, 30)
-
-		/** The generated form of [BLANK_AT], held explicitly by the switch at [EXPLICIT_AT]. */
-		val COLLISION_NAME = GeneratedElementName.switchAt(BLANK_AT)
-
-		/** The mirror pin's blank switch: it indexes its position form before [MIRROR_EXPLICIT_AT]. */
-		val MIRROR_BLANK_AT = Point(20, 30)
-
-		/** The mirror pin's explicit holder of that form, reached by the scan second. */
-		val MIRROR_EXPLICIT_AT = Point(40, 30)
-
-		/** The generated form of [MIRROR_BLANK_AT], held explicitly by the switch at [MIRROR_EXPLICIT_AT]. */
-		val MIRROR_NAME = GeneratedElementName.switchAt(MIRROR_BLANK_AT)
-
-		/** The rejection's tail, shared with the actuator's construction diagnostic (Issue #1473). */
-		const val FIX_HINT = "explicit name in code or move it to another position"
-
-		/** The position label of the generated-name diagnostics, `(<x>,<y>)`. */
-		private fun label(at: Point): String = "(${at.x},${at.y})"
+		val FIRST_BLANK_AT = Point(10, 30)
+		val SECOND_BLANK_AT = Point(30, 30)
 	}
 }

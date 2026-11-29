@@ -234,7 +234,8 @@ class XmlContextReader {
 		generatedNames: Map<Point, String>
 	) {
 		try {
-			requireGeneratedNamesUnique(ctx, generatedNames)
+			// The one NodeCell-wide check a context built in code also runs (Issue #1534).
+			NodeNameIndex.requireGeneratedNamesUnique(ctx.getRailWayNetGrid(), generatedNames, NodeNameIndex.XML_FIX)
 		} catch (e: IllegalArgumentException) {
 			ctx.close()
 			throw e
@@ -250,34 +251,6 @@ class XmlContextReader {
 			}
 		}
 	}
-
-	/**
-	 * Fails the load when a generated semaphore or switch name is also the explicit name of another
-	 * element: a dispatcher could not tell the two apart. The message names both positions.
-	 */
-	private fun requireGeneratedNamesUnique(
-		ctx: DefaultEditingContext,
-		generatedNames: Map<Point, String>
-	) {
-		if (generatedNames.isEmpty()) return
-		val positionByGeneratedName = generatedNames.entries.associate { (position, name) -> name to position }
-		// The editing grid also holds TrackBlockPart cells despite its NodeCell type argument.
-		val grid: RailwayNetGrid<*> = ctx.getRailWayNetGrid()
-		val clash =
-			grid.firstOrNull { (position, cell) ->
-				position !in generatedNames && cell is NodeCell && cell.getName() in positionByGeneratedName
-			} ?: return
-		val name = (clash.value as NodeCell).getName()
-		val generatedPosition = positionByGeneratedName.getValue(name)
-		val element = if (grid[generatedPosition] is RailSwitch) "RailSwitch" else "RailSemaphore"
-		throw IllegalArgumentException(
-			"The unnamed $element at ${format(generatedPosition)} gets the generated name $name, " +
-				"which is already the name of the element at ${format(clash.key)}; " +
-				"give the $element at ${format(generatedPosition)} a name attribute in the XML"
-		)
-	}
-
-	private fun format(position: Point): String = "(${position.x},${position.y})"
 
 	/**
 	 * A switch without a `name` attribute is named [GeneratedElementName.switchAt] its [position]
