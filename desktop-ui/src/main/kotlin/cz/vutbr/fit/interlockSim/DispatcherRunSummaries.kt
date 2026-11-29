@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.progress
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toUnfinishedRunOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.scope.Scope
@@ -154,13 +155,16 @@ object DispatcherRunSummaries {
 	 *   so the report never pools wall time across networks (Issue #1306). A GUI run passes its
 	 *   example name, or [fileRunName] of the XML file it ran (Issue #1328); `null` when the caller
 	 *   does not know it.
+	 * @param processFailure The process failure that ended the run (Issue #1112), persisted as
+	 *   [DispatcherRunSnapshot.processFailure]; `null` when no process failed.
 	 * @return what was recorded, including the file written (`null` if this context has no
 	 *   dispatcher recorder or store, or the run was already persisted).
 	 */
 	fun finishAndPersist(
 		scope: Scope,
 		cause: RunEndCause,
-		example: String? = null
+		example: String? = null,
+		processFailure: ProcessFailure? = null
 	): Persisted {
 		val outcome = railwayOutcomeFrom(scope)
 		val effectiveCause = starvationAdjusted(cause, outcome)
@@ -212,7 +216,11 @@ object DispatcherRunSummaries {
 			return Persisted(null, effectiveCause, outcome)
 		}
 		return try {
-			Persisted(store.write(withDispatcherArm(scope, snapshot).copy(example = example)), effectiveCause, outcome)
+			Persisted(
+				store.write(withDispatcherArm(scope, snapshot).copy(example = example, processFailure = processFailure)),
+				effectiveCause,
+				outcome
+			)
 		} catch (e: IOException) {
 			// A run whose measurement file cannot be written is a lost data point, not a failed
 			// simulation: the run itself completed and its console summary is already logged. #847's
@@ -241,9 +249,10 @@ object DispatcherRunSummaries {
 	 *
 	 * ## Only NATURAL_COMPLETION is adjusted
 	 *
-	 * [RunEndCause.MANUAL_STOP], [RunEndCause.TERMINATED_EARLY], [RunEndCause.TIMEOUT_ABORT] and
-	 * [RunEndCause.CRASH] already say something more specific about why the run ended, and all four
-	 * already yield `completedNaturally = false`. Overwriting them would lose information and gain
+	 * [RunEndCause.MANUAL_STOP], [RunEndCause.TERMINATED_EARLY], [RunEndCause.TIMEOUT_ABORT],
+	 * [RunEndCause.CRASH], [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND] already say
+	 * something more specific about why the run ended, and all of them already yield
+	 * `completedNaturally = false`. Overwriting them would lose information and gain
 	 * nothing.
 	 *
 	 * A short run that had no time to complete a journey is reported as starved, which is the

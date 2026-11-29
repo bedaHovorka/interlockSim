@@ -9,10 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
+import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.util.currentSimulationTimeOrNull
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -82,6 +84,16 @@ class SimulationRunner(
 
 	@Volatile
 	private var simThread: Thread? = null
+
+	/**
+	 * The failure that ended the latest run (Issue #1112): the process failure or kernel retry bound
+	 * `context.run()` threw, itself or as suppressed by a run-end cancellation ([RunFailureEnd.failureOf]), kept so the GUI records the run as failed instead of
+	 * as a natural completion; `null` when the run ended without one. Written by the simulation thread before
+	 * it ends, so a reader that saw [isRunning] turn `false` sees it.
+	 */
+	@Volatile
+	var lastFailure: SimulationException? = null
+		private set
 
 	/**
 	 * One paced gap between two events: the run sleeps [sleepNanos] from [startNanos] while the
@@ -270,6 +282,7 @@ class SimulationRunner(
 				logger.debug { "start() ignored — simulation thread already alive" }
 				return
 			}
+			lastFailure = null
 			val thread =
 				Thread(
 					@Suppress("TooGenericExceptionCaught") {
@@ -279,6 +292,8 @@ class SimulationRunner(
 							logger.debug { "Simulation thread interrupted: ${e.message}" }
 							Thread.currentThread().interrupt()
 						} catch (t: Throwable) {
+							// Also a failure a run-end cancellation carries as suppressed (Issue #1324), as headless.
+							lastFailure = RunFailureEnd.failureOf(t)
 							logger.error(t) { "Simulation thread terminated unexpectedly" }
 						} finally {
 							// Issue #1032 review follow-up (PR #1071): clear the dispatcher-agent

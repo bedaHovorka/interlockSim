@@ -59,7 +59,11 @@ enum class RunOutcome(
  * - [RunOutcome.NOT_STARTED] → [RunEndCause.CRASH] — setup failed, so no simulation ran.
  *   Unreachable in practice, since nothing is persisted when no context was built.
  *
- * @since Issue #847 round 4 (PR #891); updated Issue #909 (disambiguate TERMINATED_EARLY)
+ * [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND] (Issue #1112) are not produced here:
+ * a run a process failure or the kernel's retry bound ended exits as [RunOutcome.TERMINATED_EARLY], and
+ * `Main.runAndReport`, which caught the failure, records the more specific cause in the run JSON.
+ *
+ * @since Issue #847 round 4 (PR #891); updated Issue #909 (disambiguate TERMINATED_EARLY), Issue #1112
  */
 fun RunOutcome.toRunEndCause(): RunEndCause =
 	when (this) {

@@ -18,17 +18,18 @@ import cz.vutbr.fit.interlockSim.exceptions.SimulationException
  * then throws [throwable]. Activate it from a main process (`activate(FaultInjectionProcessFixture(...))`)
  * to get a run in which one process dies while the others go on.
  *
- * Today's engine reports a process that threw like one that ended: the throw reaches the thread's
- * `UncaughtExceptionHandler` (see `UncaughtSimulationExceptions`, JVM) and the run continues. The run
- * outcome of such a failure is Issue #1112's job; this fixture only supplies the fault.
+ * Under a simulation context the fault ends the run (Issue #1112): the context's kDisco
+ * `onProcessFailure` listener records it, stops the kernel at [failAt] and `run()` throws a
+ * `ProcessFailedException` around it. A bare kDisco `Simulation` with no such listener still hands the
+ * throw to the thread's `UncaughtExceptionHandler` (see `UncaughtSimulationExceptions`, JVM) and goes on.
  *
  * **Kotlin/Native:** there is no thread `UncaughtExceptionHandler` there, and an uncaught process
- * exception kills the whole test process. A test that runs on linuxX64 must therefore configure the
- * fixture to throw a `CancellationException` (kDisco absorbs it as process control), as `:core`'s
- * `FaultInjectionProcessFixtureThrowTimeTest` does; it then pins the throw time through
- * [thrownAtTime]. The default fault is for JVM tests that record the escape. That absorption runs on
- * every target: on the JVM too, a configured `CancellationException` stays invisible to
- * `UncaughtSimulationExceptions`.
+ * exception kills the whole test process. Under a context the default fault is handled and is safe on
+ * linuxX64 (`:core`'s `ProcessFailureRunEndTest`); a test that runs the fixture on a bare `Simulation`
+ * must configure it to throw a `CancellationException` (kDisco absorbs it as process control), as
+ * `:core`'s `FaultInjectionProcessFixtureThrowTimeTest` does; it then pins the throw time through
+ * [thrownAtTime]. That absorption runs on every target: a configured `CancellationException` is not a
+ * failure of the run either.
  *
  * The default FATAL fault is built when it is thrown, at time [failAt], so its model time
  * (`SimulationException.time`) equals [failAt]. A read of [throwable] before that returns a preview
