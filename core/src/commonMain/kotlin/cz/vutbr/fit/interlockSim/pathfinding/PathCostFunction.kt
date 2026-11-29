@@ -77,3 +77,22 @@ object PathCostFunctions {
 			if (maxSpeed > 0.0) section.length() / maxSpeed else Double.POSITIVE_INFINITY
 		}
 }
+
+/**
+ * Total cost of [sections] entered from [start]: walks them in order and passes the entry separator
+ * of each section to [costFunction]. The one cost both [DefaultAutomaticPathFindingService.findAllPaths]
+ * and [DefaultRouteFinder] sort by (Issue #1462).
+ */
+internal fun directionalCost(
+	sections: List<TrackSection>,
+	start: PathSeparator,
+	costFunction: PathCostFunction
+): Double {
+	var totalCost = 0.0
+	var currentSeparator = start
+	for (section in sections) {
+		totalCost += costFunction.cost(section, currentSeparator)
+		currentSeparator = section.getSecondEnd(currentSeparator)
+	}
+	return totalCost
+}
