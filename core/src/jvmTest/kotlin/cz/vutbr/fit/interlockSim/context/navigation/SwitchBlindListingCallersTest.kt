@@ -43,7 +43,8 @@ class SwitchBlindListingCallersTest {
 	private companion object {
 		/**
 		 * Main source roots: the canonical repository-relative path mapped to its spelling when Gradle runs
-		 * the tests from the `core` directory; the first existing spelling wins.
+		 * the tests from the `core` directory; the first existing spelling wins. Hand-listed: a new module
+		 * or source set must be added here, or the scan does not see it.
 		 */
 		val SOURCE_ROOTS =
 			mapOf(
@@ -57,7 +58,8 @@ class SwitchBlindListingCallersTest {
 				"fast-sim/src/linuxX64Main/kotlin" to "../fast-sim/src/linuxX64Main/kotlin"
 			)
 
-		val LISTING_CALL = Regex("""\bfindAllTopologicalPaths\s*\(""")
+		/** A call, or a function reference (`navigator::findAllTopologicalPaths`) that a call site can take. */
+		val LISTING_CALL = Regex("""\bfindAllTopologicalPaths\s*\(|::findAllTopologicalPaths\b""")
 		val LISTING_DECLARATION = Regex("""\bfun\s+findAllTopologicalPaths\s*\(""")
 
 		/** The files allowed to call the listing, each with its reason. */
@@ -112,14 +114,16 @@ class SwitchBlindListingCallersTest {
 	}
 
 	@Test
-	@DisplayName("a declaration and a comment are not calls, a call is")
+	@DisplayName("a declaration and a comment are not calls, a call and a function reference are")
 	fun scannerSeesCallsOnly() {
 		val declaration = SourceScan.codeLines(listOf("\toverride fun findAllTopologicalPaths("))
 		val comment = SourceScan.codeLines(listOf("\tval x = 1 // was findAllTopologicalPaths(a, b)"))
 		val call = SourceScan.codeLines(listOf("\t\t.findAllTopologicalPaths(start, target)"))
+		val reference = SourceScan.codeLines(listOf("\t\tval listing = navigator::findAllTopologicalPaths"))
 
 		assertThat(callsTheListing(declaration), "declaration").isFalse()
 		assertThat(callsTheListing(comment), "comment").isFalse()
 		assertThat(callsTheListing(call), "call").isTrue()
+		assertThat(callsTheListing(reference), "function reference").isTrue()
 	}
 }

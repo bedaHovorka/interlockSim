@@ -212,7 +212,7 @@ internal class ReservationTargetDiscovery(
 		// interlocking would refuse under SI-5. Only here: evaluateTargets also serves the exit
 		// probe isAnyNextTargetAvailable, which keeps its block-only answer.
 		val candidates =
-			evaluateTargets(dynamicStart, targets, ownerTrainId)
+			evaluateTargets(dynamicStart, targets, ownerTrainId, failFastOverBudget = false)
 				.map { candidate ->
 					if (candidate.available) {
 						val fits = hasFreeSwitchCompatibleRoute(dynamicStart, candidate.separator, ownerTrainId)
@@ -259,7 +259,9 @@ internal class ReservationTargetDiscovery(
 
 		// Check if ANY semaphore has an available path: the sequence is lazy, so the targets after
 		// the first available one are never evaluated. The owner is not known on this probe path.
-		val available = evaluateTargets(start, semaphores, ownerTrainId = null).firstOrNull { it.available }
+		val available =
+			evaluateTargets(start, semaphores, ownerTrainId = null, failFastOverBudget = true)
+				.firstOrNull { it.available }
 		if (available != null) {
 			logger.debug {
 				"isPathToAnyNextSemaphoreAvailable: Path available to ${available.separator}"
@@ -284,14 +286,20 @@ internal class ReservationTargetDiscovery(
 	 * evaluated only when the sequence reaches it, in the order of [targets], once per iteration.
 	 * A caller that needs one answer stops early; a caller that needs them all materialises it.
 	 * It does not log, so each caller keeps its own vocabulary.
+	 *
+	 * @param failFastOverBudget passed on to [isPathAvailableFor]: `true` only for the probe
+	 *   [isAnyNextTargetAvailable] (Issue #1466); `false` for the candidate query, where an over-budget
+	 *   target reads as unavailable
 	 */
 	fun evaluateTargets(
 		start: PathSeparator,
 		targets: List<DynamicPathSeparator>,
-		ownerTrainId: String?
+		ownerTrainId: String?,
+		failFastOverBudget: Boolean
 	): Sequence<ReservationTargetCandidate> =
 		targets.asSequence().map { target ->
-			ReservationTargetCandidate(target, isPathAvailableFor(start, target, DEFAULT_MAX_PATH_DEPTH, ownerTrainId))
+			val available = isPathAvailableFor(start, target, DEFAULT_MAX_PATH_DEPTH, ownerTrainId, failFastOverBudget)
+			ReservationTargetCandidate(target, available)
 		}
 
 	/**
@@ -306,16 +314,20 @@ internal class ReservationTargetDiscovery(
 	 * the free k2 + a vB reversal while k1 is occupied), a false positive that steers target
 	 * selection onto the blocked track and deadlocks opposing trains.
 	 *
-	 * @throws RouteSearchBudgetExceededException when the search ran over its node budget, so no
-	 *   answer is known (Issue #1466, [probeRoutes])
+	 * @param failFastOverBudget `true` only for the availability probes `isPathAvailable` and
+	 *   `isPathToAnyNextSemaphoreAvailable` (Issue #1466): an over-budget search throws. `false` keeps
+	 *   the fail-closed reading, an over-budget pair is unavailable
+	 * @throws RouteSearchBudgetExceededException with [failFastOverBudget], when the search ran over its
+	 *   node budget, so no answer is known ([probeRoutes])
 	 */
 	fun isPathAvailableFor(
 		start: PathSeparator,
 		target: PathSeparator,
 		maxDepth: Int,
-		ownerTrainId: String?
+		ownerTrainId: String?,
+		failFastOverBudget: Boolean
 	): Boolean {
-		val candidatePaths = probeRoutes(start, target, maxDepth, failFastOverBudget = true)
+		val candidatePaths = probeRoutes(start, target, maxDepth, failFastOverBudget)
 
 		return candidatePaths.any { path -> areBlocksAvailable(path, ownerTrainId) }
 	}
@@ -329,6 +341,9 @@ internal class ReservationTargetDiscovery(
 	 * [RouteSearchBudgetExceededException] instead; without it, it answers the navigator's list (the
 	 * fail-closed discovery filter). A navigator that is not a [DefaultTopologyNavigator] (a test double)
 	 * has no structured outcome, so its list is the answer either way.
+	 *
+	 * The cast is a stop-gap: Issue #1464 owns the structured-result seam (it needs the [RouteSearch] in
+	 * `reservePath` too); until then a delegating test double keeps the old "blocked" reading over budget.
 	 */
 	private fun probeRoutes(
 		start: PathSeparator,

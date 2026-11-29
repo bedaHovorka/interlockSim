@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
 
 import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isTrue
@@ -81,6 +82,32 @@ class OverBudgetProbeTest : CommonKoinTestBase() {
 			.isInstanceOf(RouteSearchBudgetExceededException::class)
 			.prop(RouteSearchBudgetExceededException::start)
 			.isEqualTo(from.name)
+	}
+
+	@Test
+	fun findReservationTargetCandidatesOverBudgetIsEmptyAndDoesNotThrow() {
+		// The candidate query is an observation, not a probe: its discovery drops an over-budget target
+		// (fail-closed), so the dispatcher sees no candidate and the run goes on.
+		val ctx = context()
+		val from = ctx.getInOuts().first()
+		val service = serviceOver(ctx, DefaultTopologyNavigator(ctx, routeNodeBudget = TINY_BUDGET))
+
+		assertThat(service.findReservationTargetCandidates(from, ownerTrainId = null), name = "candidates over budget")
+			.isEmpty()
+	}
+
+	@Test
+	fun evaluatedTargetsOutsideTheProbesReadOverBudgetAsUnavailable() {
+		// Only the two probes fail fast; a target evaluated for the candidate query keeps the
+		// fail-closed reading, so the query cannot start throwing if its discovery ever keeps a target.
+		val ctx = context()
+		val (from, to) = ctx.getInOuts().toList()
+		val discovery = ReservationTargetDiscovery(DefaultTopologyNavigator(ctx, routeNodeBudget = TINY_BUDGET), ctx)
+
+		val evaluated =
+			discovery.evaluateTargets(from, listOf(to), ownerTrainId = null, failFastOverBudget = false).toList()
+
+		assertThat(evaluated.map { it.available }, name = "availability over budget").isEqualTo(listOf(false))
 	}
 
 	@Test

@@ -193,7 +193,8 @@ at cache write (same routes), nothing the sweep exercises.
    `findShortestTopologicalDistance` was dead (`DefaultTopologyNavigator` overrides it with a Dijkstra
    search) and is removed; the navigator's `findCandidatePaths` had no production caller and no open
    issue needs it, so it is removed from `TopologyNavigator` and `DefaultTopologyNavigator`, and its
-   tests build their candidates with `PathCandidate.fromRoute` over `findAllSwitchConstrainedPaths`.
+   tests build their candidates from `findAllSwitchConstrainedPaths` with a test helper (the candidate
+   pipeline is dormant, Issue #978).
    No `:core` main code calls `findAllTopologicalPaths` now; the tripwire
    `SwitchBlindListingCallersTest` pins the one caller left in a main source set, the shared test
    utility `topologicalPathBlocks` in `:core-test`. The same leaf closes the probe half of demand 3:

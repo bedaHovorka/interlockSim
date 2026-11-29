@@ -37,6 +37,7 @@ import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.switchConstrainedCandidates
 import cz.vutbr.fit.interlockSim.util.Point
 import cz.vutbr.fit.interlockSim.util.Util
 import io.mockk.every
@@ -83,17 +84,6 @@ class PathCommandTranslatorTest : KoinTestBase() {
 
 	private lateinit var context: SimulationContext
 	private lateinit var navigator: TopologyNavigator
-
-	/**
-	 * The candidates of every switch-legal route from [start] to [target] (the bounded search). Until
-	 * Issue #1466 this suite read the navigator's `findCandidatePaths`, a wrapper of the unbounded
-	 * switch-blind listing with no production caller.
-	 */
-	private fun candidatesOf(
-		start: PathSeparator,
-		target: PathSeparator
-	): List<PathCandidate> =
-		navigator.findAllSwitchConstrainedPaths(start, target).map { PathCandidate.fromRoute(start, it) }
 
 	// vyhybna.xml element coords (same as ShuntingLoop companion constants)
 	private lateinit var zA: DynamicRailSemaphore // (14,8) entry semaphore
@@ -149,7 +139,7 @@ class PathCommandTranslatorTest : KoinTestBase() {
 		target: DynamicRailSemaphore,
 		wantConf: RailSwitch.Conf
 	): PathCandidate {
-		val candidates = candidatesOf(start, target)
+		val candidates = navigator.switchConstrainedCandidates(start, target)
 		check(candidates.isNotEmpty()) { "No candidate path from ${start.name} to ${target.name}" }
 		return candidates.first { candidate ->
 			val commands = PathCommandTranslator.translate("train1", start, candidate, context)
@@ -267,7 +257,7 @@ class PathCommandTranslatorTest : KoinTestBase() {
 		@DisplayName("start is DynamicInOut — no signal command emitted")
 		fun noSignalCommandForInOut() {
 			// Path from InOut A (not a semaphore) to zA
-			val candidates = candidatesOf(inOutA, zA)
+			val candidates = navigator.switchConstrainedCandidates(inOutA, zA)
 			check(candidates.isNotEmpty()) { "No path from InOutA to zA" }
 			val candidate = candidates.first()
 
@@ -374,7 +364,7 @@ class PathCommandTranslatorTest : KoinTestBase() {
 		fun terminalSwitchIsNotConfigured() {
 			// Path zA → vA: vA is the terminal separator (no outgoing section), so the
 			// nextSection == null guard skips it even though it is a DynamicRailSwitch.
-			val candidates = candidatesOf(zA, vA)
+			val candidates = navigator.switchConstrainedCandidates(zA, vA)
 			check(candidates.isNotEmpty()) { "No candidate path from zA to vA" }
 			val candidate = candidates.first()
 
@@ -395,7 +385,7 @@ class PathCommandTranslatorTest : KoinTestBase() {
 			// SetSwitchPosition (the dispatcher's permissive request assumes the train already
 			// occupies start); only the mid-path switch vB is commanded. No signal is emitted
 			// because the start is not a semaphore.
-			val candidates = candidatesOf(vA, zB)
+			val candidates = navigator.switchConstrainedCandidates(vA, zB)
 			check(candidates.isNotEmpty()) { "No candidate path from vA to zB" }
 			val candidate = candidates.first()
 

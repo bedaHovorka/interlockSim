@@ -47,9 +47,11 @@ private val logger = KotlinLogging.logger {}
  *
  * ## SP2b.3 (Issue #558)
  *
- * SP2b.3 is the "command generation" step in the SP2b dispatcher pipeline:
+ * SP2b.3 is the "command generation" step in the SP2b dispatcher pipeline, dormant (Issue #978):
+ * no production step enumerates its candidates (the navigator's `findCandidatePaths` was removed in
+ * Issue #1466); its test builds them from switch-constrained routes.
  * ```
- * TopologyNavigator.findAllSwitchConstrainedPaths() + PathCandidate.fromRoute()
+ * candidate paths (no production enumeration step)
  *   → CandidatePathRuleEngine.select()       [SP2b.2 — Issue #557]
  *   → PathCommandTranslator.translate()      [SP2b.3 — Issue #558]
  *   → SetSwitchPosition × N  ─╮
