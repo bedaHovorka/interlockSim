@@ -82,15 +82,21 @@ object StaleTailReclaimHarness {
 		val meteredPartialReleaseCount: Int,
 		val barrierTimedOut: Boolean,
 		val driverFailure: Throwable?,
-		/** Exceptions a simulation process let escape — a FATAL kills the process, not the run. */
+		/**
+		 * Exceptions that reached the thread's uncaught-exception handler. Since Issue #1112 a FATAL in a
+		 * simulation process ends the run and `context.run()` throws it as a `ProcessFailedException`, so
+		 * this stays empty unless kDisco could not report a failure to the context.
+		 */
 		val uncaught: List<Throwable>
 	)
 
 	/**
 	 * Wires the stack onto a fresh [ShuntingLoop] over [context], runs the context to
-	 * completion, and returns the [Outcome]. A FATAL inside a train process does NOT propagate out
-	 * of `context.run()` — the process dies and the run goes on — so it is recorded through
-	 * [UncaughtSimulationExceptions] and reported in [Outcome.uncaught].
+	 * completion, and returns the [Outcome]. Until Issue #1112 a FATAL inside a train process did not
+	 * propagate out of `context.run()` (the process died and the run went on), so it was recorded through
+	 * [UncaughtSimulationExceptions]; since #1112 it ends the run and propagates from here as a
+	 * `ProcessFailedException`, failing the caller loudly. [Outcome.uncaught] keeps recording whatever
+	 * still reaches the uncaught-exception handler.
 	 *
 	 * @param staleAfterSimSeconds the sweeper's staleness threshold; the shipped default reclaims
 	 *   nothing inside a short run, so callers pass an aggressive value on purpose.

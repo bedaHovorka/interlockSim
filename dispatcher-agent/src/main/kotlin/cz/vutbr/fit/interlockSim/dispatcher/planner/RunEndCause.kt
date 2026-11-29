@@ -68,5 +68,31 @@ enum class RunEndCause {
 	TIMEOUT_ABORT,
 
 	/** An unhandled exception or fatal error ended the run abnormally. */
-	CRASH
+	CRASH,
+
+	/**
+	 * A simulation process died of a plain failure, so the simulation context stopped the run at the model
+	 * time of the failure and recorded [DispatcherRunSnapshot.processFailure] (Issue #1112); the main
+	 * process's death (Issue #1361) is one case of it.
+	 *
+	 * Distinct from [CRASH]: the run itself ran, its run end was delivered and its run record is complete up
+	 * to the failure, and the failure is named. A [CRASH] is a run nothing recorded, the sweep driver's
+	 * verdict on a child that died. Distinct from [TERMINATED_EARLY]: the run did not drain or stop short on
+	 * its own, a defect ended it.
+	 *
+	 * @since Issue #1112 (schema version 18)
+	 */
+	PROCESS_FAILED,
+
+	/**
+	 * The kernel's continuous integration restarted more often in a row than its retry bound allows
+	 * (kDisco#85), so `Simulation.run` gave up (Issue #1112). No process failed.
+	 *
+	 * Distinct from [CRASH] for the same reason as [PROCESS_FAILED]: the run ran, its run end was delivered
+	 * and its record exists; the engine named why it stopped. Distinct from [PROCESS_FAILED]: the model's
+	 * continuous part, not one process, could not advance the clock.
+	 *
+	 * @since Issue #1112 (schema version 18)
+	 */
+	ENGINE_RETRY_BOUND
 }

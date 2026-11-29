@@ -139,10 +139,24 @@ class RunPerformanceReportTest {
 		assertThat(md).contains(
 			"- Kernel only (run record): slowest 16.00 s; 1 of 2 measured runs over 15 s; total 17.50 s of 180 s"
 		)
-		assertThat(md).contains(
-			"- Aborted runs (TIMEOUT_ABORT or CRASH): 1, without a kernel wall; their whole-run wall is in the Whole run line"
-		)
+		assertThat(md).contains(ABORTED_LINE_PREFIX + "1" + ABORTED_LINE_SUFFIX)
 		assertThat(performanceCells(md, ExampleNames.SHUNTING_LOOP)[EXAMPLE_COLUMN + 2], "measured runs").isEqualTo("2")
+	}
+
+	@Test
+	fun `a run that a process failure or the kernel retry bound ended counts as aborted - Issue 1112`() {
+		val md =
+			render(
+				listOf(
+					run("s1", ExampleNames.SHUNTING_LOOP, wallSeconds = 1.5, reservePathCalls = 30L, processWallSeconds = 2.0),
+					run("f1", ExampleNames.SHUNTING_LOOP, wallSeconds = 0.5, reservePathCalls = 3L, processWallSeconds = 1.0)
+						.copy(endCause = RunEndCause.PROCESS_FAILED),
+					run("r1", ExampleNames.SHUNTING_LOOP, wallSeconds = 0.5, reservePathCalls = 0L, processWallSeconds = 1.0)
+						.copy(endCause = RunEndCause.ENGINE_RETRY_BOUND)
+				)
+			)
+
+		assertThat(md).contains(ABORTED_LINE_PREFIX + "2" + ABORTED_LINE_SUFFIX)
 	}
 
 	private companion object {
@@ -150,5 +164,8 @@ class RunPerformanceReportTest {
 		const val EXAMPLE_COLUMN = 11
 		const val PERFORMANCE_COLUMNS = 21
 		const val UNNAMED = "(unnamed)"
+		const val ABORTED_LINE_PREFIX = "- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED or ENGINE_RETRY_BOUND): "
+		const val ABORTED_LINE_SUFFIX =
+			"; a TIMEOUT_ABORT or CRASH run has no kernel wall, every whole-run wall is in the Whole run line"
 	}
 }

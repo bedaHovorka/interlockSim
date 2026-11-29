@@ -10,10 +10,12 @@
 package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
@@ -38,6 +40,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * Since #1361 such a run ends with a failure from `run()` instead of spinning. The example mode must
  * still report it as a run that ended early -- [RunOutcome.TERMINATED_EARLY], the one outcome `main`
  * exits non-zero on -- and persist its run JSON, so a sweep records the run instead of finding no file.
+ * Since Issue #1112 that JSON records the end cause [RunEndCause.PROCESS_FAILED] and the failure itself
+ * (owner ruling 2026-11-28; it was [RunEndCause.TERMINATED_EARLY]).
  * The run record exists: the context delivers the run end before it throws.
  *
  * Since #1324 a run-end listener's kDisco process control also leaves `run()`, taking the run's own
@@ -66,7 +70,7 @@ class MainRunExampleMainProcessFailureTest : KoinTestBase() {
 
 	@Test
 	@Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-	fun `a run whose main process dies reports TERMINATED_EARLY and writes its run JSON`(
+	fun `a run whose main process dies exits as terminated early and writes its run JSON as PROCESS_FAILED`(
 		@TempDir root: Path
 	) {
 		val name = ExampleNames.MULTI_TRAIN_LOOP
@@ -79,14 +83,18 @@ class MainRunExampleMainProcessFailureTest : KoinTestBase() {
 		// The one non-zero exit code `main` forces (PR #1419): the sweep's caller sees 1.
 		assertThat(outcome.exitCode, name = "exit code").isEqualTo(1)
 		val snapshot = DefaultRunSnapshotStore(root).readAll(root).single()
-		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.TERMINATED_EARLY)
+		// Owner ruling 2026-11-28 (Issue #1112): the run JSON names the process failure, the exit code stays 1.
+		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.PROCESS_FAILED)
+		assertThat(snapshot.processFailure?.exceptionType, name = "failure type").isEqualTo("IllegalStateException")
+		assertThat(CleanRunRule.violations(snapshot), name = "clean-run violations")
+			.contains(CleanRunRule.Violation.NOT_NATURAL_COMPLETION)
 		assertThat(snapshot.railwayOutcome.endClassification, name = "end classification")
 			.isEqualTo(RunEndClassification.TERMINATED_EARLY)
 	}
 
 	@Test
 	@Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-	fun `a run whose main process failed and whose run-end listener cancelled still reports TERMINATED_EARLY`(
+	fun `a run whose main process failed and whose run-end listener cancelled still reports PROCESS_FAILED`(
 		@TempDir root: Path
 	) {
 		val name = ExampleNames.MULTI_TRAIN_LOOP
@@ -99,7 +107,7 @@ class MainRunExampleMainProcessFailureTest : KoinTestBase() {
 		assertThat(outcome, name = "outcome").isEqualTo(RunOutcome.TERMINATED_EARLY)
 		assertThat(outcome.exitCode, name = "exit code").isEqualTo(1)
 		val snapshot = DefaultRunSnapshotStore(root).readAll(root).single()
-		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.TERMINATED_EARLY)
+		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.PROCESS_FAILED)
 	}
 
 	@Test

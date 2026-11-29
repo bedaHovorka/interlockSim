@@ -21,6 +21,7 @@ import assertk.assertions.prop
 import cz.ksimulantenbande.kdisco.DiscoException
 import cz.ksimulantenbande.kdisco.Process
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
@@ -48,9 +49,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * failure, the assertions are on the outcome. On red the spinning thread outlives the timeout (JUnit cannot
  * stop it); that is harmless, it holds no growing state and ends with the test JVM.
  *
- * PR #1419 pins the recording listener around it: a non-main process's death is not a run failure, a
- * failure after the end-time announce revokes the announce, and a [ShuntingLoop] main process reports
- * itself not live by the time `run()` throws.
+ * PR #1419 pins the recording listener around it: a failure after the end-time announce revokes the announce, and a [ShuntingLoop] main process reports
+ * itself not live by the time `run()` throws. Since Issue #1112 the same recording covers every process: a
+ * non-main process's death ends the run too, and the main-process case is its [MainProcessFailedException].
  */
 @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class MainProcessFailureRunEndTest : KoinTestBase() {
@@ -89,9 +90,9 @@ class MainProcessFailureRunEndTest : KoinTestBase() {
 	}
 
 	/**
-	 * A main process that starts a [FailingWorker], outlives its death by a couple of quiet steps and then
-	 * passivates for good, so the kernel queue drains and the run ends as before: the worker's death must
-	 * not end the run with a failure (PR #1419).
+	 * A main process that starts a [FailingWorker], would outlive its death by a couple of quiet steps and
+	 * then passivates for good. PR #1419 pinned that the worker's death did not end the run; since Issue #1112
+	 * it does.
 	 */
 	private class OutlivingMainProcess : LoopProcess() {
 		private var holdsLeft = OUTLIVING_HOLDS
@@ -218,15 +219,22 @@ class MainProcessFailureRunEndTest : KoinTestBase() {
 		assertThat(ended.size, name = "run ends delivered").isEqualTo(1)
 	}
 
+	/**
+	 * Since Issue #1112 a non-main process's death ends the run too (it used to be ignored, PR #1419), with a
+	 * [ProcessFailedException] that is not the main-process case.
+	 */
 	@Test
-	fun `a failing non-main process does not end the run with a failure`() {
+	fun `a failing non-main process ends the run with a ProcessFailedException`() {
 		val context = loadVyhybnaContext(warmUpDynamicWrappers = true)
 		context.setMainProcess(OutlivingMainProcess())
 		val ended = mutableListOf<RunEnded>()
 		context.onRunEnded { ended += it }
 
-		// Must return: only the main process's death is a run failure (`event.process === main`).
-		context.run()
+		val thrown = assertFailure { context.run() }.isInstanceOf(ProcessFailedException::class)
+		thrown.transform { it is MainProcessFailedException }.isFalse()
+		thrown.cause().isNotNull().isInstanceOf(IllegalStateException::class)
+		// The worker died at its first step, at the start; the main process's quiet steps never came.
+		assertThat(context.lastRunEndTime, name = "run end time").isEqualTo(0.0)
 
 		assertThat(ended.map { it.endTimeReached }, name = "run ends delivered").isEqualTo(listOf(false))
 		val summary = context.getMetricsServices().getMetricsCollectionService().runEndSummary()

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.persistence
 
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.util.createDirectories
 import cz.vutbr.fit.interlockSim.util.deleteFile
@@ -34,14 +35,18 @@ import kotlin.uuid.Uuid
  * @property runId The run's id; the file name ends with it, as on the JVM.
  * @property example The example the run ran, persisted as the snapshot's `example`; `null` when unknown.
  * @property requestedEndTime The horizon the run was started with; `null` or not positive when none.
- * @property mainProcessFailed Whether the run's main process died (`MainProcessFailedException`).
+ * @property processFailure The process failure that ended the run (`ProcessFailedException.processFailure`,
+ *   Issue #1112); `null` when no process failed.
+ * @property engineRetryBound Whether the kernel's integration retry bound ended the run
+ *   (`EngineRetryBoundException`, Issue #1112).
  */
 data class RecordedRun(
 	val record: RunRecord,
 	val runId: String,
 	val example: String?,
 	val requestedEndTime: Double?,
-	val mainProcessFailed: Boolean = false
+	val processFailure: ProcessFailure? = null,
+	val engineRetryBound: Boolean = false
 )
 
 /**
@@ -69,9 +74,11 @@ data class RecordedRun(
  * - **Arm** ([arm]): `RULE_BASED` when the run recorded a capacity shown to a dispatcher (every
  *   dispatcher wiring records one; `wireSynchronousDispatcher` is the only one on the native target),
  *   otherwise `NO_DISPATCHER` — the rule of `DispatcherRunSummaries.withDispatcherArm`.
- * - **End cause** ([endCause]): `TERMINATED_EARLY` when the main process died or the kernel clock stopped
- *   short of the horizon by more than max(1 s, 5 %) (`RunCompletionCheck`); otherwise `STARVED` when no
- *   train left the railway (`starvationAdjusted`), else `NATURAL_COMPLETION`.
+ * - **End cause** ([endCause]): `PROCESS_FAILED` when a simulation process died (Issue #1112, the main
+ *   process included), `ENGINE_RETRY_BOUND` when the kernel's integration retry bound ended the run;
+ *   otherwise `TERMINATED_EARLY` when the kernel clock stopped short of the horizon by more than
+ *   max(1 s, 5 %) (`RunCompletionCheck`); otherwise `STARVED` when no train left the railway
+ *   (`starvationAdjusted`), else `NATURAL_COMPLETION`. The snapshot's `processFailure` carries the failure.
  * - **Parameters**: the values a JVM run records with no `-Dinterlocksim.dispatcher.*` property
  *   (`ruleBasedRunParameters` over `DispatcherRunConfig.fromProperties` and the shipped
  *   `dispatcher-defaults.properties`), so the report puts a native run into the same cell as a JVM one.
@@ -89,7 +96,7 @@ data class RecordedRun(
  */
 object RunRecordJsonWriter {
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 17
+	const val SCHEMA_VERSION: Int = 18
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -142,11 +149,17 @@ object RunRecordJsonWriter {
 	/** The run reached its horizon and the railway made progress. */
 	const val END_NATURAL_COMPLETION: String = "NATURAL_COMPLETION"
 
-	/** The run stopped short of its horizon, or its main process died. */
+	/** The run stopped short of its horizon. */
 	const val END_TERMINATED_EARLY: String = "TERMINATED_EARLY"
 
 	/** The run reached its horizon, but no train left the railway. */
 	const val END_STARVED: String = "STARVED"
+
+	/** A simulation process failed, so the run ended at the failure (Issue #1112). */
+	const val END_PROCESS_FAILED: String = "PROCESS_FAILED"
+
+	/** The kernel's integration retry bound ended the run (Issue #1112, kDisco#85). */
+	const val END_ENGINE_RETRY_BOUND: String = "ENGINE_RETRY_BOUND"
 
 	/** Shortfall tolerated as complete, as a fraction of the horizon (`RunCompletionCheck`). */
 	private const val TOLERANCE_FRACTION: Double = 0.05
@@ -172,10 +185,14 @@ object RunRecordJsonWriter {
 	/** The dispatcher arm the run JSON of [record] is filed under: [ARM_RULE_BASED] or [ARM_NO_DISPATCHER]. */
 	fun arm(record: RunRecord): String = record.capacityShownToDispatcher?.let { ARM_RULE_BASED } ?: ARM_NO_DISPATCHER
 
-	/** The end cause of [run]: [END_NATURAL_COMPLETION], [END_TERMINATED_EARLY] or [END_STARVED]. */
+	/**
+	 * The end cause of [run]: [END_PROCESS_FAILED], [END_ENGINE_RETRY_BOUND], [END_NATURAL_COMPLETION],
+	 * [END_TERMINATED_EARLY] or [END_STARVED].
+	 */
 	fun endCause(run: RecordedRun): String =
 		when {
-			run.mainProcessFailed -> END_TERMINATED_EARLY
+			run.processFailure != null -> END_PROCESS_FAILED
+			run.engineRetryBound -> END_ENGINE_RETRY_BOUND
 			!reachedHorizon(run.record.endTime, run.requestedEndTime) -> END_TERMINATED_EARLY
 			run.record.trainsExited == 0 -> END_STARVED
 			else -> END_NATURAL_COMPLETION
@@ -280,6 +297,19 @@ object RunRecordJsonWriter {
 			}
 			put("countedAutomatics", countedAutomatics(run.record))
 			putJsonObject("silentCyclesByCause") { SILENT_CYCLE_CAUSE_KEYS.forEach { put(it, 0L) } }
+			// Schema 18 (Issue #1112): the process failure that ended the run, `null` when none did.
+			put("processFailure", processFailure(run.processFailure))
+		}
+	}
+
+	/** The `processFailure` object of [failure], as `DispatcherRunSnapshot.processFailure` serializes it. */
+	private fun processFailure(failure: ProcessFailure?): JsonElement {
+		if (failure == null) return JsonNull
+		return buildJsonObject {
+			put("processName", failure.processName)
+			put("exceptionType", failure.exceptionType)
+			put("message", failure.message)
+			put("time", failure.time)
 		}
 	}
 

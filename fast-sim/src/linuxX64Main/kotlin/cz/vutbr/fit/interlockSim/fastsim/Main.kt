@@ -11,7 +11,10 @@ package cz.vutbr.fit.interlockSim.fastsim
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.di.coreModule
-import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.runFailureOf
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.TextReporter
 import cz.vutbr.fit.interlockSim.sim.Verbosity
@@ -260,14 +263,12 @@ private fun runExample(
 	try {
 		ctx.run()
 		printRunSummary(reporter, ctx)
-		persistence?.let { persistAndReport(it, ctx, mainProcessFailed = false) }
+		persistence?.let { persistAndReport(it, ctx) }
 		return 0
 	} catch (
 		@Suppress("TooGenericExceptionCaught") e: Exception
 	) {
-		// Issue #1327: a run whose main process died is persisted as terminated early, as on the JVM
-		// (Main.runAndReport); the run end was delivered, so its record exists.
-		if (e is MainProcessFailedException) persistence?.let { persistAndReport(it, ctx, mainProcessFailed = true) }
+		persistence?.let { persistFailedRun(it, ctx, e) }
 		return handleInterruptedRun(reporter, ctx, e)
 	} finally {
 		ctx.close()
@@ -341,21 +342,44 @@ private fun handleInterruptedRun(
 }
 
 /**
+ * Persists the run of [env] that ended with [failure], when the run itself produced its record (Issue #1327,
+ * #1112): a run that a process failure or the kernel's retry bound ended is persisted with that cause, as on
+ * the JVM (`Main.runAndReport`); the run end was delivered, so its record exists. Any other failure writes
+ * nothing.
+ *
+ * @return what [persistAndReport] did; `null` for any other failure or when the file could not be written.
+ */
+internal fun persistFailedRun(
+	persistence: RunRecordPersistence,
+	env: SimulationEnvironment,
+	failure: Exception
+): PersistOutcome? =
+	// Also a failure a run-end cancellation carries as suppressed (Issue #1324), as on the JVM.
+	when (val runFailure = runFailureOf(failure)) {
+		is ProcessFailedException -> persistAndReport(persistence, env, processFailure = runFailure.processFailure)
+		is EngineRetryBoundException -> persistAndReport(persistence, env, engineRetryBound = true)
+		else -> null
+	}
+
+/**
  * Writes the run JSON of [env] through [persistence] and reports the outcome on stderr, never on stdout
  * (Issue #1327). A file that cannot be written is a lost data point, not a failed run, so the exit code
  * stays as it is -- the JVM's `finishAndPersist` treats a write failure the same way.
+ *
+ * @return what [RunRecordPersistence.persist] did; `null` when the file could not be written.
  */
 private fun persistAndReport(
 	persistence: RunRecordPersistence,
 	env: SimulationEnvironment,
-	mainProcessFailed: Boolean
-) {
+	processFailure: ProcessFailure? = null,
+	engineRetryBound: Boolean = false
+): PersistOutcome? {
 	val outcome =
 		try {
-			persistence.persist(env, mainProcessFailed)
+			persistence.persist(env, processFailure, engineRetryBound)
 		} catch (e: IllegalStateException) {
 			eprintln("Error: run record not written: ${e.message}")
-			return
+			return null
 		}
 	eprintln(
 		when (outcome) {
@@ -364,6 +388,7 @@ private fun persistAndReport(
 			PersistOutcome.Interrupted -> "Run record not written: the run was interrupted"
 		}
 	)
+	return outcome
 }
 
 /** Prints the reporter's summary line, the run record line (Issue #676) and its performance row (Issue #1306). */

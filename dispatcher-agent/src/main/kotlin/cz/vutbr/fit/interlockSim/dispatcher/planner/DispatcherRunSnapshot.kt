@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import kotlinx.serialization.Serializable
 
 /**
@@ -25,7 +26,7 @@ import kotlinx.serialization.Serializable
  *
  * [schemaVersion] is incremented whenever fields are added or removed, or when an enum
  * vocabulary used by a stored field changes, so that the SP2c.23 aggregator can detect and
- * handle old JSON files without crashing. Current version: **17** (version 2 added
+ * handle old JSON files without crashing. Current version: **18** (version 2 added
  * [railwayOutcome], Issue #834/SP2c.11; version 3 added [loggedFatalSimExceptionCount] and
  * [loggedFatalSimExceptionFirstMessage] under the now-superseded names; version 5 renamed those
  * fields to their current names, Issue #913; version 6 added [actionableTickRate], Issue #927;
@@ -40,7 +41,9 @@ import kotlinx.serialization.Serializable
  * [RailwayOutcome.refusedEntriesAtRunEnd], Issue #1457; version 15 added [modelProfile] and the
  * [TimeoutNoOpCause.THINKING_TRUNCATED] cause key, Issue #1342; version 16 added
  * [generationCutCycles], the owner ruling of the #1342 review round; version 17 added [commandSource],
- * [countedAutomatics] and [silentCyclesByCause] and the four automatic authors, Issue #1476).
+ * [countedAutomatics] and [silentCyclesByCause] and the four automatic authors, Issue #1476; version 18
+ * added [processFailure] and the end causes [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND],
+ * Issue #1112).
  *
  * ### Compatibility with version 1 and 2 files — decided, not discovered
  *
@@ -234,6 +237,9 @@ import kotlinx.serialization.Serializable
  *   schema 17, or a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot. Absent is never clean.
  * @property silentCyclesByCause The silent cycles by [SilentCycleCause] name, every cause present (Issue
  *   #1476); derived from [ticksByOutcome] and [timeoutNoOpByCause]. `null` in files before schema 17.
+ * @property processFailure The simulation process failure that ended the run (Issue #1112): the process, the
+ *   exception's simple name and message, and the model time; set exactly when [endCause] is
+ *   [RunEndCause.PROCESS_FAILED]. `null` for any other run and in files before schema 18.
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -299,7 +305,8 @@ data class DispatcherRunSnapshot(
 	val generationCutCycles: Long? = null,
 	val commandSource: CommandSource? = null,
 	val countedAutomatics: Map<String, Long>? = null,
-	val silentCyclesByCause: Map<String, Long>? = null
+	val silentCyclesByCause: Map<String, Long>? = null,
+	val processFailure: ProcessFailure? = null
 ) {
 	companion object {
 		/**
@@ -409,9 +416,17 @@ data class DispatcherRunSnapshot(
 		 *   field defaults to `null`, so every version 1-16 file still decodes, with them absent; such a file
 		 *   is never clean, and [commandSourceOrDerived] gives its source by arm.
 		 *
+		 * - **18** — Issue #1112, a process failure ends the run: [RunEndCause] gained
+		 *   [RunEndCause.PROCESS_FAILED] (a simulation process died; the main process's death, recorded as
+		 *   [RunEndCause.TERMINATED_EARLY] before, is one case) and [RunEndCause.ENGINE_RETRY_BOUND] (the kernel's
+		 *   integration retry bound, kDisco#85), and the snapshot gained [processFailure]. It defaults to `null`,
+		 *   so every version 1-17 file still decodes, with it absent. A version 1-17 run in which a non-main
+		 *   process died ran on without it and recorded an ordinary end cause, so those runs are not comparable
+		 *   with version 18 ones on any failed run.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 17
+		const val CURRENT_SCHEMA_VERSION: Int = 18
 
 		/**
 		 * Schema version that introduced the clean-run rule's counters (Issue #1476). A file of an older

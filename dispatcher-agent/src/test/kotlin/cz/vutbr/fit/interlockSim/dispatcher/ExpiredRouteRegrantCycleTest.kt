@@ -318,6 +318,8 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		recordConflicts(stack.context, record)
 		installControlStep(stack, dispatcher, scenario, applier, record)
 		stack.context.setMainProcess(stack.loop)
+		// Since Issue #1112 a process failure ends the run and propagates from run() as a ProcessFailedException;
+		// the recorder keeps catching whatever still reaches the uncaught-exception handler.
 		record.uncaught = UncaughtSimulationExceptions.record { stack.context.run() }.uncaught
 		record.hold = scenario.hold
 		return record

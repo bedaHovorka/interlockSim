@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -158,6 +159,31 @@ class DispatcherRunSnapshotTest {
 	}
 
 	/**
+	 * Issue #1112 (schema version 18): the two new end causes and the process failure survive encode→decode,
+	 * and a file without the `processFailure` key decodes with it absent.
+	 */
+	@Test
+	fun `serialization round-trips the process failure and both new end causes - Issue 1112`() {
+		val failure = ProcessFailure("T4", "SimulationException", "Fault injected by the test", 42.5)
+		val failed =
+			snapshotWith().copy(endCause = RunEndCause.PROCESS_FAILED, completedNaturally = false, processFailure = failure)
+		val bound = snapshotWith().copy(endCause = RunEndCause.ENGINE_RETRY_BOUND, completedNaturally = false)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), failed)
+		assertThat(encoded).contains("\"endCause\": \"PROCESS_FAILED\"")
+		assertThat(encoded).contains("\"processName\": \"T4\"")
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded.processFailure).isEqualTo(failure)
+		val decodedBound =
+			json.decodeFromString(
+				DispatcherRunSnapshot.serializer(),
+				json.encodeToString(DispatcherRunSnapshot.serializer(), bound)
+			)
+		assertThat(decodedBound.endCause).isEqualTo(RunEndCause.ENGINE_RETRY_BOUND)
+		assertThat(decodedBound.processFailure).isNull()
+	}
+
+	/**
 	 * Issue #930 (schema version 7). A starved run reached its horizon, so the only thing telling
 	 * the aggregator not to count it is this enum value. If it did not survive encode→decode, the
 	 * run would reload as some other cause and the fix would be silently undone on disk.
@@ -179,8 +205,9 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `current schema version is 17`() {
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_VERSION_WITH_CLEAN_RUN_RULE)
+	fun `current schema version is 18`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_VERSION_WITH_PROCESS_FAILURE)
+		assertThat(SCHEMA_VERSION_WITH_PROCESS_FAILURE).isEqualTo(SCHEMA_VERSION_WITH_CLEAN_RUN_RULE + 1)
 		assertThat(SCHEMA_VERSION_WITH_CLEAN_RUN_RULE).isEqualTo(SCHEMA_VERSION_WITH_GENERATION_CUT + 1)
 		assertThat(SCHEMA_VERSION_WITH_GENERATION_CUT).isEqualTo(SCHEMA_VERSION_WITH_MODEL_PROFILE + 1)
 		assertThat(SCHEMA_VERSION_WITH_MODEL_PROFILE).isEqualTo(SCHEMA_VERSION_WITH_REFUSED_ENTRIES + 1)
@@ -664,6 +691,7 @@ class DispatcherRunSnapshotTest {
 
 		/** Issue #1476 added the clean-run rule counters (Issue #1306 had added the performance row, 13; #1514 had reached 16). */
 		private const val SCHEMA_VERSION_WITH_CLEAN_RUN_RULE: Int = 17
+		private const val SCHEMA_VERSION_WITH_PROCESS_FAILURE: Int = 18
 
 		/** Issue #1306 added the performance row. */
 		private const val SCHEMA_VERSION_WITH_PERFORMANCE_ROW: Int = 13

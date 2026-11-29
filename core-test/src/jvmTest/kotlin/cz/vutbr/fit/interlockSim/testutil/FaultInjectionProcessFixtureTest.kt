@@ -10,31 +10,33 @@
 package cz.vutbr.fit.interlockSim.testutil
 
 import assertk.assertThat
-import assertk.assertions.hasSize
 import assertk.assertions.contains
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
-import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isLessThanOrEqualTo
+import assertk.assertions.isNotNull
 import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
-import assertk.assertions.single
 import cz.ksimulantenbande.kdisco.Process
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.Severity
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import kotlin.test.Test
 
 /**
- * Pins the fault-injection fixture (Issue #1451): it throws at the configured simulated time, the
- * escape is visible through [UncaughtSimulationExceptions], and the other processes keep running.
- * Pinning an activation after the target time (rejected with an explanatory error) and the
- * uncached pre-throw preview of the default fault belong here too, because neither can escape on
- * Kotlin/Native without ending the test process.
+ * Pins the fault-injection fixture (Issue #1451): it throws at the configured simulated time, and the
+ * fault is the one the run reports. Pinning an activation after the target time (rejected with an
+ * explanatory error) and the uncached pre-throw preview of the default fault belong here too.
  *
- * Deliberately not pinned: whether `run()` returns normally. kotlinx-coroutines-test fails any
- * runTest on uncaught coroutine exceptions, and the run outcome is the job of Issue #1112.
+ * Until Issue #1112 the fault escaped to the thread's uncaught-exception handler (recorded here through
+ * [UncaughtSimulationExceptions]) and the other processes kept running. Since #1112 the context ends the
+ * run in the failing process's turn and `run()` throws a [ProcessFailedException] around the fault; these
+ * tests pin that nothing escapes any more and that the run stopped at the fault. The run outcome itself is
+ * pinned in `:core` (`ProcessFailureRunEndTest`, `ProcessFailureLoopRunEndTest`).
  */
 class FaultInjectionProcessFixtureTest : CommonKoinTestBase() {
 	/** Another process: counts one tick per simulated time unit, so it shows that the run goes on. */
@@ -71,39 +73,47 @@ class FaultInjectionProcessFixtureTest : CommonKoinTestBase() {
 		}
 	}
 
+	/** What one run showed: the witness, the fault `run()` reported (its cause) and what escaped uncaught. */
+	private class Outcome(
+		val witness: Witness,
+		val fault: Throwable?,
+		val uncaught: List<Throwable>
+	)
+
 	private fun run(
 		fixture: FaultInjectionProcessFixture,
 		activationDelay: Double = 0.0
-	): Pair<Witness, List<Throwable>> {
+	): Outcome {
 		val context = buildMinimalSimulation().tracked()
 		val witness = Witness()
 		context.setMainProcess(Scenario(context, fixture, witness, activationDelay))
-		val recorded = UncaughtSimulationExceptions.record { context.run() }
-		return witness to recorded.uncaught
+		val recorded = UncaughtSimulationExceptions.record { runCatching { context.run() }.exceptionOrNull() }
+		val failure = recorded.value
+		assertThat(failure, name = "run() failure").isNotNull().isInstanceOf<ProcessFailedException>()
+		return Outcome(witness, failure?.cause, recorded.uncaught)
 	}
 
 	@Test
-	fun `the fixture throws at the configured time and the other processes keep running`() {
+	fun `the fixture throws at the configured time and the run ends there`() {
 		val fixture = FaultInjectionProcessFixture(failAt = FAIL_AT)
 
-		val (witness, uncaught) = run(fixture)
+		val outcome = run(fixture)
 
 		assertThat(fixture.thrownAtTime).isEqualTo(FAIL_AT)
-		assertThat(uncaught).hasSize(1)
-		assertThat(uncaught.single()).isSameInstanceAs(fixture.throwable)
-		// The witness ticked at every time unit, also after the fault, until the run stopped.
-		assertThat(witness.tickTimes.last()).isGreaterThan(FAIL_AT)
+		assertThat(outcome.fault).isSameInstanceAs(fixture.throwable)
+		assertThat(outcome.uncaught, name = "escaped uncaught").isEmpty()
+		// Issue #1112: the witness ticked up to the fault and not after it.
+		assertThat(outcome.witness.tickTimes.last()).isLessThanOrEqualTo(FAIL_AT)
 	}
 
 	@Test
 	fun `the default throwable is a FATAL SimulationException that names the process`() {
 		val fixture = FaultInjectionProcessFixture(failAt = FAIL_AT, name = "injected-fault")
 
-		val (_, uncaught) = run(fixture)
+		val fault = run(fixture).fault
 
-		val thrown = assertThat(uncaught).single()
-		thrown.isInstanceOf<SimulationException>()
-		val exception = uncaught.single() as SimulationException
+		assertThat(fault).isNotNull().isInstanceOf<SimulationException>()
+		val exception = fault as SimulationException
 		assertThat(exception.severity).isEqualTo(Severity.FATAL)
 		assertThat(exception.message.orEmpty()).contains("injected-fault")
 		assertThat(exception.time).isEqualTo(FAIL_AT)
@@ -114,10 +124,10 @@ class FaultInjectionProcessFixtureTest : CommonKoinTestBase() {
 		val custom = IllegalStateException("custom fault")
 		val fixture = FaultInjectionProcessFixture(failAt = 2.5, throwable = custom)
 
-		val (_, uncaught) = run(fixture)
+		val fault = run(fixture).fault
 
 		assertThat(fixture.thrownAtTime).isEqualTo(2.5)
-		assertThat(uncaught).single().isSameInstanceAs(custom)
+		assertThat(fault).isSameInstanceAs(custom)
 	}
 
 	@Test
@@ -125,11 +135,10 @@ class FaultInjectionProcessFixtureTest : CommonKoinTestBase() {
 		val fixture = FaultInjectionProcessFixture(failAt = 4.0, name = "late-fault")
 
 		// Activation at simulated time 5.0, past the failAt of 4.0: no fault, just the rejection.
-		val (_, uncaught) = run(fixture, activationDelay = 5.0)
+		val fault = run(fixture, activationDelay = 5.0).fault
 
-		assertThat(uncaught).hasSize(1)
-		assertThat(uncaught.single()).isInstanceOf<IllegalStateException>()
-		val rejection = uncaught.single() as IllegalStateException
+		assertThat(fault).isNotNull().isInstanceOf<IllegalStateException>()
+		val rejection = fault as IllegalStateException
 		assertThat(rejection.message.orEmpty()).contains("late-fault")
 		assertThat(rejection.message.orEmpty()).contains("5.0")
 		assertThat(rejection.message.orEmpty()).contains("4.0")
@@ -143,10 +152,10 @@ class FaultInjectionProcessFixtureTest : CommonKoinTestBase() {
 		// The read happens outside the run; a cached instance would carry that wrong model time.
 		val preview = fixture.throwable
 
-		val (_, uncaught) = run(fixture)
+		val fault = run(fixture).fault
 
 		assertThat(fixture.thrownAtTime).isEqualTo(FAIL_AT)
-		val exception = uncaught.single() as SimulationException
+		val exception = fault as SimulationException
 		assertThat(exception.time).isEqualTo(FAIL_AT)
 		// The preview is a throwaway: the escaped fault is the instance built at the throw.
 		assertThat(exception).isNotSameInstanceAs(preview)
