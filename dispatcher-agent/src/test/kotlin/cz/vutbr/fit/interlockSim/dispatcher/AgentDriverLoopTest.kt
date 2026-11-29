@@ -71,6 +71,41 @@ class AgentDriverLoopTest {
 		assertThat(loop.failureCount, "failureCount").isEqualTo(0)
 	}
 
+	/** Issue #1531: the run-start work (the model-profile read) completes before the first cycle. */
+	@Test
+	@DisplayName("beforeFirstCycle runs once, before the first cycle")
+	fun beforeFirstCycleRunsBeforeTheFirstCycle() {
+		val events = mutableListOf<String>()
+		var cycles = 0
+		val loop =
+			AgentDriverLoop(
+				isActive = { cycles < 2 },
+				runCycle = {
+					cycles++
+					events += "cycle"
+					true
+				},
+				beforeFirstCycle = { events += "before" }
+			)
+
+		runBlocking { loop.run() }
+
+		assertThat(events).isEqualTo(listOf("before", "cycle", "cycle"))
+	}
+
+	/** Issue #1531: a run stopped before its first cycle still waits for the run-start work. */
+	@Test
+	@DisplayName("beforeFirstCycle runs even when the loop is inactive from the start")
+	fun beforeFirstCycleRunsWhenInactive() {
+		var before = 0
+		val loop = AgentDriverLoop(isActive = { false }, runCycle = { true }, beforeFirstCycle = { before++ })
+
+		runBlocking { loop.run() }
+
+		assertThat(before, "beforeFirstCycle calls").isEqualTo(1)
+		assertThat(loop.cycleCount, "cycles").isEqualTo(0L)
+	}
+
 	@Test
 	@DisplayName("a throwing cycle is counted and the loop continues")
 	fun throwingCycleDoesNotEndTheLoop() {

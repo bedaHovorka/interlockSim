@@ -11,24 +11,37 @@ package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
+import assertk.assertions.isLessThan
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
+import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TEST_MODELFILE_SHA256
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
+import org.koin.dsl.module
 import org.koin.test.get
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /**
  * Wiring regression test for the SP2c.22/23 run-recording pipeline
@@ -134,5 +147,128 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 			)
 
 		assertThat(first.runId == second.runId, "two contexts share a runId").isEqualTo(false)
+	}
+
+	// ── Issue #1531: the model-profile read is off the example constructor ──────────────────
+
+	/** Replaces the test modules' instant [ModelfileHashSource] fake for one test. */
+	private fun bindModelfileHashSource(source: ModelfileHashSource) {
+		getKoin().loadModules(listOf(module { single<ModelfileHashSource> { source } }), allowOverride = true)
+	}
+
+	/**
+	 * A source that blocks until [release] opens, then answers like the test fake; it gives up
+	 * after [SLOW_SOURCE_MILLIS] so a constructor that still waits for it fails on the duration
+	 * assertion instead of hanging.
+	 */
+	private fun blockingSource(release: CountDownLatch): ModelfileHashSource =
+		ModelfileHashSource { tag ->
+			release.await(SLOW_SOURCE_MILLIS, TimeUnit.MILLISECONDS)
+			ModelProfileRecord(tag, TEST_MODELFILE_SHA256, numPredict = null)
+		}
+
+	private fun countingSource(fetches: AtomicInteger): ModelfileHashSource =
+		ModelfileHashSource { tag ->
+			fetches.incrementAndGet()
+			ModelProfileRecord(tag, TEST_MODELFILE_SHA256, numPredict = null)
+		}
+
+	/** Runs the context's installed driver loop to its end; the run is not active, so no cycle runs. */
+	private fun runDriverLoop(context: DefaultSimulationContext) {
+		val driverLoop = checkNotNull(context.scope.agentDriverLoopOrNull()) { "no driver loop installed" }
+		runBlocking { driverLoop.run() }
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("building an LLM example does not wait for a slow model-profile read")
+	fun llmExampleConstructionDoesNotBlockOnTheRead() {
+		for (factoryMethod in listOf("createShuntingLoopAIExample", "createShuntingLoopAIGuiExample")) {
+			val release = CountDownLatch(1)
+			bindModelfileHashSource(blockingSource(release))
+
+			val startedAt = System.nanoTime()
+			val context = createExample(factoryMethod, ExampleNames.SHUNTING_LOOP_AI)
+			val constructionMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+
+			assertThat(constructionMillis, "$factoryMethod construction in ms").isLessThan(SLOW_SOURCE_MILLIS / 2)
+			assertThat(context.scope.get<ModelProfileHolder>().isComplete, "$factoryMethod read done early")
+				.isFalse()
+			release.countDown()
+			val snapshot = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>()).snapshot()
+			assertThat(snapshot.modelProfile, "$factoryMethod first snapshot profile")
+				.isEqualTo(ModelProfileRecord(snapshot.params.model, TEST_MODELFILE_SHA256, numPredict = null))
+		}
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("the driver loop does not start its first cycle before the read is complete")
+	fun driverLoopWaitsForTheRead() {
+		val release = CountDownLatch(1)
+		bindModelfileHashSource(blockingSource(release))
+		val context = createExample("createShuntingLoopAIExample", ExampleNames.SHUNTING_LOOP_AI)
+		val holder = context.scope.get<ModelProfileHolder>()
+
+		val driver = thread(name = "test-driver") { runDriverLoop(context) }
+		driver.join(300)
+
+		assertThat(driver.isAlive, "driver waits while the read runs").isTrue()
+		release.countDown()
+		driver.join(5_000)
+		assertThat(driver.isAlive, "driver still waiting after the read ended").isFalse()
+		assertThat(holder.isComplete, "read complete when the driver loop got past it").isTrue()
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a failed model-profile read is recorded as absent and the example still builds")
+	fun failedReadIsRecordedAbsent() {
+		bindModelfileHashSource { error("connection refused") }
+
+		val context = createExample("createShuntingLoopAIExample", ExampleNames.SHUNTING_LOOP_AI)
+		val snapshot = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>()).snapshot()
+
+		assertThat(snapshot.modelProfile)
+			.isEqualTo(ModelProfileRecord(snapshot.params.model, modelfileSha256 = null, numPredict = null))
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("an LLM run reads its model profile exactly once")
+	fun llmRunFetchesOnce() {
+		val fetches = AtomicInteger()
+		bindModelfileHashSource(countingSource(fetches))
+
+		val context = createExample("createShuntingLoopAIExample", ExampleNames.SHUNTING_LOOP_AI)
+		runDriverLoop(context)
+		val recorder = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>())
+		recorder.snapshot()
+		recorder.snapshot()
+		recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(fetches.get(), "fetch calls").isEqualTo(1)
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a rule-based run makes no model-profile read")
+	fun ruleBasedRunDoesNotFetch() {
+		val fetches = AtomicInteger()
+		bindModelfileHashSource(countingSource(fetches))
+
+		val context = createExample("createShuntingLoopExample", ExampleNames.SHUNTING_LOOP)
+		context.scope.agentDriverLoopOrNull()?.let { runBlocking { it.run() } }
+		val recorder = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>())
+		recorder.snapshot()
+		recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(fetches.get(), "fetch calls").isEqualTo(0)
+		assertThat(context.scope.get<ModelProfileHolder>().await(), "rule-based profile").isNull()
+	}
+
+	private companion object {
+		/** How long the slow fake blocks at most; far above an example's construction time. */
+		const val SLOW_SOURCE_MILLIS = 8_000L
 	}
 }

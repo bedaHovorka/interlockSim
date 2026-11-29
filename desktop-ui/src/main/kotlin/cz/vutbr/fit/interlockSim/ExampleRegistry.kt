@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
@@ -602,23 +603,22 @@ class ExampleRegistry {
 	 * [llmShuntingLoopExample] (console) and [llmGuiShuntingLoopExample] (GUI).
 	 * Issue #847 round 4 (R4-5) / #928.
 	 *
-	 * ⚠️ **Blocking read at example construction.** [ModelfileHashSource.fetch] runs here, inline,
-	 * bounded by its own 5 s timeout (plus DNS/connect on top): until Ollama answers, the example
-	 * does not finish constructing — on the GUI path that is the thread that calls
-	 * `ExampleRegistry`, so an unreachable Ollama (the expected state of every rule-based-only
-	 * session) costs the full bound before the run window opens. The executor module deliberately
-	 * defers its connectivity check instead ([cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor]
-	 * is lazily initialized), but the profile cannot be deferred the same way: the recorder is
-	 * declared synchronously and every snapshot must carry the profile from run start, and caching
-	 * the read would pool two runs on the same tag name but a rebuilt Modelfile — the exact
-	 * misconfiguration the record exists to expose. A 2026-11-27 review round flagged the stall and
-	 * the owner keeps it as documented; file a backlog issue before re-engineering it (an async
-	 * read that the first snapshot must await is a wiring change of its own).
+	 * **The read does not block construction (Issue #1531).** This starts the run's one read in
+	 * the context's [ModelProfileHolder] on its own daemon thread and returns at once; the recorder
+	 * reads the profile through `ModelProfileHolder::await` when it builds a snapshot, and
+	 * [wireDispatcherAgent] makes the driver loop await it before its first cycle — so the read is
+	 * complete before the first LLM cycle and every snapshot carries it, while an unreachable Ollama
+	 * no longer holds the thread that builds the example (on the GUI path, the one that opens the run
+	 * window). A failed or over-bound read is recorded as absent; nothing is cached by tag name,
+	 * since that would pool two runs on the same tag but a rebuilt Modelfile — the exact
+	 * misconfiguration the record exists to expose.
 	 */
 	private fun declareLlmToolCallingRecorder(
 		scope: Scope,
 		circuitBreaker: LlmCircuitBreaker
 	) {
+		val modelProfile = scope.get<ModelProfileHolder>()
+		modelProfile.start(scope.get<OllamaExecutorConfig>().modelName, scope.get<ModelfileHashSource>())
 		scope.declare<DispatcherRunRecorder>(
 			DefaultDispatcherRunRecorder(
 				// Issue #847 (SP2c.24): the sweep driver assigns a deterministic run id per grid
@@ -630,9 +630,8 @@ class ExampleRegistry {
 					llmRunParameters(scope.get<OllamaExecutorConfig>(), scope.get<DispatcherRunConfig>()),
 				circuitBreaker = circuitBreaker,
 				// Issue #1342: which Modelfile (and num_predict cap) the run's tag resolves to, read
-				// once here, at run start, before the first cycle. A failed read records it absent.
-				modelProfile =
-					scope.get<ModelfileHashSource>().fetch(scope.get<OllamaExecutorConfig>().modelName)
+				// once per run, started above (Issue #1531). A failed read records it absent.
+				modelProfile = modelProfile::await
 			)
 		)
 	}
@@ -1154,6 +1153,10 @@ class ExampleRegistry {
 		val driverLoop =
 			AgentDriverLoop(
 				isActive = loop::isSimActive,
+				// Issue #1531: the run's model-profile read (started by an LLM example, never by a
+				// rule-based one) is complete before the first cycle. The bound reference resolves the
+				// holder here, not on the driver thread, which may run while the scope is closing.
+				beforeFirstCycle = context.scope.get<ModelProfileHolder>()::await,
 				// Issue #907: when barrierControlStep is true, wrap runCycle to release the semaphore
 				// exactly when the driver completes a full cycle (runCycle returned true — decisions
 				// were sensed, decided, and posted). A no-op cycle (signal timeout, runCycle returns

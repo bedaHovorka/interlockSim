@@ -57,13 +57,18 @@ import kotlinx.coroutines.CancellationException
  * @param isActive Polled before each cycle; the loop exits normally when it returns `false`.
  * @param runCycle One sense→decide→act→pace cycle — in production, `AgentLoopDriver::runCycle`.
  * @param maxConsecutiveFailures Consecutive throwing cycles tolerated before the loop gives up.
+ * @param beforeFirstCycle Run-start work that must be complete before the first cycle (Issue #1531:
+ *   the LLM run's model-profile read, [ModelProfileHolder.await]). Runs once, on the driver thread,
+ *   at the start of [run] — also when the loop is inactive from the start, so a run stopped before
+ *   its first cycle has still waited for it.
  *
  * @since Issue #847 round 4 (PR #891 — R4-2 silent driver death)
  */
 class AgentDriverLoop(
 	private val isActive: () -> Boolean,
 	private val runCycle: suspend () -> Boolean,
-	private val maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES
+	private val maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
+	private val beforeFirstCycle: suspend () -> Unit = {}
 ) {
 	init {
 		require(maxConsecutiveFailures > 0) {
@@ -92,11 +97,13 @@ class AgentDriverLoop(
 		private set
 
 	/**
-	 * Drives cycles until [isActive] returns `false` or the consecutive-failure bound is reached.
+	 * Runs [beforeFirstCycle], then drives cycles until [isActive] returns `false` or the
+	 * consecutive-failure bound is reached.
 	 *
 	 * @throws CancellationException if a cycle is cancelled — deliberately propagated.
 	 */
 	suspend fun run() {
+		beforeFirstCycle()
 		var consecutiveFailures = 0
 		while (isActive()) {
 			cycleCount++
