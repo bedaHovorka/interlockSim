@@ -30,7 +30,8 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  * used before the fold.
  *
  * The [navigator] is the one of the finder's own context scope: static topology only, so the editor's
- * Path Preview never touches dynamic state. The finder is not called from a routing thread.
+ * Path Preview never touches dynamic state. The finder must not be called from the routing thread;
+ * the off-thread form is the SP4.5 route table.
  */
 class DefaultRouteFinder(
 	private val navigator: TopologyNavigator

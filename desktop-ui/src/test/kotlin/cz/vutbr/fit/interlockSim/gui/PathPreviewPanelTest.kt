@@ -213,6 +213,7 @@ class PathPreviewPanelTest : KoinTestBase() {
 			assertThat(shown.map { it.segments to it.cost }, name = "shown alternatives")
 				.isEqualTo(expected.map { it.segments to it.cost })
 			assertThat(shown.map { it.nodeNames() }, name = "shown alternatives by node").isEqualTo(CU_ALTERNATIVES)
+			assertThat(shown.map { it.cost }, name = "shown costs").isEqualTo(List(CU_ALTERNATIVES.size) { CU_COST })
 			onEdt {
 				assertThat(statusLabel().text).isEqualTo("${CU_ALTERNATIVES.size} route(s) found.")
 				val labels = (0 until routeList().model.size).map { routeList().model.getElementAt(it) as String }
@@ -339,6 +340,7 @@ class PathPreviewPanelTest : KoinTestBase() {
 		private const val CU_FROM = "west_entry_1"
 		private const val CU_TO = "east_exit_1"
 		private const val CU_ELEMENTS = 11
+		private const val CU_COST = 11.0
 
 		/**
 		 * The four Červený Újezd alternatives of [CU_FROM] to [CU_TO], in the order

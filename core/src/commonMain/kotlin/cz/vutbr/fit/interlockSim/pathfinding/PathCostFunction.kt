@@ -13,7 +13,8 @@ import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 
 /**
- * Cost function used by [AutomaticPathFindingService] to weight track sections.
+ * Cost function used by [AutomaticPathFindingService] and [cz.vutbr.fit.interlockSim.context.RouteFinder]
+ * ([DefaultRouteFinder]) to weight track sections.
  *
  * Implementations must be pure functions: they must depend only on the static
  * properties of the supplied [TrackSection] and the known entry direction, and
