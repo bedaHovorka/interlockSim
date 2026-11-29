@@ -39,13 +39,13 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * ```
  * PathFinder (Goal 2)          →  ConflictResolver (Goal 9)      →  this engine
  * enumerate candidate paths       conflict-aware selection          score & rank
- * (TopologyNavigator                (attach conflictRiskWeight        (priority rules)
- *  .findCandidatePaths)              via assignConflictRisk)
+ * (switch-constrained               (attach conflictRiskWeight        (priority rules)
+ *  routes + PathCandidate.fromRoute) via assignConflictRisk)
  * ```
  *
  * 1. **Enumerate** — Goal 2 pathfinding
- *    ([cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator.findCandidatePaths])
- *    produces the [PathCandidate]s, each carrying a pre-computed
+ *    (the routes of [cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator.findAllSwitchConstrainedPaths],
+ *    wrapped by [PathCandidate.fromRoute]) produces the [PathCandidate]s, each carrying a pre-computed
  *    [PathCandidate.switchMovementCount] and a [PathCandidate.conflictRiskWeight] hook
  *    (initially `0.0` at the static topology layer).
  * 2. **Consult conflict awareness** — a dynamic layer attaches a conflict-risk score to

@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -241,8 +242,9 @@ internal class ReservationTargetDiscovery(
 			return false
 		}
 
-		// Find ALL reachable semaphores via this track section
-		val semaphores = findNextSemaphoresVia(start, next)
+		// Find ALL reachable semaphores via this track section. A probe: an over-budget route search
+		// throws here instead of dropping the target (Issue #1466)
+		val semaphores = findNextSemaphoresVia(start, next, failFastOverBudget = true)
 		if (semaphores.isEmpty()) {
 			logger.debug {
 				"isPathToAnyNextSemaphoreAvailable: No semaphores found from $start via $next"
@@ -303,6 +305,9 @@ internal class ReservationTargetDiscovery(
 	 * target's back side while bypassing the occupied block in front of it (e.g. reaching doB1 via
 	 * the free k2 + a vB reversal while k1 is occupied), a false positive that steers target
 	 * selection onto the blocked track and deadlocks opposing trains.
+	 *
+	 * @throws RouteSearchBudgetExceededException when the search ran over its node budget, so no
+	 *   answer is known (Issue #1466, [probeRoutes])
 	 */
 	fun isPathAvailableFor(
 		start: PathSeparator,
@@ -310,9 +315,41 @@ internal class ReservationTargetDiscovery(
 		maxDepth: Int,
 		ownerTrainId: String?
 	): Boolean {
-		val candidatePaths = navigator.findAllSwitchConstrainedPaths(start, target, maxDepth)
+		val candidatePaths = probeRoutes(start, target, maxDepth, failFastOverBudget = true)
 
 		return candidatePaths.any { path -> areBlocksAvailable(path, ownerTrainId) }
+	}
+
+	/**
+	 * The switch-legal routes from [start] to [target] for a read-only question about them (Issue #1466).
+	 *
+	 * Over budget the navigator's list is empty, which reads as "no route" or, to an availability probe,
+	 * "every path blocked" (1B-SP4 D3). With [failFastOverBudget] this reads the navigator's structured
+	 * outcome ([DefaultTopologyNavigator.switchConstrainedRouteSearch], the same cache entry) and throws a
+	 * [RouteSearchBudgetExceededException] instead; without it, it answers the navigator's list (the
+	 * fail-closed discovery filter). A navigator that is not a [DefaultTopologyNavigator] (a test double)
+	 * has no structured outcome, so its list is the answer either way.
+	 */
+	private fun probeRoutes(
+		start: PathSeparator,
+		target: PathSeparator,
+		maxDepth: Int,
+		failFastOverBudget: Boolean
+	): List<List<TrackSection>> {
+		val bounded = navigator as? DefaultTopologyNavigator
+		if (!failFastOverBudget || bounded == null) {
+			return navigator.findAllSwitchConstrainedPaths(start, target, maxDepth)
+		}
+		return when (val search = bounded.switchConstrainedRouteSearch(start, target, maxDepth)) {
+			is RouteSearch.Completed -> search.paths
+			is RouteSearch.BudgetExceeded ->
+				throw RouteSearchBudgetExceededException(
+					start = separatorLabel(start),
+					target = separatorLabel(target),
+					nodeBudget = search.nodeBudget,
+					expandedNodes = search.expandedNodes
+				)
+		}
 	}
 
 	/** The block test of [isPathAvailableFor] for one [path]: all FREE, or FREE or owned by [ownerTrainId]. */
@@ -536,12 +573,16 @@ internal class ReservationTargetDiscovery(
 	 *
 	 * @param start Starting path separator (typically InOut or semaphore)
 	 * @param next First track section after start (direction to search)
+	 * @param failFastOverBudget `true` for the availability probe [isAnyNextTargetAvailable] (Issue #1466):
+	 *   a find whose route search ran over its node budget throws instead of being dropped
 	 * @return Unique forward-facing semaphores and InOuts, InOuts first; empty at a dead end
 	 * @throws IllegalStateException if [start] has no location or no connection to [next]
+	 * @throws RouteSearchBudgetExceededException with [failFastOverBudget], see [probeRoutes]
 	 */
 	fun findNextSemaphoresVia(
 		start: PathSeparator,
-		next: TrackSection
+		next: TrackSection,
+		failFastOverBudget: Boolean = false
 	): List<DynamicPathSeparator> {
 		logger.trace {
 			"findNextSemaphoresVia: Starting multi-path search from $start via $next"
@@ -581,7 +622,7 @@ internal class ReservationTargetDiscovery(
 			}
 		}
 
-		return prioritizeInOuts(drivableTargets(start, next, validTargets))
+		return prioritizeInOuts(drivableTargets(start, next, validTargets, failFastOverBudget))
 	}
 
 	/**
@@ -599,9 +640,10 @@ internal class ReservationTargetDiscovery(
 	 * switch-compatibility filter of [findReservationTargetCandidates] run right after the
 	 * discovery, so each route is enumerated once (routeCache shares the answers, Issue #1359).
 	 *
-	 * Fail-closed: an enumeration that exhausted the navigator's node budget answers no route,
-	 * like every other consumer of the enumeration here (Issue #1151); no shipped fixture gets
-	 * near the budget, which [RouteSearchBudgetTest] pins.
+	 * Fail-closed: an enumeration that exhausted the navigator's node budget answers no route
+	 * (Issue #1151), except for the availability probe, which passes [failFastOverBudget] and gets a
+	 * [RouteSearchBudgetExceededException] (Issue #1466); no shipped fixture gets near the budget,
+	 * which [RouteSearchBudgetTest] pins.
 	 *
 	 * On the shipped networks the filter is expected to drop nothing: the 8-network audit of the
 	 * commit-1 walk found every offered target reachable over such a route, and a drop needs a
@@ -611,10 +653,11 @@ internal class ReservationTargetDiscovery(
 	private fun drivableTargets(
 		start: PathSeparator,
 		next: TrackSection,
-		found: List<DynamicPathSeparator>
+		found: List<DynamicPathSeparator>,
+		failFastOverBudget: Boolean
 	): List<DynamicPathSeparator> =
 		found.distinct().filter { target ->
-			val drivable = hasSimpleSwitchLegalRoute(start, next, target)
+			val drivable = hasSimpleSwitchLegalRoute(start, next, target, failFastOverBudget)
 			if (!drivable) {
 				logger.debug {
 					"findNextSemaphoresVia: Dropping $target: no switch-legal route from $start via $next ends facing the train"
@@ -632,10 +675,10 @@ internal class ReservationTargetDiscovery(
 	private fun hasSimpleSwitchLegalRoute(
 		start: PathSeparator,
 		next: TrackSection,
-		target: DynamicPathSeparator
+		target: DynamicPathSeparator,
+		failFastOverBudget: Boolean
 	): Boolean =
-		navigator
-			.findAllSwitchConstrainedPaths(start, target, DEFAULT_MAX_PATH_DEPTH)
+		probeRoutes(start, target, DEFAULT_MAX_PATH_DEPTH, failFastOverBudget)
 			.any { path ->
 				path.isNotEmpty() &&
 					path.first() == next &&

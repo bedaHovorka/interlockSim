@@ -422,53 +422,6 @@ class DefaultTopologyNavigator(
 	}
 
 	/**
-	 * Find all topologically possible paths with pre-computed cost breakdown.
-	 *
-	 * Delegates to [findAllTopologicalPaths] and wraps each result in a [PathCandidate]
-	 * whose [PathCandidate.switchMovementCount] is computed by traversing the section list
-	 * from [start] and counting every [RailSwitch] separator encountered (including start
-	 * and target when they are switches).
-	 *
-	 * [PathCandidate.conflictRiskWeight] is always `0.0` at this static layer; a dynamic
-	 * layer can produce updated copies via [PathCandidate.copy].
-	 */
-	override fun findCandidatePaths(
-		start: PathSeparator,
-		target: PathSeparator,
-		maxDepth: Int
-	): List<PathCandidate> =
-		findAllTopologicalPaths(start, target, maxDepth).map { sections ->
-			PathCandidate(
-				sections = sections,
-				switchMovementCount = countSwitchMovements(start, sections)
-			)
-		}
-
-	/**
-	 * Count the number of [RailSwitch] separators traversed in a path.
-	 *
-	 * Walks from [start] through [sections] using [cz.vutbr.fit.interlockSim.objects.core.StaticTrack.getSecondEnd]
-	 * and increments the counter for each separator that resolves to a [RailSwitch]
-	 * (dynamic wrappers are unwrapped via [CellUtilities.assertNodeCell]).
-	 *
-	 * @param start    The first separator of the path (before any section).
-	 * @param sections The ordered list of track sections constituting the path.
-	 * @return Number of [RailSwitch] separators in the path (≥ 0).
-	 */
-	private fun countSwitchMovements(
-		start: PathSeparator,
-		sections: List<TrackSection>
-	): Int {
-		var count = if (CellUtilities.assertNodeCell(start) is RailSwitch) 1 else 0
-		var currentSeparator: PathSeparator = start
-		for (section in sections) {
-			currentSeparator = section.getSecondEnd(currentSeparator)
-			if (CellUtilities.assertNodeCell(currentSeparator) is RailSwitch) count++
-		}
-		return count
-	}
-
-	/**
 	 * Helper method to get segment for a location based on current block direction.
 	 *
 	 * Extracted from DefaultSimulationContext to support getNextTrackBlock.
@@ -554,26 +507,39 @@ class DefaultTopologyNavigator(
 	 * What the empty list means to callers over budget: a `reservePath` reports `NoPathExists` -- an
 	 * InOut-to-InOut request and, since Issue #1385, a request to a Signal target too -- a permanent
 	 * refusal (`InOutWorker` throws, `MultiTrainLoop` records `NO_ROUTE`, `ReservationResultMapping`
-	 * gives `DenialCause.NoPath`), while `isPathAvailable`
-	 * and `isPathToAnyNextSemaphoreAvailable` read it as "every path blocked", so a train asking
-	 * them would wait forever behind the one budget warning. No shipped network gets near the
-	 * budget (at most 236 expanded nodes against [ROUTE_SEARCH_NODE_BUDGET]).
+	 * gives `DenialCause.NoPath`); Issue #1464 gives it its own reason. The availability probes
+	 * `isPathAvailable` and `isPathToAnyNextSemaphoreAvailable` do not read this list: they read
+	 * [switchConstrainedRouteSearch] and throw on an over-budget search (Issue #1466), where they used
+	 * to read it as "every path blocked" and let a train wait forever behind the one budget warning.
+	 * No shipped network gets near the budget (at most 236 expanded nodes against
+	 * [ROUTE_SEARCH_NODE_BUDGET]).
 	 */
 	override fun findAllSwitchConstrainedPaths(
 		start: PathSeparator,
 		target: PathSeparator,
 		maxDepth: Int
-	): List<List<TrackSection>> {
-		val freshSearch = { searchSwitchConstrainedPaths(start, target, maxDepth, routeNodeBudget) }
-		val search =
-			if (cacheRoutes) {
-				routeCache.getOrPut(RouteKey(start, target, maxDepth), freshSearch)
-			} else {
-				freshSearch()
-			}
-		return when (search) {
+	): List<List<TrackSection>> =
+		when (val search = switchConstrainedRouteSearch(start, target, maxDepth)) {
 			is RouteSearch.Completed -> search.paths
 			is RouteSearch.BudgetExceeded -> emptyList()
+		}
+
+	/**
+	 * The structured outcome behind [findAllSwitchConstrainedPaths]: the same search with this
+	 * navigator's budget ([routeNodeBudget]), from the same cache entry, but an over-budget search
+	 * stays a [RouteSearch.BudgetExceeded] instead of becoming an empty list (Issue #1466). Read by the
+	 * availability probes of [ReservationTargetDiscovery], which fail fast on it.
+	 */
+	internal fun switchConstrainedRouteSearch(
+		start: PathSeparator,
+		target: PathSeparator,
+		maxDepth: Int
+	): RouteSearch {
+		val freshSearch = { searchSwitchConstrainedPaths(start, target, maxDepth, routeNodeBudget) }
+		return if (cacheRoutes) {
+			routeCache.getOrPut(RouteKey(start, target, maxDepth), freshSearch)
+		} else {
+			freshSearch()
 		}
 	}
 

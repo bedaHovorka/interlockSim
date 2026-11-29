@@ -9,11 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.context.navigation
 
+import cz.vutbr.fit.interlockSim.objects.cells.CellUtilities
+import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
+import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 
 /**
- * A candidate path returned by [TopologyNavigator.findCandidatePaths] with a
- * pre-computed cost breakdown.
+ * A candidate path with a pre-computed cost breakdown, built from a route of the bounded
+ * switch-constrained search with [fromRoute].
  *
  * ## Purpose
  *
@@ -39,7 +42,8 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  * ## Usage
  *
  * ```kotlin
- * val candidates = navigator.findCandidatePaths(start, target)
+ * val candidates =
+ *     navigator.findAllSwitchConstrainedPaths(start, target).map { PathCandidate.fromRoute(start, it) }
  *
  * // Score by fewest switch movements first, then lowest conflict risk
  * val best = candidates
@@ -51,11 +55,35 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  * @property switchMovementCount  Number of switches traversed (≥ 0).
  * @property conflictRiskWeight   Dynamic conflict-risk hook; default is `0.0`.
  *
- * @see TopologyNavigator.findCandidatePaths
- * @since Issue #567 (Goal 2 → Goal 10 prereq)
+ * @see TopologyNavigator.findAllSwitchConstrainedPaths
+ * @since Issue #567 (Goal 2 → Goal 10 prereq); the navigator's switch-blind `findCandidatePaths` that built
+ *   it was removed in Issue #1466 (no production caller, and its listing was unbounded)
  */
 data class PathCandidate(
 	val sections: List<TrackSection>,
 	val switchMovementCount: Int,
 	val conflictRiskWeight: Double = 0.0
-)
+) {
+	companion object {
+		/**
+		 * The candidate of one route: [sections] as given, [switchMovementCount] counted by walking
+		 * them from [start] with `getSecondEnd` and counting every separator that is a [RailSwitch]
+		 * (dynamic wrappers unwrapped), [start] included; [conflictRiskWeight] `0.0`.
+		 *
+		 * @param start the first separator of the route (before any section)
+		 * @param sections the route's track sections in travel order
+		 */
+		fun fromRoute(
+			start: PathSeparator,
+			sections: List<TrackSection>
+		): PathCandidate {
+			var count = if (CellUtilities.assertNodeCell(start) is RailSwitch) 1 else 0
+			var current: PathSeparator = start
+			for (section in sections) {
+				current = section.getSecondEnd(current)
+				if (CellUtilities.assertNodeCell(current) is RailSwitch) count++
+			}
+			return PathCandidate(sections = sections, switchMovementCount = count)
+		}
+	}
+}
