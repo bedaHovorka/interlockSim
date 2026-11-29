@@ -82,6 +82,9 @@ internal data class TableRoute(
 
 	/** The route key `from→to[sw1:POS,sw2:POS…]` (spec #1487 Question 2), switches in `String` order. */
 	val key: String = "$from→$to[$switchEntries]"
+
+	/** The entry point of each section, by section name; built once because every pair test reads it. */
+	val entryBySection: Map<String, Point> = sections.zip(entries).toMap()
 }
 
 /**
@@ -195,11 +198,10 @@ internal class ConflictingRoutesTable private constructor(
 					.toSet()
 			val crossings = findSectionCrossings(sections.map { it.second }, environment.getGraph().nodeSet())
 			val routes = deriveRoutes(environment, navigator, sectionName)
-			val crossingSet = crossings.toSet()
 			val rows = mutableListOf<ConflictRow>()
 			for (i in routes.indices) {
 				for (j in i + 1 until routes.size) {
-					conflictRow(routes[i], routes[j], lineSections, crossingSet)?.let(rows::add)
+					conflictRow(routes[i], routes[j], lineSections, crossings)?.let(rows::add)
 				}
 			}
 			return ConflictingRoutesTable(routes, rows, sections.map { it.second.name }, lineSections, crossings)
@@ -350,22 +352,20 @@ internal class ConflictingRoutesTable private constructor(
 			a: TableRoute,
 			b: TableRoute,
 			lineSections: Set<String>,
-			crossingSet: Set<Pair<String, String>>
+			crossingSectionPairs: List<Pair<String, String>>
 		): ConflictRow? {
-			val entryA = a.sections.zip(a.entries).toMap()
-			val entryB = b.sections.zip(b.entries).toMap()
+			val entryA = a.entryBySection
+			val entryB = b.entryBySection
 			val shared = entryA.keys.filter { it in entryB }.sorted()
 			val switches =
 				a.switches
-					.filter { (name, conf) -> b.switches[name]?.let { it != conf } == true }
-					.map { (name, conf) -> "$name:$conf/${b.switches.getValue(name)}" }
+					.mapNotNull { (name, conf) -> b.switches[name]?.takeIf { it != conf }?.let { "$name:$conf/$it" } }
 					.sorted()
+			// The candidate list is short, already in (first, second) order and free of duplicates.
 			val crossings =
-				a.sections
-					.flatMap { sa -> b.sections.map { sb -> if (sa < sb) sa to sb else sb to sa } }
-					.filter { it in crossingSet }
-					.distinct()
-					.sortedWith(compareBy<Pair<String, String>> { it.first }.thenBy { it.second })
+				crossingSectionPairs.filter { (x, y) ->
+					(x in entryA && y in entryB) || (x in entryB && y in entryA)
+				}
 			val types = mutableSetOf<ConflictType>()
 			if (shared.isNotEmpty()) types += ConflictType.SHARED_SECTION
 			if (switches.isNotEmpty()) types += ConflictType.SWITCH_POSITION
