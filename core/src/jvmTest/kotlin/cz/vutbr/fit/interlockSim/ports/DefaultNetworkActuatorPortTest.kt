@@ -467,7 +467,12 @@ class DefaultNetworkActuatorPortTest {
 		): ShuntingLoop =
 			mockk<ShuntingLoop>(relaxed = true).also { loop ->
 				every { loop.getApprovedTrains() } returns approved.map(::train)
-				every { loop.getQueuedTrains() } returns queued.map { QueuedTrainObservation(it, "B") }
+				every { loop.latestDispatchLoopSnapshot() } returns
+					DispatchLoopSnapshot(
+						queuedTrains = queued.map { QueuedTrainObservation(it, "B") },
+						innerBlockInputs = emptyList(),
+						outerBlockInputs = emptyList()
+					)
 			}
 
 		private fun portUnder(

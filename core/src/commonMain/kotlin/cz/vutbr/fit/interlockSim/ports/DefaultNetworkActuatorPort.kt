@@ -19,7 +19,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.sim.ApprovesTrains
 import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
-import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.ProvidesDispatchLoopObservation
 import cz.vutbr.fit.interlockSim.sim.resolveEndpoint
 import cz.vutbr.fit.interlockSim.sim.toRouteResponse
 import cz.vutbr.fit.interlockSim.sim.unresolvedEndpointDenial
@@ -159,7 +159,9 @@ class DefaultNetworkActuatorPort(
 
 	/**
 	 * Whether the main process knows [trainName] as approved ([ApprovesTrains.getApprovedTrains])
-	 * or queued ([ShuntingLoop.getQueuedTrains]); `null` when there is nothing to check against:
+	 * or queued ([ProvidesDispatchLoopObservation.latestDispatchLoopSnapshot], the interface lookup
+	 * `MainProcessDispatchLoopSensorPort` uses, so this port names no loop class); `null` when there
+	 * is nothing to check against:
 	 * [env] is not a [DefaultSimulationContext], it has no main process yet, or the main process
 	 * keeps neither list. A `null` skips the check, the rule `RequestRouteTool.knownTrainIds` follows.
 	 *
@@ -169,7 +171,7 @@ class DefaultNetworkActuatorPort(
 	private fun isKnownTrain(trainName: String): Boolean? {
 		val mainProcess = (env as? DefaultSimulationContext)?.mainProcess ?: return null
 		val approved = (mainProcess as? ApprovesTrains)?.getApprovedTrains()
-		val queued = (mainProcess as? ShuntingLoop)?.getQueuedTrains()
+		val queued = (mainProcess as? ProvidesDispatchLoopObservation)?.latestDispatchLoopSnapshot()?.queuedTrains
 		if (approved == null && queued == null) return null
 		return approved.orEmpty().any { it.name == trainName } || queued.orEmpty().any { it.trainId == trainName }
 	}

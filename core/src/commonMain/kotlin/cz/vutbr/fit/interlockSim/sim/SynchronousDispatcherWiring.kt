@@ -199,6 +199,7 @@ internal fun applyDecision(
 			is RouteRequestResult.Reserved -> loop.incrementBlockTransition(decision.trainId)
 			else -> {
 				// Blocked/conflict outcomes are routine "wait and retry next tick" contention.
+				// UnknownTrain is not: it is a dispatcher defect (the port already warned), Issue #1459.
 				logger.debug {
 					"wireSynchronousDispatcher: ReservePath ${decision.fromSemaphoreName} → " +
 						"${decision.toTargetName} for ${decision.trainId} not applied: $result"
