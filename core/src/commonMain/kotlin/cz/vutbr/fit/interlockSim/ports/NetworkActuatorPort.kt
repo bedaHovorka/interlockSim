@@ -85,7 +85,9 @@ interface NetworkActuatorPort {
 	 *
 	 * ## Invalid input
 	 *
-	 * A blank [trainName] is a programmer error and throws [IllegalArgumentException].
+	 * A blank [trainName] is a programmer error and throws [IllegalArgumentException]. A non-blank
+	 * [trainName] the simulation does not know (neither approved nor queued) does **not** throw: the
+	 * simulation-backed port returns [RouteRequestResult.UnknownTrain] (Issue #1459).
 	 *
 	 * A [fromEndpointName] or [toEndpointName] that does not match any InOut or Semaphore in the
 	 * network does **not** throw: it returns [RouteRequestResult.UnresolvedEndpoint] naming the
@@ -348,8 +350,7 @@ sealed class RouteRequestResult {
 	 * caller names an endpoint that exists.  Unlike [NoRouteExists], it names the endpoint to
 	 * correct rather than claiming the topology holds no path.
 	 *
-	 * Produced by [DefaultNetworkActuatorPort.requestRoute] on both the facade and the
-	 * legacy/no-facade path.
+	 * Produced by the one body of [DefaultNetworkActuatorPort.requestRoute] (Issue #1459).
 	 *
 	 * @property endpointName The requested endpoint name that did not resolve, verbatim.
 	 * @since Issue #973
@@ -405,12 +406,13 @@ sealed class RouteRequestResult {
 	 * stays put will always fail, and counting it as contention would hide a dispatcher-output
 	 * defect inside a routine-traffic metric (Issue #893).
 	 *
-	 * ## Produced on both the facade and the legacy/no-facade path (task A-R1b)
+	 * ## One mapping (task A-R1b)
 	 *
-	 * Both paths of [DefaultNetworkActuatorPort] map the kernel's `NonContiguousStart` through the
-	 * same `toRouteResponse` → `classifyDenial` chain (Issue #968), from
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.NonContiguousStart],
-	 * so both yield the same [RouteRequestResult] for the same kernel outcome (invariant I4).
+	 * [DefaultNetworkActuatorPort] maps the kernel's `NonContiguousStart` through the
+	 * `toRouteResponse` → `classifyDenial` chain (Issue #968), from
+	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.NonContiguousStart].
+	 * Since Issue #1459 the port has one body, so one kernel outcome always yields one
+	 * [RouteRequestResult] (invariant I4).
 	 *
 	 * @property fromEndpointName The rejected origin name, as requested.
 	 * @property reason English explanation naming the origin and the legal origins for this
@@ -464,12 +466,11 @@ sealed class RouteRequestResult {
 	 * always fail, and counting it as contention would hide a dispatcher-output defect inside a
 	 * routine-traffic metric (Issue #903, same reasoning as Issue #893).
 	 *
-	 * ## Produced on both the facade and the legacy/no-facade path
+	 * ## One mapping
 	 *
-	 * Both paths of [DefaultNetworkActuatorPort] map the kernel's `GeometricallyImpossible` through
-	 * the same `toRouteResponse` → `classifyDenial` chain (Issue #968), so both branches yield the
-	 * same [RouteRequestResult] for the same kernel outcome (invariant I4, same as
-	 * [OriginNotContiguous]).
+	 * [DefaultNetworkActuatorPort] maps the kernel's `GeometricallyImpossible` through the
+	 * `toRouteResponse` → `classifyDenial` chain (Issue #968); its one body (Issue #1459) yields one
+	 * [RouteRequestResult] for one kernel outcome (invariant I4, same as [OriginNotContiguous]).
 	 *
 	 * @property reason English explanation of which permanent-impossibility class fired.
 	 * @since Issue #903
@@ -499,5 +500,22 @@ sealed class RouteRequestResult {
 	data class DivergesFromHeldRoute(
 		val heldTarget: String,
 		val reason: String
+	) : RouteRequestResult()
+
+	/**
+	 * The request named a train the simulation does not know: it is neither approved (active) nor
+	 * queued in the main process. Nothing was searched or reserved, so no route can get a phantom owner
+	 * (Issue #1459, command-model ADR part 1b open point O2, owner ruling O6).
+	 *
+	 * A result, not an exception: an [IllegalArgumentException] out of `requestRoute` is caught by the
+	 * synchronous `applyDecision` and the decision is dropped without a trace. Permanent for this
+	 * request, like [UnresolvedEndpoint]. The check runs only when the main process lists its trains;
+	 * without a main process, or with one that has no train list, it is skipped.
+	 *
+	 * @property trainName The requested train name, verbatim.
+	 * @since Issue #1459
+	 */
+	data class UnknownTrain(
+		val trainName: String
 	) : RouteRequestResult()
 }
