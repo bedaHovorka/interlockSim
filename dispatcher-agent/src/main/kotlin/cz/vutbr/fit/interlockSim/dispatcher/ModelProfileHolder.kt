@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.future.await
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -25,9 +26,10 @@ import java.util.concurrent.TimeUnit
  * The read used to run inline while the LLM example was built, so an unreachable Ollama held the
  * calling thread (on the GUI path, the thread that opens the run window) for the whole `/api/show`
  * bound. Now the example [start]s the read on its own daemon thread and goes on; the read must be
- * complete before the first LLM cycle, so the agent driver thread calls [await] at the start of
- * [AgentDriverLoop.run], and the run recorder calls it whenever it builds a snapshot, so every
- * snapshot of the run carries the one result.
+ * complete before the first LLM cycle, so the agent driver thread suspends in [await] at the start
+ * of [AgentDriverLoop.run] (cancelling the driver ends that wait at once), and the run recorder
+ * calls [awaitBlocking] whenever it builds a snapshot, so every snapshot of the run carries the one
+ * result.
  *
  * ## Rules
  *
@@ -38,7 +40,21 @@ import java.util.concurrent.TimeUnit
  *   [awaitBound], records the tag with both figures `null`, and that record is final: a late
  *   answer does not replace it, so two snapshots of one run never disagree.
  * - **No read in a rule-based arm.** Only an LLM example calls [start]; a holder that never
- *   started returns `null` from [await] at once.
+ *   started returns `null` from [await] and [awaitBlocking] at once.
+ * - **Start before the run.** [start] must be called while the example is built, before the
+ *   context starts its main process: the driver loop and the recorder treat a holder that is not
+ *   [isStarted] as a run with no LLM, so a late start would leave the first cycle — and any setting
+ *   later derived from the profile — on its no-profile defaults without an error.
+ *
+ * ## Where the wait can be felt
+ *
+ * - **Before cycle 1.** The driver thread waits up to [awaitBound] before its first cycle; the
+ *   simulation thread does not wait for the driver, so in a headless run the simulation clock
+ *   advances meanwhile with no dispatcher decisions (only when Ollama hangs: an unreachable one
+ *   fails fast, and a live one answers in milliseconds).
+ * - **At `finish()`.** The recorder's [awaitBlocking] can wait up to [awaitBound] from [start]. When
+ *   a GUI LLM run is stopped within that time while Ollama hangs, `finish()` runs on the Swing event
+ *   dispatch thread, so the stop can freeze the window for the rest of the bound.
  *
  * Bound `scoped` on the `DefaultSimulationContext` scope in `dispatcherAgentModule`, like
  * [AgentDriverLoopHolder]: never `Scope.declare` it (a declared instance leaks to later contexts,
@@ -54,6 +70,10 @@ class ModelProfileHolder(
 ) {
 	@Volatile
 	private var read: CompletableFuture<ModelProfileRecord>? = null
+
+	/** `true` once [start] was called for this run, whether or not the read has a result yet. */
+	val isStarted: Boolean
+		get() = read != null
 
 	/** `true` once the read has a result, or when no read was started (nothing to wait for). */
 	val isComplete: Boolean
@@ -96,15 +116,28 @@ class ModelProfileHolder(
 	}
 
 	/**
-	 * The profile of this run, waiting for the read when it is still running (at most [awaitBound]
-	 * from [start]); `null` when no read was started (a run with no LLM).
+	 * The profile of this run, suspending while the read is still running (at most [awaitBound]
+	 * from [start]); `null` when no read was started (a run with no LLM). Cancellable: a cancelled
+	 * caller stops waiting at once, and the read itself goes on for the other readers: each caller
+	 * awaits its own dependent stage, because kotlinx's `CompletionStage.await()` cancels the future
+	 * it waits on when its caller is cancelled, and that must not end the run's shared read.
 	 */
-	fun await(): ModelProfileRecord? = read?.join()
+	suspend fun await(): ModelProfileRecord? = read?.thenApply { it }?.await()
+
+	/**
+	 * Blocking form of [await] for callers that cannot suspend (the run recorder's `snapshot()` and
+	 * `finish()`): blocks the calling thread for at most [awaitBound] from [start].
+	 */
+	fun awaitBlocking(): ModelProfileRecord? = read?.join()
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
 
-		/** Default [awaitBound]: the source's own 5 s bound plus DNS/connect and thread start-up. */
+		/**
+		 * Default [awaitBound]: a margin over the source's own bound
+		 * (`OllamaModelfileHashSource.DEFAULT_TIMEOUT`, 5 s, connect included) for thread start-up
+		 * and any blocking DNS outside the coroutine timeout.
+		 */
 		val DEFAULT_AWAIT_BOUND: Duration = Duration.ofSeconds(10)
 
 		/** Name of the thread that runs the read. */

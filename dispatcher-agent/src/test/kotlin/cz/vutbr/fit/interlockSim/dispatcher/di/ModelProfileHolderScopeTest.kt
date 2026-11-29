@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.di
 
 import assertk.assertThat
+import assertk.assertions.isFalse
 import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
@@ -55,7 +56,8 @@ class ModelProfileHolderScopeTest : DispatcherKoinTestBase() {
 	fun freshHolderIsEmpty() {
 		val holder = loadContext().scope.get<ModelProfileHolder>()
 
-		assertThat(holder.await()).isNull()
+		assertThat(holder.awaitBlocking()).isNull()
+		assertThat(holder.isStarted).isFalse()
 		assertThat(holder.isComplete).isTrue()
 	}
 }

@@ -384,7 +384,7 @@ class DefaultDispatcherRunRecorderTest {
 				runId = "profile-run",
 				arm = DispatcherArm.LLM_TOOL_CALLING,
 				params = defaultParams,
-				modelProfile = { profile }
+				modelProfileProvider = { profile }
 			)
 
 		assertThat(r.snapshot().modelProfile).isEqualTo(profile)
@@ -406,7 +406,7 @@ class DefaultDispatcherRunRecorderTest {
 				runId = "late-profile-run",
 				arm = DispatcherArm.LLM_TOOL_CALLING,
 				params = defaultParams,
-				modelProfile = { current }
+				modelProfileProvider = { current }
 			)
 		current = profile
 

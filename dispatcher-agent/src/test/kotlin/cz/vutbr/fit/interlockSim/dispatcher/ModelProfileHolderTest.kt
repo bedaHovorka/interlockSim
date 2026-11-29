@@ -19,6 +19,11 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -53,7 +58,7 @@ class ModelProfileHolderTest {
 		assertThat(startMillis, "start() duration in ms").isLessThan(1_000L)
 		assertThat(holder.isComplete, "complete while the source is blocked").isFalse()
 		release.countDown()
-		assertThat(holder.await()).isEqualTo(measured)
+		assertThat(holder.awaitBlocking()).isEqualTo(measured)
 		assertThat(holder.isComplete).isTrue()
 	}
 
@@ -65,7 +70,7 @@ class ModelProfileHolderTest {
 
 		holder.start(tag) { error("connection refused") }
 
-		assertThat(holder.await()).isEqualTo(ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null))
+		assertThat(holder.awaitBlocking()).isEqualTo(ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null))
 	}
 
 	@Test
@@ -80,9 +85,9 @@ class ModelProfileHolderTest {
 			measured
 		}
 
-		assertThat(holder.await()).isEqualTo(ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null))
+		assertThat(holder.awaitBlocking()).isEqualTo(ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null))
 		never.countDown()
-		assertThat(holder.await(), "a late result does not replace the recorded one")
+		assertThat(holder.awaitBlocking(), "a late result does not replace the recorded one")
 			.isEqualTo(ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null))
 	}
 
@@ -99,9 +104,61 @@ class ModelProfileHolderTest {
 		val holder = ModelProfileHolder()
 
 		holder.start(tag, source)
-		repeat(3) { assertThat(holder.await()).isEqualTo(measured) }
+		repeat(3) { assertThat(holder.awaitBlocking()).isEqualTo(measured) }
 
 		assertThat(fetches.get(), "fetch calls").isEqualTo(1)
+	}
+
+	@Test
+	@DisplayName("isStarted turns true at start, before the read has a result")
+	fun isStartedTurnsTrueAtStart() {
+		val release = CountDownLatch(1)
+		val holder = ModelProfileHolder()
+		assertThat(holder.isStarted, "before start").isFalse()
+
+		holder.start(tag) {
+			release.await()
+			measured
+		}
+
+		assertThat(holder.isStarted, "after start").isTrue()
+		assertThat(holder.isComplete, "while the source is blocked").isFalse()
+		release.countDown()
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("the suspending await returns the same record as the blocking one")
+	fun suspendingAwaitReturnsTheRecord() {
+		val holder = ModelProfileHolder()
+		holder.start(tag) { measured }
+
+		assertThat(runBlocking { holder.await() }).isEqualTo(measured)
+		assertThat(holder.awaitBlocking()).isEqualTo(measured)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a cancelled suspending await stops waiting at once and leaves the read running")
+	fun cancelledAwaitStopsWaiting() {
+		val release = CountDownLatch(1)
+		val holder = ModelProfileHolder()
+		holder.start(tag) {
+			release.await()
+			measured
+		}
+
+		runBlocking {
+			val waiter = launch(Dispatchers.Default) { holder.await() }
+			delay(100)
+			val cancelledAt = System.nanoTime()
+			waiter.cancelAndJoin()
+			val millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelledAt)
+			assertThat(millis, "cancel-to-join in ms").isLessThan(1_000L)
+		}
+		assertThat(holder.isComplete, "the read is not cancelled with one reader").isFalse()
+		release.countDown()
+		assertThat(holder.awaitBlocking()).isEqualTo(measured)
 	}
 
 	@Test
@@ -118,7 +175,9 @@ class ModelProfileHolderTest {
 	fun neverStartedHasNoProfile() {
 		val holder = ModelProfileHolder()
 
-		assertThat(holder.await()).isNull()
+		assertThat(holder.awaitBlocking()).isNull()
+		assertThat(runBlocking { holder.await() }).isNull()
+		assertThat(holder.isStarted).isFalse()
 		assertThat(holder.isComplete, "a run without a read has nothing to wait for").isTrue()
 	}
 }

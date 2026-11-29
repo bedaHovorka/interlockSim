@@ -605,13 +605,19 @@ class ExampleRegistry {
 	 *
 	 * **The read does not block construction (Issue #1531).** This starts the run's one read in
 	 * the context's [ModelProfileHolder] on its own daemon thread and returns at once; the recorder
-	 * reads the profile through `ModelProfileHolder::await` when it builds a snapshot, and
+	 * reads the profile through `ModelProfileHolder::awaitBlocking` when it builds a snapshot, and
 	 * [wireDispatcherAgent] makes the driver loop await it before its first cycle — so the read is
 	 * complete before the first LLM cycle and every snapshot carries it, while an unreachable Ollama
 	 * no longer holds the thread that builds the example (on the GUI path, the one that opens the run
 	 * window). A failed or over-bound read is recorded as absent; nothing is cached by tag name,
 	 * since that would pool two runs on the same tag but a rebuilt Modelfile — the exact
 	 * misconfiguration the record exists to expose.
+	 *
+	 * Two waits remain, both bounded by [ModelProfileHolder.DEFAULT_AWAIT_BOUND] (10 s) and felt
+	 * only while Ollama hangs: the driver waits before cycle 1 while the headless simulation clock
+	 * advances without dispatcher decisions, and the recorder's `finish()` waits for the read — on
+	 * the Swing event dispatch thread when a GUI LLM run is stopped within that time. The read must
+	 * start here, before the context starts its main process (see [ModelProfileHolder]).
 	 */
 	private fun declareLlmToolCallingRecorder(
 		scope: Scope,
@@ -631,7 +637,7 @@ class ExampleRegistry {
 				circuitBreaker = circuitBreaker,
 				// Issue #1342: which Modelfile (and num_predict cap) the run's tag resolves to, read
 				// once per run, started above (Issue #1531). A failed read records it absent.
-				modelProfile = modelProfile::await
+				modelProfileProvider = modelProfile::awaitBlocking
 			)
 		)
 	}

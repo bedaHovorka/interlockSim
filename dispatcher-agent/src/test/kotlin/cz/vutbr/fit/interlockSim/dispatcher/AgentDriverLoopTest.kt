@@ -14,13 +14,21 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isLessThan
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Unit tests for [AgentDriverLoop] (Issue #847 round 4, finding R4-2).
@@ -104,6 +112,37 @@ class AgentDriverLoopTest {
 
 		assertThat(before, "beforeFirstCycle calls").isEqualTo(1)
 		assertThat(loop.cycleCount, "cycles").isEqualTo(0L)
+	}
+
+	/**
+	 * Issue #1531 review: the driver waits for the model-profile read with the suspending
+	 * [ModelProfileHolder.await], so cancelling the driver ends the wait at once instead of after
+	 * the read's bound.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a driver cancelled while it waits for the model-profile read stops waiting quickly")
+	fun cancelledDriverStopsWaitingForTheRead() {
+		val release = CountDownLatch(1)
+		val entered = CountDownLatch(1)
+		val holder = ModelProfileHolder()
+		holder.start("qwen2.5:7b-instruct") { tag ->
+			entered.countDown()
+			release.await()
+			ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null)
+		}
+		val loop = AgentDriverLoop(isActive = { true }, runCycle = { true }, beforeFirstCycle = holder::await)
+
+		runBlocking {
+			val driver = launch(Dispatchers.Default) { loop.run() }
+			assertThat(entered.await(5, TimeUnit.SECONDS), "the read reached the source").isTrue()
+			val cancelledAt = System.nanoTime()
+			driver.cancelAndJoin()
+			val millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelledAt)
+			assertThat(millis, "cancel-to-join in ms").isLessThan(1_000L)
+		}
+		assertThat(loop.cycleCount, "cycles").isEqualTo(0L)
+		release.countDown()
 	}
 
 	@Test

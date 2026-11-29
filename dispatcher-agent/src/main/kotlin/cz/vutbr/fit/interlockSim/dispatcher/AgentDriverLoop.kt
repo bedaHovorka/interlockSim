@@ -58,7 +58,8 @@ import kotlinx.coroutines.CancellationException
  * @param runCycle One sense→decide→act→pace cycle — in production, `AgentLoopDriver::runCycle`.
  * @param maxConsecutiveFailures Consecutive throwing cycles tolerated before the loop gives up.
  * @param beforeFirstCycle Run-start work that must be complete before the first cycle (Issue #1531:
- *   the LLM run's model-profile read, [ModelProfileHolder.await]). Runs once, on the driver thread,
+ *   the LLM run's model-profile read, the suspending [ModelProfileHolder.await], so cancelling the
+ *   driver ends the wait). Runs once, on the driver thread,
  *   at the start of [run] — also when the loop is inactive from the start, so a run stopped before
  *   its first cycle has still waited for it.
  *

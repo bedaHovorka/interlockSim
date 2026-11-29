@@ -12,7 +12,6 @@ package cz.vutbr.fit.interlockSim
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
-import assertk.assertions.isLessThan
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -157,12 +156,16 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	}
 
 	/**
-	 * A source that blocks until [release] opens, then answers like the test fake; it gives up
-	 * after [SLOW_SOURCE_MILLIS] so a constructor that still waits for it fails on the duration
-	 * assertion instead of hanging.
+	 * A source that counts [entered] down when its fetch begins, then blocks until [release] opens
+	 * and answers like the test fake; it gives up after [SLOW_SOURCE_MILLIS] so a constructor that
+	 * still waits for it cannot hang the test.
 	 */
-	private fun blockingSource(release: CountDownLatch): ModelfileHashSource =
+	private fun blockingSource(
+		release: CountDownLatch,
+		entered: CountDownLatch = CountDownLatch(1)
+	): ModelfileHashSource =
 		ModelfileHashSource { tag ->
+			entered.countDown()
 			release.await(SLOW_SOURCE_MILLIS, TimeUnit.MILLISECONDS)
 			ModelProfileRecord(tag, TEST_MODELFILE_SHA256, numPredict = null)
 		}
@@ -187,13 +190,13 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 			val release = CountDownLatch(1)
 			bindModelfileHashSource(blockingSource(release))
 
-			val startedAt = System.nanoTime()
 			val context = createExample(factoryMethod, ExampleNames.SHUNTING_LOOP_AI)
-			val constructionMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+			val holder = context.scope.get<ModelProfileHolder>()
 
-			assertThat(constructionMillis, "$factoryMethod construction in ms").isLessThan(SLOW_SOURCE_MILLIS / 2)
-			assertThat(context.scope.get<ModelProfileHolder>().isComplete, "$factoryMethod read done early")
-				.isFalse()
+			// The source is still blocked, so a constructor that waited for it could not have
+			// returned with the read incomplete. No wall-clock bound: it would flake under CI load.
+			assertThat(holder.isStarted, "$factoryMethod read started before the run").isTrue()
+			assertThat(holder.isComplete, "$factoryMethod read done early").isFalse()
 			release.countDown()
 			val snapshot = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>()).snapshot()
 			assertThat(snapshot.modelProfile, "$factoryMethod first snapshot profile")
@@ -206,11 +209,13 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	@DisplayName("the driver loop does not start its first cycle before the read is complete")
 	fun driverLoopWaitsForTheRead() {
 		val release = CountDownLatch(1)
-		bindModelfileHashSource(blockingSource(release))
+		val entered = CountDownLatch(1)
+		bindModelfileHashSource(blockingSource(release, entered))
 		val context = createExample("createShuntingLoopAIExample", ExampleNames.SHUNTING_LOOP_AI)
 		val holder = context.scope.get<ModelProfileHolder>()
 
 		val driver = thread(name = "test-driver") { runDriverLoop(context) }
+		assertThat(entered.await(5, TimeUnit.SECONDS), "the read reached the source").isTrue()
 		driver.join(300)
 
 		assertThat(driver.isAlive, "driver waits while the read runs").isTrue()
@@ -264,11 +269,11 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 		recorder.finish(RunEndCause.NATURAL_COMPLETION)
 
 		assertThat(fetches.get(), "fetch calls").isEqualTo(0)
-		assertThat(context.scope.get<ModelProfileHolder>().await(), "rule-based profile").isNull()
+		assertThat(context.scope.get<ModelProfileHolder>().awaitBlocking(), "rule-based profile").isNull()
 	}
 
 	private companion object {
-		/** How long the slow fake blocks at most; far above an example's construction time. */
+		/** How long the slow fake blocks at most, so a regressed constructor cannot hang the run. */
 		const val SLOW_SOURCE_MILLIS = 8_000L
 	}
 }
