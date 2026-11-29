@@ -139,7 +139,8 @@ class SwitchReleasePathWakeTest : CommonKoinTestBase() {
 
 	@Test
 	fun flankClaimReleasedAtTrainExitWakesTheWaiter() {
-		// A flank claim (DefaultInterlockingFacade.lockRouteAtomic) never goes stale, so it outlives
+		// A flank claim (PathReservationRegistry.registerFlankSwitches; no production writer since #1460,
+		// flank protection on the service path is Goal 4) never goes stale, so it outlives
 		// the holder's last block; RouteReleaser.unregister at the holder's exit is what releases it.
 		// The holder holds no block any more then, so no BlockReleased can carry the wake.
 		val network = Network()

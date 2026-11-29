@@ -403,8 +403,9 @@ interface PathReservationService :
 	 *
 	 * Before this method, only [reservePath]'s own internal recording populated this service's
 	 * cleared-signal ledger. Any OTHER code path that lit a semaphore directly --
-	 * [cz.vutbr.fit.interlockSim.sim.DefaultInterlockingFacade]'s block-list form of
-	 * `requestRoute` chief among them -- left this service's ledger blind to it, so a release
+	 * the block-list `requestRoute` of the four-condition interlocking facade chief among them
+	 * (deleted by Issue #1460; the caller left is
+	 * [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.setSignalAspect]) -- left this service's ledger blind to it, so a release
 	 * routed through this service (the `OrphanReservationSweeper`, via
 	 * [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort.releaseRoute]) never reset a
 	 * facade-granted entry signal: it stayed lit forever after a sweep. This method closes that
@@ -429,28 +430,6 @@ interface PathReservationService :
 		trainId: String,
 		semaphore: DynamicRailSemaphore
 	)
-
-	/**
-	 * Emit [BlockEvent.ReservationConflictDetected] for every blocked-path contention
-	 * that is still unresolved when the simulation ends. This is the "unresolved by
-	 * end of run" signal for genuine, never-clearing contention (e.g. a real deadlock),
-	 * as distinct from routine "train waits its turn, then proceeds" contention -- however
-	 * long that takes mid-run -- which always resolves (via [reservePath] `Success` or
-	 * [releasePath]) before the run ends and is therefore never reported this way.
-	 *
-	 * Must be called exactly once, after [cz.vutbr.fit.interlockSim.context.SimulationContext.run]
-	 * has fully returned (see [cz.vutbr.fit.interlockSim.context.DefaultSimulationContext]'s
-	 * post-loop cleanup). The caller is responsible for delivering the returned events to
-	 * whatever is listening for [BlockEvent]s -- this method intentionally does not emit
-	 * them onto the simulation's own event bus, since that bus stops delivering events once
-	 * the run has ended.
-	 *
-	 * @param simulationEndTime Simulation clock value to stamp on the returned event(s).
-	 * @return Events for contention that was never resolved before the run ended;
-	 *         empty if there is none.
-	 * @since Issue #612 (Goal 3 SP2 follow-up)
-	 */
-	fun flushUnresolvedConflicts(simulationEndTime: Double): List<BlockEvent.ReservationConflictDetected>
 
 	/**
 	 * Check if a path is currently available (all blocks FREE).

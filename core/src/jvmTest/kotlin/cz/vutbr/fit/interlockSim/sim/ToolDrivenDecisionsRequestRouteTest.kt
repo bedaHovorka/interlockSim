@@ -138,10 +138,6 @@ class ToolDrivenDecisionsRequestRouteTest {
 					"origin not contiguous for T-1082 — zA bounds no block the train holds"
 				),
 				Arguments.of(
-					RouteRequestResult.ConditionFailed("semaphore zA faces away", retryable = false),
-					"four-condition refusal for T-1082 (zA → doB1, permanent): semaphore zA faces away"
-				),
-				Arguments.of(
 					RouteRequestResult.GeometricallyImpossible("start signal zA faces away"),
 					"geometrically impossible for T-1082 — start signal zA faces away"
 				),

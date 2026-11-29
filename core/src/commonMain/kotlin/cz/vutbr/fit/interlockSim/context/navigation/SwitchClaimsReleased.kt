@@ -22,8 +22,9 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
  *
  * It exists for the claims no block event carries: a plain claim leaves with the last block next to
  * its switch (the registry reclaims it inside `unregisterBlock`, before that block's
- * `BlockReleased`), but a FLANK claim (`DefaultInterlockingFacade.lockRouteAtomic`) never goes
- * stale, so it can outlive the train's last block and go only at the teardown -- when the train
+ * `BlockReleased`), but a FLANK claim ([PathReservationRegistry.registerFlankSwitches]; its only
+ * production writer, the four-condition facade, left with Issue #1460, so flank protection on the
+ * service path is Goal 4) never goes stale, so it can outlive the train's last block and go only at the teardown -- when the train
  * holds no block whose release could announce it. A waiter refused on such a switch would
  * otherwise never be woken. Internal to `:core`: the one consumer is the event-driven retry of
  * [cz.vutbr.fit.interlockSim.sim.MultiTrainLoop].

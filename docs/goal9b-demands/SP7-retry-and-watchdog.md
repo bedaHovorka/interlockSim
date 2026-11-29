@@ -229,30 +229,57 @@ another train or not physically FREE (Step 2b, `isBlockAvailable`), a switch loc
 another train (Step 2f, `SwitchConfigOutcome.Locked`). The START signal check (G4) is static: it
 reads the semaphore's facing, never its aspect.
 
+**Redone for the paths that remain (2026-11-29, Issue #1460).** #1460 deleted
+`DefaultInterlockingFacade` with its four-condition `requestRoute` (`lockRouteAtomic`, `lockSwitches`,
+`rollbackBlocks`, `rollbackRouteLocks`, `clearSignal`) and its `releaseRoute`. Every route a dispatcher
+asks for now reaches the kernel through one branch, `DefaultNetworkActuatorPort.requestRoute` ->
+`PathReservationService.reservePath`, and every release through `NetworkActuatorPort.releaseRouteDetailed`
+(or `releaseRoute`) -> `releasePathDetailed`, both already rows below. The audit result:
+
+- The "Facade rollbacks" row is gone: its paths no longer exist. A refused port request rolls back
+  inside `reservePath`, which is the candidate-rollback row.
+- **Flank claims leave with the facade.** Its `lockRouteAtomic` was the only production code that
+  made flank claims (`PathReservationRegistry.registerFlankSwitches`) and undid a flank promotion
+  (`demoteFlankClaim`). `reservePath` registers plain claims only, so no production run makes a flank
+  claim any more. Flank protection on the service path is Goal 4. The flank machinery
+  (`registerFlankSwitches`, `demoteFlankClaim`, the flank exemption of `isStaleSwitchOwnership`) and
+  the `SwitchClaimsReleased` wake stay, as the kernel side Goal 4 will write to; their tests
+  (`flankClaimReleasedAtTrainExitWakesTheWaiter`, `Issue1076RegressionTest`, `SwitchConfiguratorTest`,
+  `SwitchOwnershipTableTest`) keep pinning them.
+- No new path appeared: the port's `setSignalAspect` writes an aspect only (the signal-reset row: no
+  refusal reads an aspect), and its `setSwitchPosition` refuses a locked switch and moves an unlocked
+  one without claiming it, which no `reservePath` refusal depends on (Step 2f refuses on a lock or a
+  claim, never on a position).
+
+Every state change that can unblock a train still emits its wake event; the tables below are the
+audit as it stands after #1460.
+
 ### Paths with an event
 
 | Path (production caller) | Code | Event | Test |
 |---|---|---|---|
 | Tail clears a block (`Train.Tail.separatorAction`) | `RouteReleaser.unregisterBlock` -> `dropFreedBlock`; `DynamicTrackBlock.leave` before it | `BlockReleased` (and `OccupancyCleared` from `leave`, coalesced) | `tailClearanceOfEachBlockWakesTheWaiter` |
-| Train exit (`Train.actions` -> `releaseTrainReservations`) | `RouteReleaser.unregister` | `BlockReleased` per remaining block; when no block remains (a lone flank claim), the same teardown's `SwitchClaimsReleased` instead -- the flank-claim row below | `trainExitUnregisterWakesTheWaiter` |
+| Train exit (`Train.actions` -> `releaseTrainReservations`) | `RouteReleaser.unregister` | `BlockReleased` per remaining block; when no block remains but a claim does (a lone flank claim; no production writer since #1460), the same teardown's `SwitchClaimsReleased` instead -- the flank-claim row below | `trainExitUnregisterWakesTheWaiter` |
 | Committed per-block release (`RegistryPartialRouteReleaser`) | `RouteReleaser.releaseBlock` | `BlockReleased` | `releaseBlockWakesTheWaiter` |
 | Unconditional route release (tests only) | `RouteReleaser.releasePath` -> `releaseAllBlocks` | `BlockReleased` per block | `unconditionalReleasePathWakesTheWaiter` |
 | `cancel_route`, orphan sweeper (`NetworkActuatorPort.releaseRoute`) | `RouteReleaser.releasePathDetailed` -> `releaseAllBlocks` or `releaseAllBut` | `BlockReleased` per freed block | `cancelRouteReleaseWakesTheWaiterOnTheCallThatFreesTheRoute` |
 | Expiry phase 1, loop tick or another train's `reservePath` | `DefaultReservationExpiry.expireStale` (whole holding) | `BlockReleased` + `ReservationExpired` | `wholeHoldingExpiryWakesTheWaiter` |
 | Expiry phase 2 (stalled tail of a standing train) | `DefaultReservationExpiry.expireStale` -> `releaseAllBut` | `BlockReleased` + `ReservationExpired` | `tailExpiryOfAStandingTrainWakesTheWaiter` |
 | Plain switch claim freed with its last adjacent block | `PathReservationRegistry.unregisterBlock` reclaims before `dropFreedBlock` emits | the block's `BlockReleased` | `switchReleaseRidesOnTheEventOfItsLastAdjacentBlock` |
-| **New:** flank claim released at train exit after the last block is gone | `RouteReleaser.unregister` | **`SwitchClaimsReleased`** (internal) | `flankClaimReleasedAtTrainExitWakesTheWaiter` (red before) |
+| **New:** flank claim released at train exit after the last block is gone (no production writer since #1460; kept for Goal 4) | `RouteReleaser.unregister` | **`SwitchClaimsReleased`** (internal) | `flankClaimReleasedAtTrainExitWakesTheWaiter` (red before) |
 | **New:** a block left by a train the registry does not attribute it to (the #893 shape) | `DynamicTrackBlock.leave`; `unregisterBlock` has nothing to drop | **`OccupancyCleared`** (now a wake) | `leavingABlockTheRegistryDoesNotAttributeWakesTheWaiter` (red before) |
 
 The two lost wake-ups the audit found, both fixed:
 
-1. **Flank claim at the teardown.** A flank claim (`DefaultInterlockingFacade.lockRouteAtomic`)
+1. **Flank claim at the teardown.** A flank claim (`PathReservationRegistry.registerFlankSwitches`;
+   until #1460 made by `DefaultInterlockingFacade.lockRouteAtomic`, now by no production code)
    never goes stale, so it survives the train's last block and is released only by the wholesale
    unlock in `RouteReleaser.unregister`. That train holds no block any more, so no `BlockReleased`
    went out, and a waiter refused on that switch waited forever. `unregister` now emits the internal
    `SwitchClaimsReleased` for any claim it releases, and the loop wakes on it. `MultiTrainLoop`
    itself makes no flank claims (`reservePath` registers plain claims, and none born stale since
-   #1173), so this closes the gap for a run that mixes it with a facade dispatcher. `releaseAllBlocks`
+   #1173), so this closed the gap for a run that mixed it with a facade dispatcher; since #1460 no such
+   dispatcher exists, and the event waits for the Goal 4 flank writer. `releaseAllBlocks`
    needs no such event: `RouteReleaser.release` reaches it only for a train that still holds blocks,
    whose `BlockReleased` events go out in the same call.
 2. **Unattributed occupancy.** The Tail's `unregisterBlock` drops only a block the leaving train
@@ -272,7 +299,6 @@ The two lost wake-ups the audit found, both fixed:
 | Approach-lock deferral and refused untrimmable release | `RouteReleaser.deferUntrimmable`, `refuseUntrimmable`; deferred expiry | Frees no block (signals go to STOP only); the later call that frees the blocks emits | first call of `cancelRouteReleaseWakesTheWaiterOnTheCallThatFreesTheRoute` |
 | Signal resets | `ClearedSignalLedger.resetClearedSemaphores`, `resetSemaphoresForReleasedBlocks` | `reservePath` has no aspect precondition (the G4 check reads the facing only), so a reset cannot unblock a waiter; resets also always come with, and before, the block release of the same call | none: no refusal reads an aspect |
 | Bypass rollback of `reservePathToAnyNextSemaphore` | `DefaultPathReservationService.releaseBypassRollbackBlocks` | Emits `BlockReleased` anyway (it balances the announced reservation, #961); in-call like the rows above, and `MultiTrainLoop` does not call it | none needed |
-| Facade rollbacks | `DefaultInterlockingFacade.rollbackBlocks`, `rollbackRouteLocks` | In-call like the candidate rollback: they undo only what the same request acquired; the facade is the dispatcher's path, not the loop's | none needed |
 | The loop's own `BlockResourceRegistry` gate | `BlockResourceRegistry.releaseFreeResources` | The gate is inert: it never refuses an attempt (see its KDoc) | none needed |
 
 The own-train filter of `onReleaseSignal` stays: an attempting train's own release is in-call by

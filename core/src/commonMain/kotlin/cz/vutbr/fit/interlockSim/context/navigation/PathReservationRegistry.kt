@@ -518,7 +518,8 @@ class PathReservationRegistry(
 	 * Register switches as FLANK protection for a train (Issue #1076 review).
 	 *
 	 * [registerSwitches] (same atomic foreign-owner rejection), with flank claims -- see
-	 * [SwitchOwnershipTable] for why. An empty list registers nothing.
+	 * [SwitchOwnershipTable] for why. An empty list registers nothing. No production caller since
+	 * Issue #1460 (see [SwitchOwnershipTable]).
 	 *
 	 * @throws IllegalStateException if any switch is already registered to a different
 	 *   train; no registry state is mutated in that case
@@ -534,8 +535,9 @@ class PathReservationRegistry(
 	/**
 	 * Undo a flank promotion: turn [trainId]'s flank claim on [switch] back into a plain claim, with
 	 * the owner and the physical lock unchanged (Issue #1218). Only a caller that knows the claim was
-	 * plain before its own failed registration may call it -- the facade's route rollback, for a
-	 * switch a failed route listed as flank over the train's earlier plain claim. Once plain, the
+	 * plain before its own failed registration may call it -- a route rollback, for a switch a failed
+	 * route listed as flank over the train's earlier plain claim (the deleted facade's rollback until
+	 * Issue #1460; kept for flank protection on the service path, Goal 4). Once plain, the
 	 * claim is subject to the [isStaleSwitchOwnership] rule again.
 	 *
 	 * @return `true` if demoted; `false` (and no change) when [switch] has no claim, another train

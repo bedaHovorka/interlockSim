@@ -33,10 +33,11 @@ import java.util.concurrent.TimeUnit
  *    `EntryJourneyPicker` (#1301) is listed as a read-only, pre-run reader of the structure for the
  *    prompt's worked example; it chooses no train's target.
  * 2. **Who stores a [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService].**
- *    [ALLOWED_SERVICE_HOLDERS] — `InterlockingFacade` is deliberately *not* the only entry:
- *    `InOutWorker`, `MultiTrainLoop`, `Train`, `DefaultNetworkActuatorPort` and
- *    `RegistryPartialRouteReleaser` reach the service directly, each for its own reason; the three
+ *    [ALLOWED_SERVICE_HOLDERS] — `InOutWorker`, `MultiTrainLoop`, `Train`, `DefaultNetworkActuatorPort`
+ *    and `RegistryPartialRouteReleaser` reach the service directly, each for its own reason; the three
  *    DI wiring files construct and hand out the service without ever choosing a target themselves.
+ *    Since Issue #1460 no second door into the kernel exists: the four-condition interlocking
+ *    facade, which held the service beside the port, was deleted.
  * 3. **Who reads [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.candidateTargets] in
  *    production.** [ALLOWED_CANDIDATE_TARGET_FILES] — the vocabulary itself
  *    (`DispatchObservation.kt`), the shell that reports it (`ShuntingLoop.kt`), and the single
@@ -113,9 +114,6 @@ class TargetSelectionSingleEntryTest {
 
 		val ALLOWED_TARGET_API_CALLERS =
 			setOf(
-				// No production caller since Issue #1459 (the port no longer takes a facade); the class and its
-				// reservePath call stay until #1460 deletes it, so the scan still sees the call.
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/DefaultInterlockingFacade.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkActuatorPort.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/InOutWorker.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/MultiTrainLoop.kt",
@@ -131,7 +129,6 @@ class TargetSelectionSingleEntryTest {
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/di/CoreModule.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/context/DefaultSimulationContext.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/context/SimulationEnvironment.kt",
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/DefaultInterlockingFacade.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkActuatorPort.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/InOutWorker.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/MultiTrainLoop.kt",

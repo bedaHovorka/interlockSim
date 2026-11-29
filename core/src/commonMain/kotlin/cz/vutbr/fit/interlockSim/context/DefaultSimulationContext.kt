@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
+import cz.vutbr.fit.interlockSim.context.navigation.RunEndContentionFlush
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
@@ -1516,7 +1517,9 @@ open class DefaultSimulationContext(
 	 * budget; carries no logic of its own beyond the guard + delivery.
 	 */
 	private fun flushUnresolvedReservationConflicts(simulationEndTime: Double) {
-		runCatching { pathReservationServiceInstance.flushUnresolvedConflicts(simulationEndTime) }
+		// Kernel-side only (Issue #1460): a service without the internal flush has nothing to report.
+		val flush = pathReservationServiceInstance as? RunEndContentionFlush ?: return
+		runCatching { flush.flushUnresolvedConflicts(simulationEndTime) }
 			.onSuccess { events ->
 				events.forEach { event -> pendingBlockEventListeners.forEach { deliverContained(it, event) } }
 			}.onFailure { e -> logger.warn(e) { "flushUnresolvedConflicts failed during run() cleanup" } }

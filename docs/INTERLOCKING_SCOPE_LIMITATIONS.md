@@ -57,17 +57,21 @@ What it *does* cost is a stall, now bounded: the train holds its admission slot 
 
 - `SwitchConfigurator.extractUniqueSwitches` derives switches solely from `pathInfo.reservedPath` — the running path.
 - `CandidateCommitter.configureAndRegisterSwitches` → `SwitchConfigurator.registerSwitches` → `registry.registerSwitches` locks each on-route switch. No flank switches are provisioned or locked.
-- Since Issue #1065, that lock is now HONOURED by the reservation path itself, not only by the legacy facade below: `DynamicRailSwitch.setUpPath` refuses to move a switch a live route already holds locked in a different position (safety property SI-5, `changeConf` already honoured it; `setUpPath` did not). Before #1065, `configureSwitchesInPath` silently re-threw an on-route switch already locked for a DIFFERENT train's live route.
+- Since Issue #1065, that lock is now HONOURED by the reservation path itself, not only by the legacy facade (deleted by Issue #1460): `DynamicRailSwitch.setUpPath` refuses to move a switch a live route already holds locked in a different position (safety property SI-5, `changeConf` already honoured it; `setUpPath` did not). Before #1065, `configureSwitchesInPath` silently re-threw an on-route switch already locked for a DIFFERENT train's live route.
 
-Flank protection is a concept of the **legacy `InterlockingFacade` path only**:
+Flank protection was a concept of the **legacy four-condition `InterlockingFacade` path only**, and
+that path was deleted by Issue #1460 (Goal 9B SP3.5): its condition 2 (`checkSwitchPositions`, the
+`route.flank` loop) and its flank lock (`lockRouteAtomic` → `lockSwitches(trainId, running, flank)`)
+left with it. What stays is the vocabulary (`TrainRoute.flank`, `lang/vocab/TrainRoute.kt`) and the
+registry's flank marker (`PathReservationRegistry.registerFlankSwitches`, `demoteFlankClaim`,
+`SwitchClaim.isFlank`), which no production code writes any more.
 
-- The `InterlockingFacade` class KDoc — ESA-11 condition 2: "All flank-protection switches (odvratné výhybky) are in their required (safe) position."
-- `TrainRoute.flank` (`lang/vocab/TrainRoute.kt`, the `flank` property and its `@property` KDoc) — `val flank: List<SwitchSetting> = emptyList()`.
-- `DefaultInterlockingFacade`: the condition-2 call `checkSwitchPositions(route)` in `requestRoute`, the granted-route log's switch count (`route.running.size + route.flank.size`), the `checkSwitchPositions` method itself, its `for (switchSetting in route.flank)` loop, and `lockSwitches(trainId, runningSwitches, flankSwitches)` (the `running + flank` switches locked).
+**Known scope limitation:** no production path provisions flank protection. The reservation-service
+path relies on the route's running switches being sufficient. A topology that requires
+flank-protection switches to be locked for safety would not have them locked. Flank protection on the
+service path is Goal 4.
 
-**Known scope limitation:** the reservation-service path does not provision flank protection. It relies on the route's running switches being sufficient, or on the facade path for flank-sensitive layouts. A topology that requires flank-protection switches to be locked for safety, accessed only through the reservation-service path, would not have them locked.
-
-**Consequence for Issues #1065/#1076/#1103's stale-lock reclamation:** `PathReservationRegistry.reclaimStaleSwitchOwnership` -- run by `unregisterBlock` for the freed block's ends on every per-block release path since Issue #1103 (whole-route teardown goes through `registry.unregister`, which releases the switch claims wholesale itself), and by `SwitchConfigurator.reclaimStaleForeignSwitchOwnership` for a candidate's switches (Step 2e.5, Issue #1076) -- releases a switch once its owner holds no BLOCK adjacent to it. That predicate assumes a switch protects only the route(s) it is physically adjacent to. Facade flank grants are the exception — a flank switch protects a route it is NOT adjacent to — so since the Issue #1076 review round the registry marks them: `lockRouteAtomic` registers pure flank switches through `PathReservationRegistry.registerFlankSwitches`, and `PathReservationRegistry.isStaleSwitchOwnership` -- the one staleness rule BOTH reclamation call sites use -- never reports a marked switch as stale while its registration stands (the marker is cleared by `unregisterSwitch`/`unregisterSwitches` on release). A future reservation-service flank provisioning (F4) must use the same marker, or extend the reclamation predicates, or both.
+**Consequence for Issues #1065/#1076/#1103's stale-lock reclamation:** `PathReservationRegistry.reclaimStaleSwitchOwnership` -- run by `unregisterBlock` for the freed block's ends on every per-block release path since Issue #1103 (whole-route teardown goes through `registry.unregister`, which releases the switch claims wholesale itself), and by `SwitchConfigurator.reclaimStaleForeignSwitchOwnership` for a candidate's switches (Step 2e.5, Issue #1076) -- releases a switch once its owner holds no BLOCK adjacent to it. That predicate assumes a switch protects only the route(s) it is physically adjacent to. Flank grants are the exception — a flank switch protects a route it is NOT adjacent to — so since the Issue #1076 review round the registry marks them: a flank writer (the deleted facade's `lockRouteAtomic` until Issue #1460) registers pure flank switches through `PathReservationRegistry.registerFlankSwitches`, and `PathReservationRegistry.isStaleSwitchOwnership` -- the one staleness rule BOTH reclamation call sites use -- never reports a marked switch as stale while its registration stands (the marker is cleared by `unregisterSwitch`/`unregisterSwitches` on release). A future reservation-service flank provisioning (F4) must use the same marker, or extend the reclamation predicates, or both.
 
 ---
 

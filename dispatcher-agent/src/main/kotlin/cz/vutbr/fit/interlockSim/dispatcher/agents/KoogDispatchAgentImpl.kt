@@ -404,14 +404,6 @@ class KoogDispatchAgentImpl(
 					"REFUSED — the train's route already continues toward ${outcome.heldTarget} on " +
 					"another track; extend from ${outcome.heldTarget} or cancel the route first."
 
-			// Issue #834 review finding #2: a four-condition interlocking refusal. The kernel's
-			// reason already explains the refusal; retryable is surfaced so the model does not
-			// retry a permanent output defect. Not produced on the production request_route path.
-			is AppliedOutcome.ConditionFailed ->
-				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
-					"REFUSED — ${outcome.reason}" +
-					(if (outcome.retryable) " (retry later)" else " (fix the request)")
-
 			is AppliedOutcome.Released ->
 				if (outcome.deferredBlockIds.isNotEmpty()) {
 					"cancel_route for \"${outcome.trainId}\": not fully applied — every other block was freed; " +

@@ -24,12 +24,16 @@ import org.junit.jupiter.api.Test
 
 /**
  * Pins the blocked-request tracking that [DefaultPathReservationService] exposes through
- * [PathReservationService.flushUnresolvedConflicts], end to end through the service (Issue #1167).
+ * [RunEndContentionFlush.flushUnresolvedConflicts], end to end through the service (Issue #1167).
  * Written before the tracking moved into [ReservationContentionTracker], so it proves the move
  * changed nothing observable.
  */
 @Tag("integration-test")
 class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
+	/** The kernel-side end-of-run flush (internal since Issue #1460). */
+	private fun flush(simulationEndTime: Double) =
+		(service as RunEndContentionFlush).flushUnresolvedConflicts(simulationEndTime)
+
 	private fun blockTrain2BehindTrain1(): List<DynamicTrackBlock> {
 		val held = assertReservationSuccess(service.reservePath("train1", inOut1, inOut2)).reservedBlocks
 		assertThat(service.reservePath("train2", inOut1, inOut2))
@@ -41,7 +45,7 @@ class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 	fun `unresolved contention is flushed once with the owner and the end time`() {
 		val held = blockTrain2BehindTrain1()
 
-		val events = service.flushUnresolvedConflicts(42.0)
+		val events = flush(42.0)
 
 		assertThat(events).hasSize(1)
 		val event = events.single()
@@ -49,7 +53,7 @@ class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 		assertThat(event.conflictingTrainId).isEqualTo("train1")
 		assertThat(event.time).isEqualTo(42.0)
 		assertThat(event.block).isIn(*held.toTypedArray())
-		assertThat(service.flushUnresolvedConflicts(43.0)).isEmpty()
+		assertThat(flush(43.0)).isEmpty()
 	}
 
 	@Test
@@ -57,7 +61,7 @@ class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 		blockTrain2BehindTrain1()
 		repeat(3) { service.reservePath("train2", inOut1, inOut2) }
 
-		assertThat(service.flushUnresolvedConflicts(1.0)).hasSize(1)
+		assertThat(flush(1.0)).hasSize(1)
 	}
 
 	@Test
@@ -66,7 +70,7 @@ class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 		service.releasePath("train1")
 		assertReservationSuccess(service.reservePath("train2", inOut1, inOut2))
 
-		assertThat(service.flushUnresolvedConflicts(1.0)).isEmpty()
+		assertThat(flush(1.0)).isEmpty()
 	}
 
 	@Test
@@ -76,7 +80,7 @@ class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 		blockTrain2BehindTrain1()
 		service.releasePath("train2")
 
-		assertThat(service.flushUnresolvedConflicts(1.0)).hasSize(1)
+		assertThat(flush(1.0)).hasSize(1)
 	}
 
 	@Test
@@ -84,12 +88,12 @@ class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 		blockTrain2BehindTrain1()
 		service.releasePath("train1")
 
-		assertThat(service.flushUnresolvedConflicts(1.0)).isEmpty()
+		assertThat(flush(1.0)).isEmpty()
 	}
 
 	@Test
 	fun `flush without any contention returns nothing`() {
-		assertThat(service.flushUnresolvedConflicts(1.0)).isEmpty()
+		assertThat(flush(1.0)).isEmpty()
 	}
 
 	// ── Read-only snapshot of open contentions (Issue #1305, Goal 6 SP7) ────────────────────
@@ -130,7 +134,7 @@ class PathReservationContentionTrackingTest : PathReservationServiceTestBase() {
 		blockTrain2BehindTrain1()
 		repeat(3) { service.openContentions() }
 
-		assertThat(service.flushUnresolvedConflicts(1.0)).hasSize(1)
+		assertThat(flush(1.0)).hasSize(1)
 		assertThat(service.openContentions()).isEmpty()
 	}
 

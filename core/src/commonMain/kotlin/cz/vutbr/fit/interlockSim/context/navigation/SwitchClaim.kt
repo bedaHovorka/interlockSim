@@ -16,8 +16,8 @@ package cz.vutbr.fit.interlockSim.context.navigation
  * it; a separate purpose set could outlive the ownership it described.
  *
  * @property trainId the owning train
- * @property isFlank `true` when the switch is held as FLANK protection (a facade `route.flank` lock,
- *   Issue #1076). A flank switch protects a route it is not adjacent to, so the "owner holds no block
+ * @property isFlank `true` when the switch is held as FLANK protection (a `route.flank` lock, Issue #1076;
+ *   no production writer since Issue #1460, see [SwitchOwnershipTable]). A flank switch protects a route it is not adjacent to, so the "owner holds no block
  *   bounded by it" staleness rule of [PathReservationRegistry.isStaleSwitchOwnership] does not apply.
  */
 internal data class SwitchClaim(

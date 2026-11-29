@@ -96,7 +96,8 @@ class DefaultPathReservationService(
 	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null
 ) : PathReservationService,
 	ReservationTargetQuery,
-	BlockRollbackStep {
+	BlockRollbackStep,
+	RunEndContentionFlush {
 	companion object {
 		/**
 		 * Default reservation TTL, in simulated seconds (Issue #1174).
