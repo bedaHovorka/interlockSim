@@ -16,8 +16,13 @@ import assertk.assertions.isNull
 import assertk.assertions.matches
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.di.coreModule
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
+import cz.vutbr.fit.interlockSim.sim.LoopProcess
+import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.deleteFile
 import cz.vutbr.fit.interlockSim.util.directoryExists
@@ -47,6 +52,7 @@ class RunRecordPersistenceTest {
 		const val END_TIME: Long = 600L
 		const val RUN_ID = "native-test-run"
 		const val TIMESTAMP = "20261122-101500"
+		const val FAULT_AT = 5.0
 	}
 
 	private var previousLogLevel: Level = KotlinLoggingConfiguration.logLevel
@@ -150,7 +156,7 @@ class RunRecordPersistenceTest {
 
 			val outcome =
 				RunRecordPersistence(root, ExampleNames.CERVENY_UJEZD, END_TIME)
-					.persist(ctx, mainProcessFailed = false, runId = RUN_ID, timestamp = TIMESTAMP)
+					.persist(ctx, runId = RUN_ID, timestamp = TIMESTAMP)
 			val path = assertIs<PersistOutcome.Written>(outcome, "outcome").path
 			createdPaths += path
 
@@ -165,12 +171,79 @@ class RunRecordPersistenceTest {
 	}
 
 	@Test
+	fun `a run that a process failure ended is persisted with that failure - Issue 1112`() {
+		val root = "${tempDirectory().trimEnd('/')}/fast-sim-runs-failed-${currentTimeMillisKMP()}"
+		createdPaths += listOf(root, "$root/rule_based")
+		val failure = ProcessFailure("T3", "SimulationException", "Fault injected by the test", 12.0)
+		NativeExampleRegistry.create(ExampleNames.CERVENY_UJEZD, END_TIME, NativeContextFactory()).use { ctx ->
+			ctx.run()
+
+			val outcome =
+				RunRecordPersistence(root, ExampleNames.CERVENY_UJEZD, END_TIME)
+					.persist(ctx, processFailure = failure, runId = RUN_ID, timestamp = TIMESTAMP)
+			val path = assertIs<PersistOutcome.Written>(outcome, "outcome").path
+			createdPaths += path
+
+			val record = assertNotNull(ctx.getMetricsServices().getRunRecordSource().runRecord(), "run record")
+			val expected =
+				RunRecordJsonWriter.snapshotJson(
+					RecordedRun(record, RUN_ID, ExampleNames.CERVENY_UJEZD_SYNC, END_TIME.toDouble(), failure)
+				)
+			assertThat(readTextFile(path)).isEqualTo(expected)
+			val endCause = RunRecordJsonWriter.endCause(RecordedRun(record, RUN_ID, null, END_TIME.toDouble(), failure))
+			assertThat(endCause, name = "end cause").isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
+		}
+	}
+
+	@Test
+	fun `persistFailedRun writes a process failure and the retry bound with their causes - Issue 1112`() {
+		val root = "${tempDirectory().trimEnd('/')}/fast-sim-runs-failed-run-${currentTimeMillisKMP()}"
+		createdPaths += listOf(root, "$root/rule_based")
+		NativeExampleRegistry.create(ExampleNames.CERVENY_UJEZD, END_TIME, NativeContextFactory()).use { ctx ->
+			// A real process failure, so the exception carries the model time of the failure.
+			ctx.setMainProcess(FaultStartingMainProcess())
+			val processFailed = assertIs<ProcessFailedException>(runCatching { ctx.run() }.exceptionOrNull())
+			val persistence = RunRecordPersistence(root, ExampleNames.CERVENY_UJEZD, END_TIME)
+
+			val failedPath = assertIs<PersistOutcome.Written>(persistFailedRun(persistence, ctx, processFailed)).path
+			val boundPath =
+				assertIs<PersistOutcome.Written>(
+					persistFailedRun(persistence, ctx, EngineRetryBoundException(IllegalStateException("bound")))
+				).path
+			createdPaths += listOf(failedPath, boundPath)
+
+			assertThat(endCauseOf(failedPath), name = "process failure").isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
+			assertThat(endCauseOf(boundPath), name = "retry bound").isEqualTo(RunRecordJsonWriter.END_ENGINE_RETRY_BOUND)
+			assertThat(persistFailedRun(persistence, ctx, IllegalStateException("other")), name = "other").isNull()
+		}
+	}
+
+	/** A main process that starts a process failing with the default FATAL fault at [FAULT_AT]. */
+	private class FaultStartingMainProcess : LoopProcess() {
+		override suspend fun startAction() {
+			activate(FaultInjectionProcessFixture(failAt = FAULT_AT))
+		}
+
+		override suspend fun iteration() {
+			// Nothing to do: the fixture ends the run.
+		}
+
+		override suspend fun interLoopSleep() {
+			hold(1.0)
+		}
+	}
+
+	/** The `endCause` of the pretty-printed run JSON at [path]. */
+	private fun endCauseOf(path: String): String? =
+		Regex("\"endCause\": \"([A-Z_]+)\"").find(readTextFile(path))?.groupValues?.get(1)
+
+	@Test
 	fun `a run that has not ended has no record to persist`() {
 		val root = "${tempDirectory().trimEnd('/')}/fast-sim-runs-unended-${currentTimeMillisKMP()}"
 		NativeExampleRegistry.create(ExampleNames.SHUNTING_LOOP, END_TIME, NativeContextFactory()).use { ctx ->
 			val outcome =
 				RunRecordPersistence(root, ExampleNames.SHUNTING_LOOP, END_TIME)
-					.persist(ctx, mainProcessFailed = false, runId = RUN_ID, timestamp = TIMESTAMP)
+					.persist(ctx, runId = RUN_ID, timestamp = TIMESTAMP)
 
 			assertThat(outcome).isEqualTo(PersistOutcome.NoRecord)
 		}
@@ -184,7 +257,7 @@ class RunRecordPersistenceTest {
 
 			val outcome =
 				RunRecordPersistence(root, ExampleNames.CERVENY_UJEZD, END_TIME, interrupted = { true })
-					.persist(ctx, mainProcessFailed = false, runId = RUN_ID, timestamp = TIMESTAMP)
+					.persist(ctx, runId = RUN_ID, timestamp = TIMESTAMP)
 
 			assertThat(outcome).isEqualTo(PersistOutcome.Interrupted)
 			assertThat(directoryExists(root), name = "runs root created").isEqualTo(false)

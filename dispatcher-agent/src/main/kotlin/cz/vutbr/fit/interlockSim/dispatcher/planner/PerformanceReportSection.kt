@@ -40,7 +40,8 @@ internal object PerformanceReportSection {
 
 	private const val NOT_MEASURED = "n/a"
 
-	private val ABORTED_CAUSES = setOf(RunEndCause.TIMEOUT_ABORT, RunEndCause.CRASH)
+	private val ABORTED_CAUSES =
+		setOf(RunEndCause.TIMEOUT_ABORT, RunEndCause.CRASH, RunEndCause.PROCESS_FAILED, RunEndCause.ENGINE_RETRY_BOUND)
 
 	/**
 	 * Appends the Performance table for [cells] (ranked Parameter Sweep cells), one row per cell
@@ -104,7 +105,8 @@ internal object PerformanceReportSection {
 
 	/**
 	 * The SP11 budget lines: the whole-run wall (what the budget is about, aborted runs included), the
-	 * kernel wall of the run records, and the aborted runs, which have no kernel wall.
+	 * kernel wall of the run records, and the aborted runs. A timed-out or crashed run has no kernel wall; a run
+	 * a process failure or the kernel's retry bound ended (Issue #1112) has one, up to its end.
 	 */
 	private fun budgetLines(runs: List<DispatcherRunSnapshot>): List<String> {
 		val aborted = runs.count { it.endCause in ABORTED_CAUSES }
@@ -114,8 +116,8 @@ internal object PerformanceReportSection {
 			"",
 			"- Whole run (forked JVM, measured by aiSweep): " + wallSummary(runs.mapNotNull { it.processWallSeconds }, "runs"),
 			"- Kernel only (run record): " + wallSummary(runs.mapNotNull { it.railwayOutcome.wallSeconds }, "measured runs"),
-			"- Aborted runs (TIMEOUT_ABORT or CRASH): $aborted, without a kernel wall; " +
-				"their whole-run wall is in the Whole run line"
+			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED or ENGINE_RETRY_BOUND): $aborted; " +
+				"a TIMEOUT_ABORT or CRASH run has no kernel wall, every whole-run wall is in the Whole run line"
 		)
 	}
 

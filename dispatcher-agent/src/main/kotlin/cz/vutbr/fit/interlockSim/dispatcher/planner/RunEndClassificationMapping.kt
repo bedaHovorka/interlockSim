@@ -21,8 +21,10 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
  * - [RunEndClassification.STALLED] and [RunEndClassification.TERMINATED_EARLY] →
  *   [RunEndCause.TERMINATED_EARLY]: the run stopped before its end time.
  *
- * [RunEndCause.MANUAL_STOP], [RunEndCause.TIMEOUT_ABORT] and [RunEndCause.CRASH] are never produced:
- * only the caller that stopped or killed the run knows them.
+ * [RunEndCause.MANUAL_STOP], [RunEndCause.TIMEOUT_ABORT], [RunEndCause.CRASH], [RunEndCause.PROCESS_FAILED]
+ * and [RunEndCause.ENGINE_RETRY_BOUND] are never produced: only the caller that stopped or killed the run, or
+ * caught the failure that ended it (Issue #1112), knows them. A process failure ends a run early, so its
+ * classification is [RunEndClassification.TERMINATED_EARLY].
  *
  * @since Issue #1304 (Goal 6 SP6)
  */

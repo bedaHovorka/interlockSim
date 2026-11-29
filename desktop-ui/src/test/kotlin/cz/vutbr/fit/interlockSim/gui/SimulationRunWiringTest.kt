@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publish
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
@@ -223,6 +224,28 @@ class SimulationRunWiringTest : KoinTestBase() {
 			every { DispatcherRunSummaries.finishAndPersist(any(), any(), eq("staged-example")) } answers { callOriginal() }
 			SwingUtilities.invokeAndWait { wiring.finishRun(RunEndCause.MANUAL_STOP) }
 			verify(exactly = 1) { DispatcherRunSummaries.finishAndPersist(any(), any(), "staged-example") }
+		} finally {
+			unmockkObject(DispatcherRunSummaries)
+		}
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("finishRun hands the process failure and its end cause to finishAndPersist (Issue #1112)")
+	fun finishRunPassesTheProcessFailure() {
+		SwingUtilities.invokeAndWait {
+			context.scope.declare(recorder)
+			wiring.onRunning(context, runner)
+		}
+		val failure = ProcessFailure("T1", "SimulationException", "Fault injected by the test", 12.0)
+
+		mockkObject(DispatcherRunSummaries)
+		try {
+			every { DispatcherRunSummaries.finishAndPersist(any(), any(), any(), any()) } answers { callOriginal() }
+			SwingUtilities.invokeAndWait { wiring.finishRun(RunEndCause.PROCESS_FAILED, failure) }
+			verify(exactly = 1) {
+				DispatcherRunSummaries.finishAndPersist(any(), RunEndCause.PROCESS_FAILED, any(), failure)
+			}
 		} finally {
 			unmockkObject(DispatcherRunSummaries)
 		}

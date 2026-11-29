@@ -14,12 +14,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * Records the exceptions a kDisco process lets escape during a simulation run (Issue #1025).
  *
- * A `SimulationException[FATAL]` thrown inside a train process does **not** propagate out of
- * `DefaultSimulationContext.run()`: kotlinx-coroutines hands an uncaught process exception to the
- * current thread's `UncaughtExceptionHandler`, which prints `Exception in thread ...`, and the
- * simulation goes on without that process. A test that only checks that `run()` returned has not
- * checked that no train died. This helper installs a recording handler on the calling thread for
- * the duration of [block] and returns what escaped.
+ * On a bare kDisco `Simulation`, kotlinx-coroutines hands an uncaught process exception to the current
+ * thread's `UncaughtExceptionHandler`, which prints `Exception in thread ...`, and the simulation goes on
+ * without that process. Until Issue #1112 that was also true of `DefaultSimulationContext.run()`; since
+ * then the context handles a process failure through kDisco's `onProcessFailure`, ends the run and throws
+ * a `ProcessFailedException`, so under a context only what kDisco does not report to that listener can
+ * still escape here (a throwing failure listener, a failure during the teardown after the event loop).
+ * This helper installs a recording handler on the calling thread for the duration of [block] and returns
+ * what escaped.
  *
  * Lives in `:core-test` so `:core` and `:dispatcher-agent` tests share one copy, the same move
  * [NavigationDecoratingContext] made (Issue #947).

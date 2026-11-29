@@ -16,8 +16,12 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import cz.vutbr.fit.interlockSim.testutil.pacedGapNanos
@@ -34,6 +38,7 @@ import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.SwingUtilities
+import kotlin.coroutines.cancellation.CancellationException
 import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationController
 
 /**
@@ -345,6 +350,56 @@ class SimulationControllerTest {
 
 		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
 		assertThat(controller.lastStopWasNatural).isTrue()
+	}
+
+	// ── lastRunFailure (Issue #1112: a GUI run a process failure ended) ──────
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that ended with a ProcessFailedException keeps it as the last run failure")
+	fun processFailureIsKeptAsTheLastRunFailure() {
+		val completedLatch = CountDownLatch(1)
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		every { context.run(ofType<CoreSimulationController>()) } throws failure
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunFailure).isSameInstanceAs(failure)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run-end cancellation that carries a process failure as suppressed records PROCESS_FAILED")
+	fun runEndCancellationCarryingAProcessFailureIsProcessFailed() {
+		val completedLatch = CountDownLatch(1)
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		// As endRun does when a run-end listener cancels after the run failed (Issue #1324).
+		val cancellation = CancellationException("run-end cancellation injected by the test").apply { addSuppressed(failure) }
+		every { context.run(ofType<CoreSimulationController>()) } throws cancellation
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunFailure).isSameInstanceAs(failure)
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastStopWasNatural, controller.lastRunFailure))
+			.isEqualTo(RunEndCause.PROCESS_FAILED)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that ended on its own without a failure has no last run failure")
+	fun naturalFinishHasNoLastRunFailure() {
+		val completedLatch = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers { /* returns immediately */ }
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunFailure).isNull()
 	}
 
 	// ── lastRunFinalPacedTime (PR #1430 review: the clock's final position) ───

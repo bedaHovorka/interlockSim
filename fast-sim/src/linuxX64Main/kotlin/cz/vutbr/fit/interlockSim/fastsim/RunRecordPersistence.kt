@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.fastsim
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import kotlinx.cinterop.ByteVar
@@ -102,12 +103,15 @@ internal class RunRecordPersistence(
 	/**
 	 * Writes the run JSON of [env]'s ended run.
 	 *
+	 * @param processFailure The process failure that ended the run (Issue #1112), `null` when none did.
+	 * @param engineRetryBound Whether the kernel's integration retry bound ended the run (Issue #1112).
 	 * @return what was done: the path written, or why nothing was.
 	 * @throws IllegalStateException if a directory or the file cannot be written.
 	 */
 	fun persist(
 		env: SimulationEnvironment,
-		mainProcessFailed: Boolean,
+		processFailure: ProcessFailure? = null,
+		engineRetryBound: Boolean = false,
 		runId: String = RunRecordJsonWriter.newRunId(),
 		timestamp: String = localTimestamp()
 	): PersistOutcome {
@@ -117,7 +121,7 @@ internal class RunRecordPersistence(
 			record == null -> PersistOutcome.NoRecord
 			else -> {
 				val twin = NativeExampleRegistry.jvmTwinOf(example)
-				val run = RecordedRun(record, runId, twin, endTime.toDouble(), mainProcessFailed)
+				val run = RecordedRun(record, runId, twin, endTime.toDouble(), processFailure, engineRetryBound)
 				PersistOutcome.Written(RunRecordJsonWriter.write(runsRoot, run, timestamp))
 			}
 		}

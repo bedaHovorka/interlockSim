@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
@@ -173,8 +174,14 @@ internal class SimulationRunWiring(
 	 * summarised.
 	 *
 	 * Placed after the safety-motivated detach calls so a failure here can never skip them.
+	 *
+	 * @param processFailure The process failure that ended the run (Issue #1112), persisted with it; `null`
+	 *   when none did.
 	 */
-	fun finishRun(runEndCause: RunEndCause): RunEndCause? {
+	fun finishRun(
+		runEndCause: RunEndCause,
+		processFailure: ProcessFailure? = null
+	): RunEndCause? {
 		// Log the dispatcher's final PlannerMetricsSnapshot for the run that just
 		// ended (captured at RUNNING time). Null for every example except
 		// shuntingLoopAI (see ExampleRegistry.createShuntingLoopAIGuiExample).
@@ -193,7 +200,7 @@ internal class SimulationRunWiring(
 		val runScope = wiredRunScope
 		val persistedEndCause: RunEndCause? =
 			if (runScope != null) {
-				val persisted = DispatcherRunSummaries.finishAndPersist(runScope, runEndCause, wiredRunName)
+				val persisted = DispatcherRunSummaries.finishAndPersist(runScope, runEndCause, wiredRunName, processFailure)
 				persisted.endCause
 			} else {
 				// No scope captured: fall back to the recorder alone so the run is still

@@ -13,6 +13,9 @@ import assertk.assertThat
 import assertk.assertions.endsWith
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
+import cz.ksimulantenbande.kdisco.Continuous
+import cz.ksimulantenbande.kdisco.Process
+import cz.ksimulantenbande.kdisco.Variable
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
@@ -25,9 +28,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
+import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
@@ -96,6 +101,56 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		}
 	}
 
+	/** A main process that starts a process failing with the default FATAL fault at [WORKER_FAIL_AT] (#1112). */
+	private class WorkerFailingMainProcess : LoopProcess() {
+		override suspend fun startAction() {
+			activate(FaultInjectionProcessFixture(failAt = WORKER_FAIL_AT, name = WORKER_NAME))
+		}
+
+		override suspend fun iteration() {
+			// Nothing to do: the fixture ends the run.
+		}
+
+		override suspend fun interLoopSleep() {
+			hold(1.0)
+		}
+	}
+
+	/** Activated on every derivative call of [MutatingMotion], far in the future: a state mutation. */
+	private class Pinger : Process() {
+		override suspend fun actions() {
+			// Never runs: the clock does not reach it.
+		}
+	}
+
+	/** kDisco#85's MUTATION restart pattern: the clock never leaves `t = 0`, the kernel reaches its retry bound. */
+	private class MutatingMotion(
+		private val x: Variable
+	) : Continuous() {
+		override fun derivatives() {
+			x.rate = 1.0
+			Process.activate(Pinger(), delay = FAR_AWAY)
+		}
+	}
+
+	/** A main process that starts [MutatingMotion] (#1112). */
+	private class RetryBoundMainProcess : LoopProcess() {
+		private val x = Variable(0.0)
+
+		override suspend fun startAction() {
+			x.start()
+			MutatingMotion(x).start()
+		}
+
+		override suspend fun iteration() {
+			// Nothing to do: the motion keeps the kernel restarting.
+		}
+
+		override suspend fun interLoopSleep() {
+			hold(1.0)
+		}
+	}
+
 	@Test
 	@DisplayName("the writer's schema version is the store's current one")
 	fun writerSchemaVersionIsCurrent() {
@@ -142,6 +197,8 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 			MainProcess.EXAMPLE -> Unit
 			MainProcess.ENDS_AT_ONCE -> context.setMainProcess(AtOnceEndingMainProcess())
 			MainProcess.FAILS -> context.setMainProcess(FailingMainProcess())
+			MainProcess.WORKER_FAILS -> context.setMainProcess(WorkerFailingMainProcess())
+			MainProcess.RETRY_BOUND -> context.setMainProcess(RetryBoundMainProcess())
 		}
 		val recordSource = context.getMetricsServices().getRunRecordSource()
 
@@ -151,7 +208,14 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		val nativePath =
 			RunRecordJsonWriter.write(
 				nativeRoot.toString(),
-				RecordedRun(record, NATIVE_RUN_ID, example, endTime.toDouble(), mainProcess == MainProcess.FAILS),
+				RecordedRun(
+					record,
+					NATIVE_RUN_ID,
+					example,
+					endTime.toDouble(),
+					processFailure = mainProcess.expectedFailure,
+					engineRetryBound = mainProcess == MainProcess.RETRY_BOUND
+				),
 				TIMESTAMP
 			)
 		// A temporary file next to it, as a writer interrupted before its rename leaves one: readAll skips it.
@@ -165,6 +229,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		val native = nativeFiles.single()
 
 		assertThat(jvm.endCause, name = "JVM end cause").isEqualTo(expectedCause)
+		assertThat(jvm.processFailure, name = "JVM process failure").isEqualTo(mainProcess.expectedFailure)
 		assertThat(jvm.arm, name = "JVM arm").isEqualTo(expectedArm)
 		assertThat(native.runId, name = "native run id").isEqualTo(NATIVE_RUN_ID)
 		assertThat(
@@ -197,29 +262,60 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 
 	private fun Map<String, Long>.withoutZeros(): Map<String, Long> = filterValues { it != 0L }
 
-	/** Which main process the case runs. */
-	enum class MainProcess {
+	/**
+	 * Which main process the case runs.
+	 *
+	 * @property expectedFailure The process failure the run records (#1112), `null` for a run without one.
+	 */
+	enum class MainProcess(
+		val expectedFailure: ProcessFailure? = null
+	) {
 		/** The example's own main process. */
 		EXAMPLE,
 
 		/** [AtOnceEndingMainProcess]: the run ends short of its horizon without a failure. */
 		ENDS_AT_ONCE,
 
-		/** [FailingMainProcess]: the main process dies (#1361 (e)). */
-		FAILS
+		/** [FailingMainProcess]: the main process dies (#1361 (e)); its `toString()` is the identity one. */
+		FAILS(
+			ProcessFailure(
+				"FailingMainProcess",
+				"IllegalStateException",
+				"main process failure injected by the test",
+				MAIN_FAIL_AT
+			)
+		),
+
+		/** [WorkerFailingMainProcess]: a non-main process dies of the default FATAL fault (#1112). */
+		WORKER_FAILS(
+			ProcessFailure(
+				"FaultInjectionProcessFixture($WORKER_NAME, failAt=$WORKER_FAIL_AT)",
+				"SimulationException",
+				"Fault injected into process $WORKER_NAME",
+				WORKER_FAIL_AT
+			)
+		),
+
+		/** [RetryBoundMainProcess]: the kernel reaches its integration retry bound (#1112, kDisco#85). */
+		RETRY_BOUND
 	}
 
 	companion object {
 		private const val JVM_RUN_ID = "jvm-run"
 		private const val NATIVE_RUN_ID = "native-run"
 		private const val TIMESTAMP = "20261122-101500"
+		private const val MAIN_FAIL_AT = 1.0
+		private const val WORKER_FAIL_AT = 7.0
+		private const val WORKER_NAME = "read-back-fault"
+		private const val FAR_AWAY = 1.0e9
 
 		/**
 		 * `cervenyUjezdSync` is the JVM twin of the native `cervenyUjezd` (both built with
 		 * `wireSynchronousDispatcher`), and the native binary files its runs under that name, so both sides
 		 * write the same `example`. `multiTrainLoop` wires no dispatcher. A 20 s horizon lets trains in but
 		 * none out (starved); a main process that ends at once stops the run short of its horizon; the
-		 * failing main process dies (#1361 (e)).
+		 * failing main process dies (#1361 (e)); a non-main process dies, or the kernel reaches its retry bound
+		 * (#1112).
 		 */
 		@JvmStatic
 		fun cases(): Stream<Arguments> =
@@ -256,7 +352,21 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 					ExampleNames.MULTI_TRAIN_LOOP,
 					"600",
 					MainProcess.FAILS,
-					RunEndCause.TERMINATED_EARLY,
+					RunEndCause.PROCESS_FAILED,
+					DispatcherArm.NO_DISPATCHER
+				),
+				Arguments.of(
+					ExampleNames.MULTI_TRAIN_LOOP,
+					"600",
+					MainProcess.WORKER_FAILS,
+					RunEndCause.PROCESS_FAILED,
+					DispatcherArm.NO_DISPATCHER
+				),
+				Arguments.of(
+					ExampleNames.MULTI_TRAIN_LOOP,
+					"600",
+					MainProcess.RETRY_BOUND,
+					RunEndCause.ENGINE_RETRY_BOUND,
 					DispatcherArm.NO_DISPATCHER
 				)
 			)
