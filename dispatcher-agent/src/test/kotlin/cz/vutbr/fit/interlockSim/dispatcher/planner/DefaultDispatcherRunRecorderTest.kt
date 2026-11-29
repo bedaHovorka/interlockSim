@@ -32,11 +32,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import ch.qos.logback.classic.Logger as LogbackLogger
+
+/** How long the torn-offer stress waits for its observer thread to take the first snapshot. */
+private const val OBSERVER_START_TIMEOUT_SECONDS = 30L
 
 /**
  * Unit tests for [DefaultDispatcherRunRecorder].
@@ -817,11 +821,16 @@ class DefaultDispatcherRunRecorderTest {
 		val stop = AtomicBoolean(false)
 		val observations = AtomicLong(0L)
 		val torn = AtomicReference<DispatcherRunSnapshot?>()
+		// The script below runs in a few milliseconds. On a loaded CI machine the observer thread
+		// can be scheduled only after the script ends, so the test would observe nothing and fail
+		// its own liveness check. Start the script only after the first snapshot exists.
+		val firstObservation = CountDownLatch(1)
 		val observer =
 			Thread {
 				while (!stop.get()) {
 					val snap = r.snapshot()
 					observations.incrementAndGet()
+					firstObservation.countDown()
 					val skipped = snap.skippedNextSectionOffers
 					val offered = snap.offeredNextSectionHops
 					if (skipped != null && offered != null && skipped > offered) {
@@ -831,6 +840,7 @@ class DefaultDispatcherRunRecorderTest {
 				}
 			}
 		observer.start()
+		assertThat(firstObservation.await(OBSERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS), "observer started").isTrue()
 		script.forEach { r.onTick(it) }
 		val frozen = r.finish(RunEndCause.MANUAL_STOP)
 		stop.set(true)
