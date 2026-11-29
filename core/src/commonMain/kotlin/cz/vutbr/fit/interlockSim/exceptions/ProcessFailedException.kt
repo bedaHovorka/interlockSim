@@ -54,7 +54,7 @@ open class ProcessFailedException(
 ) : SimulationException(Severity.FATAL, message, cause, process) {
 	/** The record of this failure, as the run JSON persists it. */
 	val processFailure: ProcessFailure =
-		ProcessFailure(processNameOf(process), cause::class.simpleName.orEmpty(), cause.message, time)
+		ProcessFailure(processNameOf(process), cause::class.simpleName ?: UNKNOWN, cause.message, time)
 
 	companion object {
 		/**
@@ -63,9 +63,10 @@ open class ProcessFailedException(
 		 */
 		fun processNameOf(process: Any?): String {
 			if (process == null) return UNKNOWN
-			val text = process.toString()
+			// A process whose own toString() throws must not turn the failure handler into a second failure.
+			val text = runCatching { process.toString() }.getOrNull()
 			val identitySuffix = "@" + process.hashCode().toUInt().toString(HEX_RADIX)
-			return if (text.endsWith(identitySuffix)) process::class.simpleName ?: UNKNOWN else text
+			return if (text == null || text.endsWith(identitySuffix)) process::class.simpleName ?: UNKNOWN else text
 		}
 
 		private const val HEX_RADIX = 16

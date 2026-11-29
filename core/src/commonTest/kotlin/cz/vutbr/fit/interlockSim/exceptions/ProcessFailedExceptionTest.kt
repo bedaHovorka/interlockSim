@@ -28,6 +28,10 @@ class ProcessFailedExceptionTest {
 
 	private class Unnamed
 
+	private class Throwing {
+		override fun toString(): String = error("no name")
+	}
+
 	@Test
 	fun `a process with its own toString is named by it`() {
 		assertThat(ProcessFailedException.processNameOf(Named())).isEqualTo("T42")
@@ -58,5 +62,28 @@ class ProcessFailedExceptionTest {
 	@Test
 	fun `no process is unknown`() {
 		assertThat(ProcessFailedException.processNameOf(null)).isEqualTo("unknown")
+	}
+
+	@Test
+	fun `a process whose toString throws is named by its simple class name`() {
+		assertThat(ProcessFailedException.processNameOf(Throwing())).isEqualTo("Throwing")
+	}
+
+	@Test
+	fun `an anonymous process whose toString throws is unknown`() {
+		val anonymous =
+			object {
+				override fun toString(): String = error("no name")
+			}
+
+		assertThat(ProcessFailedException.processNameOf(anonymous)).isEqualTo("unknown")
+	}
+
+	@Test
+	fun `an anonymous exception class is recorded as unknown`() {
+		val failure = ProcessFailedException(object : RuntimeException("fault") {}, Named())
+
+		assertThat(failure.processFailure.exceptionType).isEqualTo("unknown")
+		assertThat(failure.processFailure.message).isEqualTo("fault")
 	}
 }

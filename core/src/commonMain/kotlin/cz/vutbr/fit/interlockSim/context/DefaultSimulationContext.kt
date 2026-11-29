@@ -1542,7 +1542,10 @@ open class DefaultSimulationContext(
 	 * kDisco's process control ([isProcessControl]) and a thread interrupt (a GUI stop) are not failures. The
 	 * recording happens only while no stop has been requested yet (PR #1419): a graceful stop ([stop], with
 	 * the process terminations that follow it) can surface a plain failure during its unwind, and that failure
-	 * is the consequence of the stop that was asked for. On a record, the end-time marker and a [ShuntingLoop]
+	 * is the consequence of the stop that was asked for. It is logged at WARN and not recorded. The check and the
+	 * record are not one atomic step against a stop from another thread (the GUI stop): when the stop wins, the
+	 * run ends as stopped and the failure is only in the log; when the failure wins, the run ends as failed.
+	 * On a record, the end-time marker and a [ShuntingLoop]
 	 * main process's liveness flag are cleared before the kernel itself is stopped: an end time announced
 	 * before the failure is revoked (Issue #1304), and by the time [run] throws, the async dispatcher driver's
 	 * next poll already sees [ShuntingLoop.isSimActive] as `false` (Issue #1032).
@@ -1552,10 +1555,14 @@ open class DefaultSimulationContext(
 		failure: Throwable
 	) {
 		if (isProcessControl(failure) || failure.isPlatformInterrupt()) return
-		if (simulation?.isStopRequested() != false) {
-			logger.debug {
-				"Simulation process ${ProcessFailedException.processNameOf(process)} failed during a requested " +
-					"stop with ${failure::class.simpleName}; ignored"
+		val stopRequested = simulation?.isStopRequested()
+		if (stopRequested != false) {
+			// Not recorded, but not silent: a registered listener counts as handling the failure, so
+			// kDisco no longer hands it to the uncaught-exception handler that used to print it.
+			logger.warn {
+				val during = if (stopRequested == null) "after the run ended" else "during a requested stop"
+				"Simulation process ${ProcessFailedException.processNameOf(process)} failed $during with " +
+					"${failure::class.simpleName}: ${failure.message}; not recorded"
 			}
 			return
 		}
