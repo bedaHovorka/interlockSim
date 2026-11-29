@@ -99,41 +99,12 @@ class ConflictingRoutesTableTest : CommonKoinTestBase() {
 		}
 
 		val sectionsOf = HAND_ROUTES.associate { it.key to it.sections }
-		val expected =
-			HAND_ROWS
-				.map { hand ->
-					val (a, b) = listOf(hand.first, hand.second).sorted()
-					ConflictRow(
-						routeA = a,
-						routeB = b,
-						types =
-							hand.types
-								.split(",")
-								.map { code -> ConflictType.entries.single { it.code == code[0] } }
-								.toSet(),
-						sharedSections = sectionsOf.getValue(a).intersect(sectionsOf.getValue(b).toSet()).sorted(),
-						switches = hand.switches,
-						crossings = emptyList(),
-						enforced = true,
-						lineTrack = hand.lineTrack
-					)
-				}.sortedBy { it.pairKey }
+		val expected = HAND_ROWS.map { handRow(it, sectionsOf) }.sortedBy { it.pairKey }
 		assertThat(table.rows, name = "vyhybna rows").isEqualTo(expected)
 		assertThat(histogram(table), name = "vyhybna histogram").isEqualTo(mapOf("a,d" to 10, "a,b" to 4, "a,b,d" to 4))
 
 		// Not conflicts: the successor pairs and the simultaneous entries onto different tracks.
-		for ((a, b) in listOf(
-			A_ZA to ZA_DOB1,
-			A_ZA to ZA_DOB2,
-			ZA_DOB1 to DOB1_B,
-			ZA_DOB2 to DOB2_B,
-			B_ZB to ZB_DOA1,
-			B_ZB to ZB_DOA2,
-			ZB_DOA1 to DOA1_A,
-			ZB_DOA2 to DOA2_A,
-			ZA_DOB1 to ZB_DOA2,
-			ZA_DOB2 to ZB_DOA1
-		)) {
+		for ((a, b) in NON_CONFLICT_PAIRS) {
 			assertThat(table.conflictBetween(a, b), name = "$a / $b").isNull()
 		}
 	}
@@ -462,6 +433,28 @@ class ConflictingRoutesTableTest : CommonKoinTestBase() {
 	private fun alternativeCounts(table: ConflictingRoutesTable): Map<Pair<String, String>, Int> =
 		table.routes.groupingBy { it.from to it.to }.eachCount()
 
+	/** The expected row of the hand table for one `HandRow`, with the pair in String order. */
+	private fun handRow(
+		hand: HandRow,
+		sectionsOf: Map<String, List<String>>
+	): ConflictRow {
+		val (a, b) = listOf(hand.first, hand.second).sorted()
+		return ConflictRow(
+			routeA = a,
+			routeB = b,
+			types =
+				hand.types
+					.split(",")
+					.map { code -> ConflictType.entries.single { it.code == code[0] } }
+					.toSet(),
+			sharedSections = sectionsOf.getValue(a).intersect(sectionsOf.getValue(b).toSet()).sorted(),
+			switches = hand.switches,
+			crossings = emptyList(),
+			enforced = true,
+			lineTrack = hand.lineTrack
+		)
+	}
+
 	private fun forEachPair(
 		table: ConflictingRoutesTable,
 		action: (TableRoute, TableRoute) -> Unit
@@ -554,5 +547,20 @@ class ConflictingRoutesTableTest : CommonKoinTestBase() {
 		const val PRAHA_PAIRS = 1224
 		const val PRAHA_ALTERNATIVE_PAIRS = 32
 		const val TWO_LEG_SWITCH = "SW90"
+
+		/** Vyhybna pairs the hand table marks as no conflict: successors and different-tracks entries. */
+		val NON_CONFLICT_PAIRS =
+			listOf(
+				A_ZA to ZA_DOB1,
+				A_ZA to ZA_DOB2,
+				ZA_DOB1 to DOB1_B,
+				ZA_DOB2 to DOB2_B,
+				B_ZB to ZB_DOA1,
+				B_ZB to ZB_DOA2,
+				ZB_DOA1 to DOA1_A,
+				ZB_DOA2 to DOA2_A,
+				ZA_DOB1 to ZB_DOA2,
+				ZA_DOB2 to ZB_DOA1
+			)
 	}
 }
