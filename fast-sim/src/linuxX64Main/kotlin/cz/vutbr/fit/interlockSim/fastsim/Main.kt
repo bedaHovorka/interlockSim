@@ -9,11 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.fastsim
 
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.di.coreModule
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.exceptions.runFailureOf
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.TextReporter
@@ -187,7 +190,8 @@ private fun parseVerbosity(args: Array<String>): Verbosity =
  * - `fast-sim --help` / `fast-sim -h` — print usage and exit 0 (no Koin started)
  * - `fast-sim --debug ...` — enable DEBUG logging to stderr
  * - `fast-sim example <name> <endTime> --runs-root=<dir>` — also write the run JSON under `<dir>`
- *   (Issue #1327) and print its path to stderr
+ *   (Issue #1327) and print its path to stderr; `sim` mode accepts the flag too (Issue #1485) and files its run
+ *   under `sim-<file base name>`
  * - No args or unknown command → print usage to stderr, exit 2
  *
  * Exit codes: 0 = success, 1 = simulation/runtime error, 2 = invalid arguments, 130 = interrupted (SIGINT)
@@ -216,10 +220,7 @@ fun main(args: Array<String>) {
 			} else {
 				when (positionalArgs[0]) {
 					CMD_EXAMPLE -> runExample(positionalArgs, factory, verbosity, runsRoot)
-					CMD_SIM -> {
-						require(runsRoot == null) { "$CMD_RUNS_ROOT_PREFIX is supported in $CMD_EXAMPLE mode only" }
-						runSim(positionalArgs, factory, verbosity)
-					}
+					CMD_SIM -> runSim(positionalArgs, factory, verbosity, runsRoot)
 					else -> {
 						printUsage()
 						2
@@ -279,7 +280,8 @@ private fun runExample(
 private fun runSim(
 	args: Array<String>,
 	factory: NativeContextFactory,
-	verbosity: Verbosity
+	verbosity: Verbosity,
+	runsRoot: String?
 ): Int {
 	if (args.size < MIN_ARGS_COUNT) {
 		printUsage()
@@ -303,18 +305,47 @@ private fun runSim(
 		eprintln("  Canonical example: core/src/commonMain/resources/cz/vutbr/fit/interlockSim/resource/vyhybna.xml")
 		return 2
 	}
+	val persistence = runsRoot?.let { RunRecordPersistence(it, simRunName(path), endTime) }
+	return runSimContext(ctx, endTime, verbosity, persistence)
+}
+
+/**
+ * The run name a `sim` run's JSON is filed under (Issue #1485): `sim-` and the file's base name with its
+ * extension, never a path.
+ */
+internal fun simRunName(path: String): String = "sim-${path.substringAfterLast('/')}"
+
+/**
+ * Runs [ctx] as `sim` mode does: a [ShuntingLoop] to [endTime] with the synchronous rule-based dispatcher.
+ * With [persistence] the run is persisted as `example` mode persists it (Issue #1485, a review minor of
+ * PR #1538): a completed run through [persistAndReport], a run that a process failure, the kernel's retry
+ * bound or the run watchdog ended through [persistFailedRun]. [configure] sees the wired loop before the run
+ * (a test seam). Closes [ctx].
+ *
+ * @return the exit code; a failure that is not a SIGINT propagates, as before.
+ */
+internal fun runSimContext(
+	ctx: DefaultSimulationContext,
+	endTime: Long,
+	verbosity: Verbosity,
+	persistence: RunRecordPersistence?,
+	configure: (ShuntingLoop) -> Unit = {}
+): Int {
 	val reporter = TextReporter(verbosity)
 	ctx.addPropertyChangeListener(reporter)
 	try {
 		val loop = ShuntingLoop(ctx, endTime)
 		wireSynchronousDispatcher(ctx, loop)
+		configure(loop)
 		ctx.setMainProcess(loop)
 		ctx.run()
 		printRunSummary(reporter, ctx)
+		persistence?.let { persistAndReport(it, ctx) }
 		return 0
 	} catch (
 		@Suppress("TooGenericExceptionCaught") e: Exception
 	) {
+		persistence?.let { persistFailedRun(it, ctx, e) }
 		return handleInterruptedRun(reporter, ctx, e)
 	} finally {
 		ctx.close()
@@ -343,9 +374,9 @@ private fun handleInterruptedRun(
 
 /**
  * Persists the run of [env] that ended with [failure], when the run itself produced its record (Issue #1327,
- * #1112): a run that a process failure or the kernel's retry bound ended is persisted with that cause, as on
- * the JVM (`Main.runAndReport`); the run end was delivered, so its record exists. Any other failure writes
- * nothing.
+ * #1112): a run that a process failure, the kernel's retry bound or the run watchdog (Issue #1485) ended is
+ * persisted with that cause, as on the JVM (`Main.runAndReport`); the run end was delivered, so its record
+ * exists. Any other failure writes nothing.
  *
  * @return what [persistAndReport] did; `null` for any other failure or when the file could not be written.
  */
@@ -358,6 +389,7 @@ internal fun persistFailedRun(
 	when (val runFailure = runFailureOf(failure)) {
 		is ProcessFailedException -> persistAndReport(persistence, env, processFailure = runFailure.processFailure)
 		is EngineRetryBoundException -> persistAndReport(persistence, env, engineRetryBound = true)
+		is WatchdogStopException -> persistAndReport(persistence, env, watchdogStop = runFailure.stopCause)
 		else -> null
 	}
 
@@ -372,11 +404,12 @@ private fun persistAndReport(
 	persistence: RunRecordPersistence,
 	env: SimulationEnvironment,
 	processFailure: ProcessFailure? = null,
-	engineRetryBound: Boolean = false
+	engineRetryBound: Boolean = false,
+	watchdogStop: WatchdogStopCause? = null
 ): PersistOutcome? {
 	val outcome =
 		try {
-			persistence.persist(env, processFailure, engineRetryBound)
+			persistence.persist(env, processFailure, engineRetryBound, watchdogStop)
 		} catch (e: IllegalStateException) {
 			eprintln("Error: run record not written: ${e.message}")
 			return null
@@ -441,7 +474,7 @@ private fun printUsage() {
 
 		Flags (combinable with any mode):
 		  $CMD_DEBUG                                          Enable DEBUG-level logging output to stderr
-		  ${CMD_RUNS_ROOT_PREFIX}<dir>                               $CMD_EXAMPLE mode: also write the run JSON under <dir>/<arm>/ (path on stderr)
+		  ${CMD_RUNS_ROOT_PREFIX}<dir>                               $CMD_EXAMPLE and $CMD_SIM modes: also write the run JSON under <dir>/<arm>/ (path on stderr)
 		""".trimIndent()
 	)
 }
