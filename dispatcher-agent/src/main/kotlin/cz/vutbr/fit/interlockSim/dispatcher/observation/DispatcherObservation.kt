@@ -351,13 +351,19 @@ sealed interface AppliedOutcome {
 	 * Residual: a kept block whose own release failed (a WARN'd internal failure of the
 	 * `releaseAllBut` drop) lands in neither list, so "every other block was freed" does not
 	 * account for it.
+	 *
+	 * [refused] is the port's `RouteRelease.refused` (Issue #1258): the `RELEASE_REFUSED` denial when the release
+	 * was refused (nothing changed; a repeat changes nothing until the train moves), `null` for a release that
+	 * freed blocks or deferred part of the route. The rendered text does not read it yet: a prompt change that
+	 * uses it needs its own measurement round (#1255).
 	 */
 	data class Released(
 		val trainId: String,
 		val anyReleased: Boolean,
 		val deferredBlockIds: List<String> = emptyList(),
 		override val id: CommandId,
-		override val tickIndex: Long
+		override val tickIndex: Long,
+		val refused: Denial? = null
 	) : AppliedOutcome
 
 	/**

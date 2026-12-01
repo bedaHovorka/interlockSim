@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.ports.BlockOccupancyReading
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.SweeperReleaseKind
 import cz.vutbr.fit.interlockSim.sim.emitRunAccountingEvent
@@ -221,6 +222,56 @@ class OrphanReservationSweeper(
 
 	private val holdings = mutableMapOf<String, Holding>()
 
+	/**
+	 * The held set (block id and state) each owner had when its release was refused (Issue #1258,
+	 * `RouteRelease.refused`). A refused release changed nothing and a repeat changes nothing until the train
+	 * moves, so the sweeper does not call again while the owner's held set is the same; any change to it
+	 * (a block entered, left or freed) allows one more call. Forgotten when a release is not refused or the
+	 * owner holds nothing any more.
+	 */
+	private val refusedHoldings = mutableMapOf<String, List<Pair<String, TrackFacility.State>>>()
+
+	/**
+	 * Owners whose refusal was already logged at INFO (Issue #1258): later refusals of the same owner log at
+	 * DEBUG, like `RouteReleaser.logOncePerTrain`. Cleared with [refusedHoldings]' owner.
+	 */
+	private val refusalLogged = mutableSetOf<String>()
+
+	/** `true` when [owner]'s last release was refused and its held set [blocks] has not changed since. */
+	private fun isUselessRepeat(
+		owner: String,
+		blocks: List<BlockOccupancyReading>
+	): Boolean = refusedHoldings[owner] == heldSignature(blocks)
+
+	/**
+	 * Records the refusal of [release] for [owner] holding [blocks], or forgets an earlier one when
+	 * [release] was not refused (Issue #1258). Logs a refusal at INFO once per owner, then at DEBUG.
+	 */
+	private fun noteRefusal(
+		owner: String,
+		blocks: List<BlockOccupancyReading>,
+		release: RouteRelease
+	) {
+		val denial = release.refused
+		if (denial == null) {
+			refusedHoldings.remove(owner)
+			refusalLogged.remove(owner)
+			return
+		}
+		refusedHoldings[owner] = heldSignature(blocks)
+		val message = {
+			"OrphanReservationSweeper: release of '$owner' refused (${denial.code}): ${denial.detail}; " +
+				"not retried until its held blocks change"
+		}
+		if (refusalLogged.add(owner)) logger.info(message) else logger.debug(message)
+	}
+
+	private fun heldSignature(blocks: List<BlockOccupancyReading>) =
+		blocks
+			.map {
+				it.blockId to it.state
+			}.sortedBy { it.first }
+
 	/** Routes cancelled because their owner matched no known train. */
 	var phantomReleaseCount: Int = 0
 		private set
@@ -340,6 +391,8 @@ class OrphanReservationSweeper(
 		// Forget trains that no longer hold anything, so a later route of theirs starts a fresh
 		// clock rather than inheriting a stale one.
 		holdings.keys.retainAll(heldByTrain.keys)
+		refusedHoldings.keys.retainAll(heldByTrain.keys)
+		refusalLogged.retainAll(heldByTrain.keys)
 		// An owner that holds nothing any more ended its episode, however it ended (Issue #1476).
 		countedEpisodes.values.forEach { it.retainAll(heldByTrain.keys) }
 	}
@@ -348,12 +401,14 @@ class OrphanReservationSweeper(
 		owner: String,
 		blocks: List<BlockOccupancyReading>
 	) {
+		if (isUselessRepeat(owner, blocks)) return
 		logger.warn {
 			"OrphanReservationSweeper: releasing route of unknown train '$owner' — no such train is " +
 				"active or queued, so nothing can ever consume or cancel it. " +
 				"Blocks: ${blocks.joinToString(", ") { it.blockId }}"
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
+		noteRefusal(owner, blocks, release)
 		if (release.anyReleased) {
 			phantomReleaseCount++
 		}
@@ -387,7 +442,7 @@ class OrphanReservationSweeper(
 			return
 		}
 
-		if (simTime - previous.sinceSimTime < staleAfterSimSeconds) return
+		if (simTime - previous.sinceSimTime < staleAfterSimSeconds || isUselessRepeat(owner, blocks)) return
 
 		logger.warn {
 			"OrphanReservationSweeper: cancelling stale route of '$owner' — held un-travelled for " +
@@ -395,6 +450,7 @@ class OrphanReservationSweeper(
 				"${staleAfterSimSeconds}s). Blocks: ${blockIds.joinToString(", ")}"
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
+		noteRefusal(owner, blocks, release)
 		countAct(SweepBranch.STALE, owner, release.changedState, completed = !release.deferred)
 		if (release.anyReleased) {
 			staleReleaseCount++
