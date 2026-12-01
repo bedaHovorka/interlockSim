@@ -128,7 +128,8 @@ class AgentDriverLoopTest {
 		val holder = ModelProfileHolder()
 		holder.start("qwen2.5:7b-instruct") { tag ->
 			entered.countDown()
-			release.await()
+			// Bounded so a failed assert cannot leave the daemon reader spinning behind the latch.
+			release.await(5_000L, TimeUnit.MILLISECONDS)
 			ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null)
 		}
 		val loop = AgentDriverLoop(isActive = { true }, runCycle = { true }, beforeFirstCycle = holder::await)

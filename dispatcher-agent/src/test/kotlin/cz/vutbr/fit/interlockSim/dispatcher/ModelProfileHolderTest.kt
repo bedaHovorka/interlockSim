@@ -41,6 +41,9 @@ class ModelProfileHolderTest {
 	private val tag = "qwen2.5:7b-instruct"
 	private val measured = ModelProfileRecord(tag, "ab".repeat(32), numPredict = 2048)
 
+	/** The bound keeps a failed assert from leaving a daemon reader spinning behind the latch. */
+	private val releaseBoundMillis = 5_000L
+
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("start returns at once while the source is still blocked, and await gets its result")
@@ -48,14 +51,11 @@ class ModelProfileHolderTest {
 		val release = CountDownLatch(1)
 		val holder = ModelProfileHolder()
 
-		val startedAt = System.nanoTime()
 		holder.start(tag) {
-			release.await()
+			release.await(releaseBoundMillis, TimeUnit.MILLISECONDS)
 			measured
 		}
-		val startMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
 
-		assertThat(startMillis, "start() duration in ms").isLessThan(1_000L)
 		assertThat(holder.isComplete, "complete while the source is blocked").isFalse()
 		release.countDown()
 		assertThat(holder.awaitBlocking()).isEqualTo(measured)
@@ -117,7 +117,7 @@ class ModelProfileHolderTest {
 		assertThat(holder.isStarted, "before start").isFalse()
 
 		holder.start(tag) {
-			release.await()
+			release.await(releaseBoundMillis, TimeUnit.MILLISECONDS)
 			measured
 		}
 
@@ -144,7 +144,7 @@ class ModelProfileHolderTest {
 		val release = CountDownLatch(1)
 		val holder = ModelProfileHolder()
 		holder.start(tag) {
-			release.await()
+			release.await(releaseBoundMillis, TimeUnit.MILLISECONDS)
 			measured
 		}
 

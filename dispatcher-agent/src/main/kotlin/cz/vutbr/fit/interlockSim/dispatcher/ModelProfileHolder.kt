@@ -100,7 +100,8 @@ class ModelProfileHolder(
 				val profile =
 					try {
 						source.fetch(tag)
-					} catch (e: Exception) {
+					} catch (e: Throwable) {
+						// A one-shot metadata read has no state to corrupt; any failure means absent.
 						logger.warn(e) { "ModelProfileHolder: the model profile read of '$tag' failed; recorded as absent" }
 						absent
 					}
