@@ -129,7 +129,7 @@ class DefaultPathReservationService(
 	 *
 	 * Exposed as `internal` purely so unit tests can observe the real tracker behind the release
 	 * funnel's `clearBlockedTracking` wiring (the [RouteReleaser] constructed below is wired with
-	 * `contention::clearBlockedTracking`); the destructive [flushUnresolvedConflicts] cannot serve
+	 * `contention::clearBlockedTracking`); the destructive [runEndContentionFlush] cannot serve
 	 * that pin, because it empties the map and drops ownerless entries. The tracker itself stays
 	 * private: tests may observe the wiring, never seed or clear contention beside it.
 	 */
@@ -564,7 +564,7 @@ class DefaultPathReservationService(
 	 *
 	 * Otherwise: no [BlockEvent.ReservationConflictDetected] emission here (Goal 3) -- a
 	 * blocked-path outcome is routine "path busy, will retry" contention for the
-	 * collision-warning layer. The contention is recorded so [flushUnresolvedConflicts] can
+	 * collision-warning layer. The contention is recorded so [runEndContentionFlush] can
 	 * surface it if it never resolves before the run ends (see
 	 * [ReservationContentionTracker]'s class KDoc). [ConflictDetectedEvent] (Goal 9 SP1) IS emitted
 	 * mid-run (it does not trigger an automatic simulation pause, so it can be delivered without the
