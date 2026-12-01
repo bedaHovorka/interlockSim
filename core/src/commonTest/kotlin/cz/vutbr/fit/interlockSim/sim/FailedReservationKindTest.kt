@@ -37,7 +37,8 @@ class FailedReservationKindTest {
 				RouteRequestResult.ConditionFailed("occupied", retryable = true) to
 					FailedReservationKind.CONDITION_FAILED,
 				RouteRequestResult.GeometricallyImpossible("reverse") to FailedReservationKind.GEOMETRICALLY_IMPOSSIBLE,
-				RouteRequestResult.DivergesFromHeldRoute("S2", "other") to FailedReservationKind.DIVERGES_FROM_HELD_ROUTE
+				RouteRequestResult.DivergesFromHeldRoute("S2", "other") to FailedReservationKind.DIVERGES_FROM_HELD_ROUTE,
+				RouteRequestResult.UnknownTrain("T9") to FailedReservationKind.UNKNOWN_TRAIN
 			)
 
 		expected.forEach { (result, kind) ->

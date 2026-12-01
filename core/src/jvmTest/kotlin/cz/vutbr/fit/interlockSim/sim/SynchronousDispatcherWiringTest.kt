@@ -1,7 +1,10 @@
 package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
+import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -136,27 +139,53 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 		context.run()
 	}
 
+	/**
+	 * Runs [actions] once, in the first control step that sees two queued trains, with their names.
+	 * Since Issue #1459 the port reserves only for a train the main process knows (approved or
+	 * queued), so these tests ask for routes of real queued trains, not of invented names. No
+	 * dispatcher is wired, so the generated trains stay queued.
+	 *
+	 * @return the two train names the actions ran with, or `null` if no step saw two queued trains
+	 */
+	private fun withTwoQueuedTrains(
+		loop: ShuntingLoop,
+		actions: (first: String, second: String) -> Unit
+	): () -> Pair<String, String>? {
+		var used: Pair<String, String>? = null
+		loop.controlStepListener =
+			ControlStepListener {
+				val queued = loop.getQueuedTrains()
+				if (used == null && queued.size >= 2) {
+					val pair = queued[0].trainId to queued[1].trainId
+					used = pair
+					actions(pair.first, pair.second)
+				}
+			}
+		return { used }
+	}
+
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `RequestRoute reserves a path, and a competing request logs a conflict without throwing`() {
 		val context = loadVyhybnaContext()
 		context.getInOuts()
-		val loop = ShuntingLoop(context, endTime = 0L)
+		val loop = ShuntingLoop(context, endTime = QUEUEING_END_TIME)
 		context.setMainProcess(loop)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
 
 		val released = AtomicBoolean(false)
-		loop.controlStepListener =
-			ControlStepListener {
-				applyDecision(DispatchDecision.RequestRoute("trainA", "A", "zA"), loop, actuatorPort)
-				// trainB competes for the same route while trainA still holds it -> Conflict
-				// branch must be logged, not thrown.
-				applyDecision(DispatchDecision.RequestRoute("trainB", "A", "zA"), loop, actuatorPort)
-				released.set(actuatorPort.releaseRoute("trainA"))
+		val trains =
+			withTwoQueuedTrains(loop) { first, second ->
+				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, actuatorPort)
+				// The second train competes for the same route while the first still holds it ->
+				// the Conflict branch must be logged, not thrown.
+				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, actuatorPort)
+				released.set(actuatorPort.releaseRoute(first))
 			}
 		context.run()
 
-		// releaseRoute only returns true if trainA's earlier RequestRoute actually reserved
+		assertThat(trains(), "two queued trains were seen").isNotNull()
+		// releaseRoute only returns true if the first train's RequestRoute actually reserved
 		// something — this is the observable proof that the Reserved branch was applied.
 		assertThat(released.get()).isTrue()
 	}
@@ -166,27 +195,59 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 	fun `RequestRoute announces its grant and its refusal for the run-end accounting, loop counters unchanged`() {
 		val context = loadVyhybnaContext()
 		context.getInOuts()
+		val loop = ShuntingLoop(context, endTime = QUEUEING_END_TIME)
+		context.setMainProcess(loop)
+		val actuatorPort = DefaultNetworkActuatorPort(env = context)
+		val events = mutableListOf<RunAccountingEvent>()
+		context.onRunAccountingEvent { events.add(it) }
+
+		val trains =
+			withTwoQueuedTrains(loop) { first, second ->
+				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, actuatorPort)
+				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, actuatorPort)
+				actuatorPort.releaseRoute(first)
+			}
+		context.run()
+
+		val (first, second) = requireNotNull(trains()) { "no control step saw two queued trains" }
+		assertThat(events.filterIsInstance<RunAccountingEvent.RouteGranted>().map { it.trainId }.toSet())
+			.isEqualTo(setOf(first))
+		assertThat(events.filterIsInstance<RunAccountingEvent.ReservationRefused>().map { it.trainId }.toSet())
+			.isEqualTo(setOf(second))
+		// Documented legacy behaviour: RequestRoute never moved the loop counters.
+		assertThat(loop.getBlockTransitions(first)).isEqualTo(0)
+		assertThat(loop.getFailedReservations()).isEqualTo(0)
+	}
+
+	/**
+	 * Issue #1459 (ADR part 1b O2, owner ruling O6): a route request for a train the main process
+	 * does not know is refused with [cz.vutbr.fit.interlockSim.ports.RouteRequestResult.UnknownTrain]
+	 * and reserves nothing, so no route can get a phantom owner. Before, the invented name got the
+	 * route. The refusal is a result, so `applyDecision` counts it like any other refused request.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	fun `RequestRoute for an unknown train reserves nothing and is counted as UNKNOWN_TRAIN`() {
+		val context = loadVyhybnaContext()
+		context.getInOuts()
 		val loop = ShuntingLoop(context, endTime = 0L)
 		context.setMainProcess(loop)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
 		val events = mutableListOf<RunAccountingEvent>()
 		context.onRunAccountingEvent { events.add(it) }
 
+		val released = AtomicBoolean(true)
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.RequestRoute("trainA", "A", "zA"), loop, actuatorPort)
-				applyDecision(DispatchDecision.RequestRoute("trainB", "A", "zA"), loop, actuatorPort)
-				actuatorPort.releaseRoute("trainA")
+				applyDecision(DispatchDecision.RequestRoute("phantom", "A", "zA"), loop, actuatorPort)
+				released.set(actuatorPort.releaseRoute("phantom"))
 			}
 		context.run()
 
-		assertThat(events.filterIsInstance<RunAccountingEvent.RouteGranted>().map { it.trainId }.toSet())
-			.isEqualTo(setOf("trainA"))
-		assertThat(events.filterIsInstance<RunAccountingEvent.ReservationRefused>().map { it.trainId }.toSet())
-			.isEqualTo(setOf("trainB"))
-		// Documented legacy behaviour: RequestRoute never moved the loop counters.
-		assertThat(loop.getBlockTransitions("trainA")).isEqualTo(0)
-		assertThat(loop.getFailedReservations()).isEqualTo(0)
+		assertThat(released.get(), "the unknown train holds nothing to release").isFalse()
+		assertThat(events.filterIsInstance<RunAccountingEvent.RouteGranted>()).isEmpty()
+		assertThat(events.filterIsInstance<RunAccountingEvent.ReservationRefused>().map { it.trainId to it.kind })
+			.isEqualTo(listOf("phantom" to FailedReservationKind.UNKNOWN_TRAIN))
 	}
 
 	@Test
@@ -205,5 +266,10 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 				applyDecision(DispatchDecision.HoldTrain("ghostTrain", 30.0), loop, actuatorPort)
 			}
 		context.run() // must complete without throwing
+	}
+
+	private companion object {
+		/** Long enough for the generator to queue at least two trains on vyhybna (no dispatcher admits them). */
+		const val QUEUEING_END_TIME = 300L
 	}
 }
