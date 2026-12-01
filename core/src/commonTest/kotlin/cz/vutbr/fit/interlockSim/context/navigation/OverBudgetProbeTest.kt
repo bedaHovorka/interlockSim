@@ -18,7 +18,6 @@ import assertk.assertions.isTrue
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException
-import cz.vutbr.fit.interlockSim.pathfinding.DefaultAutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
@@ -52,7 +51,7 @@ class OverBudgetProbeTest : CommonKoinTestBase() {
 			ctx,
 			ctx.scope.get(),
 			ctx.scope.get(),
-			DefaultRouteFinder(DefaultAutomaticPathFindingService(navigator))
+			DefaultRouteFinder(navigator)
 		)
 
 	@Test

@@ -23,7 +23,6 @@ import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
-import cz.vutbr.fit.interlockSim.pathfinding.DefaultAutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
@@ -69,7 +68,7 @@ class OverBudgetProbeRunEndTest : CommonKoinTestBase() {
 					ctx,
 					ctx.scope.get(),
 					ctx.scope.get(),
-					DefaultRouteFinder(DefaultAutomaticPathFindingService(navigator))
+					DefaultRouteFinder(navigator)
 				)
 			return InOutWorker(env, inOut, navigator, service)
 		}
