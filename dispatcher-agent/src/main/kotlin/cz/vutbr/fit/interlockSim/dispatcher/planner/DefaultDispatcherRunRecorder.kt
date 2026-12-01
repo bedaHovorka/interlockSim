@@ -117,8 +117,11 @@ import java.util.concurrent.atomic.AtomicReference
  * @param runId Opaque unique identifier (typically a UUID or `yyyyMMdd-HHmmss-<short-uuid>`).
  * @param arm Which dispatcher implementation arm is active.
  * @param params Fixed run parameters captured at run start.
- * @param modelProfile The LLM run's model profile read at run start (Issue #1342), copied into every
- *   snapshot as [DispatcherRunSnapshot.modelProfile]; `null` for a run with no LLM.
+ * @param modelProfileProvider Supplies the LLM run's model profile read at run start (Issue #1342), copied into
+ *   every snapshot as [DispatcherRunSnapshot.modelProfile]; returns `null` for a run with no LLM. Called
+ *   each time a snapshot is built, not at construction (Issue #1531): the recorder is built while
+ *   the read is still running, so the LLM example passes `ModelProfileHolder::awaitBlocking`, which waits for
+ *   the run's one read (bounded) and then always returns the same record.
  *
  * @since Issue #845 (SP2c.22 — run identity and per-run JSON persistence)
  */
@@ -127,7 +130,7 @@ class DefaultDispatcherRunRecorder(
 	private val arm: DispatcherArm,
 	private val params: RunParameters,
 	private val circuitBreaker: LlmCircuitBreaker? = null,
-	private val modelProfile: ModelProfileRecord? = null
+	private val modelProfileProvider: () -> ModelProfileRecord? = { null }
 ) : DispatcherRunRecorder {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -549,7 +552,7 @@ class DefaultDispatcherRunRecorder(
 			skippedNextSectionOffersStandingAtSignal = if (offersMeasured) standingSum else null,
 			longestSkippedOfferStreakCycles = if (offersMeasured) streakCycles else null,
 			longestSkippedOfferStreakSimSeconds = if (offersMeasured) streakSimSeconds else null,
-			modelProfile = modelProfile,
+			modelProfile = modelProfileProvider(),
 			generationCutCycles = generationCutCycles.get(),
 			commandSource = commandSource.get() ?: CommandSource.forArm(arm, params.model),
 			countedAutomatics = counted,

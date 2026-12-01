@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.ContextSlots
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
@@ -135,6 +136,7 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [SemiAutoApprovalGateway] | per [DefaultSimulationContext] | new instance |
  * | [DelegatingSimulationController] | per [DefaultSimulationContext] | new instance |
  * | [AgentDriverLoopHolder] | per [DefaultSimulationContext] | new, empty instance |
+ * | [ModelProfileHolder] | per [DefaultSimulationContext] | new, empty instance |
  * | [ContextSlots] | per [DefaultSimulationContext] | new, empty instance |
  * | [SinkHolder] | per [DefaultSimulationContext] | new instance |
  * | [CycleHistory] | per [DefaultSimulationContext] | new instance |
@@ -354,6 +356,13 @@ val dispatcherAgentModule: Module =
 			// published with Scope.declare: a declared instance is served to every later context
 			// that declares none, so a dispatcher-free run would see an earlier run's loop.
 			scoped<AgentDriverLoopHolder> { AgentDriverLoopHolder() }
+
+			// ModelProfileHolder (Issue #1531) — the run's one model-profile read. An LLM example
+			// starts it (ExampleRegistry.declareLlmToolCallingRecorder) without waiting; the driver
+			// loop awaits it before its first cycle and the recorder at every snapshot. A rule-based
+			// run never starts it, so it makes no /api/show call. Scoped for the same reason as
+			// AgentDriverLoopHolder above: a declared instance would leak to later contexts.
+			scoped<ModelProfileHolder> { ModelProfileHolder() }
 
 			// ContextSlots (Issue #1348) — the same per-context fix for every other instance a wiring
 			// layer publishes (measuring planner, pacing controller, snapshot signal, orphan sweeper,
