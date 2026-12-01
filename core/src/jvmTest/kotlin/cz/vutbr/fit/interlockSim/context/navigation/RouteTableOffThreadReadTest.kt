@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
 import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -191,6 +192,7 @@ class RouteTableOffThreadReadTest : CommonKoinTestBase() {
 			reader.join(JOIN_MILLIS)
 		}
 
+		assertThat(reader.isAlive, name = "reader thread still alive after join").isFalse()
 		assertThat(failure.get(), name = "reader thread failure").isNull()
 		assertThat(readsDuringRun.get(), name = "full-table reads on the reader thread during the run").isGreaterThan(0)
 		assertThat(mismatches.get(), name = "reads that differed from the table").isEqualTo(0)

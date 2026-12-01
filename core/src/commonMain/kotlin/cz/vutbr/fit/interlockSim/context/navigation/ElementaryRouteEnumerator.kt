@@ -23,6 +23,24 @@ import cz.vutbr.fit.interlockSim.util.Point
 import cz.vutbr.fit.interlockSim.util.cellsOfType
 
 /**
+ * The table that runs the shared route walk: it labels the walk's errors and its discovery log lines,
+ * so a failure names the table that hit it.
+ *
+ * @property caller the label of the discovery log lines
+ * @property errorPrefix the first words of every derivation error message
+ */
+internal enum class RouteDerivation(
+	val caller: String,
+	val errorPrefix: String
+) {
+	/** The conflicting-routes table (#1535). */
+	CONFLICT_TABLE("ConflictingRoutesTable", "Conflict table derivation error:"),
+
+	/** The route table (#1471). */
+	ROUTE_TABLE("RouteTableBuilder", "Route table derivation error:")
+}
+
+/**
  * The position a route needs at one switch it runs over.
  *
  * @property switch the dynamic switch separator, as the route reaches it
@@ -85,8 +103,11 @@ internal data class EnumeratedPair(
  */
 internal class ElementaryRouteEnumerator(
 	private val environment: SimulationEnvironment,
-	private val navigator: TopologyNavigator
+	private val navigator: TopologyNavigator,
+	private val derivation: RouteDerivation
 ) {
+	private val errorPrefix = derivation.errorPrefix
+
 	private val grid = environment.getRailWayNetGrid()
 
 	/** Every `(start, target)` pair of the walk, starts in grid-scan then InOut order, targets in walk order. */
@@ -96,7 +117,7 @@ internal class ElementaryRouteEnumerator(
 		val pairs = mutableListOf<EnumeratedPair>()
 		for (start in starts) {
 			val (dynamicStart, forward) =
-				discovery.resolveForwardSection(start, CALLER, warnOnMiss = false) ?: continue
+				discovery.resolveForwardSection(start, derivation.caller, warnOnMiss = false) ?: continue
 			val dynamic = environment.toDynamic(dynamicStart)
 			for (target in discovery.rawTargetsVia(dynamicStart, forward)) {
 				val search = search(dynamicStart, target)
@@ -136,7 +157,7 @@ internal class ElementaryRouteEnumerator(
 		val signals = mutableListOf<DynamicPathSeparator>()
 		var at: PathSeparator = start
 		for ((index, section) in path.withIndex()) {
-			entries += grid.getLocation(environment.toDynamic(at)) ?: error("$ERROR $at has no grid location")
+			entries += grid.getLocation(environment.toDynamic(at)) ?: error("$errorPrefix $at has no grid location")
 			val reached = section.getSecondEnd(at)
 			if (DynamicWrapperUtils.unwrapToStatic(reached) !is RailSwitch && facesTrain(reached, section)) {
 				signals += environment.toDynamic(reached)
@@ -195,28 +216,28 @@ internal class ElementaryRouteEnumerator(
 	): RunningPosition? {
 		val switch = DynamicWrapperUtils.unwrapToStatic(reached) as? RailSwitch ?: return null
 		val dynamic = environment.toDynamic(reached)
-		val location = grid.getLocation(dynamic) ?: error("$ERROR $reached has no grid location")
+		val location = grid.getLocation(dynamic) ?: error("$errorPrefix $reached has no grid location")
 		if (environment.getGraph().assignedEdges(location).size <= TWO_LEGS) return null
 		val from = arrivalSegmentAt(environment, dynamic, arrival)
 		val to = arrivalSegmentAt(environment, dynamic, departure)
-		return RunningPosition(dynamic, switch, switchPosition(switch, from, to))
+		return RunningPosition(dynamic, switch, switchPosition(switch, from, to, errorPrefix))
 	}
 
 	companion object {
-		private const val CALLER = "ConflictingRoutesTable"
-		private const val ERROR = "Conflict table derivation error:"
-
 		/** A switch wired on at most this many legs has no position choice. */
 		private const val TWO_LEGS = 2
 
 		/**
 		 * The static name of [separator] (the separator names of #1487).
 		 *
-		 * @throws IllegalStateException when the separator has no name
+		 * @throws IllegalStateException when the separator has no name; the message names [derivation]
 		 */
-		fun nameOf(separator: PathSeparator): String =
+		fun nameOf(
+			separator: PathSeparator,
+			derivation: RouteDerivation
+		): String =
 			(DynamicWrapperUtils.unwrapToStatic(separator) as? NodeCell)?.getName()?.takeIf { it.isNotBlank() }
-				?: error("$ERROR separator $separator has no name")
+				?: error("${derivation.errorPrefix} separator $separator has no name")
 	}
 }
 
@@ -237,15 +258,19 @@ internal fun routeKeyOf(
  * The running positions of [route] by static switch name, in `String` order: the switch part of the
  * #1487 key.
  *
- * @throws IllegalStateException when the route runs over one switch twice
+ * @throws IllegalStateException when the route runs over one switch twice; the message names [derivation]
  */
-internal fun keySwitchesOf(route: EnumeratedRoute): Map<String, RailSwitch.Conf> {
+internal fun keySwitchesOf(
+	route: EnumeratedRoute,
+	derivation: RouteDerivation
+): Map<String, RailSwitch.Conf> {
 	val switches = mutableMapOf<String, RailSwitch.Conf>()
 	val label = {
-		"from ${ElementaryRouteEnumerator.nameOf(route.start)} to ${ElementaryRouteEnumerator.nameOf(route.target)}"
+		val from = ElementaryRouteEnumerator.nameOf(route.start, derivation)
+		"from $from to ${ElementaryRouteEnumerator.nameOf(route.target, derivation)}"
 	}
 	for (position in route.runningPositions) {
-		recordRunningPosition(switches, position.static.getName(), position.conf, label)
+		recordRunningPosition(switches, position.static.getName(), position.conf, derivation.errorPrefix, label)
 	}
 	return switches.entries.sortedBy { it.key }.associate { it.key to it.value }
 }

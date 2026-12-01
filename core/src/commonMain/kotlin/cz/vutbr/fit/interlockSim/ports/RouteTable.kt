@@ -31,7 +31,8 @@ package cz.vutbr.fit.interlockSim.ports
  * the routing thread starts; the consumer holds it in a `val` of an object constructed on the
  * simulation thread before `Thread.start`, which gives the happens-before edge. Never build it
  * lazily: a lazy initialiser could run first on the routing thread and walk the thread-confined
- * navigator there.
+ * navigator there. A published table comes only from `RouteTableBuilder.build`; a table built by
+ * hand (tests, [EMPTY]) must never be published to the routing thread.
  *
  * @property routes the elementary routes by `(start, target)`, in `(fromName, toName)` order
  * @property throughRoutes the routes of every ordered InOut pair, in `(fromName, toName)` order
@@ -76,7 +77,11 @@ sealed interface RouteLookup {
 	 */
 	data class Found(
 		val routes: List<RouteTableEntry>
-	) : RouteLookup
+	) : RouteLookup {
+		init {
+			require(routes.isNotEmpty()) { "A found route lookup needs at least one route; a pair without a route is NoRoute" }
+		}
+	}
 
 	/** The search completed and found no route; occurs only in [RouteTable.throughRoutes]. */
 	data object NoRoute : RouteLookup

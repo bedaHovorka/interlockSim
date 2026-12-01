@@ -227,7 +227,7 @@ internal class ConflictingRoutesTable private constructor(
 			sectionName: Map<DynamicTrackBlock, String>
 		): List<TableRoute> {
 			val routes =
-				ElementaryRouteEnumerator(environment, navigator)
+				ElementaryRouteEnumerator(environment, navigator, RouteDerivation.CONFLICT_TABLE)
 					.enumerate()
 					.flatMap { it.routes }
 					.map { route ->
@@ -238,7 +238,7 @@ internal class ConflictingRoutesTable private constructor(
 							toIsInOut = DynamicWrapperUtils.unwrapToStatic(route.target) is InOut,
 							sections = route.path.map { sectionName[it] ?: error("$ERROR section $it is not a graph block") },
 							entries = route.entries,
-							switches = keySwitchesOf(route)
+							switches = keySwitchesOf(route, RouteDerivation.CONFLICT_TABLE)
 						)
 					}
 			val sorted = routes.sortedBy { it.key }
@@ -283,11 +283,12 @@ internal class ConflictingRoutesTable private constructor(
 			)
 		}
 
-		private fun nameOf(separator: PathSeparator): String = ElementaryRouteEnumerator.nameOf(separator)
+		private fun nameOf(separator: PathSeparator): String =
+			ElementaryRouteEnumerator.nameOf(separator, RouteDerivation.CONFLICT_TABLE)
 	}
 }
 
-private const val ERROR = "Conflict table derivation error:"
+private val ERROR = RouteDerivation.CONFLICT_TABLE.errorPrefix
 
 /**
  * Fail when [sorted] (names in `String` order) holds a name twice; the message names the first
@@ -306,28 +307,32 @@ internal fun requireDistinctSorted(
 /**
  * The position of [switch] that joins the segments [from] and [to] of its cell.
  *
+ * @param errorPrefix the first words of the error message: the table that derives ([RouteDerivation])
  * @throws IllegalStateException when a segment is unknown or no position joins the two
  */
 internal fun switchPosition(
 	switch: RailSwitch,
 	from: Cell.Segment?,
-	to: Cell.Segment?
+	to: Cell.Segment?,
+	errorPrefix: String = ERROR
 ): RailSwitch.Conf =
 	(if (from != null && to != null) switch.confs[from, to] else null)
-		?: error("$ERROR switch ${switch.getName()} joins no position from $from to $to")
+		?: error("$errorPrefix switch ${switch.getName()} joins no position from $from to $to")
 
 /**
  * Record that the route [route] runs over switch [name] in position [conf].
  *
+ * @param errorPrefix the first words of the error message: the table that derives ([RouteDerivation])
  * @throws IllegalStateException when the route already runs over that switch
  */
 internal fun recordRunningPosition(
 	switches: MutableMap<String, RailSwitch.Conf>,
 	name: String,
 	conf: RailSwitch.Conf,
+	errorPrefix: String = ERROR,
 	route: () -> String
 ) {
-	check(name !in switches) { "$ERROR the route ${route()} runs over switch $name twice" }
+	check(name !in switches) { "$errorPrefix the route ${route()} runs over switch $name twice" }
 	switches[name] = conf
 }
 

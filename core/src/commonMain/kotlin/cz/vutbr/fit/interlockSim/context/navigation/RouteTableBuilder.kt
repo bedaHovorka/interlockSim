@@ -43,6 +43,8 @@ import cz.vutbr.fit.interlockSim.util.switchesByStableName
  * never [RouteLookup.NoRoute] and never left out (#1463).
  */
 internal object RouteTableBuilder {
+	private const val ELEMENTARY = "elementary"
+	private const val THROUGH = "through"
 	private val PAIR_ORDER: Comparator<RoutePair> = compareBy<RoutePair> { it.fromName }.thenBy { it.toName }
 
 	/**
@@ -64,16 +66,17 @@ internal object RouteTableBuilder {
 			"The route table needs the bounded DefaultTopologyNavigator, got ${navigator::class.simpleName}"
 		}
 		val naming = Naming(environment, platformTrackNames)
-		val enumerator = ElementaryRouteEnumerator(environment, navigator)
+		val enumerator = ElementaryRouteEnumerator(environment, navigator, RouteDerivation.ROUTE_TABLE)
 
 		val routes = mutableMapOf<RoutePair, RouteLookup>()
 		for (pair in enumerator.enumerate()) {
 			val key = RoutePair(nameOf(pair.start), nameOf(pair.target))
 			when (val search = pair.search) {
-				is RouteSearch.BudgetExceeded -> routes[key] = RouteLookup.BudgetExceeded(search.nodeBudget)
+				is RouteSearch.BudgetExceeded -> routes.putNewPair(key, RouteLookup.BudgetExceeded(search.nodeBudget), ELEMENTARY)
 				is RouteSearch.Completed ->
 					if (pair.routes.isNotEmpty()) {
-						routes[key] = RouteLookup.Found(pair.routes.map { naming.entryOf(it, elementary = true) })
+						val found = RouteLookup.Found(pair.routes.map { naming.entryOf(it, elementary = true) })
+						routes.putNewPair(key, found, ELEMENTARY)
 					}
 			}
 		}
@@ -84,7 +87,7 @@ internal object RouteTableBuilder {
 			for (to in inOuts) {
 				if (from === to) continue
 				val key = RoutePair(nameOf(from), nameOf(to))
-				throughRoutes[key] =
+				val lookup =
 					when (val search = enumerator.search(from, to)) {
 						is RouteSearch.BudgetExceeded -> RouteLookup.BudgetExceeded(search.nodeBudget)
 						is RouteSearch.Completed ->
@@ -96,6 +99,7 @@ internal object RouteTableBuilder {
 								)
 							}
 					}
+				throughRoutes.putNewPair(key, lookup, THROUGH)
 			}
 		}
 		return RouteTable(routes.sortedByPair(), throughRoutes.sortedByPair())
@@ -105,7 +109,8 @@ internal object RouteTableBuilder {
 	private fun Map<RoutePair, RouteLookup>.sortedByPair(): Map<RoutePair, RouteLookup> =
 		entries.sortedWith(compareBy(PAIR_ORDER) { it.key }).associate { it.key to it.value }
 
-	private fun nameOf(separator: PathSeparator): String = ElementaryRouteEnumerator.nameOf(separator)
+	private fun nameOf(separator: PathSeparator): String =
+		ElementaryRouteEnumerator.nameOf(separator, RouteDerivation.ROUTE_TABLE)
 
 	/** The value names of one context: section ids, stable switch names and platform-track names. */
 	private class Naming(
@@ -126,7 +131,7 @@ internal object RouteTableBuilder {
 			return RouteTableEntry(
 				fromName = from,
 				toName = to,
-				routeKey = if (elementary) routeKeyOf(from, to, keySwitchesOf(route)) else null,
+				routeKey = if (elementary) routeKeyOf(from, to, keySwitchesOf(route, RouteDerivation.ROUTE_TABLE)) else null,
 				sectionIds = ids,
 				sectionCosts = costsOf(route.start, route.path, ids),
 				switchSettings = route.runningPositions.map { SwitchSetting(switchNameOf(it.switch), it.conf) },
@@ -153,9 +158,27 @@ internal object RouteTableBuilder {
 		}
 
 		private fun idOf(section: TrackSection): String =
-			sectionId[section] ?: error("Route table derivation error: section $section has no sectionId")
+			sectionId[section] ?: error("${RouteDerivation.ROUTE_TABLE.errorPrefix} section $section has no sectionId")
 
 		private fun switchNameOf(switch: DynamicPathSeparator): String =
-			switchName[switch] ?: error("Route table derivation error: switch $switch has no stable name")
+			switchName[switch] ?: error("${RouteDerivation.ROUTE_TABLE.errorPrefix} switch $switch has no stable name")
 	}
+}
+
+/**
+ * Put [lookup] for [pair], which must not be in this map yet: two answers for one pair mean two
+ * separators share a name, and the table must not keep only the later one.
+ *
+ * @param kind `elementary` or `through`, for the message
+ * @throws IllegalStateException when [pair] is already in the map; the map keeps the first answer
+ */
+internal fun MutableMap<RoutePair, RouteLookup>.putNewPair(
+	pair: RoutePair,
+	lookup: RouteLookup,
+	kind: String
+) {
+	check(pair !in this) {
+		"${RouteDerivation.ROUTE_TABLE.errorPrefix} two $kind entries for the pair ${pair.fromName}→${pair.toName}"
+	}
+	put(pair, lookup)
 }
