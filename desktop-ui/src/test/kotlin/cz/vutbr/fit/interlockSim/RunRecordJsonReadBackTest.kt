@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
+import cz.vutbr.fit.interlockSim.persistence.StalledRun
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -325,6 +326,46 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		}
 	}
 
+	@ParameterizedTest(name = "{0}: the minimal run JSON of an engine stall reads back equal (arm {1})")
+	@MethodSource("cz.vutbr.fit.interlockSim.RunRecordJsonReadBackTest#stalledCases")
+	@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `the writer's minimal engine-stall JSON reads back equal to the JVM's`(
+		example: String,
+		expectedArm: DispatcherArm,
+		@TempDir dir: Path
+	) {
+		val jvmRoot = dir.resolve("jvm")
+		val nativeRoot = dir.resolve("native")
+		val factory = checkNotNull(get<ExampleRegistry>().examples[example])
+		val context =
+			factory(get<SimulationContextFactory>(), arrayOf("example", example, "600")) as DefaultSimulationContext
+		val config =
+			DispatcherRunConfig.fromProperties(
+				properties = mapOf(DispatcherRunConfig.PROP_RUN_ID to JVM_RUN_ID)::get
+			)
+		context.scope.declare(config.copy(runsRoot = jvmRoot.toString()))
+		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(jvmRoot))
+		val metrics = context.getMetricsServices().getMetricsCollectionService()
+
+		// What the guard's sink does at grace expiry, on each side (Issue #1485): no run end, no run record.
+		DispatcherRunSummaries.persistEngineStall(context.scope, STALLED_AT, example)
+		RunRecordJsonWriter.writeEngineStalled(
+			nativeRoot.toString(),
+			StalledRun(NATIVE_RUN_ID, example, STALLED_AT, metrics.latestSnapshot(), metrics.capacityShownToDispatcher()),
+			TIMESTAMP
+		)
+		context.close()
+
+		val jvm = DefaultRunSnapshotStore(jvmRoot).readAll(jvmRoot).single()
+		val native = DefaultRunSnapshotStore(nativeRoot).readAll(nativeRoot).single()
+		assertThat(jvm.endCause, name = "JVM end cause").isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(jvm.arm, name = "JVM arm").isEqualTo(expectedArm)
+		assertThat(jvm.railwayOutcome.endTime, name = "JVM end time").isEqualTo(STALLED_AT)
+		assertThat(CleanRunRule.violations(jvm), name = "an engine stall is never clean")
+			.containsAtLeast(CleanRunRule.Violation.NOT_NATURAL_COMPLETION, CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
+		assertThat(comparable(native), name = "native minimal snapshot").isEqualTo(comparable(jvm))
+	}
+
 	/** [snapshot] without its run id and without the zero entries of its count maps. */
 	private fun comparable(snapshot: DispatcherRunSnapshot): DispatcherRunSnapshot =
 		snapshot.copy(
@@ -402,6 +443,16 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		 * failing main process dies (#1361 (e)); a non-main process dies, or the kernel reaches its retry bound
 		 * (#1112); the run watchdog's idle-work trigger ends the run, which is written and not clean (#1485).
 		 */
+		private const val STALLED_AT = 42.0
+
+		/** A run with the synchronous rule-based dispatcher and one with none (Issue #1485). */
+		@JvmStatic
+		fun stalledCases(): Stream<Arguments> =
+			Stream.of(
+				Arguments.of(ExampleNames.CERVENY_UJEZD_SYNC, DispatcherArm.RULE_BASED),
+				Arguments.of(ExampleNames.MULTI_TRAIN_LOOP, DispatcherArm.NO_DISPATCHER)
+			)
+
 		@JvmStatic
 		fun cases(): Stream<Arguments> =
 			Stream.of(

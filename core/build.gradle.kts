@@ -729,15 +729,69 @@ val navListingCallersCheck by tasks.registering(Test::class) {
     }
 }
 
+// ===========================================
+// Cross-thread Simulation.stop() tripwire task (Issue #1485; cloned from navListingCallersCheck, #1466)
+// ===========================================
+// NoCrossThreadSimulationStopArchitectureTest scans the main source trees of every module; those trees
+// are otherwise no input of :core:jvmTest.
+
+val crossThreadStopCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description =
+        "Run NoCrossThreadSimulationStopArchitectureTest (Issue #1485) with the main source trees it scans as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.NoCrossThreadSimulationStopArchitectureTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        kotlin
+            .jvm()
+            .compilations["test"]
+            .output.classesDirs
+    classpath = kotlin.jvm().compilations["test"].runtimeDependencyFiles
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(anchorSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("crossThreadStopScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/crossThreadStopCheck"))
+        html.required.set(true)
+        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/crossThreadStopCheck"))
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.DocLineAnchorTripwireTest")
     filter.excludeTestsMatching("*.DtMaxSingleSiteTripwireTest")
     filter.excludeTestsMatching("*.SwitchBlindListingCallersTest")
-    finalizedBy(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck)
+    filter.excludeTestsMatching("*.NoCrossThreadSimulationStopArchitectureTest")
+    finalizedBy(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck, crossThreadStopCheck)
 }
 
 tasks.named("check") {
-    dependsOn(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck)
+    dependsOn(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck, crossThreadStopCheck)
 }
 
 // ===========================================

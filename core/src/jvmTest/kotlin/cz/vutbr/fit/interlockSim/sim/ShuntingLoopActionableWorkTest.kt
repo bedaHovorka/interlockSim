@@ -146,7 +146,6 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 				context.stop()
 			}
 		}
-
 	}
 
 	private companion object {
@@ -169,6 +168,7 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 				.isEqualTo(PathReservationService.ReservationResult.Success::class.simpleName)
 			admitted(train)
 		}
+
 		const val DWELL_SECONDS = 30.0
 	}
 }

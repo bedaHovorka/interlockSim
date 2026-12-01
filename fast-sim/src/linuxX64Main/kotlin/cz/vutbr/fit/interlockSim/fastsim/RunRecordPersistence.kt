@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
+import cz.vutbr.fit.interlockSim.persistence.StalledRun
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -129,6 +130,34 @@ internal class RunRecordPersistence(
 				PersistOutcome.Written(RunRecordJsonWriter.write(runsRoot, run, timestamp))
 			}
 		}
+	}
+
+	/**
+	 * Writes the minimal run JSON of [env]'s run that the engine-liveness trigger of the run watchdog cancelled and
+	 * that did not return within the grace period (Issue #1485): called on the watchdog's thread right before the
+	 * process exits with code 3, while the simulation thread still spins, so it reads only the thread-safe latest
+	 * metrics snapshot and the capacity the dispatcher wiring recorded before the run.
+	 *
+	 * @param simTime The simulated time at which simulated time stopped.
+	 * @return the path written.
+	 * @throws IllegalStateException if a directory or the file cannot be written.
+	 */
+	fun persistEngineStall(
+		env: SimulationEnvironment,
+		simTime: Double,
+		runId: String = RunRecordJsonWriter.newRunId(),
+		timestamp: String = localTimestamp()
+	): String {
+		val metrics = env.getMetricsServices().getMetricsCollectionService()
+		val run =
+			StalledRun(
+				runId,
+				NativeExampleRegistry.jvmTwinOf(example),
+				simTime,
+				metrics.latestSnapshot(),
+				metrics.capacityShownToDispatcher()
+			)
+		return RunRecordJsonWriter.writeEngineStalled(runsRoot, run, timestamp)
 	}
 }
 

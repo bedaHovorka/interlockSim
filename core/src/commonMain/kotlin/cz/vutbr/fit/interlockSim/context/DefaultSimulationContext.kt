@@ -21,6 +21,8 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineLivenessGuard
+import cz.vutbr.fit.interlockSim.context.watchdog.RunHeartbeat
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
@@ -71,7 +73,6 @@ import cz.vutbr.fit.interlockSim.util.isPlatformInterrupt
 import cz.vutbr.fit.interlockSim.util.monotonicNanosKMP
 import cz.vutbr.fit.interlockSim.util.platformIdentityCode
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.runBlocking
 import cz.ksimulantenbande.kdisco.SimulationEvent as KDiscoSimulationEvent
 import cz.vutbr.fit.interlockSim.sim.events.BlockEvent as AnimBlockEvent
 
@@ -283,6 +284,9 @@ open class DefaultSimulationContext(
 
 	/** The simulated time at which [endRunByWatchdog] ended the current run; meaningful with [watchdogStop]. */
 	private var watchdogStopTime: Double = Double.NaN
+
+	/** The progress the current run publishes for its engine-liveness guard (Issue #1485); `null` outside a run. */
+	private var runHeartbeat: RunHeartbeat? = null
 
 	/**
 	 * The process-level settings of the next [run] (Issue #1485): the one seam a run owner sets, read once at
@@ -1454,11 +1458,16 @@ open class DefaultSimulationContext(
 		var runFailure: Throwable? = null
 		try {
 			var stepState = StepControlState(prevTime = 0.0)
-			runBlocking {
-				sim.run(Double.MAX_VALUE) {
-					stepState = advanceControlledStep(sim, controller, stepState)
+			val heartbeat = RunHeartbeat(sim.time()).also { runHeartbeat = it }
+			// Issue #1485 (trigger 1, ruling R5): the kernel runs under the engine-liveness guard, on this thread. A
+			// cancelled run is ended here, on this thread, once the kernel has returned: an early stop, ENGINE_STALLED.
+			val engineStalled =
+				EngineLivenessGuard.runGuarded(harness, heartbeat, controller, { mainProcess }) {
+					sim.run(Double.MAX_VALUE) {
+						stepState = advanceControlledStep(sim, controller, stepState)
+					}
 				}
-			}
+			if (engineStalled) endRunByWatchdog(WatchdogStopCause.ENGINE_STALLED)
 			processFailure?.let { throw it }
 			// A process failure wins over a watchdog stop (Issue #1485): checked after it.
 			watchdogStop?.let { throw WatchdogStopException.of(it, watchdogStopTime) }
@@ -1514,6 +1523,7 @@ open class DefaultSimulationContext(
 			throw t
 		} finally {
 			lastRunEndTime = kernelEndTime
+			runHeartbeat = null
 			simulation = null // Release reference once sim.run() returns (natural end or stop() called)
 			currentController = null
 		}
@@ -1632,6 +1642,8 @@ open class DefaultSimulationContext(
 	 * a process failure was recorded, which wins.
 	 *
 	 * Ignored before and after a run, and once a stop was already requested in it: the run is ending anyway.
+	 * [run] itself calls it for trigger 1 (Issue #1485 PR B) on the same thread, after the engine-liveness guard
+	 * cancelled the kernel and the kernel returned; the kernel stop is then a no-op.
 	 */
 	override fun endRunByWatchdog(cause: WatchdogStopCause) {
 		val sim = simulation ?: return
@@ -1741,6 +1753,8 @@ open class DefaultSimulationContext(
 		state: StepControlState
 	): StepControlState {
 		val t = sim.time()
+		// Issue #1485: progress for the engine-liveness guard, published before throttle and pause.
+		runHeartbeat?.publish(t)
 		// Reset step-time guard when target is reached (clock caught up)
 		var stepTimeTarget = state.stepTimeTarget
 		if (stepTimeTarget != null && t >= stepTimeTarget) stepTimeTarget = null

@@ -14,7 +14,11 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
+import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.util.currentSimulationTimeOrNull
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -283,6 +287,7 @@ class SimulationRunner(
 				return
 			}
 			lastFailure = null
+			armEngineWatchdog()
 			val thread =
 				Thread(
 					@Suppress("TooGenericExceptionCaught") {
@@ -321,6 +326,52 @@ class SimulationRunner(
 			thread.start()
 		}
 	}
+
+	/**
+	 * The GUI variant of the run watchdog's engine-liveness trigger (Issue #1485, ruling R5 and R8): the
+	 * [DispatcherRunConfig] settings, no exit action -- the editor is never killed -- and a sink that abandons a
+	 * simulation thread that spins past the grace period ([abandonStalledRun]). Paused time and an open SEMI_AUTO
+	 * modal do not count ([isWallClockExempt]).
+	 */
+	private fun armEngineWatchdog() {
+		val harnessed = context as? DefaultSimulationContext ?: return
+		// Optional bindings; a test double's scope may not be a real Koin registry (see SimulationController.start).
+		approvalGateway = runCatching { harnessed.scope.getOrNull<SemiAutoApprovalGateway>() }.getOrNull()
+		val config =
+			runCatching { harnessed.scope.getOrNull<DispatcherRunConfig>() }.getOrNull()
+				?: DispatcherRunConfig.fromProperties()
+		harnessed.runHarnessSettings =
+			harnessed.runHarnessSettings.copy(
+				watchdog = config.watchdogSettings(),
+				engineStallSink = ::abandonStalledRun,
+				exitAction = null
+			)
+	}
+
+	/**
+	 * A cancelled run did not return within the grace period (Issue #1485): its simulation thread spins without
+	 * suspending and nothing in the process can stop it. The runner records the run as failed with
+	 * [EngineStalledException] and lets go of the thread, so [isRunning] turns `false` and the monitor reports the
+	 * run finished. The daemon thread is abandoned, not killed; the editor stays usable.
+	 */
+	private fun abandonStalledRun(report: EngineStallReport) {
+		lastFailure = EngineStalledException(report.simTime)
+		logger.error { "Abandoning the simulation thread: simulated time stopped at t=${report.simTime}" }
+		synchronized(lifecycleLock) { simThread = null }
+	}
+
+	/** The run's SEMI_AUTO approval gateway, read by [isWallClockExempt] from the watchdog's thread. */
+	@Volatile
+	private var approvalGateway: SemiAutoApprovalGateway? = null
+
+	/** Wall seconds per simulated second at the current speed: the watchdog's budget pace (Issue #1485). */
+	override fun watchdogPace(): Double = 1.0 / speedMultiplierBacking
+
+	/**
+	 * Paused time and an open SEMI_AUTO approval modal, which blocks the simulation thread, do not count against the
+	 * watchdog's budget (Issue #1485, ruling R6). #1440 removes the modal clause with the modal.
+	 */
+	override fun isWallClockExempt(): Boolean = isPaused() || approvalGateway?.isApprovalOpen() == true
 
 	/**
 	 * Request simulation shutdown. Interrupts the simulation thread and

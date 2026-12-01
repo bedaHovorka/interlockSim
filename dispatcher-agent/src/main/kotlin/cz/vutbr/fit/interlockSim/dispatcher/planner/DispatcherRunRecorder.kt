@@ -65,6 +65,20 @@ interface DispatcherRunRecorder {
 	fun onActionOutcome(outcome: ActionOutcome)
 
 	/**
+	 * The minimal run JSON of this run when the engine-liveness trigger of the run watchdog ended it and the run
+	 * did not return within the grace period (Issue #1485): [engineStalledSnapshot] with this run's identity.
+	 * Called on the watchdog's thread, while the simulation thread still spins, so it reads only the run's
+	 * identity; the recorder is not finished. `null` (the default) for a recorder that cannot name its run.
+	 *
+	 * @param simTime The simulated time at which simulated time stopped.
+	 * @param railwayOutcome The partial railway figures of the latest metrics snapshot.
+	 */
+	fun engineStalledSnapshot(
+		simTime: Double,
+		railwayOutcome: RailwayOutcome
+	): DispatcherRunSnapshot? = null
+
+	/**
 	 * Records what the railway achieved during this run.
 	 *
 	 * Unlike [onTick] and [onActionOutcome], this is **not** an accumulator: the recorder cannot
