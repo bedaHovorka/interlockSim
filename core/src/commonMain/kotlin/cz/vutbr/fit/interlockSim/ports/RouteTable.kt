@@ -1,0 +1,134 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.ports
+
+/**
+ * The frozen route table of one simulation context (Issue #1471, Goal 9B SP4.5; #1467 spec §7-§8):
+ * which routes exist between two points, read without the thread-confined route search of
+ * `RouteFinder` or `DefaultTopologyNavigator`. Topology only: anything live (free, reserved,
+ * occupied, owner) comes from the per-tick snapshot, which never holds this table.
+ *
+ * Two pair sets, kept apart:
+ * - [routes], the elementary train routes: every signal or InOut start to every target the
+ *   discovery walk reaches through the start's forward section; the same route set as the
+ *   conflicting-routes table (#1535), each entry with its #1487 [RouteTableEntry.routeKey].
+ * - [throughRoutes]: every ordered InOut pair with `from != to`; a through route is a chain of
+ *   elementary routes and has no key.
+ *
+ * Both maps iterate in `(fromName, toName)` `String` order. A pair not in a set is not tabled:
+ * [lookup] and [throughLookup] answer `null` for it, never [RouteLookup.NoRoute], and the caller
+ * must fail closed.
+ *
+ * **Publication contract.** The table holds values only (names, ids, enums, numbers) and is
+ * immutable. It is built on the simulation thread, by an explicit call, once per context, before
+ * the routing thread starts; the consumer holds it in a `val` of an object constructed on the
+ * simulation thread before `Thread.start`, which gives the happens-before edge. Never build it
+ * lazily: a lazy initialiser could run first on the routing thread and walk the thread-confined
+ * navigator there.
+ *
+ * @property routes the elementary routes by `(start, target)`, in `(fromName, toName)` order
+ * @property throughRoutes the routes of every ordered InOut pair, in `(fromName, toName)` order
+ */
+data class RouteTable(
+	val routes: Map<RoutePair, RouteLookup>,
+	val throughRoutes: Map<RoutePair, RouteLookup>
+) {
+	/** The elementary pairs, in `(fromName, toName)` order. */
+	val pairs: Set<RoutePair> get() = routes.keys
+
+	/** The elementary routes from [fromName] to [toName], or `null` when the pair is not tabled. */
+	fun lookup(
+		fromName: String,
+		toName: String
+	): RouteLookup? = routes[RoutePair(fromName, toName)]
+
+	/** The through routes from InOut [fromName] to InOut [toName], or `null` when the pair is not tabled. */
+	fun throughLookup(
+		fromName: String,
+		toName: String
+	): RouteLookup? = throughRoutes[RoutePair(fromName, toName)]
+
+	companion object {
+		/** A table with no pair. */
+		val EMPTY = RouteTable(emptyMap(), emptyMap())
+	}
+}
+
+/** An ordered pair of separator names: a signal or InOut start and its target. */
+data class RoutePair(
+	val fromName: String,
+	val toName: String
+)
+
+/** The answer of the route table for one tabled pair. */
+sealed interface RouteLookup {
+	/**
+	 * The routes of the pair, in the order the bounded search returns them, never re-sorted.
+	 *
+	 * @property routes non-empty
+	 */
+	data class Found(
+		val routes: List<RouteTableEntry>
+	) : RouteLookup
+
+	/** The search completed and found no route; occurs only in [RouteTable.throughRoutes]. */
+	data object NoRoute : RouteLookup
+
+	/**
+	 * The search ran over its node budget (the #1463 case): no answer about the pair, never read as
+	 * [NoRoute].
+	 *
+	 * @property budget the node budget that was exhausted
+	 */
+	data class BudgetExceeded(
+		val budget: Int
+	) : RouteLookup
+}
+
+/**
+ * One route of the table.
+ *
+ * @property fromName the start signal or InOut
+ * @property toName the target signal or InOut
+ * @property routeKey the #1487 key, byte-identical to the conflicting-routes table's; `null`
+ *   exactly on a through entry
+ * @property sectionIds the `sectionId`s (`BlockOccupancyReading.sectionId`) of the route, in travel order
+ * @property sectionCosts one per [sectionIds] element, in the same order (#1488 §1)
+ * @property switchSettings the switch positions in travel order; a switch wired on two legs only
+ *   has no position choice and is left out (on an elementary entry: exactly the switches of [routeKey])
+ * @property signalNames the signals that face the train where the route reaches them, in travel
+ *   order, the start excluded
+ * @property stationTrackName the `Station` platform-track name (`k1`, ...) of the first platform
+ *   track the route crosses, or `null` when it crosses none
+ */
+data class RouteTableEntry(
+	val fromName: String,
+	val toName: String,
+	val routeKey: String?,
+	val sectionIds: List<String>,
+	val sectionCosts: List<SectionCost>,
+	val switchSettings: List<SwitchSetting>,
+	val signalNames: List<String>,
+	val stationTrackName: String?
+)
+
+/**
+ * The static travel cost of one section entered from the route's direction.
+ *
+ * @property lengthMetres the section length
+ * @property maxSpeedMps the speed limit entered from the route's direction
+ * @property seconds `PathCostFunctions.BY_TRAVEL_TIME` of the section from that direction
+ */
+data class SectionCost(
+	val sectionId: String,
+	val lengthMetres: Double,
+	val maxSpeedMps: Double,
+	val seconds: Double
+)
