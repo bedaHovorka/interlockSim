@@ -97,20 +97,22 @@ class Main {
 	}
 
 	/**
-	 * Runs the simulation of an XML file headless (`sim` mode). The run watchdog's engine-liveness trigger is armed
-	 * (Issue #1485, ruling R8) with the [DispatcherRunConfig] settings; a run it ends calls [exitAction] with
-	 * [ENGINE_STALLED_EXIT_CODE], also when the cancelled run returned within the grace period.
+	 * Runs the simulation of an XML file headless (`sim` mode), through [runSimulationContext].
 	 *
-	 * @param exitAction Ends the process; injectable so a test does not end its own JVM.
+	 * @param exitAction Ends the process when the run watchdog's engine-liveness trigger ended the run (Issue #1485).
+	 *   `null` (the default, for in-process callers such as tests) never ends the process; only `main` passes
+	 *   [PROCESS_EXIT].
+	 * @return [RunOutcome.ENGINE_STALLED] for a run the engine-liveness trigger ended, [RunOutcome.NOT_STARTED] for a
+	 *   failure that is logged here, else [RunOutcome.COMPLETED].
 	 */
 	fun loadSim(
 		args: Array<String>,
-		exitAction: (Int) -> Unit = PROCESS_EXIT
-	) {
+		exitAction: ((Int) -> Unit)? = null
+	): RunOutcome {
 		try {
 			// Get context and ensure it's a SimulationContext
 			val rawContext = createContext(args)
-			rawContext.use { raw ->
+			return rawContext.use { raw ->
 				val context: SimulationContext =
 					when (raw) {
 						is SimulationContext -> raw
@@ -121,26 +123,41 @@ class Main {
 					}
 				// Only use context.use if it's a different instance from raw
 				// (to avoid double-close when rawContext is already a SimulationContext)
-				armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { }
 				if (context === raw) {
-					context.addReportTypes(*ReportType.values())
-					context.run()
+					runSimulationContext(context, exitAction)
 				} else {
-					context.use {
-						it.addReportTypes(*ReportType.values())
-						it.run()
-					} // context closed
+					context.use { runSimulationContext(it, exitAction) } // context closed
 				}
 			} // rawContext closed
-		} catch (e: EngineStalledException) {
-			logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
-			exitAction(ENGINE_STALLED_EXIT_CODE)
 		} catch (e: ContextCreationException) {
 			logger.error(e) { MSG_CONTEXT_CREATION_FAILED }
 		} catch (e: EmptyContextException) {
 			logger.error(e) { "User hasn't specified valid file" }
 		} catch (e: SimulationException) {
 			logger.error(e) { "Simulation failed" }
+		}
+		return RunOutcome.NOT_STARTED
+	}
+
+	/**
+	 * The run of `sim` mode on [context]: every report type, and the run watchdog's engine-liveness trigger armed
+	 * with the [DispatcherRunConfig] settings (Issue #1485, ruling R8). A run that trigger ended calls [exitAction]
+	 * with [ENGINE_STALLED_EXIT_CODE], also when the cancelled run returned within the grace period, and is
+	 * [RunOutcome.ENGINE_STALLED]. Any other failure propagates.
+	 */
+	internal fun runSimulationContext(
+		context: SimulationContext,
+		exitAction: ((Int) -> Unit)?
+	): RunOutcome {
+		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { }
+		context.addReportTypes(*ReportType.values())
+		return try {
+			context.run()
+			RunOutcome.COMPLETED
+		} catch (e: EngineStalledException) {
+			logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
+			exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
+			RunOutcome.ENGINE_STALLED
 		}
 	}
 
@@ -161,13 +178,19 @@ class Main {
 	 * result into a process exit code. Reached time is tracked with a listener of this module's own
 	 * rather than read from [TextReporter], whose `lastSimTime` is private and lives in `core/`.
 	 *
+	 * @param exitAction Ends the process when a run the run watchdog cancelled does not return within the grace
+	 *   period (Issue #1485); `null` (the default, for in-process callers such as tests) never ends the process. Only
+	 *   `main` passes [PROCESS_EXIT].
 	 * @return [RunOutcome.COMPLETED] if simulated time reached the requested end time;
 	 *   [RunOutcome.TERMINATED_EARLY] if a run started and stopped short of it;
 	 *   [RunOutcome.NOT_STARTED] if no simulation ran at all (bad arguments, unknown example, or an
 	 *   exception). The last is kept distinct because it is not a deadlock and must not be counted
 	 *   as one, and because only [RunOutcome.TERMINATED_EARLY] forces a non-zero process exit.
 	 */
-	fun runExample(args: Array<String>): RunOutcome {
+	fun runExample(
+		args: Array<String>,
+		exitAction: ((Int) -> Unit)? = null
+	): RunOutcome {
 		if (args.size == 1) {
 			logger.warn { "Available examples: ${exampleRegistry.getAvailableExamples()}\nUsage: example <name> <endTime>" }
 			return RunOutcome.NOT_STARTED
@@ -188,7 +211,7 @@ class Main {
 
 		return try {
 			val simulationContextFactory = getKoin().get<SimulationContextFactory>()
-			runExampleContext(exampleFactory(simulationContextFactory, args), requestedEndTime, name, PROCESS_EXIT)
+			runExampleContext(exampleFactory(simulationContextFactory, args), requestedEndTime, name, exitAction)
 		} catch (e: ContextCreationException) {
 			logger.error(e) { "Example context creation failed" }
 			RunOutcome.NOT_STARTED
@@ -214,7 +237,7 @@ class Main {
 	 * ([DispatcherRunSummaries.persistEngineStall]) and then [exitAction] with [ENGINE_STALLED_EXIT_CODE].
 	 *
 	 * @param exitAction Ends the process after the minimal run JSON. `null` (in-process callers such as tests)
-	 *   abandons a spinning simulation thread instead; the CLI passes [PROCESS_EXIT].
+	 *   abandons a spinning simulation thread instead; only `main` passes [PROCESS_EXIT], through [runExample].
 	 */
 	internal fun runExampleContext(
 		context: SimulationContext,
@@ -738,7 +761,7 @@ fun main(args: Array<String>) {
 
 	val main = getKoin().get<Main>()
 	when (parseMode(args)) {
-		"sim" -> main.loadSim(args)
+		"sim" -> main.loadSim(args, PROCESS_EXIT)
 		"simgui" -> main.loadSimWithGui(args)
 		// Issue #847 round 3 (PR #891 defect C): a headless example that stopped short of its
 		// requested end time — the signature of a deadlock — must not exit 0. #847's unattended
@@ -758,7 +781,7 @@ fun main(args: Array<String>) {
 		// Headless `example` mode only: exampleGui, simgui, sim and edit are untouched.
 		// Note this makes `./gradlew :desktop-ui:runExample` (a JavaExec task) fail on such a run.
 		"example" -> {
-			val outcome = main.runExample(args)
+			val outcome = main.runExample(args, PROCESS_EXIT)
 			// Issue #1072: one-shot headless process — close the shared Ollama/Koog executor
 			// after the run so daemon workers do not outlive main. GUI mode leaves it open
 			// until the window closes (see WindowLifecycle.requestClose).

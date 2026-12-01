@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.fastsim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
@@ -108,6 +109,8 @@ class RunSimPersistsFailedRunTest {
 		val exit = runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence)
 
 		assertThat(exit, name = "exit code").isEqualTo(0)
+		// Issue #1485: only the CLI entry installs a process exit; the default never ends a test process.
+		assertThat(ctx.runHarnessSettings.exitAction, name = "exit action").isNull()
 		val path = writtenFile(root)
 		assertThat(field(path, "example"), name = "example").isEqualTo("sim-$FILE_NAME")
 	}

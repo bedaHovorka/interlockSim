@@ -1372,6 +1372,10 @@ open class DefaultSimulationContext(
 	}
 
 	override fun run(controller: SimulationController) {
+		// Issue #1485: a run the engine-liveness watchdog abandoned (the GUI) never reached its run end, so its
+		// kernel is still set and its thread may still execute inside this context's processes. A second run would
+		// share them across two threads, which breaks the engine's one-thread rule. A normal run end clears it.
+		requireNoRunInProgress(simulation)
 		// Store the active controller so requestPause() can delegate to it.
 		currentController = controller
 
@@ -2161,5 +2165,18 @@ open class DefaultSimulationContext(
 	 */
 	fun setMainProcess(process: LoopProcess) {
 		mainProcess = process
+	}
+}
+
+/**
+ * The re-entry guard of [DefaultSimulationContext.run] (Issue #1485): a context whose previous run never reached its
+ * run end -- the GUI abandoned it to the run watchdog -- still holds that run's kernel, and its thread may still
+ * execute inside the context's processes, so it must not run again.
+ *
+ * @throws IllegalStateException when [previousKernel] is still set.
+ */
+private fun requireNoRunInProgress(previousKernel: Simulation?) {
+	check(previousKernel == null) {
+		"A previous run of this context is still executing (abandoned by the run watchdog); reload the network"
 	}
 }

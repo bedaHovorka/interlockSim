@@ -42,8 +42,9 @@ enum class WatchdogStopCause {
 sealed class WatchdogStopException(
 	val simTime: Double,
 	val stopCause: WatchdogStopCause,
-	message: String
-) : SimulationException(Severity.FATAL, message, null, null) {
+	message: String,
+	cause: Throwable? = null
+) : SimulationException(Severity.FATAL, message, cause, null) {
 	companion object {
 		/** The exception [SimulationContext.run][cz.vutbr.fit.interlockSim.context.SimulationContext] throws for [cause]. */
 		fun of(
@@ -71,12 +72,17 @@ class DispatcherIdleException(
 
 /**
  * Trigger 1 of the run watchdog ended the run at [simTime]: simulated time stopped advancing while wall time ran
- * past the budget (Issue #1485). The run ran and its run end was delivered. Thrown only by #1485 PR B.
+ * past the budget (Issue #1485). The run ran and its run end was delivered.
+ *
+ * @param cause A failure the cancelled kernel surfaced instead of returning (`null` when it returned): the run
+ *   still ends as engine stalled, and the failure is kept as the cause.
  */
 class EngineStalledException(
-	simTime: Double
+	simTime: Double,
+	cause: Throwable? = null
 ) : WatchdogStopException(
 		simTime,
 		WatchdogStopCause.ENGINE_STALLED,
-		"The run watchdog ended the run at t=$simTime: simulated time stopped advancing (Issue #1485)"
+		"The run watchdog ended the run at t=$simTime: simulated time stopped advancing (Issue #1485)",
+		cause
 	)

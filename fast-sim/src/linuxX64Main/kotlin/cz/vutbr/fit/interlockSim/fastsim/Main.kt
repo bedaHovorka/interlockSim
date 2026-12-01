@@ -262,7 +262,7 @@ private fun runExample(
 	val reporter = TextReporter(verbosity)
 	ctx.addPropertyChangeListener(reporter)
 	val persistence = runsRoot?.let { RunRecordPersistence(it, name, endTime) }
-	armEngineWatchdog(ctx, persistence)
+	armEngineWatchdog(ctx, persistence, NATIVE_PROCESS_EXIT)
 	try {
 		ctx.run()
 		printRunSummary(reporter, ctx)
@@ -308,7 +308,7 @@ private fun runSim(
 		return 2
 	}
 	val persistence = runsRoot?.let { RunRecordPersistence(it, simRunName(path), endTime) }
-	return runSimContext(ctx, endTime, verbosity, persistence)
+	return runSimContext(ctx, endTime, verbosity, persistence, NATIVE_PROCESS_EXIT)
 }
 
 /**
@@ -323,7 +323,8 @@ internal fun simRunName(path: String): String = "sim-${path.substringAfterLast('
  * PR #1538): a completed run through [persistAndReport], a run that a process failure, the kernel's retry
  * bound or the run watchdog ended through [persistFailedRun]. [configure] sees the wired loop before the run
  * (a test seam). The run watchdog's engine-liveness trigger is armed ([armEngineWatchdog]) with [exitAction]
- * (Issue #1485). Closes [ctx].
+ * (Issue #1485): `null` by default, so a test never ends its process; `runSim` passes [NATIVE_PROCESS_EXIT].
+ * Closes [ctx].
  *
  * @return the exit code: [ENGINE_STALLED_EXIT_CODE] for a run the engine-liveness trigger ended; a failure that is
  *   not a SIGINT or an engine stall propagates, as before.
@@ -333,7 +334,7 @@ internal fun runSimContext(
 	endTime: Long,
 	verbosity: Verbosity,
 	persistence: RunRecordPersistence?,
-	exitAction: (Int) -> Unit = { code -> exitProcess(code) },
+	exitAction: ((Int) -> Unit)? = null,
 	configure: (ShuntingLoop) -> Unit = {}
 ): Int {
 	val reporter = TextReporter(verbosity)

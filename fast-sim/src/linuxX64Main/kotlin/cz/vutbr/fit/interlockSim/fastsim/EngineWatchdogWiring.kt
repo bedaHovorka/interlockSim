@@ -22,12 +22,13 @@ import kotlin.system.exitProcess
  * the process exit and, with [persistence], the minimal run JSON a run gets that does not return within the grace
  * period. The clock and the ticker of the harness are kept (a test seam).
  *
- * @param exitAction Ends the process; native `exitProcess` by default.
+ * @param exitAction Ends the process; `null` (the default, for tests) never does. Only the CLI entry points pass
+ *   [NATIVE_PROCESS_EXIT].
  */
 internal fun armEngineWatchdog(
 	ctx: DefaultSimulationContext,
 	persistence: RunRecordPersistence?,
-	exitAction: (Int) -> Unit = { code -> exitProcess(code) }
+	exitAction: ((Int) -> Unit)? = null
 ) {
 	ctx.runHarnessSettings =
 		ctx.runHarnessSettings.copy(
@@ -35,6 +36,9 @@ internal fun armEngineWatchdog(
 			exitAction = exitAction
 		)
 }
+
+/** The process exit the CLI entry points install as the run watchdog's exit action (Issue #1485). */
+internal val NATIVE_PROCESS_EXIT: (Int) -> Unit = { code -> exitProcess(code) }
 
 /** Writes the minimal run JSON of a stalled run and reports it on stderr; a write failure is only reported. */
 private fun writeStalledRun(

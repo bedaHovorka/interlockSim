@@ -11,10 +11,12 @@ package cz.vutbr.fit.interlockSim.context.watchdog
 
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationController
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,6 +87,8 @@ class EngineLivenessGuard private constructor(
 				cancelRun()
 			}
 			EngineLivenessWatchdog.Verdict.GRACE_EXPIRED -> {
+				// The run may have returned since the check: then neither the minimal JSON nor the exit.
+				if (closed) return verdict
 				val report = EngineStallReport(heartbeat.simTime)
 				logger.error {
 					"The cancelled run did not return within ${settings.graceSeconds} s; writing the run record " +
@@ -93,7 +97,7 @@ class EngineLivenessGuard private constructor(
 				// A sink that fails must not keep the process from ending, nor escape on the guard's coroutine.
 				runCatching { engineStallSink(report) }
 					.onFailure { logger.error(it) { "The minimal run record of the stalled run was not written" } }
-				exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
+				if (!closed) exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
 			}
 			EngineLivenessWatchdog.Verdict.RUNNING -> Unit
 		}
@@ -188,6 +192,10 @@ class EngineLivenessGuard private constructor(
 		 * kDisco engine rule "run on the caller thread" holds and the guard can cancel that job from its own
 		 * thread. A failure of [kernel] still rethrows from here; a cancelled [kernel] returns normally. The guard is
 		 * closed when [kernel] returns, however it returns.
+		 *
+		 * When the guard fired and the cancelled [kernel] surfaces a failure other than its cancellation, the run is
+		 * still an engine stall: [EngineStalledException] at the last published simulated time, with that failure as
+		 * its cause, so `ENGINE_STALLED` is not lost.
 		 */
 		fun runGuarded(
 			harness: RunHarnessSettings,
@@ -195,21 +203,37 @@ class EngineLivenessGuard private constructor(
 			controller: SimulationController,
 			mainProcess: () -> LoopProcess?,
 			kernel: suspend () -> Unit
-		): Boolean =
-			runBlocking {
-				val runJob = launch { kernel() }
-				val guard = startForRun(harness, heartbeat, controller, mainProcess) { runJob.cancel() }
-				try {
-					runJob.join()
-				} finally {
-					guard.close()
+		): Boolean {
+			var guard: EngineLivenessGuard? = null
+			return try {
+				runBlocking {
+					val runJob = launch { kernel() }
+					val started = startForRun(harness, heartbeat, controller, mainProcess) { runJob.cancel() }
+					guard = started
+					try {
+						runJob.join()
+					} finally {
+						started.close()
+					}
+					started.fired
 				}
-				guard.fired
+			} catch (e: CancellationException) {
+				throw e
+			} catch (
+				@Suppress("TooGenericExceptionCaught") e: Exception
+			) {
+				if (guard?.fired == true) throw EngineStalledException(heartbeat.simTime, e)
+				throw e
 			}
+		}
 
 		/**
 		 * The real-time pace of [main]: a [ShuntingLoop] or [MultiTrainLoop] with real-time sync sleeps
 		 * `1 / speedMultiplier` wall seconds per simulated second inside its own body; any other main process, `0.0`.
+		 *
+		 * Read on the guard's thread: `speedMultiplier` and `enableRealTimeSync` are not volatile, so a change made
+		 * on another thread may be seen one check late. That is benign: the budget only grows by the pace of the
+		 * simulated time advanced at each check.
 		 */
 		fun realTimePaceOf(main: LoopProcess?): Double =
 			when {

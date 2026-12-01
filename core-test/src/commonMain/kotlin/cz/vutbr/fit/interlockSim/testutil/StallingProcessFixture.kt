@@ -20,9 +20,10 @@ import kotlinx.coroutines.ensureActive
  * [FaultInjectionProcessFixture.spinAt].
  *
  * - [Mode.STUCK] (cooperative): `while (true) { ensureActive(); hold(0.0) }`. Simulated time stands still while
- *   the body keeps handing control back to kDisco, whose event loop checks for cancellation, so cancelling the run
- *   job ends the run. (A bare `ensureActive()` spin would not do: kDisco runs process bodies under its own
- *   supervisor job, not under the job that runs `Simulation.run`, so the body never sees that job's cancellation.)
+ *   the body keeps handing control back to kDisco. The stall is ended by the kernel loop's own cancellation check,
+ *   reached through `hold(0.0)`, not by the body's `ensureActive()`: kDisco runs process bodies under its own
+ *   `SupervisorJob`, not under the job that runs `Simulation.run`, so the body never sees that job's cancellation
+ *   (a bare `ensureActive()` spin would never end).
  *   An in-process test can run it; the test still needs `@Timeout(threadMode = SEPARATE_THREAD)` as its outer net.
  * - [Mode.SPIN]: a loop that never suspends and never checks for cancellation. Neither kDisco's `stop()` nor
  *   cancellation interrupts it: in a process of its own only the process exit after the grace period ends it

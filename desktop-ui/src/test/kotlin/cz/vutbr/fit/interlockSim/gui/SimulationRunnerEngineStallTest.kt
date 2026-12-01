@@ -9,9 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
+import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.hasMessage
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
@@ -78,6 +81,17 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			assertThat(stalledAt in (SPIN_AT - 1.0)..SPIN_AT, name = "stalled at $stalledAt").isTrue()
 			assertThat(context.runHarnessSettings.exitAction, name = "the GUI never exits the process").isNull()
 			assertThat(simulationThreadAlive(), name = "the spinning thread is abandoned, not killed").isTrue()
+
+			// Start again: the context refuses a second run while the abandoned one still executes in it.
+			runner.start()
+			val restartDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+			while (runner.isRunning() && System.nanoTime() < restartDeadline) Thread.sleep(POLL_MILLIS)
+			assertThat(runner.isRunning(), name = "the restarted runner ended at once").isFalse()
+			assertFailure { context.run(runner) }
+				.isInstanceOf(IllegalStateException::class)
+				.hasMessage(
+					"A previous run of this context is still executing (abandoned by the run watchdog); reload the network"
+				)
 		} finally {
 			spin.release()
 			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)

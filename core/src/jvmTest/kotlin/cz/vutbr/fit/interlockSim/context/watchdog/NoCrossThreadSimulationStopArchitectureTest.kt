@@ -36,7 +36,9 @@ import java.util.concurrent.TimeUnit
  *
  * **A scan is a guard, not a full proof.** It reads code lines with comments and string literals stripped and
  * matches names, not types: a `Simulation` held under another name, a call split over two lines, or a stop reached
- * through a helper slips past it. It catches the likely regression -- a `stop()` added to the watchdog or a new
+ * through a helper slips past it. In particular it does not follow the indirect path: a `SimulationContext.stop()`
+ * or `env.stop()` call reaches `DefaultSimulationContext.stop` (an allowed site) from whatever thread makes it, and
+ * the scan does not check those callers' threads. It catches the likely regression -- a `stop()` added to the watchdog or a new
  * cross-thread stop site -- cheaply and with no thread timing; code review still applies.
  */
 @DisplayName("No cross-thread Simulation.stop() (architecture tripwire, Issue #1485)")

@@ -9,17 +9,22 @@
  */
 package cz.vutbr.fit.interlockSim.context
 
+import assertk.all
 import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.cause
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotNull
 import assertk.assertions.prop
 import cz.ksimulantenbande.kdisco.Continuous
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Variable
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineLivenessGuard
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
+import cz.vutbr.fit.interlockSim.context.watchdog.RunHeartbeat
 import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
@@ -31,6 +36,8 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -158,7 +165,44 @@ class EngineStuckRunCancelledTest : KoinTestBase() {
 		assertThat(time.exits, name = "exit seam called").isEmpty()
 	}
 
+	@Test
+	fun `a context whose run ended normally runs again`() {
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
+		context.setMainProcess(ShuntingLoop(context, endTime = SHORT_END_TIME))
+
+		context.run()
+		context.run()
+
+		assertThat(context.lastRunEndTime, name = "second run end time").isNotNull()
+	}
+
+	@Test
+	fun `a cancelled kernel that fails instead of returning still ends the run as engine stalled`() {
+		val time = FakeTime { true }
+		val failure = IllegalStateException("kernel failure surfaced by the cancellation")
+
+		assertFailure {
+			EngineLivenessGuard.runGuarded(
+				time.harness(),
+				RunHeartbeat(STALL_AT),
+				NoOpSimulationController,
+				{ null }
+			) {
+				try {
+					awaitCancellation()
+				} catch (_: CancellationException) {
+					throw failure
+				}
+			}
+		}.isInstanceOf(EngineStalledException::class)
+			.all {
+				prop(WatchdogStopException::simTime).isEqualTo(STALL_AT)
+				cause().isNotNull().isEqualTo(failure)
+			}
+	}
+
 	private companion object {
+		const val SHORT_END_TIME = 20L
 		const val END_TIME = 600L
 
 		/** A control-step time: control steps fire every 2 simulated seconds from t = 0. */
