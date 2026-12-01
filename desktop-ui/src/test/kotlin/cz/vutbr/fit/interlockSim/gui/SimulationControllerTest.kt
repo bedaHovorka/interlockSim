@@ -470,11 +470,11 @@ class SimulationControllerTest {
 
 	/**
 	 * Pins the ordering the fix relies on: the failure is captured BEFORE
-	 * [SimulationController.stop] interrupts the runner. The interrupt a manual stop issues can
-	 * itself surface from the dying run as a process failure and reach
-	 * [SimulationRunner.lastFailure] after the stop — that one belongs to a run the user stopped,
-	 * and the transition must still record [RunEndCause.MANUAL_STOP]. A fix that read the runner's
-	 * failure back after `r.stop()` would fail here.
+	 * [SimulationController.stop] interrupts the runner, so the captured value — null, in this
+	 * test — is deterministic and independent of how far the interrupted thread has unwound when
+	 * stop() returns. The interrupt a manual stop issues can itself surface from the dying run as
+	 * a process failure and reach [SimulationRunner.lastFailure] after the stop; that one belongs
+	 * to a run the user stopped, and the transition must still record [RunEndCause.MANUAL_STOP].
 	 */
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)

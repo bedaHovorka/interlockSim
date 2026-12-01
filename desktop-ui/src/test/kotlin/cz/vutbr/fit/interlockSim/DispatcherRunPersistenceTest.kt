@@ -57,6 +57,7 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * End-of-run persistence tests for the dispatcher run pipeline
@@ -266,13 +267,22 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 				).toRunRecord()
 		)
 
-	/** One [Thread] calling [DispatcherRunSummaries.finishAndPersist] for the example named [example]. */
+	/**
+	 * One [Thread] calling [DispatcherRunSummaries.finishAndPersist] for the example named [example].
+	 * A throw out of that call lands in [crash] instead of dying with the thread: the test asserts
+	 * both callers completed cleanly, so a crashed caller can never make the race pass vacuously.
+	 */
 	private fun oneFinishCaller(
 		context: DefaultSimulationContext,
-		example: String
+		example: String,
+		crash: AtomicReference<Throwable?>
 	): Thread =
 		Thread {
-			DispatcherRunSummaries.finishAndPersist(context.scope, RunEndCause.NATURAL_COMPLETION, example)
+			crash.set(
+				runCatching {
+					DispatcherRunSummaries.finishAndPersist(context.scope, RunEndCause.NATURAL_COMPLETION, example)
+				}.exceptionOrNull()
+			)
 		}.apply {
 			isDaemon = true
 			name = "run-end-caller-$example"
@@ -325,11 +335,13 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 			ParkingRunEndRecorder(context.scope.get<DispatcherRunRecorder>(), parks = true)
 		context.scope.declare<DispatcherRunRecorder>(probe)
 
-		val first = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI)
+		val firstCrash = AtomicReference<Throwable?>(null)
+		val secondCrash = AtomicReference<Throwable?>(null)
+		val first = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI, firstCrash)
 		first.start()
 		assertThat(probe.firstAccountingParked.await(10, TimeUnit.SECONDS), "first caller parked with its counts in")
 			.isTrue()
-		val second = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI)
+		val second = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI, secondCrash)
 		second.start()
 		try {
 			// The release below is what lets the parked first caller freeze the snapshot; the second
@@ -341,6 +353,11 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 			second.join(TimeUnit.SECONDS.toMillis(20))
 		}
 
+		// Both callers must have run their call to completion: a crash here (a scope resolution
+		// blowing up, say) would otherwise end the race without exercising it, and the one-count
+		// assertions below would pass vacuously on the crashed caller.
+		assertThat(firstCrash.get(), "first caller completed without throwing").isNull()
+		assertThat(secondCrash.get(), "second caller completed without throwing").isNull()
 		assertThat(probe.accountingCalls.get(), "run-end accounting callers").isEqualTo(1)
 		val persisted = DefaultRunSnapshotStore(root).readAll(root)
 		assertThat(persisted, "snapshots on disk").hasSize(1)
