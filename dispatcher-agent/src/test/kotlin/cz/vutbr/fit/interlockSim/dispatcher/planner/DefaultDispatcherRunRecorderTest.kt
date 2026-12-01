@@ -840,11 +840,17 @@ class DefaultDispatcherRunRecorderTest {
 				}
 			}
 		observer.start()
-		assertThat(firstObservation.await(OBSERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS), "observer started").isTrue()
-		script.forEach { r.onTick(it) }
-		val frozen = r.finish(RunEndCause.MANUAL_STOP)
-		stop.set(true)
-		observer.join()
+		// Whatever the staged start does, the observer must not survive the test: stop and join it
+		// even when the await assertion fails, or its snapshot loop spins for the rest of the JVM.
+		val frozen: DispatcherRunSnapshot
+		try {
+			assertThat(firstObservation.await(OBSERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS), "observer started").isTrue()
+			script.forEach { r.onTick(it) }
+			frozen = r.finish(RunEndCause.MANUAL_STOP)
+		} finally {
+			stop.set(true)
+			observer.join()
+		}
 
 		// The long streak is "T1" skipped in cycles 0..4 of every 10-tick block (5 cycles; the
 		// (0, 0) tick and the no-count tick after it end every streak).

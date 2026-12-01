@@ -257,7 +257,9 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 
 	/**
 	 * The sections in each PathCandidate must be identical to the corresponding
-	 * list returned by findAllSwitchConstrainedPaths.
+	 * list returned by findAllSwitchConstrainedPaths. What the zip pins is the helper's pass-through
+	 * and ordering — the candidate sections come straight from that same raw listing — not an
+	 * independent enumeration of the routes.
 	 */
 	@Test
 	fun `pathCandidateOf - sections match findAllSwitchConstrainedPaths output`() {

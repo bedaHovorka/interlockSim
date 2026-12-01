@@ -78,10 +78,12 @@ class OverBudgetProbeTest : CommonKoinTestBase() {
 		val service = serviceOver(ctx, navigator)
 		val next = navigator.getNextTrackSection(from, null)
 
-		assertFailure { service.isPathToAnyNextSemaphoreAvailable(from, next) }
-			.isInstanceOf(RouteSearchBudgetExceededException::class)
-			.prop(RouteSearchBudgetExceededException::start)
-			.isEqualTo(from.name)
+		val thrown =
+			assertFailure { service.isPathToAnyNextSemaphoreAvailable(from, next) }
+				.isInstanceOf(RouteSearchBudgetExceededException::class)
+
+		thrown.prop(RouteSearchBudgetExceededException::start).isEqualTo(from.name)
+		thrown.prop(RouteSearchBudgetExceededException::nodeBudget).isEqualTo(TINY_BUDGET)
 	}
 
 	@Test

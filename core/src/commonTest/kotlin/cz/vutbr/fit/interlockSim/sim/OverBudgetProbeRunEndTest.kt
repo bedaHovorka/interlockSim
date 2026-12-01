@@ -33,9 +33,13 @@ import kotlin.test.Test
 /**
  * The one production caller of the entry probe, the `pathFree` condition of [InOutWorker], meets an
  * over-budget route search: the probe throws (Issue #1466, owner ruling O8) and the run ends as a
- * process failure (Issue #1112), which the run record files as `PROCESS_FAILED`
- * (`RunRecordJsonWriter.endCause`). Before Issue #1466 the train waited at its InOut for the rest of
+ * process failure (Issue #1112). Before Issue #1466 the train waited at its InOut for the rest of
  * the run.
+ *
+ * Asserted here: the failure's cause is a [RouteSearchBudgetExceededException] and the recorded
+ * `processFailure.exceptionType` names it. The end-cause JSON mapping in `RunRecordJsonWriter`
+ * (`PROCESS_FAILED`) is the mechanism that consumes that record — part of the story this test rides
+ * on, not asserted by it.
  *
  * The workers' reservation service runs over a navigator with a tiny node budget; the loop's own
  * entry reservation keeps the context's default budget, so the train is admitted and queued.

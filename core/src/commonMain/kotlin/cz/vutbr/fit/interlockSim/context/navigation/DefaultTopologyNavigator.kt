@@ -570,7 +570,7 @@ class DefaultTopologyNavigator(
 		}
 		logger.warn {
 			"Route search from $start to $target stopped after ${outcome.expandedNodes} expanded nodes " +
-				"(budget $nodeBudget); the pair is treated as having no route"
+				"(budget $nodeBudget); there is no answer about the pair, callers decide"
 		}
 		// Issue #1306 (Goal 6 SP8): counted in the run's performance row; a no-op outside a run.
 		emitRunAccountingEvent(
