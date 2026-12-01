@@ -148,9 +148,9 @@ val navigationModule: Module =
 			}
 
 			// RouteFinder: scoped to editing context
-			// Builds on AutomaticPathFindingService (same scope)
+			// Lists routes with the scope's TopologyNavigator (bounded switch-constrained search, Issue #1462)
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 		}
 
@@ -215,9 +215,9 @@ val navigationModule: Module =
 			}
 
 			// RouteFinder: scoped to simulation context
-			// Builds on AutomaticPathFindingService (same scope)
+			// Lists routes with the scope's TopologyNavigator (bounded switch-constrained search, Issue #1462)
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 
 			// CollisionDetectionService: scoped to simulation context (Issue #611 Goal 3 SP1)
