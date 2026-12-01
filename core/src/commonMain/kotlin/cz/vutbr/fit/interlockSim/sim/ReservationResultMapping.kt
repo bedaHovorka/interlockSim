@@ -24,8 +24,8 @@ private val logger = KotlinLogging.logger {}
  * [DefaultInterlockingFacade.requestRouteByEndpoints] returns.
  *
  * The `when` is exhaustive with no `else`, so a new `ReservationResult` subtype is a compile error
- * here rather than a silent collapse. Both the facade and the port's legacy/no-facade branch call
- * it, then share the port's `classifyDenial`.
+ * here rather than a silent collapse. The port's one body calls it, then the port's
+ * `classifyDenial` (the facade, which has no caller since Issue #1459, calls it too).
  *
  * Every payload is forwarded from the kernel result unchanged; nothing is newly computed.
  *
@@ -143,9 +143,9 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
  * [InterlockingFacade.RouteResponse.DenialCause.NoPath] would claim a topology search that never
  * ran (Issue #973).
  *
- * Shared by [DefaultInterlockingFacade.requestRouteByEndpoints] and the legacy/no-facade branch of
- * [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.requestRoute], so both build the
- * same denial.
+ * Shared by [DefaultInterlockingFacade.requestRouteByEndpoints] (no caller since Issue #1459) and
+ * the one body of [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.requestRoute], so both
+ * build the same denial.
  */
 internal fun unresolvedEndpointDenial(endpointName: String): InterlockingFacade.RouteResponse.Denied =
 	InterlockingFacade.RouteResponse.Denied(

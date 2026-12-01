@@ -27,7 +27,8 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * predict since it never runs pathfinding. It is reported separately from validator rejections
  * and excluded from the invalid-output rate.
  *
- * Each non-success code mirrors exactly one `:core` `RouteRequestResult` subtype. All are
+ * Each route-refusal code mirrors exactly one `:core` `RouteRequestResult` subtype, except that
+ * `RouteRequestResult.UnknownTrain` (Issue #1459) is counted under [DROPPED_INVALID]. All are
  * read-only.
  */
 enum class ApplyFailureCode {
@@ -134,8 +135,8 @@ enum class ApplyFailureCode {
 	 * do.
 	 *
 	 * **Not currently emitted in production** — production `request_route` tool calls go through
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.requestRouteByEndpoints], which never
-	 * produces a four-condition `ConditionFailed` (it sets [NO_PATH]/[ALL_PATHS_BLOCKED]/
+	 * the one body of `DefaultNetworkActuatorPort.requestRoute` (Issue #1459), which never
+	 * produces a four-condition `ConditionFailed` (it sets [NO_ROUTE_EXISTS]/[ALL_PATHS_BLOCKED]/
 	 * [CONFLICT]/[ORIGIN_NOT_CONTIGUOUS] instead). This code exists so the exhaustive
 	 * `RouteRequestResult` → `ApplyFailureCode` mapping in [DispatchDecisionApplier] stays total
 	 * and a future caller of the four-condition path does not silently drop its refusals. The
@@ -153,6 +154,11 @@ enum class ApplyFailureCode {
 	 * This code is applied defensively for forward-compatibility; a correctly-operating
 	 * system should never produce it.  Its appearance in metrics indicates a gap in
 	 * [ActionValidator] coverage.
+	 *
+	 * Since Issue #1459 it also counts `RouteRequestResult.UnknownTrain` (`:core`): the port refused a
+	 * route for a train that is neither approved nor queued, a command the validator's
+	 * [RejectionCode.UNKNOWN_TRAIN] should have stopped. That result has no entry of its own here,
+	 * because a new entry would change the zero-filled key set of the run JSON.
 	 */
 	DROPPED_INVALID,
 

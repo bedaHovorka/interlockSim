@@ -19,7 +19,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
  * `MultiTrainLoop` the kernel-level [ReservationResult] of each entry attempt. Both map onto this
  * enum (ruling of the traffic-simulation-expert, 2026-10-31: one common enum rather than class
  * names), so a run record compares refusals across harnesses. Variants that exist on one side only
- * ([UNRESOLVED_ENDPOINT], [CONDITION_FAILED]) simply never occur on the other.
+ * ([UNRESOLVED_ENDPOINT], [CONDITION_FAILED], [UNKNOWN_TRAIN]) simply never occur on the other.
  *
  * @since Issue #1304 (Goal 6 SP6)
  */
@@ -49,7 +49,14 @@ enum class FailedReservationKind {
 	GEOMETRICALLY_IMPOSSIBLE,
 
 	/** The request leaves the route the train already holds ([RouteRequestResult.DivergesFromHeldRoute]). */
-	DIVERGES_FROM_HELD_ROUTE;
+	DIVERGES_FROM_HELD_ROUTE,
+
+	/**
+	 * The request named a train the simulation does not know ([RouteRequestResult.UnknownTrain],
+	 * Issue #1459). A run record lists only the kinds it saw, so this entry adds no key to a run
+	 * without such a refusal.
+	 */
+	UNKNOWN_TRAIN;
 
 	/** @since Issue #1304 (Goal 6 SP6) */
 	companion object {
@@ -69,6 +76,7 @@ enum class FailedReservationKind {
 				is RouteRequestResult.ConditionFailed -> CONDITION_FAILED
 				is RouteRequestResult.GeometricallyImpossible -> GEOMETRICALLY_IMPOSSIBLE
 				is RouteRequestResult.DivergesFromHeldRoute -> DIVERGES_FROM_HELD_ROUTE
+				is RouteRequestResult.UnknownTrain -> UNKNOWN_TRAIN
 			}
 
 		/**

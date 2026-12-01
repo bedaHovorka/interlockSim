@@ -21,6 +21,7 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.RailwayNetGrid
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgentImpl
@@ -31,13 +32,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.InOut
 import cz.vutbr.fit.interlockSim.objects.core.Cell
+import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.testutil.coversEverySealedSubclassOf
 import io.mockk.coEvery
 import io.mockk.every
@@ -66,18 +67,19 @@ import org.junit.jupiter.params.provider.MethodSource
  * ## End-to-end reachability (Issue #893 task A-R1b; Issue #834 task alpha-7a)
  *
  * The `…IsAppliedThenFailed` tests stub [NetworkActuatorPort] directly, proving only the applier's
- * *mapping*. The `…ThroughFacadeWiredPort…` tests prove the same outcomes through a real,
- * facade-wired `DefaultNetworkActuatorPort` -- exactly how `DispatcherAgentModule` wires
- * `NetworkActuatorPort` in production.
+ * *mapping*. The `…ThroughRealPort…` tests prove the same outcomes through a real
+ * `DefaultNetworkActuatorPort` whose kernel ([PathReservationService]) is stubbed -- the construction
+ * `DispatcherAgentModule` makes in production. Until Issue #1459 that port was facade-wired and these
+ * tests stubbed the facade; the port now has one branch, so they stub the kernel result instead.
  *
  * Issue #893 made that true for the contiguity discriminant only. Until Issue #834 task alpha-7a
  * every *other* facade denial still collapsed to `RouteRequestResult.AllPathsBlocked(0)`, so the
  * `CONFLICT` and `NO_ROUTE_EXISTS` branches of [DispatchDecisionApplier] were green here yet
  * production-unreachable, and a permanently impossible request was reported to the model as
  * retryable contention -- inflating the bucket the sweep's invalid-output rate excludes while
- * deflating the one it counts. `noPathThroughFacadeWiredPortIsNoRouteExists`,
- * `conflictThroughFacadeWiredPortIsConflict` and
- * `allPathsBlockedThroughFacadeWiredPortKeepsAttemptedPaths` close that gap for every cause.
+ * deflating the one it counts. `noPathThroughRealPortIsNoRouteExists`,
+ * `conflictThroughRealPortIsConflict` and
+ * `allPathsBlockedThroughRealPortKeepsAttemptedPaths` close that gap for every cause.
  */
 @DisplayName("DispatchDecisionApplier — RequestRoute ApplyFailureCode wiring (SP2c.20 follow-up)")
 class RequestRouteApplyFailureCodeTest {
@@ -108,23 +110,27 @@ class RequestRouteApplyFailureCodeTest {
 	}
 
 	/**
-	 * Builds a real [DefaultNetworkActuatorPort] wired with [facade] -- exactly how
-	 * `DispatcherAgentModule` wires `NetworkActuatorPort` in production (Issue #573, SP3.5).
-	 * "zA"/"doA1" are registered as InOuts so they resolve, matching the endpoint names every
-	 * other test in this file already uses.
+	 * Builds a real [DefaultNetworkActuatorPort] whose kernel answers [reservation] for every request
+	 * -- the same construction `DispatcherAgentModule` makes in production since Issue #1459 (one
+	 * branch, no facade). "zA"/"doA1" are registered as InOuts so they resolve, matching the endpoint
+	 * names every other test in this file already uses. The environment is a plain mock with no main
+	 * process, so the train-id check of Issue #1459 is skipped here.
 	 *
-	 * @since Issue #893 (phase alpha, task A-R1b)
+	 * @since Issue #893 (phase alpha, task A-R1b); kernel stub instead of a mocked facade since Issue #1459
 	 */
-	private fun facadeWiredPort(facade: InterlockingFacade?): NetworkActuatorPort {
+	private fun realPort(reservation: PathReservationService.ReservationResult? = null): NetworkActuatorPort {
 		val grid = mockk<RailwayNetGrid<Cell>>(relaxed = true)
 		every { grid.cols } returns 0
 		every { grid.rows } returns 0
+		val service = mockk<PathReservationService>(relaxed = true)
+		if (reservation != null) every { service.reservePath(any(), any(), any()) } returns reservation
 		val routingServices = mockk<RoutingServices>(relaxed = true)
+		every { routingServices.getPathReservationService() } returns service
 		val env = mockk<SimulationEnvironment>(relaxed = true)
 		every { env.getInOuts() } returns listOf(mockInOut("zA"), mockInOut("doA1"))
 		every { env.getRailWayNetGrid() } returns grid
 		every { env.getRoutingServices() } returns routingServices
-		return DefaultNetworkActuatorPort(env = env, interlockingFacade = facade)
+		return DefaultNetworkActuatorPort(env = env)
 	}
 
 	// ── One exhaustive port → applier mapping (Issue #968, owner ruling D7) ──
@@ -304,18 +310,61 @@ class RequestRouteApplyFailureCodeTest {
 
 	/**
 	 * Issue #973, owner choice 2026-10-03: an endpoint name that does not exist in the network no
-	 * longer throws out of the real [DefaultNetworkActuatorPort] on the legacy (no facade) path. It
-	 * is reported as [ApplyFailureCode.UNRESOLVED_ENDPOINT], never as `DROPPED_INVALID`. The facade
-	 * path is covered by `unresolvedEndpointThroughFacadeWiredPortPublishesNamedOutcome`.
+	 * longer throws out of the real [DefaultNetworkActuatorPort]. It is reported as
+	 * [ApplyFailureCode.UNRESOLVED_ENDPOINT], never as `DROPPED_INVALID`, and the rendered prompt
+	 * names the endpoint (the former facade-wired twin of this test, merged here by Issue #1459).
 	 */
 	@Test
-	@DisplayName("an unknown endpoint through a real facade-free port -> UNRESOLVED_ENDPOINT, not DROPPED_INVALID")
+	@DisplayName("an unknown endpoint through a real port -> UNRESOLVED_ENDPOINT, not DROPPED_INVALID")
 	fun unknownEndpointThroughRealPortIsUnresolvedEndpoint() {
-		val (outcomes, published) = applyThroughPort(facadeWiredPort(null), "ghost", "doA1")
+		val (outcomes, published) = applyThroughPort(realPort(), "ghost", "doA1")
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.UNRESOLVED_ENDPOINT)
-		assertThat((published.single() as AppliedOutcome.UnresolvedEndpoint).endpointName).isEqualTo("ghost")
+		val unresolved = published.single() as AppliedOutcome.UnresolvedEndpoint
+		assertThat(unresolved.endpointName).isEqualTo("ghost")
+		assertThat(renderPrompt(unresolved)).contains("endpoint 'ghost' does not exist on this network.")
+	}
+
+	/**
+	 * Issue #1459 (ADR part 1b O2, owner ruling O6): a route request for a train the simulation does
+	 * not know comes back as [RouteRequestResult.UnknownTrain]. The applier has no `UNKNOWN_TRAIN`
+	 * apply code (that name is the validator's [RejectionCode.UNKNOWN_TRAIN], and a new
+	 * [ApplyFailureCode] entry would change the zero-filled key set of the run JSON), so it counts the
+	 * refusal as [ApplyFailureCode.DROPPED_INVALID] -- the code for a command the validator should
+	 * have refused -- and publishes the matching [AppliedOutcome.DroppedInvalid] naming the train.
+	 */
+	@Test
+	@DisplayName("UnknownTrain -> APPLIED_THEN_FAILED, DROPPED_INVALID, AppliedOutcome.DroppedInvalid naming the train")
+	fun unknownTrainIsDroppedInvalid() {
+		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
+		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.UnknownTrain("T1")
+
+		val (outcomes, published) = applyThroughPort(networkActuator, "zA", "doA1")
+
+		assertThat(outcomes).hasSize(1)
+		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
+		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.DROPPED_INVALID)
+		val dropped = published.single() as AppliedOutcome.DroppedInvalid
+		assertThat(dropped.commandType).isEqualTo("request_route")
+		assertThat(dropped.trainId).isEqualTo("T1")
+		assertThat(dropped.message).contains("Unknown train 'T1'")
+	}
+
+	/** Issue #1459: a refused `ReservePath` for an unknown train is counted under the same code. */
+	@Test
+	@DisplayName("ReservePath for an unknown train -> APPLIED_THEN_FAILED, DROPPED_INVALID")
+	fun reservePathForAnUnknownTrainIsDroppedInvalid() {
+		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
+		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.UnknownTrain("T1")
+		val outcomes = mutableListOf<ActionOutcome>()
+		val (queue, applier) = applierWithSink(networkActuator, outcomes)
+
+		queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.RULE_BASED)
+		applier.onControlStep()
+
+		assertThat(outcomes).hasSize(1)
+		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.DROPPED_INVALID)
 	}
 
 	/**
@@ -357,29 +406,24 @@ class RequestRouteApplyFailureCodeTest {
 	}
 
 	/**
-	 * Task A-R1b (Issue #893): the discriminant must survive the FACADE branch too, not just a
+	 * Task A-R1b (Issue #893): the discriminant must survive the real port too, not just a
 	 * directly-mocked [NetworkActuatorPort] as in [originNotContiguousIsAppliedThenFailed] above.
-	 * [DefaultNetworkActuatorPort] wired with an [InterlockingFacade] is exactly how
-	 * `DispatcherAgentModule` wires `NetworkActuatorPort` in production; before this fix every
-	 * denial reaching that facade-wired port collapsed to `RouteRequestResult.AllPathsBlocked(0)`
-	 * regardless of the kernel's actual reason, so this scenario reached the applier as
-	 * `ALL_PATHS_BLOCKED` / [cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome.Blocked]
-	 * instead of `ORIGIN_NOT_CONTIGUOUS` / [AppliedOutcome.OriginNotContiguous].
+	 * Before that fix every denial reaching the (then facade-wired) production port collapsed to
+	 * `RouteRequestResult.AllPathsBlocked(0)` regardless of the kernel's actual reason, so this
+	 * scenario reached the applier as `ALL_PATHS_BLOCKED` /
+	 * [cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome.Blocked] instead of
+	 * `ORIGIN_NOT_CONTIGUOUS` / [AppliedOutcome.OriginNotContiguous]. Since Issue #1459 the kernel
+	 * result is stubbed instead of a facade.
 	 */
 	@Test
 	@DisplayName(
-		"OriginNotContiguous through a facade-wired NetworkActuatorPort -> ORIGIN_NOT_CONTIGUOUS " +
+		"OriginNotContiguous through a real NetworkActuatorPort -> ORIGIN_NOT_CONTIGUOUS " +
 			"+ AppliedOutcome.OriginNotContiguous carrying the reason"
 	)
-	fun originNotContiguousThroughFacadeWiredPortIsAppliedThenFailed() {
+	fun originNotContiguousThroughRealPortIsAppliedThenFailed() {
 		val reason = "T1 holds no block bounded by 'zA'; legal origins: doA1"
-		val facade = mockk<InterlockingFacade>()
-		every { facade.requestRouteByEndpoints("T1", "zA", "doA1") } returns
-			InterlockingFacade.RouteResponse.Denied(
-				reason,
-				InterlockingFacade.RouteResponse.DenialCause.NonContiguousStart
-			)
-		val networkActuator = facadeWiredPort(facade)
+		val networkActuator =
+			realPort(PathReservationService.ReservationResult.NonContiguousStart(startName = "zA", reason = reason))
 
 		val correlationMap = CommandCorrelationMap()
 		val outcomeChannel = AppliedOutcomeChannel()
@@ -417,8 +461,8 @@ class RequestRouteApplyFailureCodeTest {
 	 * switch / C2, atomic lock / C3-C4, signal un-clearable) is its own denial cause, distinct from
 	 * [RouteRequestResult.NoRouteExists]. The new
 	 * [RouteRequestResult.ConditionFailed] carries a `retryable` flag so transient contention is
-	 * not mislabelled as a permanent defect. This test pins only the applier's mapping; the
-	 * facade-wired sibling below proves reachability through the production wiring.
+	 * not mislabelled as a permanent defect. This test pins only the applier's mapping; since
+	 * Issue #1459 no production port produces this result (see `conditionFailedPublishesRetryableAndReason`).
 	 */
 	@Test
 	@DisplayName("ConditionFailed -> APPLIED_THEN_FAILED, applyFailure CONDITION_FAILED, onDecisionApplied fires")
@@ -519,25 +563,20 @@ class RequestRouteApplyFailureCodeTest {
 		assertThat(decisionAppliedCount).isEqualTo(1)
 	}
 
-	// ── Issue #834 task alpha-7a: every denial cause survives the facade branch ─────
+	// ── Issue #834 task alpha-7a: every kernel result survives the real port ─────
 
 	/**
-	 * Drives one `RequestRoute` decision through a **real, facade-wired**
-	 * [DefaultNetworkActuatorPort] whose kernel answers [denial], and returns the resulting
-	 * `(ActionOutcome list, AppliedOutcome list)`.
+	 * Drives one `RequestRoute` decision through a **real** [DefaultNetworkActuatorPort] whose kernel
+	 * answers [reservation], and returns the resulting `(ActionOutcome list, AppliedOutcome list)`.
 	 *
-	 * This is the wiring [DispatcherAgentModule] builds in production, so a code that only the
-	 * applier's own `when` can produce (as the three sibling tests above stub it) is not evidence
-	 * that the code is reachable at all — that is exactly the dead-path problem Issue #834 task
-	 * alpha-7a fixes.
+	 * This is the construction `DispatcherAgentModule` makes in production, so a code that only the
+	 * applier's own `when` can produce (as the sibling tests above stub it) is not evidence that the
+	 * code is reachable at all — that is exactly the dead-path problem Issue #834 task alpha-7a
+	 * fixes. Until Issue #1459 this stubbed a facade denial; it now stubs the kernel result.
 	 */
-	private fun applyThroughFacadeWiredPort(
-		denial: InterlockingFacade.RouteResponse.Denied
-	): Pair<List<ActionOutcome>, List<AppliedOutcome>> {
-		val facade = mockk<InterlockingFacade>()
-		every { facade.requestRouteByEndpoints("T1", "zA", "doA1") } returns denial
-		return applyThroughPort(facadeWiredPort(facade), "zA", "doA1")
-	}
+	private fun applyThroughRealPort(
+		reservation: PathReservationService.ReservationResult
+	): Pair<List<ActionOutcome>, List<AppliedOutcome>> = applyThroughPort(realPort(reservation), "zA", "doA1")
 
 	/** Applies one `RequestRoute` for train "T1" through [port] and returns what the applier reported and published. */
 	private fun applyThroughPort(
@@ -567,7 +606,7 @@ class RequestRouteApplyFailureCodeTest {
 
 	/**
 	 * Test F-a (Issue #834): `ReservationResult.NoPathExists` reaches the applier as
-	 * [ApplyFailureCode.NO_ROUTE_EXISTS] through the facade-wired port.
+	 * [ApplyFailureCode.NO_ROUTE_EXISTS] through the real port.
 	 *
 	 * Before this fix, [DispatchDecisionApplier]'s `NoRouteExists` branch was
 	 * production-unreachable: every facade denial except the contiguity one collapsed to
@@ -576,15 +615,9 @@ class RequestRouteApplyFailureCodeTest {
 	 * #834's sweep ranks parameter cells on.
 	 */
 	@Test
-	@DisplayName("NoPath denial through a facade-wired port -> NO_ROUTE_EXISTS + AppliedOutcome.NoRoute")
-	fun noPathThroughFacadeWiredPortIsNoRouteExists() {
-		val (outcomes, published) =
-			applyThroughFacadeWiredPort(
-				InterlockingFacade.RouteResponse.Denied(
-					"No path exists: zA → doA1",
-					InterlockingFacade.RouteResponse.DenialCause.NoPath
-				)
-			)
+	@DisplayName("NoPathExists through a real port -> NO_ROUTE_EXISTS + AppliedOutcome.NoRoute")
+	fun noPathThroughRealPortIsNoRouteExists() {
+		val (outcomes, published) = applyThroughRealPort(PathReservationService.ReservationResult.NoPathExists)
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
@@ -600,20 +633,15 @@ class RequestRouteApplyFailureCodeTest {
 
 	/**
 	 * Test F-b (Issue #834): `ReservationResult.Conflict` reaches the applier as
-	 * [ApplyFailureCode.CONFLICT] through the facade-wired port, with the conflicting block and
+	 * [ApplyFailureCode.CONFLICT] through the real port, with the conflicting block and
 	 * its owner intact — so the dispatcher can wait for that specific train instead of retrying
 	 * blindly. Both payloads were discarded before this fix.
 	 */
 	@Test
-	@DisplayName("Conflict denial through a facade-wired port -> CONFLICT + AppliedOutcome.Conflicted")
-	fun conflictThroughFacadeWiredPortIsConflict() {
-		val (outcomes, published) =
-			applyThroughFacadeWiredPort(
-				InterlockingFacade.RouteResponse.Denied(
-					"Block U7 occupied by train T2",
-					InterlockingFacade.RouteResponse.DenialCause.Conflict("U7", "T2")
-				)
-			)
+	@DisplayName("Conflict through a real port -> CONFLICT + AppliedOutcome.Conflicted")
+	fun conflictThroughRealPortIsConflict() {
+		val block = mockk<DynamicTrackBlock>(relaxed = true).also { every { it.name } returns "U7" }
+		val (outcomes, published) = applyThroughRealPort(PathReservationService.ReservationResult.Conflict(block, "T2"))
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
@@ -636,15 +664,9 @@ class RequestRouteApplyFailureCodeTest {
 	 * nothing about how contended the route actually is. `n != 0` is asserted explicitly.
 	 */
 	@Test
-	@DisplayName("AllPathsBlocked(n) through a facade-wired port keeps n != 0, into the rendered prompt line")
-	fun allPathsBlockedThroughFacadeWiredPortKeepsAttemptedPaths() {
-		val (outcomes, published) =
-			applyThroughFacadeWiredPort(
-				InterlockingFacade.RouteResponse.Denied(
-					"All paths blocked (zA → doA1, attempts: 3)",
-					InterlockingFacade.RouteResponse.DenialCause.AllPathsBlocked(3)
-				)
-			)
+	@DisplayName("AllPathsBlocked(n) through a real port keeps n != 0, into the rendered prompt line")
+	fun allPathsBlockedThroughRealPortKeepsAttemptedPaths() {
+		val (outcomes, published) = applyThroughRealPort(PathReservationService.ReservationResult.AllPathsBlocked(3))
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.ALL_PATHS_BLOCKED)
@@ -662,28 +684,23 @@ class RequestRouteApplyFailureCodeTest {
 	}
 
 	/**
-	 * Review finding #2 (Issue #834): a four-condition `Denied` with cause
-	 * [InterlockingFacade.RouteResponse.DenialCause.ConditionFailed] reaches the applier as
-	 * [ApplyFailureCode.CONDITION_FAILED] through the facade-wired port, with the `retryable` flag
-	 * and the reason prose intact in [AppliedOutcome.ConditionFailed]. This is the wiring
-	 * `DispatcherAgentModule` builds in production; the four-condition `requestRoute` is not the
-	 * production path (production goes through `requestRouteByEndpoints`), but the branch is total so a future caller routing
-	 * four-condition denials through the port gets the right code instead of a collapsed
-	 * `ALL_PATHS_BLOCKED`.
+	 * Review finding #2 (Issue #834): the applier maps [RouteRequestResult.ConditionFailed] to
+	 * [ApplyFailureCode.CONDITION_FAILED] with the `retryable` flag and the reason prose intact in
+	 * [AppliedOutcome.ConditionFailed]. The real port cannot produce this result any more: only the
+	 * facade's four-condition `requestRoute` did, and since Issue #1459 no port reaches the facade
+	 * (#1460 deletes the chain). The former facade-wired test therefore stubs the port now, so the
+	 * applier arm keeps its coverage until #1460 removes it.
 	 */
 	@Test
 	@DisplayName(
-		"ConditionFailed through a facade-wired port -> CONDITION_FAILED + AppliedOutcome.ConditionFailed carrying retryable and reason"
+		"ConditionFailed -> CONDITION_FAILED + AppliedOutcome.ConditionFailed carrying retryable and reason"
 	)
-	fun conditionFailedThroughFacadeWiredPortIsConditionFailed() {
+	fun conditionFailedPublishesRetryableAndReason() {
 		val reason = "Block U1 occupied by train T2"
-		val (outcomes, published) =
-			applyThroughFacadeWiredPort(
-				InterlockingFacade.RouteResponse.Denied(
-					reason,
-					InterlockingFacade.RouteResponse.DenialCause.ConditionFailed(retryable = true)
-				)
-			)
+		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
+		every { networkActuator.requestRoute(any(), any(), any()) } returns
+			RouteRequestResult.ConditionFailed(reason, retryable = true)
+		val (outcomes, published) = applyThroughPort(networkActuator, "zA", "doA1")
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
@@ -700,26 +717,21 @@ class RequestRouteApplyFailureCodeTest {
 	}
 
 	/**
-	 * Issue #1066 review round (PR #1082): the DivergesFromHeldRoute branch must survive the
-	 * **facade-wired** path too — the wiring `DispatcherAgentModule` builds in production. The
-	 * stubbed test above only proves the applier's own `when` can produce the code; this test
-	 * proves the `DenialCause.DivergesFromHeldRoute` discriminant survives `DefaultNetworkActuatorPort`
-	 * into [AppliedOutcome.DivergesFromHeldRoute] with the held target and the reason intact, so
-	 * the model learns the extension/cancel guidance instead of a retryable "blocked".
+	 * Issue #1066 review round (PR #1082): the DivergesFromHeldRoute branch must survive the real
+	 * port too — the construction `DispatcherAgentModule` makes in production. The stubbed test above
+	 * only proves the applier's own `when` can produce the code; this test proves the kernel's
+	 * `DivergesFromHeldRoute` survives `DefaultNetworkActuatorPort` into
+	 * [AppliedOutcome.DivergesFromHeldRoute] with the held target and the reason intact, so the model
+	 * learns the extension/cancel guidance instead of a retryable "blocked".
 	 */
 	@Test
 	@DisplayName(
-		"DivergesFromHeldRoute through a facade-wired port -> DIVERGES_FROM_HELD_ROUTE + outcome carries heldTarget and reason"
+		"DivergesFromHeldRoute through a real port -> DIVERGES_FROM_HELD_ROUTE + outcome carries heldTarget and reason"
 	)
-	fun divergesFromHeldRouteThroughFacadeWiredPortPublishesGuidanceOutcome() {
+	fun divergesFromHeldRouteThroughRealPortPublishesGuidanceOutcome() {
 		val reason = "new path starts at zA but the stored path ends at doB2"
 		val (outcomes, published) =
-			applyThroughFacadeWiredPort(
-				InterlockingFacade.RouteResponse.Denied(
-					reason,
-					InterlockingFacade.RouteResponse.DenialCause.DivergesFromHeldRoute("doB2", reason)
-				)
-			)
+			applyThroughRealPort(PathReservationService.ReservationResult.DivergesFromHeldRoute("doB2", reason))
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
@@ -737,30 +749,6 @@ class RequestRouteApplyFailureCodeTest {
 		// The rendered prompt must carry the Issue #1066 guidance, not a bare retryable "blocked".
 		val prompt = renderPrompt(divergent)
 		assertThat(prompt).contains("extend from doB2 or cancel the route first")
-	}
-
-	/**
-	 * Issue #973: the `DenialCause.UnresolvedEndpoint` discriminant survives the facade-wired
-	 * `DefaultNetworkActuatorPort` into [AppliedOutcome.UnresolvedEndpoint] and
-	 * [ApplyFailureCode.UNRESOLVED_ENDPOINT], never into the `NoRouteExists` bucket.
-	 */
-	@Test
-	@DisplayName("UnresolvedEndpoint through a facade-wired port -> UNRESOLVED_ENDPOINT + outcome names the endpoint")
-	fun unresolvedEndpointThroughFacadeWiredPortPublishesNamedOutcome() {
-		val (outcomes, published) =
-			applyThroughFacadeWiredPort(
-				InterlockingFacade.RouteResponse.Denied(
-					"Unknown route endpoint: doA1",
-					InterlockingFacade.RouteResponse.DenialCause.UnresolvedEndpoint("doA1")
-				)
-			)
-
-		assertThat(outcomes).hasSize(1)
-		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.UNRESOLVED_ENDPOINT)
-		assertThat(published).hasSize(1)
-		val unresolved = published.first() as AppliedOutcome.UnresolvedEndpoint
-		assertThat(unresolved.endpointName).isEqualTo("doA1")
-		assertThat(renderPrompt(unresolved)).contains("endpoint 'doA1' does not exist on this network.")
 	}
 
 	/**
@@ -815,7 +803,8 @@ class RequestRouteApplyFailureCodeTest {
 				Arguments.of(
 					RouteRequestResult.DivergesFromHeldRoute("doB2", "diverges"),
 					ApplyFailureCode.DIVERGES_FROM_HELD_ROUTE
-				)
+				),
+				Arguments.of(RouteRequestResult.UnknownTrain("T1"), ApplyFailureCode.DROPPED_INVALID)
 			)
 	}
 }

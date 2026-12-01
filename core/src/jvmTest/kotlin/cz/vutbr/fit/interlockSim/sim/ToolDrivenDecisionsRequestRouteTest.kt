@@ -149,6 +149,10 @@ class ToolDrivenDecisionsRequestRouteTest {
 					RouteRequestResult.DivergesFromHeldRoute("doB2", "new path starts at zA but the stored path ends at doB2"),
 					"diverges from the held route for T-1082 (held target doB2) — " +
 						"new path starts at zA but the stored path ends at doB2"
+				),
+				Arguments.of(
+					RouteRequestResult.UnknownTrain("T-1082"),
+					"for unknown train 'T-1082' (zA → doB1): neither approved nor queued"
 				)
 			)
 

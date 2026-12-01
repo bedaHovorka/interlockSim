@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
  * one place, and the production classes that may reach the target-selection machinery are
  * enumerated here.
  *
- * Three facts are pinned over the production sources of `:core` and `:dispatcher-agent`:
+ * Four facts are pinned over the production sources of `:core` and `:dispatcher-agent`:
  *
  * 1. **Who calls the reservation/target API.** [ALLOWED_TARGET_API_CALLERS] — a new class calling
  *    `reservePath`, `reservePathToAnyNextSemaphore`, `findReservationTargetCandidates` or
@@ -44,6 +44,11 @@ import java.util.concurrent.TimeUnit
  *    `input.candidateTargets.firstOrNull { … }` fails here: selecting from the raw list is a
  *    second opinion about which route to set; it must go through `ReservationTargetPolicy.pick` —
  *    in practice through `chosenTargetName`.
+ * 4. **Who calls `NetworkActuatorPort.requestRoute`** (SP3.1 #1456 Q9, Issue #1459).
+ *    [ALLOWED_REQUEST_ROUTE_CALLERS] — the three appliers, each running at the control-step drain on
+ *    the simulation thread: `DispatchDecisionApplier` (`:dispatcher-agent`), `applyDecision`
+ *    (`SynchronousDispatcherWiring`) and `applyToolDrivenToActuator` (`ToolDrivenDecisions`). The
+ *    routing and dispatcher threads post commands and never call it.
  *
  * The point is not that any list is short but that none of them can grow silently: every new
  * entry is a second opinion about which route to set, which is exactly what this sub-project
@@ -100,11 +105,16 @@ class TargetSelectionSingleEntryTest {
 		val SERVICE_HANDLE =
 			Regex(""":\s*PathReservationService\b|<\s*PathReservationService\b|getPathReservationService\(\)""")
 
+		/** A call of the port's route request (the declaration `fun requestRoute(` does not match). */
+		val REQUEST_ROUTE_CALL = Regex("""\.requestRoute\(""")
+
 		/** Reads (and the one declaration) of the `candidateTargets` vocabulary. */
 		val CANDIDATE_TARGET_READ = Regex("""\bcandidateTargets\b""")
 
 		val ALLOWED_TARGET_API_CALLERS =
 			setOf(
+				// No production caller since Issue #1459 (the port no longer takes a facade); the class and its
+				// reservePath call stay until #1460 deletes it, so the scan still sees the call.
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/DefaultInterlockingFacade.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkActuatorPort.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/InOutWorker.kt",
@@ -127,6 +137,14 @@ class TargetSelectionSingleEntryTest {
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/MultiTrainLoop.kt",
 				"dispatcher-agent/src/main/kotlin/cz/vutbr/fit/interlockSim/dispatcher/RegistryPartialRouteReleaser.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/Train.kt"
+			)
+
+		/** The production callers of `requestRoute` (#1456 Q9): all run at the drain on the simulation thread. */
+		val ALLOWED_REQUEST_ROUTE_CALLERS =
+			setOf(
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/SynchronousDispatcherWiring.kt",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ToolDrivenDecisions.kt",
+				"dispatcher-agent/src/main/kotlin/cz/vutbr/fit/interlockSim/dispatcher/DispatchDecisionApplier.kt"
 			)
 
 		val ALLOWED_CANDIDATE_TARGET_FILES =
@@ -200,6 +218,14 @@ class TargetSelectionSingleEntryTest {
 	fun onlyAllowListedFilesReadCandidateTargets() {
 		assertThat(matchingFiles(CANDIDATE_TARGET_READ), "readers of candidateTargets")
 			.isEqualTo(ALLOWED_CANDIDATE_TARGET_FILES)
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("only the three appliers call requestRoute")
+	fun onlyTheThreeAppliersCallRequestRoute() {
+		assertThat(matchingFiles(REQUEST_ROUTE_CALL), "callers of NetworkActuatorPort.requestRoute")
+			.isEqualTo(ALLOWED_REQUEST_ROUTE_CALLERS)
 	}
 
 	@Test

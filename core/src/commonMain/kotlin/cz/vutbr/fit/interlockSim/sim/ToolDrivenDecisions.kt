@@ -235,6 +235,12 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 				"$logPrefix: RequestRoute diverges from the held route for $trainName " +
 					"(held target ${result.heldTarget}) — ${result.reason}"
 			}
+
+		is RouteRequestResult.UnknownTrain ->
+			toolDrivenLogger.warn {
+				"$logPrefix: RequestRoute for unknown train '${result.trainName}' " +
+					"($fromEndpointName → $toEndpointName): neither approved nor queued"
+			}
 	}
 	return result
 }

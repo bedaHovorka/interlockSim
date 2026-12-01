@@ -760,7 +760,27 @@ class DispatchDecisionApplier(
 				onFailedReservation(decision.trainId, result)
 				ApplyFailureCode.DIVERGES_FROM_HELD_ROUTE
 			}
+			is RouteRequestResult.UnknownTrain -> reservePathForUnknownTrain(decision, result)
 		}
+	}
+
+	/**
+	 * The [RouteRequestResult.UnknownTrain] branch of [applyReservePath] (Issue #1459), extracted for
+	 * the detekt LongMethod budget: counted as a failed reservation and reported as
+	 * [ApplyFailureCode.DROPPED_INVALID]. There is no apply code of its own, because a new
+	 * [ApplyFailureCode] entry would change the zero-filled run JSON key set; the command is one the
+	 * validator should have refused.
+	 */
+	private fun reservePathForUnknownTrain(
+		decision: DispatchDecision.ReservePath,
+		result: RouteRequestResult.UnknownTrain
+	): ApplyFailureCode {
+		logger.warn {
+			"ReservePath: unknown train '${result.trainName}' " +
+				"(${decision.fromSemaphoreName} → ${decision.toTargetName}): neither approved nor queued"
+		}
+		onFailedReservation(decision.trainId, result)
+		return ApplyFailureCode.DROPPED_INVALID
 	}
 
 	/**
@@ -898,6 +918,38 @@ class DispatchDecisionApplier(
 				handleRequestRouteDivergesFromHeldRoute(decision, result, correlation)
 				ApplyFailureCode.DIVERGES_FROM_HELD_ROUTE
 			}
+			is RouteRequestResult.UnknownTrain -> {
+				handleRequestRouteUnknownTrain(decision, result, correlation)
+				ApplyFailureCode.DROPPED_INVALID
+			}
+		}
+	}
+
+	/**
+	 * Handles the [RouteRequestResult.UnknownTrain] branch of [applyRequestRoute] (Issue #1459) —
+	 * extracted for the same reason as [handleRequestRouteOriginNotContiguous] (detekt LongMethod
+	 * budget).
+	 *
+	 * The port refused a route for a train that is neither approved nor queued (ADR part 1b open
+	 * point O2). The applier has no apply code of that name: `UNKNOWN_TRAIN` is the validator's
+	 * [RejectionCode.UNKNOWN_TRAIN], and a new [ApplyFailureCode] entry would change the zero-filled
+	 * key set of the run JSON. The command is one the validator should have refused, so it is
+	 * reported as [ApplyFailureCode.DROPPED_INVALID] with the matching [AppliedOutcome.DroppedInvalid],
+	 * whose message names the train.
+	 */
+	private fun handleRequestRouteUnknownTrain(
+		decision: DispatchDecision.RequestRoute,
+		result: RouteRequestResult.UnknownTrain,
+		correlation: CommandCorrelationMap.CommandAndTick?
+	) {
+		publishOutcome(correlation) {
+			AppliedOutcome.DroppedInvalid(
+				commandType = decision.commandTypeName(),
+				trainId = decision.trainName,
+				message = "Unknown train '${result.trainName}': it is neither queued nor active, so no route was set",
+				id = it.id,
+				tickIndex = it.tickIndex
+			)
 		}
 	}
 

@@ -345,10 +345,10 @@ interface InterlockingFacade {
 	 * before requesting a route. No entry signal is cleared here; signal aspect control is a
 	 * separate agent action via tool primitives.
 	 *
-	 * This method is the implementation point in [DefaultInterlockingFacade];
-	 * [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort] delegates
-	 * [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort.requestRoute] here when an
-	 * [InterlockingFacade] is wired in (SP3.5 production path).
+	 * This method is the implementation point in [DefaultInterlockingFacade]. **It has no caller
+	 * since Issue #1459:** [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort] no longer
+	 * takes a facade and resolves the endpoints with its own index in its one body; #1460 deletes
+	 * this method with the facade.
 	 *
 	 * @param trainId            The train requesting the route (for ownership tracking).
 	 * @param fromEndpointName   Name of the entry InOut or Semaphore endpoint.

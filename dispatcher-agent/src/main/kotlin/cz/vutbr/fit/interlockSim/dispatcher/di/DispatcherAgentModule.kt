@@ -50,7 +50,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import org.koin.core.module.Module
@@ -254,12 +253,10 @@ val dispatcherAgentModule: Module =
 			// routing services and dynamic wrappers.
 			scoped<NetworkActuatorPort> {
 				val context = requireContextSource()
-				// InterlockingFacade is wired as the single chokepoint so all requestRoute calls
-				// (tool → queue → applier → port) pass through the safety kernel.
-				DefaultNetworkActuatorPort(
-					env = context,
-					interlockingFacade = context.scope.get<InterlockingFacade>()
-				)
+				// Issue #1459: built exactly as wireSynchronousDispatcher builds it -- one branch from the
+				// endpoint name to PathReservationService.reservePath for every caller (tool → queue →
+				// applier → port), no facade.
+				DefaultNetworkActuatorPort(env = context)
 			}
 
 			// CommandCorrelationMap (scoped per context).
