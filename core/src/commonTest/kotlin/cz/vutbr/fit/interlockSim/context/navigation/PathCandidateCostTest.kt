@@ -26,11 +26,15 @@ import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.tracks.SimpleTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
+import cz.vutbr.fit.interlockSim.testutil.pathCandidateOf
+import cz.vutbr.fit.interlockSim.testutil.switchConstrainedCandidates
 import cz.vutbr.fit.interlockSim.util.Point
 import kotlin.test.Test
 
 /**
- * Tests for [TopologyNavigator.findCandidatePaths] and the [PathCandidate] cost breakdown.
+ * Tests for [pathCandidateOf] and the [PathCandidate] cost breakdown, over the routes of the
+ * bounded [TopologyNavigator.findAllSwitchConstrainedPaths]. Until Issue #1466 they tested the navigator's
+ * `findCandidatePaths`, which wrapped the unbounded switch-blind listing and had no production caller.
  *
  * ## Coverage
  *
@@ -40,7 +44,7 @@ import kotlin.test.Test
  * - ✅ Path through two switches → switchMovementCount == 2
  * - ✅ Branch path (switch with two exits) → both candidates returned with count == 1
  * - ✅ conflictRiskWeight defaults to 0.0
- * - ✅ sections match findAllTopologicalPaths output
+ * - ✅ sections match findAllSwitchConstrainedPaths output
  */
 class PathCandidateCostTest : CommonKoinTestBase() {
 	// ========================================================================
@@ -53,7 +57,7 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * Expected: empty list
 	 */
 	@Test
-	fun `findCandidatePaths - disconnected - returns empty list`() {
+	fun `pathCandidateOf - disconnected - returns empty list`() {
 		val context = DefaultEditingContext(10, 10)
 		val inOutA = InOut("A", true, Cell.SpatialType.HORIZONTAL)
 		val inOutB = InOut("B", false, Cell.SpatialType.HORIZONTAL)
@@ -62,7 +66,7 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 
 		context.use {
 			val navigator: TopologyNavigator = context.scope.get()
-			val candidates = navigator.findCandidatePaths(inOutA, inOutB)
+			val candidates = navigator.switchConstrainedCandidates(inOutA, inOutB)
 			assertThat(candidates).isEmpty()
 		}
 	}
@@ -77,14 +81,14 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * Expected: 1 candidate, switchMovementCount == 0, conflictRiskWeight == 0.0
 	 */
 	@Test
-	fun `findCandidatePaths - linear path no switch - switchMovementCount is zero`() {
+	fun `pathCandidateOf - linear path no switch - switchMovementCount is zero`() {
 		TestTopologies.simpleLinearPath().use { context ->
 			val navigator: TopologyNavigator = context.scope.get()
 			val grid = context.getRailWayNetGrid()
 			val inOutA = grid.getCellAt(1, 1) as InOut
 			val inOutB = grid.getCellAt(5, 5) as InOut
 
-			val candidates = navigator.findCandidatePaths(inOutA, inOutB)
+			val candidates = navigator.switchConstrainedCandidates(inOutA, inOutB)
 
 			assertThat(candidates).hasSize(1)
 			assertThat(candidates[0].switchMovementCount).isEqualTo(0)
@@ -98,14 +102,14 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * Expected: switchMovementCount == 0 (semaphore is not a RailSwitch)
 	 */
 	@Test
-	fun `findCandidatePaths - path through semaphore - switchMovementCount is zero`() {
+	fun `pathCandidateOf - path through semaphore - switchMovementCount is zero`() {
 		TestTopologies.linearPathWithSemaphore().use { context ->
 			val navigator: TopologyNavigator = context.scope.get()
 			val grid = context.getRailWayNetGrid()
 			val inOutA = grid.getCellAt(1, 1) as InOut
 			val inOutB = grid.getCellAt(5, 5) as InOut
 
-			val candidates = navigator.findCandidatePaths(inOutA, inOutB)
+			val candidates = navigator.switchConstrainedCandidates(inOutA, inOutB)
 
 			assertThat(candidates).hasSize(1)
 			assertThat(candidates[0].switchMovementCount).isEqualTo(0)
@@ -125,14 +129,14 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * Expected: switchMovementCount == 1
 	 */
 	@Test
-	fun `findCandidatePaths - path through one switch - switchMovementCount is one`() {
+	fun `pathCandidateOf - path through one switch - switchMovementCount is one`() {
 		TestTopologies.yJunctionWithSwitch().use { context ->
 			val navigator: TopologyNavigator = context.scope.get()
 			val grid = context.getRailWayNetGrid()
 			val entry = grid.getCellAt(5, 30) as InOut
 			val exitMain = grid.getCellAt(55, 30) as InOut
 
-			val candidates = navigator.findCandidatePaths(entry, exitMain)
+			val candidates = navigator.switchConstrainedCandidates(entry, exitMain)
 
 			assertThat(candidates.size).isGreaterThan(0)
 			// Every path from entry to exitMain must cross the switch once
@@ -150,14 +154,14 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * Expected: switchMovementCount == 1
 	 */
 	@Test
-	fun `findCandidatePaths - branch path through switch - switchMovementCount is one`() {
+	fun `pathCandidateOf - branch path through switch - switchMovementCount is one`() {
 		TestTopologies.yJunctionWithSwitch().use { context ->
 			val navigator: TopologyNavigator = context.scope.get()
 			val grid = context.getRailWayNetGrid()
 			val entry = grid.getCellAt(5, 30) as InOut
 			val exitBranch = grid.getCellAt(50, 40) as InOut
 
-			val candidates = navigator.findCandidatePaths(entry, exitBranch)
+			val candidates = navigator.switchConstrainedCandidates(entry, exitBranch)
 
 			assertThat(candidates.size).isGreaterThan(0)
 			candidates.forEach { candidate ->
@@ -176,7 +180,7 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * Expected: switchMovementCount == 2
 	 */
 	@Test
-	fun `findCandidatePaths - path through two switches - switchMovementCount is two`() {
+	fun `pathCandidateOf - path through two switches - switchMovementCount is two`() {
 		val context = DefaultEditingContext(30, 20)
 		val inOut = InOut("IN", false, Cell.SpatialType.HORIZONTAL)
 		val switch1 = RailSwitch("SW1", Cell.SpatialType.HORIZONTAL, RailSwitch.Type.SIMPLE_RIGHT_FALSE)
@@ -208,7 +212,7 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 			val navigator: TopologyNavigator = context.scope.get()
 
 			// Find path through both switches (IN → OUT via SW1 → SW2)
-			val candidates = navigator.findCandidatePaths(inOut, outMain)
+			val candidates = navigator.switchConstrainedCandidates(inOut, outMain)
 
 			assertThat(candidates.size).isGreaterThan(0)
 			// The path IN→SW1→SW2→OUT crosses exactly 2 switches
@@ -228,7 +232,7 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * each with switchMovementCount == 1.
 	 */
 	@Test
-	fun `findCandidatePaths - two exit candidates - both have switchMovementCount one`() {
+	fun `pathCandidateOf - two exit candidates - both have switchMovementCount one`() {
 		TestTopologies.yJunctionWithSwitch().use { context ->
 			val navigator: TopologyNavigator = context.scope.get()
 			val grid = context.getRailWayNetGrid()
@@ -236,8 +240,8 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 			val exitMain = grid.getCellAt(55, 30) as InOut
 			val exitBranch = grid.getCellAt(50, 40) as InOut
 
-			val toMain = navigator.findCandidatePaths(entry, exitMain)
-			val toBranch = navigator.findCandidatePaths(entry, exitBranch)
+			val toMain = navigator.switchConstrainedCandidates(entry, exitMain)
+			val toBranch = navigator.switchConstrainedCandidates(entry, exitBranch)
 
 			assertThat(toMain.size).isGreaterThan(0)
 			assertThat(toBranch.size).isGreaterThan(0)
@@ -248,23 +252,25 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	}
 
 	// ========================================================================
-	// sections mirror findAllTopologicalPaths
+	// sections mirror findAllSwitchConstrainedPaths
 	// ========================================================================
 
 	/**
 	 * The sections in each PathCandidate must be identical to the corresponding
-	 * list returned by findAllTopologicalPaths.
+	 * list returned by findAllSwitchConstrainedPaths. What the zip pins is the helper's pass-through
+	 * and ordering — the candidate sections come straight from that same raw listing — not an
+	 * independent enumeration of the routes.
 	 */
 	@Test
-	fun `findCandidatePaths - sections match findAllTopologicalPaths output`() {
+	fun `pathCandidateOf - sections match findAllSwitchConstrainedPaths output`() {
 		TestTopologies.yJunctionWithSwitch().use { context ->
 			val navigator: TopologyNavigator = context.scope.get()
 			val grid = context.getRailWayNetGrid()
 			val entry = grid.getCellAt(5, 30) as InOut
 			val exitMain = grid.getCellAt(55, 30) as InOut
 
-			val rawPaths = navigator.findAllTopologicalPaths(entry, exitMain)
-			val candidates = navigator.findCandidatePaths(entry, exitMain)
+			val rawPaths = navigator.findAllSwitchConstrainedPaths(entry, exitMain)
+			val candidates = navigator.switchConstrainedCandidates(entry, exitMain)
 
 			assertThat(candidates).hasSize(rawPaths.size)
 			candidates.zip(rawPaths).forEach { (candidate, raw) ->
@@ -282,14 +288,14 @@ class PathCandidateCostTest : CommonKoinTestBase() {
 	 * A dispatcher can attach its own value using PathCandidate.copy().
 	 */
 	@Test
-	fun `findCandidatePaths - conflictRiskWeight defaults to zero and is updatable via copy`() {
+	fun `pathCandidateOf - conflictRiskWeight defaults to zero and is updatable via copy`() {
 		TestTopologies.simpleLinearPath().use { context ->
 			val navigator: TopologyNavigator = context.scope.get()
 			val grid = context.getRailWayNetGrid()
 			val inOutA = grid.getCellAt(1, 1) as InOut
 			val inOutB = grid.getCellAt(5, 5) as InOut
 
-			val candidates = navigator.findCandidatePaths(inOutA, inOutB)
+			val candidates = navigator.switchConstrainedCandidates(inOutA, inOutB)
 			assertThat(candidates).hasSize(1)
 
 			// Static layer always provides 0.0

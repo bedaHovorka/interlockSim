@@ -769,7 +769,8 @@ class DefaultPathReservationService(
 		start: PathSeparator,
 		target: PathSeparator,
 		maxDepth: Int
-	): Boolean = targetDiscovery.isPathAvailableFor(start, target, maxDepth, ownerTrainId = null)
+	): Boolean =
+		targetDiscovery.isPathAvailableFor(start, target, maxDepth, ownerTrainId = null, failFastOverBudget = true)
 
 	override fun reservePathToAnyNextSemaphore(
 		trainId: String,

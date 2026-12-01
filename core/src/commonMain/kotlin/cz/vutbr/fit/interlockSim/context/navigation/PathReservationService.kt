@@ -447,6 +447,8 @@ interface PathReservationService :
 	 * @param target Target path separator
 	 * @param maxDepth Maximum search depth for path finding (default: [DEFAULT_MAX_PATH_DEPTH])
 	 * @return true if at least one free path exists, false otherwise
+	 * @throws cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException when the route search
+	 *   ran over its node budget, so the availability is unknown (Issue #1466: fail fast, never "blocked")
 	 */
 	fun isPathAvailable(
 		start: PathSeparator,
@@ -665,6 +667,10 @@ interface PathReservationService :
 	 * waitUntil(pathFree)  // Wait until path becomes free
 	 * ```
 	 *
+	 * Fails fast over budget (Issue #1466): an over-budget route search throws out of the condition, so
+	 * the waiting process fails and the run ends as a process failure (Issue #1112) instead of waiting
+	 * forever.
+	 *
 	 * ## Null Handling
 	 *
 	 * Unlike `reservePathToAnyNextSemaphore()`, this method accepts nullable `next`:
@@ -674,6 +680,8 @@ interface PathReservationService :
 	 * @param start Starting path separator
 	 * @param next First track section after start (null if none exists)
 	 * @return true if path exists and is available (all blocks FREE), false otherwise
+	 * @throws cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException when a route search
+	 *   to a next target ran over its node budget, so the availability is unknown (Issue #1466)
 	 * @see isPathAvailable
 	 * @see reservePathToAnyNextSemaphore
 	 */
