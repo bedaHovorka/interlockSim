@@ -35,7 +35,8 @@ import kotlin.test.Test
  * cost first", ties in the bounded search's order).
  *
  * The values were recorded on the code before the fold of `DefaultRouteFinder` into
- * [TopologyNavigator.findAllSwitchConstrainedPaths] (base 91d1c5fe) and must stay equal after it: a
+ * [TopologyNavigator.findAllSwitchConstrainedPaths] (base f50ee982, the #1466 head before the
+ * fold; its pre-rebase twin 91d1c5fe is reflog-only) and must stay equal after it: a
  * change here also shows in the #895 bracket. A route is written as its cost and the names of the
  * nodes it passes, `from` and `to` included. Praha (station variant) has 30 pairs with routes and up
  * to 16 routes per pair, so each of its pairs is pinned by route count, the ordered costs (whole numbers:
@@ -195,16 +196,15 @@ class InOutCandidateOrderPinTest : CommonKoinTestBase() {
 		return hash.toString(HEX_RADIX).padStart(DIGEST_LENGTH, '0')
 	}
 
-	/** The cost of a described route as a whole number ("11.0 A>B" gives "11"). */
-	private fun wholeCost(route: String): String =
-		route
-			.substringBefore(' ')
-			.toDouble()
-			.toInt()
-			.toString()
+	/** The element-count cost of a described route ("11.0 A>B" gives "11"); rejects fractions. */
+	private fun wholeElementCountCost(route: String): String {
+		val cost = route.substringBefore(' ').toDouble()
+		require(cost.rem(1.0) == 0.0) { "expected a whole element-count cost, got $cost" }
+		return cost.toInt().toString()
+	}
 
 	private fun summary(routes: List<String>): String {
-		val costs = routes.joinToString(",") { wholeCost(it) }
+		val costs = routes.joinToString(",") { wholeElementCountCost(it) }
 		return "${routes.size} [$costs] ${fnv1a64(routes.joinToString(" | "))}"
 	}
 
