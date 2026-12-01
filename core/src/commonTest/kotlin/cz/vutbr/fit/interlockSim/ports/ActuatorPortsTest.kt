@@ -388,6 +388,7 @@ class ActuatorPortsTest {
 				is RouteRequestResult.GeometricallyImpossible -> "geometrically-impossible"
 				is RouteRequestResult.DivergesFromHeldRoute -> "diverges-from-held-route"
 				is RouteRequestResult.UnresolvedEndpoint -> "unresolved-endpoint"
+				is RouteRequestResult.UnknownTrain -> "unknown-train"
 			}
 		assertThat(describe(RouteRequestResult.Reserved("T1", 3))).isEqualTo("reserved")
 		assertThat(describe(RouteRequestResult.NoRouteExists("A", "B"))).isEqualTo("no-route")
@@ -403,6 +404,7 @@ class ActuatorPortsTest {
 			.isEqualTo("diverges-from-held-route")
 		assertThat(describe(RouteRequestResult.UnresolvedEndpoint("Nope")))
 			.isEqualTo("unresolved-endpoint")
+		assertThat(describe(RouteRequestResult.UnknownTrain("T9"))).isEqualTo("unknown-train")
 	}
 
 	@Test

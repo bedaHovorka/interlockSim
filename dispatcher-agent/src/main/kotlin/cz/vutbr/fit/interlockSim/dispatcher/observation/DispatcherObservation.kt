@@ -277,7 +277,8 @@ sealed interface AppliedOutcome {
 	 * route, mismatched entry signal, unknown name, un-clearable signal — fix the request, like
 	 * [NoRoute]/[OriginNotContiguous]). [reason] is the kernel's prose, fed back to the model.
 	 *
-	 * Not produced on the production `request_route` path (which uses `requestRouteByEndpoints`);
+	 * Not produced on the production `request_route` path (the one body of
+	 * `DefaultNetworkActuatorPort.requestRoute`, Issue #1459);
 	 * see [cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode.CONDITION_FAILED].
 	 */
 	data class ConditionFailed(
@@ -391,7 +392,9 @@ sealed interface AppliedOutcome {
 	/**
 	 * The decision was dropped because [NetworkActuatorPort] threw an
 	 * [IllegalArgumentException] (e.g. the LLM hallucinated an endpoint name that
-	 * doesn't exist in this station). The command was **not** applied.
+	 * doesn't exist in this station), or because the port refused a route for a train that is
+	 * neither queued nor active (`RouteRequestResult.UnknownTrain`, Issue #1459). The command was
+	 * **not** applied.
 	 */
 	data class DroppedInvalid(
 		/** Tool name that produced the command (e.g. `"request_route"`, `"cancel_route"`). */
