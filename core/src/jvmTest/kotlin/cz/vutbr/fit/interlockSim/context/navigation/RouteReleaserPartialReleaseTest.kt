@@ -268,6 +268,41 @@ class RouteReleaserPartialReleaseTest : PathReservationServiceTestBase() {
 		}
 	}
 
+	@Test
+	fun `only the refused release is flagged refused, at the switch its occupied head ends at (Issue 1258 row 1)`() {
+		reserveWithUntrimmableHead()
+
+		val first = service.releasePathDetailed("train1")
+		val retry = service.releasePathDetailed("train1")
+
+		listOf(first, retry).forEach { release ->
+			assertThat(release.refused, "a refusal is flagged").isTrue()
+			assertThat(release.refusedAt, "where the route cannot be cut").isSameInstanceAs(findSwitchByName("swX"))
+		}
+	}
+
+	@Test
+	fun `an approach-lock deferral that cannot cut yet is not refused (Issue 1258 row 2)`() {
+		reserveStandingOnFirstBlock()
+
+		val release = service.releasePathDetailed("train1")
+
+		assertThat(release.deferred, "kept by the deferral").isNotEmpty()
+		assertThat(release.refused, "a deferral is not a refusal").isFalse()
+		assertThat(release.refusedAt, "no refusal point").isNull()
+	}
+
+	@Test
+	fun `a partial release is not refused (Issue 1258 row 3)`() {
+		val blocks = reserveWithSpannedHead()
+
+		val release = service.releasePathDetailed("train1")
+
+		assertThat(release.released, "the freed tail").isEqualTo(blocks.drop(3))
+		assertThat(release.refused, "a partial release is not a refusal").isFalse()
+		assertThat(release.refusedAt, "no refusal point").isNull()
+	}
+
 	/**
 	 * Reserves A→B and books train1 onto k2 (s1-swX) while k1 behind it stays RESERVED: a shape the
 	 * kernel does not produce in a run, built only to put an approach-locked block into the kept set.

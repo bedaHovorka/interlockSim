@@ -184,7 +184,8 @@ internal class RouteReleaser(
 	/**
 	 * The refused detailed release (Issue #1242): the PathInfo cannot be trimmed past the blocks the
 	 * train stands on, so nothing changes -- no signal reset, no booking window, no block or PathInfo
-	 * change -- and the whole route is reported as deferred.
+	 * change -- and the whole route is reported as deferred. The only producer of
+	 * [PathRelease.refused] (Issue #1258), with the separator the occupied head ends at.
 	 */
 	private fun refuseUntrimmable(
 		trainId: String,
@@ -196,7 +197,8 @@ internal class RouteReleaser(
 				"the train stands on (${kept.size} kept), so nothing was freed, no signal was reset and the " +
 				"whole route stays reserved (Issue #1050, #1242)"
 		}
-		return PathRelease(emptyList(), blocks)
+		val refusedAt = registry.pathInfoEndAfter(trainId, blocks.filter(::isTrainOnBlock))?.boundary
+		return PathRelease(emptyList(), blocks, refused = true, refusedAt = refusedAt)
 	}
 
 	/**
