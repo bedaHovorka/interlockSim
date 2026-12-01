@@ -40,11 +40,11 @@ class CodeBuiltContextNameCheckTest : CommonKoinTestBase() {
 		// blank switch at (30,30); the actuator port's separate switch and semaphore maps never saw it.
 		val lane =
 			lane(
-				SEMAPHORE_BEFORE_AT to RailSemaphore(BLANK_SWITCH_NAME, true, Cell.SpatialType.HORIZONTAL),
+				EARLIER_NODE_AT to RailSemaphore(BLANK_SWITCH_NAME, true, Cell.SpatialType.HORIZONTAL),
 				BLANK_SWITCH_AT to blankSwitch()
 			)
 
-		assertContextFails(lane, BLANK_SWITCH_NAME, BLANK_SWITCH_AT, SEMAPHORE_BEFORE_AT)
+		assertContextFails(lane, BLANK_SWITCH_NAME, BLANK_SWITCH_AT, EARLIER_NODE_AT)
 	}
 
 	@Test
@@ -71,9 +71,9 @@ class CodeBuiltContextNameCheckTest : CommonKoinTestBase() {
 	fun anExplicitSwitchNamedItsOwnPositionFormNextToABlankSwitchBuildsTheContext() {
 		// An explicit name equal to the switch's OWN position form is no clash, and neither is the
 		// generated name of another blank switch next to it.
-		val ownPositionName = GeneratedElementName.switchAt(SEMAPHORE_BEFORE_AT)
+		val ownPositionName = GeneratedElementName.switchAt(EARLIER_NODE_AT)
 		lane(
-			SEMAPHORE_BEFORE_AT to RailSwitch(ownPositionName, Cell.SpatialType.HORIZONTAL, RailSwitch.Type.SIMPLE_RIGHT_FALSE),
+			EARLIER_NODE_AT to RailSwitch(ownPositionName, Cell.SpatialType.HORIZONTAL, RailSwitch.Type.SIMPLE_RIGHT_FALSE),
 			BLANK_SWITCH_AT to blankSwitch()
 		).use { DefaultSimulationContext.fromEditingContext(it, get()) }
 			.tracked()
@@ -131,7 +131,7 @@ class CodeBuiltContextNameCheckTest : CommonKoinTestBase() {
 
 		/** The generated form of [BLANK_SWITCH_AT]: the name every clash test gives another node. */
 		val BLANK_SWITCH_NAME = GeneratedElementName.switchAt(BLANK_SWITCH_AT)
-		val SEMAPHORE_BEFORE_AT = Point(10, 30)
+		val EARLIER_NODE_AT = Point(10, 30)
 		val SEMAPHORE_AFTER_AT = Point(45, 30)
 
 		/** The fix the code-built rejection names. */

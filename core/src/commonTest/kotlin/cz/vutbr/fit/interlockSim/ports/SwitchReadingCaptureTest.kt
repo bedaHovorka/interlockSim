@@ -144,7 +144,7 @@ class SwitchReadingCaptureTest : CommonKoinTestBase() {
 		/** The generated form of [BLANK_AT], held explicitly by the switch at [EXPLICIT_AT]. */
 		val COLLISION_NAME = GeneratedElementName.switchAt(BLANK_AT)
 
-		/** The rejection's tail, shared with the actuator's construction diagnostic (Issue #1473). */
+		/** The rejection's tail, shared with the code-built context rejection (NodeNameCheck.CODE_FIX). */
 		const val FIX_HINT = "explicit name in code or move it to another position"
 
 		/** The position label of the generated-name diagnostics, `(<x>,<y>)`. */

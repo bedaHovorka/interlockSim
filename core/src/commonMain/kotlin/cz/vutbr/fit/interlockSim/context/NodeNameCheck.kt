@@ -48,7 +48,8 @@ internal object NodeNameCheck {
 	/**
 	 * Fails with an [IllegalArgumentException] naming both positions and [fix] when a name of
 	 * [generatedNames] (position → generated name) is also the name of a NodeCell of the editing
-	 * [grid] at another position. The outcome does not depend on the scan order.
+	 * [grid] at another position. Whether any clash is reported does not depend on the scan
+	 * order; when several exist, the x-outer scan names the first.
 	 */
 	fun requireGeneratedNamesUnique(
 		grid: RailwayNetGrid<*>,
