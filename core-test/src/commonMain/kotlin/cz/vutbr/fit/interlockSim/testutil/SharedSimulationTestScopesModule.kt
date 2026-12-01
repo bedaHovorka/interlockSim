@@ -64,7 +64,7 @@ val sharedSimulationTestScopesModule: Module =
 			}
 
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 		}
 
@@ -115,7 +115,7 @@ val sharedSimulationTestScopesModule: Module =
 			}
 
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 
 			scoped<CollisionDetectionService> {
