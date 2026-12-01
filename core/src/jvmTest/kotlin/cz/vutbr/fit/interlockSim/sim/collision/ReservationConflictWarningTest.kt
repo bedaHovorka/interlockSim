@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.sim.Interlocking
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -125,6 +126,51 @@ class ReservationConflictWarningTest : KoinTestBase() {
 		assertThat(conflict.conflictingTrainId).isEqualTo("TrainConflictA")
 		// The conflicting block must be identified (SP2 requirement)
 		assertThat(conflict.conflictingBlock).isNotNull()
+	}
+
+	/**
+	 * Issue #1460: the run-end flush is internal to `:core` now (`RunEndContentionFlush`, held by
+	 * `DefaultPathReservationService`), so `DefaultSimulationContext.run` reaches it through the
+	 * concrete service of the production wiring. This pins that the wiring still delivers it: a
+	 * contention unresolved at the end gives exactly one block event with `atRunEnd = true`, so a future
+	 * decorator around the service that loses the flush fails here.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("An unresolved contention delivers exactly one run-end ReservationConflictDetected (#1460)")
+	fun unresolvedContentionDeliversExactlyOneRunEndBlockEvent() {
+		val ctx = TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
+		context = ctx
+		val inOuts = ctx.getInOuts()
+		val conflicts = mutableListOf<BlockEvent.ReservationConflictDetected>()
+		ctx.onBlockEvent { event -> if (event is BlockEvent.ReservationConflictDetected) conflicts.add(event) }
+		val reservationService = ctx.getRoutingServices().getPathReservationService()
+
+		val process =
+			object : Interlocking(ctx) {
+				override suspend fun iteration() {
+					val inA = inOuts.first { it.name == "A" }
+					val inB = inOuts.first { it.name == "B" }
+					assertThat(reservationService.reservePath("TrainHolder", inA, inB))
+						.isInstanceOf(PathReservationService.ReservationResult.Success::class)
+					assertThat(reservationService.reservePath("TrainBlocked", inA, inB))
+						.isInstanceOf(PathReservationService.ReservationResult.AllPathsBlocked::class)
+					env.stop()
+				}
+
+				override suspend fun interLoopSleep() {
+					terminate()
+				}
+			}
+
+		ctx.setMainProcess(process)
+		ctx.run()
+
+		assertThat(conflicts).hasSize(1)
+		val conflict = conflicts.single()
+		assertThat(conflict.atRunEnd).isEqualTo(true)
+		assertThat(conflict.trainId).isEqualTo("TrainBlocked")
+		assertThat(conflict.conflictingTrainId).isEqualTo("TrainHolder")
 	}
 
 	// ------------------------------------------------------------------

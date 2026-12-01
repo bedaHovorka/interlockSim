@@ -22,8 +22,8 @@ private val logger: KLogger = registryLogger
  *
  * ## The claim's purpose
  *
- * [SwitchClaim.isFlank] marks FLANK protection (Issue #1076 review). A facade `lockRouteAtomic`
- * grant locks `route.flank` switches that protect a route the switch is NOT adjacent to (see
+ * [SwitchClaim.isFlank] marks FLANK protection (Issue #1076 review). A flank grant locks `route.flank`
+ * switches that protect a route the switch is NOT adjacent to (see
  * `docs/INTERLOCKING_SCOPE_LIMITATIONS.md` §B2). The "owner holds no block bounded by it" staleness
  * rule of [isStaleSwitchOwnership] is unsound for such a switch -- a live flank grant has no adjacent
  * block by definition -- so a flank claim is never stale while it stands. Owner and purpose live in
@@ -33,9 +33,15 @@ private val logger: KLogger = registryLogger
  * -- the table cannot tell whether the earlier flank route is still live, so it keeps the
  * conservative answer. The same rule promotes the train's own plain claim to a flank claim when a
  * later route registers the switch as flank. The one exception to "flank until release" is a
- * rolled-back route's promotion: the facade, which knows the claim was plain before its failed
+ * rolled-back route's promotion: the writer, which knows the claim was plain before its failed
  * route, undoes it with [demoteFlankClaim] (Issue #1218). A claim that was already a flank claim
  * is never promoted, so it is never demoted.
+ *
+ * **No production writer since Issue #1460.** The four-condition interlocking facade, the only code
+ * that registered flank claims, was deleted. The flank machinery ([registerFlankSwitches],
+ * [demoteFlankClaim], the flank exemption of [isStaleSwitchOwnership]) stays as the kernel side of
+ * flank protection on the service path (Goal 4, #1501, which reuses [registerFlankSwitches]), pinned
+ * by its tests until that writer exists.
  *
  * **NOT thread-safe**, like the registry.
  *

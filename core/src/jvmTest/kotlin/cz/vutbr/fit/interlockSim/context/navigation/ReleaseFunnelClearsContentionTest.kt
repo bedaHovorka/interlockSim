@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test
  * [ReservationContentionTracker] behind the service, through its `clearBlockedTracking` callback.
  *
  * `RouteReleaserTest` pins that callback only against recording fakes, and the service API offers no
- * unambiguous pin: [PathReservationService.flushUnresolvedConflicts] is destructive and drops
+ * unambiguous pin: [RunEndContentionFlush.flushUnresolvedConflicts] is destructive and drops
  * ownerless events, so an entry's absence at flush time cannot tell a funnel clear from the drop
  * itself. These tests read the real tracker non-destructively through
  * [ReservationContentionTracker.blockedTrainIds] instead, so a mis-wired or no-op callback fails them.
