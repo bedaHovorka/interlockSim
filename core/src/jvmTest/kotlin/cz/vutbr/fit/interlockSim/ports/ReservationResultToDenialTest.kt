@@ -15,6 +15,8 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.Block
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ClaimedSwitchPosition
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.GeometricFailure
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChange
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChangeKind
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
@@ -246,8 +248,68 @@ class ReservationResultToDenialTest {
 							alternatives = listOf("doB2")
 						)
 					)
+				),
+				preconditionRow(
+					"PreconditionChanged (origin)",
+					PreconditionChange(PreconditionChangeKind.ORIGIN, "S1"),
+					ConflictElement(ConflictKind.ENDPOINT, "S1")
+				),
+				preconditionRow(
+					"PreconditionChanged (section)",
+					PreconditionChange(PreconditionChangeKind.SECTION, "(1,1)-(2,1)", holder = "T2"),
+					ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)", holder = "T2"),
+					blockedBy = listOf("T2")
+				),
+				preconditionRow(
+					"PreconditionChanged (switch)",
+					PreconditionChange(
+						PreconditionChangeKind.SWITCH,
+						"V3",
+						holder = "T3",
+						held = RailSwitch.Conf.MAIN,
+						required = RailSwitch.Conf.BRANCH
+					),
+					ConflictElement(
+						ConflictKind.SWITCH,
+						"V3",
+						holder = "T3",
+						held = RailSwitch.Conf.MAIN,
+						required = RailSwitch.Conf.BRANCH
+					),
+					blockedBy = listOf("T3")
+				),
+				preconditionRow(
+					"PreconditionChanged (route)",
+					PreconditionChange(PreconditionChangeKind.ROUTE, "A-B"),
+					ConflictElement(ConflictKind.ROUTE, "A-B")
 				)
 			)
+
+		/** A precondition refusal at N=7, D=9 (Issue #1465): the change maps to `conflictAt`, a holder to `blockedBy`. */
+		private fun preconditionRow(
+			label: String,
+			change: PreconditionChange,
+			conflictAt: ConflictElement,
+			blockedBy: List<String> = emptyList()
+		) = Row(
+			label,
+			{ ReservationResult.PreconditionChanged(7L, 9L, change, "Precondition changed between tick 7 and tick 9: x") },
+			RouteRequestResult.PreconditionChanged(
+				"T1",
+				"A",
+				"B",
+				7L,
+				9L,
+				Denial.PreconditionChanged(
+					DenialCode.PRECONDITION_CHANGED,
+					"Precondition changed between tick 7 and tick 9: x",
+					blockedBy = blockedBy,
+					conflictAt = conflictAt,
+					n = 7L,
+					d = 9L
+				)
+			)
+		)
 
 		@JvmStatic
 		fun samples(): List<Arguments> = rows.map { Arguments.of(Named.of(it.label, it.result), it.expected) }

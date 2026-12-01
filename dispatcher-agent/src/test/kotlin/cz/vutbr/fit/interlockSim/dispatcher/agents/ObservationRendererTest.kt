@@ -868,6 +868,34 @@ class ObservationRendererTest {
 		}
 	}
 
+	// ── Issue #1465: the compact history line for a stale plan ──
+
+	@Nested
+	@DisplayName("Issue #1465 — PreconditionChanged in RECENT TICKS")
+	inner class PreconditionChangedHistory {
+		@Test
+		@DisplayName("the history line names the code and the reason")
+		fun historyLineNamesCodeAndReason() {
+			val outcome =
+				AppliedOutcome.PreconditionChanged(
+					trainId = "T-1465",
+					fromEndpointName = "zA",
+					toEndpointName = "doB1",
+					reason = "Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'",
+					id = CommandId(41L),
+					tickIndex = 41L
+				)
+			val record = RendererFixtures.history.last().copy(outcomes = listOf(outcome))
+
+			val output = CompactTextRenderer().render(ctx.copy(history = listOf(record)))
+
+			assertThat(output).contains(
+				"request_route T-1465 -> doB1 : PRECONDITION_CHANGED — Precondition changed between tick 7 " +
+					"and tick 9: section (1,1)-(2,1) is held by train 'T-2'"
+			)
+		}
+	}
+
 	// ── Issue #973: the compact history line for an unresolved endpoint ──
 
 	@Nested

@@ -110,8 +110,9 @@ sealed interface Denial {
 	}
 
 	/**
-	 * A command planned on snapshot [n] whose precondition no longer holds at drain [d] (#1465; the
-	 * changed element's shape is pending #1467).
+	 * A command planned on snapshot [n] whose precondition no longer holds at drain [d] (#1465). The
+	 * changed element is [conflictAt], which is required: the route origin ([ConflictKind.ENDPOINT]), a
+	 * section ([ConflictKind.SECTION]), a switch ([ConflictKind.SWITCH]) or the route ([ConflictKind.ROUTE]).
 	 *
 	 * @property n the tick of the snapshot the command was planned on
 	 * @property d the tick of the drain
@@ -127,6 +128,7 @@ sealed interface Denial {
 	) : Denial {
 		init {
 			requireSubtype(code, DenialSubtype.PRECONDITION_CHANGED)
+			require(conflictAt != null) { "A precondition-changed denial names the changed element" }
 		}
 	}
 

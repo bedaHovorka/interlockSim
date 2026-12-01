@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.context.RouteFinder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.PreconditionChanged
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
@@ -196,6 +197,13 @@ class DefaultPathReservationService(
 			screen = candidateScreen
 		)
 
+	/** The commit-time re-check of a planned route (Issue #1465); read-only. */
+	private val preconditionRecheck = PreconditionRecheck(registry, candidateScreen)
+
+	/** Only the candidate that runs over [planned]'s sections, or every candidate without a plan (Issue #1465). */
+	private fun List<List<TrackSection>>.restrictedTo(planned: PlannedRoute?): List<List<TrackSection>> =
+		if (planned == null) this else filter(planned::matches)
+
 	private fun findCandidatePaths(
 		trainId: String,
 		start: DynamicPathSeparator,
@@ -281,6 +289,22 @@ class DefaultPathReservationService(
 	}
 
 	/**
+	 * See [PathReservationService.reservePlannedPath] (Issue #1465): the entry work of [reservePath] (the
+	 * announcement and the stale-holding expiry, so the re-check reads the state after the entry's own
+	 * expiry), then the internal [reservePath] with the plan.
+	 */
+	override fun reservePlannedPath(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		planned: PlannedRoute
+	): PathReservationService.ReservationResult {
+		announceRouteRequest(trainId)
+		expireStaleReservations(exceptTrainId = trainId)
+		return reservePath(trainId, start, target, DEFAULT_MAX_PATH_DEPTH, topologicalPaths = null, planned = planned)
+	}
+
+	/**
 	 * Announce one public route request ([reservePath], [reservePathToAny] or
 	 * [reservePathToAnyNextSemaphore]) for the run's performance row (Issue #1306, Goal 6 SP8). Called
 	 * once per public call; the internal per-target attempts never call it.
@@ -311,7 +335,8 @@ class DefaultPathReservationService(
 		start: DynamicPathSeparator,
 		target: DynamicPathSeparator,
 		maxDepth: Int,
-		topologicalPaths: Lazy<List<List<TrackSection>>>?
+		topologicalPaths: Lazy<List<List<TrackSection>>>?,
+		planned: PlannedRoute? = null
 	): PathReservationService.ReservationResult {
 		// Step 0 (Issue #1188): a route runs signal-to-signal, so a non-oriented start (a switch)
 		// is refused here, before any block is reserved or registered -- see
@@ -319,6 +344,9 @@ class DefaultPathReservationService(
 		candidateScreen.rejectNonOrientedStart(trainId, start, "reservePath")?.let { return it }
 		// Step 0 (Issue #1200): the END-side twin -- a route can only end at a semaphore or an InOut.
 		candidateScreen.rejectNonOrientedEnd(trainId, target, "reservePath")?.let { return it }
+		// Issue #1465: a planned request re-checks its precondition against live state, before anything else
+		// can refuse it, so the refusal carries N and D. `null` for every request without a plan.
+		planned?.let { preconditionRecheck.firstChange(trainId, start, it) }?.let { return it }
 
 		// Step 0 (Issue #893, task A-R1): a route may only start where the train actually is.
 		// Checked BEFORE candidate-path discovery so it also governs the already-owned
@@ -326,10 +354,10 @@ class DefaultPathReservationService(
 		// this train can never reach.
 		candidateScreen.rejectNonContiguousStart(trainId, start)?.let { return it }
 
-		val candidatePaths = findCandidatePaths(trainId, start, target, maxDepth, topologicalPaths)
+		val candidatePaths = findCandidatePaths(trainId, start, target, maxDepth, topologicalPaths).restrictedTo(planned)
 
 		if (candidatePaths.isEmpty()) {
-			return classifyZeroCandidates(trainId, start, target, maxDepth)
+			return classifyZeroCandidates(trainId, start, target, maxDepth, planned)
 		}
 
 		// Tracks the first blocked (block, owningTrain) pair across all candidate paths, so
@@ -673,7 +701,8 @@ class DefaultPathReservationService(
 	 * the navigator does not cache (`cacheRoutes = false`), so this repeats the search, and over budget a
 	 * second WARN line and budget event follow. Runs only after zero candidates, so no grant changes.
 	 * The inconclusive refusal lists the signals facing the train from [start] as alternatives (a
-	 * shorter hop); an InOut start has none.
+	 * shorter hop); an InOut start has none. With a [planned] route (Issue #1465) the empty list is
+	 * the restricted one, so the answer is the plan's ROUTE change, without a search.
 	 *
 	 * The producer assumption (PR #1552 review, Copilot thread PRRT_kwDOQyJ9Cc6-alOv): candidates for an
 	 * InOut pair come from the injected [routeFinder], and the zero-candidate verdict re-queries the
@@ -690,8 +719,11 @@ class DefaultPathReservationService(
 		trainId: String,
 		start: DynamicPathSeparator,
 		target: DynamicPathSeparator,
-		maxDepth: Int
+		maxDepth: Int,
+		planned: PlannedRoute?
 	): PathReservationService.ReservationResult {
+		// Issue #1465: the planned sections are no live candidate of the pair.
+		planned?.let { return preconditionRecheck.routeChange(trainId, it, separatorLabel(start), separatorLabel(target)) }
 		val search =
 			if (start is DynamicInOut && target is DynamicInOut) {
 				navigator.routeSearch(start.staticRef, target.staticRef, DEFAULT_MAX_PATH_DEPTH)
@@ -975,7 +1007,7 @@ class DefaultPathReservationService(
 					lastResult = recordBlocked(lastResult, attemptCount)
 					continue
 				}
-				is PathReservationService.ReservationResult.Conflict -> {
+				is PathReservationService.ReservationResult.Conflict, is PreconditionChanged -> {
 					// Conflict indicates serious error, don't try other paths
 					logger.warn {
 						"reservePathToAnyNextSemaphore: Conflict detected, aborting: $result"
@@ -1253,6 +1285,8 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+				// Issue #1465: unreachable, this loop passes no precondition (only reservePlannedPath does).
+				is PreconditionChanged -> return result
 				is PathReservationService.ReservationResult.NonContiguousStart -> {
 					// The start is unusable for this train (Issue #893); every remaining target
 					// shares it, so continuing would repeat the same rejection once per target

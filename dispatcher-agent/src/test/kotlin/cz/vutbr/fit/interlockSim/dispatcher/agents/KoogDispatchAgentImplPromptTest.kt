@@ -410,4 +410,27 @@ class KoogDispatchAgentImplPromptTest {
 			"request_route for \"T-1\" (Nope -> InOut-B): REFUSED — endpoint 'Nope' does not exist on this network."
 		)
 	}
+
+	// ── Issue #1465: a stale plan refused at the drain carries the kernel's reason verbatim ─────────
+
+	@Test
+	@DisplayName("PreconditionChanged carries the precondition reason verbatim")
+	fun preconditionChangedCarriesTheReasonVerbatim() {
+		val prompt =
+			promptFor(
+				AppliedOutcome.PreconditionChanged(
+					trainId = "T-1",
+					fromEndpointName = "zA",
+					toEndpointName = "doB1",
+					reason = "Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'",
+					id = CommandId(1L),
+					tickIndex = 1L
+				)
+			)
+
+		assertThat(prompt).contains(
+			"request_route for \"T-1\" (zA -> doB1): REFUSED — the state changed since this route was planned: " +
+				"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'"
+		)
+	}
 }

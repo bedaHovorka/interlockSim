@@ -310,6 +310,23 @@ sealed interface AppliedOutcome {
 	) : AppliedOutcome
 
 	/**
+	 * `request_route` was planned on an earlier snapshot and a precondition it needs no longer held at the
+	 * drain (Issue #1465): the origin, a section, a switch or the route changed. Nothing was reserved.
+	 * Retrying the identical plan is futile; the agent has to plan again on a fresh snapshot.
+	 *
+	 * Unreachable today: no applier passes a precondition yet.
+	 */
+	data class PreconditionChanged(
+		val trainId: String,
+		val fromEndpointName: String,
+		val toEndpointName: String,
+		/** The denial's English detail, naming N, D and the changed element. */
+		val reason: String,
+		override val id: CommandId,
+		override val tickIndex: Long
+	) : AppliedOutcome
+
+	/**
 	 * `cancel_route` completed; [anyReleased] is `true` if at least one block was released.
 	 *
 	 * [deferredBlockIds] non-empty (Issue #1050) means the release is not complete: every block not

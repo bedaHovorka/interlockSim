@@ -120,6 +120,16 @@ internal class RouteCandidateScreen(
 	): Boolean = block.occupant?.name == trainId
 
 	/**
+	 * The predicate of [rejectNonContiguousStart], without its logging or its result (Issue #1465): an
+	 * empty footprint passes vacuously, otherwise [start] must bound a footprint block. The precondition
+	 * re-check of a planned route reads it.
+	 */
+	internal fun isContiguousStart(
+		trainId: String,
+		start: DynamicPathSeparator
+	): Boolean = footprintOf(trainId).let { it.isEmpty() || it.any { block -> start in block.ends() } }
+
+	/**
 	 * The contiguity invariant (Issue #893, task A-R1): a route may only start where the
 	 * requesting train actually is.
 	 *

@@ -19,6 +19,8 @@ import assertk.assertions.isTrue
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import kotlin.test.Test
@@ -140,7 +142,8 @@ class ActuatorPortsTest {
 		override fun requestRoute(
 			trainName: String,
 			fromEndpointName: String,
-			toEndpointName: String
+			toEndpointName: String,
+			recheck: RouteRecheck?
 		): RouteRequestResult {
 			lastRouteTrainName = trainName
 			lastRouteFrom = fromEndpointName
@@ -274,7 +277,8 @@ class ActuatorPortsTest {
 		override fun requestRoute(
 			trainName: String,
 			fromEndpointName: String,
-			toEndpointName: String
+			toEndpointName: String,
+			recheck: RouteRecheck?
 		): RouteRequestResult {
 			require(trainName.isNotBlank()) { "trainName must be non-blank" }
 			require(fromEndpointName in validEndpointNames) { "Unknown endpoint: $fromEndpointName" }
@@ -391,6 +395,7 @@ class ActuatorPortsTest {
 				is RouteRequestResult.DivergesFromHeldRoute -> "diverges-from-held-route"
 				is RouteRequestResult.UnresolvedEndpoint -> "unresolved-endpoint"
 				is RouteRequestResult.UnknownTrain -> "unknown-train"
+				is RouteRequestResult.PreconditionChanged -> "precondition-changed"
 			}
 		assertThat(describe(RouteRequestResult.Reserved("T1", 3))).isEqualTo("reserved")
 		assertThat(describe(RouteRequestResult.NoRouteExists("A", "B"))).isEqualTo("no-route")
@@ -414,6 +419,24 @@ class ActuatorPortsTest {
 		assertThat(describe(RouteRequestResult.UnresolvedEndpoint("Nope")))
 			.isEqualTo("unresolved-endpoint")
 		assertThat(describe(RouteRequestResult.UnknownTrain("T9"))).isEqualTo("unknown-train")
+		assertThat(
+			describe(
+				RouteRequestResult.PreconditionChanged(
+					"T1",
+					"A",
+					"B",
+					7L,
+					9L,
+					Denial.PreconditionChanged(
+						DenialCode.PRECONDITION_CHANGED,
+						"changed",
+						conflictAt = ConflictElement(ConflictKind.ROUTE, "A-B"),
+						n = 7L,
+						d = 9L
+					)
+				)
+			)
+		).isEqualTo("precondition-changed")
 	}
 
 	@Test

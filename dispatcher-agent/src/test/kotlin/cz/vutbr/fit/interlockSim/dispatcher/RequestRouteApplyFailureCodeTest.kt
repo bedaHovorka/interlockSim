@@ -36,6 +36,8 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -764,7 +766,27 @@ class RequestRouteApplyFailureCodeTest {
 					DenialCode.DIVERGES_FROM_HELD_ROUTE
 				),
 				// Issue #1464 PR-B (ruling R2.1): the port's unknown train is UNRESOLVED_TRAIN, no longer DROPPED_INVALID.
-				Arguments.of(RouteRequestResult.UnknownTrain("T1"), null, DenialCode.UNRESOLVED_TRAIN)
+				Arguments.of(RouteRequestResult.UnknownTrain("T1"), null, DenialCode.UNRESOLVED_TRAIN),
+				// Issue #1465: a stale plan refused at the drain; a new code, so no legacy name.
+				Arguments.of(
+					RouteRequestResult.PreconditionChanged(
+						"T1",
+						"zA",
+						"doA1",
+						7L,
+						9L,
+						Denial.PreconditionChanged(
+							DenialCode.PRECONDITION_CHANGED,
+							"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T2'",
+							blockedBy = listOf("T2"),
+							conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)", "T2"),
+							n = 7L,
+							d = 9L
+						)
+					),
+					null,
+					DenialCode.PRECONDITION_CHANGED
+				)
 			)
 	}
 }

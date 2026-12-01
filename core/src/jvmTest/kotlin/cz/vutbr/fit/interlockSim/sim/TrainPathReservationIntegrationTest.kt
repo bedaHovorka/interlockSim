@@ -510,6 +510,12 @@ class TrainPathReservationIntegrationTest : KoinTestBase() {
 					// "did not reserve" outcome for this test's purpose.
 					logger.info { "Train #8 rejected: ${result2.reason}" }
 				}
+
+				is PathReservationService.ReservationResult.PreconditionChanged -> {
+					// Issue #1465: not reachable here (no precondition is passed), but a legitimate
+					// "did not reserve" outcome for this test's purpose.
+					logger.info { "Train #8 rejected: ${result2.reason}" }
+				}
 			}
 
 			// Verify first train's ownership unchanged

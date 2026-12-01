@@ -14,7 +14,11 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChange
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChangeKind
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
@@ -49,7 +53,22 @@ class FailedReservationKindTest {
 				RouteRequestResult.OriginNotContiguous("S1", "gap") to FailedReservationKind.ORIGIN_NOT_CONTIGUOUS,
 				RouteRequestResult.GeometricallyImpossible("reverse") to FailedReservationKind.GEOMETRICALLY_IMPOSSIBLE,
 				RouteRequestResult.DivergesFromHeldRoute("S2", "other") to FailedReservationKind.DIVERGES_FROM_HELD_ROUTE,
-				RouteRequestResult.UnknownTrain("T9") to FailedReservationKind.UNKNOWN_TRAIN
+				RouteRequestResult.UnknownTrain("T9") to FailedReservationKind.UNKNOWN_TRAIN,
+				// Issue #1465: a stale plan refused at the drain.
+				RouteRequestResult.PreconditionChanged(
+					"T1",
+					"S1",
+					"S2",
+					7L,
+					9L,
+					Denial.PreconditionChanged(
+						DenialCode.PRECONDITION_CHANGED,
+						"changed",
+						conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)"),
+						n = 7L,
+						d = 9L
+					)
+				) to FailedReservationKind.PRECONDITION_CHANGED
 			)
 
 		expected.forEach { (result, kind) ->
@@ -68,7 +87,13 @@ class FailedReservationKindTest {
 				ReservationResult.NonContiguousStart("S1", "gap") to FailedReservationKind.ORIGIN_NOT_CONTIGUOUS,
 				ReservationResult.GeometricallyImpossible("reverse", reverseFailure) to
 					FailedReservationKind.GEOMETRICALLY_IMPOSSIBLE,
-				ReservationResult.DivergesFromHeldRoute("S2", "other") to FailedReservationKind.DIVERGES_FROM_HELD_ROUTE
+				ReservationResult.DivergesFromHeldRoute("S2", "other") to FailedReservationKind.DIVERGES_FROM_HELD_ROUTE,
+				ReservationResult.PreconditionChanged(
+					snapshotTick = 7L,
+					drainTick = 9L,
+					change = PreconditionChange(PreconditionChangeKind.ROUTE, "S1-S2"),
+					reason = "changed"
+				) to FailedReservationKind.PRECONDITION_CHANGED
 			)
 
 		expected.forEach { (result, kind) ->

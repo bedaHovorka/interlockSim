@@ -763,6 +763,12 @@ class DispatchDecisionApplier(
 				result.denial
 			}
 			is RouteRequestResult.UnknownTrain -> reservePathForUnknownTrain(decision, result)
+			// Issue #1465: unreachable, ReservePath passes no precondition.
+			is RouteRequestResult.PreconditionChanged -> {
+				logger.warn { "ReservePath: precondition changed for ${decision.trainId}: ${result.denial.detail}" }
+				onFailedReservation(decision.trainId, result)
+				result.denial
+			}
 		}
 	}
 
@@ -922,6 +928,33 @@ class DispatchDecisionApplier(
 				handleRequestRouteUnknownTrain(decision, result, correlation)
 				result.denial
 			}
+			is RouteRequestResult.PreconditionChanged -> {
+				handleRequestRoutePreconditionChanged(decision, result, correlation)
+				result.denial
+			}
+		}
+	}
+
+	/**
+	 * Handles the [RouteRequestResult.PreconditionChanged] branch of [applyRequestRoute] (Issue #1465),
+	 * extracted for the detekt LongMethod budget. `PRECONDITION_CHANGED` is a new code, so it has no legacy
+	 * apply failure; the attached denial counts in the typed run JSON keys. The agent reads the denial's
+	 * detail verbatim.
+	 */
+	private fun handleRequestRoutePreconditionChanged(
+		decision: DispatchDecision.RequestRoute,
+		result: RouteRequestResult.PreconditionChanged,
+		correlation: CommandCorrelationMap.CommandAndTick?
+	) {
+		publishOutcome(correlation) {
+			AppliedOutcome.PreconditionChanged(
+				trainId = decision.trainName,
+				fromEndpointName = decision.fromEndpointName,
+				toEndpointName = decision.toEndpointName,
+				reason = result.denial.detail,
+				id = it.id,
+				tickIndex = it.tickIndex
+			)
 		}
 	}
 

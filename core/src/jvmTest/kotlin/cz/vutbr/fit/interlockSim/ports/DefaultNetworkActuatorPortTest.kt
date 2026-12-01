@@ -22,6 +22,8 @@ import cz.vutbr.fit.interlockSim.context.RailwayNetGrid
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathRelease
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChange
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChangeKind
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
@@ -742,7 +744,8 @@ class DefaultNetworkActuatorPortTest {
 				override fun requestRoute(
 					trainName: String,
 					fromEndpointName: String,
-					toEndpointName: String
+					toEndpointName: String,
+					recheck: RouteRecheck?
 				): RouteRequestResult = throw UnsupportedOperationException("requestRoute is not exercised by this test")
 
 				override fun releaseRoute(trainName: String): Boolean = released
@@ -1033,8 +1036,32 @@ class DefaultNetworkActuatorPortTest {
 								alternatives = listOf("doB2")
 							)
 						)
-				}
+				},
+				// Issue #1465: only reservePlannedPath answers it, but the mapping is the same one.
+				sample("PreconditionChanged", ::preconditionChangedSample)
 			)
+		}
+
+		/** The Issue #1465 row of [reservationResultSamples]: a section held by `T2`, N=7, D=9. */
+		private fun preconditionChangedSample(): Pair<PathReservationService.ReservationResult, RouteRequestResult> {
+			val change = PreconditionChange(PreconditionChangeKind.SECTION, "(1,1)-(2,1)", holder = "T2")
+			val reason = "Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T2'"
+			return PathReservationService.ReservationResult.PreconditionChanged(7L, 9L, change, reason) to
+				RouteRequestResult.PreconditionChanged(
+					"T1",
+					"A",
+					"B",
+					7L,
+					9L,
+					Denial.PreconditionChanged(
+						DenialCode.PRECONDITION_CHANGED,
+						reason,
+						blockedBy = listOf("T2"),
+						conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)", "T2"),
+						n = 7L,
+						d = 9L
+					)
+				)
 		}
 	}
 }
