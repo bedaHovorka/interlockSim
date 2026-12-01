@@ -470,6 +470,7 @@ sonarModule {
             "build/test-results/integrationTest",
             "build/test-results/docLineAnchorCheck",
             "build/test-results/dtMaxSingleSiteCheck",
+            "build/test-results/navListingCallersCheck",
         ),
     )
 }
@@ -676,14 +677,67 @@ val dtMaxSingleSiteCheck by tasks.registering(Test::class) {
     }
 }
 
+// ===========================================
+// Switch-blind listing tripwire task (Issue #1466; cloned from dtMaxSingleSiteCheck, #1377)
+// ===========================================
+// SwitchBlindListingCallersTest scans the listed main source trees of every module (a missing tree
+// fails the test loudly); those trees are otherwise no input of :core:jvmTest.
+
+val navListingCallersCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Run SwitchBlindListingCallersTest (Issue #1466) with the main source trees it scans as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.SwitchBlindListingCallersTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        kotlin
+            .jvm()
+            .compilations["test"]
+            .output.classesDirs
+    classpath = kotlin.jvm().compilations["test"].runtimeDependencyFiles
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(anchorSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("navListingScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/navListingCallersCheck"))
+        html.required.set(true)
+        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/navListingCallersCheck"))
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.DocLineAnchorTripwireTest")
     filter.excludeTestsMatching("*.DtMaxSingleSiteTripwireTest")
-    finalizedBy(docLineAnchorCheck, dtMaxSingleSiteCheck)
+    filter.excludeTestsMatching("*.SwitchBlindListingCallersTest")
+    finalizedBy(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck)
 }
 
 tasks.named("check") {
-    dependsOn(docLineAnchorCheck, dtMaxSingleSiteCheck)
+    dependsOn(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck)
 }
 
 // ===========================================

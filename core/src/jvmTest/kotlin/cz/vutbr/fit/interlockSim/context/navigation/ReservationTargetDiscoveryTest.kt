@@ -322,11 +322,11 @@ class ReservationTargetDiscoveryTest : PathReservationServiceTestBase() {
 
 				// B→A crosses the just-reserved route: available to its owner, not to another train.
 				assertThat(
-					discovery.isPathAvailableFor(b, a, DEFAULT_MAX_PATH_DEPTH, "train-owner"),
+					discovery.isPathAvailableFor(b, a, DEFAULT_MAX_PATH_DEPTH, "train-owner", failFastOverBudget = false),
 					name = "B to A for the owner"
 				).isTrue()
 				assertThat(
-					discovery.isPathAvailableFor(b, a, DEFAULT_MAX_PATH_DEPTH, null),
+					discovery.isPathAvailableFor(b, a, DEFAULT_MAX_PATH_DEPTH, null, failFastOverBudget = false),
 					name = "B to A for another train"
 				).isFalse()
 			} finally {
@@ -455,7 +455,7 @@ class ReservationTargetDiscoveryTest : PathReservationServiceTestBase() {
 			// Offer validation ran inside the discovery (Issue #1390 review round) and consumed
 			// enumerations; this pin is about evaluateTargets' laziness, so counting starts after it.
 			counting.reset()
-			val candidates = discovery.evaluateTargets(start, offers, null)
+			val candidates = discovery.evaluateTargets(start, offers, null, failFastOverBudget = false)
 			assertThat(counting.evaluations, name = "evaluations before iterating").isEqualTo(0)
 
 			val first = candidates.first()
