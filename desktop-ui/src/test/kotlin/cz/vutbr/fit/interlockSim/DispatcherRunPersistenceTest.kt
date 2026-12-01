@@ -24,8 +24,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
@@ -51,7 +54,9 @@ import org.koin.test.get
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * End-of-run persistence tests for the dispatcher run pipeline
@@ -83,6 +88,14 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 		 * naming rule `TrainJourneyEventEmitTest` records for its delivery-guard logger.
 		 */
 		const val SUMMARIES_LOGGER = "cz.vutbr.fit.interlockSim.DispatcherRunSummaries"
+
+		/**
+		 * How many counts a run JSON carries for row C1 (the kernel's whole-holding expiry acts,
+		 * Issue #1476) when the fake [MetricsCollectionService] reports [WHOLE_HOLDING_EXPIRY_ACTS] of
+		 * them. The clean-run rule joins this row into `actionsByAuthor.EXPIRY`, so the same doubling
+		 * shows in both run JSON figures.
+		 */
+		const val WHOLE_HOLDING_EXPIRY_ACTS = 3
 	}
 
 	private fun createAiContext(): DefaultSimulationContext =
@@ -195,6 +208,181 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 		DispatcherRunSummaries.finishAndPersist(context.scope, RunEndCause.MANUAL_STOP)
 
 		assertThat(DefaultRunSnapshotStore(root).readAll(root), "snapshots on disk").hasSize(1)
+	}
+
+	// ── One-shot run-end accounting (PR #1518 review, first finding) ─────────
+
+	/**
+	 * A [DispatcherRunRecorder] in front of the real one that counts the callers of the run-end
+	 * accounting, and — in the [parks] mode the racing test uses — can park the FIRST caller with
+	 * its counts already in and the snapshot not yet frozen. The parked state is the window PR
+	 * #1518's review names: a second `finishAndPersist` that completes its accounting inside this
+	 * window adds the same C1-C6 counts a second time, and the call then freezes the snapshot with
+	 * the doubled `countedAutomatics` and `actionsByAuthor`.
+	 *
+	 * Without the park the two racing callers are a few microseconds apart and the interleaving the
+	 * finding names is too unlikely to reproduce; the park turns it into a deterministic red run.
+	 * The sequential test uses the counting, non-parking mode.
+	 */
+	private class ParkingRunEndRecorder(
+		private val delegate: DispatcherRunRecorder,
+		private val parks: Boolean
+	) : DispatcherRunRecorder by delegate {
+		/** How many callers entered the run-end accounting; the fix pins this to one per recorder. */
+		val accountingCalls = AtomicInteger(0)
+
+		/** Signalled when the first caller's counts are in the delegate and the caller is parked. */
+		val firstAccountingParked = CountDownLatch(1)
+
+		private val releaseFirstAccounting = CountDownLatch(1)
+
+		/** Releases the parked first caller. */
+		fun unblockFirstAccounting() {
+			releaseFirstAccounting.countDown()
+		}
+
+		override fun onCountedAutomatics(counts: Map<CountedAutomatic, Long>) {
+			if (accountingCalls.incrementAndGet() == 1 && parks) {
+				delegate.onCountedAutomatics(counts)
+				firstAccountingParked.countDown()
+				// Bounded: an expired park simply completes the accounting, and a test that failed
+				// before releasing has already reported long before this can matter.
+				releaseFirstAccounting.await(30, TimeUnit.SECONDS)
+			} else {
+				delegate.onCountedAutomatics(counts)
+			}
+		}
+	}
+
+	/** A metrics stand-in whose run record carries [acts] whole-holding expiry acts (row C1). */
+	private fun recordWithWholeHoldingExpiryActs(acts: Int): RunRecord =
+		checkNotNull(
+			FakeMetricsCollectionService()
+				.runEndSummary()
+				.copy(
+					wholeHoldingExpiryActs = acts,
+					classification = RunEndClassification.NATURAL_COMPLETION,
+					endTime = 60.0
+				).toRunRecord()
+		)
+
+	/** One [Thread] calling [DispatcherRunSummaries.finishAndPersist] for the example named [example]. */
+	private fun oneFinishCaller(
+		context: DefaultSimulationContext,
+		example: String
+	): Thread =
+		Thread {
+			DispatcherRunSummaries.finishAndPersist(context.scope, RunEndCause.NATURAL_COMPLETION, example)
+		}.apply {
+			isDaemon = true
+			name = "run-end-caller-$example"
+		}
+
+	/**
+	 * Waits, bounded, until the second `finishAndPersist` caller has settled at a stable point of
+	 * the race: with the one-shot accounting in place it is parked on the run-end gate (BLOCKED
+	 * inside [DispatcherRunSummaries], waiting for the parked first caller to release it); without
+	 * the fix nothing waits for anyone and it has already completed its racing accounting and
+	 * frozen the snapshot. Either way the point is stable, so the release below is deterministic in
+	 * both directions and the assertions that follow cannot pass by scheduling luck.
+	 */
+	private fun waitForSecondCallerToSettle(caller: Thread): Boolean {
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+
+		fun settled(): Boolean =
+			!caller.isAlive ||
+				(
+					caller.state == Thread.State.BLOCKED &&
+						caller.stackTrace.any { it.className == SUMMARIES_LOGGER }
+				)
+		while (System.nanoTime() < deadline) {
+			if (settled()) return true
+			Thread.sleep(5)
+		}
+		return settled()
+	}
+
+	/**
+	 * PR #1518 review, first finding: `finishAndPersist` can be reached from more than one lifecycle
+	 * path while `finish` is documented as idempotent, and its run-end accounting is an accumulator,
+	 * unlike the railway outcome it sits next to. Two callers that both complete their accounting
+	 * before either `finish()` freezes the snapshot double the persisted `countedAutomatics` row and
+	 * its `actionsByAuthor` entry — the double-add the clean-run rule and the sweep report then read
+	 * off the run JSON.
+	 */
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("two racing finishAndPersist callers count the counted automatics once")
+	fun racingFinishAndPersistCallersCountTheCountedAutomaticsOnce(
+		@TempDir root: Path
+	) {
+		val context = createAiContext()
+		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
+		val service = FakeMetricsCollectionService()
+		service.record = recordWithWholeHoldingExpiryActs(WHOLE_HOLDING_EXPIRY_ACTS)
+		context.scope.declare<MetricsCollectionService>(service)
+		val probe =
+			ParkingRunEndRecorder(context.scope.get<DispatcherRunRecorder>(), parks = true)
+		context.scope.declare<DispatcherRunRecorder>(probe)
+
+		val first = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI)
+		first.start()
+		assertThat(probe.firstAccountingParked.await(10, TimeUnit.SECONDS), "first caller parked with its counts in")
+			.isTrue()
+		val second = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI)
+		second.start()
+		try {
+			// The release below is what lets the parked first caller freeze the snapshot; the second
+			// caller either waits for it (the fix) or has raced past it (the finding's red run).
+			assertThat(waitForSecondCallerToSettle(second), "second caller settled").isTrue()
+		} finally {
+			probe.unblockFirstAccounting()
+			first.join(TimeUnit.SECONDS.toMillis(20))
+			second.join(TimeUnit.SECONDS.toMillis(20))
+		}
+
+		assertThat(probe.accountingCalls.get(), "run-end accounting callers").isEqualTo(1)
+		val persisted = DefaultRunSnapshotStore(root).readAll(root)
+		assertThat(persisted, "snapshots on disk").hasSize(1)
+		assertThat(
+			persisted.single().countedAutomatics?.get(CountedAutomatic.EXPIRY_WHOLE_HOLDING.name),
+			"row C1 counted once"
+		).isEqualTo(WHOLE_HOLDING_EXPIRY_ACTS.toLong())
+		assertThat(
+			persisted.single().actionsByAuthor[ActionAuthor.EXPIRY.name],
+			"row C1's author total counted once"
+		).isEqualTo(WHOLE_HOLDING_EXPIRY_ACTS.toLong())
+	}
+
+	/**
+	 * The one-shot contract the racing test pins under concurrency, pinned under plain sequencing:
+	 * the second call (a later Stop handler after a sweep driver's, say) performs the run-end
+	 * accounting not at all — its `finish()` returns the frozen snapshot.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a second finishAndPersist does not repeat the first call's run-end accounting")
+	fun secondFinishAndPersistDoesNotRepeatTheRunEndAccounting(
+		@TempDir root: Path
+	) {
+		val context = createAiContext()
+		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
+		val service = FakeMetricsCollectionService()
+		service.record = recordWithWholeHoldingExpiryActs(2)
+		context.scope.declare<MetricsCollectionService>(service)
+		val probe = ParkingRunEndRecorder(context.scope.get<DispatcherRunRecorder>(), parks = false)
+		context.scope.declare<DispatcherRunRecorder>(probe)
+
+		DispatcherRunSummaries.finishAndPersist(context.scope, RunEndCause.NATURAL_COMPLETION)
+		DispatcherRunSummaries.finishAndPersist(context.scope, RunEndCause.MANUAL_STOP)
+
+		assertThat(probe.accountingCalls.get(), "run-end accounting callers").isEqualTo(1)
+		val persisted = DefaultRunSnapshotStore(root).readAll(root)
+		assertThat(persisted, "snapshots on disk").hasSize(1)
+		assertThat(
+			persisted.single().countedAutomatics?.get(CountedAutomatic.EXPIRY_WHOLE_HOLDING.name),
+			"row C1 counted once"
+		).isEqualTo(2L)
 	}
 
 	/**
