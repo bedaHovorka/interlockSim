@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.objects.paths.PathInfo
 import cz.vutbr.fit.interlockSim.objects.paths.PathInfoBuilder
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val logger = KotlinLogging.logger {}
@@ -212,7 +213,10 @@ internal class RouteCandidateScreen(
 				"start at a semaphore or an InOut. Request for train '$trainId' refused before any " +
 				"block, switch or signal was touched."
 		logger.warn { "$entryPoint: rejected non-oriented start — $reason" }
-		return PathReservationService.ReservationResult.GeometricallyImpossible(reason)
+		return PathReservationService.ReservationResult.GeometricallyImpossible(
+			reason,
+			PathReservationService.GeometricFailure(GeometricReason.NON_ORIENTED_ORIGIN, null, null, emptyList(), reason)
+		)
 	}
 
 	/**
@@ -247,7 +251,10 @@ internal class RouteCandidateScreen(
 				"end at a semaphore or an InOut. Request for train '$trainId' refused before any " +
 				"block, switch or signal was touched."
 		logger.warn { "$entryPoint: rejected non-oriented end — $reason" }
-		return PathReservationService.ReservationResult.GeometricallyImpossible(reason)
+		return PathReservationService.ReservationResult.GeometricallyImpossible(
+			reason,
+			PathReservationService.GeometricFailure(GeometricReason.NON_ORIENTED_END, null, null, emptyList(), reason)
+		)
 	}
 
 	/**
@@ -275,7 +282,17 @@ internal class RouteCandidateScreen(
 				if (rearFacingStartShape(start, candidate.value) == null) {
 					null
 				} else {
-					startFacingReason(start, candidate.index, facingStarts.value)
+					val detail = startFacingReason(start, candidate.index, facingStarts.value)
+					ScreenRefusal(
+						detail,
+						PathReservationService.GeometricFailure(
+							GeometricReason.REAR_FACING_START,
+							candidate.index,
+							null,
+							emptyList(),
+							detail
+						)
+					)
 				}
 			},
 			skipLine = ::fixedSkipLine
@@ -346,28 +363,23 @@ internal class RouteCandidateScreen(
 	 * it per call; a failing lookup degrades to `none` and is logged at DEBUG, never swallowed
 	 * silently — like [semaphoreFacesNextBlockOrOpen]'s own fail-open.
 	 */
-	private fun facingStartList(start: DynamicPathSeparator): String {
-		// Only the semaphore arm of [rearFacingStartShape] reaches this lookup, so the cast is the
-		// guard's type-level restatement; if it still ever misses, the arm degrades to `none` the
-		// same fail-open way.
-		val semaphore = start as? DynamicRailSemaphore ?: return "none"
-		// The forward section comes from the shared Issue #957 helper, log-free: a missing section is
-		// a silent `none` here, not the WARN the helper's other callers want (Issue #1385 follow-up).
-		return runCatching {
-			targetDiscovery
-				.resolveForwardSection(semaphore, "reservePath", warnOnMiss = false)
-				?.let { (dynamicStart, next) -> targetDiscovery.findNextSemaphoresVia(dynamicStart, next) }
-				?: emptyList()
-		}.onFailure {
-			logger.debug(it) {
-				"reservePath: Could not resolve the signals facing the train from " +
-					"'${separatorLabel(start)}' (unexpectedly failed grid lookup); treating the " +
-					"facing list as none"
-			}
-		}.getOrDefault(emptyList())
-			.joinToString(", ") { separatorLabel(it) }
-			.ifEmpty { "none" }
-	}
+	private fun facingStartList(start: DynamicPathSeparator): String =
+		facingNextSignalNames(start).joinToString(", ").ifEmpty { "none" }
+
+	/**
+	 * The names of the signals or exits that face the train from [start]
+	 * ([ReservationTargetDiscovery.facingNextSignalNames]); read on a refusal only (Issue #1464). A failing
+	 * lookup degrades to an empty list and is logged at DEBUG, never swallowed silently.
+	 */
+	internal fun facingNextSignalNames(start: DynamicPathSeparator): List<String> =
+		runCatching { targetDiscovery.facingNextSignalNames(start) }
+			.onFailure {
+				logger.debug(it) {
+					"reservePath: Could not resolve the signals facing the train from " +
+						"'${separatorLabel(start)}' (unexpectedly failed grid lookup); treating the " +
+						"facing list as none"
+				}
+			}.getOrDefault(emptyList())
 
 	/**
 	 * The fixed per-candidate DEBUG trace of the START and END screens; the refusal summary promises
@@ -387,22 +399,31 @@ internal class RouteCandidateScreen(
 	 */
 	private fun splitOnReason(
 		candidates: Iterable<IndexedValue<List<TrackSection>>>,
-		reasonFor: (IndexedValue<List<TrackSection>>) -> String?,
+		reasonFor: (IndexedValue<List<TrackSection>>) -> ScreenRefusal?,
 		skipLine: (IndexedValue<List<TrackSection>>, String) -> String
 	): Pair<GeometricFailures, List<IndexedValue<List<TrackSection>>>> {
 		var failures = GeometricFailures()
 		val usable = mutableListOf<IndexedValue<List<TrackSection>>>()
 		for (candidate in candidates) {
-			val reason = reasonFor(candidate)
-			if (reason == null) {
+			val refusal = reasonFor(candidate)
+			if (refusal == null) {
 				usable += candidate
 			} else {
-				logger.debug { skipLine(candidate, reason) }
-				failures = recordGeometricFailureOnce(failures, reason)
+				logger.debug { skipLine(candidate, refusal.detail) }
+				failures = recordGeometricFailureOnce(failures, refusal.detail, refusal.failure)
 			}
 		}
 		return failures to usable
 	}
+
+	/**
+	 * One candidate refused by a screen: the reason text and, for a geometric screen, the classified
+	 * failure (Issue #1464); `null` for a divergent candidate, which has no geometric reason.
+	 */
+	private data class ScreenRefusal(
+		val detail: String,
+		val failure: PathReservationService.GeometricFailure?
+	)
 
 	/**
 	 * G8 screening of [candidates] (Issue #1064): splits off every candidate whose end faces away
@@ -422,7 +443,9 @@ internal class RouteCandidateScreen(
 	): Pair<GeometricFailures, List<IndexedValue<List<TrackSection>>>> =
 		splitOnReason(
 			candidates,
-			reasonFor = { candidate -> rearFacingEndReason(start, target, candidate.value, candidate.index) },
+			reasonFor = { candidate ->
+				rearFacingEndFailure(start, target, candidate.value, candidate.index)?.let { ScreenRefusal(it.detail, it) }
+			},
 			skipLine = ::fixedSkipLine
 		)
 
@@ -458,10 +481,11 @@ internal class RouteCandidateScreen(
 				if (forwardBlocks.isEmpty()) {
 					null
 				} else {
-					registry.nonContinuingCandidateReason(
-						trainId,
-						forwardOnlyPathInfo(start, target, candidate.value, forwardBlocks)
-					)
+					registry
+						.nonContinuingCandidateReason(
+							trainId,
+							forwardOnlyPathInfo(start, target, candidate.value, forwardBlocks)
+						)?.let { ScreenRefusal(it, failure = null) }
 				}
 			},
 			skipLine = { candidate, reason ->
@@ -500,7 +524,18 @@ internal class RouteCandidateScreen(
 		target: DynamicPathSeparator,
 		path: List<TrackSection>,
 		candidateIndex: Int
-	): String? {
+	): String? = rearFacingEndFailure(start, target, path, candidateIndex)?.detail
+
+	/**
+	 * [rearFacingEndReason], classified (Issue #1464): `REAR_FACING_END`, with the reason text as
+	 * [PathReservationService.GeometricFailure.detail].
+	 */
+	private fun rearFacingEndFailure(
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		path: List<TrackSection>,
+		candidateIndex: Int
+	): PathReservationService.GeometricFailure? {
 		if (target is DynamicInOut || target !is OrientedPathSeparator || path.isEmpty()) return null
 		val arrival = arrivalSegmentAt(target, path.last()) ?: return null
 		if (target.direction() == anti(arrival)) return null
@@ -517,9 +552,17 @@ internal class RouteCandidateScreen(
 					}
 				}.getOrDefault(emptyList())
 				.joinToString(", ") { separatorLabel(it) }
-		return "Route end '${separatorLabel(target)}' faces away from the direction of travel on candidate " +
-			"$candidateIndex; a route must end at a signal facing the train. The next signals facing the " +
-			"train from '${separatorLabel(start)}' are: $facingEnds."
+		val detail =
+			"Route end '${separatorLabel(target)}' faces away from the direction of travel on candidate " +
+				"$candidateIndex; a route must end at a signal facing the train. The next signals facing the " +
+				"train from '${separatorLabel(start)}' are: $facingEnds."
+		return PathReservationService.GeometricFailure(
+			GeometricReason.REAR_FACING_END,
+			candidateIndex,
+			null,
+			emptyList(),
+			detail
+		)
 	}
 
 	/**

@@ -65,7 +65,8 @@ sealed interface Denial {
 	/**
 	 * A permanent geometric impossibility.
 	 *
-	 * @property reason which impossibility fired first
+	 * @property reason which impossibility fired first; `null` only for a refusal built by hand from its
+	 *   prose (a test double of the port), which cannot classify it. The kernel always classifies.
 	 * @property candidateIndex the candidate that hit it; `null` for a request-level reason
 	 * @property count how many candidates failed geometrically
 	 */
@@ -75,7 +76,7 @@ sealed interface Denial {
 		override val blockedBy: List<String> = emptyList(),
 		override val conflictAt: ConflictElement? = null,
 		override val alternatives: List<String> = emptyList(),
-		val reason: GeometricReason,
+		val reason: GeometricReason?,
 		val candidateIndex: Int?,
 		val count: Int
 	) : Denial {

@@ -1,0 +1,120 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B SP3.9 (#1464): an over-budget route search is its own denial, ROUTE_SEARCH_INCONCLUSIVE.
+ */
+package cz.vutbr.fit.interlockSim.ports.denial
+
+import assertk.assertThat
+import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
+import cz.ksimulantenbande.kdisco.Process
+import cz.ksimulantenbande.kdisco.Simulation
+import cz.ksimulantenbande.kdisco.SimulationEvent
+import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
+import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetDiscovery
+import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Test
+
+/**
+ * The bounded route search stops at its node budget; `reservePath` used to report that as
+ * `NoPathExists`, a claim that the topology holds no path. Since Issue #1464 the port answers
+ * [RouteRequestResult.RouteSearchInconclusive] with code `ROUTE_SEARCH_INCONCLUSIVE` (NEVER), and for a
+ * semaphore origin the alternatives are the signals facing the train (a shorter hop).
+ *
+ * The classification reads the navigator's cached search after zero candidates, so it adds no search:
+ * once the alternatives' own searches are warm, the refused request enumerates its pair exactly once
+ * and announces exactly one budget event.
+ */
+class RouteSearchInconclusiveDenialTest : DenialThroughPortTestBase() {
+	private companion object {
+		/**
+		 * On vyhybna the `zA -> B` search needs 13 nodes (it stops at the budget), while `zA -> doB1` and `zA -> doB2` (the hops
+		 * to the signals facing the train from `zA`) expand 10: this budget stops only the long request.
+		 */
+		const val BETWEEN_HOP_AND_REQUEST: Int = 12
+
+		/** A budget no InOut-to-InOut search of vyhybna completes within. */
+		const val TINY_BUDGET: Int = 1
+	}
+
+	/** A service whose every search, the InOut route finder's included, runs over [navigator]. */
+	private fun serviceOver(navigator: DefaultTopologyNavigator): DefaultPathReservationService =
+		DefaultPathReservationService(navigator, simulationContext, registry, pathInfoBuilder, DefaultRouteFinder(navigator))
+
+	/** Runs [body] inside a kDisco process and returns the budget events it announced. */
+	private fun budgetEventsOf(body: () -> Unit): List<RunAccountingEvent.RouteSearchBudgetExceeded> {
+		val announced = mutableListOf<RunAccountingEvent.RouteSearchBudgetExceeded>()
+		val caller =
+			object : Process() {
+				override suspend fun actions() = body()
+			}
+		runBlocking {
+			val simulation = Simulation.create { Process.activate(caller) }
+			simulation.onEvent { event ->
+				val payload = (event as? SimulationEvent.Custom)?.payload
+				if (payload is RunAccountingEvent.RouteSearchBudgetExceeded) announced += payload
+			}
+			simulation.run(1.0)
+		}
+		return announced
+	}
+
+	@Test
+	fun anOverBudgetSignalRequestIsInconclusiveWithTheFacingSignalsAsAlternatives() {
+		val navigator = DefaultTopologyNavigator(simulationContext, routeNodeBudget = BETWEEN_HOP_AND_REQUEST)
+		val actuator = port(serviceOver(navigator))
+
+		val result = actuator.requestRoute("T1", "zA", "B")
+
+		assertThat(result).isInstanceOf(RouteRequestResult.RouteSearchInconclusive::class)
+		val denial = denialOf(result)
+		assertThat(denial.code).isEqualTo(DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
+		assertThat(denial.denialClass).isEqualTo(DenialClass.NEVER)
+		assertThat(denial.alternatives, name = "the signals facing the train from zA").isEqualTo(listOf("doB1", "doB2"))
+		assertThat(denial.detail).isEqualTo(
+			"Route search zA → B stopped after 12 expanded nodes (budget 12); no answer about the pair"
+		)
+	}
+
+	@Test
+	fun theClassificationAddsNoSearch() {
+		val navigator = DefaultTopologyNavigator(simulationContext, routeNodeBudget = BETWEEN_HOP_AND_REQUEST)
+		val actuator = port(serviceOver(navigator))
+		// Warm the alternatives' hop searches, so what is left to count is the request's own pair.
+		val discovery = ReservationTargetDiscovery(navigator, simulationContext)
+		val zA = findSemaphoreByName("zA")
+		val (dynamicStart, next) = checkNotNull(discovery.resolveForwardSection(zA, "test", warnOnMiss = false))
+		discovery.findNextSemaphoresVia(dynamicStart, next)
+		val enumerationsBefore = navigator.routeEnumerationCount
+
+		val results = mutableListOf<RouteRequestResult>()
+		val events = budgetEventsOf { results += actuator.requestRoute("T1", "zA", "B") }
+
+		assertThat(results.single()).isInstanceOf(RouteRequestResult.RouteSearchInconclusive::class)
+		assertThat(navigator.routeEnumerationCount - enumerationsBefore, name = "enumerations of the request")
+			.isEqualTo(1)
+		assertThat(events.size, name = "budget events of the request").isEqualTo(1)
+	}
+
+	@Test
+	fun anOverBudgetInOutRequestIsInconclusiveWithoutAlternatives() {
+		val navigator = DefaultTopologyNavigator(simulationContext, routeNodeBudget = TINY_BUDGET)
+		val actuator = port(serviceOver(navigator))
+
+		val result = actuator.requestRoute("T1", "A", "B")
+
+		assertThat(result).isInstanceOf(RouteRequestResult.RouteSearchInconclusive::class)
+		val denial = denialOf(result)
+		assertThat(denial.code).isEqualTo(DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
+		assertThat(denial.alternatives, name = "an InOut origin has no facing signals").isEqualTo(emptyList())
+	}
+}

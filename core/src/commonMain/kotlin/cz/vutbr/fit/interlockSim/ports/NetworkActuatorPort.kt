@@ -11,6 +11,10 @@ package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 
 /**
  * Actuator port for the dispatcher agent's network-control commands.
@@ -287,12 +291,16 @@ interface NetworkActuatorPort {
  *   (`PathRelease.changedState`, Issue #1476) -- unlike [anyReleased], which also reports a refused
  *   release that changed nothing. The counted automatics read it; it defaults to [anyReleased] for a
  *   port that cannot tell.
+ * @property refused the typed denial when the release was refused (`RELEASE_REFUSED`, Issue #1258);
+ *   `null` for a release that freed something or deferred part of the route -- a deferred release is a
+ *   partial act, not a denial (#1463 Q4). Always `null` until Issue #1258 sets it.
  * @since Issue #1050
  */
 data class RouteRelease(
 	val anyReleased: Boolean,
 	val deferredBlockIds: List<String>,
-	val changedState: Boolean = anyReleased
+	val changedState: Boolean = anyReleased,
+	val refused: Denial? = null
 ) {
 	/**
 	 * `true` when part of the route was kept back; see [NetworkActuatorPort.releaseRouteDetailed]
@@ -307,9 +315,36 @@ data class RouteRelease(
  * The sealed hierarchy lets dispatcher implementations (including LLM-based ones) react
  * to each outcome without inspecting numeric codes or string messages.
  *
+ * ## Typed denials (Issue #1464)
+ *
+ * Every refusal extends the sealed [Denied] and carries a typed [Denied.denial] (#1463), so
+ * `(result as? RouteRequestResult.Denied)?.denial` reads any refusal, today's and later ones, while an
+ * exhaustive `when` over the leaf subtypes still forces every consumer to decide. The simulation-backed
+ * port fills the denial from the kernel result (`toRouteRequestResult`, one exhaustive mapping); a
+ * refusal built by hand (a test double) gets a denial built from its own fields. Each leaf accepts only
+ * its own [DenialCode].
+ *
  * @since Issue #542 (SP0.3 — Goal 10)
  */
 sealed class RouteRequestResult {
+	/**
+	 * A refusal: nothing was reserved. [denial] carries the code, its class and stage, the verbatim
+	 * prose ([Denial.detail], which is what a dispatcher shows today) and the facts to recover from.
+	 *
+	 * @since Issue #1464
+	 */
+	sealed class Denied : RouteRequestResult() {
+		/** The typed denial of this refusal. */
+		abstract val denial: Denial
+
+		/** Checks that [denial] carries [code], the one code of this subtype. */
+		protected fun requireCode(code: DenialCode) {
+			require(denial.code == code) {
+				"${this::class.simpleName} carries denial code $code, not ${denial.code}"
+			}
+		}
+	}
+
 	/**
 	 * The route was found and all blocks along it were atomically reserved for [trainName].
 	 *
@@ -332,19 +367,52 @@ sealed class RouteRequestResult {
 	 * A refusal that never reached pathfinding because an endpoint name did not resolve is
 	 * [UnresolvedEndpoint], not this result (Issue #973).
 	 *
+	 * An over-budget search is [RouteSearchInconclusive], not this result (Issue #1464).
+	 *
 	 * @property fromEndpointName The requested entry point name.
 	 * @property toEndpointName   The requested exit point name.
+	 * @property denial `NO_ROUTE_EXISTS`; `alternatives` are filled by Issue #1402.
 	 */
 	data class NoRouteExists(
 		val fromEndpointName: String,
-		val toEndpointName: String
-	) : RouteRequestResult()
+		val toEndpointName: String,
+		override val denial: Denial =
+			Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: $fromEndpointName → $toEndpointName")
+	) : Denied() {
+		init {
+			requireCode(DenialCode.NO_ROUTE_EXISTS)
+		}
+	}
+
+	/**
+	 * The route search between the requested endpoints stopped at its node budget, so there is no
+	 * answer about the pair: neither "no path" nor "blocked". Maps from
+	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.RouteSearchInconclusive].
+	 *
+	 * Permanent for the identical request, like [NoRouteExists]: the answer is cached per pair and the
+	 * topology never changes. The way out is a shorter hop, which [Denial.alternatives] lists (the
+	 * signals facing the train from a semaphore origin). No shipped network reaches the budget.
+	 *
+	 * @property fromEndpointName The requested entry point name.
+	 * @property toEndpointName   The requested exit point name.
+	 * @property denial `ROUTE_SEARCH_INCONCLUSIVE`
+	 * @since Issue #1464
+	 */
+	data class RouteSearchInconclusive(
+		val fromEndpointName: String,
+		val toEndpointName: String,
+		override val denial: Denial
+	) : Denied() {
+		init {
+			requireCode(DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
+		}
+	}
 
 	/**
 	 * The kernel refused before pathfinding because it could not resolve [endpointName] to an
 	 * InOut or Semaphore of this network: no topology search ran, so no candidate-path count and
 	 * no owning train exist to report.  Maps from
-	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.UnresolvedEndpoint].
+	 * an endpoint lookup that found nothing.
 	 *
 	 * Permanent, like [NoRouteExists]: retrying the identical request always fails until the
 	 * caller names an endpoint that exists.  Unlike [NoRouteExists], it names the endpoint to
@@ -353,11 +421,22 @@ sealed class RouteRequestResult {
 	 * Produced by the one body of [DefaultNetworkActuatorPort.requestRoute] (Issue #1459).
 	 *
 	 * @property endpointName The requested endpoint name that did not resolve, verbatim.
+	 * @property denial `UNRESOLVED_ENDPOINT`, `conflictAt` = the endpoint
 	 * @since Issue #973
 	 */
 	data class UnresolvedEndpoint(
-		val endpointName: String
-	) : RouteRequestResult()
+		val endpointName: String,
+		override val denial: Denial =
+			Denial.Plain(
+				DenialCode.UNRESOLVED_ENDPOINT,
+				"Unknown route endpoint: $endpointName",
+				conflictAt = ConflictElement(ConflictKind.ENDPOINT, endpointName)
+			)
+	) : Denied() {
+		init {
+			requireCode(DenialCode.UNRESOLVED_ENDPOINT)
+		}
+	}
 
 	/**
 	 * A topological path exists but all candidate paths are currently blocked
@@ -367,10 +446,18 @@ sealed class RouteRequestResult {
 	 *
 	 * @property attemptedPaths Number of topological candidate paths that were checked
 	 *   (always `≥ 0`).
+	 * @property denial `ALL_PATHS_BLOCKED`, a [Denial.Contention] naming what held each candidate:
+	 *   blocks and switch claims, the blocking trains and the first blocker
 	 */
 	data class AllPathsBlocked(
-		val attemptedPaths: Int
-	) : RouteRequestResult()
+		val attemptedPaths: Int,
+		override val denial: Denial =
+			Denial.Contention(DenialCode.ALL_PATHS_BLOCKED, "All paths blocked (attempts: $attemptedPaths)")
+	) : Denied() {
+		init {
+			requireCode(DenialCode.ALL_PATHS_BLOCKED)
+		}
+	}
 
 	/**
 	 * A topological path exists but could not be reserved because a block along it is
@@ -388,11 +475,24 @@ sealed class RouteRequestResult {
 	 * @property blockName     Name of the conflicting block, or `null` if the block is
 	 *   unnamed.
 	 * @property existingOwner Name of the train that already owns the conflicting block.
+	 * @property denial `CONFLICT`, `conflictAt` = the block (its stable block id when built by the port),
+	 *   `blockedBy` = [existingOwner]
 	 */
 	data class Conflict(
 		val blockName: String?,
-		val existingOwner: String
-	) : RouteRequestResult()
+		val existingOwner: String,
+		override val denial: Denial =
+			Denial.Contention(
+				DenialCode.CONFLICT,
+				"Block ${blockName ?: "?"} occupied by train $existingOwner",
+				blockedBy = listOf(existingOwner),
+				conflictAt = ConflictElement(ConflictKind.BLOCK, blockName, holder = existingOwner)
+			)
+	) : Denied() {
+		init {
+			requireCode(DenialCode.CONFLICT)
+		}
+	}
 
 	/**
 	 * The requested origin is not contiguous with the train's current position: it bounds none
@@ -408,28 +508,31 @@ sealed class RouteRequestResult {
 	 *
 	 * ## One mapping (task A-R1b)
 	 *
-	 * [DefaultNetworkActuatorPort] maps the kernel's `NonContiguousStart` through the
-	 * `toRouteResponse` → `classifyDenial` chain (Issue #968), from
-	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.NonContiguousStart].
-	 * Since Issue #1459 the port has one body, so one kernel outcome always yields one
-	 * [RouteRequestResult] (invariant I4).
+	 * [DefaultNetworkActuatorPort] maps the kernel's `NonContiguousStart` through the one mapping
+	 * `toRouteRequestResult` (Issues #968, #1464). Since Issue #1459 the port has one body, so one kernel
+	 * outcome always yields one [RouteRequestResult] (invariant I4).
 	 *
 	 * @property fromEndpointName The rejected origin name, as requested.
 	 * @property reason English explanation naming the origin and the legal origins for this
 	 *   train, suitable for dispatcher display and for feeding back to an LLM dispatcher.
+	 * @property denial `ORIGIN_NOT_CONTIGUOUS`, `alternatives` = the legal origins (sorted)
 	 * @since Issue #893 (phase alpha, task A-R1)
 	 */
 	data class OriginNotContiguous(
 		val fromEndpointName: String,
-		val reason: String
-	) : RouteRequestResult()
+		val reason: String,
+		override val denial: Denial = Denial.Plain(DenialCode.ORIGIN_NOT_CONTIGUOUS, reason)
+	) : Denied() {
+		init {
+			requireCode(DenialCode.ORIGIN_NOT_CONTIGUOUS)
+		}
+	}
 
 	/**
 	 * The request was **permanently** impossible, not merely busy; the impossibility classes are
 	 * listed on
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.GeometricallyImpossible],
-	 * which this maps from via
-	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.GeometricallyImpossible].
+	 * which this maps from.
 	 *
 	 * Distinct from [AllPathsBlocked] on purpose, exactly as [OriginNotContiguous] is: retrying
 	 * the identical request while the network topology and signal facings stay as they are will
@@ -438,25 +541,38 @@ sealed class RouteRequestResult {
 	 *
 	 * ## One mapping
 	 *
-	 * [DefaultNetworkActuatorPort] maps the kernel's `GeometricallyImpossible` through the
-	 * `toRouteResponse` → `classifyDenial` chain (Issue #968); its one body (Issue #1459) yields one
+	 * [DefaultNetworkActuatorPort] maps the kernel's `GeometricallyImpossible` through the one mapping
+	 * `toRouteRequestResult` (Issues #968, #1464); its one body (Issue #1459) yields one
 	 * [RouteRequestResult] for one kernel outcome (invariant I4, same as [OriginNotContiguous]).
 	 *
 	 * @property reason English explanation of which permanent-impossibility class fired.
+	 * @property denial `GEOMETRICALLY_IMPOSSIBLE`, a [Denial.Geometric] with its
+	 *   [cz.vutbr.fit.interlockSim.ports.denial.GeometricReason]; a hand-built result leaves the reason
+	 *   unclassified (`null`)
 	 * @since Issue #903
 	 */
 	data class GeometricallyImpossible(
-		val reason: String
-	) : RouteRequestResult()
+		val reason: String,
+		override val denial: Denial =
+			Denial.Geometric(
+				DenialCode.GEOMETRICALLY_IMPOSSIBLE,
+				reason,
+				reason = null,
+				candidateIndex = null,
+				count = 1
+			)
+	) : Denied() {
+		init {
+			requireCode(DenialCode.GEOMETRICALLY_IMPOSSIBLE)
+		}
+	}
 
 	/**
 	 * Every candidate route was refused because it either does not continue the route the train
 	 * already holds or is geometrically impossible, and at least one candidate diverged. The stored
 	 * route ends at [heldTarget], while a divergent candidate would start elsewhere (for example a
 	 * train standing at `zA`, holding a route to `doA2`, asked for one that diverges at switch `vA`). Maps from
-	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.DivergesFromHeldRoute]
-	 * via
-	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.DivergesFromHeldRoute].
+	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.DivergesFromHeldRoute].
 	 *
 	 * Distinct from [AllPathsBlocked] on purpose: no block was busy, so "retry in a later tick"
 	 * is wrong advice. The identical request fails until the train's held route is extended from
@@ -465,12 +581,25 @@ sealed class RouteRequestResult {
 	 *
 	 * @property heldTarget Name of the stored route's target separator.
 	 * @property reason English explanation of the divergence.
+	 * @property denial `DIVERGES_FROM_HELD_ROUTE`, `conflictAt` = the held route's end, `alternatives` =
+	 *   [heldTarget]
 	 * @since Issue #1066
 	 */
 	data class DivergesFromHeldRoute(
 		val heldTarget: String,
-		val reason: String
-	) : RouteRequestResult()
+		val reason: String,
+		override val denial: Denial =
+			Denial.Plain(
+				DenialCode.DIVERGES_FROM_HELD_ROUTE,
+				reason,
+				conflictAt = ConflictElement(ConflictKind.ROUTE_END, heldTarget),
+				alternatives = listOf(heldTarget)
+			)
+	) : Denied() {
+		init {
+			requireCode(DenialCode.DIVERGES_FROM_HELD_ROUTE)
+		}
+	}
 
 	/**
 	 * The request named a train the simulation does not know: it is neither approved (active) nor
@@ -483,9 +612,19 @@ sealed class RouteRequestResult {
 	 * without a main process, or with one that has no train list, it is skipped.
 	 *
 	 * @property trainName The requested train name, verbatim.
+	 * @property denial `UNRESOLVED_TRAIN` (Issue #1464), the commit twin of the pre-check `UNKNOWN_TRAIN`
 	 * @since Issue #1459
 	 */
 	data class UnknownTrain(
-		val trainName: String
-	) : RouteRequestResult()
+		val trainName: String,
+		override val denial: Denial =
+			Denial.Plain(
+				DenialCode.UNRESOLVED_TRAIN,
+				"Unknown train '$trainName': neither approved nor queued, nothing reserved"
+			)
+	) : Denied() {
+		init {
+			requireCode(DenialCode.UNRESOLVED_TRAIN)
+		}
+	}
 }

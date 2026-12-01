@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackReservationException
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
 import cz.vutbr.fit.interlockSim.sim.emitCustomGuarded
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
@@ -555,11 +556,21 @@ internal class CandidateCommitter(
 		index: Int
 	): GeometricFailures =
 		when (switchOutcome) {
-			is SwitchConfigOutcome.Unconfigurable ->
+			is SwitchConfigOutcome.Unconfigurable -> {
+				val detail = "Switch along candidate $index could not be configured for the requested route"
 				recordGeometricFailureOnce(
 					geometricFailures,
-					"Switch along candidate $index could not be configured for the requested route"
+					detail,
+					// Issue #1464: Unconfigurable does not name its switch, so the element stays unknown.
+					PathReservationService.GeometricFailure(
+						GeometricReason.UNCONFIGURABLE_SWITCH,
+						index,
+						element = null,
+						alternatives = emptyList(),
+						detail = detail
+					)
 				)
+			}
 			is SwitchConfigOutcome.Locked -> {
 				logger.debug {
 					"reservePath: candidate $index needs switch ${switchOutcome.switch.staticRef.getName()} " +
@@ -615,9 +626,18 @@ internal class CandidateCommitter(
 		candidateIndex: Int
 	): GeometricFailures =
 		if (signalResult == StartSignalResult.RejectedG4) {
+			val detail =
+				"START semaphore for candidate $candidateIndex faces away from the requested direction of travel"
 			recordGeometricFailureOnce(
 				current,
-				"START semaphore for candidate $candidateIndex faces away from the requested direction of travel"
+				detail,
+				PathReservationService.GeometricFailure(
+					GeometricReason.REAR_FACING_START,
+					candidateIndex,
+					element = null,
+					alternatives = emptyList(),
+					detail = detail
+				)
 			)
 		} else {
 			current

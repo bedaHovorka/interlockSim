@@ -709,7 +709,10 @@ class DispatchDecisionApplier(
 				onFailedReservation(decision.trainId, result)
 				ApplyFailureCode.CONFLICT
 			}
-			is RouteRequestResult.NoRouteExists -> {
+			// Issue #1464 PR-A: an over-budget search behaves exactly like no route (count and text); PR-B
+			// moves it to its own code.
+			is RouteRequestResult.NoRouteExists,
+			is RouteRequestResult.RouteSearchInconclusive -> {
 				logger.warn {
 					"ReservePath: no route exists " +
 						"${decision.fromSemaphoreName} → ${decision.toTargetName} " +
@@ -877,7 +880,9 @@ class DispatchDecisionApplier(
 				}
 				ApplyFailureCode.CONFLICT
 			}
-			is RouteRequestResult.NoRouteExists -> {
+			// Issue #1464 PR-A: an over-budget search publishes the outcome of no route; PR-B gives it its own code.
+			is RouteRequestResult.NoRouteExists,
+			is RouteRequestResult.RouteSearchInconclusive -> {
 				publishOutcome(correlation) {
 					AppliedOutcome.NoRoute(
 						trainId = decision.trainName,

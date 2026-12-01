@@ -329,8 +329,7 @@ class DefaultPathReservationService(
 		val candidatePaths = findCandidatePaths(trainId, start, target, maxDepth, topologicalPaths)
 
 		if (candidatePaths.isEmpty()) {
-			logNoPathRefusal(trainId, start, target)
-			return PathReservationService.ReservationResult.NoPathExists
+			return classifyZeroCandidates(trainId, start, target, maxDepth)
 		}
 
 		// Tracks the first blocked (block, owningTrain) pair across all candidate paths, so
@@ -661,6 +660,61 @@ class DefaultPathReservationService(
 		}
 	}
 
+	/**
+	 * The verdict of a `reservePath` call that found no candidate (Issue #1464): `RouteSearchInconclusive`
+	 * when the search behind the empty list stopped at its node budget, `NoPathExists` otherwise.
+	 *
+	 * It reads the navigator's structured outcome ([routeSearch]) under the same key the candidate list
+	 * came from -- `(start, target, maxDepth)`, or for an InOut pair the static cells at
+	 * [DEFAULT_MAX_PATH_DEPTH], as [DefaultRouteFinder][cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder]
+	 * asks -- so in a simulation context it is a cache hit and adds no search. Runs only after zero
+	 * candidates, so no grant changes. The inconclusive refusal lists the signals facing the train from
+	 * [start] as alternatives (a shorter hop); an InOut start has none.
+	 */
+	private fun classifyZeroCandidates(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		maxDepth: Int
+	): PathReservationService.ReservationResult {
+		val search =
+			if (start is DynamicInOut && target is DynamicInOut) {
+				navigator.routeSearch(start.staticRef, target.staticRef, DEFAULT_MAX_PATH_DEPTH)
+			} else {
+				navigator.routeSearch(start, target, maxDepth)
+			}
+		if (search is RouteSearch.BudgetExceeded) {
+			val inconclusive =
+				PathReservationService.ReservationResult.RouteSearchInconclusive(
+					nodeBudget = search.nodeBudget,
+					expandedNodes = search.expandedNodes,
+					alternatives = candidateScreen.facingNextSignalNames(start)
+				)
+			logInconclusiveRefusal(trainId, start, target, inconclusive)
+			return inconclusive
+		}
+		logNoPathRefusal(trainId, start, target)
+		return PathReservationService.ReservationResult.NoPathExists
+	}
+
+	/**
+	 * The one refusal line of a `reservePath` call whose route search stopped at its node budget (Issue
+	 * #1464), in the [logRefusalSummary] family (`reservePath: refused`). WARN: the refusal is permanent
+	 * for the identical request, like [logNoPathRefusal]'s.
+	 */
+	private fun logInconclusiveRefusal(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		inconclusive: PathReservationService.ReservationResult.RouteSearchInconclusive
+	) {
+		logger.warn {
+			"reservePath: refused '$trainId' ${separatorLabel(start)} -> ${separatorLabel(target)}: " +
+				"route search stopped after ${inconclusive.expandedNodes} expanded nodes " +
+				"(budget ${inconclusive.nodeBudget}), 0 candidate(s) (RouteSearchInconclusive)"
+		}
+	}
+
 	/** The verdict [classifyExhaustedAttempt] returns; the refusal rules live on its KDoc. */
 	private fun classifyExhaustedOutcome(
 		request: ExhaustedRequest,
@@ -687,7 +741,14 @@ class DefaultPathReservationService(
 			)
 		}
 		if (geometricFailures.reason != null && geometricFailures.count == attemptedPaths) {
-			return PathReservationService.ReservationResult.GeometricallyImpossible(geometricFailures.reason)
+			// Every geometric recorder classifies its failure (Issue #1464), so `first` is set with `reason`.
+			val first =
+				checkNotNull(geometricFailures.first) { "Unclassified geometric failure: ${geometricFailures.reason}" }
+			return PathReservationService.ReservationResult.GeometricallyImpossible(
+				geometricFailures.reason,
+				first,
+				geometricFailures.count
+			)
 		}
 		firstBlockedConflict?.let { (blockedBlock, owningTrain) ->
 			contention.recordContentionAndEmitIfNew(request.trainId, blockedBlock, owningTrain)
@@ -908,10 +969,12 @@ class DefaultPathReservationService(
 				}
 				// Issue #1385: as permanent as a geometric target (counted for classifyExhaustedSemaphores) and
 				// logged like one, at TRACE: reservePath already WARNs once, and InOutWorker retries repeat it.
-				is PathReservationService.ReservationResult.NoPathExists -> {
-					logger.trace { "reservePathToAnyNextSemaphore: no switch-legal route to $semaphore (NoPathExists)" }
+				// Issue #1464: an over-budget search is as permanent, and its own value is recorded.
+				is PathReservationService.ReservationResult.NoPathExists,
+				is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
+					logger.trace { "reservePathToAnyNextSemaphore: no switch-legal route to $semaphore ($result)" }
 					permanentAttempts++
-					lastResult = recordAttemptResult(lastResult, PathReservationService.ReservationResult.NoPathExists)
+					lastResult = recordAttemptResult(lastResult, result)
 					continue
 				}
 				is PathReservationService.ReservationResult.NonContiguousStart -> {
@@ -959,8 +1022,8 @@ class DefaultPathReservationService(
 	 * Issue #937's permanence gate to the outer aggregation. [caller] names the calling method in the
 	 * DEBUG line; its default keeps the text the line had before Issue #1401.
 	 *
-	 * A permanent verdict — geometric, (Issue #1066) divergent from the held route, or (Issue #1385) no
-	 * switch-legal route at all — may stand
+	 * A permanent verdict — geometric, (Issue #1066) divergent from the held route, (Issue #1385) no
+	 * switch-legal route at all, or (Issue #1464) an over-budget search — may stand
 	 * only if **every** attempted semaphore was permanent ([permanentAttempts] ==
 	 * [attemptCount]). If even one was merely blocked it can free up, so the
 	 * attempt is contention and the caller must wait rather than throw — the same rule
@@ -989,7 +1052,8 @@ class DefaultPathReservationService(
 		val permanentVerdict =
 			lastResult is PathReservationService.ReservationResult.GeometricallyImpossible ||
 				lastResult is PathReservationService.ReservationResult.DivergesFromHeldRoute ||
-				lastResult is PathReservationService.ReservationResult.NoPathExists
+				lastResult is PathReservationService.ReservationResult.NoPathExists ||
+				lastResult is PathReservationService.ReservationResult.RouteSearchInconclusive
 		if (permanentVerdict && permanentAttempts < attemptCount) {
 			return PathReservationService.ReservationResult.AllPathsBlocked(attemptCount)
 		}
@@ -1193,6 +1257,7 @@ class DefaultPathReservationService(
 				// counted so the gate below can tell an all-permanent set from a mix with a blocked target.
 				is PathReservationService.ReservationResult.GeometricallyImpossible,
 				is PathReservationService.ReservationResult.DivergesFromHeldRoute,
+				is PathReservationService.ReservationResult.RouteSearchInconclusive,
 				PathReservationService.ReservationResult.NoPathExists -> {
 					// The race-condition pins in PathReservationMultiTrainRaceConditionsTest match this wording.
 					logger.trace {

@@ -504,10 +504,10 @@ class DefaultTopologyNavigator(
 	 * In a simulation context every `(start, target, maxDepth)` search runs once per navigator and
 	 * later calls return the same list.
 	 *
-	 * What the empty list means to callers over budget: a `reservePath` reports `NoPathExists` -- an
-	 * InOut-to-InOut request and, since Issue #1385, a request to a Signal target too -- a permanent
-	 * refusal (`InOutWorker` throws, `MultiTrainLoop` records `NO_ROUTE`, `ReservationResultMapping`
-	 * gives `DenialCause.NoPath`); Issue #1464 gives it its own reason. The availability probes
+	 * What the empty list means to callers over budget: `reservePath` reads the structured outcome
+	 * ([routeSearch]) after zero candidates and reports `RouteSearchInconclusive` (Issue #1464) -- a
+	 * permanent refusal every consumer treats as `NoPathExists` (`InOutWorker` throws, `MultiTrainLoop`
+	 * records `NO_ROUTE`), with its own denial code `ROUTE_SEARCH_INCONCLUSIVE`. The availability probes
 	 * `isPathAvailable` and `isPathToAnyNextSemaphoreAvailable` do not read this list: they read
 	 * [switchConstrainedRouteSearch] and throw on an over-budget search (Issue #1466), where they used
 	 * to read it as "every path blocked" and let a train wait forever behind the one budget warning.
@@ -858,3 +858,25 @@ class DefaultTopologyNavigator(
 		val depth: Int = if (parent == null) 0 else parent.depth + 1
 	}
 }
+
+/**
+ * The structured switch-constrained route search of any [TopologyNavigator] (Issue #1464): the one place
+ * that tells a [DefaultTopologyNavigator] apart. For one, it is
+ * [DefaultTopologyNavigator.switchConstrainedRouteSearch] -- the same cache entry as
+ * [TopologyNavigator.findAllSwitchConstrainedPaths], so it never searches twice in a simulation context.
+ * Any other navigator (a test double) has no budget, so its list is a completed search.
+ *
+ * A top-level extension because an interface member cannot be `internal`; [RouteSearch] stays internal.
+ * Read by `ReservationTargetDiscovery.probeRoutes` and by `DefaultPathReservationService` after zero
+ * candidates.
+ */
+internal fun TopologyNavigator.routeSearch(
+	start: PathSeparator,
+	target: PathSeparator,
+	maxDepth: Int
+): RouteSearch =
+	if (this is DefaultTopologyNavigator) {
+		switchConstrainedRouteSearch(start, target, maxDepth)
+	} else {
+		RouteSearch.Completed(findAllSwitchConstrainedPaths(start, target, maxDepth), expandedNodes = 0)
+	}

@@ -73,6 +73,8 @@ enum class FailedReservationKind {
 			when (result) {
 				is RouteRequestResult.Reserved -> null
 				is RouteRequestResult.NoRouteExists -> NO_ROUTE
+				// Issue #1464: an over-budget search is counted as no route, so the counts stay equal.
+				is RouteRequestResult.RouteSearchInconclusive -> NO_ROUTE
 				is RouteRequestResult.UnresolvedEndpoint -> UNRESOLVED_ENDPOINT
 				is RouteRequestResult.AllPathsBlocked -> ALL_PATHS_BLOCKED
 				is RouteRequestResult.Conflict -> CONFLICT
@@ -91,6 +93,7 @@ enum class FailedReservationKind {
 			when (result) {
 				is ReservationResult.Success -> null
 				is ReservationResult.NoPathExists -> NO_ROUTE
+				is ReservationResult.RouteSearchInconclusive -> NO_ROUTE
 				is ReservationResult.AllPathsBlocked -> ALL_PATHS_BLOCKED
 				is ReservationResult.Conflict -> CONFLICT
 				is ReservationResult.NonContiguousStart -> ORIGIN_NOT_CONTIGUOUS

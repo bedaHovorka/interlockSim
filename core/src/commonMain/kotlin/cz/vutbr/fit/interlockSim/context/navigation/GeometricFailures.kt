@@ -26,12 +26,18 @@ package cz.vutbr.fit.interlockSim.context.navigation
  * [RouteCandidateScreen], [CandidateCommitter]'s switch-configuration and G4 failure recorders and the
  * service's attempt classification (Issue #1210, SP12.9).
  *
+ * Since Issue #1464 [first] carries the first failure machine-readably next to its text, additively:
+ * [reason] stays, because divergent failures reuse this type with no geometric reason. Invariant:
+ * `first == null || first.detail == reason`; both keep the first-wins rule.
+ *
  * @property reason First geometric failure reason, or `null` if no candidate hit one.
  * @property count Number of candidates that failed geometrically.
+ * @property first The first failure, classified; `null` when no candidate hit one, or for divergent failures.
  */
 internal data class GeometricFailures(
 	val reason: String? = null,
-	val count: Int = 0
+	val count: Int = 0,
+	val first: PathReservationService.GeometricFailure? = null
 ) {
 	/**
 	 * Folds the failures of a later screen into these: this side's reason stays first (Issue #903),
@@ -39,16 +45,26 @@ internal data class GeometricFailures(
 	 * screen into one record (Issue #1378).
 	 */
 	operator fun plus(later: GeometricFailures): GeometricFailures =
-		GeometricFailures(reason ?: later.reason, count + later.count)
+		if (reason != null) {
+			GeometricFailures(reason, count + later.count, first)
+		} else {
+			GeometricFailures(later.reason, count + later.count, later.first)
+		}
 }
 
 /**
- * Records one geometric candidate failure: keeps the first [reason], increments the count
- * (Issue #903 for the reason, Issue #937 for the count). Extracted so each call site stays a
- * single line: the two screens in [RouteCandidateScreen] and [CandidateCommitter]'s switch-configuration
- * and G4 failure recorders.
+ * Records one geometric candidate failure: keeps the first [reason] and its classified [failure],
+ * increments the count (Issue #903 for the reason, Issue #937 for the count, Issue #1464 for the
+ * failure). Extracted so each call site stays a single line: the two screens in [RouteCandidateScreen]
+ * and [CandidateCommitter]'s switch-configuration and G4 failure recorders.
  */
 internal fun recordGeometricFailureOnce(
 	current: GeometricFailures,
-	reason: String
-): GeometricFailures = GeometricFailures(current.reason ?: reason, current.count + 1)
+	reason: String,
+	failure: PathReservationService.GeometricFailure? = null
+): GeometricFailures =
+	if (current.reason != null) {
+		current.copy(count = current.count + 1)
+	} else {
+		GeometricFailures(reason, current.count + 1, failure)
+	}
