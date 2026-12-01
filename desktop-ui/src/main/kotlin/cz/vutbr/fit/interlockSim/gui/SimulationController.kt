@@ -105,8 +105,11 @@ internal class SimulationController(
 
 	/**
 	 * The failure that ended the most recent run (Issue #1112): [SimulationRunner.lastFailure], a process
-	 * failure or the kernel's retry bound, captured with the natural STOPPED transition; `null` after a
-	 * manual [stop] or a run that ended without one. Same read protocol as [lastStopWasNatural].
+	 * failure or the kernel's retry bound, captured with the natural STOPPED transition — and, since the
+	 * PR #1518 review, also by a [stop] that arrives after the simulation thread already failed on its
+	 * own, which publishes the runner's captured failure instead of wiping it. `null` after a manual
+	 * [stop] of a run still in flight (an interrupt-surfaced failure is not a run failure — see
+	 * [stop]) or a run that ended without one. Same read protocol as [lastStopWasNatural].
 	 */
 	@Volatile
 	var lastRunFailure: SimulationException? = null
@@ -273,10 +276,30 @@ internal class SimulationController(
 	/**
 	 * Stop a running simulation and emit [SimulationStatus.STOPPED].
 	 *
+	 * A stop that arrives after the simulation thread has already failed on its own — before the
+	 * monitor thread could publish the transition — publishes the runner's captured failure as the
+	 * run's [lastRunFailure] instead of wiping it, so the run records
+	 * [RunEndCause.PROCESS_FAILED]/[RunEndCause.ENGINE_RETRY_BOUND] rather than
+	 * [RunEndCause.MANUAL_STOP] (PR #1518 review). A stop of a run still in flight records no
+	 * failure — not even one the interrupt itself surfaces afterwards, because the capture happens
+	 * before [SimulationRunner.stop] interrupts the runner.
+	 *
 	 * Safe to call when no simulation is running (no-op in that case).
 	 */
 	fun stop() {
 		val r = runner ?: return
+		// PR #1518 review (second finding): a manual stop can arrive after the simulation thread
+		// has already failed but before launchMonitorThread publishes the STOPPED transition: the
+		// runner is still installed although r.isRunning() is false, and r.lastFailure already
+		// holds the ProcessFailedException/EngineRetryBoundException the monitor would have
+		// published with the natural path. Capture it here so the Frame records the specific
+		// failure cause, not MANUAL_STOP — and capture it BEFORE the interrupt below, because the
+		// interrupt a manual stop issues can itself surface from the dying run as a failure; that
+		// one belongs to a run the user stopped and is deliberately not recorded. The capture is a
+		// single volatile read on a value whose write the monitor never races past this point:
+		// stop() clears the runner, so the monitor's `runner === newRunner` guard skips its own
+		// publication and there is one transition point.
+		val capturedRunnerFailure = r.lastFailure
 		cleanupSpeedListener(r)
 		// Issue #1032: flip the run's liveness flag before the interrupt. The interrupt in
 		// r.stop() never reaches ShuntingLoop.interLoopSleep's end-time branch, so without
@@ -293,7 +316,7 @@ internal class SimulationController(
 		speedControllable = null
 		detachAgentPacing()
 		onSpeedChanged(SimulationRunner.DEFAULT_SPEED)
-		lastRunFailure = null
+		lastRunFailure = capturedRunnerFailure
 		lastStopWasNatural = false
 		onStateChanged(SimulationStatus.STOPPED)
 	}
