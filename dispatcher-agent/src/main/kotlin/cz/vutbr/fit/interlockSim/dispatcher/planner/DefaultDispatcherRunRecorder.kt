@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -142,20 +143,20 @@ class DefaultDispatcherRunRecorder(
 
 		/**
 		 * The `denialsByCodeAndDetail` / [DenialEvent.detail] reason of a geometric denial built without a
-		 * [GeometricReason] (a hand-built port result; the kernel always classifies), Issue #1464.
+		 * [GeometricReason] (a hand-built port result; the kernel always classifies), Issue #1464. The key
+		 * vocabulary is the `:core` writer's, so a run without a dispatcher agent writes the same keys.
 		 */
-		const val UNCLASSIFIED_DETAIL: String = "UNCLASSIFIED"
+		const val UNCLASSIFIED_DETAIL: String = RunRecordJsonWriter.UNCLASSIFIED_DETAIL
 
-		private val GEOMETRIC_DETAIL_KEYS: List<String> =
-			(GeometricReason.entries.map { it.name } + UNCLASSIFIED_DETAIL).map { geometricKey(it) }
+		private val GEOMETRIC_DETAIL_KEYS: List<String> = RunRecordJsonWriter.GEOMETRIC_DETAIL_KEYS
 
 		/** Commit codes outside `commitRefusalsByCode`: a pacing outcome and a release refusal (#1463 Q6). */
-		private val NOT_COMMIT_REFUSALS: Set<DenialCode> = setOf(DenialCode.STALE_SNAPSHOT, DenialCode.RELEASE_REFUSED)
+		private val NOT_COMMIT_REFUSALS: Set<DenialCode> = RunRecordJsonWriter.NOT_COMMIT_REFUSALS
 
 		/** At most this many trains of `blockedBy` go into a [DenialEvent] (#1463 Q6). */
 		private const val MAX_EVENT_BLOCKERS: Int = 3
 
-		private fun geometricKey(reason: String): String = "${DenialCode.GEOMETRICALLY_IMPOSSIBLE.name}/$reason"
+		private fun geometricKey(reason: String): String = RunRecordJsonWriter.geometricDetailKey(reason)
 	}
 
 	// ── Tick counters ────────────────────────────────────────────────────────

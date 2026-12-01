@@ -247,11 +247,9 @@ import kotlinx.serialization.Serializable
  * @property processFailure The simulation process failure that ended the run (Issue #1112): the process, the
  *   exception's simple name and message, and the model time; set exactly when [endCause] is
  *   [RunEndCause.PROCESS_FAILED]. `null` for any other run and in files before schema 18.
- * @property denialsByCode Every typed refusal by `DenialCode` name, every code present (Issue #1464) in a file this
- *   recorder writes; a file of the `:core` `RunRecordJsonWriter` (a run without a dispatcher agent) writes `{}`
- *   for it and the other count maps below, which every reader treats as zero (`RunRecordJsonReadBackTest`
- *   compares them without their zero entries). `null` in files before schema 19 and in a synthetic
- *   `TIMEOUT_ABORT` / `CRASH` snapshot (not measured).
+ * @property denialsByCode Every typed refusal by `DenialCode` name, every code present (Issue #1464); the `:core`
+ *   `RunRecordJsonWriter` writes the same zero-filled keys in the same order. `null` in files before schema 19
+ *   and in a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot (not measured).
  * @property denialsByClass The same refusals by `DenialClass` name (`WAIT`, `REPLAN`, `NEVER`); `null` exactly
  *   when [denialsByCode] is.
  * @property denialsByCodeAndDetail The `GEOMETRICALLY_IMPOSSIBLE` refusals by reason, keyed

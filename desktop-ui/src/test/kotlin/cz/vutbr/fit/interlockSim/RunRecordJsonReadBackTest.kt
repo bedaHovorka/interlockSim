@@ -304,12 +304,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 			emittedByActionType = snapshot.emittedByActionType.withoutZeros(),
 			rejectionsByCode = snapshot.rejectionsByCode.withoutZeros(),
 			applyFailuresByCode = snapshot.applyFailuresByCode.withoutZeros(),
-			actionsByAuthor = snapshot.actionsByAuthor.withoutZeros(),
-			// Issue #1464 (schema 19): the typed denial counts, zero-seeded on the JVM, written empty by the writer.
-			denialsByCode = snapshot.denialsByCode?.withoutZeros(),
-			denialsByClass = snapshot.denialsByClass?.withoutZeros(),
-			denialsByCodeAndDetail = snapshot.denialsByCodeAndDetail?.withoutZeros(),
-			commitRefusalsByCode = snapshot.commitRefusalsByCode?.withoutZeros()
+			actionsByAuthor = snapshot.actionsByAuthor.withoutZeros()
 		)
 
 	private fun Map<String, Long>.withoutZeros(): Map<String, Long> = filterValues { it != 0L }

@@ -10,6 +10,10 @@
 package cz.vutbr.fit.interlockSim.persistence
 
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.util.createDirectories
 import cz.vutbr.fit.interlockSim.util.deleteFile
@@ -137,6 +141,41 @@ object RunRecordJsonWriter {
 
 	/** The `SilentCycleCause` names, as `silentCyclesByCause` spells them; held to the enum like [AUTHOR_KEYS]. */
 	val SILENT_CYCLE_CAUSE_KEYS: List<String> = listOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP")
+
+	/**
+	 * The `GEOMETRICALLY_IMPOSSIBLE/<reason>` reason of a geometric denial built without a [GeometricReason]
+	 * (Issue #1464); the JVM recorder files such a denial under it.
+	 */
+	const val UNCLASSIFIED_DETAIL: String = "UNCLASSIFIED"
+
+	/**
+	 * The commit codes kept out of `commitRefusalsByCode` (#1463 Q6): a pacing outcome, counted in
+	 * `staleRefusals`, and a release refusal, which is no refused command. The JVM recorder reads the same set.
+	 */
+	val NOT_COMMIT_REFUSALS: Set<DenialCode> = setOf(DenialCode.STALE_SNAPSHOT, DenialCode.RELEASE_REFUSED)
+
+	/** The `denialsByCode` keys, in [DenialCode] order, as the JVM recorder writes them (Issue #1464). */
+	val DENIAL_CODE_KEYS: List<String> get() = DenialCode.entries.map { it.name }
+
+	/** The `denialsByClass` keys, in [DenialClass] order (Issue #1464). */
+	val DENIAL_CLASS_KEYS: List<String> get() = DenialClass.entries.map { it.name }
+
+	/**
+	 * The `denialsByCodeAndDetail` keys: one per [GeometricReason] in its order, then [UNCLASSIFIED_DETAIL], each
+	 * prefixed `GEOMETRICALLY_IMPOSSIBLE/` (Issue #1464).
+	 */
+	val GEOMETRIC_DETAIL_KEYS: List<String>
+		get() = (GeometricReason.entries.map { it.name } + UNCLASSIFIED_DETAIL).map { geometricDetailKey(it) }
+
+	/** The `commitRefusalsByCode` keys: the commit codes in [DenialCode] order without [NOT_COMMIT_REFUSALS]. */
+	val COMMIT_REFUSAL_KEYS: List<String>
+		get() =
+			DenialCode.entries
+				.filter { it.stage == DenialStage.COMMIT && it !in NOT_COMMIT_REFUSALS }
+				.map { it.name }
+
+	/** The `denialsByCodeAndDetail` key of a geometric denial with [reason]. */
+	fun geometricDetailKey(reason: String): String = "${DenialCode.GEOMETRICALLY_IMPOSSIBLE.name}/$reason"
 
 	private const val AUTHOR_EXPIRY: String = "EXPIRY"
 
@@ -353,12 +392,12 @@ object RunRecordJsonWriter {
 		put("terminalFallbackEngaged", false)
 		putAbsent("terminalFallbackTickIndex")
 		put("c7Clean", true)
-		// Schema 19 (Issue #1464): a run without a dispatcher agent recorded no denial, so the typed denial
-		// counts are written empty (every reader treats a missing key as zero) and the event array is empty.
-		putJsonObject("denialsByCode") {}
-		putJsonObject("denialsByClass") {}
-		putJsonObject("denialsByCodeAndDetail") {}
-		putJsonObject("commitRefusalsByCode") {}
+		// Schema 19 (Issue #1464): a run without a dispatcher agent recorded no denial. Every count key is
+		// written as zero, in the JVM recorder's key order, and the event array is empty.
+		putZeros("denialsByCode", DENIAL_CODE_KEYS)
+		putZeros("denialsByClass", DENIAL_CLASS_KEYS)
+		putZeros("denialsByCodeAndDetail", GEOMETRIC_DETAIL_KEYS)
+		putZeros("commitRefusalsByCode", COMMIT_REFUSAL_KEYS)
 		put("staleRefusals", 0L)
 		putJsonArray("denials") {}
 	}
@@ -437,6 +476,13 @@ object RunRecordJsonWriter {
 
 	private fun <K : Enum<K>> countsByName(counts: Map<K, Int>): JsonObject =
 		buildJsonObject { counts.forEach { (kind, count) -> put(kind.name, count.toLong()) } }
+
+	private fun JsonObjectBuilder.putZeros(
+		name: String,
+		keys: List<String>
+	) {
+		putJsonObject(name) { keys.forEach { put(it, 0L) } }
+	}
 
 	private fun JsonObjectBuilder.putAbsent(vararg keys: String) {
 		keys.forEach { put(it, JsonNull) }
