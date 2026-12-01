@@ -701,10 +701,14 @@ class KoogAgentFactory(
 	 * Phase is [ActionPhase.REJECTED_BY_VALIDATOR] — the action never reached the applier, so it is
 	 * a validator-stage rejection in every sense the snapshot distinguishes.
 	 *
-	 * `tickIndex` is `0`, deliberately **not** `-1`: the recorder treats `-1` as "the correlation
-	 * map had no entry" and counts it in `unattributedApplies`, which is a statement about applied
-	 * actions. A rejected call was never applied and never correlated, so borrowing that sentinel
-	 * would corrupt an unrelated metric.
+	 * `tickIndex` is the dispatch cycle the rejection happened in: the cycle [commandQueue] stamps on
+	 * the decisions it posts now ([ActuatorCommandQueue.currentCorrelationCycle]), so the run JSON's
+	 * `denials[]` orders a rejection between the commit refusals of the cycles around it and counts
+	 * `repeat` across both stages correctly (Issue #1464, review I1). It is `0` only for a queue
+	 * without a correlation map (tests, tooling), never `-1`: the recorder treats `-1` as "the
+	 * correlation map had no entry" and counts it in `unattributedApplies`, which is a statement about
+	 * applied actions. A rejected call was never applied and never correlated, so borrowing that
+	 * sentinel would corrupt an unrelated metric.
 	 */
 	private fun recordRejection(rejection: RecordedRejection) {
 		runRecorderProvider()?.onActionOutcome(
@@ -716,7 +720,7 @@ class KoogAgentFactory(
 						author = ActionAuthor.LLM,
 						reason = "tool_rejected",
 						decisionKind = rejection.toolName,
-						tickIndex = 0L
+						tickIndex = commandQueue.currentCorrelationCycle() ?: 0L
 					),
 				subject = rejection.subject
 			)

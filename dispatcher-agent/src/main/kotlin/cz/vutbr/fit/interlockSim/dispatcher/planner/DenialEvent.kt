@@ -23,7 +23,8 @@ import kotlinx.serialization.Serializable
  * @property tick The dispatcher tick of the outcome (`AuthoredAction.tickIndex`): the tick that emitted the
  *   command. The drain tick D and the snapshot tick O are not carried to the outcome yet (#1478 / #1480).
  * @property seq A commit event's place in the drain order of the run's commit refusals; `null` for a pre-check one.
- * @property cycleId A pre-check event's cycle (its [tick]); `null` for a commit one.
+ * @property cycleId A pre-check event's cycle; `null` for a commit one. It mirrors [tick] until #1480 supplies a
+ *   cycle id of its own.
  * @property actionIndex A pre-check event's place in the run's pre-check refusals; `null` for a commit one.
  * @property author The [cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor] name; `null` when unattributed.
  * @property trainId The command's train; empty when it named none.

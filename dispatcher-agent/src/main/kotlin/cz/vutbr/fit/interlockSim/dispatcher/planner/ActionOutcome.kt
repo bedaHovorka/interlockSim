@@ -51,7 +51,10 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
  * @property subject The command, train and endpoints of the action; `null` when the producer did not name them.
  * @property repeat The count of consecutive identical refusals of this train ([RepeatCounter]), stamped by
  *   [CompositeActionOutcomeSink]; `0` for an outcome without a denial, a `STALE_SNAPSHOT` one, or one that has
- *   not passed that sink.
+ *   not passed that sink. In production only the applier's commit-stage outcomes pass it: a tool (pre-check)
+ *   rejection goes from `KoogAgentFactory` straight to the run recorder and keeps `0`, so this live value counts
+ *   the commit refusals of a train only. The run JSON's `denials[].repeat` is the two-stage count: the recorder
+ *   recounts it over its recorded order (Issue #1464).
  *
  * @since Issue #843 (SP2c.20 — Goal 10 action attribution + C7 violation gate)
  */
