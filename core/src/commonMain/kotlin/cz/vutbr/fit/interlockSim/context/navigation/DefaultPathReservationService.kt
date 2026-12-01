@@ -669,8 +669,9 @@ class DefaultPathReservationService(
 	 * It reads the navigator's structured outcome ([routeSearch]) under the same key the candidate list
 	 * came from -- `(start, target, maxDepth)`, or for an InOut pair the static cells at
 	 * [DEFAULT_MAX_PATH_DEPTH], as [DefaultRouteFinder][cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder]
-	 * asks -- so in a simulation context it is a cache hit and adds no search. Runs only after zero
-	 * candidates, so no grant changes. The inconclusive refusal lists the signals facing the train from
+	 * asks -- so in a simulation context it is a cache hit and adds no search. Outside a simulation context
+	 * the navigator does not cache (`cacheRoutes = false`), so this repeats the search, and over budget a
+	 * second WARN line and budget event follow. Runs only after zero candidates, so no grant changes. The inconclusive refusal lists the signals facing the train from
 	 * [start] as alternatives (a shorter hop); an InOut start has none.
 	 */
 	private fun classifyZeroCandidates(
@@ -742,13 +743,13 @@ class DefaultPathReservationService(
 				reason = divergentFailures.reason
 			)
 		}
-		if (geometricFailures.reason != null && geometricFailures.count == attemptedPaths) {
-			// Every geometric recorder classifies its failure (Issue #1464), so `first` is set with `reason`.
-			val first =
-				checkNotNull(geometricFailures.first) { "Unclassified geometric failure: ${geometricFailures.reason}" }
+		// A geometric failure is recorded only classified (recordGeometricFailureOnce, Issue #1464), so `first`
+		// is set exactly when `reason` is, and its detail is that reason.
+		val firstGeometric = geometricFailures.first
+		if (firstGeometric != null && geometricFailures.count == attemptedPaths) {
 			return PathReservationService.ReservationResult.GeometricallyImpossible(
-				geometricFailures.reason,
-				first,
+				firstGeometric.detail,
+				firstGeometric,
 				geometricFailures.count
 			)
 		}

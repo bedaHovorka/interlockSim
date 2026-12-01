@@ -412,7 +412,9 @@ internal class RouteCandidateScreen(
 				usable += candidate
 			} else {
 				logger.debug { skipLine(candidate, refusal.detail) }
-				failures = recordGeometricFailureOnce(failures, refusal.detail, refusal.failure)
+				failures =
+					refusal.failure?.let { recordGeometricFailureOnce(failures, it) }
+						?: recordDivergentFailureOnce(failures, refusal.detail)
 			}
 		}
 		return failures to usable

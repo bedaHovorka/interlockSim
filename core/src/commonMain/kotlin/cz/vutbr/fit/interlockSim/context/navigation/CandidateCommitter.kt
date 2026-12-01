@@ -571,7 +571,6 @@ internal class CandidateCommitter(
 				val detail = "Switch along candidate $index could not be configured for the requested route"
 				recordGeometricFailureOnce(
 					geometricFailures,
-					detail,
 					// Issue #1464: Unconfigurable does not name its switch, so the element stays unknown.
 					PathReservationService.GeometricFailure(
 						GeometricReason.UNCONFIGURABLE_SWITCH,
@@ -642,19 +641,14 @@ internal class CandidateCommitter(
 				"START semaphore for candidate $candidateIndex faces away from the requested direction of travel"
 			recordGeometricFailureOnce(
 				current,
-				detail,
-				// Issue #1464: the facing list is resolved only when this failure is the first one recorded.
-				if (current.reason == null) {
-					PathReservationService.GeometricFailure(
-						GeometricReason.REAR_FACING_START,
-						candidateIndex,
-						element = separatorLabel(start),
-						alternatives = screen.facingNextSignalNames(start),
-						detail = detail
-					)
-				} else {
-					null
-				}
+				PathReservationService.GeometricFailure(
+					GeometricReason.REAR_FACING_START,
+					candidateIndex,
+					element = separatorLabel(start),
+					// Issue #1464: the facing list is resolved only when this failure is the first one recorded.
+					alternatives = if (current.reason == null) screen.facingNextSignalNames(start) else emptyList(),
+					detail = detail
+				)
 			)
 		} else {
 			current
@@ -798,7 +792,6 @@ internal data class CandidateStep(
  * so no helper exceeds the parameter-count threshold. Built only from values that exist before
  * `configureAndRegisterSwitches` runs, so building it has no side effects.
  */
-
 private data class CandidatePreparation(
 	val pathInfo: PathInfo,
 	val candidateSwitches: List<DynamicRailSwitch>,

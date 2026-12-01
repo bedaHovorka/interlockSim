@@ -53,18 +53,32 @@ internal data class GeometricFailures(
 }
 
 /**
- * Records one geometric candidate failure: keeps the first [reason] and its classified [failure],
- * increments the count (Issue #903 for the reason, Issue #937 for the count, Issue #1464 for the
- * failure). Extracted so each call site stays a single line: the two screens in [RouteCandidateScreen]
- * and [CandidateCommitter]'s switch-configuration and G4 failure recorders.
+ * Records one geometric candidate failure: keeps the first [failure] (its detail is the reported reason),
+ * increments the count (Issue #903 for the reason, Issue #937 for the count). Only a classified failure can
+ * be recorded as geometric (Issue #1464), so `first.detail == reason` holds by construction. Extracted so
+ * each call site stays a single line: the two screens in [RouteCandidateScreen] and [CandidateCommitter]'s
+ * switch-configuration and G4 failure recorders.
  */
 internal fun recordGeometricFailureOnce(
 	current: GeometricFailures,
-	reason: String,
-	failure: PathReservationService.GeometricFailure? = null
+	failure: PathReservationService.GeometricFailure
 ): GeometricFailures =
 	if (current.reason != null) {
 		current.copy(count = current.count + 1)
 	} else {
-		GeometricFailures(reason, current.count + 1, failure)
+		GeometricFailures(failure.detail, current.count + 1, failure)
+	}
+
+/**
+ * Records one divergent candidate failure (Issue #1066): the first [reason] wins, the count goes up. A
+ * divergence has no geometric reason, so it records no [GeometricFailures.first].
+ */
+internal fun recordDivergentFailureOnce(
+	current: GeometricFailures,
+	reason: String
+): GeometricFailures =
+	if (current.reason != null) {
+		current.copy(count = current.count + 1)
+	} else {
+		GeometricFailures(reason, current.count + 1)
 	}
