@@ -386,8 +386,12 @@ class InOutWorker(
 	 * contention, which must never be timed out. A refusal after the episode ended starts a new
 	 * episode through [waitOutNonContiguousEntry], whose `hold` keeps simulated time advancing.
 	 *
-	 * Nothing here can throw: the [pathFree] condition handles its own [TrackOperationException],
-	 * [checkStaleOriginDeadline] only logs and [hold] cannot fail on the retry constant.
+	 * One exception leaves on purpose: the [pathFree] condition lets a
+	 * [cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException] through (Issue #1466): an
+	 * over-budget route search has no answer, so the probe fails fast and the run ends as a process
+	 * failure (Issue #1112) instead of the train waiting forever. Nothing else here throws: the condition
+	 * handles its own [TrackOperationException], [checkStaleOriginDeadline] only logs and [hold] cannot
+	 * fail on the retry constant.
 	 */
 	private suspend fun waitUntilPathFreeBoundedByStaleOrigin() {
 		val staleTrainId = staleOriginTrainId

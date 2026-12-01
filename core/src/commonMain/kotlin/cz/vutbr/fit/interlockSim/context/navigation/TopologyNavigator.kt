@@ -177,9 +177,11 @@ interface TopologyNavigator {
 	 * - Editor features: Show all possible routes for user selection
 	 * - Not for reservation: [PathReservationService] enumerates its candidates with
 	 *   [findAllSwitchConstrainedPaths] (Issue #1385), which never lists a switch-illegal reversal
+	 * - Unbounded and uncached: no production code calls it since Issue #1466; every search over the
+	 *   topology goes through [findAllSwitchConstrainedPaths] (1B-SP4 D2), and the tripwire
+	 *   `SwitchBlindListingCallersTest` lists the callers left (a shared test utility)
 	 *
 	 * @see getNextTrackSection
-	 * @see findCandidatePaths
 	 */
 	fun findAllTopologicalPaths(
 		start: PathSeparator,
@@ -191,11 +193,12 @@ interface TopologyNavigator {
 	 * Length of the shortest route from [start] to [target] over the same switch-blind moves as
 	 * [findAllTopologicalPaths], or `null` when no route exists.
 	 *
-	 * The default body returns `findAllTopologicalPaths(start, target, maxDepth).minOfOrNull { it.sumOf(length) }`.
-	 * An implementation can compute the same value without listing every path; see
-	 * [DefaultTopologyNavigator.findShortestTopologicalDistance] for where its search may differ. Listing them grows
-	 * exponentially with the number of switches: on the Praha fixture (50 switches) one pair has
-	 * 912 paths and takes seconds on the JVM and about a minute on linuxX64 (Issue #1148).
+	 * The value is `findAllTopologicalPaths(start, target, maxDepth).minOfOrNull { it.sumOf(length) }`, computed
+	 * without listing every path; see [DefaultTopologyNavigator.findShortestTopologicalDistance] for where its
+	 * search may differ. Listing them grows exponentially with the number of switches: on the Praha fixture
+	 * (50 switches) one pair has 912 paths and takes seconds on the JVM and about a minute on linuxX64
+	 * (Issue #1148). No default body: the listing one was dead, and an implementation that fell back on it
+	 * would run the unbounded listing (Issue #1466).
 	 *
 	 * @param start    The starting path separator.
 	 * @param target   The target path separator to reach.
@@ -207,10 +210,7 @@ interface TopologyNavigator {
 		start: PathSeparator,
 		target: PathSeparator,
 		maxDepth: Int = 100
-	): Double? =
-		findAllTopologicalPaths(start, target, maxDepth).minOfOrNull { path ->
-			path.sumOf { section -> section.length() }
-		}
+	): Double?
 
 	/**
 	 * Find all routes from [start] to [target] that respect static switch constraints.
@@ -239,40 +239,4 @@ interface TopologyNavigator {
 		target: PathSeparator,
 		maxDepth: Int = 100
 	): List<List<TrackSection>>
-
-	/**
-	 * Find all topologically possible paths with a pre-computed cost breakdown.
-	 *
-	 * Equivalent to [findAllTopologicalPaths] but wraps each result in a
-	 * [PathCandidate] that exposes:
-	 * - [PathCandidate.switchMovementCount] — number of [cz.vutbr.fit.interlockSim.objects.cells.RailSwitch]
-	 *   separators traversed (including start / target when they are switches).
-	 * - [PathCandidate.conflictRiskWeight] — hook for the dispatcher layer; always `0.0`
-	 *   at the static topology level; a dynamic layer (e.g. PathReservationService) can
-	 *   produce an updated copy via [PathCandidate.copy].
-	 *
-	 * ## Usage
-	 *
-	 * ```kotlin
-	 * val candidates = navigator.findCandidatePaths(entry, exit)
-	 *
-	 * // Rank by fewest switch movements, then by conflict risk
-	 * val ranked = candidates
-	 *     .sortedWith(compareBy({ it.switchMovementCount }, { it.conflictRiskWeight }))
-	 * ```
-	 *
-	 * @param start    The starting path separator (typically InOut or switch).
-	 * @param target   The target path separator to reach.
-	 * @param maxDepth Maximum search depth to prevent infinite loops.
-	 * @return List of [PathCandidate]; empty when no topological path exists.
-	 *
-	 * @see findAllTopologicalPaths
-	 * @see PathCandidate
-	 * @since Issue #567
-	 */
-	fun findCandidatePaths(
-		start: PathSeparator,
-		target: PathSeparator,
-		maxDepth: Int = 100
-	): List<PathCandidate>
 }

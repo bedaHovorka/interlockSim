@@ -34,18 +34,19 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * ## Pipeline position
  *
- * The dispatcher pipeline described by Issue #557 is:
+ * The dispatcher pipeline described by Issue #557 is dormant (Issue #978): no production step
+ * enumerates candidates for it. The navigator's `findCandidatePaths` that once did was removed in
+ * Issue #1466 (no production caller, and its switch-blind listing was unbounded); the tests build
+ * their [PathCandidate]s from switch-constrained routes themselves.
  *
  * ```
- * PathFinder (Goal 2)          →  ConflictResolver (Goal 9)      →  this engine
- * enumerate candidate paths       conflict-aware selection          score & rank
- * (TopologyNavigator                (attach conflictRiskWeight        (priority rules)
- *  .findCandidatePaths)              via assignConflictRisk)
+ * (no enumeration step)        →  ConflictResolver (Goal 9)      →  this engine
+ * candidate paths                 conflict-aware selection          score & rank
+ *                                 (attach conflictRiskWeight        (priority rules)
+ *                                  via assignConflictRisk)
  * ```
  *
- * 1. **Enumerate** — Goal 2 pathfinding
- *    ([cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator.findCandidatePaths])
- *    produces the [PathCandidate]s, each carrying a pre-computed
+ * 1. **Candidates** — a [PathCandidate] carries a pre-computed
  *    [PathCandidate.switchMovementCount] and a [PathCandidate.conflictRiskWeight] hook
  *    (initially `0.0` at the static topology layer).
  * 2. **Consult conflict awareness** — a dynamic layer attaches a conflict-risk score to
