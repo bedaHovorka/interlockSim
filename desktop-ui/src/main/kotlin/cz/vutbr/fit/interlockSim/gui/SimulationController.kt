@@ -299,6 +299,11 @@ internal class SimulationController(
 		// single volatile read on a value whose write the monitor never races past this point:
 		// stop() clears the runner, so the monitor's `runner === newRunner` guard skips its own
 		// publication and there is one transition point.
+		// Accepted residuals (PR #1518 review round 2): a stop landing between the simulation
+		// thread's exceptional return from run() and its single lastFailure write still records
+		// MANUAL_STOP, and — pre-existing — the monitor's `runner === newRunner` guard can pass
+		// inside stop()'s r.stop() → runner = null tail and publish an interrupt-surfaced failure
+		// as PROCESS_FAILED for a run the user stopped (full record with the controller).
 		val capturedRunnerFailure = r.lastFailure
 		cleanupSpeedListener(r)
 		// Issue #1032: flip the run's liveness flag before the interrupt. The interrupt in
