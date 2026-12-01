@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import assertk.assertions.prop
@@ -436,7 +437,9 @@ class DefaultNetworkActuatorPortTest {
 			val svc = mockk<PathReservationService>(relaxed = true)
 			val p = port(inOuts = listOf(inOut("A"), inOut("B")), reservationService = svc)
 
-			runCatching { p.requestRoute("", "A", "B") }
+			assertThat(
+				runCatching { p.requestRoute("", "A", "B") }.exceptionOrNull()
+			).isNotNull().isInstanceOf(IllegalArgumentException::class.java)
 
 			verify(exactly = 0) { svc.reservePath(any(), any(), any()) }
 		}

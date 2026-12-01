@@ -163,10 +163,16 @@ class DefaultNetworkActuatorPort(
 	 * `MainProcessDispatchLoopSensorPort` uses, so this port names no loop class); `null` when there
 	 * is nothing to check against:
 	 * [env] is not a [DefaultSimulationContext], it has no main process yet, or the main process
-	 * keeps neither list. A `null` skips the check, the rule `RequestRouteTool.knownTrainIds` follows.
+	 * keeps neither list. A `null` skips the check, per the Issue #1459 owner ruling; note the
+	 * intended difference from `RequestRouteTool.knownTrainIds`, which refuses to validate against
+	 * a single missing-source list. No production main process with exactly one list reaches
+	 * these appliers.
 	 *
 	 * The queued list is the one the loop published at the start of its current iteration, the
 	 * list every dispatcher decides from; a train it approved since then is in the approved list.
+	 * The synchronous rule-based wiring decides against the live queue at its drain step, one step
+	 * ahead of that snapshot: a train queued inside the gap gets [RouteRequestResult.UnknownTrain]
+	 * for that tick and is retried next tick (fail-closed, nothing reserved).
 	 */
 	private fun isKnownTrain(trainName: String): Boolean? {
 		val mainProcess = (env as? DefaultSimulationContext)?.mainProcess ?: return null
