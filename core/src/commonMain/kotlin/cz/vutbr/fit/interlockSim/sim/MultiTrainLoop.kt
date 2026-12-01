@@ -23,6 +23,9 @@ import cz.vutbr.fit.interlockSim.context.navigation.onSwitchClaimsReleased
 import cz.vutbr.fit.interlockSim.exceptions.SimulationStalled
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.toDenial
 import cz.vutbr.fit.interlockSim.sim.collision.TrainSnapshot
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.platformSleep
@@ -250,7 +253,33 @@ open class MultiTrainLoop(
 		val attempts: Int,
 		val lastResult: PathReservationService.ReservationResult?,
 		val simTime: Double
-	)
+	) {
+		/**
+		 * The typed denial of this failure, for the SP9 resolver (#1463 Q4, TSE 3; Issue #1464), derived from the
+		 * fields and never stored:
+		 * - the denial of [lastResult] when a `reservePath` call was made, whatever its class
+		 *   ([EntryFailureKind.ATTEMPTS_EXHAUSTED] can end on a REPLAN refusal);
+		 * - `NO_ROUTE_EXISTS` for [EntryFailureKind.NO_ROUTE] without a call (the route search found no
+		 *   candidate). An over-budget route search is not told apart there: the gate reads an empty
+		 *   candidate list either way, and no shipped network reaches the budget;
+		 * - `UNRESOLVED_ENDPOINT` for [EntryFailureKind.UNKNOWN_IN_OUT];
+		 * - `null` otherwise (an attempt the gate refused before any call, never today).
+		 *
+		 * The resolver takes only an exhausted WAIT; an exhausted REPLAN or any NEVER is a harness or geometry
+		 * defect.
+		 */
+		val lastDenial: Denial?
+			get() =
+				when {
+					kind == EntryFailureKind.UNKNOWN_IN_OUT ->
+						// Which of the two names is unknown is not recorded, so no conflictAt element is named.
+						Denial.Plain(DenialCode.UNRESOLVED_ENDPOINT, "Unknown route endpoint: $inName or $outName")
+					lastResult != null -> lastResult.toDenial(inName, outName)
+					kind == EntryFailureKind.NO_ROUTE ->
+						Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: $inName → $outName")
+					else -> null
+				}
+	}
 
 	/** A generated train's spec with its resolved entry and exit. */
 	private data class TrainEntry(
