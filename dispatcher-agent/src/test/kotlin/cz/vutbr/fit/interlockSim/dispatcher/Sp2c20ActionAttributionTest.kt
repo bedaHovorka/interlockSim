@@ -615,7 +615,8 @@ class Sp2c20ActionAttributionTest {
 					"APPROVE_REJECTED",
 					"CAP_EXCEEDED_APPLY",
 					"ORIGIN_NOT_CONTIGUOUS",
-					// Issue #834 review finding #2: four-condition interlocking refusal code.
+					// Issue #834 review finding #2: four-condition interlocking refusal code; never produced
+					// since #1460, kept until #1464 deletes it with the legacy-name skip.
 					"CONDITION_FAILED",
 					"DROPPED_INVALID",
 					// Issue #903: permanent geometric impossibility (rear-facing START or

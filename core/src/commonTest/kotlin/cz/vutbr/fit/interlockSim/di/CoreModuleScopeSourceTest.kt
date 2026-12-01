@@ -22,7 +22,6 @@ import cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
 import cz.vutbr.fit.interlockSim.objects.paths.PathInfoBuilder
 import cz.vutbr.fit.interlockSim.sim.DefaultSimulationProcessFactory
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionDetectionService
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
 import cz.vutbr.fit.interlockSim.sim.conflict.DefaultConflictResolver
@@ -168,9 +167,6 @@ class CoreModuleScopeSourceTest : KoinComponent {
 
 	@Test
 	fun metricsCollectionServiceReportsMissingSource() = assertMissingSourceIsReported<MetricsCollectionService>()
-
-	@Test
-	fun interlockingFacadeReportsMissingSource() = assertMissingSourceIsReported<InterlockingFacade>()
 
 	private companion object {
 		const val EXPECTED_MESSAGE = "DefaultSimulationContext source not found in scope"

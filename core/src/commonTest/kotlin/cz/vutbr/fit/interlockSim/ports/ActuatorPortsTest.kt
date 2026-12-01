@@ -384,7 +384,6 @@ class ActuatorPortsTest {
 				is RouteRequestResult.AllPathsBlocked -> "blocked"
 				is RouteRequestResult.Conflict -> "conflict"
 				is RouteRequestResult.OriginNotContiguous -> "origin-not-contiguous"
-				is RouteRequestResult.ConditionFailed -> "condition-failed"
 				is RouteRequestResult.GeometricallyImpossible -> "geometrically-impossible"
 				is RouteRequestResult.DivergesFromHeldRoute -> "diverges-from-held-route"
 				is RouteRequestResult.UnresolvedEndpoint -> "unresolved-endpoint"
@@ -396,8 +395,6 @@ class ActuatorPortsTest {
 		assertThat(describe(RouteRequestResult.Conflict("B", "T2"))).isEqualTo("conflict")
 		assertThat(describe(RouteRequestResult.OriginNotContiguous("doA1", "T1 is not at doA1")))
 			.isEqualTo("origin-not-contiguous")
-		assertThat(describe(RouteRequestResult.ConditionFailed("reason", retryable = true)))
-			.isEqualTo("condition-failed")
 		assertThat(describe(RouteRequestResult.GeometricallyImpossible("reason")))
 			.isEqualTo("geometrically-impossible")
 		assertThat(describe(RouteRequestResult.DivergesFromHeldRoute("doA2", "reason")))

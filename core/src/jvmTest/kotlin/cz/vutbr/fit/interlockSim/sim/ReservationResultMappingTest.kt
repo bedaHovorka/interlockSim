@@ -17,8 +17,7 @@ import cz.vutbr.fit.interlockSim.lang.vocab.BlockId
 import cz.vutbr.fit.interlockSim.lang.vocab.SignalId
 import cz.vutbr.fit.interlockSim.lang.vocab.TrainRoute
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause
+import cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause
 import cz.vutbr.fit.interlockSim.testutil.coversEverySealedSubclassOf
 import io.mockk.every
 import io.mockk.mockk
@@ -30,21 +29,22 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 
 /**
- * The one mapping across the kernel → facade boundary (Issue #968, owner ruling D7):
+ * The one mapping out of the kernel (Issue #968, owner ruling D7):
  * [ReservationResult.toRouteResponse] turns every [ReservationResult] subtype into exactly one
  * [RouteResponse], with an exhaustive `when` and no `else`.
  *
  * [providerCoversEverySubtype] is the "a new variant cannot pass unnoticed" promise: adding a
  * [ReservationResult] subtype fails this class until [samples] names its expected mapping.
  */
-@DisplayName("ReservationResult.toRouteResponse — one exhaustive kernel → facade mapping (#968)")
+@DisplayName("ReservationResult.toRouteResponse — one exhaustive kernel mapping (#968)")
 class ReservationResultMappingTest {
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("cz.vutbr.fit.interlockSim.sim.ReservationResultMappingTest#samples")
 	@DisplayName("each ReservationResult subtype maps to its RouteResponse")
 	fun mapsEachSubtype(
 		result: () -> ReservationResult,
-		expected: RouteResponse
+		// Any, not the internal RouteResponse: a public test method cannot expose an internal type.
+		expected: Any
 	) {
 		assertThat(result().toRouteResponse("T1", "A", "B")).isEqualTo(expected)
 	}

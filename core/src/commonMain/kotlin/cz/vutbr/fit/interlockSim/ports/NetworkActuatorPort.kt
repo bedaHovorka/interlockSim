@@ -164,8 +164,8 @@ interface NetworkActuatorPort {
 
 	/**
 	 * [releaseRoute] that also reports a **deferred** (partial) release (Issue #1050). This is the
-	 * complete statement of the kept-block semantics; [RouteRelease], `InterlockingFacade.releaseRoute`
-	 * and the dispatcher's `cancel_route` result refer back to it.
+	 * complete statement of the kept-block semantics; [RouteRelease] and the dispatcher's
+	 * `cancel_route` result refer back to it.
 	 *
 	 * ## Kept blocks
 	 *
@@ -344,7 +344,7 @@ sealed class RouteRequestResult {
 	 * The kernel refused before pathfinding because it could not resolve [endpointName] to an
 	 * InOut or Semaphore of this network: no topology search ran, so no candidate-path count and
 	 * no owning train exist to report.  Maps from
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.UnresolvedEndpoint].
+	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.UnresolvedEndpoint].
 	 *
 	 * Permanent, like [NoRouteExists]: retrying the identical request always fails until the
 	 * caller names an endpoint that exists.  Unlike [NoRouteExists], it names the endpoint to
@@ -410,7 +410,7 @@ sealed class RouteRequestResult {
 	 *
 	 * [DefaultNetworkActuatorPort] maps the kernel's `NonContiguousStart` through the
 	 * `toRouteResponse` → `classifyDenial` chain (Issue #968), from
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.NonContiguousStart].
+	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.NonContiguousStart].
 	 * Since Issue #1459 the port has one body, so one kernel outcome always yields one
 	 * [RouteRequestResult] (invariant I4).
 	 *
@@ -425,41 +425,11 @@ sealed class RouteRequestResult {
 	) : RouteRequestResult()
 
 	/**
-	 * One of the four ESA-11 route conditions refused the route (the four-condition
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.requestRoute] path). Maps from
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.ConditionFailed].
-	 *
-	 * Distinct from [NoRouteExists] (the topology was searched and holds no path), from
-	 * [UnresolvedEndpoint] (an endpoint name did not resolve) and
-	 * from [AllPathsBlocked]/[Conflict] (which carry a candidate-path count / a blocking owner
-	 * from the reservation service): a four-condition refusal does not go through pathfinding, so
-	 * neither a count nor an owner exists to report. The [retryable] flag is the only
-	 * machine-readable signal a caller gets — it preserves the transient-vs-permanent split so a
-	 * caller does not collapse contention (a block occupied by another train) onto the permanent
-	 * [NoRouteExists] side. This result exists because #834 stopped inventing a count/owner for
-	 * denials that have neither (review finding #2).
-	 *
-	 * @property reason The kernel's human-readable denial reason, forwarded verbatim from
-	 *   [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.Denied.reason]. Suitable for
-	 *   dispatcher display and LLM feedback (the same role [OriginNotContiguous.reason] plays).
-	 * @property retryable `true` when the underlying reason is transient contention (another
-	 *   train holds a resource; retrying the same request later can succeed); `false` when it is
-	 *   a permanent dispatcher output defect (unknown name, empty route, mismatched signal,
-	 *   un-clearable signal) — an identical retry fails identically. Forwarded unchanged from
-	 *   [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.ConditionFailed.retryable].
-	 * @since Issue #834 (SP2c.11 — Goal 10, review finding #2)
-	 */
-	data class ConditionFailed(
-		val reason: String,
-		val retryable: Boolean
-	) : RouteRequestResult()
-
-	/**
 	 * The request was **permanently** impossible, not merely busy; the impossibility classes are
 	 * listed on
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.GeometricallyImpossible],
 	 * which this maps from via
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.GeometricallyImpossible].
+	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.GeometricallyImpossible].
 	 *
 	 * Distinct from [AllPathsBlocked] on purpose, exactly as [OriginNotContiguous] is: retrying
 	 * the identical request while the network topology and signal facings stay as they are will
@@ -486,7 +456,7 @@ sealed class RouteRequestResult {
 	 * train standing at `zA`, holding a route to `doA2`, asked for one that diverges at switch `vA`). Maps from
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.DivergesFromHeldRoute]
 	 * via
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.RouteResponse.DenialCause.DivergesFromHeldRoute].
+	 * [cz.vutbr.fit.interlockSim.sim.RouteResponse.DenialCause.DivergesFromHeldRoute].
 	 *
 	 * Distinct from [AllPathsBlocked] on purpose: no block was busy, so "retry in a later tick"
 	 * is wrong advice. The identical request fails until the train's held route is extended from

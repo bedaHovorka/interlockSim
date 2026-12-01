@@ -18,7 +18,6 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNull
-import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.RailwayNetGrid
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
@@ -457,46 +456,11 @@ class RequestRouteApplyFailureCodeTest {
 	}
 
 	/**
-	 * Review finding #2 (Issue #834): a four-condition interlocking refusal (route freedom / C1,
-	 * switch / C2, atomic lock / C3-C4, signal un-clearable) is its own denial cause, distinct from
-	 * [RouteRequestResult.NoRouteExists]. The new
-	 * [RouteRequestResult.ConditionFailed] carries a `retryable` flag so transient contention is
-	 * not mislabelled as a permanent defect. This test pins only the applier's mapping; since
-	 * Issue #1459 no production port produces this result (see `conditionFailedPublishesRetryableAndReason`).
-	 */
-	@Test
-	@DisplayName("ConditionFailed -> APPLIED_THEN_FAILED, applyFailure CONDITION_FAILED, onDecisionApplied fires")
-	fun conditionFailedIsAppliedThenFailed() {
-		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
-		every { networkActuator.requestRoute(any(), any(), any()) } returns
-			RouteRequestResult.ConditionFailed("Block U1 occupied by train T2", retryable = true)
-		val outcomes = mutableListOf<ActionOutcome>()
-		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
-		val applier =
-			DispatchDecisionApplier(
-				queue = queue,
-				networkActuator = networkActuator,
-				onApproveTrain = {},
-				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
-			)
-
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
-		applier.onControlStep()
-
-		assertThat(outcomes).hasSize(1)
-		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
-		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.CONDITION_FAILED)
-		assertThat(decisionAppliedCount).isEqualTo(1)
-	}
-
-	/**
 	 * Issue #903: a candidate that is permanently geometrically impossible (rear-facing START or
 	 * an unconfigurable switch) must reach the applier as its own [ApplyFailureCode], distinct
 	 * from ordinary contention ([ApplyFailureCode.ALL_PATHS_BLOCKED]) — otherwise the dispatcher
 	 * would keep retrying an identical request that can never succeed. This test pins only the
-	 * applier's mapping (mirrors [conditionFailedIsAppliedThenFailed] above).
+	 * applier's mapping.
 	 */
 	@Test
 	@DisplayName(
@@ -684,39 +648,6 @@ class RequestRouteApplyFailureCodeTest {
 	}
 
 	/**
-	 * Review finding #2 (Issue #834): the applier maps [RouteRequestResult.ConditionFailed] to
-	 * [ApplyFailureCode.CONDITION_FAILED] with the `retryable` flag and the reason prose intact in
-	 * [AppliedOutcome.ConditionFailed]. The real port cannot produce this result any more: only the
-	 * facade's four-condition `requestRoute` did, and since Issue #1459 no port reaches the facade
-	 * (#1460 deletes the chain). The former facade-wired test therefore stubs the port now, so the
-	 * applier arm keeps its coverage until #1460 removes it.
-	 */
-	@Test
-	@DisplayName(
-		"ConditionFailed -> CONDITION_FAILED + AppliedOutcome.ConditionFailed carrying retryable and reason"
-	)
-	fun conditionFailedPublishesRetryableAndReason() {
-		val reason = "Block U1 occupied by train T2"
-		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
-		every { networkActuator.requestRoute(any(), any(), any()) } returns
-			RouteRequestResult.ConditionFailed(reason, retryable = true)
-		val (outcomes, published) = applyThroughPort(networkActuator, "zA", "doA1")
-
-		assertThat(outcomes).hasSize(1)
-		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
-		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.CONDITION_FAILED)
-
-		assertThat(published).hasSize(1)
-		assertThat(published.first()).isInstanceOf(AppliedOutcome.ConditionFailed::class)
-		val failed = published.first() as AppliedOutcome.ConditionFailed
-		assertThat(failed.trainId).isEqualTo("T1")
-		assertThat(failed.fromEndpointName).isEqualTo("zA")
-		assertThat(failed.toEndpointName).isEqualTo("doA1")
-		assertThat(failed.retryable).isTrue()
-		assertThat(failed.reason).isEqualTo(reason)
-	}
-
-	/**
 	 * Issue #1066 review round (PR #1082): the DivergesFromHeldRoute branch must survive the real
 	 * port too — the construction `DispatcherAgentModule` makes in production. The stubbed test above
 	 * only proves the applier's own `when` can produce the code; this test proves the kernel's
@@ -791,10 +722,6 @@ class RequestRouteApplyFailureCodeTest {
 				Arguments.of(
 					RouteRequestResult.OriginNotContiguous("zA", "T1 holds no block bounded by 'zA'"),
 					ApplyFailureCode.ORIGIN_NOT_CONTIGUOUS
-				),
-				Arguments.of(
-					RouteRequestResult.ConditionFailed("Block U7 occupied by train T2", retryable = true),
-					ApplyFailureCode.CONDITION_FAILED
 				),
 				Arguments.of(
 					RouteRequestResult.GeometricallyImpossible("START semaphore faces away"),

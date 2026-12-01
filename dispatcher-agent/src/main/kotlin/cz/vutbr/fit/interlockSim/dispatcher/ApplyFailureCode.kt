@@ -116,32 +116,15 @@ enum class ApplyFailureCode {
 	 * dispatcher has to ask for a different origin. Counting the two together would hide exactly
 	 * the defect this code exists to measure (a correctly directed but wrongly placed route can
 	 * reserve the whole line against its own train, leaving no train able to complete a journey).
-	 * Fires on both the facade and legacy actuator paths, so a zero count is meaningful evidence.
+	 * Fires on the one route-request body of the port, so a zero count is meaningful evidence.
 	 */
 	ORIGIN_NOT_CONTIGUOUS,
 
 	/**
-	 * One of the four ESA-11 route conditions refused the route (the four-condition
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.requestRoute] path), distinct from
-	 * [ORIGIN_NOT_CONTIGUOUS] (a non-contiguous origin is reported as its own code on both the
-	 * facade and legacy paths).
-	 *
-	 * Maps to `RouteRequestResult.ConditionFailed` (`:core`, read-only), which carries a
-	 * `retryable` flag: `true` is transient contention (a block occupied/switch locked by another
-	 * train — semantically akin to [ALL_PATHS_BLOCKED]/[CONFLICT]); `false` is a permanent
-	 * dispatcher output defect (empty route, mismatched entry signal, unknown name, un-clearable
-	 * signal — semantically akin to [NO_ROUTE_EXISTS]/[ORIGIN_NOT_CONTIGUOUS]). The single enum
-	 * value cannot itself split the two; the flag on the result and the rendered `reason` prose
-	 * do.
-	 *
-	 * **Not currently emitted in production** — production `request_route` tool calls go through
-	 * the one body of `DefaultNetworkActuatorPort.requestRoute` (Issue #1459), which never
-	 * produces a four-condition `ConditionFailed` (it sets [NO_ROUTE_EXISTS]/[ALL_PATHS_BLOCKED]/
-	 * [CONFLICT]/[ORIGIN_NOT_CONTIGUOUS] instead). This code exists so the exhaustive
-	 * `RouteRequestResult` → `ApplyFailureCode` mapping in [DispatchDecisionApplier] stays total
-	 * and a future caller of the four-condition path does not silently drop its refusals. The
-	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeAggregator] pre-populates it with a
-	 * zero count so it stays present in summaries.
+	 * The four-condition interlocking refusal of the facade that Issue #1460 deleted with its
+	 * route-request result: never produced since #1460; #1464 deletes it with the legacy-name skip.
+	 * The [cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeAggregator] still pre-populates it
+	 * with a zero count, so the run JSON keeps its key set and no schema bump is needed until then.
 	 *
 	 * @since Issue #834 (SP2c.11 — Goal 10, review finding #2)
 	 */

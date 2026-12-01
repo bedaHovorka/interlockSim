@@ -18,8 +18,8 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.sim.ApprovesTrains
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.ProvidesDispatchLoopObservation
+import cz.vutbr.fit.interlockSim.sim.RouteResponse
 import cz.vutbr.fit.interlockSim.sim.resolveEndpoint
 import cz.vutbr.fit.interlockSim.sim.toRouteResponse
 import cz.vutbr.fit.interlockSim.sim.unresolvedEndpointDenial
@@ -147,12 +147,12 @@ class DefaultNetworkActuatorPort(
 				.reservePath(trainName, from, to)
 				.toRouteResponse(trainName, fromEndpointName, toEndpointName)
 		return when (response) {
-			is InterlockingFacade.RouteResponse.Granted ->
+			is RouteResponse.Granted ->
 				RouteRequestResult.Reserved(
 					trainName = trainName,
 					blocksCount = response.lockedRoute.blocks.size
 				)
-			is InterlockingFacade.RouteResponse.Denied ->
+			is RouteResponse.Denied ->
 				classifyDenial(trainName, fromEndpointName, toEndpointName, response)
 		}
 	}
@@ -183,14 +183,12 @@ class DefaultNetworkActuatorPort(
 	}
 
 	/**
-	 * The **one** mapping across the facade → port boundary (Issue #968, owner ruling D7): translates
-	 * an [InterlockingFacade.RouteResponse.Denied] into its [RouteRequestResult]. The one body of
-	 * [requestRoute] goes through it, so one kernel outcome always classifies the same way. Since
-	 * Issue #1459 the [InterlockingFacade.RouteResponse.DenialCause.ConditionFailed] arm is reached by
-	 * no caller (only the facade's four-condition `requestRoute` produced that cause); #1460 deletes
-	 * the chain.
+	 * The **one** mapping across the kernel → port boundary (Issue #968, owner ruling D7): translates
+	 * a [RouteResponse.Denied] into its [RouteRequestResult]. The one body of [requestRoute] goes
+	 * through it, so one kernel outcome always classifies the same way. #1464 merges it with
+	 * `toRouteResponse` into one exhaustive mapping (SP3.1 #1456 Q8).
 	 *
-	 * The `when` branches on [InterlockingFacade.RouteResponse.DenialCause] with no `else`, so a new
+	 * The `when` branches on [RouteResponse.DenialCause] with no `else`, so a new
 	 * cause is a compile error here rather than a silent collapse (the defect Issue #834 task
 	 * alpha-7a fixed).
 	 *
@@ -200,21 +198,21 @@ class DefaultNetworkActuatorPort(
 		trainName: String,
 		fromEndpointName: String,
 		toEndpointName: String,
-		response: InterlockingFacade.RouteResponse.Denied
+		response: RouteResponse.Denied
 	): RouteRequestResult =
 		when (val cause = response.cause) {
-			is InterlockingFacade.RouteResponse.DenialCause.NoPath -> {
+			is RouteResponse.DenialCause.NoPath -> {
 				logger.debug { "requestRoute: no topology path $fromEndpointName → $toEndpointName" }
 				RouteRequestResult.NoRouteExists(fromEndpointName, toEndpointName)
 			}
-			is InterlockingFacade.RouteResponse.DenialCause.AllPathsBlocked -> {
+			is RouteResponse.DenialCause.AllPathsBlocked -> {
 				logger.debug {
 					"requestRoute: all paths blocked $fromEndpointName → $toEndpointName " +
 						"(attempted: ${cause.attemptedPaths})"
 				}
 				RouteRequestResult.AllPathsBlocked(cause.attemptedPaths)
 			}
-			is InterlockingFacade.RouteResponse.DenialCause.Conflict -> {
+			is RouteResponse.DenialCause.Conflict -> {
 				logger.warn {
 					"requestRoute: conflict reserving $fromEndpointName → $toEndpointName for " +
 						"$trainName — block '${cause.blockName ?: "unnamed"}' " +
@@ -225,7 +223,7 @@ class DefaultNetworkActuatorPort(
 					existingOwner = cause.existingOwner
 				)
 			}
-			is InterlockingFacade.RouteResponse.DenialCause.NonContiguousStart -> {
+			is RouteResponse.DenialCause.NonContiguousStart -> {
 				// Issue #893 (task A-R1b): the reason is preserved verbatim -- the agent prompt
 				// renders it unchanged (AppliedOutcome.OriginNotContiguous).
 				logger.warn {
@@ -234,7 +232,7 @@ class DefaultNetworkActuatorPort(
 				}
 				RouteRequestResult.OriginNotContiguous(fromEndpointName, response.reason)
 			}
-			is InterlockingFacade.RouteResponse.DenialCause.UnresolvedEndpoint -> {
+			is RouteResponse.DenialCause.UnresolvedEndpoint -> {
 				// Issue #973: the refusal never reached pathfinding, so it is not "no topological
 				// path" -- name the endpoint the caller has to correct instead.
 				logger.warn {
@@ -243,27 +241,7 @@ class DefaultNetworkActuatorPort(
 				}
 				RouteRequestResult.UnresolvedEndpoint(cause.endpointName)
 			}
-			is InterlockingFacade.RouteResponse.DenialCause.ConditionFailed -> {
-				// A four-condition requestRoute refusal (Issue #834 review finding #2): the kernel
-				// denied before/without a reservation-service outcome, so there is no candidate-path
-				// count and no owning train — but the retryability flag is meaningful
-				// (a block occupied by another train is transient; an empty route is permanent).
-				// Preserve the flag rather than collapsing onto NoRouteExists (which would mislabel
-				// transient contention as permanent) or AllPathsBlocked (which would invent a count).
-				if (cause.retryable) {
-					logger.warn {
-						"requestRoute: four-condition refusal (transient) for $trainName " +
-							"($fromEndpointName → $toEndpointName): ${response.reason}"
-					}
-				} else {
-					logger.warn {
-						"requestRoute: four-condition refusal (permanent) for $trainName " +
-							"($fromEndpointName → $toEndpointName): ${response.reason}"
-					}
-				}
-				RouteRequestResult.ConditionFailed(response.reason, cause.retryable)
-			}
-			is InterlockingFacade.RouteResponse.DenialCause.GeometricallyImpossible -> {
+			is RouteResponse.DenialCause.GeometricallyImpossible -> {
 				// Issue #903: a permanent geometric impossibility; the reason is preserved verbatim.
 				logger.warn {
 					"requestRoute: geometrically impossible route for $trainName " +
@@ -271,7 +249,7 @@ class DefaultNetworkActuatorPort(
 				}
 				RouteRequestResult.GeometricallyImpossible(cause.reason)
 			}
-			is InterlockingFacade.RouteResponse.DenialCause.DivergesFromHeldRoute -> {
+			is RouteResponse.DenialCause.DivergesFromHeldRoute -> {
 				// Issue #1066: the reason is preserved.
 				logger.warn {
 					"requestRoute: route diverges from the held route for $trainName " +

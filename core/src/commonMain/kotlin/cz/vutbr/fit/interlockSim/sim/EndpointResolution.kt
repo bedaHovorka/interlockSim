@@ -20,7 +20,8 @@ import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
  * Partial paths (InOut to Semaphore or Semaphore to InOut) are valid in addition to the full
  * end-to-end (InOut to InOut) form, so both element types are accepted.
  *
- * Shared by `DefaultInterlockingFacade` and `DefaultNetworkActuatorPort` (issue #701).
+ * Used by `DefaultNetworkActuatorPort`, the one route-request body (issue #701; its only resolver
+ * since Issue #1460).
  */
 internal fun resolveEndpoint(
 	name: String,

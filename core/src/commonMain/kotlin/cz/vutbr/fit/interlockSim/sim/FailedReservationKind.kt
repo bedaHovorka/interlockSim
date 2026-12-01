@@ -19,7 +19,8 @@ import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
  * `MultiTrainLoop` the kernel-level [ReservationResult] of each entry attempt. Both map onto this
  * enum (ruling of the traffic-simulation-expert, 2026-10-31: one common enum rather than class
  * names), so a run record compares refusals across harnesses. Variants that exist on one side only
- * ([UNRESOLVED_ENDPOINT], [CONDITION_FAILED], [UNKNOWN_TRAIN]) simply never occur on the other.
+ * ([UNRESOLVED_ENDPOINT], [UNKNOWN_TRAIN]) simply never occur on the other; [CONDITION_FAILED] occurs
+ * on neither since #1460.
  *
  * @since Issue #1304 (Goal 6 SP6)
  */
@@ -42,7 +43,10 @@ enum class FailedReservationKind {
 	 */
 	ORIGIN_NOT_CONTIGUOUS,
 
-	/** The interlocking safety kernel refused one of its conditions ([RouteRequestResult.ConditionFailed]). */
+	/**
+	 * The four-condition interlocking refusal of the deleted facade: never produced since #1460; #1464
+	 * deletes it with the legacy-name skip.
+	 */
 	CONDITION_FAILED,
 
 	/** The route cannot be driven at all ([RouteRequestResult.GeometricallyImpossible]). */
@@ -73,7 +77,6 @@ enum class FailedReservationKind {
 				is RouteRequestResult.AllPathsBlocked -> ALL_PATHS_BLOCKED
 				is RouteRequestResult.Conflict -> CONFLICT
 				is RouteRequestResult.OriginNotContiguous -> ORIGIN_NOT_CONTIGUOUS
-				is RouteRequestResult.ConditionFailed -> CONDITION_FAILED
 				is RouteRequestResult.GeometricallyImpossible -> GEOMETRICALLY_IMPOSSIBLE
 				is RouteRequestResult.DivergesFromHeldRoute -> DIVERGES_FROM_HELD_ROUTE
 				is RouteRequestResult.UnknownTrain -> UNKNOWN_TRAIN
