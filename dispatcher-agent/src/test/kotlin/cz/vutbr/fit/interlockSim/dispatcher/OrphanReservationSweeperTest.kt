@@ -293,6 +293,31 @@ class OrphanReservationSweeperTest {
 	}
 
 	@Test
+	@DisplayName("a refused release is retried once per stale threshold even with an unchanged held set (Issue #1258)")
+	fun refusedReleaseIsRetriedOncePerStaleThreshold() {
+		// The kernel's refusal also reads what the snapshot does not show (an occupant on a block that is not yet
+		// OCCUPIED, signal aspects, closing booking windows), so an unchanged held set bounds the skip only in
+		// time: one more call per staleAfterSimSeconds after the refusal.
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		sweepAll(
+			staleAfterSimSeconds = 60.0,
+			ticks =
+				listOf(10.0, 12.0, 69.0, 70.0, 72.0, 129.0, 130.0).map {
+					Tick(simTime = it, blocks = held, activeTrains = listOf("Train #2"))
+				}
+		)
+
+		// Refused at 10, retried at 70 (10 + 60) and at 130 (70 + 60); every other tick is skipped.
+		verify(exactly = 3) { actuatorPort.releaseRouteDetailed("Train #1") }
+	}
+
+	/**
+	 * A mock-level shape: the kernel cannot refuse an all-RESERVED holding (a refusal needs a train standing on
+	 * part of the route), but the stale branch only ever sees such holdings, so the port answer is scripted.
+	 */
+	@Test
 	@DisplayName("a refused stale release is not repeated while the held set is unchanged (Issue #1258)")
 	fun refusedStaleReleaseIsNotRepeatedUntilTheHoldingChanges() {
 		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")

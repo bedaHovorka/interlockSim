@@ -223,45 +223,63 @@ class OrphanReservationSweeper(
 	private val holdings = mutableMapOf<String, Holding>()
 
 	/**
-	 * The held set (block id and state) each owner had when its release was refused (Issue #1258,
-	 * `RouteRelease.refused`). A refused release changed nothing and a repeat changes nothing until the train
-	 * moves, so the sweeper does not call again while the owner's held set is the same; any change to it
-	 * (a block entered, left or freed) allows one more call. Forgotten when a release is not refused or the
-	 * owner holds nothing any more.
+	 * A refused release of one owner (Issue #1258): its held set (block id and state) and the simulated time of
+	 * the refusal.
 	 */
-	private val refusedHoldings = mutableMapOf<String, List<Pair<String, TrackFacility.State>>>()
+	private data class Refusal(
+		val heldSignature: List<Pair<String, TrackFacility.State>>,
+		val sinceSimTime: Double
+	)
+
+	/**
+	 * The last refused release of each owner (Issue #1258, `RouteRelease.refused`). A refused release changed
+	 * nothing and a repeat changes nothing until the train moves, so the sweeper does not call again while the
+	 * owner's held set is the same -- for at most [staleAfterSimSeconds] after the refusal: the kernel's refusal
+	 * also depends on what the snapshot does not show (an occupant on a block not yet OCCUPIED, signal aspects,
+	 * closing booking windows), so the skip is bounded in time. Any change of the held set allows the next call
+	 * at once. Forgotten when a release is not refused or the owner holds nothing any more.
+	 */
+	private val refusals = mutableMapOf<String, Refusal>()
 
 	/**
 	 * Owners whose refusal was already logged at INFO (Issue #1258): later refusals of the same owner log at
-	 * DEBUG, like `RouteReleaser.logOncePerTrain`. Cleared with [refusedHoldings]' owner.
+	 * DEBUG, like `RouteReleaser.logOncePerTrain`. Cleared with [refusals]' owner.
 	 */
 	private val refusalLogged = mutableSetOf<String>()
 
-	/** `true` when [owner]'s last release was refused and its held set [blocks] has not changed since. */
+	/**
+	 * `true` when [owner]'s last release was refused, its held set [blocks] has not changed since, and the
+	 * refusal is younger than [staleAfterSimSeconds] at [simTime].
+	 */
 	private fun isUselessRepeat(
 		owner: String,
-		blocks: List<BlockOccupancyReading>
-	): Boolean = refusedHoldings[owner] == heldSignature(blocks)
+		blocks: List<BlockOccupancyReading>,
+		simTime: Double
+	): Boolean {
+		val refusal = refusals[owner] ?: return false
+		return refusal.heldSignature == heldSignature(blocks) && simTime - refusal.sinceSimTime < staleAfterSimSeconds
+	}
 
 	/**
-	 * Records the refusal of [release] for [owner] holding [blocks], or forgets an earlier one when
+	 * Records the refusal of [release] for [owner] holding [blocks] at [simTime], or forgets an earlier one when
 	 * [release] was not refused (Issue #1258). Logs a refusal at INFO once per owner, then at DEBUG.
 	 */
 	private fun noteRefusal(
 		owner: String,
 		blocks: List<BlockOccupancyReading>,
+		simTime: Double,
 		release: RouteRelease
 	) {
 		val denial = release.refused
 		if (denial == null) {
-			refusedHoldings.remove(owner)
+			refusals.remove(owner)
 			refusalLogged.remove(owner)
 			return
 		}
-		refusedHoldings[owner] = heldSignature(blocks)
+		refusals[owner] = Refusal(heldSignature(blocks), simTime)
 		val message = {
 			"OrphanReservationSweeper: release of '$owner' refused (${denial.code}): ${denial.detail}; " +
-				"not retried until its held blocks change"
+				"not retried until its held blocks change or ${staleAfterSimSeconds}s have passed"
 		}
 		if (refusalLogged.add(owner)) logger.info(message) else logger.debug(message)
 	}
@@ -381,7 +399,7 @@ class OrphanReservationSweeper(
 
 		for ((owner, blocks) in heldByTrain) {
 			if (owner !in knownTrainIds) {
-				releasePhantom(owner, blocks)
+				releasePhantom(owner, blocks, snapshot.simTime)
 			} else {
 				endEpisode(SweepBranch.PHANTOM, owner)
 				evaluateKnownTrain(owner, blocks, snapshot.simTime)
@@ -391,7 +409,7 @@ class OrphanReservationSweeper(
 		// Forget trains that no longer hold anything, so a later route of theirs starts a fresh
 		// clock rather than inheriting a stale one.
 		holdings.keys.retainAll(heldByTrain.keys)
-		refusedHoldings.keys.retainAll(heldByTrain.keys)
+		refusals.keys.retainAll(heldByTrain.keys)
 		refusalLogged.retainAll(heldByTrain.keys)
 		// An owner that holds nothing any more ended its episode, however it ended (Issue #1476).
 		countedEpisodes.values.forEach { it.retainAll(heldByTrain.keys) }
@@ -399,16 +417,17 @@ class OrphanReservationSweeper(
 
 	private fun releasePhantom(
 		owner: String,
-		blocks: List<BlockOccupancyReading>
+		blocks: List<BlockOccupancyReading>,
+		simTime: Double
 	) {
-		if (isUselessRepeat(owner, blocks)) return
+		if (isUselessRepeat(owner, blocks, simTime)) return
 		logger.warn {
 			"OrphanReservationSweeper: releasing route of unknown train '$owner' — no such train is " +
 				"active or queued, so nothing can ever consume or cancel it. " +
 				"Blocks: ${blocks.joinToString(", ") { it.blockId }}"
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
-		noteRefusal(owner, blocks, release)
+		noteRefusal(owner, blocks, simTime, release)
 		if (release.anyReleased) {
 			phantomReleaseCount++
 		}
@@ -442,7 +461,7 @@ class OrphanReservationSweeper(
 			return
 		}
 
-		if (simTime - previous.sinceSimTime < staleAfterSimSeconds || isUselessRepeat(owner, blocks)) return
+		if (simTime - previous.sinceSimTime < staleAfterSimSeconds || isUselessRepeat(owner, blocks, simTime)) return
 
 		logger.warn {
 			"OrphanReservationSweeper: cancelling stale route of '$owner' — held un-travelled for " +
@@ -450,7 +469,7 @@ class OrphanReservationSweeper(
 				"${staleAfterSimSeconds}s). Blocks: ${blockIds.joinToString(", ")}"
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
-		noteRefusal(owner, blocks, release)
+		noteRefusal(owner, blocks, simTime, release)
 		countAct(SweepBranch.STALE, owner, release.changedState, completed = !release.deferred)
 		if (release.anyReleased) {
 			staleReleaseCount++
