@@ -11,15 +11,18 @@ package cz.vutbr.fit.interlockSim.sim
 
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 
 /**
  * The guards a dispatcher's route request must pass before it reaches the kernel: the one source
  * the request-route paths share (Issue #1414, spec SP3.1 #1456 Q6). A sibling of
  * [ReservationTargetPolicy], so the policy stays a pure function over candidate lists.
  *
- * Today it holds the origin rule, [legalOriginsOf], called by `:dispatcher-agent`'s
- * `RequestRouteTool` and `ActionValidator`. A planned follow-up (#1461) adds the target guard
- * (`admits`) here.
+ * It holds the origin rule, [legalOriginsOf], and the target guard, [admits] (Issue #1461), both
+ * called by `:dispatcher-agent`'s `RequestRouteTool` and `ActionValidator` (the guard through
+ * `NextSectionTargets`). The guard's eligibility and pick are [ReservationTargetPolicy]'s
+ * ([ReservationTargetPolicy.eligibleTarget]); nothing here selects a target.
  *
  * ## Not a copy of `SwitchLegalPairs`
  *
@@ -42,6 +45,11 @@ import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
  *   where the signal ahead does not bound its front block;
  * - for a moving train the front boundary is ambiguous mid-transition, and a forward extension
  *   legitimately starts at the held route's end, beyond the front block.
+ * - known behaviour (#1461 R2): a train standing at its signal ahead whose held route already runs
+ *   past that signal is held to the signal, so an extension from the held route end is refused
+ *   while the NEXT SECTION line may offer it. It is transient in V1 (the cleared signal starts the
+ *   train at the next step) and V2 `set_route` removes it; a change needs a traffic-simulation-expert
+ *   ruling.
  * In all of these the kernel's contiguity guard ("any footprint block") stays the rule on purpose.
  * A kernel front-block guard would refuse legitimate extensions there and adds nothing at a stop
  * signal, so none is added.
@@ -163,6 +171,128 @@ object RouteRequestAdmission {
 		}
 		return standing?.let { LegalOrigins.AtSignal(it) }
 	}
+
+	/**
+	 * A refused route target ([admits]): the typed pre-check denial plus the two facts a caller words
+	 * its model-facing text from.
+	 *
+	 * @property denial The denial; its [Denial.alternatives] are the targets to request instead
+	 *   (the [pick] when there is one, else the sorted [ahead] list for `TARGET_NOT_NEXT_SECTION`, the
+	 *   own exit for `HOLDING_FOR_OWN_EXIT`). Its detail is this rule's own English text; a caller
+	 *   that shows the refusal to a model replaces it with its own wording.
+	 * @property pick The train's NEXT SECTION target ([ReservationTargetPolicy.eligibleTarget]) the
+	 *   refusal names, or `null` when none applies.
+	 * @property ahead Every candidate listed one section ahead of the origin for this train, sorted.
+	 */
+	data class TargetRefusal(
+		val denial: Denial.Plain,
+		val pick: String?,
+		val ahead: List<String>
+	)
+
+	/**
+	 * The target guard of a section-hop route request (Issue #1461, spec SP3.1 #1456 Q6): may
+	 * [trainId]'s route from [from] end at [to]? Returns `null` when it may (or when the rule is
+	 * inert), else the [TargetRefusal]. One rule for every surface: the V1 `request_route` tool and
+	 * `ActionValidator` reach it through `NextSectionTargets`, V2 `set_route` directly.
+	 *
+	 * The inputs considered are those owned by [trainId], facing [from], with a non-empty candidate
+	 * list, [inner] before [outer] (the fixed order the shell produces them in). Verdicts, first match
+	 * wins:
+	 * 1. **Inert** (`null`) when there is no such input: no comparison is possible (a look-ahead
+	 *    request, a path extended beyond the signal without awaiting an extension, a queued train, an
+	 *    empty snapshot), never "every target is wrong".
+	 * 2. `TARGET_NOT_NEXT_SECTION` when [to] is not among those inputs' candidates (Issue #1378): it is
+	 *    behind the train, sideways, or more than one section away.
+	 * 3. `HOLDING_FOR_OWN_EXIT` when [to] is a station exit other than the train's own while the
+	 *    input holds out for its blocked own exit ([ReservationTargetPolicy.isHoldingOutForOwnExit],
+	 *    the [ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS] wait of Issue #1299).
+	 * 4. `TARGET_NOT_TOWARD_OWN_EXIT` when the input's eligible pick `e`
+	 *    ([ReservationTargetPolicy.eligibleTarget]) leads toward the train's own exit and [to] does not;
+	 *    the alternative is `[e]`. "Toward" means the own exit itself as a station-exit candidate, or a
+	 *    signal in [BlockInputObservation.destinationReachableVia] (Issue #1387). Whenever a toward
+	 *    candidate is available the pick is one, so this refuses exactly "away from the exit while a
+	 *    way toward it is free", and it never refuses when no toward candidate is available.
+	 * 5. Admitted otherwise, including a listed but unavailable [to] (the kernel answers it) and
+	 *    every request while "toward" cannot be decided.
+	 *
+	 * Verdicts 3 and 4 read the input that lists [to] (the first in that order; on real data a train
+	 * has at most one such input per tick). The pick itself is always admitted (pinned by
+	 * `NextSectionTargetsAcceptRuleBasedPicksTest`), so the guard never blocks the move the control
+	 * arm would make.
+	 *
+	 * Reading [BlockInputObservation.candidateTargets] here is a membership and toward-exit check
+	 * only; this function never selects a target (`TargetSelectionSingleEntryTest` allow-list).
+	 */
+	fun admits(
+		inner: List<BlockInputObservation>,
+		outer: List<BlockInputObservation>,
+		trainId: String,
+		from: String,
+		to: String
+	): TargetRefusal? {
+		val matching =
+			(inner + outer).filter {
+				it.ownerTrainId == trainId && it.towardSemaphoreName == from && it.candidateTargets.isNotEmpty()
+			}
+		if (matching.isEmpty()) return null
+		val ahead =
+			matching
+				.flatMap { it.candidateTargets }
+				.map { it.name }
+				.toSet()
+				.sorted()
+		val listing = matching.firstOrNull { input -> input.candidateTargets.any { it.name == to } }
+		if (listing == null) {
+			val pick = matching.firstNotNullOfOrNull { ReservationTargetPolicy.eligibleTarget(it) }
+			return refusal(
+				DenialCode.TARGET_NOT_NEXT_SECTION,
+				"'$to' is not listed one section ahead of '$from' for $trainId",
+				pick,
+				ahead,
+				alternatives = pick?.let(::listOf) ?: ahead
+			)
+		}
+		val destination = listing.destinationName
+		val toIsExit = listing.candidateTargets.any { it.name == to && it.kind == SeparatorKind.IN_OUT }
+		if (toIsExit && to != destination && ReservationTargetPolicy.isHoldingOutForOwnExit(listing)) {
+			return refusal(
+				DenialCode.HOLDING_FOR_OWN_EXIT,
+				"$trainId waits for its own exit '$destination' (up to " +
+					"${ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS.toInt()} s); '$to' is another exit",
+				pick = null,
+				ahead = ahead,
+				alternatives = listOfNotNull(destination)
+			)
+		}
+		val pick = ReservationTargetPolicy.eligibleTarget(listing)
+		if (pick != null && listing.leadsTowardOwnExit(pick) && !listing.leadsTowardOwnExit(to)) {
+			return refusal(
+				DenialCode.TARGET_NOT_TOWARD_OWN_EXIT,
+				"'$to' does not lead toward $trainId's exit '$destination'; '$pick' does",
+				pick,
+				ahead,
+				alternatives = listOf(pick)
+			)
+		}
+		return null
+	}
+
+	/**
+	 * Whether [name] leads toward this input's own exit: the exit itself as a station-exit candidate,
+	 * or a signal beyond which it is reachable.
+	 */
+	private fun BlockInputObservation.leadsTowardOwnExit(name: String): Boolean =
+		name in destinationReachableVia ||
+			(name == destinationName && candidateTargets.any { it.name == name && it.kind == SeparatorKind.IN_OUT })
+
+	private fun refusal(
+		code: DenialCode,
+		detail: String,
+		pick: String?,
+		ahead: List<String>,
+		alternatives: List<String>
+	): TargetRefusal = TargetRefusal(Denial.Plain(code, detail, alternatives = alternatives), pick, ahead)
 }
 
 /**

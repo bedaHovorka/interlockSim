@@ -151,10 +151,10 @@ class TargetSelectionSingleEntryTest {
 			setOf(
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/DispatchObservation.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ReservationTargetPolicy.kt",
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ShuntingLoop.kt",
-				// Membership check only (#1378): refuses a request_route Signal target that is not in the
-				// list; it never selects a target — the suggested one comes from chosenTargetName().
-				"dispatcher-agent/src/main/kotlin/cz/vutbr/fit/interlockSim/dispatcher/NextSectionTargets.kt"
+				// Membership and toward-exit check only (#1378, #1461): the one target guard, admits; it
+				// never selects a target — the pick it names comes from ReservationTargetPolicy.eligibleTarget.
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/RouteRequestAdmission.kt",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ShuntingLoop.kt"
 			)
 
 		/**

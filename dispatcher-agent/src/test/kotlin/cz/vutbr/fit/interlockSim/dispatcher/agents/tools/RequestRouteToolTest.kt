@@ -15,6 +15,7 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.RouteScope
@@ -29,6 +30,7 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.CandidateTarget
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
@@ -446,6 +448,85 @@ class RequestRouteToolTest {
 			assertThat(emitted, "emitted actions").isEmpty()
 			assertThat(error.message, "message").contains("No section ahead of 'doB1' can be reserved right now")
 			assertThat(error.message, "message").contains("Make no route request for this train this tick.")
+		}
+
+		// ── destination guard (Issue #1461) ─────────────────────────────────
+
+		/** Train #1 at `doB1`, bound for `A`: `doA2` leads toward `A`, `doA1` does not. */
+		private fun towardInput(
+			doA2Available: Boolean = true,
+			candidates: List<CandidateTarget> = listOf(signal("doA1"), signal("doA2", doA2Available))
+		) = ownedInput(candidates = candidates).copy(destinationName = "A", destinationReachableVia = setOf("doA2"))
+
+		private fun toolWithDoA2(inputs: List<BlockInputObservation>) =
+			RequestRouteTool(
+				SinkHolder(EmittedActionSink { emitted += it }),
+				endpoints + "doA2",
+				perceptionPort(listOf("Train #1"), activeDestination = "A", activeSignalAhead = "doB1"),
+				snapshotPort(inputs),
+				inOutNames = inOuts
+			)
+
+		@Test
+		@DisplayName("a listed Signal away from the own exit is refused as TARGET_NOT_TOWARD_OWN_EXIT with the pick text")
+		fun awayFromOwnExitIsRefused() {
+			val error = errorOf(request(toolWithDoA2(listOf(towardInput())), "doB1", "doA1"))
+
+			assertThat(error.rejection, "legacy rejection").isNull()
+			assertThat(error.denial?.code, "denial code").isEqualTo(DenialCode.TARGET_NOT_TOWARD_OWN_EXIT)
+			assertThat(error.denial?.alternatives, "alternatives").isEqualTo(listOf("doA2"))
+			assertThat(emitted, "emitted actions").isEmpty()
+			assertThat(error.message, "message").isEqualTo(
+				"Train 'Train #1' cannot go from 'doB1' to 'doA1': 'doA1' is not the next section ahead of the " +
+					"train at 'doB1'. Its NEXT SECTION is from 'doB1' to 'doA2'. Request exactly " +
+					"fromEndpointName='doB1', toEndpointName='doA2'. Do not retry 'doA1'."
+			)
+		}
+
+		@Test
+		@DisplayName("the pick toward the own exit is emitted, and with it busy the other Signal is emitted too")
+		fun towardPickAndNoTowardCandidateAreEmitted() {
+			assertThat(request(toolWithDoA2(listOf(towardInput())), "doB1", "doA2")).isInstanceOf(ToolResult.Success::class)
+			assertThat(request(toolWithDoA2(listOf(towardInput(doA2Available = false))), "doB1", "doA1"))
+				.isInstanceOf(ToolResult.Success::class)
+		}
+
+		@Test
+		@DisplayName("a not-next-section refusal keeps its legacy code next to its typed denial")
+		fun notNextSectionCarriesBothCodes() {
+			val error = errorOf(request(tool(listOf(ownedInput(candidates = listOf(inOut("A"))))), "doB1", "doA1"))
+
+			assertThat(error.rejection).isEqualTo(RejectionCode.TARGET_NOT_NEXT_SECTION)
+			assertThat(error.denial?.code).isEqualTo(DenialCode.TARGET_NOT_NEXT_SECTION)
+		}
+
+		@Test
+		@DisplayName("another exit during the hold-out for the own exit is still refused as TARGET_NOT_TRAIN_DESTINATION")
+		fun otherExitDuringHoldOutKeepsTheDestinationRefusal() {
+			val holding =
+				ownedInput(candidates = listOf(inOut("A", false), inOut("B"))).copy(
+					destinationName = "A",
+					destinationWaitSeconds = 0.0
+				)
+
+			val error = errorOf(request(tool(listOf(holding)), "doB1", "B"))
+
+			assertThat(error.rejection).isEqualTo(RejectionCode.TARGET_NOT_TRAIN_DESTINATION)
+			assertThat(error.message).isEqualTo(
+				"Train 'Train #1' runs to 'A', not to 'B'. A route to the opposite end of the station sends it " +
+					"the wrong way and reserves the whole line against itself. Request a section route whose " +
+					"toEndpointName is a Signal on the way to 'A'."
+			)
+		}
+
+		@Test
+		@DisplayName("a stopped train whose route runs past its signal is held to it (known behaviour, #1461 R2)")
+		fun stoppedTrainWithRoutePastItsSignalIsHeldToIt() {
+			// Known behaviour (#1461 R2); V2 set_route removes it. Train #1 stands at doB1 while its
+			// held route already ends at doA1; an extension requested from doA1 is refused.
+			val error = errorOf(request(tool(emptyList()), "doA1", "A"))
+
+			assertThat(error.rejection).isEqualTo(RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION)
 		}
 	}
 }

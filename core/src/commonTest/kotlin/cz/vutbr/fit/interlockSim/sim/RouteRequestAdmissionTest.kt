@@ -5,21 +5,27 @@
  *
  * Railway Interlocking Simulator - Test Suite
  *
- * Tests for RouteRequestAdmission.legalOriginsOf (Issue #1414).
+ * Tests for RouteRequestAdmission.legalOriginsOf (Issue #1414) and RouteRequestAdmission.admits (Issue #1461).
  */
 package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.OriginFacts
+import cz.vutbr.fit.interlockSim.testutil.inOutCandidate
+import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidate
 import kotlin.test.Test
 
 /**
@@ -33,6 +39,11 @@ class RouteRequestAdmissionTest {
 	private companion object {
 		const val TRAIN = "Train #1"
 		val IN_OUTS: Set<String> = setOf("A", "B")
+		const val TRAIN_8 = "Train #8"
+
+		/** Praha's home signal whose candidates hold both `S3` (toward N-Lib-1) and `S6`/`S7` (toward N-Lib-2). */
+		const val X = "S_60_4"
+		val PRAHA_IN_OUTS: Set<String> = setOf("N-Lib-1", "N-Lib-2", "S-Vin-1", "S-Vin-2")
 	}
 
 	private fun perception(
@@ -193,5 +204,194 @@ class RouteRequestAdmissionTest {
 		assertThat(perception(signalAheadName = "doB1", velocity = 0.5).standingAtSignalName()).isNull()
 		assertThat(perception(signalAheadName = null).standingAtSignalName()).isNull()
 		assertThat(perception(signalAheadName = " ").standingAtSignalName()).isNull()
+	}
+
+	// ── stopped train with a route set past its signal (Issue #1461 R2) ────────
+
+	/**
+	 * Known behaviour, pinned (Issue #1461 R2, the #1456 Q6 correction of 2026-11-27): a train
+	 * stands still at `S7` while its held route already runs past `S7` to `N-Lib-2`, and it is not
+	 * awaiting an extension. The origin rule holds it to `S7`, so a request from the held route end
+	 * is refused, although the NEXT SECTION line may offer that hop until the train moves. It is
+	 * transient in V1 (the cleared signal starts the train at the next integration step), and V2
+	 * `set_route` (no `from`) removes it. A change to this assertion needs a traffic-simulation-expert
+	 * ruling.
+	 */
+	@Test
+	fun `a stopped train with its route set past its signal is held to it - known behaviour until V2 set_route`() {
+		val facts =
+			OriginFacts(
+				isQueued = false,
+				isActive = true,
+				frontSectionName = "k-S_60_4-S7",
+				timetableOriginName = "S-Vin-1",
+				signalAheadName = "S7",
+				velocity = 0.0
+			)
+
+		val rule = RouteRequestAdmission.legalOriginsOf(facts, PRAHA_IN_OUTS)
+
+		assertThat(rule).isEqualTo(LegalOrigins.AtSignal("S7"))
+		assertThat(checkNotNull(rule).accepts("S7")).isTrue()
+		assertThat(rule.accepts("N-Lib-2")).isFalse()
+	}
+
+	// ── target guard: admits (Issue #1461 R1 (a), Praha seed 1 Train #8) ──────
+
+	/** The candidates Praha's home signal `S_60_4` lists, in the interlocking's search order. */
+	private fun x(
+		s6: Boolean = false,
+		s7: Boolean = true,
+		s3: Boolean = true
+	) = listOf(
+		semaphoreCandidate("S3", s3),
+		semaphoreCandidate("S2", true),
+		semaphoreCandidate("S6", s6),
+		semaphoreCandidate("S7", s7)
+	)
+
+	private fun train8Input(
+		candidates: List<CandidateTarget>,
+		towardSemaphoreName: String = X,
+		destinationReachableVia: Set<String> = setOf("S6", "S7"),
+		destinationName: String = "N-Lib-2",
+		destinationWaitSeconds: Double? = null,
+		awaitingRouteExtension: Boolean = false,
+		heldRouteEndName: String? = null
+	) = BlockInputObservation(
+		blockId = "k-$towardSemaphoreName",
+		towardSemaphoreName = towardSemaphoreName,
+		state = if (awaitingRouteExtension) TrackFacility.State.OCCUPIED else TrackFacility.State.RESERVED,
+		ownerTrainId = TRAIN_8,
+		isApproachingThisInput = awaitingRouteExtension,
+		pathSetUpTowardThisInput = !awaitingRouteExtension,
+		pathAlreadyExtendedBeyond = awaitingRouteExtension,
+		awaitingRouteExtension = awaitingRouteExtension,
+		candidateTargets = candidates,
+		heldRouteEndName = heldRouteEndName,
+		destinationName = destinationName,
+		destinationWaitSeconds = destinationWaitSeconds,
+		destinationReachableVia = destinationReachableVia
+	)
+
+	private fun admits(
+		input: BlockInputObservation,
+		to: String,
+		from: String = input.towardSemaphoreName
+	) = RouteRequestAdmission.admits(listOf(input), emptyList(), TRAIN_8, from, to)
+
+	@Test
+	fun `case 1 - a signal away from the own exit is refused while one toward it is available`() {
+		val input = train8Input(x(s6 = false, s7 = true))
+
+		val refusal = admits(input, to = "S3")
+
+		assertThat(refusal).isNotNull()
+		assertThat(refusal!!.denial.code).isEqualTo(DenialCode.TARGET_NOT_TOWARD_OWN_EXIT)
+		assertThat(refusal.denial.alternatives).isEqualTo(listOf("S7"))
+		assertThat(refusal.pick).isEqualTo("S7")
+		assertThat(admits(input, to = "S7")).isNull()
+		assertThat(input.chosenTargetName()).isEqualTo("S7")
+		assertThat(ReservationTargetPolicy.eligibleTarget(input)).isEqualTo("S7")
+	}
+
+	@Test
+	fun `case 2 - with no signal toward the own exit available every listed signal is admitted`() {
+		val input = train8Input(x(s6 = false, s7 = false))
+
+		assertThat(admits(input, to = "S3")).isNull()
+		assertThat(input.chosenTargetName()).isEqualTo("S3")
+		assertThat(admits(input, to = "S7")).isNull()
+	}
+
+	/** Praha's exit signal `S12` lists the two exits `S-Vin-2` and `S-Vin-1` one section ahead. */
+	private fun s12Input(waitSeconds: Double?) =
+		train8Input(
+			candidates = listOf(inOutCandidate("S-Vin-2", true), inOutCandidate("S-Vin-1", false)),
+			towardSemaphoreName = "S12",
+			destinationReachableVia = emptySet(),
+			destinationName = "S-Vin-1",
+			destinationWaitSeconds = waitSeconds
+		)
+
+	@Test
+	fun `case 3 - another exit is refused while the train holds out for its own exit`() {
+		listOf(0.0, ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS - 0.001).forEach { wait ->
+			val input = s12Input(wait)
+
+			val refusal = admits(input, to = "S-Vin-2")
+
+			assertThat(refusal?.denial?.code, name = "code at $wait s").isEqualTo(DenialCode.HOLDING_FOR_OWN_EXIT)
+			assertThat(refusal!!.denial.detail, name = "detail at $wait s").contains("120")
+			assertThat(input.chosenTargetName(), name = "pick at $wait s").isNull()
+		}
+	}
+
+	@Test
+	fun `case 3 - at the wait bound or with no measured wait the other exit is admitted`() {
+		listOf(ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS, null).forEach { wait ->
+			val input = s12Input(wait)
+
+			assertThat(admits(input, to = "S-Vin-2"), name = "verdict at $wait").isNull()
+			assertThat(input.chosenTargetName(), name = "pick at $wait").isEqualTo("S-Vin-2")
+		}
+	}
+
+	@Test
+	fun `case 4 - a signal is refused while the own exit is available`() {
+		val input =
+			train8Input(
+				candidates = listOf(inOutCandidate("N-Lib-2", true), semaphoreCandidate("S7", true)),
+				destinationReachableVia = emptySet()
+			)
+
+		val refusal = admits(input, to = "S7")
+
+		assertThat(refusal?.denial?.code).isEqualTo(DenialCode.TARGET_NOT_TOWARD_OWN_EXIT)
+		assertThat(refusal!!.denial.alternatives).isEqualTo(listOf("N-Lib-2"))
+		assertThat(admits(input, to = "N-Lib-2")).isNull()
+	}
+
+	@Test
+	fun `case 5 - awaiting an extension the destination guard is inert`() {
+		val input =
+			train8Input(
+				candidates = x(s6 = false, s7 = true),
+				destinationReachableVia = emptySet(),
+				awaitingRouteExtension = true,
+				heldRouteEndName = "S_60_4"
+			)
+
+		assertThat(admits(input, to = "S3")).isNull()
+	}
+
+	@Test
+	fun `case 6 - inert when no input of the train faces from`() {
+		val input = train8Input(x())
+
+		assertThat(admits(input, to = "S15", from = "S9")).isNull()
+		assertThat(RouteRequestAdmission.admits(listOf(input), emptyList(), "Train #2", X, "S15")).isNull()
+	}
+
+	@Test
+	fun `case 6 - a target that is not a candidate is refused as not the next section before the destination guard`() {
+		val input = train8Input(x(s6 = false, s7 = true), towardSemaphoreName = "S9")
+
+		val refusal = admits(input, to = "S15")
+
+		assertThat(refusal?.denial?.code).isEqualTo(DenialCode.TARGET_NOT_NEXT_SECTION)
+		assertThat(refusal!!.pick).isEqualTo("S7")
+		assertThat(refusal.denial.alternatives).isEqualTo(listOf("S7"))
+		assertThat(refusal.ahead).isEqualTo(listOf("S2", "S3", "S6", "S7"))
+	}
+
+	@Test
+	fun `a not-next-section refusal without an eligible pick lists the sections ahead`() {
+		val noPick = train8Input(x().map { it.copy(available = false) })
+
+		val refusal = admits(noPick, to = "S15")
+
+		assertThat(refusal!!.pick).isNull()
+		assertThat(refusal.denial.alternatives).isEqualTo(listOf("S2", "S3", "S6", "S7"))
 	}
 }

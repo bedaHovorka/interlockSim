@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test
  *
  * Pure-function coverage of the underlying eligibility rule, independent of prompt rendering
  * (which [KoogDispatchAgentImplTest] covers): byte-for-byte the same precondition
- * [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher.reserveOrDefer] applies, so a resolver bug
+ * [cz.vutbr.fit.interlockSim.sim.ReservationTargetPolicy.eligibleTarget] applies for `RuleBasedDispatcher`, so a resolver bug
  * here would mean the model is pointed at a route the rule-based dispatcher itself would refuse.
  *
  * @since Issue #893 (phase beta, task B1)
@@ -59,13 +59,14 @@ class NextHopResolverTest {
 		pathAlreadyExtendedBeyond: Boolean = false,
 		awaitingRouteExtension: Boolean = false,
 		heldRouteEndName: String? = null,
-		blockId: String = "block"
+		blockId: String = "block",
+		state: TrackFacility.State = TrackFacility.State.OCCUPIED
 	): BlockInputObservation =
 		BlockInputObservation(
 			blockId = blockId,
 			towardSemaphoreName = towardSemaphoreName,
 			candidateTargets = semaphoreCandidates(targetName),
-			state = TrackFacility.State.OCCUPIED,
+			state = state,
 			ownerTrainId = ownerTrainId,
 			isApproachingThisInput = isApproachingThisInput,
 			pathSetUpTowardThisInput = pathSetUpTowardThisInput,
@@ -90,8 +91,15 @@ class NextHopResolverTest {
 	@Test
 	@DisplayName("a RESERVED input qualifies via pathSetUpTowardThisInput, not just isApproachingThisInput")
 	fun resolvesHopFromReservedPathSetUpInput() {
+		// Issue #1461: a reachable state — pathSetUpTowardThisInput implies RESERVED (the shell's
+		// implication); the case was built on OCCUPIED before the one state-keyed eligibility.
 		val qualifying =
-			input(towardSemaphoreName = "zA", targetName = "zB", pathSetUpTowardThisInput = true)
+			input(
+				towardSemaphoreName = "zA",
+				targetName = "zB",
+				pathSetUpTowardThisInput = true,
+				state = TrackFacility.State.RESERVED
+			)
 
 		val outcome = NextHopResolver.resolve("T1", observation(outerBlockInputs = listOf(qualifying)))
 
@@ -312,13 +320,15 @@ class NextHopResolverTest {
 				pathAlreadyExtendedBeyond = true,
 				blockId = "b1"
 			)
+		// Issue #1461: RESERVED, the reachable state of a set-up-toward input (was OCCUPIED before).
 		val qualifying =
 			input(
 				ownerTrainId = "T1",
 				pathSetUpTowardThisInput = true,
 				targetName = "nextTarget",
 				towardSemaphoreName = "nextSem",
-				blockId = "b2"
+				blockId = "b2",
+				state = TrackFacility.State.RESERVED
 			)
 
 		val outcome = NextHopResolver.resolve("T1", observation(innerBlockInputs = listOf(extended, qualifying)))
@@ -393,10 +403,10 @@ class NextHopResolverTest {
 			"an awaiting-held-end input is denied by the guard without claiming its separator, which another train then hops to (Issue #1244)"
 		)
 		fun guardedAwaitingHeldEndInputDoesNotClaimItsSeparator() {
-			// The guard lives in isEligible, shared by resolve and resolveAll; every other #1244 pin
+			// The guard lives in ReservationTargetPolicy.eligibleTarget, shared by resolve and resolveAll; every other #1244 pin
 			// goes through resolve only. This one proves the shared seam: T1's guard-failing input is
 			// skipped before the separator claim (the same order as
-			// RuleBasedDispatcher.reserveOrDefer), so T1 keeps its awaiting outcome rather than
+			// RuleBasedDispatcher.checkInput), so T1 keeps its awaiting outcome rather than
 			// ClaimedByAnotherTrain, and T2 may still hop to the held end.
 			val t1AwaitingHeldEnd =
 				input(
