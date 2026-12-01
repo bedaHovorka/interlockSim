@@ -248,6 +248,16 @@ class DispatcherRunSnapshotTest {
 		assertThat(decoded.modelProfile).isEqualTo(profile)
 	}
 
+	/**
+	 * Issue #1531: moving the model-profile read off the example constructor changes when the
+	 * profile is read, not what the run JSON stores — the schema stays at 18. A tripwire: a bump
+	 * belongs to a change of the stored shape, with its KDoc history entry.
+	 */
+	@Test
+	fun `the run JSON schema stays at version 18`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(18)
+	}
+
 	/** Issue #1342: a version 14 file has no model profile and decodes with it absent. */
 	@Test
 	fun `a snapshot without a model profile key decodes with the profile absent`() {

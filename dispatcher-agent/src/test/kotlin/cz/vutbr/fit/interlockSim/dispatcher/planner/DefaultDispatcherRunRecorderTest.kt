@@ -384,12 +384,34 @@ class DefaultDispatcherRunRecorderTest {
 				runId = "profile-run",
 				arm = DispatcherArm.LLM_TOOL_CALLING,
 				params = defaultParams,
-				modelProfile = profile
+				modelProfileProvider = { profile }
 			)
 
 		assertThat(r.snapshot().modelProfile).isEqualTo(profile)
 		assertThat(r.finish(RunEndCause.NATURAL_COMPLETION).modelProfile).isEqualTo(profile)
 		assertThat(recorder().snapshot().modelProfile, "a rule-based run has no model profile").isNull()
+	}
+
+	/**
+	 * Issue #1531: the recorder is built before the read ends, so it reads the profile through its
+	 * provider at snapshot time — a snapshot taken while the read is still running waits for it,
+	 * so every snapshot of the run carries the one result.
+	 */
+	@Test
+	fun `the model profile is read from the provider when a snapshot is built, not at construction`() {
+		val profile = ModelProfileRecord(tag = "qwen2.5:7b-instruct", modelfileSha256 = "ab".repeat(32), numPredict = 2048)
+		var current: ModelProfileRecord? = null
+		val r =
+			DefaultDispatcherRunRecorder(
+				runId = "late-profile-run",
+				arm = DispatcherArm.LLM_TOOL_CALLING,
+				params = defaultParams,
+				modelProfileProvider = { current }
+			)
+		current = profile
+
+		assertThat(r.snapshot().modelProfile).isEqualTo(profile)
+		assertThat(r.finish(RunEndCause.NATURAL_COMPLETION).modelProfile).isEqualTo(profile)
 	}
 
 	/**
