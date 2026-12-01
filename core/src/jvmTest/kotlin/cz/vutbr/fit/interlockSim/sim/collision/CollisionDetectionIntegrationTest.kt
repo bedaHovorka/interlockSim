@@ -78,7 +78,8 @@ class CollisionDetectionIntegrationTest : KoinTestBase() {
 	 * - Two trains attempt to reserve the same A→B path via [PathReservationService.reservePath].
 	 * - Train1 succeeds; Train2 gets [PathReservationService.ReservationResult.AllPathsBlocked].
 	 * - Exactly one [CollisionWarning.ReservationConflict] is emitted after the run ends
-	 *   (end-of-run flush — see [DefaultPathReservationService.flushUnresolvedConflicts]).
+	 *   (end-of-run flush, delivered through `DefaultPathReservationService`'s internal
+	 *   `RunEndContentionFlush` funnel).
 	 * - The warning identifies Train2 as the conflicting train and Train1 as the holder.
 	 * - The simulation terminates normally (no deadlock).
 	 */

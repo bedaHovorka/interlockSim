@@ -635,7 +635,8 @@ the 20-train stress case livelocks. The plan must cover:
 - The refactors this needs
 - Tuning of prompts and tool descriptions
 - Routing cleanup: smaller classes as simpler testable units, duplicate checks, facades (Goal 10
-  already ships `DefaultInterlockingFacade`), and other design patterns
+  shipped a four-condition facade until its deletion by #1460; the kernel entry is `reservePath`),
+  and other design patterns
 - A large review of kDisco for deadlocks, race conditions, and weak points, including research
   into existing scanners — this produces **new kDisco issues that become prerequisites of this
   goal**

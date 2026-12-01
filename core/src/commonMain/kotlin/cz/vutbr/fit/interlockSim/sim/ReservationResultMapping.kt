@@ -19,13 +19,14 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 private val logger = KotlinLogging.logger {}
 
 /**
- * The **one** mapping across the kernel → facade boundary (Issue #968, owner ruling D7): turns a
- * [PathReservationService.ReservationResult] into the [InterlockingFacade.RouteResponse] that
- * [DefaultInterlockingFacade.requestRouteByEndpoints] returns.
+ * The **one** mapping out of the kernel (Issue #968, owner ruling D7): turns a
+ * [PathReservationService.ReservationResult] into the internal [RouteResponse] that the one body of
+ * [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.requestRoute] hands to its
+ * `classifyDenial`.
  *
  * The `when` is exhaustive with no `else`, so a new `ReservationResult` subtype is a compile error
- * here rather than a silent collapse. The port's one body calls it, then the port's
- * `classifyDenial` (the facade, which has no caller since Issue #1459, calls it too).
+ * here rather than a silent collapse. #1464 merges this mapping and `classifyDenial` into one
+ * (SP3.1 #1456 Q8).
  *
  * Every payload is forwarded from the kernel result unchanged; nothing is newly computed.
  *
@@ -38,7 +39,7 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
 	trainName: String,
 	fromEndpointName: String,
 	toEndpointName: String
-): InterlockingFacade.RouteResponse =
+): RouteResponse =
 	when (this) {
 		is PathReservationService.ReservationResult.Success -> {
 			// Every physically reserved block must be represented here, even if unnamed —
@@ -57,15 +58,15 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
 				"Route GRANTED (by endpoints) for trainId=$trainName: " +
 					"${blocks.size} blocks reserved ($fromEndpointName → $toEndpointName)"
 			}
-			InterlockingFacade.RouteResponse.Granted(Aspect.Volno, route)
+			RouteResponse.Granted(Aspect.Volno, route)
 		}
 		is PathReservationService.ReservationResult.NoPathExists -> {
 			logger.info {
 				"Route DENIED for trainId=$trainName: no path exists $fromEndpointName → $toEndpointName"
 			}
-			InterlockingFacade.RouteResponse.Denied(
+			RouteResponse.Denied(
 				"No path exists: $fromEndpointName → $toEndpointName",
-				InterlockingFacade.RouteResponse.DenialCause.NoPath
+				RouteResponse.DenialCause.NoPath
 			)
 		}
 		is PathReservationService.ReservationResult.AllPathsBlocked -> {
@@ -73,13 +74,13 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
 				"Route DENIED for trainId=$trainName: all paths blocked " +
 					"(attempts: $attemptedPaths, $fromEndpointName → $toEndpointName)"
 			}
-			InterlockingFacade.RouteResponse.Denied(
+			RouteResponse.Denied(
 				"All paths blocked ($fromEndpointName → $toEndpointName, attempts: $attemptedPaths)",
 				// The same count that is formatted into the reason above, now also carried
 				// machine-readably: before Issue #834 task alpha-7a the facade branch of
 				// DefaultNetworkActuatorPort reported attemptedPaths=0 for every denial,
 				// contradicting RouteRequestResult.AllPathsBlocked's own contract.
-				InterlockingFacade.RouteResponse.DenialCause.AllPathsBlocked(attemptedPaths)
+				RouteResponse.DenialCause.AllPathsBlocked(attemptedPaths)
 			)
 		}
 		is PathReservationService.ReservationResult.Conflict -> {
@@ -87,12 +88,12 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
 			logger.info {
 				"Route DENIED for trainId=$trainName: conflict at block $blockName (train $existingOwner)"
 			}
-			InterlockingFacade.RouteResponse.Denied(
+			RouteResponse.Denied(
 				"Block $blockName occupied by train $existingOwner",
 				// The cause carries the block's REAL name (null when unnamed), not the "?"
 				// placeholder the human-readable reason substitutes, so a caller can identify
 				// the block rather than re-parse the text.
-				InterlockingFacade.RouteResponse.DenialCause.Conflict(
+				RouteResponse.DenialCause.Conflict(
 					blockName = conflictingBlock.name,
 					existingOwner = existingOwner
 				)
@@ -106,9 +107,9 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
 			logger.info {
 				"Route DENIED for trainId=$trainName: non-contiguous origin ($fromEndpointName): $reason"
 			}
-			InterlockingFacade.RouteResponse.Denied(
+			RouteResponse.Denied(
 				reason,
-				InterlockingFacade.RouteResponse.DenialCause.NonContiguousStart
+				RouteResponse.DenialCause.NonContiguousStart
 			)
 		}
 		is PathReservationService.ReservationResult.GeometricallyImpossible -> {
@@ -120,17 +121,17 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
 				"Route DENIED for trainId=$trainName: geometrically impossible " +
 					"($fromEndpointName → $toEndpointName): $reason"
 			}
-			InterlockingFacade.RouteResponse.Denied(
+			RouteResponse.Denied(
 				reason,
-				InterlockingFacade.RouteResponse.DenialCause.GeometricallyImpossible(reason)
+				RouteResponse.DenialCause.GeometricallyImpossible(reason)
 			)
 		}
 		is PathReservationService.ReservationResult.DivergesFromHeldRoute -> {
 			// Issue #1066: nothing was mutated and no block was busy, so not AllPathsBlocked.
 			logger.info { "Route DENIED for trainId=$trainName: diverges from held route: $reason" }
-			InterlockingFacade.RouteResponse.Denied(
+			RouteResponse.Denied(
 				"Route already continues toward $heldTarget; extend from it or cancel the route first",
-				InterlockingFacade.RouteResponse.DenialCause.DivergesFromHeldRoute(heldTarget, reason)
+				RouteResponse.DenialCause.DivergesFromHeldRoute(heldTarget, reason)
 			)
 		}
 	}
@@ -140,15 +141,14 @@ internal fun PathReservationService.ReservationResult.toRouteResponse(
  * No reservation is attempted, so there is no candidate-path count and no owning train to report:
  * classifying it as contention would invent a count that does not exist and tell the caller to
  * retry a request that can never succeed (Issue #834), and reporting it as
- * [InterlockingFacade.RouteResponse.DenialCause.NoPath] would claim a topology search that never
+ * [RouteResponse.DenialCause.NoPath] would claim a topology search that never
  * ran (Issue #973).
  *
- * Shared by [DefaultInterlockingFacade.requestRouteByEndpoints] (no caller since Issue #1459) and
- * the one body of [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.requestRoute], so both
- * build the same denial.
+ * Built by the one body of [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.requestRoute]
+ * for either endpoint.
  */
-internal fun unresolvedEndpointDenial(endpointName: String): InterlockingFacade.RouteResponse.Denied =
-	InterlockingFacade.RouteResponse.Denied(
+internal fun unresolvedEndpointDenial(endpointName: String): RouteResponse.Denied =
+	RouteResponse.Denied(
 		"Unknown route endpoint: $endpointName",
-		InterlockingFacade.RouteResponse.DenialCause.UnresolvedEndpoint(endpointName)
+		RouteResponse.DenialCause.UnresolvedEndpoint(endpointName)
 	)

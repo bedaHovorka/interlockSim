@@ -34,8 +34,6 @@ class FailedReservationKindTest {
 				RouteRequestResult.AllPathsBlocked(2) to FailedReservationKind.ALL_PATHS_BLOCKED,
 				RouteRequestResult.Conflict("k1", "T2") to FailedReservationKind.CONFLICT,
 				RouteRequestResult.OriginNotContiguous("S1", "gap") to FailedReservationKind.ORIGIN_NOT_CONTIGUOUS,
-				RouteRequestResult.ConditionFailed("occupied", retryable = true) to
-					FailedReservationKind.CONDITION_FAILED,
 				RouteRequestResult.GeometricallyImpossible("reverse") to FailedReservationKind.GEOMETRICALLY_IMPOSSIBLE,
 				RouteRequestResult.DivergesFromHeldRoute("S2", "other") to FailedReservationKind.DIVERGES_FROM_HELD_ROUTE,
 				RouteRequestResult.UnknownTrain("T9") to FailedReservationKind.UNKNOWN_TRAIN

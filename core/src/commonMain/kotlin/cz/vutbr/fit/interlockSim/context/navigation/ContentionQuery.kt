@@ -44,7 +44,7 @@ data class OpenContention(
  * A contention opens when [PathReservationService.reservePath] refuses a train with
  * [PathReservationService.ReservationResult.AllPathsBlocked], and closes for the whole train at once
  * on that train's next reservation `Success`, on its whole-route release, or in the end-of-run
- * [PathReservationService.flushUnresolvedConflicts]. A release of a train that holds no block does
+ * [RunEndContentionFlush.flushUnresolvedConflicts]. A release of a train that holds no block does
  * not close it (the SP12.1 quirk, pinned): such a train stays blocked to the run end.
  *
  * **Thread rules:** like the service, single-threaded: call it on the simulation thread or after the

@@ -218,13 +218,6 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 				"$logPrefix: RequestRoute origin not contiguous for $trainName — ${result.reason}"
 			}
 
-		is RouteRequestResult.ConditionFailed ->
-			toolDrivenLogger.warn {
-				"$logPrefix: RequestRoute four-condition refusal for $trainName " +
-					"($fromEndpointName → $toEndpointName${if (result.retryable) ", transient" else ", permanent"}): " +
-					result.reason
-			}
-
 		is RouteRequestResult.GeometricallyImpossible ->
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute geometrically impossible for $trainName — ${result.reason}"

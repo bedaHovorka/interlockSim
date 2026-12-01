@@ -795,8 +795,10 @@ too, so `releasePhantom` (C6) frees the route in the same control step.
 | #1485 trigger 1 and trigger 2 (§1b.1) | new | `WATCHDOG_TIMEOUT`, `DISPATCHER_IDLE` (names to confirm in #1485); author `WATCHDOG` |
 | #612 **live** conflict: `CandidateCommitter` emits `ReservationConflictDetected` with `atRunEnd` false → `DefaultCollisionDetectionService.handleReservationConflictDetected` → CRITICAL → `autoPauseOnCritical` | every context run | own end cause (O4) |
 
-**Correction.** `PathReservationService.flushUnresolvedConflicts` runs once, after `run` returns
-(`DefaultSimulationContext.flushUnresolvedReservationConflicts`). Since #1331 its events are `atRunEnd` and give only
+**Correction.** The one-shot end-of-run conflict flush runs once, after `run` returns
+(`DefaultSimulationContext.flushUnresolvedReservationConflicts`); since #1460 it is delivered
+through the internal `RunEndContentionFlush` funnel, no longer through a `PathReservationService`
+member. Since #1331 its events are `atRunEnd` and give only
 an advisory WARNING. A queue left unresolved at the end is a railway-quality result (`ExitPassBars`,
 `RunEndCause.STARVED`), not an authorship result.
 

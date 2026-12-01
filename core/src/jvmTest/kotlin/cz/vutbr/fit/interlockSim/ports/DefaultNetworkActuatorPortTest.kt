@@ -341,7 +341,7 @@ class DefaultNetworkActuatorPortTest {
 	 * Issue #1459 (SP3.4): the port has one body, `reserveByEndpoints`, which resolves both names with
 	 * the port's own index and maps the [PathReservationService.ReservationResult] through
 	 * `toRouteResponse` → `classifyDenial`. The tests that drove the former facade branch with a mocked
-	 * [cz.vutbr.fit.interlockSim.sim.InterlockingFacade] now stub [PathReservationService.reservePath]
+	 * facade (deleted by Issue #1460) now stub [PathReservationService.reservePath]
 	 * and assert the same [RouteRequestResult]; the former "facade branch ≡ legacy branch" property
 	 * became this one table, because only one branch is left.
 	 */
