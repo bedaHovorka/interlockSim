@@ -96,22 +96,27 @@ internal class CandidateCommitter(
 	 * conflict back. Extracted (SonarCloud S3776, PR #1109) so both `when` arms' branching stay out of
 	 * [DefaultPathReservationService.reservePath]'s own cognitive complexity.
 	 *
-	 * @return the updated [GeometricFailures] (a rejected candidate may record one) and the
+	 * @return the updated [GeometricFailures] (a rejected candidate may record one), the
 	 *   candidate's terminal result, or `null` when the candidate was rejected and the caller
 	 *   must try the next one -- nothing follows this call in the loop body, so falling
-	 *   through the iteration is exactly the former in-arm `continue`
+	 *   through the iteration is exactly the former in-arm `continue` -- and, for a candidate
+	 *   refused on a foreign switch claim, the [SwitchConfigOutcome.Locked] it met (Issue #1464)
 	 */
 	internal fun registerAndFinalizeCandidate(
 		candidate: CandidateRequest,
 		geometricFailures: GeometricFailures
-	): Pair<GeometricFailures, PathReservationService.ReservationResult?> =
+	): CandidateStep =
 		when (val result = registry.registerAtomic(candidate.trainId, candidate.forwardBlocks)) {
 			is PathReservationRegistry.RegistrationResult.Success -> {
-				val (failures, preparation) = prepareReservedCandidate(candidate, geometricFailures)
-				failures to preparation?.let { finalizePreparedCandidate(candidate, it) }
+				val prepared = prepareReservedCandidate(candidate, geometricFailures)
+				CandidateStep(
+					prepared.failures,
+					prepared.preparation?.let { finalizePreparedCandidate(candidate, it) },
+					prepared.locked
+				)
 			}
 			is PathReservationRegistry.RegistrationResult.Conflict ->
-				geometricFailures to rollbackRegistryConflict(candidate, result)
+				CandidateStep(geometricFailures, rollbackRegistryConflict(candidate, result))
 		}
 
 	/**
@@ -130,7 +135,7 @@ internal class CandidateCommitter(
 	private fun prepareReservedCandidate(
 		candidate: CandidateRequest,
 		geometricFailures: GeometricFailures
-	): Pair<GeometricFailures, CandidatePreparation?> {
+	): PreparedCandidate {
 		val (trainId, start, target, path, _, forwardBlocks, index) = candidate
 		val pathInfo = buildCandidatePathInfo(trainId, start, target, path)
 		val candidateSwitches = reclaimCandidateSwitchOwnership(trainId, pathInfo)
@@ -159,11 +164,17 @@ internal class CandidateCommitter(
 		// contention instead, extracted to keep this branch out of reservePath's own
 		// cyclomatic complexity count.
 		if (switchOutcome != SwitchConfigOutcome.Configured) {
-			return recordSwitchConfigFailureIfGeometric(switchOutcome, geometricFailures, trainId, index) to null
+			return PreparedCandidate(
+				recordSwitchConfigFailureIfGeometric(switchOutcome, geometricFailures, trainId, index),
+				preparation = null,
+				// Issue #1464: the claim the candidate met, for the blocker scan's required position.
+				locked = switchOutcome as? SwitchConfigOutcome.Locked
+			)
 		}
 
 		// Step 2g: Configure semaphore signal after successful reservation.
-		return configureCandidateStartSignal(candidate, preparation, geometricFailures)
+		val (failures, prepared) = configureCandidateStartSignal(candidate, preparation, geometricFailures)
+		return PreparedCandidate(failures, prepared)
 	}
 
 	/**
@@ -761,6 +772,33 @@ internal class CandidateCommitter(
  * so no helper exceeds the parameter-count threshold. Built only from values that exist before
  * `configureAndRegisterSwitches` runs, so building it has no side effects.
  */
+
+/**
+ * What Steps 2e-2g of a candidate leave: the updated failures, the [CandidatePreparation] of a candidate
+ * that may go on, or `null`, and the foreign switch claim that refused it, if one did (Issue #1464).
+ */
+private data class PreparedCandidate(
+	val failures: GeometricFailures,
+	val preparation: CandidatePreparation?,
+	val locked: SwitchConfigOutcome.Locked? = null
+)
+
+/**
+ * The result of [CandidateCommitter.registerAndFinalizeCandidate] for one candidate (Issue #1464; it
+ * replaces a `Pair`, so two-component destructuring still reads [geometricFailures] and [outcome]).
+ *
+ * @property geometricFailures the failures after this candidate (a rejected candidate may record one)
+ * @property outcome the candidate's terminal result, or `null` when it was rejected and the next
+ *   candidate is tried
+ * @property locked the foreign switch claim the committer met on this candidate, if that refused it;
+ *   the blocker scan reads its required position. No grant reads it.
+ */
+internal data class CandidateStep(
+	val geometricFailures: GeometricFailures,
+	val outcome: PathReservationService.ReservationResult?,
+	val locked: SwitchConfigOutcome.Locked? = null
+)
+
 private data class CandidatePreparation(
 	val pathInfo: PathInfo,
 	val candidateSwitches: List<DynamicRailSwitch>,

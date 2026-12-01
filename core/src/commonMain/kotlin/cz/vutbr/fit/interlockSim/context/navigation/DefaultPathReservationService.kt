@@ -418,16 +418,18 @@ class DefaultPathReservationService(
 			// Step 2d: Register ownership in registry (atomic operation, only forward blocks).
 			// A `null` outcome rejects this candidate and the loop tries the next one, exactly
 			// like the former in-arm `continue`s: nothing follows this call in the loop body.
-			val (updatedGeometricFailures, candidateOutcome) =
+			val step =
 				candidateCommitter.registerAndFinalizeCandidate(
 					CandidateRequest(trainId, start, target, path, blocks, forwardBlocks, index),
 					geometricFailures
 				)
+			val (updatedGeometricFailures, candidateOutcome) = step
 			candidateOutcome?.let { return it }
 			// A rejection that recorded no geometric failure is contention (a locked switch, a
-			// merge abort): record what held the candidate (Issue #1269).
+			// merge abort): record what held the candidate (Issue #1269), with the required position of
+			// a claim the committer met (Issue #1464).
 			if (updatedGeometricFailures.count == geometricFailures.count) {
-				blockedBy += blockerScan.scan(trainId, index, blocks)
+				blockedBy += blockerScan.scan(trainId, index, blocks, step.locked)
 			}
 			geometricFailures = updatedGeometricFailures
 		}

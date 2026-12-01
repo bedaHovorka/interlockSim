@@ -172,7 +172,7 @@ internal class RouteCandidateScreen(
 		// which keeps the one-WARNING-per-train promise. A caller that must treat the refusal as loud
 		// (an unexpected one, not a wait) logs its own WARN on the returned result.
 		logger.debug { "reservePath: rejected non-contiguous start — $reason" }
-		return PathReservationService.ReservationResult.NonContiguousStart(startName, reason)
+		return PathReservationService.ReservationResult.NonContiguousStart(startName, reason, legalStarts)
 	}
 
 	/**

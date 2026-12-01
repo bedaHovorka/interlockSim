@@ -12,6 +12,9 @@ package cz.vutbr.fit.interlockSim.context.navigation
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * Who blocks whom (Issue #1269, Goal 9B demand 1): the block-owner query behind
@@ -39,11 +42,16 @@ internal class CandidateBlockerScan(
 	 * (`CandidateCommitter` Step 2e.5), so it never refuses.
 	 *
 	 * Called after the candidate's own rollback, so nothing of [trainId]'s attempt is in the result.
+	 *
+	 * Each claim also records the switch's position at the scan and, when the committer met the claim
+	 * on that very switch ([locked], Issue #1464), the position the candidate needs. A [locked] switch the
+	 * scan does not list as a claim adds nothing: the scan alone decides the blockers.
 	 */
 	fun scan(
 		trainId: String,
 		candidateIndex: Int,
-		blocks: List<DynamicTrackBlock>
+		blocks: List<DynamicTrackBlock>,
+		locked: SwitchConfigOutcome.Locked? = null
 	): PathReservationService.BlockedCandidate {
 		val blockedBlocks = linkedMapOf<DynamicTrackBlock, String?>()
 		for (block in blocks) {
@@ -53,12 +61,24 @@ internal class CandidateBlockerScan(
 			}
 		}
 		val lockedSwitches = linkedMapOf<DynamicRailSwitch, String>()
+		val positions = linkedMapOf<DynamicRailSwitch, PathReservationService.ClaimedSwitchPosition>()
 		for (switch in blocks.flatMap { it.ends().filterIsInstance<DynamicRailSwitch>() }.distinct()) {
 			val owner = registry.getSwitchOwner(switch)
 			if (owner != null && owner != trainId && !registry.isStaleSwitchOwnership(switch)) {
 				lockedSwitches[switch] = owner
+				positions[switch] =
+					PathReservationService.ClaimedSwitchPosition(
+						held = switch.conf,
+						required = locked?.takeIf { it.switch === switch }?.required
+					)
 			}
 		}
-		return PathReservationService.BlockedCandidate(candidateIndex, blockedBlocks, lockedSwitches)
+		if (locked != null && locked.switch !in lockedSwitches) {
+			logger.debug {
+				"reservePath: candidate $candidateIndex met a claim on ${locked.switch.staticRef.getName()} " +
+					"that the blocker scan does not list; it adds no blocker"
+			}
+		}
+		return PathReservationService.BlockedCandidate(candidateIndex, blockedBlocks, lockedSwitches, positions)
 	}
 }
