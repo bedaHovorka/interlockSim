@@ -997,11 +997,7 @@ class DefaultNetworkActuatorPortTest {
 						)
 				},
 				sample("NonContiguousStart") {
-					PathReservationService.ReservationResult.NonContiguousStart(
-						startName = "A",
-						reason = nonContiguous,
-						legalStarts = listOf("B")
-					) to
+					PathReservationService.ReservationResult.NonContiguousStart("A", nonContiguous, listOf("B")) to
 						RouteRequestResult.OriginNotContiguous(
 							"A",
 							nonContiguous,
@@ -1012,13 +1008,7 @@ class DefaultNetworkActuatorPortTest {
 					PathReservationService.ReservationResult.GeometricallyImpossible(
 						reason = geometric,
 						failure =
-							PathReservationService.GeometricFailure(
-								GeometricReason.REAR_FACING_START,
-								candidateIndex = 0,
-								element = null,
-								alternatives = emptyList(),
-								detail = geometric
-							)
+							PathReservationService.GeometricFailure(GeometricReason.REAR_FACING_START, 0, null, emptyList(), geometric)
 					) to
 						RouteRequestResult.GeometricallyImpossible(
 							geometric,

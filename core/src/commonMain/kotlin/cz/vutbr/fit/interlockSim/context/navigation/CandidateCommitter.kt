@@ -764,16 +764,6 @@ internal class CandidateCommitter(
 }
 
 /**
- * The per-candidate snapshots Step 2f takes before configuring anything (Issue #893 task
- * A5 / Issue #904 / Issue #1065): the candidate's [PathInfo],
- * its switches, the switches the train already owned, and the semaphores already cleared.
- * Carried between `prepareReservedCandidate`, `finalizePreparedCandidate`,
- * `configureAndRegisterSwitches`, `rollbackIfMergeAborted` and `rollbackFailedStartSignalCandidate`
- * so no helper exceeds the parameter-count threshold. Built only from values that exist before
- * `configureAndRegisterSwitches` runs, so building it has no side effects.
- */
-
-/**
  * What Steps 2e-2g of a candidate leave: the updated failures, the [CandidatePreparation] of a candidate
  * that may go on, or `null`, and the foreign switch claim that refused it, if one did (Issue #1464).
  */
@@ -798,6 +788,16 @@ internal data class CandidateStep(
 	val outcome: PathReservationService.ReservationResult?,
 	val locked: SwitchConfigOutcome.Locked? = null
 )
+
+/**
+ * The per-candidate snapshots Step 2f takes before configuring anything (Issue #893 task
+ * A5 / Issue #904 / Issue #1065): the candidate's [PathInfo],
+ * its switches, the switches the train already owned, and the semaphores already cleared.
+ * Carried between `prepareReservedCandidate`, `finalizePreparedCandidate`,
+ * `configureAndRegisterSwitches`, `rollbackIfMergeAborted` and `rollbackFailedStartSignalCandidate`
+ * so no helper exceeds the parameter-count threshold. Built only from values that exist before
+ * `configureAndRegisterSwitches` runs, so building it has no side effects.
+ */
 
 private data class CandidatePreparation(
 	val pathInfo: PathInfo,

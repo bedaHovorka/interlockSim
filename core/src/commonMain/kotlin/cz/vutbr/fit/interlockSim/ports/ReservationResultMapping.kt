@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.ports
 
-import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.BlockedCandidate
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
 import cz.vutbr.fit.interlockSim.ports.denial.BlockedCandidateView
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
@@ -214,7 +214,7 @@ private fun allPathsBlockedDenial(
 	)
 }
 
-private fun candidateView(candidate: PathReservationService.BlockedCandidate): BlockedCandidateView {
+private fun candidateView(candidate: BlockedCandidate): BlockedCandidateView {
 	val blocks =
 		candidate.blockedBlocks.map { (block, holder) ->
 			ConflictElement(ConflictKind.BLOCK, BlockIdentity.stableBlockId(block), holder)
