@@ -86,20 +86,18 @@ class SwitchReadingCaptureTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun aGeneratedSwitchNameCollisionFailsThePerceptionPortConstruction() {
+	fun aGeneratedSwitchNameCollisionLeavesNoContextForAPerceptionPort() {
 		// Copilot thread PRRT_kwDOQyJ9Cc68uzeu, end-to-end: the thread's scenario -- a blank switch
 		// at (30,30) whose generated name is already the explicit name of the switch at (10,30).
-		// The perception port's switch cache is the shared scan, so the scan's list-construction
-		// rejection propagates to the port's construction: no snapshot can silently read conf,
-		// lock or owner of the wrong twin.
-		val ctx =
-			collisionLane()
-				.use { DefaultSimulationContext.fromEditingContext(it, get()) }
-				.tracked()
-		ctx.getInOuts()
-
-		assertFailure { DefaultNetworkPerceptionPort(ctx, activeTrains = { emptyList() }) }
-			.isInstanceOf<IllegalArgumentException>()
+		// The context that would hold the twins is rejected when it is made (Issue #1534), so no
+		// perception port exists over it: no snapshot can silently read conf, lock or owner of the
+		// wrong twin.
+		assertFailure {
+			collisionLane().use { editing ->
+				val ctx = DefaultSimulationContext.fromEditingContext(editing, get()).tracked()
+				DefaultNetworkPerceptionPort(ctx, activeTrains = { emptyList() })
+			}
+		}.isInstanceOf<IllegalArgumentException>()
 			.message()
 			.isNotNull()
 			.contains(COLLISION_NAME, "RailSwitch at ${label(BLANK_AT)}", label(EXPLICIT_AT), FIX_HINT)
@@ -110,7 +108,7 @@ class SwitchReadingCaptureTest : CommonKoinTestBase() {
 	 * `entry → switch → switch → exit` row whose switch at [EXPLICIT_AT] is explicitly named
 	 * [COLLISION_NAME] and whose switch at [BLANK_AT] is blank, so the scan generates
 	 * [COLLISION_NAME] for it from the grid position. A code-built context, where the XML load's
-	 * `requireGeneratedNamesUnique` never runs.
+	 * check never runs; the context's own check rejects it (Issue #1534).
 	 */
 	private fun collisionLane(): DefaultEditingContext {
 		val row = BLANK_AT.y
@@ -146,7 +144,7 @@ class SwitchReadingCaptureTest : CommonKoinTestBase() {
 		/** The generated form of [BLANK_AT], held explicitly by the switch at [EXPLICIT_AT]. */
 		val COLLISION_NAME = GeneratedElementName.switchAt(BLANK_AT)
 
-		/** The rejection's tail, shared with the actuator's construction diagnostic (Issue #1473). */
+		/** The rejection's tail, shared with the code-built context rejection (NodeNameCheck.CODE_FIX). */
 		const val FIX_HINT = "explicit name in code or move it to another position"
 
 		/** The position label of the generated-name diagnostics, `(<x>,<y>)`. */
