@@ -96,7 +96,7 @@ data class RecordedRun(
  */
 object RunRecordJsonWriter {
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 18
+	const val SCHEMA_VERSION: Int = 19
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -353,6 +353,14 @@ object RunRecordJsonWriter {
 		put("terminalFallbackEngaged", false)
 		putAbsent("terminalFallbackTickIndex")
 		put("c7Clean", true)
+		// Schema 19 (Issue #1464): a run without a dispatcher agent recorded no denial, so the typed denial
+		// counts are written empty (every reader treats a missing key as zero) and the event array is empty.
+		putJsonObject("denialsByCode") {}
+		putJsonObject("denialsByClass") {}
+		putJsonObject("denialsByCodeAndDetail") {}
+		putJsonObject("commitRefusalsByCode") {}
+		put("staleRefusals", 0L)
+		putJsonArray("denials") {}
 	}
 
 	private fun ruleBasedParameters(): JsonObject =

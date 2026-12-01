@@ -1,0 +1,192 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher.planner
+
+import assertk.assertThat
+import assertk.assertions.containsExactly
+import assertk.assertions.isEqualTo
+import assertk.assertions.isNotNull
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+/**
+ * The run recorder counts every typed denial by code and class, keeps the schema-13 legacy views, and records
+ * one `denials[]` event per denial (#1463 Q6; Issue #1464 PR-B, schema 19).
+ */
+@DisplayName("DefaultDispatcherRunRecorder records typed denials (Issue #1464)")
+class DenialRecordingTest {
+	private val params =
+		RunParameters(tickPeriodMs = 0L, historyN = 0, temperature = 0.0, maxActionsPerTick = 3, model = "", seed = null)
+
+	private fun recorder() = DefaultDispatcherRunRecorder("denials", DispatcherArm.LLM_TOOL_CALLING, params)
+
+	private fun commit(
+		denial: Denial,
+		tick: Long = 1L,
+		subject: ActionSubject = ActionSubject("request_route", "T1", "S3", "S11")
+	): ActionOutcome =
+		ActionOutcome(
+			ActionPhase.APPLIED_THEN_FAILED,
+			denial,
+			AuthoredAction(ActionAuthor.LLM, "r", "RequestRoute", tick),
+			subject
+		)
+
+	private fun preCheck(
+		denial: Denial,
+		tick: Long = 1L
+	): ActionOutcome =
+		ActionOutcome(
+			ActionPhase.REJECTED_BY_VALIDATOR,
+			denial,
+			AuthoredAction(ActionAuthor.LLM, "tool_rejected", "request_route", tick),
+			ActionSubject("request_route", "T2", "S1", "S9")
+		)
+
+	@Test
+	fun `a commit code new in 1464 counts only in the typed keys`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(commit(DenialCode.UNRESOLVED_TRAIN.bareDenial("Unknown train 'T1'")))
+
+		val snapshot = recorder.snapshot()
+		assertThat(snapshot.denialsByCode?.get("UNRESOLVED_TRAIN"), name = "denialsByCode").isEqualTo(1L)
+		assertThat(snapshot.denialsByClass?.get("NEVER"), name = "denialsByClass").isEqualTo(1L)
+		assertThat(snapshot.commitRefusalsByCode?.get("UNRESOLVED_TRAIN"), name = "commitRefusalsByCode").isEqualTo(1L)
+		assertThat(snapshot.applyFailuresByCode.getValue("DROPPED_INVALID"), name = "legacy DROPPED_INVALID")
+			.isEqualTo(0L)
+		assertThat(snapshot.applyFailuresByCode.values.sum(), name = "legacy apply failures").isEqualTo(0L)
+	}
+
+	@Test
+	fun `a legacy commit code counts in the legacy view too`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(commit(DenialCode.ALL_PATHS_BLOCKED.bareDenial()))
+
+		val snapshot = recorder.snapshot()
+		assertThat(snapshot.applyFailuresByCode.getValue("ALL_PATHS_BLOCKED")).isEqualTo(1L)
+		assertThat(snapshot.denialsByClass?.get(DenialClass.WAIT.name)).isEqualTo(1L)
+		assertThat(snapshot.commitRefusalsByCode?.get("ALL_PATHS_BLOCKED")).isEqualTo(1L)
+	}
+
+	@Test
+	fun `a pre-check denial counts as a rejection and not as a commit refusal`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(preCheck(DenialCode.NO_FREE_PATH.bareDenial("all blocks owned")))
+
+		val snapshot = recorder.snapshot()
+		assertThat(snapshot.rejectionsByCode.getValue("NO_FREE_PATH")).isEqualTo(1L)
+		assertThat(snapshot.denialsByCode?.get("NO_FREE_PATH")).isEqualTo(1L)
+		assertThat(snapshot.commitRefusalsByCode?.values?.sum()).isEqualTo(0L)
+	}
+
+	@Test
+	fun `a stale snapshot has its own key and stays out of the commit refusals`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(commit(Denial.Stale(DenialCode.STALE_SNAPSHOT, "stale", n = 1L, d = 4L, k = 2)))
+		recorder.onActionOutcome(commit(DenialCode.RELEASE_REFUSED.bareDenial("clears only when the train moves")))
+
+		val snapshot = recorder.snapshot()
+		assertThat(snapshot.staleRefusals, name = "staleRefusals").isEqualTo(1L)
+		assertThat(snapshot.denialsByCode?.get("STALE_SNAPSHOT")).isEqualTo(1L)
+		assertThat(snapshot.commitRefusalsByCode?.containsKey("STALE_SNAPSHOT"), name = "stale key").isEqualTo(false)
+		assertThat(snapshot.commitRefusalsByCode?.containsKey("RELEASE_REFUSED"), name = "release key").isEqualTo(false)
+		val stale = snapshot.denials!!.first { it.code == "STALE_SNAPSHOT" }
+		assertThat(listOf(stale.n, stale.d, stale.repeat.toLong())).containsExactly(1L, 4L, 0L)
+	}
+
+	@Test
+	fun `a geometric denial is keyed by its reason, an unclassified one as UNCLASSIFIED`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(
+			commit(
+				Denial.Geometric(
+					DenialCode.GEOMETRICALLY_IMPOSSIBLE,
+					"rear-facing start",
+					reason = GeometricReason.REAR_FACING_START,
+					candidateIndex = 0,
+					count = 1
+				)
+			)
+		)
+		recorder.onActionOutcome(commit(DenialCode.GEOMETRICALLY_IMPOSSIBLE.bareDenial("faces away")))
+
+		val snapshot = recorder.snapshot()
+		assertThat(snapshot.denialsByCodeAndDetail?.get("GEOMETRICALLY_IMPOSSIBLE/REAR_FACING_START")).isEqualTo(1L)
+		assertThat(snapshot.denialsByCodeAndDetail?.get("GEOMETRICALLY_IMPOSSIBLE/UNCLASSIFIED")).isEqualTo(1L)
+		assertThat(snapshot.denials!!.map { it.detail })
+			.containsExactly("REAR_FACING_START", DefaultDispatcherRunRecorder.UNCLASSIFIED_DETAIL)
+	}
+
+	@Test
+	fun `a denial event carries the command, the element, at most three blockers and its repeat`() {
+		val recorder = recorder()
+		val contention =
+			Denial.Contention(
+				DenialCode.ALL_PATHS_BLOCKED,
+				"All paths blocked",
+				blockedBy = listOf("T7", "T8", "T9", "T10"),
+				conflictAt = ConflictElement(ConflictKind.SWITCH, "V3", "T7")
+			)
+
+		repeat(2) { recorder.onActionOutcome(commit(contention, tick = 5L)) }
+
+		val events = recorder.snapshot().denials
+		assertThat(events).isNotNull()
+		val second = events!![1]
+		assertThat(second.copy(seq = null)).isEqualTo(
+			DenialEvent(
+				tick = 5L,
+				seq = null,
+				author = "LLM",
+				trainId = "T1",
+				command = "request_route",
+				from = "S3",
+				to = "S11",
+				code = "ALL_PATHS_BLOCKED",
+				denialClass = "WAIT",
+				stage = "COMMIT",
+				conflictKind = "SWITCH",
+				conflictAt = "V3",
+				blockedBy = listOf("T7", "T8", "T9"),
+				repeat = 2
+			)
+		)
+		assertThat(events.map { it.seq }).containsExactly(0L, 1L)
+	}
+
+	@Test
+	fun `events are ordered by tick, then commit by seq, then pre-check by cycle and action index`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(preCheck(DenialCode.UNKNOWN_ENDPOINT.bareDenial(), tick = 2L))
+		recorder.onActionOutcome(commit(DenialCode.CONFLICT.bareDenial(), tick = 3L))
+		recorder.onActionOutcome(preCheck(DenialCode.NO_FREE_PATH.bareDenial(), tick = 2L))
+		recorder.onActionOutcome(commit(DenialCode.DROPPED_INVALID.bareDenial(), tick = 2L))
+
+		val events = recorder.snapshot().denials!!
+		assertThat(events.map { it.code })
+			.containsExactly("DROPPED_INVALID", "UNKNOWN_ENDPOINT", "NO_FREE_PATH", "CONFLICT")
+		assertThat(events.map { it.actionIndex }).containsExactly(null, 0L, 1L, null)
+		assertThat(events.map { it.cycleId }).containsExactly(null, 2L, 2L, null)
+	}
+}

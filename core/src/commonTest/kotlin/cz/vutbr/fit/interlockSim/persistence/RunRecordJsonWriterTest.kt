@@ -36,6 +36,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -373,8 +374,19 @@ class RunRecordJsonWriterTest {
 
 	@Test
 	fun `the schema version is a number the store accepts`() {
-		// Schema 18: #1476 added the clean-run rule rows (17); #1112 added processFailure and two end causes.
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(18)
+		// Schema 19: #1464 added the typed denial keys; 18 was #1112's processFailure and two end causes.
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(19)
+	}
+
+	@Test
+	fun `a run without a dispatcher agent writes empty typed denial keys - Issue 1464`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		listOf("denialsByCode", "denialsByClass", "denialsByCodeAndDetail", "commitRefusalsByCode").forEach { key ->
+			assertThat(json.getValue(key).jsonObject, name = key).isEqualTo(JsonObject(emptyMap()))
+		}
+		assertThat(json.getValue("staleRefusals").jsonPrimitive.long, name = "staleRefusals").isEqualTo(0L)
+		assertThat(json.getValue("denials").jsonArray.size, name = "denials").isEqualTo(0)
 	}
 
 	private companion object {

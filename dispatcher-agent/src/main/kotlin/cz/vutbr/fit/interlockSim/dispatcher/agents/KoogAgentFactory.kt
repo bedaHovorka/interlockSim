@@ -13,7 +13,6 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
-import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelPrewarmer
@@ -707,22 +706,19 @@ class KoogAgentFactory(
 	 * actions. A rejected call was never applied and never correlated, so borrowing that sentinel
 	 * would corrupt an unrelated metric.
 	 */
-	private fun recordRejection(
-		toolName: String,
-		code: RejectionCode
-	) {
+	private fun recordRejection(rejection: RecordedRejection) {
 		runRecorderProvider()?.onActionOutcome(
 			ActionOutcome(
 				phase = ActionPhase.REJECTED_BY_VALIDATOR,
-				rejection = code,
-				applyFailure = null,
+				denial = rejection.denial,
 				authored =
 					AuthoredAction(
 						author = ActionAuthor.LLM,
 						reason = "tool_rejected",
-						decisionKind = toolName,
+						decisionKind = rejection.toolName,
 						tickIndex = 0L
-					)
+					),
+				subject = rejection.subject
 			)
 		)
 	}

@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.RecordedRejection
 import cz.vutbr.fit.interlockSim.dispatcher.agents.RejectionRecordingTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationTopologySerializer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
@@ -130,8 +131,7 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 		val recordMethod =
 			KoogAgentFactory::class.java.getDeclaredMethod(
 				"recordRejection",
-				String::class.java,
-				RejectionCode::class.java
+				RecordedRejection::class.java
 			)
 		recordMethod.isAccessible = true
 		val topology = StationTopologySerializer.describe(context)
@@ -144,7 +144,7 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 				context.scope.get(),
 				topology.blocks.map { it.name }.toSet()
 			).map { tool ->
-				RejectionRecordingTool(tool) { toolName, code -> recordMethod.invoke(factory, toolName, code) }
+				RejectionRecordingTool(tool) { rejection -> recordMethod.invoke(factory, rejection) }
 			}
 	}
 }

@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+
 /**
  * Failure codes produced by [DispatchDecisionApplier] when an actuator command is refused
  * or produces a non-success result at apply time on the simulation thread.
@@ -27,9 +29,14 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * predict since it never runs pathfinding. It is reported separately from validator rejections
  * and excluded from the invalid-output rate.
  *
- * Each route-refusal code mirrors exactly one `:core` `RouteRequestResult` subtype, except that
- * `RouteRequestResult.UnknownTrain` (Issue #1459) is counted under [DROPPED_INVALID]. All are
- * read-only.
+ * Each route-refusal code mirrors exactly one `:core` `RouteRequestResult` subtype. All are read-only.
+ *
+ * ## A legacy view of the typed vocabulary (Issue #1464)
+ *
+ * Every entry is the commit-stage [DenialCode] of the same name ([denialCode]); the applier produces
+ * typed denials and this enum is the schema-13 view of them that `applyFailuresByCode` keeps (#1463 Q6).
+ * `CONDITION_FAILED` was deleted in #1464; the run JSON's typed decoders skip that name in older files.
+ * A commit code new in #1464 (`ROUTE_SEARCH_INCONCLUSIVE`, `UNRESOLVED_TRAIN`, ...) has no entry here.
  */
 enum class ApplyFailureCode {
 	/**
@@ -121,16 +128,6 @@ enum class ApplyFailureCode {
 	ORIGIN_NOT_CONTIGUOUS,
 
 	/**
-	 * The four-condition interlocking refusal of the facade that Issue #1460 deleted with its
-	 * route-request result: never produced since #1460; #1464 deletes it with the legacy-name skip.
-	 * The [cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeAggregator] still pre-populates it
-	 * with a zero count, so the run JSON keeps its key set and no schema bump is needed until then.
-	 *
-	 * @since Issue #834 (SP2c.11 — Goal 10, review finding #2)
-	 */
-	CONDITION_FAILED,
-
-	/**
 	 * A command was dropped at apply time because it was structurally invalid in a way that
 	 * the driver-thread [ActionValidator] did not (or could not) detect.
 	 *
@@ -138,10 +135,9 @@ enum class ApplyFailureCode {
 	 * system should never produce it.  Its appearance in metrics indicates a gap in
 	 * [ActionValidator] coverage.
 	 *
-	 * Since Issue #1459 it also counts `RouteRequestResult.UnknownTrain` (`:core`): the port refused a
-	 * route for a train that is neither approved nor queued, a command the validator's
-	 * [RejectionCode.UNKNOWN_TRAIN] should have stopped. That result has no entry of its own here,
-	 * because a new entry would change the zero-filled key set of the run JSON.
+	 * From Issue #1459 to Issue #1464 it also counted `RouteRequestResult.UnknownTrain` (`:core`). Since
+	 * #1464 PR-B that refusal carries its own commit code, `DenialCode.UNRESOLVED_TRAIN` (ruling R2.1), which
+	 * is counted only in the typed run JSON keys, so this code no longer counts it.
 	 */
 	DROPPED_INVALID,
 
@@ -179,5 +175,16 @@ enum class ApplyFailureCode {
 	 *
 	 * @since Issue #1066
 	 */
-	DIVERGES_FROM_HELD_ROUTE
+	DIVERGES_FROM_HELD_ROUTE;
+
+	/** The commit-stage [DenialCode] of the same name (Issue #1464). */
+	val denialCode: DenialCode get() = DenialCode.valueOf(name)
+
+	/** @since Issue #1464 */
+	companion object {
+		private val byDenialCode: Map<DenialCode, ApplyFailureCode> = entries.associateBy { it.denialCode }
+
+		/** The legacy entry of [code], or `null` when [code] has no legacy name (a code new in #1464 included). */
+		fun of(code: DenialCode): ApplyFailureCode? = byDenialCode[code]
+	}
 }

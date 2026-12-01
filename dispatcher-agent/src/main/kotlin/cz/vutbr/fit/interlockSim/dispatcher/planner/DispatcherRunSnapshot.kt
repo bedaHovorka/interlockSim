@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
 
 /**
@@ -26,7 +27,7 @@ import kotlinx.serialization.Serializable
  *
  * [schemaVersion] is incremented whenever fields are added or removed, or when an enum
  * vocabulary used by a stored field changes, so that the SP2c.23 aggregator can detect and
- * handle old JSON files without crashing. Current version: **18** (version 2 added
+ * handle old JSON files without crashing. Current version: **19** (version 2 added
  * [railwayOutcome], Issue #834/SP2c.11; version 3 added [loggedFatalSimExceptionCount] and
  * [loggedFatalSimExceptionFirstMessage] under the now-superseded names; version 5 renamed those
  * fields to their current names, Issue #913; version 6 added [actionableTickRate], Issue #927;
@@ -43,7 +44,8 @@ import kotlinx.serialization.Serializable
  * [generationCutCycles], the owner ruling of the #1342 review round; version 17 added [commandSource],
  * [countedAutomatics] and [silentCyclesByCause] and the four automatic authors, Issue #1476; version 18
  * added [processFailure] and the end causes [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND],
- * Issue #1112).
+ * Issue #1112; version 19 added the typed denial keys from [denialsByCode] to [denials] and deleted
+ * `CONDITION_FAILED`, Issue #1464).
  *
  * ### Compatibility with version 1 and 2 files — decided, not discovered
  *
@@ -111,8 +113,13 @@ import kotlinx.serialization.Serializable
  * @property invalidOutputRate Fraction of ticks that were [TickOutcome.TIMEOUT_NOOP] (0.0–1.0).
  * @property repairSuccessRate Fraction of [TickOutcome.LLM_REPAIRED] ticks among all ticks (0.0–1.0).
  * @property emittedByActionType Count of emitted actions grouped by action kind string.
- * @property rejectionsByCode Pre-queue rejection counts per [RejectionCode] name.
- * @property applyFailuresByCode Apply-time failure counts per [ApplyFailureCode] name.
+ * @property rejectionsByCode Pre-queue rejection counts per [RejectionCode] name: from schema 19 the view of
+ *   [denialsByCode] filtered to the [RejectionCode] names (#1463 Q6). A file before schema 19 may hold a name that
+ *   no longer exists; [rejectionsByCodeTyped] skips it.
+ * @property applyFailuresByCode Apply-time failure counts per [ApplyFailureCode] name: from schema 19 the view of
+ *   [denialsByCode] filtered to the [ApplyFailureCode] names, so a commit code new in #1464
+ *   (`UNRESOLVED_TRAIN`, `ROUTE_SEARCH_INCONCLUSIVE`) is not in it. Every file before schema 19 holds
+ *   `"CONDITION_FAILED": 0`; [applyFailuresByCodeTyped] skips that name.
  * @property validAt1 Fraction of single-action ticks where the action was valid (0.0–1.0).
  * @property correctAt1 Fraction of valid single-action ticks that were also correct (oracle match); `null` when no oracle.
  * @property oracleAgreementAt1 Fraction of ticks where the LLM's top action matched the oracle's; `null` when no oracle.
@@ -240,6 +247,19 @@ import kotlinx.serialization.Serializable
  * @property processFailure The simulation process failure that ended the run (Issue #1112): the process, the
  *   exception's simple name and message, and the model time; set exactly when [endCause] is
  *   [RunEndCause.PROCESS_FAILED]. `null` for any other run and in files before schema 18.
+ * @property denialsByCode Every typed refusal by `DenialCode` name, every code present (Issue #1464). `null` in files
+ *   before schema 19 and in a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot (not measured).
+ * @property denialsByClass The same refusals by `DenialClass` name (`WAIT`, `REPLAN`, `NEVER`); `null` exactly
+ *   when [denialsByCode] is.
+ * @property denialsByCodeAndDetail The `GEOMETRICALLY_IMPOSSIBLE` refusals by reason, keyed
+ *   `GEOMETRICALLY_IMPOSSIBLE/<GeometricReason>`, a denial built without a reason under
+ *   `GEOMETRICALLY_IMPOSSIBLE/UNCLASSIFIED`; `null` exactly when [denialsByCode] is.
+ * @property commitRefusalsByCode The commit-stage refusals by code, without `STALE_SNAPSHOT` (a pacing outcome,
+ *   counted in [staleRefusals]) and `RELEASE_REFUSED` (not a refused command); `null` exactly when [denialsByCode]
+ *   is.
+ * @property staleRefusals The `STALE_SNAPSHOT` refusals, kept apart so the dispatcher's own defect rates stay clean;
+ *   `null` exactly when [denialsByCode] is.
+ * @property denials One [DenialEvent] per refusal, in the recorded order; `null` exactly when [denialsByCode] is.
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -306,7 +326,13 @@ data class DispatcherRunSnapshot(
 	val commandSource: CommandSource? = null,
 	val countedAutomatics: Map<String, Long>? = null,
 	val silentCyclesByCause: Map<String, Long>? = null,
-	val processFailure: ProcessFailure? = null
+	val processFailure: ProcessFailure? = null,
+	val denialsByCode: Map<String, Long>? = null,
+	val denialsByClass: Map<String, Long>? = null,
+	val denialsByCodeAndDetail: Map<String, Long>? = null,
+	val commitRefusalsByCode: Map<String, Long>? = null,
+	val staleRefusals: Long? = null,
+	val denials: List<DenialEvent>? = null
 ) {
 	companion object {
 		/**
@@ -424,9 +450,28 @@ data class DispatcherRunSnapshot(
 		 *   process died ran on without it and recorded an ordinary end cause, so those runs are not comparable
 		 *   with version 18 ones on any failed run.
 		 *
+		 * - **19** — Issue #1464 (Goal 9B SP3.9), typed denials. The snapshot gained [denialsByCode],
+		 *   [denialsByClass], [denialsByCodeAndDetail], [commitRefusalsByCode], [staleRefusals] and the [denials]
+		 *   event array; the codes `ROUTE_SEARCH_INCONCLUSIVE`, `PRECONDITION_CHANGED`, `STALE_SNAPSHOT`,
+		 *   `RELEASE_REFUSED`, `UNRESOLVED_TRAIN`, `TARGET_NOT_TOWARD_OWN_EXIT`, `HOLDING_FOR_OWN_EXIT`,
+		 *   `AMBIGUOUS_TARGET`, `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` and `HOLD_CONFLICTS_WITH_ROUTE` appear only in those
+		 *   keys (each counts zero until its producer lands). [rejectionsByCode] and [applyFailuresByCode] keep
+		 *   exactly the schema-13 names minus `CONDITION_FAILED`, which is deleted; the typed decoders skip it in
+		 *   older files. Two legacy counts narrow: `DROPPED_INVALID` no longer counts the port's unknown-train
+		 *   refusal (now `UNRESOLVED_TRAIN`); `NO_ROUTE_EXISTS` no longer counts an over-budget search (now
+		 *   `ROUTE_SEARCH_INCONCLUSIVE`; no shipped network reaches the budget). Every new field defaults to `null`,
+		 *   so every version 1-18 file still decodes, with them absent.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 18
+		const val CURRENT_SCHEMA_VERSION: Int = 19
+
+		/**
+		 * Schema version that introduced the typed denial keys and deleted `CONDITION_FAILED` (Issue #1464). A file
+		 * of an older schema has no typed denial figures and may carry the deleted name. Pinned so a later bump does
+		 * not move it.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_TYPED_DENIALS: Int = 19
 
 		/**
 		 * Schema version that introduced the clean-run rule's counters (Issue #1476). A file of an older
@@ -464,13 +509,44 @@ fun DispatcherRunSnapshot.ticksByOutcomeTyped(): Map<TickOutcome, Long> =
 fun DispatcherRunSnapshot.timeoutNoOpByCauseTyped(): Map<TimeoutNoOpCause, Long> =
 	timeoutNoOpByCause.mapKeys { (k, _) -> TimeoutNoOpCause.valueOf(k) }
 
-/** Returns [DispatcherRunSnapshot.rejectionsByCode] with enum keys restored. */
+/**
+ * Returns [DispatcherRunSnapshot.rejectionsByCode] with enum keys restored. A name that is no longer a
+ * [RejectionCode] (a file of an older schema) is skipped and logged at DEBUG (Issue #1464, #1463 KTL 2).
+ */
 fun DispatcherRunSnapshot.rejectionsByCodeTyped(): Map<RejectionCode, Long> =
-	rejectionsByCode.mapKeys { (k, _) -> RejectionCode.valueOf(k) }
+	typedSkippingLegacyNames(rejectionsByCode, "rejectionsByCode") { name ->
+		RejectionCode.entries.firstOrNull { it.name == name }
+	}
 
-/** Returns [DispatcherRunSnapshot.applyFailuresByCode] with enum keys restored. */
+/**
+ * Returns [DispatcherRunSnapshot.applyFailuresByCode] with enum keys restored. A name that is no longer an
+ * [ApplyFailureCode] — `CONDITION_FAILED`, which every file before schema 19 carries — is skipped and logged at
+ * DEBUG (Issue #1464, #1463 KTL 2).
+ */
 fun DispatcherRunSnapshot.applyFailuresByCodeTyped(): Map<ApplyFailureCode, Long> =
-	applyFailuresByCode.mapKeys { (k, _) -> ApplyFailureCode.valueOf(k) }
+	typedSkippingLegacyNames(applyFailuresByCode, "applyFailuresByCode") { name ->
+		ApplyFailureCode.entries.firstOrNull { it.name == name }
+	}
+
+private val snapshotLogger = KotlinLogging.logger {}
+
+private fun <E : Enum<E>> DispatcherRunSnapshot.typedSkippingLegacyNames(
+	counts: Map<String, Long>,
+	field: String,
+	lookup: (String) -> E?
+): Map<E, Long> =
+	buildMap {
+		counts.forEach { (name, count) ->
+			val code = lookup(name)
+			if (code == null) {
+				snapshotLogger.debug {
+					"Run $runId (schema $schemaVersion): skipping the legacy $field name '$name' ($count)"
+				}
+			} else {
+				put(code, count)
+			}
+		}
+	}
 
 /** Returns [DispatcherRunSnapshot.actionsByAuthor] with enum keys restored. */
 fun DispatcherRunSnapshot.actionsByAuthorTyped(): Map<ActionAuthor, Long> =
