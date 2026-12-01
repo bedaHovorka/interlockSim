@@ -287,7 +287,11 @@ open class DefaultSimulationContext(
 	/**
 	 * The process-level settings of the next [run] (Issue #1485): the one seam a run owner sets, read once at
 	 * the start of [run] and kept for that run. [RunHarnessSettings.DEFAULT] keeps the kDisco defaults.
+	 *
+	 * `@Volatile`: a run owner may set it on another thread than the one that then calls [run] (the GUI's
+	 * `SimulationRunner` sets it on the EDT and runs on its simulation thread).
 	 */
+	@kotlin.concurrent.Volatile
 	var runHarnessSettings: RunHarnessSettings = RunHarnessSettings.DEFAULT
 
 	/** Collision warning listeners registered before run(); wired into the service at run() time. */
