@@ -11,11 +11,13 @@ package cz.vutbr.fit.interlockSim.persistence
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.matches
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
@@ -108,7 +110,8 @@ class RunRecordJsonWriterTest {
 		record: RunRecord = record(),
 		requestedEndTime: Double? = 600.0,
 		processFailure: ProcessFailure? = null,
-		engineRetryBound: Boolean = false
+		engineRetryBound: Boolean = false,
+		watchdogStop: WatchdogStopCause? = null
 	): RecordedRun =
 		RecordedRun(
 			record = record,
@@ -116,7 +119,8 @@ class RunRecordJsonWriterTest {
 			example = ExampleNames.CERVENY_UJEZD,
 			requestedEndTime = requestedEndTime,
 			processFailure = processFailure,
-			engineRetryBound = engineRetryBound
+			engineRetryBound = engineRetryBound,
+			watchdogStop = watchdogStop
 		)
 
 	private fun parse(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
@@ -162,6 +166,49 @@ class RunRecordJsonWriterTest {
 		val run = run(record(endTime = 0.0), engineRetryBound = true)
 
 		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_ENGINE_RETRY_BOUND)
+	}
+
+	@Test
+	fun `a run that the idle-work watchdog ended is DISPATCHER_IDLE - Issue 1485`() {
+		val run = run(record(endTime = 120.0), watchdogStop = WatchdogStopCause.DISPATCHER_IDLE)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_DISPATCHER_IDLE)
+	}
+
+	@Test
+	fun `a run that the engine-liveness watchdog ended is ENGINE_STALLED - Issue 1485`() {
+		val run = run(record(endTime = 120.0), watchdogStop = WatchdogStopCause.ENGINE_STALLED)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
+	}
+
+	@Test
+	fun `a process failure wins over a watchdog stop - Issue 1485`() {
+		val run = run(processFailure = FAILURE, watchdogStop = WatchdogStopCause.DISPATCHER_IDLE)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
+	}
+
+	@Test
+	fun `a watchdog stop is the WATCHDOG author's one act under the WATCHDOG_STOP row - Issue 1485`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run(watchdogStop = WatchdogStopCause.DISPATCHER_IDLE)))
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("DISPATCHER_IDLE")
+		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
+		assertThat(
+			json
+				.getValue("countedAutomatics")
+				.jsonObject
+				.getValue("WATCHDOG_STOP")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
+		assertThat(
+			json
+				.getValue("actionsByAuthor")
+				.jsonObject
+				.getValue("WATCHDOG")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
 	}
 
 	@Test
@@ -378,8 +425,9 @@ class RunRecordJsonWriterTest {
 
 	@Test
 	fun `the schema version is a number the store accepts`() {
-		// Schema 19: #1464 added the typed denial keys; 18 was #1112's processFailure and two end causes.
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(19)
+		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
+		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isGreaterThan(0)
 	}
 
 	@Test

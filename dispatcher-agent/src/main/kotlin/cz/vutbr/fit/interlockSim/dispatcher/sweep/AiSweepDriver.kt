@@ -201,7 +201,8 @@ class AiSweepDriver(
 		if (result.exitCode != 0) {
 			logger.error { "[aiSweep] ${run.runId} exited with ${result.exitCode}" }
 			// Exit 1 is Main's early end, which the run itself already persisted with its own cause (Issue #909):
-			// TERMINATED_EARLY, or PROCESS_FAILED / ENGINE_RETRY_BOUND for a process or engine failure (Issue #1112).
+			// TERMINATED_EARLY, or PROCESS_FAILED / ENGINE_RETRY_BOUND for a process or engine failure (Issue #1112), or
+			// DISPATCHER_IDLE when the run watchdog's idle-work trigger ended it (Issue #1485).
 			// Anything else means the child died before it could record anything.
 			// A stalled run's FATAL is the failure mode that matters most, so the scan goes into the
 			// child's own JSON here exactly as it does for exit 0 (Issue #1296), with its whole-run wall.

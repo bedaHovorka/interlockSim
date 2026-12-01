@@ -64,7 +64,10 @@ enum class CountedAutomatic(
 	/** C13: a restricting command the R9 emergency path issues by itself. No producer yet. */
 	EMERGENCY_RESTRICTION(ActionAuthor.EMERGENCY_SYSTEM),
 
-	/** C14: the #1485 watchdog's stop of the run. No producer yet. */
+	/**
+	 * C14: the #1485 watchdog's stop of the run. Producer: #1485 — `DefaultDispatcherRunRecorder.finish` sets it
+	 * to 1 on [RunEndCause.ENGINE_STALLED] or [RunEndCause.DISPATCHER_IDLE].
+	 */
 	WATCHDOG_STOP(ActionAuthor.WATCHDOG)
 }
 

@@ -164,6 +164,9 @@ class DefaultDispatcherRunRecorder(
 		private const val MAX_EVENT_BLOCKERS: Int = 3
 
 		private fun geometricKey(reason: String): String = RunRecordJsonWriter.geometricDetailKey(reason)
+
+		/** The end causes the run watchdog produces (Issue #1485); each one is the watchdog's one act. */
+		private val WATCHDOG_END_CAUSES = setOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE)
 	}
 
 	// ── Tick counters ────────────────────────────────────────────────────────
@@ -407,6 +410,9 @@ class DefaultDispatcherRunRecorder(
 		val existing = frozenSnapshot.get()
 		if (existing != null) return existing
 
+		// Issue #1485: the single producer of the watchdog's act. A watchdog end cause is the WATCHDOG author's
+		// one act under its row C14; buildSnapshot joins the row into actionsByAuthor.
+		if (cause in WATCHDOG_END_CAUSES) countedAutomatics.getValue(CountedAutomatic.WATCHDOG_STOP.name).set(1L)
 		val terminal = buildSnapshot(endCause = cause)
 		// compareAndSet ensures only one winner; loser reads the winner's value.
 		return if (frozenSnapshot.compareAndSet(null, terminal)) {

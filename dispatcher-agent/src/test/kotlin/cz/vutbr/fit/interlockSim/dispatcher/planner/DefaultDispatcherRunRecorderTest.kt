@@ -130,6 +130,34 @@ class DefaultDispatcherRunRecorderTest {
 	}
 
 	@Test
+	fun `a watchdog end cause is the WATCHDOG author's one act under the WATCHDOG_STOP row - Issue 1485`() {
+		listOf(RunEndCause.DISPATCHER_IDLE, RunEndCause.ENGINE_STALLED).forEach { cause ->
+			val r = recorder()
+			r.finish(cause)
+			// A second finish returns the frozen snapshot and counts nothing twice.
+			val snap = r.finish(cause)
+
+			assertThat(snap.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "$cause row")
+				.isEqualTo(1L)
+			assertThat(snap.actionsByAuthor[ActionAuthor.WATCHDOG.name], name = "$cause author").isEqualTo(1L)
+			assertThat(snap.completedNaturally, name = "$cause completed naturally").isFalse()
+		}
+	}
+
+	@Test
+	fun `no other end cause counts a watchdog act - Issue 1485`() {
+		RunEndCause.entries
+			.filter { it != RunEndCause.DISPATCHER_IDLE && it != RunEndCause.ENGINE_STALLED }
+			.forEach { cause ->
+				val snap = recorder().finish(cause)
+
+				assertThat(snap.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "$cause row")
+					.isEqualTo(0L)
+				assertThat(snap.actionsByAuthor[ActionAuthor.WATCHDOG.name], name = "$cause author").isEqualTo(0L)
+			}
+	}
+
+	@Test
 	fun `snapshot returns null endCause while run is in progress`() {
 		val r = recorder()
 		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 1.0))

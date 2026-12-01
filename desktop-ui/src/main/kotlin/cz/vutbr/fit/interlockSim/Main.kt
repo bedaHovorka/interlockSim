@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGridException
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.gui.Frame
 import cz.vutbr.fit.interlockSim.sim.TextReporter
 import cz.vutbr.fit.interlockSim.sim.Verbosity
@@ -227,7 +228,8 @@ class Main {
 	 * [cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException] case) or the kernel's integration retry
 	 * bound ended ([EngineRetryBoundException]) is reported as [RunOutcome.TERMINATED_EARLY] and still
 	 * persisted, with the end cause [RunEndCause.PROCESS_FAILED] or [RunEndCause.ENGINE_RETRY_BOUND]: the
-	 * context delivered its run end, so the run record exists. The same outcome covers the
+	 * context delivered its run end, so the run record exists. So is a run the run watchdog's idle-work trigger
+	 * ended ([WatchdogStopException], Issue #1485), with the end cause [RunEndCause.DISPATCHER_IDLE]. The same outcome covers the
 	 * run-end process control the listener-guard contract lets leave [SimulationContext.run] (Issue #1324):
 	 * a cancellation that escaped the run-end delivery, bare or carrying the main-process failure as its
 	 * suppressed throwable. Any other failure propagates.
@@ -253,6 +255,12 @@ class Main {
 			} catch (e: EngineRetryBoundException) {
 				logger.error(e) {
 					"Example simulation ended early: the kernel reached its integration retry bound. " +
+						"Exiting ${RunOutcome.TERMINATED_EARLY.exitCode}."
+				}
+				RunFailureEnd.of(e)
+			} catch (e: WatchdogStopException) {
+				logger.error {
+					"Example simulation ended early: ${e.message} " +
 						"Exiting ${RunOutcome.TERMINATED_EARLY.exitCode}."
 				}
 				RunFailureEnd.of(e)
@@ -322,7 +330,8 @@ class Main {
 		// reach its horizon. The sweep reads the verdict from the run JSON, not from `$?`.
 		//
 		// Issue #1112: a run a process failure or the kernel's retry bound ended keeps exit code 1
-		// (TERMINATED_EARLY), but its run JSON names the cause and the process failure.
+		// (TERMINATED_EARLY), but its run JSON names the cause and the process failure. Issue #1485: so does a
+		// run the run watchdog's idle-work trigger ended (DISPATCHER_IDLE).
 		DispatcherRunSummaries.finishAndPersist(
 			context.scope,
 			earlyEnd?.cause ?: outcome.toRunEndCause(),

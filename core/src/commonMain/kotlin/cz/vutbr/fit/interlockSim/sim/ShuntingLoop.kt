@@ -885,6 +885,52 @@ class ShuntingLoop(
 	}
 
 	/**
+	 * Clause (c) of [hasActionableWork] (ADR part 1b O4): whether a held train has no route ahead. `false`
+	 * until the hold table exists; #1483 fills this in and adds its test.
+	 */
+	internal var heldWithoutRoute: () -> Boolean = { false }
+
+	/**
+	 * Whether some train has work that only a dispatcher command can move on (Issue #1485, the predicate of
+	 * the watchdog's idle-work trigger; traffic-simulation-expert ruling R3). True when any of these holds:
+	 *
+	 * - (a) a queued train could be admitted: the queue is not empty and fewer trains than the station
+	 *   capacity are approved, so an `approve_train` would pass the capacity gate of [approveQueuedTrain]
+	 *   (a queue full to capacity is a correct wait);
+	 * - (b) an approved train that has entered and not terminated stands at a signal at STOP with no route
+	 *   ahead: velocity zero, not in a station dwell, front at the signal ([STANDING_AT_SEPARATOR_TOLERANCE],
+	 *   the test of [isStandingAwaitingExtension]); a train standing with a route ahead, or dwelling, is not;
+	 * - (c) a held train has no route ahead ([heldWithoutRoute], a hook until #1483);
+	 * - (d) an InOut refuses a train's entry ([hasRefusedEntry], Issue #1457).
+	 *
+	 * Reads only kernel state that the simulation thread owns, so the verdict replays. **Simulation thread
+	 * only**, at the control step. `false` while the loop is not active ([isSimActive]): before its start and
+	 * after its end or stop nothing is actionable (and the InOut workers may not exist yet).
+	 */
+	fun hasActionableWork(): Boolean =
+		simActive &&
+			(
+				canAdmitQueuedTrain() ||
+					approwedTrains.any(::isStandingAtStopSignal) ||
+					heldWithoutRoute() ||
+					hasRefusedEntry()
+			)
+
+	/** Clause (a) of [hasActionableWork]: a queued train would pass the capacity gate. */
+	private fun canAdmitQueuedTrain(): Boolean = unapprowedTrains.isNotEmpty() && approwedTrains.size < stationCapacity
+
+	/** Clause (b) of [hasActionableWork]: [train] stands at a signal at STOP with no route ahead. */
+	private fun isStandingAtStopSignal(train: Train): Boolean =
+		train.frontSection != null &&
+			!train.terminated() &&
+			train.getVelocity() == 0.0 &&
+			!train.isStationDwelling &&
+			train.distanceToSignalAhead() <= STANDING_AT_SEPARATOR_TOLERANCE
+
+	/** Clause (d) of [hasActionableWork]: some InOut worker refuses a train's entry (Issue #1457). */
+	internal fun hasRefusedEntry(): Boolean = env.getInOuts().any { env.getWorkerFor(it).refusedEntry != null }
+
+	/**
 	 * Public entry point for the SP0.9 applier to approve a queued train.
 	 *
 	 * Moves the train named [trainId] from the unapproved queue into the approved set and
