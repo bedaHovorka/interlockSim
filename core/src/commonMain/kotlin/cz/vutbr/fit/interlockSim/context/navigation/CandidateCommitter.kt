@@ -274,7 +274,7 @@ internal class CandidateCommitter(
 		// contention -- record it (first-hit-wins) so the fallthrough return can
 		// classify it correctly. A genuine configuration exception stays folded
 		// into ordinary contention/rollback, unchanged.
-		val failures = recordG4FailureOnce(geometricFailures, signalResult, index)
+		val failures = recordG4FailureOnce(geometricFailures, signalResult, index, start)
 		// Issue #893 task A5: configureStartSignal can leave a PARTIAL aspect
 		// write behind -- the underlying config call sets the physical aspect
 		// and still throws before ClearedSignalLedger.recordClearedSemaphore runs.
@@ -623,7 +623,8 @@ internal class CandidateCommitter(
 	private fun recordG4FailureOnce(
 		current: GeometricFailures,
 		signalResult: StartSignalResult,
-		candidateIndex: Int
+		candidateIndex: Int,
+		start: DynamicPathSeparator
 	): GeometricFailures =
 		if (signalResult == StartSignalResult.RejectedG4) {
 			val detail =
@@ -631,13 +632,18 @@ internal class CandidateCommitter(
 			recordGeometricFailureOnce(
 				current,
 				detail,
-				PathReservationService.GeometricFailure(
-					GeometricReason.REAR_FACING_START,
-					candidateIndex,
-					element = null,
-					alternatives = emptyList(),
-					detail = detail
-				)
+				// Issue #1464: the facing list is resolved only when this failure is the first one recorded.
+				if (current.reason == null) {
+					PathReservationService.GeometricFailure(
+						GeometricReason.REAR_FACING_START,
+						candidateIndex,
+						element = separatorLabel(start),
+						alternatives = screen.facingNextSignalNames(start),
+						detail = detail
+					)
+				} else {
+					null
+				}
 			)
 		} else {
 			current

@@ -215,7 +215,7 @@ internal class RouteCandidateScreen(
 		logger.warn { "$entryPoint: rejected non-oriented start — $reason" }
 		return PathReservationService.ReservationResult.GeometricallyImpossible(
 			reason,
-			PathReservationService.GeometricFailure(GeometricReason.NON_ORIENTED_ORIGIN, null, null, emptyList(), reason)
+			PathReservationService.GeometricFailure(GeometricReason.NON_ORIENTED_ORIGIN, null, startName, emptyList(), reason)
 		)
 	}
 
@@ -253,7 +253,7 @@ internal class RouteCandidateScreen(
 		logger.warn { "$entryPoint: rejected non-oriented end — $reason" }
 		return PathReservationService.ReservationResult.GeometricallyImpossible(
 			reason,
-			PathReservationService.GeometricFailure(GeometricReason.NON_ORIENTED_END, null, null, emptyList(), reason)
+			PathReservationService.GeometricFailure(GeometricReason.NON_ORIENTED_END, null, targetName, emptyList(), reason)
 		)
 	}
 
@@ -275,21 +275,21 @@ internal class RouteCandidateScreen(
 		// resolved at most once per call, lazily on the rule's first hit, and shared by every
 		// screened-out candidate of this call (Issue #1378 review round: the Praha reversal was
 		// resolving one request-constant list thousands of times). A facing candidate pays nothing.
-		val facingStarts = lazy(LazyThreadSafetyMode.NONE) { facingStartList(start) }
+		val facingStarts = lazy(LazyThreadSafetyMode.NONE) { facingNextSignalNames(start) }
 		return splitOnReason(
 			candidatePaths.withIndex(),
 			reasonFor = { candidate ->
 				if (rearFacingStartShape(start, candidate.value) == null) {
 					null
 				} else {
-					val detail = startFacingReason(start, candidate.index, facingStarts.value)
+					val detail = startFacingReason(start, candidate.index, facingText(facingStarts.value))
 					ScreenRefusal(
 						detail,
 						PathReservationService.GeometricFailure(
 							GeometricReason.REAR_FACING_START,
 							candidate.index,
-							null,
-							emptyList(),
+							separatorLabel(start),
+							facingStarts.value,
 							detail
 						)
 					)
@@ -363,8 +363,10 @@ internal class RouteCandidateScreen(
 	 * it per call; a failing lookup degrades to `none` and is logged at DEBUG, never swallowed
 	 * silently — like [semaphoreFacesNextBlockOrOpen]'s own fail-open.
 	 */
-	private fun facingStartList(start: DynamicPathSeparator): String =
-		facingNextSignalNames(start).joinToString(", ").ifEmpty { "none" }
+	private fun facingStartList(start: DynamicPathSeparator): String = facingText(facingNextSignalNames(start))
+
+	/** The facing list as the Step 1.4 reason writes it: comma-separated, `none` when empty. */
+	private fun facingText(names: List<String>): String = names.joinToString(", ").ifEmpty { "none" }
 
 	/**
 	 * The names of the signals or exits that face the train from [start]
@@ -551,16 +553,16 @@ internal class RouteCandidateScreen(
 							"facing list as empty"
 					}
 				}.getOrDefault(emptyList())
-				.joinToString(", ") { separatorLabel(it) }
+				.map { separatorLabel(it) }
 		val detail =
 			"Route end '${separatorLabel(target)}' faces away from the direction of travel on candidate " +
 				"$candidateIndex; a route must end at a signal facing the train. The next signals facing the " +
-				"train from '${separatorLabel(start)}' are: $facingEnds."
+				"train from '${separatorLabel(start)}' are: ${facingEnds.joinToString(", ")}."
 		return PathReservationService.GeometricFailure(
 			GeometricReason.REAR_FACING_END,
 			candidateIndex,
-			null,
-			emptyList(),
+			separatorLabel(target),
+			facingEnds,
 			detail
 		)
 	}
