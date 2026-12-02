@@ -266,10 +266,11 @@ internal class CandidateCommitter(
 	}
 
 	/**
-	 * Step 2g's failed-START-signal rollback (Issue #893 task A5): records the G4 rejection
-	 * (a genuine configuration exception stays ordinary contention, unchanged), resets the
-	 * candidate's cleared signals, and releases the candidate's blocks and switches. Extracted
-	 * (SonarCloud S3776, PR #1109) in the [recordSwitchConfigFailureIfGeometric] take-and-return
+	 * Step 2g's failed-START-signal rollback (Issue #893 task A5): resets the candidate's cleared
+	 * signals, releases the candidate's blocks and switches, and records the G4 rejection last
+	 * (a genuine configuration exception stays ordinary contention, unchanged) -- the record
+	 * resolves the facing list, so it runs once the candidate's own mutations are undone.
+	 * Extracted (SonarCloud S3776, PR #1109) in the [recordSwitchConfigFailureIfGeometric] take-and-return
 	 * shape so [configureCandidateStartSignal]'s failed branch stays a single call.
 	 *
 	 * @return the updated [GeometricFailures] after the G4 recording
@@ -281,11 +282,6 @@ internal class CandidateCommitter(
 		preparation: CandidatePreparation
 	): GeometricFailures {
 		val (trainId, start, _, _, _, forwardBlocks, index) = candidate
-		// Issue #903: a G4 rejection is a PERMANENT impossibility, not ordinary
-		// contention -- record it (first-hit-wins) so the fallthrough return can
-		// classify it correctly. A genuine configuration exception stays folded
-		// into ordinary contention/rollback, unchanged.
-		val failures = recordG4FailureOnce(geometricFailures, signalResult, index, start)
 		// Issue #893 task A5: configureStartSignal can leave a PARTIAL aspect
 		// write behind -- the underlying config call sets the physical aspect
 		// and still throws before ClearedSignalLedger.recordClearedSemaphore runs.
@@ -300,7 +296,14 @@ internal class CandidateCommitter(
 			preparation.candidateSwitches,
 			preparation.priorSwitches
 		)
-		return failures
+		// Issue #903: a G4 rejection is a PERMANENT impossibility, not ordinary
+		// contention -- record it (first-hit-wins) so the fallthrough return can
+		// classify it correctly. A genuine configuration exception stays folded
+		// into ordinary contention/rollback, unchanged. Recorded AFTER the rollback
+		// (PR #1552 review, Copilot thread T1): the record resolves the facing list,
+		// so a failing lookup unwinds only after the candidate's reservations are
+		// undone -- never mid-rollback with blocks and switches still registered.
+		return recordG4FailureOnce(geometricFailures, signalResult, index, start)
 	}
 
 	/**

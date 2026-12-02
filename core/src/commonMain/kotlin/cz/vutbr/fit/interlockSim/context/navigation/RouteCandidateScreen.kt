@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.rethrowProcessControl
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -371,17 +372,22 @@ internal class RouteCandidateScreen(
 	/**
 	 * The names of the signals or exits that face the train from [start]
 	 * ([ReservationTargetDiscovery.facingNextSignalNames]); read on a refusal only (Issue #1464). A failing
-	 * lookup degrades to an empty list and is logged at DEBUG, never swallowed silently.
+	 * lookup degrades to an empty list and is logged at DEBUG, never swallowed silently; kDisco's process
+	 * control rethrows ([rethrowProcessControl]) and an Error is never caught, like in every catch of the
+	 * guard contract.
 	 */
 	internal fun facingNextSignalNames(start: DynamicPathSeparator): List<String> =
-		runCatching { targetDiscovery.facingNextSignalNames(start) }
-			.onFailure {
-				logger.debug(it) {
-					"reservePath: Could not resolve the signals facing the train from " +
-						"'${separatorLabel(start)}' (unexpectedly failed grid lookup); treating the " +
-						"facing list as none"
-				}
-			}.getOrDefault(emptyList())
+		try {
+			targetDiscovery.facingNextSignalNames(start)
+		} catch (e: Exception) {
+			rethrowProcessControl(e)
+			logger.debug(e) {
+				"reservePath: Could not resolve the signals facing the train from " +
+					"'${separatorLabel(start)}' (unexpectedly failed grid lookup); treating the " +
+					"facing list as none"
+			}
+			emptyList()
+		}
 
 	/**
 	 * The fixed per-candidate DEBUG trace of the START and END screens; the refusal summary promises
@@ -545,18 +551,20 @@ internal class RouteCandidateScreen(
 		val arrival = arrivalSegmentAt(target, path.last()) ?: return null
 		if (target.direction() == anti(arrival)) return null
 		val facingEnds =
-			runCatching { targetDiscovery.findNextSemaphoresVia(start, path.first()) }
-				.onFailure {
-					// The mirrored facingStartList lesson (Issue #1378 review round): the degraded
-					// facing list renders an empty suffix after "are: ", so the degradation must not
-					// fail silently.
-					logger.debug(it) {
-						"reservePath: Could not resolve the signals facing the train from " +
-							"'${separatorLabel(start)}' (unexpectedly failed grid lookup); treating the " +
-							"facing list as empty"
-					}
-				}.getOrDefault(emptyList())
-				.map { separatorLabel(it) }
+			try {
+				targetDiscovery.findNextSemaphoresVia(start, path.first())
+			} catch (e: Exception) {
+				// The mirrored facingStartList lesson (Issue #1378 review round): the degraded
+				// facing list renders an empty suffix after "are: ", so the degradation must not
+				// fail silently.
+				rethrowProcessControl(e)
+				logger.debug(e) {
+					"reservePath: Could not resolve the signals facing the train from " +
+						"'${separatorLabel(start)}' (unexpectedly failed grid lookup); treating the " +
+						"facing list as empty"
+				}
+				emptyList()
+			}.map { separatorLabel(it) }
 		val detail =
 			"Route end '${separatorLabel(target)}' faces away from the direction of travel on candidate " +
 				"$candidateIndex; a route must end at a signal facing the train. The next signals facing the " +

@@ -41,6 +41,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.assertFailsWith
 
 /**
  * Pins [RouteCandidateScreen] directly (Issue #1210, SP12.9): the read-only candidate geometry
@@ -523,6 +525,25 @@ class RouteCandidateScreenTest : PathReservationServiceTestBase() {
 			.contains("'doA1'")
 		assertThat(debugFailureLines.single { it.contains("Could not resolve") }, name = "the DEBUG failure line")
 			.contains("treating the facing list as none")
+	}
+
+	/**
+	 * PR #1552 review (Copilot thread T1): the facing lookup's nested search reaches the guarded emit
+	 * (`emitCustomGuarded`), so kDisco's process control arrives at this wrapper and follows the catch
+	 * contract -- it unwinds and is never degraded to `none`.
+	 */
+	@Test
+	fun `a cancelled facing lookup unwinds instead of degrading to none`() {
+		// A spyk, unlike the degradation pin's strict mock: the real facing resolution must run so the
+		// stubbed search itself throws, rather than an unstubbed call throwing MockKException first.
+		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
+		every { discovery.findNextSemaphoresVia(any(), any()) } throws CancellationException("process terminated")
+		val throwingScreen = RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+		val doA1 = findSemaphoreByName("doA1")
+
+		assertFailsWith<CancellationException> {
+			throwingScreen.rearFacingStartReason(doA1, candidatePaths(doA1, inOutB()).first(), 0)
+		}
 	}
 
 	/**
