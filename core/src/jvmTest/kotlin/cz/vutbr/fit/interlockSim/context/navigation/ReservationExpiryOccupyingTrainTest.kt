@@ -18,7 +18,6 @@ import assertk.assertions.hasSize
 import assertk.assertions.isCloseTo
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
-import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotInstanceOf
@@ -487,7 +486,8 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 	fun `a train whose PathInfo cannot be trimmed defers forever, logging INFO once and DEBUG afterwards`() {
 		withExpiryAndReleaserLogs { expiryLog, releaserLog ->
 			lateinit var stand: GrantedStand
-			runInOrder(listOf(0.0 to { stand = grantAndStandBeforeSwitchVa() }), ticks(0.0, TTL + 10 * TICK))
+			// Issue #1257: a refused tail is retried once per TTL, so four TTLs give one INFO and three DEBUG.
+			runInOrder(listOf(0.0 to { stand = grantAndStandBeforeSwitchVa() }), ticks(0.0, 4 * TTL + TICK))
 			assertTailDeferredForever(stand.held, expiryLog)
 			assertAspectsAsGranted(stand.aspectsAfterGrant)
 			assertReleaserRefusedOnce(releaserLog)
@@ -498,6 +498,42 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 			assertThat(service.requestExpiryActs, "request acts").isEqualTo(0)
 		}
 	}
+
+	@Test
+	fun `a refused tail is retried once per TTL, not on every tick (Issue 1257)`() {
+		val releaseTimes = mutableListOf<Double>()
+		val recording = timedExpiry(releaseTimes)
+
+		runInOrder(
+			listOf(0.0 to { grantAndStandBeforeSwitchVa() }),
+			ticks(0.0, 3 * TTL + TICK, tick = { recording.expireStale(null) })
+		)
+
+		assertThat(releaseTimes).containsExactly(TTL, 2 * TTL, 3 * TTL)
+		assertThat(recording.expiredTailCount).isEqualTo(0)
+	}
+
+	@Test
+	fun `a tail deferred on the approach lock is still retried on the next tick (Issue 1257)`() {
+		val releaseTimes = mutableListOf<Double>()
+		val recording = timedExpiry(releaseTimes)
+
+		runInOrder(
+			listOf(0.0 to { reserveWholeRouteStandingOnKa(TRAIN, ProgressStub(TRAIN)) }),
+			ticks(0.0, TTL + 3 * TICK, tick = { recording.expireStale(null) })
+		)
+
+		// Deferred at the TTL, completed on the very next tick: no back-off for a deferral.
+		assertThat(releaseTimes).containsExactly(TTL, TTL + TICK)
+		assertThat(recording.expiredTailCount).isEqualTo(1)
+	}
+
+	/** A [DefaultReservationExpiry] over this test's registry whose release records the sim time of each call. */
+	private fun timedExpiry(times: MutableList<Double>): DefaultReservationExpiry =
+		expiryWith { trainId ->
+			times += currentSimulationTime()
+			service.releasePathDetailed(trainId)
+		}
 
 	/** What [grantAndStandBeforeSwitchVa] leaves: the granted blocks and every aspect right after the grant. */
 	private data class GrantedStand(
@@ -524,7 +560,7 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 		assertTailHeld(held.drop(1))
 		assertThat(registry.getBlocks(TRAIN)).containsExactly(*held.toTypedArray())
 		assertThat(tailLines(expiryLog, DEFERRED, Level.INFO)).hasSize(1)
-		assertThat(tailLines(expiryLog, DEFERRED, Level.DEBUG).size).isGreaterThan(5)
+		assertThat(tailLines(expiryLog, DEFERRED, Level.DEBUG)).hasSize(3)
 		assertThat(tailLines(expiryLog, EXPIRED, Level.INFO)).isEmpty()
 		assertThat(expiry.expiredTailCount).isEqualTo(0)
 		// A refused release is a deferral for the expiry: no event over the whole run, so no
