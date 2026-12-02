@@ -295,7 +295,7 @@ public sealed interface SwitchConstrainedSearchOutcome {
  * @see RouteSearch
  * @since Issue #1464 (PR #1552 review round, Copilot thread PRRT_kwDOQyJ9Cc6-alO5)
  */
-internal interface SwitchConstrainedRouteSearchProvider {
+internal fun interface SwitchConstrainedRouteSearchProvider {
 	/**
 	 * The structured outcome of the switch-constrained search behind
 	 * [TopologyNavigator.findAllSwitchConstrainedPaths], from the same cache entry for an implementation
