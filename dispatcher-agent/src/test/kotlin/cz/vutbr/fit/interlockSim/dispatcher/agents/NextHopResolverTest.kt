@@ -27,8 +27,9 @@ import org.junit.jupiter.api.Test
  *
  * Pure-function coverage of the underlying eligibility rule, independent of prompt rendering
  * (which [KoogDispatchAgentImplTest] covers): byte-for-byte the same precondition
- * [cz.vutbr.fit.interlockSim.sim.ReservationTargetPolicy.eligibleTarget] applies for `RuleBasedDispatcher`, so a resolver bug
- * here would mean the model is pointed at a route the rule-based dispatcher itself would refuse.
+ * [cz.vutbr.fit.interlockSim.sim.ReservationTargetPolicy.eligibleTarget] applies for
+ * `RuleBasedDispatcher`, so a resolver bug here would mean the model is pointed at a route the
+ * rule-based dispatcher itself would refuse.
  *
  * @since Issue #893 (phase beta, task B1)
  */
@@ -403,9 +404,9 @@ class NextHopResolverTest {
 			"an awaiting-held-end input is denied by the guard without claiming its separator, which another train then hops to (Issue #1244)"
 		)
 		fun guardedAwaitingHeldEndInputDoesNotClaimItsSeparator() {
-			// The guard lives in ReservationTargetPolicy.eligibleTarget, shared by resolve and resolveAll; every other #1244 pin
-			// goes through resolve only. This one proves the shared seam: T1's guard-failing input is
-			// skipped before the separator claim (the same order as
+			// The guard lives in ReservationTargetPolicy.eligibleTarget, shared by resolve and
+			// resolveAll; every other #1244 pin goes through resolve only. This one proves the shared
+			// seam: T1's guard-failing input is skipped before the separator claim (the same order as
 			// RuleBasedDispatcher.checkInput), so T1 keeps its awaiting outcome rather than
 			// ClaimedByAnotherTrain, and T2 may still hop to the held end.
 			val t1AwaitingHeldEnd =

@@ -122,6 +122,25 @@ class PrahaDestinationGuardTest : KoinTestBase() {
 		assertThat(train8Input().destinationReachableVia).isEqualTo(setOf("S6", "S7"))
 	}
 
+	/**
+	 * All platforms free: the pick is `S6`, the first toward candidate. `S3` is refused naming `S6`, and
+	 * `S7`, the other platform toward the exit, is admitted: a model that picks it is never refused.
+	 */
+	@Test
+	fun `with every platform free S3 is refused naming S6 and S7 is admitted`() {
+		parse()
+		val input = train8Input()
+
+		val refusal = admits(input, "S3")
+
+		assertThat(input.candidateTargets.all { it.available }).isEqualTo(true)
+		assertThat(ReservationTargetPolicy.eligibleTarget(input)).isEqualTo("S6")
+		assertThat(refusal?.denial?.code).isEqualTo(DenialCode.TARGET_NOT_TOWARD_OWN_EXIT)
+		assertThat(refusal!!.denial.alternatives).isEqualTo(listOf("S6"))
+		assertThat(admits(input, "S6")).isNull()
+		assertThat(admits(input, "S7")).isNull()
+	}
+
 	@Test
 	fun `S3 is refused toward a free platform to the own exit (case 1)`() {
 		parse()

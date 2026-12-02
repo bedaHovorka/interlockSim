@@ -296,6 +296,19 @@ class RouteRequestAdmissionTest {
 	}
 
 	@Test
+	fun `case 1 all free - S3 is refused naming S6 and the other platform toward the exit is admitted`() {
+		val input = train8Input(x(s6 = true, s7 = true))
+
+		val refusal = admits(input, to = "S3")
+
+		assertThat(refusal?.denial?.code).isEqualTo(DenialCode.TARGET_NOT_TOWARD_OWN_EXIT)
+		assertThat(refusal!!.denial.alternatives).isEqualTo(listOf("S6"))
+		assertThat(ReservationTargetPolicy.eligibleTarget(input)).isEqualTo("S6")
+		assertThat(admits(input, to = "S6")).isNull()
+		assertThat(admits(input, to = "S7")).isNull()
+	}
+
+	@Test
 	fun `case 2 - with no signal toward the own exit available every listed signal is admitted`() {
 		val input = train8Input(x(s6 = false, s7 = false))
 
