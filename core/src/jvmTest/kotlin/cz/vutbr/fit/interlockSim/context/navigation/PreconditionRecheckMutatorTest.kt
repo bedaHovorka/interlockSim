@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
+import cz.vutbr.fit.interlockSim.objects.core.TrackOccupant
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.DRAINED_AT_TICK
 import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
@@ -158,6 +159,33 @@ class PreconditionRecheckMutatorTest : ReservationExpiryTestBase() {
 		assertThat(refused.reason).isEqualTo(
 			"Precondition changed between tick 7 and tick 9: route origin 'doB1' is no longer contiguous with train 'T'"
 		)
+	}
+
+	/** A train on the track whose kinematic reading (distance to its next signal) the test moves by hand. */
+	private class MovingOccupant(
+		override val name: String,
+		var reading: Double
+	) : TrackOccupant {
+		override fun distanceToSemaphore(): Double = reading
+
+		override fun nextSemaphore(): OrientedPathSeparator? = null
+	}
+
+	@Test
+	fun kinematicsAloneDoNotRefuse() {
+		val planned = plan("T", "doB1", "B") { reserve(it, "T", "zA", "doB1") }
+		// T runs on its route up to the origin block k1, whose end is the planned origin doB1, then only its
+		// speed and its position within k1 change: no block, switch or signal changes.
+		val mutate = { ctx: DefaultSimulationContext ->
+			val route = reserve(ctx, "T", "zA", "doB1")
+			route.dropLast(1).forEach { serviceOf(ctx).passAndRelease("T", it) }
+			val occupant = MovingOccupant("T", reading = 120.0)
+			route.last().enter(occupant)
+			occupant.reading = 40.0
+		}
+		mutate(simulationContext)
+
+		assertCommitsLikeNullPath(reservePlanned("T", "doB1", "B", planned), "T", "doB1", "B", mutate)
 	}
 
 	// ── Train.Tail.separatorAction ──

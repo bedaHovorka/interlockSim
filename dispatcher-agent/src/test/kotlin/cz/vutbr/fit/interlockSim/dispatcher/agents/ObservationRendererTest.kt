@@ -25,6 +25,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.lang.vocab.BlockId
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.RepeatedTest
@@ -881,7 +885,15 @@ class ObservationRendererTest {
 					trainId = "T-1465",
 					fromEndpointName = "zA",
 					toEndpointName = "doB1",
-					reason = "Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'",
+					denial =
+						Denial.PreconditionChanged(
+							DenialCode.PRECONDITION_CHANGED,
+							"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'",
+							blockedBy = listOf("T-2"),
+							conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)", "T-2"),
+							n = 7L,
+							d = 9L
+						),
 					id = CommandId(41L),
 					tickIndex = 41L
 				)

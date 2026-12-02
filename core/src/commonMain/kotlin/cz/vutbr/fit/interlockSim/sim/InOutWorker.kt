@@ -297,10 +297,12 @@ class InOutWorker(
 		result: PathReservationService.ReservationResult
 	): SimulationException {
 		val errorMsg =
-			if (result is PathReservationService.ReservationResult.DivergesFromHeldRoute) {
-				"InOut ${inOut.name} - Route diverges from the route already held by train $trainId: ${result.reason}"
-			} else {
-				"InOut ${inOut.name} - unexpected: no precondition is passed here: $result"
+			when (result) {
+				is PathReservationService.ReservationResult.DivergesFromHeldRoute ->
+					"InOut ${inOut.name} - Route diverges from the route already held by train $trainId: ${result.reason}"
+				is PreconditionChanged ->
+					"InOut ${inOut.name} - unexpected: no precondition is passed here: ${result.reason}"
+				else -> error("unreachableRefusal takes DivergesFromHeldRoute or PreconditionChanged only, not $result")
 			}
 		logger.error { "${time()} APPROVAL_ERROR: $errorMsg" }
 		return SimulationException(errorMsg)

@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import java.security.MessageDigest
@@ -320,11 +321,17 @@ sealed interface AppliedOutcome {
 		val trainId: String,
 		val fromEndpointName: String,
 		val toEndpointName: String,
-		/** The denial's English detail, naming N, D and the changed element. */
-		val reason: String,
+		/**
+		 * The port's typed denial, whole: the changed element (`conflictAt`), the blocking train
+		 * (`blockedBy`) and the ticks N and D, for a re-planner reading the outcome channel.
+		 */
+		val denial: Denial.PreconditionChanged,
 		override val id: CommandId,
 		override val tickIndex: Long
-	) : AppliedOutcome
+	) : AppliedOutcome {
+		/** The denial's English detail, naming N, D and the changed element. */
+		val reason: String get() = denial.detail
+	}
 
 	/**
 	 * `cancel_route` completed; [anyReleased] is `true` if at least one block was released.

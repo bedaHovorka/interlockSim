@@ -951,7 +951,8 @@ class DispatchDecisionApplier(
 				trainId = decision.trainName,
 				fromEndpointName = decision.fromEndpointName,
 				toEndpointName = decision.toEndpointName,
-				reason = result.denial.detail,
+				// The leaf's init guarantees the typed subtype.
+				denial = result.denial as Denial.PreconditionChanged,
 				id = it.id,
 				tickIndex = it.tickIndex
 			)
