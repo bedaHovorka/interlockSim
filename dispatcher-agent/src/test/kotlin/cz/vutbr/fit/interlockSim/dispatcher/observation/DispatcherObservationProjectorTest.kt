@@ -202,7 +202,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 			loadShuntingLoopContext().use { context ->
 				val snapshot =
 					snapshotOf(simTime = 42.0, perceptions = listOf(perception("Train #1", velocity = 5.0)))
-				val dispatchSnapshot = dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #2", "B")))
+				val dispatchSnapshot = dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #2", "B", "A")))
 				val projector = stubPorts(context, snapshot, dispatchSnapshot)
 
 				val first = projector.projectTick(5L)
@@ -235,8 +235,8 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 					)
 				val queued =
 					listOf(
-						QueuedTrainObservation("Train #5", "A"),
-						QueuedTrainObservation("Train #4", "B")
+						QueuedTrainObservation("Train #5", "A", "B"),
+						QueuedTrainObservation("Train #4", "B", "A")
 					)
 
 				fun project(
@@ -274,7 +274,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 						BlockOccupancyReading("k1", TrackFacility.State.FREE, null)
 					)
 				val semaphores = listOf(SemaphoreReading("zB", Signal.STOP), SemaphoreReading("doA1", Signal.STOP))
-				val queued = listOf(QueuedTrainObservation("Train #7", "A"), QueuedTrainObservation("Train #3", "B"))
+				val queued = listOf(QueuedTrainObservation("Train #7", "A", "B"), QueuedTrainObservation("Train #3", "B", "A"))
 
 				val snapshot = snapshotOf(1.0, perceptions, blocks, semaphores)
 				val projector = stubPorts(context, snapshot, dispatchSnapshotOf(queued))
@@ -384,7 +384,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 					snapshotOf(simTime = 10.0, perceptions = listOf(active))
 						.copy(timetables = listOf(TimetableReading("Train #2", "A", "B", 0.0, 0.0)))
 				val projector =
-					stubPorts(context, snapshot, dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B"))))
+					stubPorts(context, snapshot, dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B", "A"))))
 
 				projector.captureOnSimThread()
 				val views = projector.latest().trains.associateBy { it.trainId }
@@ -416,7 +416,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 								perception("Train #4", velocity = 0.0, isDwelling = true, isStationDwelling = true)
 							)
 					)
-				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B")))
+				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B", "A")))
 
 				projector.captureOnSimThread()
 				val tick1 = projector.latest().trains.associateBy { it.trainId }
@@ -440,7 +440,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 								perception("Train #4", velocity = 0.0, isDwelling = true, isStationDwelling = true)
 							)
 					)
-				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B")))
+				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B", "A")))
 
 				projector.captureOnSimThread()
 				val tick2 = projector.latest().trains.associateBy { it.trainId }

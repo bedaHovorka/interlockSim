@@ -158,11 +158,15 @@ data class ReservationView(
  * @property queuedSinceSimTime Simulation time this train first appeared in the queue. See
  *   [DispatcherObservationProjector] for the statefulness this requires — this value is not
  *   carried by [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation] itself.
+ * @property entryInOutName Name of the InOut this train waits at and enters through
+ *   ([cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation.entryInOutName], Issue #1415). Read by
+ *   the origin rule only; no prompt or renderer reads it.
  */
 data class QueuedTrainView(
 	val trainId: String,
 	val destinationInOutName: String,
-	val queuedSinceSimTime: Double
+	val queuedSinceSimTime: Double,
+	val entryInOutName: String
 )
 
 /**

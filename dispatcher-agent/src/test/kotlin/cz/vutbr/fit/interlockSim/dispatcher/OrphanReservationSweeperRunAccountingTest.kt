@@ -60,7 +60,7 @@ class OrphanReservationSweeperRunAccountingTest : DispatcherKoinTestBase() {
 		val loop = ShuntingLoop(context, END_TIME)
 		val perception = DefaultNetworkPerceptionPort(context, loop::getApprovedTrains)
 		val queue = mockk<DispatchLoopSensorPort>()
-		every { queue.getQueuedTrains() } returns listOf(QueuedTrainObservation(OWNER, "B"))
+		every { queue.getQueuedTrains() } returns listOf(QueuedTrainObservation(OWNER, "B", "A"))
 		val sweeper =
 			OrphanReservationSweeper(
 				perceptionPort = perception,

@@ -22,6 +22,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteLookup
+import cz.vutbr.fit.interlockSim.ports.RoutePair
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.CandidateTarget
@@ -119,8 +123,15 @@ class ActionValidatorTableTest {
 
 		fun queuedView(
 			trainId: String,
-			destination: String = "B"
-		): QueuedTrainView = QueuedTrainView(trainId = trainId, destinationInOutName = destination, queuedSinceSimTime = 5.0)
+			destination: String = "B",
+			entry: String = "A"
+		): QueuedTrainView =
+			QueuedTrainView(
+				trainId = trainId,
+				destinationInOutName = destination,
+				queuedSinceSimTime = 5.0,
+				entryInOutName = entry
+			)
 
 		fun reservationView(
 			trainId: String,
@@ -493,5 +504,128 @@ class ActionValidatorTableTest {
 		assertThat(rejected.denial.alternatives).isEqualTo(listOf("B"))
 		assertThat(rejected.code, name = "legacy code").isNull()
 		assertThat(rejected.detail).contains("Its NEXT SECTION is from 'sigA' to 'B'.")
+	}
+
+	// ── queued train: the entry InOut (Issue #1415) ─────────────────────────────────
+
+	/** A route table whose InOut `A` starts one pair, to `sigA`; `C` starts one pair, to `sigB`. */
+	private val entryRouteTable: RouteTable =
+		RouteTable(
+			mapOf(
+				RoutePair("A", "sigA") to RouteLookup.Found(listOf(tableEntry("A", "sigA"))),
+				RoutePair("C", "sigB") to RouteLookup.Found(listOf(tableEntry("C", "sigB")))
+			),
+			emptyMap()
+		)
+
+	private fun tableEntry(
+		from: String,
+		to: String
+	): RouteTableEntry =
+		RouteTableEntry(from, to, "$from-$to", listOf("k-$from"), emptyList(), emptyList(), emptyList(), null)
+
+	private val entryValidator =
+		ActionValidator(
+			validEndpointNames = VALID_ENDPOINTS,
+			blockIds = BLOCK_IDS,
+			inOutNames = IN_OUT_NAMES,
+			routeTable = entryRouteTable
+		)
+
+	/** The projector's shape: a queued train is in the queue and, with phase QUEUED, in the train list. */
+	private fun queuedObs(entry: String): DispatcherObservation =
+		obs(
+			trains = listOf(trainView("T1", TrainPhase.QUEUED, destinationInOutName = "B")),
+			queued = listOf(queuedView("T1", "B", entry = entry))
+		)
+
+	@Test
+	@DisplayName("#1415: a queued train at a four-InOut station can be given its first offered entry route")
+	fun queuedTrainMayGetItsFirstOfferedEntryRoute() {
+		val verdict =
+			entryValidator.validate(
+				DispatchAction.RequestRoute("T1", "A", "sigA", RouteScope.Section),
+				queuedObs("A")
+			)
+
+		assertThat(verdict).isEqualTo(ValidationVerdict.Valid)
+	}
+
+	@Test
+	@DisplayName("#1415: a queued train only in the queue list gets its entry route too")
+	fun queuedOnlyTrainMayGetItsFirstOfferedEntryRoute() {
+		val verdict =
+			entryValidator.validate(
+				DispatchAction.RequestRoute("T1", "A", "sigA", RouteScope.Section),
+				obs(queued = listOf(queuedView("T1", "B", entry = "A")))
+			)
+
+		assertThat(verdict).isEqualTo(ValidationVerdict.Valid)
+	}
+
+	@Test
+	@DisplayName("#1415: a queued train's route from another InOut is refused and names the entry route")
+	fun queuedTrainFromAnotherInOutIsRefusedWithItsEntry() {
+		val verdict =
+			entryValidator.validate(
+				DispatchAction.RequestRoute("T1", "A", "sigA", RouteScope.Section),
+				queuedObs("C")
+			)
+
+		assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+		val rejected = verdict as ValidationVerdict.Rejected
+		assertThat(rejected.code).isEqualTo(RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION)
+		assertThat(rejected.denial.alternatives).isEqualTo(listOf("C"))
+		assertThat(rejected.detail).contains("fromEndpointName must be 'C'")
+		assertThat(rejected.detail).contains("toEndpointName 'sigB'")
+	}
+
+	@Test
+	@DisplayName("#1415: a queued train's route from a Signal is refused with its entry")
+	fun queuedTrainFromASignalIsRefused() {
+		val verdict =
+			entryValidator.validate(
+				DispatchAction.RequestRoute("T1", "sigA", "sigB", RouteScope.Section),
+				queuedObs("A")
+			)
+
+		assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+		val rejected = verdict as ValidationVerdict.Rejected
+		assertThat(rejected.code).isEqualTo(RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION)
+		assertThat(rejected.denial.alternatives).isEqualTo(listOf("A"))
+	}
+
+	@Test
+	@DisplayName("#1415: from the entry to another target than the first offered route stays not admitted")
+	fun queuedTrainToAnotherTargetIsNotAdmitted() {
+		val verdict =
+			entryValidator.validate(
+				DispatchAction.RequestRoute("T1", "A", "sigB", RouteScope.Section),
+				queuedObs("A")
+			)
+
+		assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_NOT_ADMITTED)
+	}
+
+	@Test
+	@DisplayName("#1415: without a tabled entry route the queued train stays not admitted (fail closed)")
+	fun queuedTrainWithoutRouteTableIsNotAdmitted() {
+		val verdict = VALIDATOR.validate(DispatchAction.RequestRoute("T1", "A", "sigA", RouteScope.Section), queuedObs("A"))
+
+		assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_NOT_ADMITTED)
+	}
+
+	@Test
+	@DisplayName("#1415: a queued train with a blank entry gets no route (fail closed)")
+	fun queuedTrainWithBlankEntryIsRefused() {
+		val verdict =
+			entryValidator.validate(
+				DispatchAction.RequestRoute("T1", "A", "sigA", RouteScope.Section),
+				queuedObs(" ")
+			)
+
+		assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+		assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION)
+		assertThat(verdict.denial.alternatives).isEqualTo(emptyList<String>())
 	}
 }

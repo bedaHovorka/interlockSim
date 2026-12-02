@@ -215,7 +215,7 @@ class DispatchTickLoopTest {
 		tick: Long = 1L,
 		simTime: Double = 10.0,
 		trains: List<TrainView> = listOf(runningTrain("T-2"), queuedTrain("T-1")),
-		queued: List<QueuedTrainView> = listOf(QueuedTrainView("T-1", "B", 0.0)),
+		queued: List<QueuedTrainView> = listOf(QueuedTrainView("T-1", "B", 0.0, "A")),
 		reservations: List<ReservationView> = emptyList(),
 		activeCount: Int = 1,
 		capacity: Int = 3,
@@ -761,7 +761,7 @@ class DispatchTickLoopTest {
 			val obs =
 				observation(
 					trains = listOf(runningTrain("T-9"), queuedTrain("T-1"), queuedTrain("T-2")),
-					queued = listOf(QueuedTrainView("T-1", "B", 0.0), QueuedTrainView("T-2", "B", 0.0)),
+					queued = listOf(QueuedTrainView("T-1", "B", 0.0, "A"), QueuedTrainView("T-2", "B", 0.0, "A")),
 					activeCount = 1,
 					capacity = 2
 				)
@@ -808,7 +808,7 @@ class DispatchTickLoopTest {
 			val queuedObs =
 				observation(
 					trains = listOf(queuedTrain("T-1")),
-					queued = listOf(QueuedTrainView("T-1", "B", 0.0)),
+					queued = listOf(QueuedTrainView("T-1", "B", 0.0, "A")),
 					activeCount = 0
 				)
 			val admittedObs =
@@ -905,7 +905,7 @@ class DispatchTickLoopTest {
 			val obs =
 				observation(
 					trains = listOf(runningTrain("T-9"), queuedTrain("T-1")),
-					queued = listOf(QueuedTrainView("T-1", "B", 0.0)),
+					queued = listOf(QueuedTrainView("T-1", "B", 0.0, "A")),
 					activeCount = 1,
 					capacity = 3
 				)
@@ -1015,9 +1015,9 @@ class DispatchTickLoopTest {
 					trains = listOf(queuedTrain("T-1"), queuedTrain("T-2"), queuedTrain("T-3")),
 					queued =
 						listOf(
-							QueuedTrainView("T-1", "B", 0.0),
-							QueuedTrainView("T-2", "B", 0.0),
-							QueuedTrainView("T-3", "B", 0.0)
+							QueuedTrainView("T-1", "B", 0.0, "A"),
+							QueuedTrainView("T-2", "B", 0.0, "A"),
+							QueuedTrainView("T-3", "B", 0.0, "A")
 						),
 					activeCount = 0,
 					capacity = 5

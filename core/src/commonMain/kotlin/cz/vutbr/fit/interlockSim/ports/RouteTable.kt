@@ -66,6 +66,21 @@ data class RouteTable internal constructor(
 		toName: String
 	): RouteLookup? = throughRoutes[RoutePair(fromName, toName)]
 
+	/**
+	 * The first route offered to a queued train that waits at [entryInOutName] (Issue #1415): the
+	 * first entry, in search order (the order `reservePathToAnyNextSemaphore` tries), of the
+	 * [lookup] of the one elementary pair that starts at the entry. An InOut has one next semaphore
+	 * (the `InOutWorker` init check), so that pair is unique on a valid network.
+	 *
+	 * Fails closed with `null`, never a guess: a blank entry, no pair or more than one pair starting
+	 * at it, or a lookup that is not [RouteLookup.Found].
+	 */
+	fun firstOfferedEntryRoute(entryInOutName: String): RouteTableEntry? {
+		if (entryInOutName.isBlank()) return null
+		val next = pairs.singleOrNull { it.fromName == entryInOutName } ?: return null
+		return (lookup(entryInOutName, next.toName) as? RouteLookup.Found)?.routes?.first()
+	}
+
 	companion object {
 		/** A table with no pair. */
 		val EMPTY = RouteTable(emptyMap(), emptyMap())

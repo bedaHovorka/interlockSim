@@ -121,7 +121,7 @@ class AffordanceAnnotatorTest {
 			switches = emptyList(),
 			signals = emptyList(),
 			reservations = emptyList(),
-			queued = listOf(QueuedTrainView("T-3", "B", 190.0)),
+			queued = listOf(QueuedTrainView("T-3", "B", 190.0, "A")),
 			activeCount = 2,
 			capacity = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,
 			appliedOutcomes = emptyList()

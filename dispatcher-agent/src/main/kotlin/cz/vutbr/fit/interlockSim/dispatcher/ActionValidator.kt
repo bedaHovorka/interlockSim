@@ -14,6 +14,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
 
@@ -87,6 +89,10 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  *   silently disabled.
  * @param maxActionsPerTick Maximum number of non-[DispatchAction.NoOp] valid actions allowed
  *   in one [validateBatch] call. Defaults to `3`.
+ * @param routeTable The frozen route table of the network (Issue #1471), read only for a queued
+ *   train's first offered entry route ([RouteTable.firstOfferedEntryRoute], Issue #1415). The
+ *   default, [RouteTable.EMPTY], offers none, so every route for a queued train stays
+ *   [RejectionCode.TRAIN_NOT_ADMITTED] (fail closed).
  *
  * @since Issue #826 (SP2c.3 — Goal 10)
  */
@@ -94,7 +100,8 @@ class ActionValidator(
 	private val validEndpointNames: Set<String>,
 	private val blockIds: Set<String>,
 	private val maxActionsPerTick: Int = DEFAULT_MAX_ACTIONS_PER_TICK,
-	private val inOutNames: Set<String> = emptySet()
+	private val inOutNames: Set<String> = emptySet(),
+	private val routeTable: RouteTable = RouteTable.EMPTY
 ) {
 	companion object {
 		/** Default per-tick action limit used when [maxActionsPerTick] is not specified. */
@@ -312,9 +319,13 @@ class ActionValidator(
 			)
 		}
 
-		if ((trainInList != null && trainInList.phase == TrainPhase.QUEUED) ||
-			(trainInQueue != null && trainInList == null)
-		) {
+		val queuedPhase =
+			(trainInList != null && trainInList.phase == TrainPhase.QUEUED) ||
+				(trainInQueue != null && trainInList == null)
+		if (queuedPhase && trainInQueue != null) {
+			validateQueuedTrainEntryRoute(action, trainInQueue)?.let { return it.verdict }
+		}
+		if (queuedPhase) {
 			return rejected(
 				RejectionCode.TRAIN_NOT_ADMITTED,
 				"Train '${action.trainId}' has not been admitted yet (still queued)"
@@ -322,6 +333,62 @@ class ActionValidator(
 		}
 
 		return null
+	}
+
+	/** The answer of [validateQueuedTrainEntryRoute]: a refusal, or `null` for the admitted entry route. */
+	private class QueuedEntryAnswer(
+		val verdict: ValidationVerdict.Rejected?
+	)
+
+	/**
+	 * The origin rule for a train still in the admission queue (Issue #1415):
+	 * [RouteRequestAdmission.legalOriginsOf] over its entry InOut ([QueuedTrainView.entryInOutName]).
+	 *
+	 * - An origin other than the entry is refused [RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION]; the
+	 *   denial's alternatives carry the entry, and the text names the first offered route from it when
+	 *   the [routeTable] has one ([RouteTable.firstOfferedEntryRoute]).
+	 * - The first offered entry route itself (from the entry to that route's target) is admitted: the
+	 *   answer carries no verdict, and the remaining checks apply.
+	 * - Returns `null` (the caller keeps [RejectionCode.TRAIN_NOT_ADMITTED]) for any other target, when
+	 *   the table offers no route (fail closed), and when [inOutNames] is empty (the rule is inert).
+	 */
+	private fun validateQueuedTrainEntryRoute(
+		action: DispatchAction.RequestRoute,
+		queued: QueuedTrainView
+	): QueuedEntryAnswer? {
+		val facts =
+			RouteRequestAdmission.OriginFacts(
+				queuedEntryInOutName = queued.entryInOutName,
+				isActive = false,
+				frontSectionName = null,
+				timetableOriginName = null,
+				signalAheadName = null,
+				velocity = 0.0
+			)
+		val rule = RouteRequestAdmission.legalOriginsOf(facts, inOutNames) ?: return null
+		val firstOffered = routeTable.firstOfferedEntryRoute(queued.entryInOutName)
+		if (!rule.accepts(action.fromEndpointName)) {
+			val entry = rule.names.singleOrNull()
+			val entryRoute = firstOffered?.let { " with toEndpointName '${it.toName}' (its first offered route)" }.orEmpty()
+			val detail =
+				if (entry == null) {
+					"Train '${action.trainId}' has not entered the network yet and its entry InOut is unknown; " +
+						"no route can start at '${action.fromEndpointName}'"
+				} else {
+					"Train '${action.trainId}' has not entered the network yet; it waits at '$entry'. " +
+						"fromEndpointName must be '$entry'$entryRoute, got '${action.fromEndpointName}'"
+				}
+			return QueuedEntryAnswer(
+				ValidationVerdict.Rejected(
+					Denial.Plain(
+						code = RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION.denialCode,
+						detail = detail,
+						alternatives = rule.names.toList()
+					)
+				)
+			)
+		}
+		return if (firstOffered != null && action.toEndpointName == firstOffered.toName) QueuedEntryAnswer(null) else null
 	}
 
 	private fun validateRequestRouteConflict(
@@ -400,7 +467,7 @@ class ActionValidator(
 	): ValidationVerdict.Rejected? {
 		val facts =
 			RouteRequestAdmission.OriginFacts(
-				isQueued = false,
+				queuedEntryInOutName = null,
 				isActive = true,
 				frontSectionName = train.frontSectionName,
 				timetableOriginName = train.originInOutName,
@@ -413,8 +480,8 @@ class ActionValidator(
 			when (rule) {
 				is LegalOrigins.AtSignal -> "is standing at signal '${rule.signal}'"
 				is LegalOrigins.AtEntry -> "is approved but has not entered the network yet (it enters at '${rule.entryInOut}')"
-				// Exhausts the sealed interface; unreachable for this caller: with isQueued
-				// hardcoded to false above, the rule can never be AtInOut (the rule returns it
+				// Exhausts the sealed interface; unreachable for this caller: with no queued entry
+				// passed above, the rule can never be AtInOut (the rule returns it
 				// for a non-active train only).
 				is LegalOrigins.AtInOut -> "has not entered the network yet"
 			}
