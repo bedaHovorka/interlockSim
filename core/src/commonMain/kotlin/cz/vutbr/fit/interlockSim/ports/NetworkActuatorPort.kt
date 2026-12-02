@@ -447,7 +447,10 @@ sealed class RouteRequestResult {
 	 * @property attemptedPaths Number of topological candidate paths that were checked
 	 *   (always `≥ 0`).
 	 * @property denial `ALL_PATHS_BLOCKED`, a [Denial.Contention] naming what held each candidate:
-	 *   blocks and switch claims, the blocking trains and the first blocker
+	 *   blocks and switch claims, the blocking trains and the first blocker. This hand-built default
+	 *   detail deliberately carries the shorter attempts-only form: the endpoint-named rendering
+	 *   ("A → B, attempts: …") is the log/denial face the port's `ReservationResultMapping` builds --
+	 *   the two shapes are deliberate, not drift, and the prose strings are byte-identical-constrained
 	 */
 	data class AllPathsBlocked(
 		val attemptedPaths: Int,

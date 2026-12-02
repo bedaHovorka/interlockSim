@@ -547,6 +547,51 @@ class RouteCandidateScreenTest : PathReservationServiceTestBase() {
 	}
 
 	/**
+	 * The G8 twin of the cancelled START pin (PR #1552 review, TR1): the G8 site's facing lookup
+	 * ([rearFacingEndReason]) follows the same catch contract -- a configured [CancellationException]
+	 * arrives at the wrapper through the same nested search and unwinds, so process control is never
+	 * degraded to an empty suffix.
+	 */
+	@Test
+	fun `a cancelled end-facing lookup unwinds instead of degrading to empty`() {
+		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
+		every { discovery.findNextSemaphoresVia(any(), any()) } throws CancellationException("process terminated")
+		val throwingScreen = RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+		val zA = findSemaphoreByName("zA")
+
+		assertFailsWith<CancellationException> {
+			throwingScreen.rearFacingEndReason(
+				zA,
+				findSemaphoreByName("doA1"),
+				candidatePaths(zA, findSemaphoreByName("doA1"), maxDepth = 3).single(),
+				0
+			)
+		}
+	}
+
+	/**
+	 * The G8 twin's Error half, like the committer's facing-lookup pin (PR #1552 review, TR1): the
+	 * wrapper catches `Exception` only, so an [AssertionError] from the same lookup is never caught
+	 * and propagates out of the screen instead of degrading to an empty suffix.
+	 */
+	@Test
+	fun `a failing end-facing lookup propagates an Error instead of degrading to empty`() {
+		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
+		every { discovery.findNextSemaphoresVia(any(), any()) } throws AssertionError("injected grid failure")
+		val throwingScreen = RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+		val zA = findSemaphoreByName("zA")
+
+		assertFailsWith<AssertionError> {
+			throwingScreen.rearFacingEndReason(
+				zA,
+				findSemaphoreByName("doA1"),
+				candidatePaths(zA, findSemaphoreByName("doA1"), maxDepth = 3).single(),
+				0
+			)
+		}
+	}
+
+	/**
 	 * The arrange/act the two facing-list pins share: a [RouteCandidateScreen] around a spyk
 	 * [ReservationTargetDiscovery], run over `start`'s topological candidates as the rear-facing
 	 * screen's input. Returns the spy discovery for the per-test `verify` and the screened-out

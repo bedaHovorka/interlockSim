@@ -39,7 +39,9 @@ import org.junit.jupiter.api.Test
  *
  * The over-budget outcome must survive delegation: a navigator that wraps a budgeted one and forwards
  * the search to it answers `RouteSearchInconclusive` over it, exactly like the direct navigator
- * ([aWrappedNavigatorIsInconclusiveOverBudget]).
+ * ([aWrappedNavigatorIsInconclusiveOverBudget]). The plain double that carries no provider stays on the
+ * dispatch's fallback arm: it reads the wrapped navigator's own list, so a normal request over it is
+ * still granted ([aPlainNavigatorWithoutTheProviderResolvesTheRealAnswers], PR #1552 review).
  */
 class RouteSearchInconclusiveDenialTest : DenialThroughPortTestBase() {
 	private companion object {
@@ -149,6 +151,33 @@ class RouteSearchInconclusiveDenialTest : DenialThroughPortTestBase() {
 			"Route search zA → B stopped after 12 expanded nodes (budget 12); no answer about the pair"
 		)
 	}
+
+	/**
+	 * The fallback arm of the route-search dispatch, positively pinned (PR #1552 review, TS1): a
+	 * delegating navigator that does NOT carry [SwitchConstrainedRouteSearchProvider] (any test double's
+	 * shape) still resolves the real navigator's answers. The availability probe reads its
+	 * [TopologyNavigator.findAllSwitchConstrainedPaths] list wrapped as one completed search, and the
+	 * request is granted over it, never refused as inconclusive or as no-route-exists.
+	 */
+	@Test
+	fun aPlainNavigatorWithoutTheProviderResolvesTheRealAnswers() {
+		val navigator = PlainNavigator(DefaultTopologyNavigator(simulationContext))
+		val actuator = port(serviceOver(navigator))
+
+		val result = actuator.requestRoute("T1", "zA", "doB1")
+
+		assertThat(result).isInstanceOf(RouteRequestResult.Reserved::class)
+	}
+
+	/**
+	 * A [TopologyNavigator] that forwards everything to [real] and carries NO search capability
+	 * ([SwitchConstrainedRouteSearchProvider] is deliberately absent): the plain delegating double of the
+	 * [TopologyNavigator.routeSearch] fallback arm, whose list is read as one completed search with no
+	 * budget of its own -- the documented fallback for doubles like the base's [RecordingNavigator].
+	 */
+	private class PlainNavigator(
+		real: TopologyNavigator
+	) : TopologyNavigator by real
 
 	/**
 	 * A [TopologyNavigator] that forwards everything to [real]: the delegating wrapper a caller wraps

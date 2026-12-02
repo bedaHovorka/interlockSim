@@ -44,8 +44,12 @@ internal class CandidateBlockerScan(
 	 * Called after the candidate's own rollback, so nothing of [trainId]'s attempt is in the result.
 	 *
 	 * Each claim also records the switch's position at the scan and, when the committer met the claim
-	 * on that very switch ([locked], Issue #1464), the position the candidate needs. A [locked] switch the
-	 * scan does not list as a claim adds nothing: the scan alone decides the blockers.
+	 * on that very switch ([locked], Issue #1464), the position the candidate needs. The committer's
+	 * entry joins the scan's switch by the stable switch name as the join key (`staticRef`'s
+	 * `getName()`), not by wrapper reference identity: a duplicated dynamic wrapper instance of the
+	 * same switch still joins, where a reference-identity match would degrade its `required` to null.
+	 * A [locked] switch the scan does not list as a claim adds nothing: the scan alone decides the
+	 * blockers.
 	 */
 	fun scan(
 		trainId: String,
@@ -69,7 +73,8 @@ internal class CandidateBlockerScan(
 				positions[switch] =
 					PathReservationService.ClaimedSwitchPosition(
 						held = switch.conf,
-						required = locked?.takeIf { it.switch === switch }?.required
+						required =
+							locked?.takeIf { it.switch.staticRef.getName() == switch.staticRef.getName() }?.required
 					)
 			}
 		}

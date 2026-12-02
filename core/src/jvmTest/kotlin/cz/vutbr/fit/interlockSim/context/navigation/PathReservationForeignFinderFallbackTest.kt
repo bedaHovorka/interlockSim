@@ -46,7 +46,8 @@ class PathReservationForeignFinderFallbackTest : PathReservationServiceTestBase(
 	 * `reservePath` reports the fallback arm `NoPathExists`, announces no budget event (the navigator's
 	 * own enumeration completed within its default budget), and reads that answer off exactly one
 	 * navigator enumeration -- the re-query's key is really the static pair at [DEFAULT_MAX_PATH_DEPTH],
-	 * the cache entry [ForeignFinder]'s would-be producer would have filled.
+	 * the cache entry [ForeignFinder]'s would-be producer would have filled. The premise read at the end
+	 * is a cache hit at that same key: two reads, still one enumeration.
 	 */
 	@Test
 	fun `zero candidates from a foreign finder over a pathed pair report the navigator's own NoPathExists`() {
@@ -71,6 +72,9 @@ class PathReservationForeignFinderFallbackTest : PathReservationServiceTestBase(
 			),
 			name = "the navigator's own answer for the refused pair"
 		).isNotEmpty()
+		// The premise read above went through the cache: two reads of the same
+		// (static pair, DEFAULT_MAX_PATH_DEPTH) key, still exactly one enumeration.
+		assertThat(scopeNavigator.routeEnumerationCount, name = "enumerations after the premise read").isEqualTo(1)
 	}
 
 	/** A service with [ForeignFinder] injected; everything else stays the scope's own wiring. */

@@ -197,7 +197,9 @@ internal fun ReservationResult.toDenial(
  * stable block id) before its switch claims (with the held and, when known, the required position).
  * `conflictAt` is the first blocker of the lowest-index candidate; `blockedBy` the blocking trains,
  * first seen first. An empty `blockedBy` (`reservePathToAnyNextSemaphore`) gives no candidates and no
- * `conflictAt`.
+ * `conflictAt`. The detail here carries the endpoint names -- this rendering is the log/denial face;
+ * the leaf's own hand-built default ([RouteRequestResult.AllPathsBlocked]) deliberately carries the
+ * shorter attempts-only form, so the two shapes are deliberate, not drift.
  */
 private fun allPathsBlockedDenial(
 	result: ReservationResult.AllPathsBlocked,
