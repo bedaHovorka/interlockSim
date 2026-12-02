@@ -674,6 +674,17 @@ class DefaultPathReservationService(
 	 * second WARN line and budget event follow. Runs only after zero candidates, so no grant changes.
 	 * The inconclusive refusal lists the signals facing the train from [start] as alternatives (a
 	 * shorter hop); an InOut start has none.
+	 *
+	 * The producer assumption (PR #1552 review, Copilot thread PRRT_kwDOQyJ9Cc6-alOv): candidates for an
+	 * InOut pair come from the injected [routeFinder], and the zero-candidate verdict re-queries the
+	 * service's own navigator under the assumed key `(static start, static target,
+	 * [DEFAULT_MAX_PATH_DEPTH])`, matching `DefaultRouteFinder` (the only wired implementation) and every
+	 * internal call site's depth.
+	 *
+	 * A finder not backed by this navigator gets the navigator's own verdict with the fallback arm
+	 * `NoPathExists`, and only the navigator's own budget can grade the refusal `RouteSearchInconclusive` --
+	 * accepted, no grant impact, counts unchanged; `PathReservationForeignFinderFallbackTest` pins the
+	 * fallback arm.
 	 */
 	private fun classifyZeroCandidates(
 		trainId: String,
