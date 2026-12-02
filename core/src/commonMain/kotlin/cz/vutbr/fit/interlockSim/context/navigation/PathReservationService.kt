@@ -117,7 +117,12 @@ interface PathReservationService :
 		 * @property reservedBlocks List of blocks reserved in path order (start to target)
 		 */
 		data class Success(
-			val reservedBlocks: List<DynamicTrackBlock>
+			val reservedBlocks: List<DynamicTrackBlock>,
+			/**
+			 * The id of the route record this commit opened ([PathReservationRegistry.heldRoute], Issue
+			 * #1469); `null` on the already-owned branch, which adds no block and opens no route.
+			 */
+			val routeId: Long? = null
 		) : ReservationResult()
 
 		/**
@@ -540,6 +545,16 @@ interface PathReservationService :
 		trainId: String,
 		semaphore: DynamicRailSemaphore
 	)
+
+	/**
+	 * The train [semaphore]'s proceed aspect was cleared for, or `null` (Issue #1469, ruling R2.3):
+	 * the owner this service's cleared-signal ledger records for it, but only while [semaphore] shows an
+	 * allowing aspect. A semaphore at STOP, and a proceed aspect the ledger never recorded (a constant
+	 * semaphore, a write outside the reservation flow), give `null`.
+	 *
+	 * A per-semaphore read: the ledger itself never leaves the kernel.
+	 */
+	fun signalClearedFor(semaphore: DynamicRailSemaphore): String?
 
 	/**
 	 * Check if a path is currently available (all blocks FREE).

@@ -176,7 +176,7 @@ class CandidateCommitterTest : PathReservationServiceTestBase() {
 		val (failures, outcome) = committer.registerAndFinalizeCandidate(request, GeometricFailures())
 
 		assertThat(failures).isEqualTo(GeometricFailures())
-		assertThat(outcome).isEqualTo(PathReservationService.ReservationResult.Success(request.blocks))
+		assertThat(outcome).isEqualTo(PathReservationService.ReservationResult.Success(request.blocks, routeId = 1L))
 		assertThat(registry.getBlocks("t1")).containsExactlyInAnyOrder(*request.blocks.toTypedArray())
 		assertThat(registry.getSwitches("t1"), "the route's switch is registered").contains(vA)
 		assertThat(vA.locked, "the route's switch is locked").isTrue()
