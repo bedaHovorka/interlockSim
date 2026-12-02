@@ -177,7 +177,11 @@ internal fun ReservationResult.toDenial(
 	when (this) {
 		is ReservationResult.Success -> null
 		is ReservationResult.NoPathExists ->
-			Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: $fromEndpointName → $toEndpointName")
+			Denial.Plain(
+				DenialCode.NO_ROUTE_EXISTS,
+				"No path exists: $fromEndpointName → $toEndpointName",
+				alternatives = alternatives
+			)
 		is ReservationResult.RouteSearchInconclusive ->
 			Denial.Plain(
 				DenialCode.ROUTE_SEARCH_INCONCLUSIVE,

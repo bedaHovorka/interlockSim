@@ -240,7 +240,7 @@ class DefaultNetworkActuatorPortTest {
 			val b = inOut("B")
 			val svc = mockk<PathReservationService>(relaxed = true)
 			every { svc.reservePath("T1", a, b) } returns
-				PathReservationService.ReservationResult.NoPathExists
+				PathReservationService.ReservationResult.NoPathExists()
 
 			val p = port(inOuts = listOf(a, b), reservationService = svc)
 			val result = p.requestRoute("T1", "A", "B")
@@ -395,7 +395,7 @@ class DefaultNetworkActuatorPortTest {
 		@Test
 		@DisplayName("NoPathExists maps to NoRouteExists naming both endpoints")
 		fun noPathNamesBothEndpoints() {
-			assertThat(requestThroughStub(PathReservationService.ReservationResult.NoPathExists))
+			assertThat(requestThroughStub(PathReservationService.ReservationResult.NoPathExists()))
 				.isEqualTo(RouteRequestResult.NoRouteExists("A", "B"))
 		}
 
@@ -958,7 +958,7 @@ class DefaultNetworkActuatorPortTest {
 					) to RouteRequestResult.Reserved("T1", 2)
 				},
 				sample("NoPathExists") {
-					PathReservationService.ReservationResult.NoPathExists to
+					PathReservationService.ReservationResult.NoPathExists() to
 						RouteRequestResult.NoRouteExists(
 							"A",
 							"B",

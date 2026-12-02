@@ -681,9 +681,10 @@ class DefaultPathReservationService(
 	 * move those pins, while changes to the tail wording stay free. Like [logRefusalSummary] it is
 	 * per call, so `reservePathToAny` logs one line per unreachable target it tries.
 	 *
-	 * Since Issue #1385 the empty candidate list means "no switch-legal route" (the switch-constrained
-	 * search found none, or exceeded its budget); the "no topological path" wording is kept because
-	 * the shared log fragments and their tripwire pin it.
+	 * Since Issue #1385 the empty candidate list means "no switch-legal route": the switch-constrained
+	 * search completed and found none (an over-budget search logs [logInconclusiveRefusal] instead,
+	 * Issue #1464). The line says so since Issue #1402; its one wording pin is
+	 * `PathReservationNoPathRefusalLineTest`.
 	 */
 	private fun logNoPathRefusal(
 		trainId: String,
@@ -692,7 +693,7 @@ class DefaultPathReservationService(
 	) {
 		logger.warn {
 			"reservePath: refused '$trainId' ${separatorLabel(start)} -> ${separatorLabel(target)}: " +
-				"no topological path, 0 candidate(s) (NoPathExists)"
+				"no switch-legal route, 0 candidate(s) (NoPathExists)"
 		}
 	}
 
@@ -706,9 +707,10 @@ class DefaultPathReservationService(
 	 * asks -- so in a simulation context it is a cache hit and adds no search. Outside a simulation context
 	 * the navigator does not cache (`cacheRoutes = false`), so this repeats the search, and over budget a
 	 * second WARN line and budget event follow. Runs only after zero candidates, so no grant changes.
-	 * The inconclusive refusal lists the signals facing the train from [start] as alternatives (a
-	 * shorter hop); an InOut start has none. With a [planned] route (Issue #1465) the empty list is
-	 * the restricted one, so the answer is the plan's ROUTE change, without a search.
+	 * Both refusals list the signals facing the train from [start] as alternatives (a shorter hop; for
+	 * `NoPathExists` since Issue #1402), from one read; an InOut start has none. With a [planned] route
+	 * (Issue #1465) the empty list is the restricted one, so the answer is the plan's ROUTE change,
+	 * without a search.
 	 *
 	 * The producer assumption (PR #1552 review, Copilot thread PRRT_kwDOQyJ9Cc6-alOv): candidates for an
 	 * InOut pair come from the injected [routeFinder], and the zero-candidate verdict re-queries the
@@ -736,18 +738,20 @@ class DefaultPathReservationService(
 			} else {
 				navigator.routeSearch(start, target, maxDepth)
 			}
+		// One facing-signal list for both refusals (Issue #1402), read on this refusal path only.
+		val alternatives = candidateScreen.facingNextSignalNames(start)
 		if (search is RouteSearch.BudgetExceeded) {
 			val inconclusive =
 				PathReservationService.ReservationResult.RouteSearchInconclusive(
 					nodeBudget = search.nodeBudget,
 					expandedNodes = search.expandedNodes,
-					alternatives = candidateScreen.facingNextSignalNames(start)
+					alternatives = alternatives
 				)
 			logInconclusiveRefusal(trainId, start, target, inconclusive)
 			return inconclusive
 		}
 		logNoPathRefusal(trainId, start, target)
-		return PathReservationService.ReservationResult.NoPathExists
+		return PathReservationService.ReservationResult.NoPathExists(alternatives)
 	}
 
 	/**
@@ -921,7 +925,7 @@ class DefaultPathReservationService(
 			logger.debug {
 				"reservePathToAnyNextSemaphore: No semaphores found from $start via $next"
 			}
-			return PathReservationService.ReservationResult.NoPathExists
+			return PathReservationService.ReservationResult.NoPathExists()
 		}
 
 		logger.debug {
@@ -934,7 +938,7 @@ class DefaultPathReservationService(
 			logger.warn {
 				"reservePathToAnyNextSemaphore: next parameter is not a DynamicTrackBlock: $next"
 			}
-			return PathReservationService.ReservationResult.NoPathExists
+			return PathReservationService.ReservationResult.NoPathExists()
 		}
 
 		// Try to reserve path to each semaphore until one succeeds
@@ -1180,7 +1184,7 @@ class DefaultPathReservationService(
 		// Steps 1–3: resolve the forward track section from the separator's orientation
 		val (dynamicStart, next) =
 			targetDiscovery.resolveForwardSection(start, "reservePathToAnyNextSemaphore")
-				?: return PathReservationService.ReservationResult.NoPathExists
+				?: return PathReservationService.ReservationResult.NoPathExists()
 
 		logger.info {
 			"reservePathToAnyNextSemaphore: Selected next track section: $next"
@@ -1330,7 +1334,7 @@ class DefaultPathReservationService(
 				is PathReservationService.ReservationResult.GeometricallyImpossible,
 				is PathReservationService.ReservationResult.DivergesFromHeldRoute,
 				is PathReservationService.ReservationResult.RouteSearchInconclusive,
-				PathReservationService.ReservationResult.NoPathExists -> {
+				is PathReservationService.ReservationResult.NoPathExists -> {
 					// The race-condition pins in PathReservationMultiTrainRaceConditionsTest match this wording.
 					logger.trace {
 						"reservePathToAny: Path to $target permanently refused ($result), trying next target"
@@ -1347,7 +1351,7 @@ class DefaultPathReservationService(
 		// No available path found after trying all targets.
 		if (attempts.isEmpty()) {
 			logger.warn { "reservePathToAny: No targets found from $start" }
-			return PathReservationService.ReservationResult.NoPathExists
+			return PathReservationService.ReservationResult.NoPathExists()
 		}
 
 		logger.warn {
