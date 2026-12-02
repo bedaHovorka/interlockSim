@@ -44,6 +44,10 @@ private val logger = KotlinLogging.logger {}
  *   body of [PathReservationService.resetSemaphoresForReleasedBlocks]; returns how many signals it set to STOP
  * @property resetClearedSemaphores [ClearedSignalLedger.resetClearedSemaphores]: sets every semaphore
  *   recorded as cleared for a train back to STOP; returns how many it changed (Issue #1476)
+ * @property resetSemaphoreSet [ClearedSignalLedger.resetSemaphoreSet]: sets the given semaphores recorded as
+ *   cleared for a train back to STOP; returns how many it changed. The chain release ([releaseRouteChain],
+ *   Issue #1469) names its signals itself, because a block's `reservedFrom` can be the start signal of a route
+ *   the train keeps
  * @property clearBlockedTracking [ReservationContentionTracker.clearBlockedTracking]: forgets the
  *   blocked-path contention recorded for a train
  * @since Issue #1168
@@ -52,6 +56,7 @@ internal class RouteReleaser(
 	private val registry: PathReservationRegistry,
 	private val resetSemaphoresForReleasedBlocks: (String, Collection<DynamicTrackBlock>) -> Int,
 	private val resetClearedSemaphores: (String) -> Int,
+	private val resetSemaphoreSet: (String, Set<DynamicRailSemaphore>) -> Int,
 	private val clearBlockedTracking: (String) -> Unit
 ) {
 	// ── Approach-lock deferral window (Issue #1050 review round) ──
@@ -87,6 +92,9 @@ internal class RouteReleaser(
 	 */
 	private companion object {
 		const val APPROACH_LOCK_DEFER_SECONDS: Double = 1.0
+
+		/** The release of a chain call that changed nothing (an unknown or entered route, Issue #1469). */
+		val NO_RELEASE = PathRelease(emptyList(), emptyList())
 	}
 
 	/**
@@ -115,6 +123,157 @@ internal class RouteReleaser(
 	 * [releasePath] is unconditional and used by tests only (a train's teardown is [unregister]).
 	 */
 	fun releasePathDetailed(trainId: String): PathRelease = release(trainId, approachLock = true)
+
+	/**
+	 * The chain release by route id (Issue #1469 PR-B, ruling R3.1; contract at
+	 * [PathReservationService.releaseRouteChain]): route [id] and every later route of its train, as one unit.
+	 *
+	 * Unlike [release], it never calls [resetClearedSemaphores], which would put
+	 * the signals of the routes the train keeps to STOP. Only the chain's own signals are reset, newest route
+	 * first ([chainSignals]).
+	 */
+	fun releaseRouteChain(id: Long): RouteChainRelease {
+		val route = registry.heldRoute(id) ?: return RouteChainRelease(RouteChainState.UNKNOWN_ROUTE, emptyList(), NO_RELEASE)
+		val trainId = route.trainId
+		val chain = chainOf(route)
+		val chainIds = chain.map { it.id }
+		if (chain.any { it.entered }) {
+			logger.debug { "releaseRouteChain: route R$id of '$trainId' is entered (chain $chainIds); nothing changed" }
+			return RouteChainRelease(RouteChainState.ENTERED, chainIds, NO_RELEASE, trainId)
+		}
+		val chainBlocks = chain.flatMap { it.blocks }
+		val held = registry.getBlocks(trainId)
+		val kept = held.filter { it !in chainBlocks }
+		// One all-or-nothing preflight before any change: the PathInfo must end exactly at the route's start
+		// once the chain is gone. A cut elsewhere would leave the PathInfo describing freed track (#1063/#1067).
+		if (kept.isNotEmpty() &&
+			(
+				registry.pathInfoEndAfter(trainId, kept)?.boundary !== route.from ||
+					!registry.canTrimPathInfoTo(trainId, kept)
+			)
+		) {
+			return refuseChain(route, chainIds, chainBlocks)
+		}
+		val release = releaseOrDeferChain(trainId, chain, chainBlocks, held, kept)
+		return RouteChainRelease(RouteChainState.LIVE, chainIds, release, trainId)
+	}
+
+	/**
+	 * [route], then the live route of the same train that starts where the previous one ends, repeated (ruling
+	 * R3.1 step 2). Under PathInfo contiguity there is at most one; if there are more, the lowest id wins.
+	 */
+	private fun chainOf(route: HeldRoute): List<HeldRoute> {
+		val ofTrain = registry.heldRoutes().filter { it.trainId == route.trainId }
+		val chain = mutableListOf(ofTrain.firstOrNull { it.id == route.id } ?: route)
+		while (true) {
+			val last = chain.last()
+			val next = ofTrain.filter { candidate -> candidate.from === last.to && chain.none { it.id == candidate.id } }
+			if (next.isEmpty()) return chain
+			if (next.size > 1) {
+				logger.warn {
+					"releaseRouteChain: routes ${next.map { "R${it.id}" }} of '${route.trainId}' all start where " +
+						"R${last.id} ends; the chain follows the lowest id (Issue #1469)"
+				}
+			}
+			chain += next.minBy { it.id }
+		}
+	}
+
+	/** The refused chain release (ruling R3.1 step 4): no signal, window, block or PathInfo change. */
+	private fun refuseChain(
+		route: HeldRoute,
+		chainIds: List<Long>,
+		chainBlocks: List<DynamicTrackBlock>
+	): RouteChainRelease {
+		logger.info {
+			"releaseRouteChain: refused for route R${route.id} of '${route.trainId}' -- the PathInfo cannot be " +
+				"cut back to ${separatorLabel(route.from)}, so nothing was freed and no signal was reset (Issue #1469)"
+		}
+		val release = PathRelease(emptyList(), chainBlocks, refused = true, refusedAt = route.from)
+		return RouteChainRelease(RouteChainState.LIVE, chainIds, release, route.trainId)
+	}
+
+	/**
+	 * Steps 5 and 6 of ruling R3.1: the chain's signals to STOP, newest route first; then either the whole
+	 * chain deferred (an approach lock or an open booking window on a chain block) or the whole chain freed.
+	 */
+	private fun releaseOrDeferChain(
+		trainId: String,
+		chain: List<HeldRoute>,
+		chainBlocks: List<DynamicTrackBlock>,
+		held: List<DynamicTrackBlock>,
+		kept: List<DynamicTrackBlock>
+	): PathRelease {
+		val now = currentSimulationTime()
+		// Read BEFORE the signal reset below, which would erase the evidence.
+		val approachLocked = approachLockedBlocks(held).filter { it in chainBlocks }
+		val windowed = chainBlocks.filter { block -> approachLockDeferredUntil[block]?.let { it >= now } == true }
+		val signalsReset = chain.sortedByDescending { it.id }.sumOf { resetSemaphoreSet(trainId, chainSignals(it)) }
+		// The booking deadline is the FIRST reset: a block already in a window keeps it.
+		approachLocked
+			.filter { it !in windowed }
+			.forEach { block -> approachLockDeferredUntil[block] = now + APPROACH_LOCK_DEFER_SECONDS }
+		val ids = chain.map { "R${it.id}" }
+		if (approachLocked.isNotEmpty() || windowed.isNotEmpty()) {
+			logger.info {
+				"releaseRouteChain: approach lock for routes $ids of '$trainId' -- signals set to STOP, nothing " +
+					"freed; the whole chain stays reserved until the booking window closes (Issue #1469)"
+			}
+			return PathRelease(emptyList(), chainBlocks, signalsReset)
+		}
+		forgetUntrimmable(trainId)
+		if (kept.isEmpty()) {
+			// The chain is the whole holding: unregister drops the PathInfo and the switch claims too.
+			return PathRelease(releaseAllBlocks(trainId, held), emptyList(), signalsReset)
+		}
+		return PathRelease(releaseChainBlocks(trainId, chainBlocks, ids, kept.size), emptyList(), signalsReset)
+	}
+
+	/**
+	 * The signals of [route] the chain release sets to STOP: its start and every semaphore (or InOut entry
+	 * signal) at an end of its blocks. Unlike [resetSemaphoresForReleasedBlocks], never a block's
+	 * `reservedFrom`: a commit that extended a held route from an earlier start (`reservePath(train, A, s3)`
+	 * over a held A→s1) reserves its blocks from A, the start signal of a route the train keeps.
+	 */
+	private fun chainSignals(route: HeldRoute): Set<DynamicRailSemaphore> =
+		(route.blocks.flatMap { it.ends().asList() } + route.from)
+			.mapNotNullTo(LinkedHashSet()) { end ->
+				when (end) {
+					is DynamicRailSemaphore -> end
+					is DynamicInOut -> end.inSemaphore
+					else -> null
+				}
+			}
+
+	/**
+	 * Frees the chain blocks one by one through [dropFreedBlock] (which reclaims the switches no kept block
+	 * needs), then cuts the PathInfo back to the blocks the train keeps: the freeing loop of [releaseAllBut].
+	 */
+	private fun releaseChainBlocks(
+		trainId: String,
+		chainBlocks: List<DynamicTrackBlock>,
+		ids: List<String>,
+		keptCount: Int
+	): List<DynamicTrackBlock> {
+		chainBlocks.forEach { cancelBlock(it) }
+		val released =
+			chainBlocks.filter { block ->
+				try {
+					dropFreedBlock(trainId, block)
+				} catch (e: Exception) {
+					logger.warn(e) { "releaseRouteChain: Failed to drop released block $block" }
+					false
+				}
+			}
+		// The preflight in releaseRouteChain already validated this cut.
+		registry.trimPathInfoToHeldBlocks(trainId)
+		val freed = chainBlocks.count { registry.getOwner(it) == null }
+		logger.info {
+			"releaseRouteChain: released routes $ids of '$trainId' -- freed $freed of ${chainBlocks.size} block(s); " +
+				"the train keeps $keptCount block(s) of its earlier routes and their signals (Issue #1469)"
+		}
+		return released
+	}
 
 	private fun release(
 		trainId: String,

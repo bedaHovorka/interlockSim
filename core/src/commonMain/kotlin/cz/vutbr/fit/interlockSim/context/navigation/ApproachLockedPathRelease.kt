@@ -55,6 +55,43 @@ data class PathRelease(
 }
 
 /**
+ * What [PathReservationService.releaseRouteChain] found for the route id it was given (Issue #1469 PR-B,
+ * ruling R3.1).
+ *
+ * @since Issue #1469
+ */
+enum class RouteChainState {
+	/** The route is live and no route of its chain is entered: the release ran (freed, deferred or refused). */
+	LIVE,
+
+	/** No live route has that id (never issued, freed or withdrawn): nothing changed. */
+	UNKNOWN_ROUTE,
+
+	/** A route of the chain is entered: the kernel never releases it by id, so nothing changed. */
+	ENTERED
+}
+
+/**
+ * Outcome of [PathReservationService.releaseRouteChain] (Issue #1469 PR-B, ruling R3.1): the release of a
+ * route and of every later route of the same train, as one unit.
+ *
+ * @property state whether the route was live, unknown or entered; only [RouteChainState.LIVE] can change state
+ * @property chainIds the ids of the chain, the given route first, in chain order; empty for
+ *   [RouteChainState.UNKNOWN_ROUTE]
+ * @property release what the call freed, kept or refused: all-or-nothing, so either every chain block is in
+ *   [PathRelease.released] or none is. [PathRelease.refused] is `true` when the PathInfo cannot be cut back to
+ *   the route's start ([PathRelease.refusedAt]); empty lists for an unknown or entered route
+ * @property trainId the owner of the route; `null` for [RouteChainState.UNKNOWN_ROUTE]
+ * @since Issue #1469
+ */
+data class RouteChainRelease(
+	val state: RouteChainState,
+	val chainIds: List<Long>,
+	val release: PathRelease,
+	val trainId: String? = null
+)
+
+/**
  * The approach-locked whole-route release, split out of [PathReservationService] to keep that
  * interface within the detekt function budget (Issue #1050). Also carries [releasePath] itself
  * (moved here from [PathReservationService] in the same review round): a `fun interface` may add
@@ -130,4 +167,31 @@ fun interface ApproachLockedPathRelease {
 	 * @since Issue #1050
 	 */
 	fun releasePathDetailed(trainId: String): PathRelease = PathRelease(releasePath(trainId), emptyList())
+
+	/**
+	 * Release route [routeId] and every later route of the same train as one unit (Issue #1469 PR-B, ruling
+	 * R3.1; ADR part 2 §2.4 cancel chain). Runs on the simulation thread at the commit.
+	 *
+	 * In this order, each step that changes nothing returning before any change:
+	 * 1. an id with no live route gives [RouteChainState.UNKNOWN_ROUTE];
+	 * 2. the chain is the route, then the route that starts where the previous one ends, repeated;
+	 * 3. a chain with an entered route gives [RouteChainState.ENTERED] (the kernel never releases an entered
+	 *    route by id);
+	 * 4. unless the chain is the whole holding, the stored PathInfo must be cut back to exactly the route's
+	 *    start; when it cannot, the release is refused ([PathRelease.refused]) and nothing changes;
+	 * 5. the chain's signals go to STOP, newest route first; when a chain block is approach-locked or inside its
+	 *    booking window, the whole chain is deferred;
+	 * 6. otherwise every chain block is freed and the PathInfo cut back to the route's start.
+	 *
+	 * The signals of the routes the train keeps are never touched. No production caller yet (#1480, #1484).
+	 *
+	 * A default member here rather than an abstract one on [PathReservationService], whose interface is at its
+	 * detekt function budget (the reason this interface exists). The default throws:
+	 * [DefaultPathReservationService] delegates to `RouteReleaser.releaseRouteChain`, the real logic.
+	 *
+	 * @throws UnsupportedOperationException from the default implementation.
+	 * @since Issue #1469
+	 */
+	fun releaseRouteChain(routeId: Long): RouteChainRelease =
+		throw UnsupportedOperationException("releaseRouteChain is not supported by this service")
 }
