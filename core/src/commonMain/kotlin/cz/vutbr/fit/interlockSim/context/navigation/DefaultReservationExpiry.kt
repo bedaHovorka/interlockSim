@@ -44,8 +44,9 @@ import kotlin.math.round
  * booking window: `RouteReleaser.approachLockDeferredUntil`). The holding is offered again on the
  * next call. A completion is logged and counted once, on the call that frees the
  * last un-entered block; a deferral is logged at INFO once per stall episode of the train, later
- * ones at DEBUG (ruling D5): a tail whose PathInfo cannot be trimmed is deferred once per TTL while
- * the train stands (Issue #1257). When even the blocks it stands on cannot end the PathInfo, the release refuses
+ * ones at DEBUG (ruling D5): a tail whose PathInfo cannot be trimmed even after the blocks the train
+ * stands on (a refused release) is retried once per TTL (Issue #1257). When even the blocks it stands
+ * on cannot end the PathInfo, the release refuses
  * before any signal reset, so those calls leave the train's aspects as they are; the releaser logs
  * that refusal at INFO once per train, not once per episode (Issue #1242).
  *
@@ -249,19 +250,20 @@ internal class DefaultReservationExpiry(
 			// This expiry's own release is not progress. A refusal frees nothing while the train stands,
 			// so its clock restarts and it is retried a TTL later (Issue #1257); a deferral keeps the
 			// clock, so the rest is retried on the next call.
-			val retry =
+			val cause =
 				if (release.refused) {
 					stallTracker.restartClock(stalled, remaining.toSet())
-					"refused, so retried after another TTL"
+					"a PathInfo that cannot be trimmed to the blocks the train stands on; refused, so retried " +
+						"after another TTL"
 				} else {
 					stallTracker.keepClock(stalled, remaining.toSet())
-					"retried on the next call"
+					"approach locking, or a PathInfo that cannot be trimmed to the blocks the train stands " +
+						"on; retried on the next call"
 				}
 			logDeferral(trainId) {
 				"Reservation tail expiry deferred for '$trainId': no progress for ${age}s of simulated time " +
 					"(TTL ${ttlSimSeconds}s), but ${remaining.size} un-entered block(s) stay reserved -- " +
-					"approach locking, or a PathInfo that cannot be trimmed to the blocks the train stands " +
-					"on; $retry (Issue #1220)"
+					"$cause (Issue #1220)"
 			}
 			return false
 		}

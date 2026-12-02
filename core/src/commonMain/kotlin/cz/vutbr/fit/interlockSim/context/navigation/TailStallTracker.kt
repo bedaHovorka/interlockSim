@@ -140,7 +140,7 @@ internal class TailStallTracker(
 	 * no progress since (Issue #1257): still in their stall episode, though not [stalled] until
 	 * their next retry a TTL later.
 	 */
-	fun backingOff(): Set<String> = progress.filterValues { it.afterRefusal }.keys.toSet()
+	fun backingOff(): Set<String> = progress.entries.filter { it.value.afterRefusal }.mapTo(HashSet()) { it.key }
 
 	/** Drop [trainId]'s clock: its tail is gone, so a new tail starts a clock of its own. */
 	fun forget(trainId: String) {
