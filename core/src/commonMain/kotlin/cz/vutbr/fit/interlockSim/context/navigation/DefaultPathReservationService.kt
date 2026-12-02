@@ -671,8 +671,9 @@ class DefaultPathReservationService(
 	 * [DEFAULT_MAX_PATH_DEPTH], as [DefaultRouteFinder][cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder]
 	 * asks -- so in a simulation context it is a cache hit and adds no search. Outside a simulation context
 	 * the navigator does not cache (`cacheRoutes = false`), so this repeats the search, and over budget a
-	 * second WARN line and budget event follow. Runs only after zero candidates, so no grant changes. The inconclusive refusal lists the signals facing the train from
-	 * [start] as alternatives (a shorter hop); an InOut start has none.
+	 * second WARN line and budget event follow. Runs only after zero candidates, so no grant changes.
+	 * The inconclusive refusal lists the signals facing the train from [start] as alternatives (a
+	 * shorter hop); an InOut start has none.
 	 */
 	private fun classifyZeroCandidates(
 		trainId: String,

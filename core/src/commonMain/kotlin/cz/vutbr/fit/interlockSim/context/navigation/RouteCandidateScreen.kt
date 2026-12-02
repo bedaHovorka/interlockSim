@@ -396,8 +396,9 @@ internal class RouteCandidateScreen(
 	/**
 	 * The shared split-and-record scaffold of the three candidate screens (Issue #1378 review round):
 	 * [reasonFor] judges one candidate (`null` = keep, with its original index), [skipLine] builds the
-	 * per-candidate DEBUG trace. Survivors keep their original index; every failure is recorded with
-	 * [recordGeometricFailureOnce]'s first-reason-first rule.
+	 * per-candidate DEBUG trace. Survivors keep their original index; a geometric failure is recorded
+	 * with [recordGeometricFailureOnce]'s first-reason-first rule, a divergent refusal (no geometric
+	 * reason) with [recordDivergentFailureOnce].
 	 */
 	private fun splitOnReason(
 		candidates: Iterable<IndexedValue<List<TrackSection>>>,
