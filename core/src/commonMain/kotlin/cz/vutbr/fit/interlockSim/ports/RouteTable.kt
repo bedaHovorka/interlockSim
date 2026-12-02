@@ -69,8 +69,10 @@ data class RouteTable internal constructor(
 	/**
 	 * The first route offered to a queued train that waits at [entryInOutName] (Issue #1415): the
 	 * first entry, in search order (the order `reservePathToAnyNextSemaphore` tries), of the
-	 * [lookup] of the one elementary pair that starts at the entry. An InOut has one next semaphore
-	 * (the `InOutWorker` init check), so that pair is unique on a valid network.
+	 * [lookup] of the one elementary pair that starts at the entry. An InOut has one next track
+	 * section; on the shipped stations it has one next semaphore (`RouteTableEntryFromInOutTest`), so
+	 * the pair is unique there. Where there are two (the full Praha fixture, `S-Vin-1`) this returns
+	 * `null`.
 	 *
 	 * Fails closed with `null`, never a guess: a blank entry, no pair or more than one pair starting
 	 * at it, or a lookup that is not [RouteLookup.Found].

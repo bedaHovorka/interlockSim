@@ -22,10 +22,11 @@ import org.koin.core.component.get
 import kotlin.test.Test
 
 /**
- * On vyhybna, Červený Újezd and Praha (the station variant `ShuntingLoop` carries, Issue #1366), each InOut starts exactly one elementary pair of
- * the route table (Issue #1415, P21 final ruling; each InOut has one next semaphore, the `InOutWorker`
- * init check), and [cz.vutbr.fit.interlockSim.ports.RouteTable.firstOfferedEntryRoute] is the first
- * route of that pair's lookup, in search order.
+ * On vyhybna, Červený Újezd and Praha (the station variant `ShuntingLoop` carries, Issue #1366), each
+ * InOut starts exactly one elementary pair of the route table (Issue #1415, P21 final ruling), and
+ * [cz.vutbr.fit.interlockSim.ports.RouteTable.firstOfferedEntryRoute] is the first route of that pair's
+ * lookup, in search order. An InOut has one next track section; it has one next semaphore on these
+ * shipped stations. Where there are two (the full Praha fixture, `S-Vin-1`) the helper returns `null`.
  */
 class RouteTableEntryFromInOutTest : CommonKoinTestBase() {
 	@Test

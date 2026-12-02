@@ -5,7 +5,7 @@
  *
  * Railway Interlocking Simulator - Test Suite
  *
- * Issue #1415: a queued train's entry route set before approval, then its own InOutWorker request.
+ * Issue #1415: a queued train's entry route set before approval, then admitted; it enters on the preset route.
  */
 package cz.vutbr.fit.interlockSim.sim
 
@@ -185,11 +185,20 @@ class QueuedTrainEntryRouteThenAdmitTest : KoinTestBase() {
 			}
 		assertThat(errors.map { it.formattedMessage }, name = "$label: APPROVAL_ERROR lines").isEmpty()
 		val nonContiguous =
-			outcome.log.filter { it.formattedMessage.contains("for train $train ") && "APPROVAL_DENIED" in it.formattedMessage }
+			outcome.log.filter {
+				it.formattedMessage.contains("for train $train ") && "APPROVAL_DENIED" in it.formattedMessage
+			}
 		assertThat(nonContiguous.map { it.formattedMessage }, name = "$label: refused entries of $train").isEmpty()
 
-		val admitted = outcome.journey.filterIsInstance<TrainJourneyEvent.Admitted>().firstOrNull { it.trainId == train }
+		val admitted =
+			outcome.journey.filterIsInstance<TrainJourneyEvent.Admitted>().firstOrNull { it.trainId == train }
 		assertThat(admitted, name = "$label: $train admitted").isNotNull()
+		// The ruled mechanism (TSE, #1415 round 1): the worker's pathFree reads the train's own route as
+		// not free, so the worker never reserves for it. If that changes, this fails and the mechanism is
+		// ruled again.
+		val workerGrant = outcome.log.filter { "Path reserved successfully for train $train," in it.formattedMessage }
+		assertThat(workerGrant.map { it.formattedMessage }, name = "$label: worker reservations for $train").isEmpty()
+
 		val enteredAt = outcome.presetEnteredAt
 		assertThat(enteredAt, name = "$label: $train front on the network").isNotNull()
 		assertThat(enteredAt!! - admitted!!.time <= ENTRY_DEADLINE_SECONDS, name = "$label: $train entered within 60 s")
