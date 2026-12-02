@@ -6,6 +6,7 @@
  * Railway Interlocking Simulator - Test Suite
  *
  * Goal 9B SP3.9 (#1464): an over-budget route search is its own denial, ROUTE_SEARCH_INCONCLUSIVE.
+ * PR #1552 review: the same outcome through a delegating navigator wrapping the budgeted one.
  */
 package cz.vutbr.fit.interlockSim.ports.denial
 
@@ -18,6 +19,8 @@ import cz.ksimulantenbande.kdisco.SimulationEvent
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetDiscovery
+import cz.vutbr.fit.interlockSim.context.navigation.SwitchConstrainedRouteSearchProvider
+import cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
@@ -33,6 +36,10 @@ import org.junit.jupiter.api.Test
  * The classification reads the navigator's cached search after zero candidates, so it adds no search:
  * once the alternatives' own searches are warm, the refused request enumerates its pair exactly once
  * and announces exactly one budget event.
+ *
+ * The over-budget outcome must survive delegation: a navigator that wraps a budgeted one and forwards
+ * the search to it answers `RouteSearchInconclusive` over it, exactly like the direct navigator
+ * ([aWrappedNavigatorIsInconclusiveOverBudget]).
  */
 class RouteSearchInconclusiveDenialTest : DenialThroughPortTestBase() {
 	private companion object {
@@ -47,7 +54,7 @@ class RouteSearchInconclusiveDenialTest : DenialThroughPortTestBase() {
 	}
 
 	/** A service whose every search, the InOut route finder's included, runs over [navigator]. */
-	private fun serviceOver(navigator: DefaultTopologyNavigator): DefaultPathReservationService =
+	private fun serviceOver(navigator: TopologyNavigator): DefaultPathReservationService =
 		DefaultPathReservationService(navigator, simulationContext, registry, pathInfoBuilder, DefaultRouteFinder(navigator))
 
 	/** Runs [body] inside a kDisco process and returns the budget events it announced. */
@@ -117,4 +124,42 @@ class RouteSearchInconclusiveDenialTest : DenialThroughPortTestBase() {
 		assertThat(denial.code).isEqualTo(DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
 		assertThat(denial.alternatives, name = "an InOut origin has no facing signals").isEqualTo(emptyList())
 	}
+
+	/**
+	 * A delegating navigator wrapping a small-budget one must not read as one without a budget (Copilot
+	 * thread PRRT_kwDOQyJ9Cc6-alO5): the search the wrapped navigator ran stops at its budget as before,
+	 * and the classification over zero candidates reads that structured outcome, so the port answers
+	 * [RouteRequestResult.RouteSearchInconclusive] with the facing signals, exactly like the direct
+	 * navigator's request above -- not `NoPathExists`, which claims the topology holds no route.
+	 */
+	@Test
+	fun aWrappedNavigatorIsInconclusiveOverBudget() {
+		val navigator =
+			WrappedNavigator(DefaultTopologyNavigator(simulationContext, routeNodeBudget = BETWEEN_HOP_AND_REQUEST))
+		val actuator = port(serviceOver(navigator))
+
+		val result = actuator.requestRoute("T1", "zA", "B")
+
+		assertThat(result).isInstanceOf(RouteRequestResult.RouteSearchInconclusive::class)
+		val denial = denialOf(result)
+		assertThat(denial.code).isEqualTo(DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
+		assertThat(denial.denialClass).isEqualTo(DenialClass.NEVER)
+		assertThat(denial.alternatives, name = "the signals facing the train from zA").isEqualTo(listOf("doB1", "doB2"))
+		assertThat(denial.detail).isEqualTo(
+			"Route search zA → B stopped after 12 expanded nodes (budget 12); no answer about the pair"
+		)
+	}
+
+	/**
+	 * A [TopologyNavigator] that forwards everything to [real]: the delegating wrapper a caller wraps
+	 * around a real navigator (Copilot thread PRRT_kwDOQyJ9Cc6-alO5). Not a [DefaultTopologyNavigator]
+	 * itself, but it carries [SwitchConstrainedRouteSearchProvider] by delegation, so the route-search
+	 * dispatch reads the wrapped navigator's structured search -- its budget semantics included --
+	 * instead of falling back on its own list, which would read the wrapped over-budget search as
+	 * "no route exists".
+	 */
+	private class WrappedNavigator(
+		real: DefaultTopologyNavigator
+	) : TopologyNavigator by real,
+		SwitchConstrainedRouteSearchProvider by real
 }

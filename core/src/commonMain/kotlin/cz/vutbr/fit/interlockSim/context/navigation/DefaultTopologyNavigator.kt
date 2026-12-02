@@ -60,7 +60,8 @@ class DefaultTopologyNavigator(
 	private val context: Context<Cell, out TrackBlock>,
 	private val cacheRoutes: Boolean = context is SimulationContext,
 	private val routeNodeBudget: Int = ROUTE_SEARCH_NODE_BUDGET
-) : TopologyNavigator {
+) : TopologyNavigator,
+	SwitchConstrainedRouteSearchProvider {
 	companion object {
 		/**
 		 * Default node budget of one switch-constrained route enumeration (Issue #1151): the most
@@ -544,6 +545,23 @@ class DefaultTopologyNavigator(
 	}
 
 	/**
+	 * The [SwitchConstrainedRouteSearchProvider] view of [switchConstrainedRouteSearch]: the structured
+	 * search typed by the public [SwitchConstrainedSearchOutcome] carrier, since an override typed by the
+	 * internal [RouteSearch] cannot live on a public class. Delegates to the same member -- the same
+	 * cache entry, the same budget, no extra enumeration -- and maps it one-to-one into the carrier.
+	 */
+	override fun switchConstrainedSearchOutcome(
+		start: PathSeparator,
+		target: PathSeparator,
+		maxDepth: Int
+	): SwitchConstrainedSearchOutcome =
+		when (val search = switchConstrainedRouteSearch(start, target, maxDepth)) {
+			is RouteSearch.Completed -> SwitchConstrainedSearchOutcome.Completed(search.paths, search.expandedNodes)
+			is RouteSearch.BudgetExceeded ->
+				SwitchConstrainedSearchOutcome.BudgetExceeded(search.nodeBudget, search.expandedNodes)
+		}
+
+	/**
 	 * Enumerate the switch-legal routes from [start] to [target], like
 	 * [findAllSwitchConstrainedPaths], but stop after [nodeBudget] expanded search nodes and say so
 	 * with [RouteSearch.BudgetExceeded] (Issue #1151). Never cached.
@@ -860,23 +878,34 @@ class DefaultTopologyNavigator(
 }
 
 /**
- * The structured switch-constrained route search of any [TopologyNavigator] (Issue #1464): the one place
- * that tells a [DefaultTopologyNavigator] apart. For one, it is
- * [DefaultTopologyNavigator.switchConstrainedRouteSearch] -- the same cache entry as
- * [TopologyNavigator.findAllSwitchConstrainedPaths], so it never searches twice in a simulation context.
- * Any other navigator (a test double) has no budget, so its list is a completed search.
+ * The structured switch-constrained route search of any [TopologyNavigator] (Issue #1464), read by
+ * `ReservationTargetDiscovery.probeRoutes` and by `DefaultPathReservationService.classifyZeroCandidates`
+ * after zero candidates.
  *
- * A top-level extension because an interface member cannot be `internal`; [RouteSearch] stays internal.
- * Read by `ReservationTargetDiscovery.probeRoutes` and by `DefaultPathReservationService` after zero
- * candidates.
+ * Provider-first: a navigator that carries [SwitchConstrainedRouteSearchProvider] answers from its own
+ * structured search -- for a [DefaultTopologyNavigator] the same cache entry as
+ * [TopologyNavigator.findAllSwitchConstrainedPaths], so it never searches twice in a simulation context,
+ * and a delegating navigator forwards the wrapped one's budget by implementing the provider
+ * (`TopologyNavigator by real, SwitchConstrainedRouteSearchProvider by real`). A navigator that does not
+ * carry the provider (a test double) has no budget, so its
+ * [TopologyNavigator.findAllSwitchConstrainedPaths] list is the answer, wrapped as [RouteSearch.Completed]
+ * -- the documented fallback, whose limitation is that such a navigator never reports budget exhaustion:
+ * opting in through the provider is how a wrapped navigator keeps the budgeted semantics.
+ *
+ * A top-level extension because an interface member cannot be `internal`; [RouteSearch] stays internal,
+ * typed by the carrier behind [SwitchConstrainedSearchOutcome].
  */
 internal fun TopologyNavigator.routeSearch(
 	start: PathSeparator,
 	target: PathSeparator,
 	maxDepth: Int
-): RouteSearch =
-	if (this is DefaultTopologyNavigator) {
-		switchConstrainedRouteSearch(start, target, maxDepth)
-	} else {
-		RouteSearch.Completed(findAllSwitchConstrainedPaths(start, target, maxDepth), expandedNodes = 0)
+): RouteSearch {
+	val outcome =
+		(this as? SwitchConstrainedRouteSearchProvider)?.switchConstrainedSearchOutcome(start, target, maxDepth)
+	return when (outcome) {
+		null -> RouteSearch.Completed(findAllSwitchConstrainedPaths(start, target, maxDepth), expandedNodes = 0)
+		is SwitchConstrainedSearchOutcome.Completed -> RouteSearch.Completed(outcome.paths, outcome.expandedNodes)
+		is SwitchConstrainedSearchOutcome.BudgetExceeded ->
+			RouteSearch.BudgetExceeded(start, target, outcome.nodeBudget, outcome.expandedNodes)
 	}
+}
