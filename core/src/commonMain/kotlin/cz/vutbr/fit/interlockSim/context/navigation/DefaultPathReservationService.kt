@@ -1132,7 +1132,9 @@ class DefaultPathReservationService(
 	 * RESERVED block to FREE) and `unregisterBlock` — so the pre-existing reservation is undisturbed.
 	 *
 	 * [routeId] is the route the candidate's commit opened (`ReservationResult.Success.routeId`); it is
-	 * withdrawn before any block is freed, so the rolled-back try uses no route id (Issue #1469).
+	 * withdrawn before any block is freed, so the rolled-back try uses no route id (Issue #1469). A block
+	 * that [rollbackBlock] cannot free stays owned by the train but in no route (a pre-existing failure
+	 * mode; `PlanningSnapshotLiveComparator` reports such a block as "in no route").
 	 */
 	private fun releaseBypassRollbackBlocks(
 		trainId: String,

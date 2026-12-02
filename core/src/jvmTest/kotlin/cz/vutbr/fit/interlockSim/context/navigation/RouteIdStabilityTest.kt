@@ -265,6 +265,7 @@ class RouteIdStabilityTest : PathReservationServiceTestBase() {
 		val ticks = routeTicks(SEED)
 		var previous = emptyMap<String, RouteReading>()
 		var followed = 0
+		var shrunkKeepingId = 0
 		for ((tick, routes) in ticks.withIndex()) {
 			for (route in routes) {
 				val before = previous[route.routeId] ?: continue
@@ -275,11 +276,13 @@ class RouteIdStabilityTest : PathReservationServiceTestBase() {
 					.isEqualTo(true)
 				assertThat(route.sectionIds, name = "tick $tick ${route.routeId} keeps path order")
 					.isEqualTo(before.sectionIds.filter { it in route.sectionIds })
+				if (route.sectionIds.size < before.sectionIds.size) shrunkKeepingId++
 				if (before.entered) assertThat(route.entered, name = "tick $tick ${route.routeId} entered latch").isEqualTo(true)
 			}
 			previous = routes.associateBy { it.routeId }
 		}
 		assertThat(followed, name = "route readings followed from one tick to the next").isGreaterThan(0)
+		assertThat(shrunkKeepingId, name = "readings of a route that lost sections but kept its id").isGreaterThan(0)
 	}
 
 	@Test

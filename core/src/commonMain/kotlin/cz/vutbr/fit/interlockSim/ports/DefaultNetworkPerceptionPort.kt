@@ -480,9 +480,9 @@ class DefaultNetworkPerceptionPort(
 	 * snapshot is intentional.
 	 *
 	 * Calls each `allXxx()` bulk query in sequence, then samples the switches (Issue #1468), reads
-	 * the open contentions (Issue #1470) and, last, the routes and signal clearances (Issue #1469). Because kDisco runs on a single simulation thread, all the
-	 * calls observe the same simulation state — no events
-	 * interleave between them during a normal tick. The result is published via
+	 * the open contentions (Issue #1470) and, last, the routes and signal clearances (Issue #1469).
+	 * Because kDisco runs on a single simulation thread, all the calls observe the same simulation
+	 * state — no events interleave between them during a normal tick. The result is published via
 	 * [latestCaptured] so off-thread [snapshot] callers see a consistent picture.
 	 *
 	 * [SimulationSnapshot.simTime] is set from [currentSimulationTime]; if called outside an

@@ -297,7 +297,10 @@ class PlanningSnapshotLiveComparator(
 			entered = entered
 		)
 
-	/** A separator's name, or its `toString()` when it has none: the kernel's diagnostic naming. */
+	/**
+	 * A separator's name, or its `toString()` when it has none. A deliberate independent copy of the
+	 * kernel's internal `separatorLabel` rule, kept here as the oracle the port's naming is checked against.
+	 */
 	private fun liveName(separator: PathSeparator): String =
 		when (separator) {
 			is DynamicRailSemaphore -> separator.name.takeIf { it.isNotBlank() }
