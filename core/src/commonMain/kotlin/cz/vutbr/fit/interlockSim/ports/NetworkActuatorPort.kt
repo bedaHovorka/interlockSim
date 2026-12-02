@@ -440,7 +440,8 @@ sealed class RouteRequestResult {
 	 *
 	 * @property fromEndpointName The requested entry point name.
 	 * @property toEndpointName   The requested exit point name.
-	 * @property denial `NO_ROUTE_EXISTS`; `alternatives` are filled by Issue #1402.
+	 * @property denial `NO_ROUTE_EXISTS`; `alternatives` are the separators facing the train from a
+	 *   semaphore origin (Issue #1402); empty for an InOut origin.
 	 */
 	data class NoRouteExists(
 		val fromEndpointName: String,

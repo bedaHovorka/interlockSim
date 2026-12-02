@@ -136,9 +136,9 @@ interface PathReservationService :
 		 * A class with a defaulted field, not a `data object`, since Issue #1402: compare by value
 		 * (`is NoPathExists`), not by identity.
 		 *
-		 * @property alternatives the signals facing the train from a semaphore start (Issue #1402, the
-		 *   list [RouteSearchInconclusive] carries); empty for an InOut start and for the refusals that
-		 *   found no target at all (`reservePathToAny`, `reservePathToAnyNextSemaphore`)
+		 * @property alternatives the separators (signals or exits) facing the train from a semaphore start
+		 *   (Issue #1402, the list [RouteSearchInconclusive] carries); empty for an InOut start and for the
+		 *   refusals that found no target at all (`reservePathToAny`, `reservePathToAnyNextSemaphore`)
 		 */
 		data class NoPathExists(
 			val alternatives: List<String> = emptyList()
