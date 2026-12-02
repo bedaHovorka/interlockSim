@@ -179,11 +179,14 @@ fun interface ApproachLockedPathRelease {
 	 *    route by id);
 	 * 4. unless the chain is the whole holding, the stored PathInfo must be cut back to exactly the route's
 	 *    start; when it cannot, the release is refused ([PathRelease.refused]) and nothing changes;
-	 * 5. the chain's signals go to STOP, newest route first; when a chain block is approach-locked or inside its
+	 * 5. the chain's signals go to STOP, newest route first (for the whole holding, then the train's other
+	 *    recorded signals); when a chain block is approach-locked or inside its
 	 *    booking window, the whole chain is deferred;
 	 * 6. otherwise every chain block is freed and the PathInfo cut back to the route's start.
 	 *
-	 * The signals of the routes the train keeps are never touched. No production caller yet (#1480, #1484).
+	 * The signals of the routes the train keeps are never touched. When the chain is the whole holding, every
+	 * other signal still recorded as cleared for the train goes to STOP too (after the chain's), as in
+	 * [releasePathDetailed]. No production caller yet (#1480, #1484).
 	 *
 	 * A default member here rather than an abstract one on [PathReservationService], whose interface is at its
 	 * detekt function budget (the reason this interface exists). The default throws:

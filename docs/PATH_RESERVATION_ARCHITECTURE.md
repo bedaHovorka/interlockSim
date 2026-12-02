@@ -125,8 +125,10 @@ back to exactly the route's start (`pathInfoEndAfter(kept).boundary` is the rout
 `canTrimPathInfoTo` agrees); otherwise the release is refused (`PathRelease.refused`, `RELEASE_REFUSED` at
 the port) and changes nothing. Then the chain's signals go to STOP, newest route first; an approach-locked
 chain block or an open booking window defers the whole chain, else every chain block is freed. Unlike the
-release by train it never calls `resetClearedSemaphores` and never resets a block's `reservedFrom`
-signal, so the routes the train keeps keep their signals. No production caller yet (#1480, #1484).
+release by train it never resets a block's `reservedFrom` signal and calls `resetClearedSemaphores` only
+when the chain is the whole holding (then the train's other recorded signals go to STOP last, so no proceed
+aspect stays lit for a train holding nothing), so the routes the train keeps keep their signals. No
+production caller yet (#1480, #1484).
 
 **Why Bidirectional?**
 - O(1) conflict detection via the block → train map

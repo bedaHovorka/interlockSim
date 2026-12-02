@@ -264,6 +264,47 @@ class RouteChainReleaseTest : PathReservationServiceTestBase() {
 	}
 
 	@Test
+	fun wholeHoldingReleaseSetsEveryLedgerSignalOfTheTrainToStop() {
+		val s1 = findSemaphoreByName("s1")
+		val s3 = findSemaphoreByName("s3")
+		val only = assertReservationSuccess(service.reservePath(TRAIN, s3, inOutNamed("B")))
+		val id = checkNotNull(only.routeId)
+		// A signal lit for train1 outside the route's own signal set (a write outside the reservation flow).
+		s1.signal = Signal.FREE
+		service.recordExternalClearedSemaphore(TRAIN, s1)
+		// The route's start signal at STOP: nothing approach-locked, so the chain is freed.
+		s3.signal = Signal.STOP
+
+		val result = releaseChain(id)
+
+		assertThat(result.state).isEqualTo(RouteChainState.LIVE)
+		assertThat(result.release.deferred).isEmpty()
+		assertThat(registry.getBlocks(TRAIN), "the whole holding is gone").isEmpty()
+		assertThat(s1.signal, "the train's last lit signal").isEqualTo(Signal.STOP)
+		assertThat(service.hasClearedSignals(TRAIN), "the ledger keeps nothing for a train holding nothing").isFalse()
+		assertThat(result.release.signalsReset, "s1 is counted").isEqualTo(1)
+	}
+
+	@Test
+	fun aReleaseThatKeepsARouteLeavesItsForeignEntryLit() {
+		reserveThreeRoutes()
+		enterR1()
+		findSemaphoreByName("s1").signal = Signal.STOP
+		// A's out-signal is lit for train1 outside the reservation flow; it is no end signal of a chain block.
+		val aOut = inOutNamed("A").outSemaphore
+		aOut.signal = Signal.FREE
+		service.recordExternalClearedSemaphore(TRAIN, aOut)
+		assertThat(aIn().signal.isAllowing(), "A's entry signal, lit for the kept R1").isTrue()
+
+		val result = releaseChain(r2.id)
+
+		assertThat(result.release.released, "the chain R2+R3 is freed").isEqualTo(r2.blocks + r3.blocks)
+		assertThat(aIn().signal.isAllowing(), "the kept route's entry stays lit").isTrue()
+		assertThat(aOut.signal.isAllowing(), "the foreign signal of a train that keeps a route stays lit").isTrue()
+		assertThat(service.signalClearedFor(aOut)).isEqualTo(TRAIN)
+	}
+
+	@Test
 	fun chainIdsDieWithTheRelease() {
 		reserveThreeRoutes()
 		enterR1()
