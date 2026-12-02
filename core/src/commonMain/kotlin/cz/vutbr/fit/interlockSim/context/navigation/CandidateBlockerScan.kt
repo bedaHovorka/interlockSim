@@ -45,9 +45,10 @@ internal class CandidateBlockerScan(
 	 *
 	 * Each claim also records the switch's position at the scan and, when the committer met the claim
 	 * on that very switch ([locked], Issue #1464), the position the candidate needs. The committer's
-	 * entry joins the scan's switch by the stable switch name as the join key (`staticRef`'s
-	 * `getName()`), not by wrapper reference identity: a duplicated dynamic wrapper instance of the
-	 * same switch still joins, where a reference-identity match would degrade its `required` to null.
+	 * entry joins the scan's switch by the dynamic switch equality (`DynamicRailSwitch.equals`,
+	 * stable identity on the shared `staticRef`), not by wrapper reference identity: a duplicated
+	 * dynamic wrapper instance of the same switch still joins, where a reference-identity match would
+	 * degrade its `required` to null. The same equality keys this function's own claim maps below.
 	 * A [locked] switch the scan does not list as a claim adds nothing: the scan alone decides the
 	 * blockers.
 	 */
@@ -73,8 +74,7 @@ internal class CandidateBlockerScan(
 				positions[switch] =
 					PathReservationService.ClaimedSwitchPosition(
 						held = switch.conf,
-						required =
-							locked?.takeIf { it.switch.staticRef.getName() == switch.staticRef.getName() }?.required
+						required = locked?.takeIf { it.switch == switch }?.required
 					)
 			}
 		}

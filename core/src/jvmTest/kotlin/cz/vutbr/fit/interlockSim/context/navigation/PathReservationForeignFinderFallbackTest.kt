@@ -13,17 +13,13 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEmpty
-import cz.ksimulantenbande.kdisco.Process
-import cz.ksimulantenbande.kdisco.Simulation
-import cz.ksimulantenbande.kdisco.SimulationEvent
 import cz.vutbr.fit.interlockSim.context.NetworkState
 import cz.vutbr.fit.interlockSim.context.RouteFinder
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.InOut
 import cz.vutbr.fit.interlockSim.objects.paths.Route
 import cz.vutbr.fit.interlockSim.pathfinding.PathCostFunction
-import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
-import kotlinx.coroutines.runBlocking
+import cz.vutbr.fit.interlockSim.testutil.budgetEventsOf
 import org.junit.jupiter.api.Test
 
 /**
@@ -79,28 +75,7 @@ class PathReservationForeignFinderFallbackTest : PathReservationServiceTestBase(
 
 	/** A service with [ForeignFinder] injected; everything else stays the scope's own wiring. */
 	private fun serviceOverForeignFinder(): DefaultPathReservationService =
-		DefaultPathReservationService(navigator, simulationContext, registry, pathInfoBuilder, ForeignFinder())
-
-	/**
-	 * Runs [body] inside a kDisco process and returns the budget events it announced (the accounting
-	 * emit is a no-op outside a run, and one must not be claimed from a run that never happened).
-	 */
-	private fun budgetEventsOf(body: () -> Unit): List<RunAccountingEvent.RouteSearchBudgetExceeded> {
-		val announced = mutableListOf<RunAccountingEvent.RouteSearchBudgetExceeded>()
-		val caller =
-			object : Process() {
-				override suspend fun actions() = body()
-			}
-		runBlocking {
-			val simulation = Simulation.create { Process.activate(caller) }
-			simulation.onEvent { event ->
-				val payload = (event as? SimulationEvent.Custom)?.payload
-				if (payload is RunAccountingEvent.RouteSearchBudgetExceeded) announced += payload
-			}
-			simulation.run(1.0)
-		}
-		return announced
-	}
+		serviceOf(navigator, routeFinder = ForeignFinder())
 
 	/**
 	 * A [RouteFinder] not backed by the service's navigator -- the foreign finder the ruling prices in:

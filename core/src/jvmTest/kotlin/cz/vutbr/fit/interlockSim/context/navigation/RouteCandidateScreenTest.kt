@@ -528,17 +528,26 @@ class RouteCandidateScreenTest : PathReservationServiceTestBase() {
 	}
 
 	/**
+	 * The arrange the cancelled/Error facing pins share: a [RouteCandidateScreen] around a spy
+	 * [ReservationTargetDiscovery] whose facing search throws [thrown]. A spy, unlike the degradation
+	 * pins' strict mock: the real facing resolution must run so the stubbed search itself throws,
+	 * rather than an unstubbed call throwing a MockKException first (the two degradation pins stay
+	 * strict-mock on purpose — their stub is the call itself).
+	 */
+	private fun screenWithThrowingFacingSearch(thrown: Throwable): RouteCandidateScreen {
+		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
+		every { discovery.findNextSemaphoresVia(any(), any()) } throws thrown
+		return RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+	}
+
+	/**
 	 * PR #1552 review (Copilot thread T1): the facing lookup's nested search reaches the guarded emit
 	 * (`emitCustomGuarded`), so kDisco's process control arrives at this wrapper and follows the catch
 	 * contract -- it unwinds and is never degraded to `none`.
 	 */
 	@Test
 	fun `a cancelled facing lookup unwinds instead of degrading to none`() {
-		// A spyk, unlike the degradation pin's strict mock: the real facing resolution must run so the
-		// stubbed search itself throws, rather than an unstubbed call throwing MockKException first.
-		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
-		every { discovery.findNextSemaphoresVia(any(), any()) } throws CancellationException("process terminated")
-		val throwingScreen = RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+		val throwingScreen = screenWithThrowingFacingSearch(CancellationException("process terminated"))
 		val doA1 = findSemaphoreByName("doA1")
 
 		assertFailsWith<CancellationException> {
@@ -554,9 +563,7 @@ class RouteCandidateScreenTest : PathReservationServiceTestBase() {
 	 */
 	@Test
 	fun `a cancelled end-facing lookup unwinds instead of degrading to empty`() {
-		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
-		every { discovery.findNextSemaphoresVia(any(), any()) } throws CancellationException("process terminated")
-		val throwingScreen = RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+		val throwingScreen = screenWithThrowingFacingSearch(CancellationException("process terminated"))
 		val zA = findSemaphoreByName("zA")
 
 		assertFailsWith<CancellationException> {
@@ -576,9 +583,7 @@ class RouteCandidateScreenTest : PathReservationServiceTestBase() {
 	 */
 	@Test
 	fun `a failing end-facing lookup propagates an Error instead of degrading to empty`() {
-		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
-		every { discovery.findNextSemaphoresVia(any(), any()) } throws AssertionError("injected grid failure")
-		val throwingScreen = RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+		val throwingScreen = screenWithThrowingFacingSearch(AssertionError("injected grid failure"))
 		val zA = findSemaphoreByName("zA")
 
 		assertFailsWith<AssertionError> {

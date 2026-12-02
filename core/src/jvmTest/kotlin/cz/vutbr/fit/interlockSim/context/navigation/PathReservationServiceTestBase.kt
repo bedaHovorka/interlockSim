@@ -219,11 +219,13 @@ abstract class PathReservationServiceTestBase : KoinTestBase() {
 	 * the Praha suite's `serviceOver` (`SignalTargetSwitchConstrainedPrahaTest`) and the de-dup
 	 * suite's `newService` (`ReservePathToAnyDedupTest`) delegate to. [nextTargetsOverride] replaces
 	 * the target list of `reservePathToAnyNextSemaphore`, the Issue #1390 test seam (`null` in
-	 * production).
+	 * production). [routeFinder] swaps the injected finder (the producer-assumption fallback test's
+	 * foreign-finder seam), defaulting to the scope's own [routeFinder].
 	 */
 	protected fun serviceOf(
 		navigator: TopologyNavigator,
-		nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null
+		nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null,
+		routeFinder: RouteFinder = this.routeFinder
 	): DefaultPathReservationService =
 		DefaultPathReservationService(
 			navigator,

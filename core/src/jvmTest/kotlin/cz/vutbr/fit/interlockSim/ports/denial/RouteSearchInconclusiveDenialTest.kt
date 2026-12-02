@@ -13,9 +13,6 @@ package cz.vutbr.fit.interlockSim.ports.denial
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
-import cz.ksimulantenbande.kdisco.Process
-import cz.ksimulantenbande.kdisco.Simulation
-import cz.ksimulantenbande.kdisco.SimulationEvent
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetDiscovery
@@ -23,8 +20,7 @@ import cz.vutbr.fit.interlockSim.context.navigation.SwitchConstrainedRouteSearch
 import cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
-import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
-import kotlinx.coroutines.runBlocking
+import cz.vutbr.fit.interlockSim.testutil.budgetEventsOf
 import org.junit.jupiter.api.Test
 
 /**
@@ -58,24 +54,6 @@ class RouteSearchInconclusiveDenialTest : DenialThroughPortTestBase() {
 	/** A service whose every search, the InOut route finder's included, runs over [navigator]. */
 	private fun serviceOver(navigator: TopologyNavigator): DefaultPathReservationService =
 		DefaultPathReservationService(navigator, simulationContext, registry, pathInfoBuilder, DefaultRouteFinder(navigator))
-
-	/** Runs [body] inside a kDisco process and returns the budget events it announced. */
-	private fun budgetEventsOf(body: () -> Unit): List<RunAccountingEvent.RouteSearchBudgetExceeded> {
-		val announced = mutableListOf<RunAccountingEvent.RouteSearchBudgetExceeded>()
-		val caller =
-			object : Process() {
-				override suspend fun actions() = body()
-			}
-		runBlocking {
-			val simulation = Simulation.create { Process.activate(caller) }
-			simulation.onEvent { event ->
-				val payload = (event as? SimulationEvent.Custom)?.payload
-				if (payload is RunAccountingEvent.RouteSearchBudgetExceeded) announced += payload
-			}
-			simulation.run(1.0)
-		}
-		return announced
-	}
 
 	@Test
 	fun anOverBudgetSignalRequestIsInconclusiveWithTheFacingSignalsAsAlternatives() {
