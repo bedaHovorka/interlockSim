@@ -158,7 +158,8 @@ class ReleaseRouteByIdPortTest : PathReservationServiceTestBase() {
 				override fun requestRoute(
 					trainName: String,
 					fromEndpointName: String,
-					toEndpointName: String
+					toEndpointName: String,
+					recheck: RouteRecheck?
 				): RouteRequestResult = error("not used")
 
 				override fun releaseRoute(trainName: String): Boolean = error("not used")
