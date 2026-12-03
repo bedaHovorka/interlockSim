@@ -12,8 +12,12 @@ package cz.vutbr.fit.interlockSim.sim
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import kotlin.test.Test
 
 /**
@@ -25,11 +29,20 @@ import kotlin.test.Test
  * @since Issue #1304 (Goal 6 SP6)
  */
 class FailedReservationKindTest {
+	private val reverseFailure =
+		PathReservationService.GeometricFailure(GeometricReason.REAR_FACING_START, 0, null, emptyList(), "reverse")
+
 	@Test
 	fun `every route request refusal has its kind and a reservation is no failure`() {
 		val expected =
 			mapOf(
 				RouteRequestResult.NoRouteExists("A", "B") to FailedReservationKind.NO_ROUTE,
+				// Issue #1464: an over-budget search counts as no route, so the counts stay equal.
+				RouteRequestResult.RouteSearchInconclusive(
+					"A",
+					"B",
+					Denial.Plain(DenialCode.ROUTE_SEARCH_INCONCLUSIVE, "over budget")
+				) to FailedReservationKind.NO_ROUTE,
 				RouteRequestResult.UnresolvedEndpoint("X") to FailedReservationKind.UNRESOLVED_ENDPOINT,
 				RouteRequestResult.AllPathsBlocked(2) to FailedReservationKind.ALL_PATHS_BLOCKED,
 				RouteRequestResult.Conflict("k1", "T2") to FailedReservationKind.CONFLICT,
@@ -50,9 +63,11 @@ class FailedReservationKindTest {
 		val expected =
 			mapOf(
 				ReservationResult.NoPathExists to FailedReservationKind.NO_ROUTE,
+				ReservationResult.RouteSearchInconclusive(1, 1, emptyList()) to FailedReservationKind.NO_ROUTE,
 				ReservationResult.AllPathsBlocked(1) to FailedReservationKind.ALL_PATHS_BLOCKED,
 				ReservationResult.NonContiguousStart("S1", "gap") to FailedReservationKind.ORIGIN_NOT_CONTIGUOUS,
-				ReservationResult.GeometricallyImpossible("reverse") to FailedReservationKind.GEOMETRICALLY_IMPOSSIBLE,
+				ReservationResult.GeometricallyImpossible("reverse", reverseFailure) to
+					FailedReservationKind.GEOMETRICALLY_IMPOSSIBLE,
 				ReservationResult.DivergesFromHeldRoute("S2", "other") to FailedReservationKind.DIVERGES_FROM_HELD_ROUTE
 			)
 

@@ -34,6 +34,11 @@ import cz.vutbr.fit.interlockSim.objects.cells.createConstantInstance
 import cz.vutbr.fit.interlockSim.objects.cells.createDynamicInstance
 import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
@@ -398,7 +403,12 @@ class DefaultNetworkActuatorPortTest {
 		fun allPathsBlockedPreservesAttemptedPaths() {
 			val result = requestThroughStub(PathReservationService.ReservationResult.AllPathsBlocked(3))
 
-			assertThat(result).isEqualTo(RouteRequestResult.AllPathsBlocked(3))
+			assertThat(result).isEqualTo(
+				RouteRequestResult.AllPathsBlocked(
+					3,
+					Denial.Contention(DenialCode.ALL_PATHS_BLOCKED, "All paths blocked (A → B, attempts: 3)")
+				)
+			)
 		}
 
 		/**
@@ -945,28 +955,84 @@ class DefaultNetworkActuatorPortTest {
 					) to RouteRequestResult.Reserved("T1", 2)
 				},
 				sample("NoPathExists") {
-					PathReservationService.ReservationResult.NoPathExists to RouteRequestResult.NoRouteExists("A", "B")
+					PathReservationService.ReservationResult.NoPathExists to
+						RouteRequestResult.NoRouteExists(
+							"A",
+							"B",
+							Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: A → B")
+						)
+				},
+				sample("RouteSearchInconclusive") {
+					PathReservationService.ReservationResult.RouteSearchInconclusive(5, 6, listOf("S3")) to
+						RouteRequestResult.RouteSearchInconclusive(
+							"A",
+							"B",
+							Denial.Plain(
+								DenialCode.ROUTE_SEARCH_INCONCLUSIVE,
+								"Route search A → B stopped after 6 expanded nodes (budget 5); no answer about the pair",
+								alternatives = listOf("S3")
+							)
+						)
 				},
 				sample("AllPathsBlocked") {
 					PathReservationService.ReservationResult.AllPathsBlocked(attemptedPaths = 4) to
-						RouteRequestResult.AllPathsBlocked(4)
+						RouteRequestResult.AllPathsBlocked(
+							4,
+							Denial.Contention(DenialCode.ALL_PATHS_BLOCKED, "All paths blocked (A → B, attempts: 4)")
+						)
 				},
 				sample("Conflict") {
 					val block = mockk<DynamicTrackBlock>(relaxed = true)
 					every { block.name } returns "U7"
-					PathReservationService.ReservationResult.Conflict(block, "T2") to RouteRequestResult.Conflict("U7", "T2")
+					PathReservationService.ReservationResult.Conflict(block, "T2") to
+						RouteRequestResult.Conflict(
+							"U7",
+							"T2",
+							Denial.Contention(
+								DenialCode.CONFLICT,
+								"Block U7 occupied by train T2",
+								blockedBy = listOf("T2"),
+								conflictAt = ConflictElement(ConflictKind.BLOCK, "U7", holder = "T2")
+							)
+						)
 				},
 				sample("NonContiguousStart") {
-					PathReservationService.ReservationResult.NonContiguousStart(startName = "A", reason = nonContiguous) to
-						RouteRequestResult.OriginNotContiguous("A", nonContiguous)
+					PathReservationService.ReservationResult.NonContiguousStart("A", nonContiguous, listOf("B")) to
+						RouteRequestResult.OriginNotContiguous(
+							"A",
+							nonContiguous,
+							Denial.Plain(DenialCode.ORIGIN_NOT_CONTIGUOUS, nonContiguous, alternatives = listOf("B"))
+						)
 				},
 				sample("GeometricallyImpossible") {
-					PathReservationService.ReservationResult.GeometricallyImpossible(reason = geometric) to
-						RouteRequestResult.GeometricallyImpossible(geometric)
+					PathReservationService.ReservationResult.GeometricallyImpossible(
+						reason = geometric,
+						failure =
+							PathReservationService.GeometricFailure(GeometricReason.REAR_FACING_START, 0, null, emptyList(), geometric)
+					) to
+						RouteRequestResult.GeometricallyImpossible(
+							geometric,
+							Denial.Geometric(
+								DenialCode.GEOMETRICALLY_IMPOSSIBLE,
+								geometric,
+								reason = GeometricReason.REAR_FACING_START,
+								candidateIndex = 0,
+								count = 1
+							)
+						)
 				},
 				sample("DivergesFromHeldRoute") {
 					PathReservationService.ReservationResult.DivergesFromHeldRoute(heldTarget = "doB2", reason = divergent) to
-						RouteRequestResult.DivergesFromHeldRoute("doB2", divergent)
+						RouteRequestResult.DivergesFromHeldRoute(
+							"doB2",
+							divergent,
+							Denial.Plain(
+								DenialCode.DIVERGES_FROM_HELD_ROUTE,
+								divergent,
+								conflictAt = ConflictElement(ConflictKind.ROUTE_END, "doB2"),
+								alternatives = listOf("doB2")
+							)
+						)
 				}
 			)
 		}

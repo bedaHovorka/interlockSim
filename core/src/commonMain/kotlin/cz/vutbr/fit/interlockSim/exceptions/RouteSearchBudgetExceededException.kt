@@ -18,7 +18,7 @@ package cz.vutbr.fit.interlockSim.exceptions
  * asked it waited forever behind one budget warning (1B-SP4 D3). Thrown by
  * `PathReservationService.isPathAvailable` and `isPathToAnyNextSemaphoreAvailable`; inside a simulation
  * process (the `InOutWorker` entry condition) it ends the run as a process failure (Issue #1112).
- * A `reservePath` over budget still answers `NoPathExists`; its own reason comes with Issue #1464.
+ * A `reservePath` over budget answers `RouteSearchInconclusive` since Issue #1464, where it answered `NoPathExists`.
  *
  * Not a [TrackOperationException]: the `InOutWorker` entry condition catches that type and keeps
  * waiting, which is exactly what an over-budget answer must not do.

@@ -36,6 +36,8 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.coversEverySealedSubclassOf
@@ -716,6 +718,15 @@ class RequestRouteApplyFailureCodeTest {
 			listOf(
 				Arguments.of(RouteRequestResult.Reserved("T1", 2), null),
 				Arguments.of(RouteRequestResult.NoRouteExists("zA", "doA1"), ApplyFailureCode.NO_ROUTE_EXISTS),
+				// Issue #1464 PR-A: an over-budget search keeps the legacy NO_ROUTE_EXISTS count until PR-B.
+				Arguments.of(
+					RouteRequestResult.RouteSearchInconclusive(
+						"zA",
+						"doA1",
+						Denial.Plain(DenialCode.ROUTE_SEARCH_INCONCLUSIVE, "over budget")
+					),
+					ApplyFailureCode.NO_ROUTE_EXISTS
+				),
 				Arguments.of(RouteRequestResult.UnresolvedEndpoint("doA1"), ApplyFailureCode.UNRESOLVED_ENDPOINT),
 				Arguments.of(RouteRequestResult.AllPathsBlocked(3), ApplyFailureCode.ALL_PATHS_BLOCKED),
 				Arguments.of(RouteRequestResult.Conflict("U7", "T2"), ApplyFailureCode.CONFLICT),

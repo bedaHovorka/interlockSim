@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackReservationException
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
 import cz.vutbr.fit.interlockSim.sim.emitCustomGuarded
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
@@ -95,22 +96,27 @@ internal class CandidateCommitter(
 	 * conflict back. Extracted (SonarCloud S3776, PR #1109) so both `when` arms' branching stay out of
 	 * [DefaultPathReservationService.reservePath]'s own cognitive complexity.
 	 *
-	 * @return the updated [GeometricFailures] (a rejected candidate may record one) and the
+	 * @return the updated [GeometricFailures] (a rejected candidate may record one), the
 	 *   candidate's terminal result, or `null` when the candidate was rejected and the caller
 	 *   must try the next one -- nothing follows this call in the loop body, so falling
-	 *   through the iteration is exactly the former in-arm `continue`
+	 *   through the iteration is exactly the former in-arm `continue` -- and, for a candidate
+	 *   refused on a foreign switch claim, the [SwitchConfigOutcome.Locked] it met (Issue #1464)
 	 */
 	internal fun registerAndFinalizeCandidate(
 		candidate: CandidateRequest,
 		geometricFailures: GeometricFailures
-	): Pair<GeometricFailures, PathReservationService.ReservationResult?> =
+	): CandidateStep =
 		when (val result = registry.registerAtomic(candidate.trainId, candidate.forwardBlocks)) {
 			is PathReservationRegistry.RegistrationResult.Success -> {
-				val (failures, preparation) = prepareReservedCandidate(candidate, geometricFailures)
-				failures to preparation?.let { finalizePreparedCandidate(candidate, it) }
+				val prepared = prepareReservedCandidate(candidate, geometricFailures)
+				CandidateStep(
+					prepared.failures,
+					prepared.preparation?.let { finalizePreparedCandidate(candidate, it) },
+					prepared.locked
+				)
 			}
 			is PathReservationRegistry.RegistrationResult.Conflict ->
-				geometricFailures to rollbackRegistryConflict(candidate, result)
+				CandidateStep(geometricFailures, rollbackRegistryConflict(candidate, result))
 		}
 
 	/**
@@ -129,7 +135,7 @@ internal class CandidateCommitter(
 	private fun prepareReservedCandidate(
 		candidate: CandidateRequest,
 		geometricFailures: GeometricFailures
-	): Pair<GeometricFailures, CandidatePreparation?> {
+	): PreparedCandidate {
 		val (trainId, start, target, path, _, forwardBlocks, index) = candidate
 		val pathInfo = buildCandidatePathInfo(trainId, start, target, path)
 		val candidateSwitches = reclaimCandidateSwitchOwnership(trainId, pathInfo)
@@ -158,11 +164,17 @@ internal class CandidateCommitter(
 		// contention instead, extracted to keep this branch out of reservePath's own
 		// cyclomatic complexity count.
 		if (switchOutcome != SwitchConfigOutcome.Configured) {
-			return recordSwitchConfigFailureIfGeometric(switchOutcome, geometricFailures, trainId, index) to null
+			return PreparedCandidate(
+				recordSwitchConfigFailureIfGeometric(switchOutcome, geometricFailures, trainId, index),
+				preparation = null,
+				// Issue #1464: the claim the candidate met, for the blocker scan's required position.
+				locked = switchOutcome as? SwitchConfigOutcome.Locked
+			)
 		}
 
 		// Step 2g: Configure semaphore signal after successful reservation.
-		return configureCandidateStartSignal(candidate, preparation, geometricFailures)
+		val (failures, prepared) = configureCandidateStartSignal(candidate, preparation, geometricFailures)
+		return PreparedCandidate(failures, prepared)
 	}
 
 	/**
@@ -254,10 +266,11 @@ internal class CandidateCommitter(
 	}
 
 	/**
-	 * Step 2g's failed-START-signal rollback (Issue #893 task A5): records the G4 rejection
-	 * (a genuine configuration exception stays ordinary contention, unchanged), resets the
-	 * candidate's cleared signals, and releases the candidate's blocks and switches. Extracted
-	 * (SonarCloud S3776, PR #1109) in the [recordSwitchConfigFailureIfGeometric] take-and-return
+	 * Step 2g's failed-START-signal rollback (Issue #893 task A5): resets the candidate's cleared
+	 * signals, releases the candidate's blocks and switches, and records the G4 rejection last
+	 * (a genuine configuration exception stays ordinary contention, unchanged) -- the record
+	 * resolves the facing list, so it runs once the candidate's own mutations are undone.
+	 * Extracted (SonarCloud S3776, PR #1109) in the [recordSwitchConfigFailureIfGeometric] take-and-return
 	 * shape so [configureCandidateStartSignal]'s failed branch stays a single call.
 	 *
 	 * @return the updated [GeometricFailures] after the G4 recording
@@ -269,11 +282,6 @@ internal class CandidateCommitter(
 		preparation: CandidatePreparation
 	): GeometricFailures {
 		val (trainId, start, _, _, _, forwardBlocks, index) = candidate
-		// Issue #903: a G4 rejection is a PERMANENT impossibility, not ordinary
-		// contention -- record it (first-hit-wins) so the fallthrough return can
-		// classify it correctly. A genuine configuration exception stays folded
-		// into ordinary contention/rollback, unchanged.
-		val failures = recordG4FailureOnce(geometricFailures, signalResult, index)
 		// Issue #893 task A5: configureStartSignal can leave a PARTIAL aspect
 		// write behind -- the underlying config call sets the physical aspect
 		// and still throws before ClearedSignalLedger.recordClearedSemaphore runs.
@@ -288,7 +296,14 @@ internal class CandidateCommitter(
 			preparation.candidateSwitches,
 			preparation.priorSwitches
 		)
-		return failures
+		// Issue #903: a G4 rejection is a PERMANENT impossibility, not ordinary
+		// contention -- record it (first-hit-wins) so the fallthrough return can
+		// classify it correctly. A genuine configuration exception stays folded
+		// into ordinary contention/rollback, unchanged. Recorded AFTER the rollback
+		// (PR #1552 review, Copilot thread T1): the record resolves the facing list,
+		// so a failing lookup unwinds only after the candidate's reservations are
+		// undone -- never mid-rollback with blocks and switches still registered.
+		return recordG4FailureOnce(geometricFailures, signalResult, index, start)
 	}
 
 	/**
@@ -555,11 +570,20 @@ internal class CandidateCommitter(
 		index: Int
 	): GeometricFailures =
 		when (switchOutcome) {
-			is SwitchConfigOutcome.Unconfigurable ->
+			is SwitchConfigOutcome.Unconfigurable -> {
+				val detail = "Switch along candidate $index could not be configured for the requested route"
 				recordGeometricFailureOnce(
 					geometricFailures,
-					"Switch along candidate $index could not be configured for the requested route"
+					// Issue #1464: Unconfigurable does not name its switch, so the element stays unknown.
+					PathReservationService.GeometricFailure(
+						GeometricReason.UNCONFIGURABLE_SWITCH,
+						index,
+						element = null,
+						alternatives = emptyList(),
+						detail = detail
+					)
 				)
+			}
 			is SwitchConfigOutcome.Locked -> {
 				logger.debug {
 					"reservePath: candidate $index needs switch ${switchOutcome.switch.staticRef.getName()} " +
@@ -612,12 +636,22 @@ internal class CandidateCommitter(
 	private fun recordG4FailureOnce(
 		current: GeometricFailures,
 		signalResult: StartSignalResult,
-		candidateIndex: Int
+		candidateIndex: Int,
+		start: DynamicPathSeparator
 	): GeometricFailures =
 		if (signalResult == StartSignalResult.RejectedG4) {
+			val detail =
+				"START semaphore for candidate $candidateIndex faces away from the requested direction of travel"
 			recordGeometricFailureOnce(
 				current,
-				"START semaphore for candidate $candidateIndex faces away from the requested direction of travel"
+				PathReservationService.GeometricFailure(
+					GeometricReason.REAR_FACING_START,
+					candidateIndex,
+					element = separatorLabel(start),
+					// Issue #1464: the facing list is resolved only when this failure is the first one recorded.
+					alternatives = if (current.reason == null) screen.facingNextSignalNames(start) else emptyList(),
+					detail = detail
+				)
 			)
 		} else {
 			current
@@ -725,6 +759,32 @@ internal class CandidateCommitter(
 		}
 	}
 }
+
+/**
+ * What Steps 2e-2g of a candidate leave: the updated failures, the [CandidatePreparation] of a candidate
+ * that may go on, or `null`, and the foreign switch claim that refused it, if one did (Issue #1464).
+ */
+private data class PreparedCandidate(
+	val failures: GeometricFailures,
+	val preparation: CandidatePreparation?,
+	val locked: SwitchConfigOutcome.Locked? = null
+)
+
+/**
+ * The result of [CandidateCommitter.registerAndFinalizeCandidate] for one candidate (Issue #1464; it
+ * replaces a `Pair`, so two-component destructuring still reads [geometricFailures] and [outcome]).
+ *
+ * @property geometricFailures the failures after this candidate (a rejected candidate may record one)
+ * @property outcome the candidate's terminal result, or `null` when it was rejected and the next
+ *   candidate is tried
+ * @property locked the foreign switch claim the committer met on this candidate, if that refused it;
+ *   the blocker scan reads its required position. No grant reads it.
+ */
+internal data class CandidateStep(
+	val geometricFailures: GeometricFailures,
+	val outcome: PathReservationService.ReservationResult?,
+	val locked: SwitchConfigOutcome.Locked? = null
+)
 
 /**
  * The per-candidate snapshots Step 2f takes before configuring anything (Issue #893 task

@@ -45,6 +45,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
+import kotlin.test.assertFailsWith
 
 /**
  * Pins [CandidateCommitter] (Issue #1211, SP12.10): the candidate commit, finalize and rollback
@@ -304,8 +305,56 @@ class CandidateCommitterTest : PathReservationServiceTestBase() {
 		assertThat(failures.count).isEqualTo(1)
 		assertThat(failures.reason)
 			.isEqualTo("START semaphore for candidate 0 faces away from the requested direction of travel")
+		assertThat(failures.first!!.alternatives, name = "the facing signals or exits recorded")
+			.isEqualTo(listOf("A"))
 		assertNothingLeftBehind("t1", request.blocks)
 		assertThat(doA1.signal).isEqualTo(Signal.STOP)
+	}
+
+	/**
+	 * PR #1552 review (Copilot thread T1): the G4 record's facing lookup reaches the guarded emit
+	 * (`emitCustomGuarded`) through its nested search, so a failure there follows the catch contract --
+	 * an Error is never caught, and it must not preempt the rollback. A discovery whose facing lookup
+	 * throws an [AssertionError] pins both halves at once: the Error still propagates out of
+	 * [registerAndFinalizeCandidate] (the old `runCatching` swallowed it), and the candidate is fully
+	 * rolled back first -- before the reorder the record ran before the rollback and the Error left
+	 * the blocks registered. The committer is rebuilt over the same collaborators the service builds
+	 * (`registry`, `environment`, `pathInfoBuilder`), with the throwing screen as the one injected fault.
+	 */
+	@Test
+	fun `the G4 record failing facing lookup propagates after the candidate is rolled back`() {
+		val throwingDiscovery = mockk<ReservationTargetDiscovery>()
+		every { throwingDiscovery.facingNextSignalNames(any()) } throws AssertionError("injected grid failure")
+		val signalLedger = ClearedSignalLedger()
+		val contention = ReservationContentionTracker(registry)
+		val releaser =
+			RouteReleaser(
+				registry = registry,
+				resetSemaphoresForReleasedBlocks = signalLedger::resetSemaphoresForReleasedBlocks,
+				resetClearedSemaphores = signalLedger::resetClearedSemaphores,
+				clearBlockedTracking = contention::clearBlockedTracking
+			)
+		val fault =
+			CandidateCommitter(
+				registry = registry,
+				pathInfoBuilder = pathInfoBuilder,
+				switchConfigurator = SwitchConfigurator(environment, registry),
+				signalConfigurator = RouteSignalConfigurator(environment, signalLedger),
+				signalLedger = signalLedger,
+				contention = contention,
+				releaser = releaser,
+				screen = RouteCandidateScreen(registry, environment, throwingDiscovery, pathInfoBuilder)
+			)
+		val request = candidate("t1", doA1, inOutB)
+		assertThat(fault.tryAtomicReservation("t1", doA1, request.forwardBlocks)).isNull()
+
+		assertFailsWith<AssertionError> {
+			fault.registerAndFinalizeCandidate(request, GeometricFailures())
+		}
+
+		assertNothingLeftBehind("t1", request.blocks)
+		assertThat(vA.locked, "the candidate's switch is released").isFalse()
+		assertThat(doA1.signal, "the START aspect is STOP").isEqualTo(Signal.STOP)
 	}
 
 	// ── Step 2i: rollbackIfMergeAborted ──

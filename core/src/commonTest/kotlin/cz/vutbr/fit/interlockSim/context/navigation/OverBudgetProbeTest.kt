@@ -29,8 +29,8 @@ import kotlin.test.Test
  * The availability probes fail fast on an over-budget switch-constrained search (Issue #1466, owner
  * ruling O8): `isPathAvailable` and `isPathToAnyNextSemaphoreAvailable` throw a
  * [RouteSearchBudgetExceededException] naming the pair and the budget, where they used to read the
- * empty answer as "every path blocked". `reservePath` keeps its `NoPathExists` answer until Issue #1464
- * gives it its own reason.
+ * empty answer as "every path blocked". `reservePath` answers its own reason since Issue #1464,
+ * [PathReservationService.ReservationResult.RouteSearchInconclusive], where it answered `NoPathExists`.
  */
 class OverBudgetProbeTest : CommonKoinTestBase() {
 	private companion object {
@@ -112,14 +112,23 @@ class OverBudgetProbeTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun reservePathOverBudgetStillAnswersNoPathExists() {
-		// Issue #1464 maps this to its own reason; until then the answer is the one of a pair without a route.
+	fun reservePathOverBudgetAnswersRouteSearchInconclusive() {
+		// Issue #1464: its own reason, not the answer of a pair without a route. An InOut origin has no
+		// facing signals to offer as a shorter hop.
 		val ctx = context()
 		val (from, to) = ctx.getInOuts().toList()
 		val service = serviceOver(ctx, DefaultTopologyNavigator(ctx, routeNodeBudget = TINY_BUDGET))
 
-		assertThat(service.reservePath("T1", from, to), name = "reservePath over budget")
-			.isEqualTo(PathReservationService.ReservationResult.NoPathExists)
+		val result = service.reservePath("T1", from, to)
+
+		assertThat(result, name = "reservePath over budget")
+			.isInstanceOf(PathReservationService.ReservationResult.RouteSearchInconclusive::class)
+			.prop(PathReservationService.ReservationResult.RouteSearchInconclusive::alternatives)
+			.isEmpty()
+		assertThat(
+			(result as PathReservationService.ReservationResult.RouteSearchInconclusive).nodeBudget,
+			name = "budget"
+		).isEqualTo(TINY_BUDGET)
 	}
 
 	@Test
