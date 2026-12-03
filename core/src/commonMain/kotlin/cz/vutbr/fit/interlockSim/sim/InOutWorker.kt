@@ -206,7 +206,9 @@ class InOutWorker(
 						staleOriginTrainId = null
 						// Train can now proceed
 					}
-					is PathReservationService.ReservationResult.NoPathExists -> {
+					// Issue #1464: an over-budget search is as permanent as no route, with the same body.
+					is PathReservationService.ReservationResult.NoPathExists,
+					is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
 						val errorMsg =
 							"InOut ${inOut.name} - No path exists to any semaphore. " +
 								"This is a network configuration error."

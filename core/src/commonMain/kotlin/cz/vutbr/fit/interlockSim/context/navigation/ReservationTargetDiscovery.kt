@@ -128,6 +128,23 @@ internal class ReservationTargetDiscovery(
 	fun allSemaphores(): List<DynamicRailSemaphore> = allSemaphoresCache
 
 	/**
+	 * The names of the signals or exits that face the train from [start], in discovery order: the
+	 * targets [findNextSemaphoresVia] offers from [start]'s forward section (Issue #1464, extracted from
+	 * the Step 1.4 denial text of [RouteCandidateScreen]). Empty for a start that is not a semaphore (an
+	 * InOut) and for one without a forward section. Read only on a refusal; the caller decides how a
+	 * failing lookup degrades.
+	 */
+	fun facingNextSignalNames(start: DynamicPathSeparator): List<String> {
+		val semaphore = start as? DynamicRailSemaphore ?: return emptyList()
+		// The forward section comes from the shared Issue #957 helper, log-free: a missing section is a
+		// silent empty list here, not the WARN the helper's other callers want (Issue #1385 follow-up).
+		return resolveForwardSection(semaphore, "reservePath", warnOnMiss = false)
+			?.let { (dynamicStart, next) -> findNextSemaphoresVia(dynamicStart, next) }
+			.orEmpty()
+			.map { separatorLabel(it) }
+	}
+
+	/**
 	 * Resolve the track section leading forward from [start], read-only.
 	 *
 	 * 1. Convert [start] to its dynamic wrapper ([SimulationEnvironment.toDynamic] is idempotent).
@@ -337,13 +354,10 @@ internal class ReservationTargetDiscovery(
 	 *
 	 * Over budget the navigator's list is empty, which reads as "no route" or, to an availability probe,
 	 * "every path blocked" (1B-SP4 D3). With [failFastOverBudget] this reads the navigator's structured
-	 * outcome ([DefaultTopologyNavigator.switchConstrainedRouteSearch], the same cache entry) and throws a
-	 * [RouteSearchBudgetExceededException] instead; without it, it answers the navigator's list (the
-	 * fail-closed discovery filter). A navigator that is not a [DefaultTopologyNavigator] (a test double)
-	 * has no structured outcome, so its list is the answer either way.
-	 *
-	 * The cast is a stop-gap: Issue #1464 owns the structured-result seam (it needs the [RouteSearch] in
-	 * `reservePath` too); until then a delegating test double keeps the old "blocked" reading over budget.
+	 * outcome ([routeSearch], the same cache entry) and throws a [RouteSearchBudgetExceededException]
+	 * instead; without it, it answers the navigator's list (the fail-closed discovery filter). A navigator
+	 * that is not a [DefaultTopologyNavigator] (a test double) has no budget, so its list is the answer
+	 * either way.
 	 */
 	private fun probeRoutes(
 		start: PathSeparator,
@@ -351,11 +365,10 @@ internal class ReservationTargetDiscovery(
 		maxDepth: Int,
 		failFastOverBudget: Boolean
 	): List<List<TrackSection>> {
-		val bounded = navigator as? DefaultTopologyNavigator
-		if (!failFastOverBudget || bounded == null) {
+		if (!failFastOverBudget) {
 			return navigator.findAllSwitchConstrainedPaths(start, target, maxDepth)
 		}
-		return when (val search = bounded.switchConstrainedRouteSearch(start, target, maxDepth)) {
+		return when (val search = navigator.routeSearch(start, target, maxDepth)) {
 			is RouteSearch.Completed -> search.paths
 			is RouteSearch.BudgetExceeded ->
 				throw RouteSearchBudgetExceededException(

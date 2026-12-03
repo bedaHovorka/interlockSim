@@ -19,6 +19,8 @@ import assertk.assertions.isTrue
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
@@ -381,6 +383,7 @@ class ActuatorPortsTest {
 			when (result) {
 				is RouteRequestResult.Reserved -> "reserved"
 				is RouteRequestResult.NoRouteExists -> "no-route"
+				is RouteRequestResult.RouteSearchInconclusive -> "route-search-inconclusive"
 				is RouteRequestResult.AllPathsBlocked -> "blocked"
 				is RouteRequestResult.Conflict -> "conflict"
 				is RouteRequestResult.OriginNotContiguous -> "origin-not-contiguous"
@@ -391,6 +394,15 @@ class ActuatorPortsTest {
 			}
 		assertThat(describe(RouteRequestResult.Reserved("T1", 3))).isEqualTo("reserved")
 		assertThat(describe(RouteRequestResult.NoRouteExists("A", "B"))).isEqualTo("no-route")
+		assertThat(
+			describe(
+				RouteRequestResult.RouteSearchInconclusive(
+					"A",
+					"B",
+					Denial.Plain(DenialCode.ROUTE_SEARCH_INCONCLUSIVE, "over budget")
+				)
+			)
+		).isEqualTo("route-search-inconclusive")
 		assertThat(describe(RouteRequestResult.AllPathsBlocked(2))).isEqualTo("blocked")
 		assertThat(describe(RouteRequestResult.Conflict("B", "T2"))).isEqualTo("conflict")
 		assertThat(describe(RouteRequestResult.OriginNotContiguous("doA1", "T1 is not at doA1")))
