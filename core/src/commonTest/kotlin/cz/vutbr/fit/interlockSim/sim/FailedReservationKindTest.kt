@@ -76,4 +76,11 @@ class FailedReservationKindTest {
 		}
 		assertThat(FailedReservationKind.of(ReservationResult.Success(emptyList()))).isNull()
 	}
+
+	/** Issue #1464 deleted the facade's `CONDITION_FAILED` kind (#1463 Q2); no harness produced it since #1460. */
+	@Test
+	fun `the four-condition refusal kind is gone`() {
+		assertThat(FailedReservationKind.entries.map { it.name }.contains("CONDITION_FAILED"), name = "CONDITION_FAILED")
+			.isEqualTo(false)
+	}
 }

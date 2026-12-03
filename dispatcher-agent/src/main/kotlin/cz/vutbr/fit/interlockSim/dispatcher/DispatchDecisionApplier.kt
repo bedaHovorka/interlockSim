@@ -13,11 +13,14 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionKind
@@ -340,12 +343,12 @@ class DispatchDecisionApplier(
 	 * @property decisionApplied Whether [onDecisionApplied] should fire for this decision.
 	 *   `false` only for [DispatchDecision.NoAction] and an [DispatchDecision.ApproveTrain]
 	 *   refused at apply time ([ApplyFailureCode.CAP_EXCEEDED_APPLY]).
-	 * @property applyFailure The [ApplyFailureCode] to report to [actionOutcomeSink], or `null`
+	 * @property denial The typed refusal to report to [actionOutcomeSink] (Issue #1464), or `null`
 	 *   on success.
 	 */
 	private data class ApplyResult(
 		val decisionApplied: Boolean,
-		val applyFailure: ApplyFailureCode? = null
+		val denial: Denial? = null
 	)
 
 	/**
@@ -396,7 +399,7 @@ class DispatchDecisionApplier(
 					}
 					// Notify the action outcome sink with author attribution. No logging
 					// here — this runs on the sim thread and log calls inject latency.
-					reportActionOutcome(decision, correlation, result.applyFailure)
+					reportActionOutcome(decision, correlation, result.denial)
 				} catch (e: IllegalArgumentException) {
 					logger.warn(e) {
 						"onControlStep: dropping decision ${decision::class.simpleName} — invalid " +
@@ -415,7 +418,11 @@ class DispatchDecisionApplier(
 					}
 					// Notify the action outcome sink about the drop. No logging here —
 					// this runs on the sim thread.
-					reportActionOutcome(decision, correlation, ApplyFailureCode.DROPPED_INVALID)
+					reportActionOutcome(
+						decision,
+						correlation,
+						Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: "invalid argument")
+					)
 				}
 			}
 		}
@@ -427,16 +434,17 @@ class DispatchDecisionApplier(
 	 * physics loop (see [ActionOutcomeSink] contract).
 	 *
 	 * No-op when [actionOutcomeSink] is null or [decision] is [DispatchDecision.NoAction]
-	 * — NoAction carries no author attribution. The [applyFailure] argument drives the
+	 * — NoAction carries no author attribution. The [denial] argument drives the
 	 * phase: `null` → [ActionPhase.APPLIED]; non-null → [ActionPhase.APPLIED_THEN_FAILED]
-	 * (with that code). The catch path passes [ApplyFailureCode.DROPPED_INVALID].
+	 * (with that denial, Issue #1464). The catch path passes a `DROPPED_INVALID` denial. The outcome names
+	 * the decision's command, train and endpoints ([ActionSubject]).
 	 *
 	 * (Extracted from [onControlStep] to keep that method within the detekt LongMethod budget.)
 	 */
 	private fun reportActionOutcome(
 		decision: DispatchDecision,
 		correlation: CommandCorrelationMap.CommandAndTick?,
-		applyFailure: ApplyFailureCode?
+		denial: Denial?
 	) {
 		if (actionOutcomeSink == null || decision is DispatchDecision.NoAction) return
 		val authored =
@@ -449,8 +457,8 @@ class DispatchDecisionApplier(
 				tickIndex = correlation?.tickIndex ?: AuthoredAction.UNATTRIBUTED_TICK_INDEX
 			)
 		val phase =
-			if (applyFailure != null) ActionPhase.APPLIED_THEN_FAILED else ActionPhase.APPLIED
-		actionOutcomeSink.onActionOutcome(ActionOutcome(phase, null, applyFailure, authored))
+			if (denial != null) ActionPhase.APPLIED_THEN_FAILED else ActionPhase.APPLIED
+		actionOutcomeSink.onActionOutcome(ActionOutcome(phase, denial, authored, decision.subject()))
 	}
 
 	/**
@@ -510,11 +518,11 @@ class DispatchDecisionApplier(
 		when (decision) {
 			is DispatchDecision.ApproveTrain -> {
 				val admitted = applyApproveTrain(decision, correlation)
-				ApplyResult(admitted, if (!admitted) ApplyFailureCode.CAP_EXCEEDED_APPLY else null)
+				ApplyResult(admitted, if (!admitted) capExceededDenial(decision) else null)
 			}
 			is DispatchDecision.ReservePath -> {
 				// Same decisionApplied convention as the RequestRoute branch below: the actuator
-				// was reached either way, only applyFailure — driving the actionOutcomeSink's
+				// was reached either way, only the denial — driving the actionOutcomeSink's
 				// phase/code — varies with the reservation result (Issue #1365).
 				ApplyResult(true, applyReservePath(decision))
 			}
@@ -539,12 +547,12 @@ class DispatchDecisionApplier(
 				ApplyResult(true)
 			}
 			is DispatchDecision.RequestRoute -> {
-				val applyFailure = applyRequestRoute(decision, correlation)
+				val denial = applyRequestRoute(decision, correlation)
 				// decisionApplied stays true regardless of RouteRequestResult: the actuator was
 				// reached and the attempt is surfaced to the GUI "Why this route?" observer either
-				// way. Only applyFailure — which drives actionOutcomeSink's phase/code — varies
+				// way. Only the denial — which drives actionOutcomeSink's phase/code — varies
 				// with the actual result.
-				ApplyResult(true, applyFailure)
+				ApplyResult(true, denial)
 			}
 		}
 
@@ -654,12 +662,12 @@ class DispatchDecisionApplier(
 	 * real application per reservation need", without touching the shared
 	 * navigation/registry code that other callers (e.g. `InOutWorker`) also depend on.
 	 *
-	 * @return The [ApplyFailureCode] for the reservation result — `null` for a success or a
-	 *   duplicate skipped before the actuator was consulted; the refusal's own code otherwise,
+	 * @return The typed denial of the reservation result (Issue #1464) — `null` for a success or a
+	 *   duplicate skipped before the actuator was consulted; the port's own denial otherwise,
 	 *   mirroring the mapping in [applyRequestRoute] (Issue #1365 — a refused `ReservePath` must
 	 *   reach the run recorder under its code, like a refused `RequestRoute` does).
 	 */
-	private fun applyReservePath(decision: DispatchDecision.ReservePath): ApplyFailureCode? {
+	private fun applyReservePath(decision: DispatchDecision.ReservePath): Denial? {
 		val reservationKey = ReservationKey(decision.trainId, decision.fromSemaphoreName, decision.toTargetName)
 		if (reservationKey in appliedReservations) {
 			logger.debug {
@@ -699,7 +707,7 @@ class DispatchDecisionApplier(
 						"attempted: ${result.attemptedPaths}"
 				}
 				onFailedReservation(decision.trainId, result)
-				ApplyFailureCode.ALL_PATHS_BLOCKED
+				result.denial
 			}
 			is RouteRequestResult.Conflict -> {
 				logger.warn {
@@ -707,10 +715,10 @@ class DispatchDecisionApplier(
 						"block '${result.blockName ?: "unnamed"}' owned by '${result.existingOwner}'"
 				}
 				onFailedReservation(decision.trainId, result)
-				ApplyFailureCode.CONFLICT
+				result.denial
 			}
-			// Issue #1464 PR-A: an over-budget search behaves exactly like no route (count and text); PR-B
-			// moves it to its own code.
+			// Issue #1464: an over-budget search logs like no route but reports its own denial
+			// (ROUTE_SEARCH_INCONCLUSIVE, which has no legacy apply failure).
 			is RouteRequestResult.NoRouteExists,
 			is RouteRequestResult.RouteSearchInconclusive -> {
 				logger.warn {
@@ -719,7 +727,7 @@ class DispatchDecisionApplier(
 						"for ${decision.trainId}"
 				}
 				onFailedReservation(decision.trainId, result)
-				ApplyFailureCode.NO_ROUTE_EXISTS
+				result.denial
 			}
 			is RouteRequestResult.UnresolvedEndpoint -> {
 				logger.warn {
@@ -727,7 +735,7 @@ class DispatchDecisionApplier(
 						"(${decision.fromSemaphoreName} → ${decision.toTargetName})"
 				}
 				onFailedReservation(decision.trainId, result)
-				ApplyFailureCode.UNRESOLVED_ENDPOINT
+				result.denial
 			}
 			is RouteRequestResult.OriginNotContiguous -> {
 				logger.warn {
@@ -735,7 +743,7 @@ class DispatchDecisionApplier(
 						"with ${decision.trainId}: ${result.reason}"
 				}
 				onFailedReservation(decision.trainId, result)
-				ApplyFailureCode.ORIGIN_NOT_CONTIGUOUS
+				result.denial
 			}
 			is RouteRequestResult.GeometricallyImpossible -> {
 				logger.warn {
@@ -743,7 +751,7 @@ class DispatchDecisionApplier(
 						"(${decision.fromSemaphoreName} → ${decision.toTargetName}): ${result.reason}"
 				}
 				onFailedReservation(decision.trainId, result)
-				ApplyFailureCode.GEOMETRICALLY_IMPOSSIBLE
+				result.denial
 			}
 			is RouteRequestResult.DivergesFromHeldRoute -> {
 				logger.warn {
@@ -752,7 +760,7 @@ class DispatchDecisionApplier(
 						"held target ${result.heldTarget}): ${result.reason}"
 				}
 				onFailedReservation(decision.trainId, result)
-				ApplyFailureCode.DIVERGES_FROM_HELD_ROUTE
+				result.denial
 			}
 			is RouteRequestResult.UnknownTrain -> reservePathForUnknownTrain(decision, result)
 		}
@@ -760,21 +768,20 @@ class DispatchDecisionApplier(
 
 	/**
 	 * The [RouteRequestResult.UnknownTrain] branch of [applyReservePath] (Issue #1459), extracted for
-	 * the detekt LongMethod budget: counted as a failed reservation and reported as
-	 * [ApplyFailureCode.DROPPED_INVALID]. There is no apply code of its own, because a new
-	 * [ApplyFailureCode] entry would change the zero-filled run JSON key set; the command is one the
-	 * validator should have refused.
+	 * the detekt LongMethod budget: counted as a failed reservation and reported with the port's
+	 * `UNRESOLVED_TRAIN` denial (Issue #1464 ruling R2.1; `DROPPED_INVALID` before). The command is one
+	 * the validator should have refused.
 	 */
 	private fun reservePathForUnknownTrain(
 		decision: DispatchDecision.ReservePath,
 		result: RouteRequestResult.UnknownTrain
-	): ApplyFailureCode {
+	): Denial {
 		logger.warn {
 			"ReservePath: unknown train '${result.trainName}' " +
 				"(${decision.fromSemaphoreName} → ${decision.toTargetName}): neither approved nor queued"
 		}
 		onFailedReservation(decision.trainId, result)
-		return ApplyFailureCode.DROPPED_INVALID
+		return result.denial
 	}
 
 	/**
@@ -836,7 +843,7 @@ class DispatchDecisionApplier(
 	private fun applyRequestRoute(
 		decision: DispatchDecision.RequestRoute,
 		correlation: CommandCorrelationMap.CommandAndTick?
-	): ApplyFailureCode? {
+	): Denial? {
 		val reservationKey = ReservationKey(decision.trainName, decision.fromEndpointName, decision.toEndpointName)
 		if (reservationKey in appliedRequestRoutes) {
 			logger.debug {
@@ -864,7 +871,7 @@ class DispatchDecisionApplier(
 						tickIndex = it.tickIndex
 					)
 				}
-				ApplyFailureCode.ALL_PATHS_BLOCKED
+				result.denial
 			}
 			is RouteRequestResult.Conflict -> {
 				publishOutcome(correlation) {
@@ -878,9 +885,10 @@ class DispatchDecisionApplier(
 						tickIndex = it.tickIndex
 					)
 				}
-				ApplyFailureCode.CONFLICT
+				result.denial
 			}
-			// Issue #1464 PR-A: an over-budget search publishes the outcome of no route; PR-B gives it its own code.
+			// Issue #1464: an over-budget search publishes the outcome of no route (text unchanged) and
+			// reports its own ROUTE_SEARCH_INCONCLUSIVE denial.
 			is RouteRequestResult.NoRouteExists,
 			is RouteRequestResult.RouteSearchInconclusive -> {
 				publishOutcome(correlation) {
@@ -892,27 +900,27 @@ class DispatchDecisionApplier(
 						tickIndex = it.tickIndex
 					)
 				}
-				ApplyFailureCode.NO_ROUTE_EXISTS
+				result.denial
 			}
 			is RouteRequestResult.UnresolvedEndpoint -> {
 				handleRequestRouteUnresolvedEndpoint(decision, result, correlation)
-				ApplyFailureCode.UNRESOLVED_ENDPOINT
+				result.denial
 			}
 			is RouteRequestResult.OriginNotContiguous -> {
 				handleRequestRouteOriginNotContiguous(decision, result, correlation)
-				ApplyFailureCode.ORIGIN_NOT_CONTIGUOUS
+				result.denial
 			}
 			is RouteRequestResult.GeometricallyImpossible -> {
 				handleRequestRouteGeometricallyImpossible(decision, result, correlation)
-				ApplyFailureCode.GEOMETRICALLY_IMPOSSIBLE
+				result.denial
 			}
 			is RouteRequestResult.DivergesFromHeldRoute -> {
 				handleRequestRouteDivergesFromHeldRoute(decision, result, correlation)
-				ApplyFailureCode.DIVERGES_FROM_HELD_ROUTE
+				result.denial
 			}
 			is RouteRequestResult.UnknownTrain -> {
 				handleRequestRouteUnknownTrain(decision, result, correlation)
-				ApplyFailureCode.DROPPED_INVALID
+				result.denial
 			}
 		}
 	}
@@ -923,11 +931,10 @@ class DispatchDecisionApplier(
 	 * budget).
 	 *
 	 * The port refused a route for a train that is neither approved nor queued (ADR part 1b open
-	 * point O2). The applier has no apply code of that name: `UNKNOWN_TRAIN` is the validator's
-	 * [RejectionCode.UNKNOWN_TRAIN], and a new [ApplyFailureCode] entry would change the zero-filled
-	 * key set of the run JSON. The command is one the validator should have refused, so it is
-	 * reported as [ApplyFailureCode.DROPPED_INVALID] with the matching [AppliedOutcome.DroppedInvalid],
-	 * whose message names the train.
+	 * point O2). Since Issue #1464 (ruling R2.1) the refusal carries the port's commit code
+	 * `UNRESOLVED_TRAIN`, counted only in the typed run JSON keys (no legacy apply failure); the
+	 * command is one the validator should have refused, so the agent still reads the matching
+	 * [AppliedOutcome.DroppedInvalid], whose message names the train (text unchanged).
 	 */
 	private fun handleRequestRouteUnknownTrain(
 		decision: DispatchDecision.RequestRoute,
@@ -1111,6 +1118,14 @@ class DispatchDecisionApplier(
 			}
 		}
 	}
+
+	/** The `CAP_EXCEEDED_APPLY` denial of an admission refused at apply time (Issue #1464). */
+	private fun capExceededDenial(decision: DispatchDecision.ApproveTrain): Denial =
+		Denial.Plain(
+			DenialCode.CAP_EXCEEDED_APPLY,
+			"Admission of train ${decision.trainId} refused at apply time: the station already holds " +
+				"$maxConcurrentTrains concurrent trains"
+		)
 }
 
 /**
@@ -1121,6 +1136,17 @@ class DispatchDecisionApplier(
  * a [DispatchDecisionApplier]. Reads [DispatchDecisionKind.commandType] since Issue #969.
  */
 internal fun DispatchDecision.commandTypeName(): String = kind.commandType
+
+/**
+ * The command, train and endpoints of this decision, as an [ActionOutcome] names them (Issue #1464): the
+ * route endpoints of [DispatchDecision.RequestRoute] and [DispatchDecision.ReservePath], none otherwise.
+ */
+internal fun DispatchDecision.subject(): ActionSubject =
+	when (this) {
+		is DispatchDecision.RequestRoute -> ActionSubject(commandTypeName(), trainName, fromEndpointName, toEndpointName)
+		is DispatchDecision.ReservePath -> ActionSubject(commandTypeName(), trainId, fromSemaphoreName, toTargetName)
+		else -> ActionSubject(commandTypeName(), extractTrainId())
+	}
 
 /**
  * Returns the train identifier carried by this decision, or an empty string when no train

@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+
 /**
  * Rejection codes produced by [ActionValidator] when a [DispatchAction] fails pre-execution
  * validation.
@@ -23,6 +25,11 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * - **request_route** — guards specific to [DispatchAction.RequestRoute].
  * - **cancel_route** — guards specific to [DispatchAction.CancelRoute].
  * - **meta** — batch-level limits managed by [ActionValidator.validateBatch].
+ *
+ * ## A legacy view of the typed vocabulary (Issue #1464)
+ *
+ * Every entry is the pre-check [DenialCode] of the same name ([denialCode]); this enum is the schema-13 view
+ * that `rejectionsByCode` keeps (#1463 Q6). A pre-check code new in #1464 has no entry here.
  */
 enum class RejectionCode {
 	// ── Shape / identity ─────────────────────────────────────────────────────
@@ -216,5 +223,16 @@ enum class RejectionCode {
 	 * The batch already contains [ActionValidator.maxActionsPerTick] valid (non-[DispatchAction.NoOp])
 	 * actions; this action would exceed the per-tick limit.
 	 */
-	ACTION_LIMIT_EXCEEDED
+	ACTION_LIMIT_EXCEEDED;
+
+	/** The pre-check [DenialCode] of the same name (Issue #1464). */
+	val denialCode: DenialCode get() = DenialCode.valueOf(name)
+
+	/** @since Issue #1464 */
+	companion object {
+		private val byDenialCode: Map<DenialCode, RejectionCode> = entries.associateBy { it.denialCode }
+
+		/** The legacy entry of [code], or `null` when [code] has no legacy name (a code new in #1464 included). */
+		fun of(code: DenialCode): RejectionCode? = byDenialCode[code]
+	}
 }

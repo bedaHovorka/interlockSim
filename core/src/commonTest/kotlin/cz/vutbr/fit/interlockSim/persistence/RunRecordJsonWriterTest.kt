@@ -16,6 +16,10 @@ import assertk.assertions.matches
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
@@ -36,6 +40,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -373,11 +378,42 @@ class RunRecordJsonWriterTest {
 
 	@Test
 	fun `the schema version is a number the store accepts`() {
-		// Schema 18: #1476 added the clean-run rule rows (17); #1112 added processFailure and two end causes.
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(18)
+		// Schema 19: #1464 added the typed denial keys; 18 was #1112's processFailure and two end causes.
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(19)
+	}
+
+	@Test
+	fun `a run without a dispatcher agent writes every typed denial key as zero in enum order - Issue 1464`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+		val commitRefusals =
+			DenialCode.entries
+				.filter {
+					it.stage == DenialStage.COMMIT && it != DenialCode.STALE_SNAPSHOT && it != DenialCode.RELEASE_REFUSED
+				}.map { it.name }
+		val geometricDetails =
+			(GeometricReason.entries.map { it.name } + "UNCLASSIFIED").map { "GEOMETRICALLY_IMPOSSIBLE/$it" }
+		val expected =
+			mapOf(
+				"denialsByCode" to DenialCode.entries.map { it.name },
+				"denialsByClass" to DenialClass.entries.map { it.name },
+				"denialsByCodeAndDetail" to geometricDetails,
+				"commitRefusalsByCode" to commitRefusals
+			)
+
+		expected.forEach { (key, names) ->
+			val counts = json.getValue(key).jsonObject
+			assertThat(counts.keys.toList(), name = "$key keys").isEqualTo(names)
+			counts.forEach { (name, count) -> assertThat(count.jsonPrimitive.long, name = "$key $name").isEqualTo(0L) }
+		}
+		assertThat(commitRefusals.size, name = "commit refusal codes").isEqualTo(COMMIT_REFUSAL_CODES)
+		assertThat(json.getValue("staleRefusals").jsonPrimitive.long, name = "staleRefusals").isEqualTo(0L)
+		assertThat(json.getValue("denials").jsonArray.size, name = "denials").isEqualTo(0)
 	}
 
 	private companion object {
+		/** The commit codes of #1463 without STALE_SNAPSHOT and RELEASE_REFUSED: a guard against a vacuous filter. */
+		const val COMMIT_REFUSAL_CODES = 13
+
 		val FAILURE = ProcessFailure("T7", "SimulationException", "Fault injected into process T7", 120.5)
 	}
 }
