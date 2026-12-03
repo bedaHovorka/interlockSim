@@ -15,14 +15,18 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
 import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The run recorder counts every typed denial by code and class, keeps the schema-13 legacy views, and records
@@ -172,6 +176,86 @@ class DenialRecordingTest {
 			)
 		)
 		assertThat(events.map { it.seq }).containsExactly(0L, 1L)
+	}
+
+	/**
+	 * TSE 1553-I1: every figure of the denial group is a count over ONE captured denial event list, so the
+	 * cross-figure identities below hold by construction — mid-run and at finish. The test passes on the
+	 * coherent non-raced path today; its job is to fail whichever figure is ever re-derived from a second
+	 * source (a live counter, a second materialization), where the raced windows make the group disagree.
+	 */
+	@Test
+	fun `every denial figure is a count over the one captured event list, mid-run and at finish`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(commit(DenialCode.CONFLICT.bareDenial(), tick = 1L))
+		recorder.onActionOutcome(
+			commit(
+				Denial.Geometric(
+					DenialCode.GEOMETRICALLY_IMPOSSIBLE,
+					"rear-facing start",
+					reason = GeometricReason.REAR_FACING_START,
+					candidateIndex = 0,
+					count = 1
+				),
+				tick = 2L
+			)
+		)
+		recorder.onActionOutcome(commit(DenialCode.GEOMETRICALLY_IMPOSSIBLE.bareDenial("faces away"), tick = 2L))
+		recorder.onActionOutcome(commit(Denial.Stale(DenialCode.STALE_SNAPSHOT, "stale", n = 1L, d = 4L, k = 2)))
+		recorder.onActionOutcome(preCheck(DenialCode.NO_FREE_PATH.bareDenial("all blocks owned"), tick = 3L))
+		recorder.onActionOutcome(preCheck(DenialCode.UNKNOWN_ENDPOINT.bareDenial(), tick = 3L))
+
+		assertDenialFigureGroupAgrees(recorder.snapshot(), "mid-run")
+
+		recorder.onActionOutcome(commit(DenialCode.DROPPED_INVALID.bareDenial(), tick = 4L))
+		recorder.onActionOutcome(preCheck(DenialCode.CAPACITY_FULL.bareDenial(), tick = 4L))
+
+		assertDenialFigureGroupAgrees(recorder.finish(RunEndCause.NATURAL_COMPLETION), "finish")
+	}
+
+	@RepeatedTest(50)
+	fun `a snapshot taken while more denials are recorded still agrees over its captured events`() {
+		val recorder = recorder()
+		val total = 32L
+		val recorded = AtomicLong(0L)
+		val recordingThread =
+			Thread(
+				{
+					repeat(total.toInt()) { n ->
+						recorder.onActionOutcome(commit(DenialCode.ALL_PATHS_BLOCKED.bareDenial(), tick = n + 1L))
+						recorded.incrementAndGet()
+					}
+				},
+				"denial-record"
+			)
+		recordingThread.start()
+		while (recorded.get() < total) {
+			assertDenialFigureGroupAgrees(recorder.snapshot(), "racing")
+		}
+		recordingThread.join(5_000L)
+		assertThat(recordingThread.isAlive, name = "recorder thread finished").isEqualTo(false)
+		assertDenialFigureGroupAgrees(recorder.finish(RunEndCause.NATURAL_COMPLETION), "raced finish")
+	}
+
+	private fun assertDenialFigureGroupAgrees(
+		snapshot: DispatcherRunSnapshot,
+		label: String
+	) {
+		val denials = snapshot.denials!!
+		val notCommitRefusalNames = RunRecordJsonWriter.NOT_COMMIT_REFUSALS.map { it.name }.toSet()
+		assertThat(snapshot.denialsByCode!!.values.sum(), name = "$label by-code sum")
+			.isEqualTo(denials.size.toLong())
+		assertThat(snapshot.denialsByClass!!.values.sum(), name = "$label by-class sum")
+			.isEqualTo(denials.size.toLong())
+		assertThat(
+			snapshot.commitRefusalsByCode!!.values.sum(),
+			name = "$label commit-refusal sum"
+		).isEqualTo(denials.count { it.stage == DenialStage.COMMIT.name && it.code !in notCommitRefusalNames }.toLong())
+		assertThat(snapshot.denialsByCodeAndDetail!!.values.sum(), name = "$label detail sum")
+			.isEqualTo(denials.count { it.detail != null }.toLong())
+		assertThat(snapshot.staleRefusals, name = "$label stale refusals")
+			.isEqualTo(snapshot.denialsByCode.get(DenialCode.STALE_SNAPSHOT.name))
 	}
 
 	@Test

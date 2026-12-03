@@ -42,6 +42,9 @@ import java.util.concurrent.atomic.AtomicReference
  * A tick still in flight at the moment [finish] is called is **not** counted. The recorder
  * reports state at the moment of the call, not a strict post-mortem of every tick ever started.
  * This is the documented in-flight caveat preserved from [MeasuringPlanAdapter.logFinalSummary].
+ * The same covers the denial figures: they are the frozen image of the one captured denial event
+ * list (TSE 1553-I1) and may lag the recording side by the denials in flight — consistent with
+ * this caveat, not an under-count bug.
  *
  * ## Thread safety
  *
@@ -192,15 +195,11 @@ class DefaultDispatcherRunRecorder(
 
 	private val emittedByActionType: ConcurrentHashMap<String, AtomicLong> = ConcurrentHashMap()
 
-	// Issue #1464: every typed denial by code; the legacy rejectionsByCode / applyFailuresByCode are views of it.
-	private val denialCounters: ConcurrentHashMap<DenialCode, AtomicLong> = concurrentEnumCounters(DenialCode.entries)
-
-	private val geometricDenialsByReason: ConcurrentHashMap<String, AtomicLong> =
-		ConcurrentHashMap<String, AtomicLong>().also { map -> GEOMETRIC_DETAIL_KEYS.forEach { map[it] = AtomicLong(0L) } }
-
-	// One entry per refusal, sorted and numbered (repeat) only at snapshot time (#1463 Q6, TSE 8). Commit refusals
-	// arrive on the simulation thread in drain order (commitSeq); pre-check ones on the driver thread
-	// (preCheckIndex). Each counter has one writer thread, so each stage's numbering is deterministic.
+	// The single denial store (Issue #1464, TSE 1553-I1): one entry per refusal, in arrival order; every denial
+	// figure is a count over ONE captured copy of this list, so the figure group cannot disagree. Sorted and
+	// numbered (repeat) only at snapshot time (#1463 Q6, TSE 8). Commit refusals arrive on the simulation
+	// thread in drain order (commitSeq); pre-check ones on the driver thread (preCheckIndex). Each counter has
+	// one writer thread, so each stage's numbering is deterministic.
 	private val recordedDenials: ConcurrentLinkedQueue<RecordedDenial> = ConcurrentLinkedQueue()
 
 	private val commitSeq = AtomicLong(0L)
@@ -342,7 +341,8 @@ class DefaultDispatcherRunRecorder(
 			.getOrPut(outcome.authored.decisionKind) { AtomicLong(0L) }
 			.incrementAndGet()
 
-		// Typed denial counts and events (Issue #1464); the legacy views are derived in buildSnapshot.
+		// Typed denial event (Issue #1464); every denial figure and the legacy views derive from the event
+		// list in buildSnapshot.
 		outcome.denial?.let { denial -> recordDenial(outcome, denial) }
 
 		// Author counts. Issue #1477: an action with no known author (AuthoredAction.isUnattributed)
@@ -367,10 +367,6 @@ class DefaultDispatcherRunRecorder(
 		outcome: ActionOutcome,
 		denial: Denial
 	) {
-		denialCounters.getValue(denial.code).incrementAndGet()
-		if (denial is Denial.Geometric) {
-			geometricDenialsByReason.getValue(geometricKey(geometricDetail(denial))).incrementAndGet()
-		}
 		val commit = denial.stage == DenialStage.COMMIT
 		recordedDenials.add(
 			RecordedDenial(
@@ -621,10 +617,18 @@ class DefaultDispatcherRunRecorder(
 
 	/**
 	 * [this] with the typed denial figures (Issue #1464, #1463 Q6) and the two legacy views derived from them, all
-	 * from one reading of the denial counters so they agree with each other.
+	 * counts over ONE captured copy of the denial event list (TSE 1553-I1): every figure is a count over that one
+	 * captured instance, so the group is internally consistent by construction — `sum(denialsByCode) ==
+	 * denials.size` and every cross-figure identity holds mid-run and at finish, with no timing dependence.
+	 *
+	 * `denialsByCode` counts [events] and keeps the full [DenialCode.entries] key set in its order — never a
+	 * `groupBy` over the events, which would drop the zero codes and reorder; `denialsByClass` sums those by-code
+	 * counts, not the events' own class field — same group, same key order as the `:core` writer's.
 	 */
 	private fun DispatcherRunSnapshot.withDenialFigures(): DispatcherRunSnapshot {
-		val byCode: Map<DenialCode, Long> = DenialCode.entries.associateWith { denialCounters.getValue(it).get() }
+		val events = denialEvents()
+		val byCode: Map<DenialCode, Long> =
+			DenialCode.entries.associate { code -> code to events.count { event -> event.code == code.name }.toLong() }
 		return copy(
 			rejectionsByCode = RejectionCode.entries.associate { it.name to byCode.getValue(it.denialCode) },
 			applyFailuresByCode = ApplyFailureCode.entries.associate { it.name to byCode.getValue(it.denialCode) },
@@ -633,19 +637,25 @@ class DefaultDispatcherRunRecorder(
 				DenialClass.entries.associate { cls ->
 					cls.name to byCode.filterKeys { it.denialClass == cls }.values.sum()
 				},
-			denialsByCodeAndDetail = GEOMETRIC_DETAIL_KEYS.associateWith { geometricDenialsByReason.getValue(it).get() },
+			denialsByCodeAndDetail =
+				GEOMETRIC_DETAIL_KEYS.associateWith { key ->
+					events
+						.count { event -> event.detail != null && geometricKey(event.detail) == key }
+						.toLong()
+				},
 			commitRefusalsByCode =
 				byCode
 					.filterKeys { it.stage == DenialStage.COMMIT && it !in NOT_COMMIT_REFUSALS }
 					.mapKeys { it.key.name },
 			staleRefusals = byCode.getValue(DenialCode.STALE_SNAPSHOT),
-			denials = denialEvents()
+			denials = events
 		)
 	}
 
 	/**
-	 * The `denials[]` events in their recorded order (#1463 Q6, TSE 8): by tick, then the commit refusals by
-	 * drain order, then the pre-check ones by cycle and action index, with `repeat` counted over that order.
+	 * The `denials[]` events in the snapshot's sorted denial order (#1463 Q6, TSE 8): by tick, then the commit
+	 * refusals by seq (drain order), then the pre-check ones by cycle and action index, with `repeat` counted
+	 * over that order.
 	 */
 	private fun denialEvents(): List<DenialEvent> {
 		val ordered =

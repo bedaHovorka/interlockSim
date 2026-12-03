@@ -21,7 +21,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * outcome, not a dispatcher decision (TSE 6): it gets `0` and leaves the chain alone.
  *
  * Both stages count: [CompositeActionOutcomeSink] stamps the live value onto every outcome it forwards, and the
- * run recorder recounts its `denials[]` events in their recorded order (#1463 Q6, TSE 8), with a fresh counter.
+ * run recorder recounts its `denials[]` events in the snapshot's sorted denial order (#1463 Q6, TSE 8) — by
+ * tick, then the commit ones by seq, then the pre-check ones by cycle and action index — with a fresh counter.
  * Thread-safe: the sink is called from the simulation thread and the driver thread.
  */
 class RepeatCounter {
