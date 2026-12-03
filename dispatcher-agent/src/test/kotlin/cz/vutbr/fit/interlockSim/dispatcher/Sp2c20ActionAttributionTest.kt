@@ -601,7 +601,8 @@ class Sp2c20ActionAttributionTest {
 		 * `ORIGIN_NOT_CONTIGUOUS` is the one deliberate addition since SP2c.20 (Issue #893,
 		 * task A-R1): a route origin that is not contiguous with the train's own footprint is
 		 * an LLM-output error and must be counted apart from `ALL_PATHS_BLOCKED` contention.
-		 * The guard itself stands — every further entry still has to be argued for here.
+		 * The guard itself stands — every further entry still has to be argued for here. Issue #1464 deleted
+		 * `CONDITION_FAILED` (#1463 Q2); typed decoders skip that name in older run JSONs.
 		 */
 		@Test
 		@DisplayName("ApplyFailureCode has exactly the expected entries — no stray additions")
@@ -615,9 +616,6 @@ class Sp2c20ActionAttributionTest {
 					"APPROVE_REJECTED",
 					"CAP_EXCEEDED_APPLY",
 					"ORIGIN_NOT_CONTIGUOUS",
-					// Issue #834 review finding #2: four-condition interlocking refusal code; never produced
-					// since #1460, kept until #1464 deletes it with the legacy-name skip.
-					"CONDITION_FAILED",
 					"DROPPED_INVALID",
 					// Issue #903: permanent geometric impossibility (rear-facing START or
 					// unconfigurable switch), excluded from ALL_PATHS_BLOCKED's contention bucket.

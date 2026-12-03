@@ -273,17 +273,18 @@ class RunReportAggregator(
 		// pull the cross-run p95 down to 0.
 		val latencies = snapshots.mapNotNull { it.latencyP95Ms }.sorted()
 
+		// Issue #1464: keyed by DenialCode, filtered to the legacy (schema-13) names (#1463 KTL 7).
 		val rejectionCounts =
 			aggregateEnumCounts(
 				snapshots,
-				{ it.rejectionsByCodeTyped() },
-				RejectionCode.entries.toList()
+				{ snap -> snap.rejectionsByCodeTyped().mapKeys { it.key.denialCode } },
+				RejectionCode.entries.map { it.denialCode }
 			)
 		val applyFailureCounts =
 			aggregateEnumCounts(
 				snapshots,
-				{ it.applyFailuresByCodeTyped() },
-				ApplyFailureCode.entries.toList()
+				{ snap -> snap.applyFailuresByCodeTyped().mapKeys { it.key.denialCode } },
+				ApplyFailureCode.entries.map { it.denialCode }
 			)
 		val authorCounts =
 			aggregateEnumCounts(
@@ -565,7 +566,7 @@ class RunReportAggregator(
 		)
 		sb.appendLine()
 
-		val codes = RejectionCode.entries
+		val codes = RejectionCode.entries.map { it.denialCode }
 		val header = "| Rejection Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
@@ -589,7 +590,7 @@ class RunReportAggregator(
 		sb.appendLine("## Apply Failures")
 		sb.appendLine()
 
-		val codes = ApplyFailureCode.entries
+		val codes = ApplyFailureCode.entries.map { it.denialCode }
 		val header = "| Apply Failure Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)

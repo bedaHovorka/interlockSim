@@ -148,7 +148,8 @@ class RequestRouteApplyFailureCodeTest {
 	@DisplayName("each RouteRequestResult subtype yields its ApplyFailureCode")
 	fun eachRouteRequestResultYieldsItsFailureCode(
 		result: RouteRequestResult,
-		expected: ApplyFailureCode?
+		expected: ApplyFailureCode?,
+		expectedDenial: DenialCode?
 	) {
 		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 		every { networkActuator.requestRoute(any(), any(), any()) } returns result
@@ -160,6 +161,9 @@ class RequestRouteApplyFailureCodeTest {
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().applyFailure).isEqualTo(expected)
+		// Issue #1464 PR-B: the port's denial reaches the outcome whole, rich payload included.
+		assertThat(outcomes.first().denial?.code).isEqualTo(expectedDenial)
+		assertThat(outcomes.first().denial).isEqualTo((result as? RouteRequestResult.Denied)?.denial)
 		// Issue #960: the applier routes the call through the shared core helper; the actuator
 		// must still be asked exactly once per applied decision.
 		verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
@@ -329,15 +333,14 @@ class RequestRouteApplyFailureCodeTest {
 
 	/**
 	 * Issue #1459 (ADR part 1b O2, owner ruling O6): a route request for a train the simulation does
-	 * not know comes back as [RouteRequestResult.UnknownTrain]. The applier has no `UNKNOWN_TRAIN`
-	 * apply code (that name is the validator's [RejectionCode.UNKNOWN_TRAIN], and a new
-	 * [ApplyFailureCode] entry would change the zero-filled key set of the run JSON), so it counts the
-	 * refusal as [ApplyFailureCode.DROPPED_INVALID] -- the code for a command the validator should
-	 * have refused -- and publishes the matching [AppliedOutcome.DroppedInvalid] naming the train.
+	 * not know comes back as [RouteRequestResult.UnknownTrain]. Since Issue #1464 PR-B (ruling R2.1) its
+	 * denial is the commit code [DenialCode.UNRESOLVED_TRAIN], counted only in the typed run JSON keys and
+	 * no longer under [ApplyFailureCode.DROPPED_INVALID]; the applier still publishes the matching
+	 * [AppliedOutcome.DroppedInvalid] naming the train (its text is unchanged).
 	 */
 	@Test
-	@DisplayName("UnknownTrain -> APPLIED_THEN_FAILED, DROPPED_INVALID, AppliedOutcome.DroppedInvalid naming the train")
-	fun unknownTrainIsDroppedInvalid() {
+	@DisplayName("UnknownTrain -> APPLIED_THEN_FAILED, UNRESOLVED_TRAIN, AppliedOutcome.DroppedInvalid naming the train")
+	fun unknownTrainIsUnresolvedTrain() {
 		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.UnknownTrain("T1")
 
@@ -345,7 +348,8 @@ class RequestRouteApplyFailureCodeTest {
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
-		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.DROPPED_INVALID)
+		assertThat(outcomes.first().applyFailure).isNull()
+		assertThat(outcomes.first().denial?.code).isEqualTo(DenialCode.UNRESOLVED_TRAIN)
 		val dropped = published.single() as AppliedOutcome.DroppedInvalid
 		assertThat(dropped.commandType).isEqualTo("request_route")
 		assertThat(dropped.trainId).isEqualTo("T1")
@@ -354,8 +358,8 @@ class RequestRouteApplyFailureCodeTest {
 
 	/** Issue #1459: a refused `ReservePath` for an unknown train is counted under the same code. */
 	@Test
-	@DisplayName("ReservePath for an unknown train -> APPLIED_THEN_FAILED, DROPPED_INVALID")
-	fun reservePathForAnUnknownTrainIsDroppedInvalid() {
+	@DisplayName("ReservePath for an unknown train -> APPLIED_THEN_FAILED, UNRESOLVED_TRAIN")
+	fun reservePathForAnUnknownTrainIsUnresolvedTrain() {
 		val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.UnknownTrain("T1")
 		val outcomes = mutableListOf<ActionOutcome>()
@@ -365,7 +369,8 @@ class RequestRouteApplyFailureCodeTest {
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
-		assertThat(outcomes.first().applyFailure).isEqualTo(ApplyFailureCode.DROPPED_INVALID)
+		assertThat(outcomes.first().applyFailure).isNull()
+		assertThat(outcomes.first().denial?.code).isEqualTo(DenialCode.UNRESOLVED_TRAIN)
 	}
 
 	/**
@@ -716,33 +721,50 @@ class RequestRouteApplyFailureCodeTest {
 		@JvmStatic
 		fun failureCodeTable(): List<Arguments> =
 			listOf(
-				Arguments.of(RouteRequestResult.Reserved("T1", 2), null),
-				Arguments.of(RouteRequestResult.NoRouteExists("zA", "doA1"), ApplyFailureCode.NO_ROUTE_EXISTS),
-				// Issue #1464 PR-A: an over-budget search keeps the legacy NO_ROUTE_EXISTS count until PR-B.
+				Arguments.of(RouteRequestResult.Reserved("T1", 2), null, null),
+				Arguments.of(
+					RouteRequestResult.NoRouteExists("zA", "doA1"),
+					ApplyFailureCode.NO_ROUTE_EXISTS,
+					DenialCode.NO_ROUTE_EXISTS
+				),
+				// Issue #1464 PR-B: an over-budget search has its own code and no legacy name.
 				Arguments.of(
 					RouteRequestResult.RouteSearchInconclusive(
 						"zA",
 						"doA1",
-						Denial.Plain(DenialCode.ROUTE_SEARCH_INCONCLUSIVE, "over budget")
+						Denial.Plain(DenialCode.ROUTE_SEARCH_INCONCLUSIVE, "over budget", alternatives = listOf("S2"))
 					),
-					ApplyFailureCode.NO_ROUTE_EXISTS
+					null,
+					DenialCode.ROUTE_SEARCH_INCONCLUSIVE
 				),
-				Arguments.of(RouteRequestResult.UnresolvedEndpoint("doA1"), ApplyFailureCode.UNRESOLVED_ENDPOINT),
-				Arguments.of(RouteRequestResult.AllPathsBlocked(3), ApplyFailureCode.ALL_PATHS_BLOCKED),
-				Arguments.of(RouteRequestResult.Conflict("U7", "T2"), ApplyFailureCode.CONFLICT),
+				Arguments.of(
+					RouteRequestResult.UnresolvedEndpoint("doA1"),
+					ApplyFailureCode.UNRESOLVED_ENDPOINT,
+					DenialCode.UNRESOLVED_ENDPOINT
+				),
+				Arguments.of(
+					RouteRequestResult.AllPathsBlocked(3),
+					ApplyFailureCode.ALL_PATHS_BLOCKED,
+					DenialCode.ALL_PATHS_BLOCKED
+				),
+				Arguments.of(RouteRequestResult.Conflict("U7", "T2"), ApplyFailureCode.CONFLICT, DenialCode.CONFLICT),
 				Arguments.of(
 					RouteRequestResult.OriginNotContiguous("zA", "T1 holds no block bounded by 'zA'"),
-					ApplyFailureCode.ORIGIN_NOT_CONTIGUOUS
+					ApplyFailureCode.ORIGIN_NOT_CONTIGUOUS,
+					DenialCode.ORIGIN_NOT_CONTIGUOUS
 				),
 				Arguments.of(
 					RouteRequestResult.GeometricallyImpossible("START semaphore faces away"),
-					ApplyFailureCode.GEOMETRICALLY_IMPOSSIBLE
+					ApplyFailureCode.GEOMETRICALLY_IMPOSSIBLE,
+					DenialCode.GEOMETRICALLY_IMPOSSIBLE
 				),
 				Arguments.of(
 					RouteRequestResult.DivergesFromHeldRoute("doB2", "diverges"),
-					ApplyFailureCode.DIVERGES_FROM_HELD_ROUTE
+					ApplyFailureCode.DIVERGES_FROM_HELD_ROUTE,
+					DenialCode.DIVERGES_FROM_HELD_ROUTE
 				),
-				Arguments.of(RouteRequestResult.UnknownTrain("T1"), ApplyFailureCode.DROPPED_INVALID)
+				// Issue #1464 PR-B (ruling R2.1): the port's unknown train is UNRESOLVED_TRAIN, no longer DROPPED_INVALID.
+				Arguments.of(RouteRequestResult.UnknownTrain("T1"), null, DenialCode.UNRESOLVED_TRAIN)
 			)
 	}
 }

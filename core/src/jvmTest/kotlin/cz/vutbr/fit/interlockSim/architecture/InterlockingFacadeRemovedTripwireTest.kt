@@ -30,8 +30,9 @@ import java.io.File
  *    `:dispatcher-agent`, which is not, so its `ConditionFailed` is held by check 2 alone.
  * 2. **No main-source mention** ([REMOVED_NAMES]): no file of a main source set of any module names
  *    one of them as a whole word, code, KDoc and comments alike. Test sources are not scanned. The
- *    counter keys `ApplyFailureCode.CONDITION_FAILED` and `FailedReservationKind.CONDITION_FAILED` are
- *    kept until #1464 and do not match: they are spelled differently.
+ *    counter keys `ApplyFailureCode.CONDITION_FAILED` and `FailedReservationKind.CONDITION_FAILED` were
+ *    deleted by #1464; `LegacyDenialNameCompatibilityTest` and `FailedReservationKindTest` hold them gone
+ *    (enum entries, so no class check applies).
  *
  * It fails and never fixes.
  */

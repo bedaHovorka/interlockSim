@@ -17,6 +17,8 @@ import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.slf4j.Logger.ROOT_LOGGER_NAME
@@ -87,6 +89,25 @@ class ActionOutcomeAggregatorTest {
 		assertThat(snapshot.countsByApplyFailure.getValue(ApplyFailureCode.ALL_PATHS_BLOCKED)).isEqualTo(1L)
 		assertThat(snapshot.countsByApplyFailure.getValue(ApplyFailureCode.CONFLICT)).isEqualTo(1L)
 		assertThat(snapshot.countsByApplyFailure.getValue(ApplyFailureCode.NO_ROUTE_EXISTS)).isZero()
+	}
+
+	/** Issue #1464: every typed denial is counted by its code, a code without a legacy name included. */
+	@Test
+	@DisplayName("counts by denial code include the codes new in #1464")
+	fun countsByDenialCode() {
+		val aggregator = ActionOutcomeAggregator()
+		aggregator.onActionOutcome(
+			ActionOutcome(
+				ActionPhase.APPLIED_THEN_FAILED,
+				DenialCode.UNRESOLVED_TRAIN.bareDenial("Unknown train 'T9'"),
+				AuthoredAction(ActionAuthor.LLM, "", "RequestRoute", 1L)
+			)
+		)
+
+		val snapshot = aggregator.getSnapshot()
+		assertThat(snapshot.countsByDenialCode.getValue(DenialCode.UNRESOLVED_TRAIN)).isEqualTo(1L)
+		assertThat(snapshot.countsByDenialCode.getValue(DenialCode.STALE_SNAPSHOT)).isZero()
+		assertThat(snapshot.countsByApplyFailure.values.sum()).isZero()
 	}
 
 	@Test

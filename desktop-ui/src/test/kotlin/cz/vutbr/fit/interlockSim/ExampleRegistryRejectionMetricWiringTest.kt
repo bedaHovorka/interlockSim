@@ -13,13 +13,22 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.RecordedRejection
 import cz.vutbr.fit.interlockSim.dispatcher.agents.RejectionRecordingTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationTopologySerializer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
+import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -98,6 +107,51 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 		).isEqualTo(1L)
 	}
 
+	/**
+	 * Issue #1464 (review I1): a tool rejection is stamped with the dispatch cycle it happened in -- the cycle
+	 * the command queue gives the decisions it posts -- so the run JSON's `denials[]` orders it between the
+	 * commit refusals of the cycles before and after, and its `repeat` breaks their chain. Stamped with tick 0,
+	 * it would sort before both commits and they would read as a repeat.
+	 */
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("a tool rejection carries its cycle, so denials[] interleaves it with commit refusals")
+	fun rejectionCarriesItsCycleTick() {
+		val context = createAiContext()
+		val recorder = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>())
+		val queue = context.scope.get<ActuatorCommandQueue>()
+		val requestRoute =
+			instrumentedToolsOf(context.scope.get<KoogAgentFactory>(), context).first {
+				it.name ==
+					"request_route"
+			}
+		val train = "Train #1"
+
+		fun commitRefusal(tick: Long) =
+			ActionOutcome(
+				ActionPhase.APPLIED_THEN_FAILED,
+				DenialCode.ALL_PATHS_BLOCKED.bareDenial(),
+				AuthoredAction(ActionAuthor.LLM, "", "RequestRoute", tick),
+				ActionSubject("request_route", train, "kA", "B")
+			)
+		repeat(COMMIT_CYCLE) { queue.advanceCorrelationCycle() }
+		recorder.onActionOutcome(commitRefusal(checkNotNull(queue.currentCorrelationCycle())))
+		queue.advanceCorrelationCycle()
+		val rejectionCycle = checkNotNull(queue.currentCorrelationCycle())
+
+		runBlocking {
+			requestRoute.execute(mapOf("trainName" to train, "fromEndpointName" to "kA", "toEndpointName" to "B"))
+		}
+		queue.advanceCorrelationCycle()
+		recorder.onActionOutcome(commitRefusal(checkNotNull(queue.currentCorrelationCycle())))
+
+		val events = checkNotNull(recorder.snapshot().denials)
+		assertThat(events.map { it.code }, "codes in recorded order")
+			.isEqualTo(listOf("ALL_PATHS_BLOCKED", "ENDPOINT_IS_BLOCK_ID", "ALL_PATHS_BLOCKED"))
+		assertThat(events[1].tick, "rejection tick").isEqualTo(rejectionCycle)
+		assertThat(events.map { it.repeat }, "repeats").isEqualTo(listOf(1, 1, 1))
+	}
+
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("an accepted call adds no rejection")
@@ -130,8 +184,7 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 		val recordMethod =
 			KoogAgentFactory::class.java.getDeclaredMethod(
 				"recordRejection",
-				String::class.java,
-				RejectionCode::class.java
+				RecordedRejection::class.java
 			)
 		recordMethod.isAccessible = true
 		val topology = StationTopologySerializer.describe(context)
@@ -144,7 +197,12 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 				context.scope.get(),
 				topology.blocks.map { it.name }.toSet()
 			).map { tool ->
-				RejectionRecordingTool(tool) { toolName, code -> recordMethod.invoke(factory, toolName, code) }
+				RejectionRecordingTool(tool) { rejection -> recordMethod.invoke(factory, rejection) }
 			}
+	}
+
+	private companion object {
+		/** The cycle of the first commit refusal; any cycle above 0 tells a stamped tick from the old 0. */
+		const val COMMIT_CYCLE = 10
 	}
 }

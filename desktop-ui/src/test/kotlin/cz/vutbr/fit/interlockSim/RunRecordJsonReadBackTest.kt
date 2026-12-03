@@ -10,9 +10,12 @@
 package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.endsWith
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNull
 import cz.ksimulantenbande.kdisco.Continuous
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Variable
@@ -28,6 +31,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.applyFailuresByCodeTyped
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
@@ -246,6 +250,49 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 			name = "arm directory"
 		).isEqualTo(jvmFile.parent.fileName.toString())
 		assertThat(Path.of(nativePath).fileName.toString(), name = "file name").endsWith("-$NATIVE_RUN_ID.json")
+		assertOlderSchemasStillDecode(native, dir.resolve("older"))
+	}
+
+	/**
+	 * Issue #1464: the writer's run, turned back into a schema-13 to 18 file -- without the figures schema 19
+	 * added, and with the `"CONDITION_FAILED": 0` every such file carries -- still decodes, and the typed decoder
+	 * skips the deleted name. The store writes the absent figures as `null`, which decodes as a missing key does.
+	 */
+	private fun assertOlderSchemasStillDecode(
+		native: DispatcherRunSnapshot,
+		olderRoot: Path
+	) {
+		for (version in OLDER_SCHEMAS) {
+			val older =
+				native.copy(
+					schemaVersion = version,
+					applyFailuresByCode = native.applyFailuresByCode + ("CONDITION_FAILED" to 0L),
+					denialsByCode = null,
+					denialsByClass = null,
+					denialsByCodeAndDetail = null,
+					commitRefusalsByCode = null,
+					staleRefusals = null,
+					denials = null
+				)
+			val root = olderRoot.resolve("v$version")
+			DefaultRunSnapshotStore(root).write(older)
+
+			val loaded = DefaultRunSnapshotStore(root).readAll(root)
+
+			assertThat(loaded, name = "schema $version files read").hasSize(1)
+			assertThat(loaded.single().schemaVersion, name = "schema $version").isEqualTo(version)
+			assertThat(loaded.single().applyFailuresByCode, name = "schema $version stored keys")
+				.contains("CONDITION_FAILED" to 0L)
+			assertThat(
+				loaded
+					.single()
+					.applyFailuresByCodeTyped()
+					.keys
+					.map { it.name },
+				name = "schema $version keys"
+			).doesNotContain("CONDITION_FAILED")
+			assertThat(loaded.single().denials, name = "schema $version denials").isNull()
+		}
 	}
 
 	/** [snapshot] without its run id and without the zero entries of its count maps. */
@@ -308,6 +355,9 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		private const val WORKER_FAIL_AT = 7.0
 		private const val WORKER_NAME = "read-back-fault"
 		private const val FAR_AWAY = 1.0e9
+
+		/** The schemas whose files carry `CONDITION_FAILED` and none of the schema-19 keys (Issue #1464). */
+		private val OLDER_SCHEMAS = 13..18
 
 		/**
 		 * `cervenyUjezdSync` is the JVM twin of the native `cervenyUjezd` (both built with
