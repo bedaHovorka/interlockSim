@@ -19,10 +19,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.sim.ApprovesTrains
 import cz.vutbr.fit.interlockSim.sim.ProvidesDispatchLoopObservation
-import cz.vutbr.fit.interlockSim.sim.RouteResponse
 import cz.vutbr.fit.interlockSim.sim.resolveEndpoint
-import cz.vutbr.fit.interlockSim.sim.toRouteResponse
-import cz.vutbr.fit.interlockSim.sim.unresolvedEndpointDenial
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import cz.vutbr.fit.interlockSim.util.cellsByName
 import cz.vutbr.fit.interlockSim.util.switchesByStableName
@@ -121,8 +118,8 @@ class DefaultNetworkActuatorPort(
 	 * 2. **Endpoints:** both names are resolved with this port's index ([resolveEndpoint], InOut
 	 *    first); a name that resolves to nothing is [RouteRequestResult.UnresolvedEndpoint] (Issue
 	 *    #973) and the kernel is not asked.
-	 * 3. **Kernel:** [PathReservationService.reservePath], then the one mapping `toRouteResponse` →
-	 *    [classifyDenial].
+	 * 3. **Kernel:** [PathReservationService.reservePath], then the one exhaustive mapping
+	 *    `toRouteRequestResult` (Issues #968, #1464), which attaches the typed denial.
 	 */
 	private fun reserveByEndpoints(
 		trainName: String,
@@ -138,23 +135,13 @@ class DefaultNetworkActuatorPort(
 		}
 		val from =
 			resolveEndpoint(fromEndpointName, inOutByName, semaphoreByName)
-				?: return classifyDenial(trainName, fromEndpointName, toEndpointName, unresolvedEndpointDenial(fromEndpointName))
+				?: return unresolvedEndpointResult(trainName, fromEndpointName, toEndpointName, fromEndpointName)
 		val to =
 			resolveEndpoint(toEndpointName, inOutByName, semaphoreByName)
-				?: return classifyDenial(trainName, fromEndpointName, toEndpointName, unresolvedEndpointDenial(toEndpointName))
-		val response =
-			pathReservationService
-				.reservePath(trainName, from, to)
-				.toRouteResponse(trainName, fromEndpointName, toEndpointName)
-		return when (response) {
-			is RouteResponse.Granted ->
-				RouteRequestResult.Reserved(
-					trainName = trainName,
-					blocksCount = response.lockedRoute.blocks.size
-				)
-			is RouteResponse.Denied ->
-				classifyDenial(trainName, fromEndpointName, toEndpointName, response)
-		}
+				?: return unresolvedEndpointResult(trainName, fromEndpointName, toEndpointName, toEndpointName)
+		return pathReservationService
+			.reservePath(trainName, from, to)
+			.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
 	}
 
 	/**
@@ -181,83 +168,6 @@ class DefaultNetworkActuatorPort(
 		if (approved == null && queued == null) return null
 		return approved.orEmpty().any { it.name == trainName } || queued.orEmpty().any { it.trainId == trainName }
 	}
-
-	/**
-	 * The **one** mapping across the kernel → port boundary (Issue #968, owner ruling D7): translates
-	 * a [RouteResponse.Denied] into its [RouteRequestResult]. The one body of [requestRoute] goes
-	 * through it, so one kernel outcome always classifies the same way. #1464 merges it with
-	 * `toRouteResponse` into one exhaustive mapping (SP3.1 #1456 Q8).
-	 *
-	 * The `when` branches on [RouteResponse.DenialCause] with no `else`, so a new
-	 * cause is a compile error here rather than a silent collapse (the defect Issue #834 task
-	 * alpha-7a fixed).
-	 *
-	 * @since Issue #834 (SP2c.11 — Goal 10, task alpha-7a)
-	 */
-	private fun classifyDenial(
-		trainName: String,
-		fromEndpointName: String,
-		toEndpointName: String,
-		response: RouteResponse.Denied
-	): RouteRequestResult =
-		when (val cause = response.cause) {
-			is RouteResponse.DenialCause.NoPath -> {
-				logger.debug { "requestRoute: no topology path $fromEndpointName → $toEndpointName" }
-				RouteRequestResult.NoRouteExists(fromEndpointName, toEndpointName)
-			}
-			is RouteResponse.DenialCause.AllPathsBlocked -> {
-				logger.debug {
-					"requestRoute: all paths blocked $fromEndpointName → $toEndpointName " +
-						"(attempted: ${cause.attemptedPaths})"
-				}
-				RouteRequestResult.AllPathsBlocked(cause.attemptedPaths)
-			}
-			is RouteResponse.DenialCause.Conflict -> {
-				logger.warn {
-					"requestRoute: conflict reserving $fromEndpointName → $toEndpointName for " +
-						"$trainName — block '${cause.blockName ?: "unnamed"}' " +
-						"owned by '${cause.existingOwner}'"
-				}
-				RouteRequestResult.Conflict(
-					blockName = cause.blockName,
-					existingOwner = cause.existingOwner
-				)
-			}
-			is RouteResponse.DenialCause.NonContiguousStart -> {
-				// Issue #893 (task A-R1b): the reason is preserved verbatim -- the agent prompt
-				// renders it unchanged (AppliedOutcome.OriginNotContiguous).
-				logger.warn {
-					"requestRoute: non-contiguous origin for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${response.reason}"
-				}
-				RouteRequestResult.OriginNotContiguous(fromEndpointName, response.reason)
-			}
-			is RouteResponse.DenialCause.UnresolvedEndpoint -> {
-				// Issue #973: the refusal never reached pathfinding, so it is not "no topological
-				// path" -- name the endpoint the caller has to correct instead.
-				logger.warn {
-					"requestRoute: unresolved endpoint '${cause.endpointName}' for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${response.reason}"
-				}
-				RouteRequestResult.UnresolvedEndpoint(cause.endpointName)
-			}
-			is RouteResponse.DenialCause.GeometricallyImpossible -> {
-				// Issue #903: a permanent geometric impossibility; the reason is preserved verbatim.
-				logger.warn {
-					"requestRoute: geometrically impossible route for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${cause.reason}"
-				}
-				RouteRequestResult.GeometricallyImpossible(cause.reason)
-			}
-			is RouteResponse.DenialCause.DivergesFromHeldRoute -> {
-				// Issue #1066: the reason is preserved.
-				logger.warn {
-					"requestRoute: route diverges from the held route for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${cause.reason}"
-				}
-				RouteRequestResult.DivergesFromHeldRoute(cause.heldTarget, cause.reason)
-			}
-		}
 
 	override fun releaseRoute(trainName: String): Boolean = releaseRouteDetailed(trainName).anyReleased
 

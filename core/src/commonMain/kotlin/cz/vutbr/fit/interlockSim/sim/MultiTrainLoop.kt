@@ -209,7 +209,8 @@ open class MultiTrainLoop(
 
 		/**
 		 * No route connects the entry and exit: the route search found none, or `reservePath`
-		 * answered [PathReservationService.ReservationResult.NoPathExists]. Permanent, so it is
+		 * answered [PathReservationService.ReservationResult.NoPathExists] or (Issue #1464)
+		 * [PathReservationService.ReservationResult.RouteSearchInconclusive]. Permanent, so it is
 		 * not retried.
 		 */
 		NO_ROUTE,
@@ -788,7 +789,9 @@ open class MultiTrainLoop(
 					}
 					return EntryAttemptOutcome.Reserved
 				}
-				is PathReservationService.ReservationResult.NoPathExists -> EntryFailureKind.NO_ROUTE
+				is PathReservationService.ReservationResult.NoPathExists,
+				// Issue #1464: an over-budget search is permanent too, counted as no route.
+				is PathReservationService.ReservationResult.RouteSearchInconclusive -> EntryFailureKind.NO_ROUTE
 				is PathReservationService.ReservationResult.GeometricallyImpossible ->
 					EntryFailureKind.GEOMETRICALLY_IMPOSSIBLE
 				else -> null
@@ -884,6 +887,11 @@ open class MultiTrainLoop(
 			is PathReservationService.ReservationResult.Success -> Unit
 			is PathReservationService.ReservationResult.NoPathExists -> {
 				logger.warn { "MultiTrainLoop: no path ${inIo.name} -> ${outIo.name} for ${train.name}" }
+			}
+			is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
+				logger.warn {
+					"MultiTrainLoop: route search inconclusive ${inIo.name} -> ${outIo.name} for ${train.name}"
+				}
 			}
 			is PathReservationService.ReservationResult.AllPathsBlocked -> {
 				logger.debug {

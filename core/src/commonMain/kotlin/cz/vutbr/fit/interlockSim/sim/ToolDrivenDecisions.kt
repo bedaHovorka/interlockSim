@@ -202,7 +202,9 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 					"block '${result.blockName ?: "unnamed"}' owned by '${result.existingOwner}'"
 			}
 
-		is RouteRequestResult.NoRouteExists ->
+		// Issue #1464: an over-budget search has the outcome of no route.
+		is RouteRequestResult.NoRouteExists,
+		is RouteRequestResult.RouteSearchInconclusive ->
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute no route exists $fromEndpointName → $toEndpointName for $trainName"
 			}

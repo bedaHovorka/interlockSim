@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NavigationDecoratingContext
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
@@ -192,7 +193,16 @@ class InOutWorkerStaleOriginTest : KoinTestBase() {
 					pathReservationService =
 						refusing(real) {
 							if (firstRefusalAt == null) firstRefusalAt = Process.time()
-							ReservationResult.GeometricallyImpossible("injected by the test")
+							ReservationResult.GeometricallyImpossible(
+								"injected by the test",
+								PathReservationService.GeometricFailure(
+									GeometricReason.REAR_FACING_START,
+									0,
+									null,
+									emptyList(),
+									"injected by the test"
+								)
+							)
 						}
 				)
 			}

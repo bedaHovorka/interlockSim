@@ -11,12 +11,14 @@ package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
+import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 
 /** Path-search depth bound shared by this interface's `maxDepth` defaults and the discovery enumeration. */
 internal const val DEFAULT_MAX_PATH_DEPTH = 100
@@ -94,8 +96,8 @@ interface PathReservationService :
 	 *
 	 * ## Failure Cases
 	 *
-	 * - **NoPathExists**: No switch-legal route between start and target (none exists, or the bounded
-	 *   search exceeded its budget; Issue #1385)
+	 * - **NoPathExists**: No switch-legal route between start and target (Issue #1385)
+	 * - **RouteSearchInconclusive**: The bounded route search exceeded its budget (Issue #1464)
 	 * - **AllPathsBlocked**: Route(s) exist but all are occupied/reserved
 	 * - **Conflict**: Attempted to reserve block already owned by different train
 	 * - **NonContiguousStart**: The start separator is nowhere near the requesting train
@@ -119,13 +121,33 @@ interface PathReservationService :
 		) : ReservationResult()
 
 		/**
-		 * No switch-legal route between start and target: none exists, or the bounded search exceeded
-		 * its budget (Issue #1385).
+		 * No switch-legal route between start and target: the search completed and found none (Issue
+		 * #1385). An over-budget search is [RouteSearchInconclusive] instead (Issue #1464).
 		 *
 		 * This indicates a network topology issue (dead-end, disconnected network, or a pair whose only
 		 * paths reverse through a switch); it does not change on retry.
 		 */
 		data object NoPathExists : ReservationResult()
+
+		/**
+		 * The switch-constrained route search stopped at its node budget before it found a candidate, so
+		 * there is no answer about the pair (Issue #1464, 1B-SP4 D3). Classified only after zero
+		 * candidates, from the navigator's cached search, so it adds no search.
+		 *
+		 * Every consumer treats it as [NoPathExists]: permanent (the answer is cached per pair and the
+		 * topology never changes), not retried, counted as "no route". No shipped network reaches the
+		 * budget.
+		 *
+		 * @property nodeBudget the search's node budget
+		 * @property expandedNodes the nodes the search expanded before it stopped
+		 * @property alternatives the signals facing the train from a semaphore start (a shorter hop);
+		 *   empty for an InOut start
+		 */
+		data class RouteSearchInconclusive(
+			val nodeBudget: Int,
+			val expandedNodes: Int,
+			val alternatives: List<String>
+		) : ReservationResult()
 
 		/**
 		 * Path(s) exist but all are blocked (OCCUPIED or RESERVED by other trains).
@@ -204,11 +226,13 @@ interface PathReservationService :
 		 *   the separator carries no name).
 		 * @property reason English explanation naming the start and, when the train has a
 		 *   footprint, the separators that *would* have been legal starts.
+		 * @property legalStarts the legal starts that [reason] lists, sorted (Issue #1464)
 		 * @since Issue #893 (phase alpha, task A-R1)
 		 */
 		data class NonContiguousStart(
 			val startName: String,
-			val reason: String
+			val reason: String,
+			val legalStarts: List<String> = emptyList()
 		) : ReservationResult()
 
 		/**
@@ -247,10 +271,15 @@ interface PathReservationService :
 		 * @property reason English explanation of which impossibility class fired. For a candidate-level
 		 *   class it names the candidate that hit it; for a non-oriented route origin or end it names the
 		 *   offending endpoint, because no candidate exists yet.
+		 * @property failure the same first failure, machine-readable (Issue #1464): its
+		 *   [GeometricFailure.detail] equals [reason]. No default, so every producer classifies.
+		 * @property count how many candidates failed geometrically; `1` for a request-level class
 		 * @since Issue #903
 		 */
 		data class GeometricallyImpossible(
-			val reason: String
+			val reason: String,
+			val failure: GeometricFailure,
+			val count: Int = 1
 		) : ReservationResult()
 
 		/**
@@ -287,6 +316,37 @@ interface PathReservationService :
 	}
 
 	/**
+	 * The first geometric failure of a request, machine-readable (Issue #1464, #1463 Q4).
+	 *
+	 * @property reason which impossibility class fired
+	 * @property candidateIndex the candidate that hit it; `null` for a request-level class
+	 * @property element the separator the class is about (the non-oriented endpoint, the rear-facing
+	 *   signal); `null` when it is not known (an unconfigurable switch)
+	 * @property alternatives the signals or exits facing the train, for a rear-facing start or end
+	 * @property detail the English reason text, byte for byte the text the request reports
+	 */
+	data class GeometricFailure(
+		val reason: GeometricReason,
+		val candidateIndex: Int?,
+		val element: String?,
+		val alternatives: List<String>,
+		val detail: String
+	)
+
+	/**
+	 * A foreign switch claim of a blocked candidate (Issue #1464, #1463 Q4).
+	 *
+	 * @property held the switch's position at the scan
+	 * @property required the position the candidate needs, known only when the committer met the claim
+	 *   on this switch (`SwitchConfigOutcome.Locked`); `null` otherwise, so a claim on a switch already
+	 *   in the needed position shows as a claim, not a position conflict
+	 */
+	data class ClaimedSwitchPosition(
+		val held: RailSwitch.Conf,
+		val required: RailSwitch.Conf?
+	)
+
+	/**
 	 * One candidate route of a refused request and what held it (Issue #1269, Goal 9B demand 1):
 	 * the "blocked by" part of [ReservationResult.AllPathsBlocked].
 	 *
@@ -300,11 +360,14 @@ interface PathReservationService :
 	 *   train attributed)
 	 * @property lockedSwitches Each switch of the candidate whose live claim belongs to another
 	 *   train, with that train (a stale claim is left out: the next attempt reclaims it)
+	 * @property lockedSwitchPositions The held and required position of each claim in
+	 *   [lockedSwitches], same keys and order (Issue #1464)
 	 */
 	data class BlockedCandidate(
 		val candidateIndex: Int,
 		val blockedBlocks: Map<DynamicTrackBlock, String?>,
-		val lockedSwitches: Map<DynamicRailSwitch, String>
+		val lockedSwitches: Map<DynamicRailSwitch, String>,
+		val lockedSwitchPositions: Map<DynamicRailSwitch, ClaimedSwitchPosition> = emptyMap()
 	) {
 		/** The trains named by [blockedBlocks] and [lockedSwitches], in first-seen order. */
 		val blockingTrains: Set<String>

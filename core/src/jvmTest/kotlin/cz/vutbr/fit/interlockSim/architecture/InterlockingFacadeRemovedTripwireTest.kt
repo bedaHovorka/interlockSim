@@ -44,7 +44,11 @@ class InterlockingFacadeRemovedTripwireTest {
 				"cz.vutbr.fit.interlockSim.sim.DefaultInterlockingFacade",
 				"cz.vutbr.fit.interlockSim.sim.InterlockingFacade\$RouteResponse",
 				"cz.vutbr.fit.interlockSim.sim.RouteResponse\$DenialCause\$ConditionFailed",
-				"cz.vutbr.fit.interlockSim.ports.RouteRequestResult\$ConditionFailed"
+				"cz.vutbr.fit.interlockSim.ports.RouteRequestResult\$ConditionFailed",
+				// Issue #1464: the facade's internal successor and its mapping merged into
+				// ports.ReservationResultMapping (toRouteRequestResult).
+				"cz.vutbr.fit.interlockSim.sim.RouteResponse",
+				"cz.vutbr.fit.interlockSim.sim.ReservationResultMappingKt"
 			)
 
 		/**

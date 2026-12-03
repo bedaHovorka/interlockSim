@@ -60,7 +60,8 @@ class DefaultTopologyNavigator(
 	private val context: Context<Cell, out TrackBlock>,
 	private val cacheRoutes: Boolean = context is SimulationContext,
 	private val routeNodeBudget: Int = ROUTE_SEARCH_NODE_BUDGET
-) : TopologyNavigator {
+) : TopologyNavigator,
+	SwitchConstrainedRouteSearchProvider {
 	companion object {
 		/**
 		 * Default node budget of one switch-constrained route enumeration (Issue #1151): the most
@@ -504,10 +505,10 @@ class DefaultTopologyNavigator(
 	 * In a simulation context every `(start, target, maxDepth)` search runs once per navigator and
 	 * later calls return the same list.
 	 *
-	 * What the empty list means to callers over budget: a `reservePath` reports `NoPathExists` -- an
-	 * InOut-to-InOut request and, since Issue #1385, a request to a Signal target too -- a permanent
-	 * refusal (`InOutWorker` throws, `MultiTrainLoop` records `NO_ROUTE`, `ReservationResultMapping`
-	 * gives `DenialCause.NoPath`); Issue #1464 gives it its own reason. The availability probes
+	 * What the empty list means to callers over budget: `reservePath` reads the structured outcome
+	 * ([routeSearch]) after zero candidates and reports `RouteSearchInconclusive` (Issue #1464) -- a
+	 * permanent refusal every consumer treats as `NoPathExists` (`InOutWorker` throws, `MultiTrainLoop`
+	 * records `NO_ROUTE`), with its own denial code `ROUTE_SEARCH_INCONCLUSIVE`. The availability probes
 	 * `isPathAvailable` and `isPathToAnyNextSemaphoreAvailable` do not read this list: they read
 	 * [switchConstrainedRouteSearch] and throw on an over-budget search (Issue #1466), where they used
 	 * to read it as "every path blocked" and let a train wait forever behind the one budget warning.
@@ -542,6 +543,23 @@ class DefaultTopologyNavigator(
 			freshSearch()
 		}
 	}
+
+	/**
+	 * The [SwitchConstrainedRouteSearchProvider] view of [switchConstrainedRouteSearch]: the structured
+	 * search typed by the public [SwitchConstrainedSearchOutcome] carrier, since an override typed by the
+	 * internal [RouteSearch] cannot live on a public class. Delegates to the same member -- the same
+	 * cache entry, the same budget, no extra enumeration -- and maps it one-to-one into the carrier.
+	 */
+	override fun switchConstrainedSearchOutcome(
+		start: PathSeparator,
+		target: PathSeparator,
+		maxDepth: Int
+	): SwitchConstrainedSearchOutcome =
+		when (val search = switchConstrainedRouteSearch(start, target, maxDepth)) {
+			is RouteSearch.Completed -> SwitchConstrainedSearchOutcome.Completed(search.paths, search.expandedNodes)
+			is RouteSearch.BudgetExceeded ->
+				SwitchConstrainedSearchOutcome.BudgetExceeded(search.nodeBudget, search.expandedNodes)
+		}
 
 	/**
 	 * Enumerate the switch-legal routes from [start] to [target], like
@@ -856,5 +874,38 @@ class DefaultTopologyNavigator(
 		val parent: PathNode?
 	) {
 		val depth: Int = if (parent == null) 0 else parent.depth + 1
+	}
+}
+
+/**
+ * The structured switch-constrained route search of any [TopologyNavigator] (Issue #1464), read by
+ * `ReservationTargetDiscovery.probeRoutes` and by `DefaultPathReservationService.classifyZeroCandidates`
+ * after zero candidates.
+ *
+ * Provider-first: a navigator that carries [SwitchConstrainedRouteSearchProvider] answers from its own
+ * structured search -- for a [DefaultTopologyNavigator] the same cache entry as
+ * [TopologyNavigator.findAllSwitchConstrainedPaths], so it never searches twice in a simulation context,
+ * and a delegating navigator forwards the wrapped one's budget by implementing the provider
+ * (`TopologyNavigator by real, SwitchConstrainedRouteSearchProvider by real`). A navigator that does not
+ * carry the provider (a test double) has no budget, so its
+ * [TopologyNavigator.findAllSwitchConstrainedPaths] list is the answer, wrapped as [RouteSearch.Completed]
+ * -- the documented fallback, whose limitation is that such a navigator never reports budget exhaustion:
+ * opting in through the provider is how a wrapped navigator keeps the budgeted semantics.
+ *
+ * A top-level extension because an interface member cannot be `internal`; [RouteSearch] stays internal,
+ * typed by the carrier behind [SwitchConstrainedSearchOutcome].
+ */
+internal fun TopologyNavigator.routeSearch(
+	start: PathSeparator,
+	target: PathSeparator,
+	maxDepth: Int
+): RouteSearch {
+	val outcome =
+		(this as? SwitchConstrainedRouteSearchProvider)?.switchConstrainedSearchOutcome(start, target, maxDepth)
+	return when (outcome) {
+		null -> RouteSearch.Completed(findAllSwitchConstrainedPaths(start, target, maxDepth), expandedNodes = 0)
+		is SwitchConstrainedSearchOutcome.Completed -> RouteSearch.Completed(outcome.paths, outcome.expandedNodes)
+		is SwitchConstrainedSearchOutcome.BudgetExceeded ->
+			RouteSearch.BudgetExceeded(start, target, outcome.nodeBudget, outcome.expandedNodes)
 	}
 }
