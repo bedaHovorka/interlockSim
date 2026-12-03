@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -38,6 +39,8 @@ class ActionOutcomeAggregator : ActionOutcomeSink {
 		val totalOutcomes: Long,
 		val countsByPhase: Map<ActionPhase, Long>,
 		val countsByApplyFailure: Map<ApplyFailureCode, Long>,
+		/** Every typed denial by code, a code without a legacy name included (Issue #1464). */
+		val countsByDenialCode: Map<DenialCode, Long>,
 		val countsByAuthor: Map<ActionAuthor, Long>,
 		/** Outcomes whose author is unknown (Issue #1477); they are in no [countsByAuthor] entry. */
 		val unattributedOutcomes: Long
@@ -47,6 +50,7 @@ class ActionOutcomeAggregator : ActionOutcomeSink {
 	private val phaseCounts: Map<ActionPhase, AtomicLong> = concurrentEnumCounters(ActionPhase.entries)
 	private val applyFailureCounts: Map<ApplyFailureCode, AtomicLong> =
 		concurrentEnumCounters(ApplyFailureCode.entries)
+	private val denialCodeCounts: Map<DenialCode, AtomicLong> = concurrentEnumCounters(DenialCode.entries)
 	private val authorCounts: Map<ActionAuthor, AtomicLong> = concurrentEnumCounters(ActionAuthor.entries)
 	private val unattributedOutcomes = AtomicLong(0L)
 
@@ -59,6 +63,7 @@ class ActionOutcomeAggregator : ActionOutcomeSink {
 		totalOutcomes.incrementAndGet()
 		phaseCounts.getValue(outcome.phase).incrementAndGet()
 		outcome.applyFailure?.let { applyFailureCounts.getValue(it).incrementAndGet() }
+		outcome.denial?.let { denialCodeCounts.getValue(it.code).incrementAndGet() }
 		// Issue #1477: the same unattributed rule as DefaultDispatcherRunRecorder (AuthoredAction.isUnattributed).
 		val author = outcome.authored.author
 		// `|| author == null` adds no case (isUnattributed covers it); it only smart-casts author below.
@@ -75,6 +80,7 @@ class ActionOutcomeAggregator : ActionOutcomeSink {
 			totalOutcomes = totalOutcomes.get(),
 			countsByPhase = phaseCounts.mapValues { it.value.get() },
 			countsByApplyFailure = applyFailureCounts.mapValues { it.value.get() },
+			countsByDenialCode = denialCodeCounts.mapValues { it.value.get() },
 			countsByAuthor = authorCounts.mapValues { it.value.get() },
 			unattributedOutcomes = unattributedOutcomes.get()
 		)

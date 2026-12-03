@@ -318,7 +318,7 @@ class RunReportAggregatorTest {
 		val snap1 = runSnapshot(runId = "s1", rejections = mapOf(RejectionCode.UNKNOWN_TRAIN to 3L))
 		val snap2 = runSnapshot(runId = "s2", rejections = mapOf(RejectionCode.UNKNOWN_TRAIN to 2L))
 		val report = aggregator.aggregate(listOf(snap1, snap2))
-		assertThat(report.rejectionCounts[RejectionCode.UNKNOWN_TRAIN]).isEqualTo(5L)
+		assertThat(report.rejectionCounts[RejectionCode.UNKNOWN_TRAIN.denialCode]).isEqualTo(5L)
 	}
 
 	@Test
@@ -326,7 +326,7 @@ class RunReportAggregatorTest {
 		val snap1 = runSnapshot(runId = "af1", applyFailures = mapOf(ApplyFailureCode.ALL_PATHS_BLOCKED to 4L))
 		val snap2 = runSnapshot(runId = "af2", applyFailures = mapOf(ApplyFailureCode.ALL_PATHS_BLOCKED to 1L))
 		val report = aggregator.aggregate(listOf(snap1, snap2))
-		assertThat(report.applyFailureCounts[ApplyFailureCode.ALL_PATHS_BLOCKED]).isEqualTo(5L)
+		assertThat(report.applyFailureCounts[ApplyFailureCode.ALL_PATHS_BLOCKED.denialCode]).isEqualTo(5L)
 	}
 
 	@Test

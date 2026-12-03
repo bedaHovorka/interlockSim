@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -34,8 +35,8 @@ import java.util.concurrent.TimeUnit
  * a real [cz.vutbr.fit.interlockSim.context.DefaultSimulationContext] with a [ShuntingLoop] main
  * process, the [NetworkActuatorPort] its Koin scope binds (the `DispatcherAgentModule` construction)
  * and a [DispatchDecisionApplier] draining at the control step. A `request_route` for a train that
- * is neither queued nor active must reserve nothing and be counted as
- * [ApplyFailureCode.DROPPED_INVALID]; before Issue #1459 the port reserved the route for the
+ * is neither queued nor active must reserve nothing and be refused with the commit code
+ * [DenialCode.UNRESOLVED_TRAIN] (Issue #1464 PR-B; `DROPPED_INVALID` until then); before Issue #1459 the port reserved the route for the
  * invented name, a phantom owner.
  */
 @DisplayName("A request_route for an unknown train reserves nothing on the production wiring (Issue #1459)")
@@ -43,7 +44,7 @@ import java.util.concurrent.TimeUnit
 class UnknownTrainRequestRouteApplierTest : DispatcherKoinTestBase() {
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	fun `a phantom train gets DROPPED_INVALID and no reservation`() {
+	fun `a phantom train gets UNRESOLVED_TRAIN and no reservation`() {
 		val context = TestFixtures.newShuntingSimulationContext().tracked()
 		context.getInOuts()
 		val loop = ShuntingLoop(context, SIM_END_TIME)
@@ -75,8 +76,9 @@ class UnknownTrainRequestRouteApplierTest : DispatcherKoinTestBase() {
 		queue.postAll(listOf(DispatchDecision.RequestRoute(PHANTOM, "A", "zA")), ActionAuthor.LLM)
 		context.run()
 
-		val verdicts = outcomes.map { it.applyFailure }
-		assertThat(verdicts, "the applier's verdict").isEqualTo(listOf(ApplyFailureCode.DROPPED_INVALID))
+		val verdicts = outcomes.map { it.denial?.code }
+		assertThat(verdicts, "the applier's verdict").isEqualTo(listOf(DenialCode.UNRESOLVED_TRAIN))
+		assertThat(outcomes.map { it.applyFailure }, "legacy apply failures").isEqualTo(listOf(null))
 		assertThat(heldDuringRun, "blocks the phantom held after the request").isEqualTo(emptyList())
 		val published = outcomeChannel.drainSince(0L)
 		assertThat(published.single() is AppliedOutcome.DroppedInvalid, "published outcome: $published").isTrue()

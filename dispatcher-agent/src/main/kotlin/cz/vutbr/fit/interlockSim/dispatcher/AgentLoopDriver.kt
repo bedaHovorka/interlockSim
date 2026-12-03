@@ -570,8 +570,7 @@ class AgentLoopDriver(
 				sink.onActionOutcome(
 					ActionOutcome(
 						phase = ActionPhase.EMITTED,
-						rejection = null,
-						applyFailure = null,
+						denial = null,
 						authored =
 							AuthoredAction(
 								author = null,

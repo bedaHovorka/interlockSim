@@ -205,8 +205,11 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `current schema version is 18`() {
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_VERSION_WITH_PROCESS_FAILURE)
+	fun `current schema version is 19`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TYPED_DENIALS)
+			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS)
+		assertThat(SCHEMA_VERSION_WITH_TYPED_DENIALS).isEqualTo(SCHEMA_VERSION_WITH_PROCESS_FAILURE + 1)
 		assertThat(SCHEMA_VERSION_WITH_PROCESS_FAILURE).isEqualTo(SCHEMA_VERSION_WITH_CLEAN_RUN_RULE + 1)
 		assertThat(SCHEMA_VERSION_WITH_CLEAN_RUN_RULE).isEqualTo(SCHEMA_VERSION_WITH_GENERATION_CUT + 1)
 		assertThat(SCHEMA_VERSION_WITH_GENERATION_CUT).isEqualTo(SCHEMA_VERSION_WITH_MODEL_PROFILE + 1)
@@ -250,12 +253,12 @@ class DispatcherRunSnapshotTest {
 
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
-	 * profile is read, not what the run JSON stores — the schema stays at 18. A tripwire: a bump
-	 * belongs to a change of the stored shape, with its KDoc history entry.
+	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
+	 * stored shape, with its KDoc history entry — the last one is Issue #1464's typed denials (19).
 	 */
 	@Test
-	fun `the run JSON schema stays at version 18`() {
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(18)
+	fun `the run JSON schema stays at version 19`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(19)
 	}
 
 	/** Issue #1342: a version 14 file has no model profile and decodes with it absent. */
@@ -702,6 +705,7 @@ class DispatcherRunSnapshotTest {
 		/** Issue #1476 added the clean-run rule counters (Issue #1306 had added the performance row, 13; #1514 had reached 16). */
 		private const val SCHEMA_VERSION_WITH_CLEAN_RUN_RULE: Int = 17
 		private const val SCHEMA_VERSION_WITH_PROCESS_FAILURE: Int = 18
+		private const val SCHEMA_VERSION_WITH_TYPED_DENIALS: Int = 19
 
 		/** Issue #1306 added the performance row. */
 		private const val SCHEMA_VERSION_WITH_PERFORMANCE_ROW: Int = 13

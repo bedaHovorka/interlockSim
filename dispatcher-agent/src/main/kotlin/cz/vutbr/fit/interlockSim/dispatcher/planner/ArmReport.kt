@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 
 /**
  * Aggregated report for a single [DispatcherArm] across multiple runs.
@@ -51,8 +52,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
  *   the arm measured latency (rule-based arm, or every run failed before inference started) —
  *   runs with `null` `latencyP95Ms` are skipped, not counted as `0` (absent is not zero).
  * @property allC7Clean Whether every aggregated snapshot had `c7Clean = true`.
- * @property rejectionCounts Total rejection counts per [RejectionCode] across all runs.
- * @property applyFailureCounts Total apply-failure counts per [ApplyFailureCode] across all runs.
+ * @property rejectionCounts Total rejection counts across all runs, keyed by the [DenialCode] of each
+ *   [RejectionCode] (the schema-13 legacy names, Issue #1464).
+ * @property applyFailureCounts Total apply-failure counts across all runs, keyed by the [DenialCode] of each
+ *   [ApplyFailureCode] (the schema-13 legacy names minus `CONDITION_FAILED`, Issue #1464).
  * @property authorCounts Total action counts per [ActionAuthor] across all runs.
  * @property snapshots The raw snapshots used to build this report (for Per-Run Detail).
  *
@@ -75,8 +78,8 @@ data class ArmReport(
 	val iqrCorrectAt1: Double?,
 	val p95LatencyMs: Long?,
 	val allC7Clean: Boolean,
-	val rejectionCounts: Map<RejectionCode, Long>,
-	val applyFailureCounts: Map<ApplyFailureCode, Long>,
+	val rejectionCounts: Map<DenialCode, Long>,
+	val applyFailureCounts: Map<DenialCode, Long>,
 	val authorCounts: Map<ActionAuthor, Long>,
 	val snapshots: List<DispatcherRunSnapshot>
 )

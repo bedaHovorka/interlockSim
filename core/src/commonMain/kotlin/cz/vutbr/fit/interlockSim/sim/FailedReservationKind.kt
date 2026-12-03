@@ -19,8 +19,8 @@ import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
  * `MultiTrainLoop` the kernel-level [ReservationResult] of each entry attempt. Both map onto this
  * enum (ruling of the traffic-simulation-expert, 2026-10-31: one common enum rather than class
  * names), so a run record compares refusals across harnesses. Variants that exist on one side only
- * ([UNRESOLVED_ENDPOINT], [UNKNOWN_TRAIN]) simply never occur on the other; [CONDITION_FAILED] occurs
- * on neither since #1460.
+ * ([UNRESOLVED_ENDPOINT], [UNKNOWN_TRAIN]) simply never occur on the other. Issue #1464 deleted the facade's
+ * `CONDITION_FAILED` kind, which neither produced since #1460; a run record lists only the kinds it saw.
  *
  * @since Issue #1304 (Goal 6 SP6)
  */
@@ -42,12 +42,6 @@ enum class FailedReservationKind {
 	 * [ReservationResult.NonContiguousStart]).
 	 */
 	ORIGIN_NOT_CONTIGUOUS,
-
-	/**
-	 * The four-condition interlocking refusal of the deleted facade: never produced since #1460; #1464
-	 * deletes it with the legacy-name skip.
-	 */
-	CONDITION_FAILED,
 
 	/** The route cannot be driven at all ([RouteRequestResult.GeometricallyImpossible]). */
 	GEOMETRICALLY_IMPOSSIBLE,

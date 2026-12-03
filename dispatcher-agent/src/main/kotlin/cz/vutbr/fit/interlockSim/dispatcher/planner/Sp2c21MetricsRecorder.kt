@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
@@ -228,8 +229,10 @@ class Sp2c21MetricsRecorder(
 	 */
 	override fun onActionOutcome(outcome: ActionOutcome) {
 		if (outcome.phase == ActionPhase.APPLIED_THEN_FAILED) {
-			val code = outcome.applyFailure
-			if (code != null && code != ApplyFailureCode.ALL_PATHS_BLOCKED) {
+			// Issue #1464: read the typed denial, so a commit code without a legacy name (UNRESOLVED_TRAIN,
+			// ROUTE_SEARCH_INCONCLUSIVE) stays a hard failure, as its DROPPED_INVALID / NO_ROUTE_EXISTS count was.
+			val code = outcome.denial?.code
+			if (code != null && code != DenialCode.ALL_PATHS_BLOCKED) {
 				// Hard failure: CONFLICT or NO_ROUTE_EXISTS or others → this tick is not "correct"
 				val ti = outcome.authored.tickIndex
 				if (ti >= 0L) {
