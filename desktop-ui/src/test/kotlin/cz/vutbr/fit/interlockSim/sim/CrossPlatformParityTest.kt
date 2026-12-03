@@ -89,6 +89,9 @@ class CrossPlatformParityTest {
 		private val timestampRegex = Regex("""^\s*t=([\d.]+)\s+""")
 		private val summaryTrainCountRegex = Regex("""Simulation complete: (\d+) trains""")
 
+		/** The wall seconds at the end of the summary line (`TextReporter.printSummary`). */
+		private val summaryWallTimeRegex = Regex(""", [\d.]+s wall ---$""")
+
 		/** The two (JVM twin, native example) rows — see the parity test's KDoc for the pairing. */
 		@JvmStatic
 		fun parityPairs(): Stream<Arguments> =
@@ -303,6 +306,19 @@ class CrossPlatformParityTest {
 	 * differs from one process to the next.
 	 */
 	@Test
+	@DisplayName("the stdout comparison ignores the wall time of the performance row and of the summary line")
+	fun stdoutComparisonIgnoresWallTime() {
+		val fast =
+			"t=1.0 Train T1 entered\nPerformance: 0.0s wall\n" +
+				"--- Simulation complete: 1 trains, 56.4s sim time, 0.0s wall ---"
+		val slow =
+			"t=1.0 Train T1 entered\nPerformance: 0.4s wall\n" +
+				"--- Simulation complete: 1 trains, 56.4s sim time, 0.1s wall ---"
+
+		assertThat(withoutWallTime(slow)).isEqualTo(withoutWallTime(fast))
+	}
+
+	@Test
 	@Timeout(value = 300, unit = TimeUnit.SECONDS)
 	fun `native --runs-root writes the run JSON the JVM writes and keeps stdout unchanged`(
 		@TempDir dir: Path
@@ -333,8 +349,8 @@ class CrossPlatformParityTest {
 		assertThat(jvmResult.exitCode, name = "JVM exit code\n$diag").isEqualTo(0)
 		assertThat(withFlag.exitCode, name = "Native exit code with the flag\n$diag").isEqualTo(0)
 		assertThat(withoutFlag.exitCode, name = "Native exit code without the flag").isEqualTo(0)
-		assertThat(withoutPerformanceRow(withFlag.stdout), name = "native stdout with the flag")
-			.isEqualTo(withoutPerformanceRow(withoutFlag.stdout))
+		assertThat(withoutWallTime(withFlag.stdout), name = "native stdout with the flag")
+			.isEqualTo(withoutWallTime(withoutFlag.stdout))
 		assertThat(withoutFlag.stderr, name = "native stderr without the flag").isEqualTo("")
 
 		val jvmSnapshots = DefaultRunSnapshotStore(jvmRoot).readAll(jvmRoot)
@@ -352,9 +368,16 @@ class CrossPlatformParityTest {
 		assertThat(comparable(native), name = "native run JSON").isEqualTo(comparable(jvmSnapshots.single()))
 	}
 
-	/** [output] without the performance row, whose wall time differs between two processes. */
-	private fun withoutPerformanceRow(output: String): String =
-		output.lines().filterNot { it.startsWith("Performance: ") }.joinToString("\n")
+	/**
+	 * [output] without the wall time, which differs between two processes: the performance row is dropped,
+	 * and the wall seconds of the `--- Simulation complete: …` summary line are masked (`0.0s` vs `0.1s`
+	 * on a loaded machine).
+	 */
+	private fun withoutWallTime(output: String): String =
+		output
+			.lines()
+			.filterNot { it.startsWith("Performance: ") }
+			.joinToString("\n") { it.replace(summaryWallTimeRegex, ", <wall>s wall ---") }
 
 	/** [snapshot] without what two different processes of one run cannot share (see the test above). */
 	private fun comparable(snapshot: DispatcherRunSnapshot): DispatcherRunSnapshot =
