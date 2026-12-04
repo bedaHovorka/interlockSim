@@ -38,6 +38,8 @@ import java.util.concurrent.TimeUnit
  *    DI wiring files construct and hand out the service without ever choosing a target themselves.
  *    Since Issue #1460 no second door into the kernel exists: the four-condition interlocking
  *    facade, which held the service beside the port, was deleted.
+ *    `DefaultNetworkPerceptionPort` (Issue #1469) reads the service at capture time for
+ *    `signalClearedFor` only: a per-semaphore read of the cleared-signal ledger, never a target choice.
  * 3. **Who reads [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.candidateTargets] in
  *    production.** [ALLOWED_CANDIDATE_TARGET_FILES] — the vocabulary itself
  *    (`DispatchObservation.kt`), the shell that reports it (`ShuntingLoop.kt`), and the single
@@ -130,6 +132,7 @@ class TargetSelectionSingleEntryTest {
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/context/DefaultSimulationContext.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/context/SimulationEnvironment.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkActuatorPort.kt",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkPerceptionPort.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/InOutWorker.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/MultiTrainLoop.kt",
 				"dispatcher-agent/src/main/kotlin/cz/vutbr/fit/interlockSim/dispatcher/RegistryPartialRouteReleaser.kt",

@@ -80,7 +80,8 @@ interface PathReservationService :
 	BlockReleaseSteps,
 	ContentionQuery,
 	ExpiryTotalsQuery,
-	ReservationExpiry {
+	ReservationExpiry,
+	SignalClearanceQuery {
 	/**
 	 * Result of a path reservation attempt.
 	 *
@@ -117,7 +118,12 @@ interface PathReservationService :
 		 * @property reservedBlocks List of blocks reserved in path order (start to target)
 		 */
 		data class Success(
-			val reservedBlocks: List<DynamicTrackBlock>
+			val reservedBlocks: List<DynamicTrackBlock>,
+			/**
+			 * The id of the route record this commit opened ([PathReservationRegistry.heldRoute], Issue
+			 * #1469); `null` on the already-owned branch, which adds no block and opens no route.
+			 */
+			val routeId: Long? = null
 		) : ReservationResult()
 
 		/**

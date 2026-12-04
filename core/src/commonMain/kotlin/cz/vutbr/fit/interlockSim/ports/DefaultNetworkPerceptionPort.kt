@@ -11,7 +11,9 @@ package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.HeldRoute
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
+import cz.vutbr.fit.interlockSim.context.navigation.separatorLabel
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
@@ -46,6 +48,9 @@ import cz.vutbr.fit.interlockSim.util.switchesByStableName
  *   [PathReservationRegistry.getSwitchOwner] of the context's scope.
  * - **Open contentions** — read from `RoutingServices.getContentionQuery()` at capture
  *   time and mapped to values (Issue #1470); see [captureSnapshot].
+ * - **Routes and signal clearances** (Issue #1469) — [PathReservationRegistry.heldRoutes] of the
+ *   context's scope and `PathReservationService.signalClearedFor` per semaphore, read at capture time
+ *   and mapped to values.
  * - **Train positions and timetables** — derived from the [activeTrains] supplier,
  *   which must provide the list of currently approved, running trains at the moment
  *   of each query.  Trains in the unapproved queue are intentionally excluded
@@ -127,6 +132,18 @@ class DefaultNetworkPerceptionPort(
 		when (val context = env) {
 			is SimulationContext -> context.scope.get<PathReservationRegistry>()::getSwitchOwner
 			else -> { _ -> null }
+		}
+	}
+
+	/**
+	 * The live route records, [PathReservationRegistry.heldRoutes] of the context's scope (Issue #1469),
+	 * resolved like [switchOwner] on the first capture, on the simulation thread. An environment that is
+	 * not a [SimulationContext] (a test stub) has no registry and reports no routes.
+	 */
+	private val heldRoutes: () -> List<HeldRoute> by lazy {
+		when (val context = env) {
+			is SimulationContext -> context.scope.get<PathReservationRegistry>()::heldRoutes
+			else -> { -> emptyList() }
 		}
 	}
 
@@ -382,6 +399,45 @@ class DefaultNetworkPerceptionPort(
 			)
 		}
 
+	// ── Routes and signal clearances (Issue #1469) ────────────────────────
+
+	/**
+	 * Every live route as a [RouteReading], in route id order (Issue #1469). The live separators and
+	 * blocks never leave this method: blocks map to their section id through [sectionIdByBlock], the
+	 * table of the [blocks][SimulationSnapshot.blocks] facet, separators to their name.
+	 *
+	 * @throws IllegalStateException if a route holds a block outside the network graph
+	 */
+	private fun allRoutes(): List<RouteReading> =
+		heldRoutes().map { route ->
+			RouteReading(
+				routeId = RouteIds.format(route.id),
+				trainId = route.trainId,
+				fromName = separatorLabel(route.from),
+				toName = separatorLabel(route.to),
+				sectionIds =
+					route.blocks.map { block ->
+						checkNotNull(sectionIdByBlock[block]) {
+							"Route ${RouteIds.format(route.id)} of train ${route.trainId} holds block " +
+								"${blockId(block)}, which is not in this network's graph and has no section id"
+						}
+					},
+				entered = route.entered
+			)
+		}
+
+	/**
+	 * The train each semaphore's proceed aspect is cleared for, in [semaphoreCache] order (Issue #1469):
+	 * a per-semaphore read of `PathReservationService.signalClearedFor`, so the ledger never leaves the
+	 * kernel. A semaphore at STOP or with an unowned proceed aspect has no entry.
+	 */
+	private fun allSignalClearances(): List<SignalClearanceReading> {
+		val pathService = env.getRoutingServices().getPathReservationService()
+		return semaphoreCache.mapNotNull { sem ->
+			pathService.signalClearedFor(sem)?.let { SignalClearanceReading(sem.name, it) }
+		}
+	}
+
 	// ── Full snapshot ─────────────────────────────────────────────────────
 
 	/**
@@ -423,10 +479,10 @@ class DefaultNetworkPerceptionPort(
 	 * (0.1% of a 342 ms `shuntingLoop 300` run), so retaining the complete, thread-safe
 	 * snapshot is intentional.
 	 *
-	 * Calls each `allXxx()` bulk query in sequence, then samples the switches (Issue #1468) and reads
-	 * the open contentions (Issue #1470). Because kDisco runs on a single simulation thread, all the
-	 * calls observe the same simulation state — no events
-	 * interleave between them during a normal tick. The result is published via
+	 * Calls each `allXxx()` bulk query in sequence, then samples the switches (Issue #1468), reads
+	 * the open contentions (Issue #1470) and, last, the routes and signal clearances (Issue #1469).
+	 * Because kDisco runs on a single simulation thread, all the calls observe the same simulation
+	 * state — no events interleave between them during a normal tick. The result is published via
 	 * [latestCaptured] so off-thread [snapshot] callers see a consistent picture.
 	 *
 	 * [SimulationSnapshot.simTime] is set from [currentSimulationTime]; if called outside an
@@ -442,7 +498,9 @@ class DefaultNetworkPerceptionPort(
 				timetables = allTrainTimetables(),
 				trainPerceptions = allTrainPerceptions(),
 				switches = allSwitchReadings(),
-				contentions = allContentions()
+				contentions = allContentions(),
+				routes = allRoutes(),
+				signalClearances = allSignalClearances()
 			)
 		latestCaptured = captured
 		return captured

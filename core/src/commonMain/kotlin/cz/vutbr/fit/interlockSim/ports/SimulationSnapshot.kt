@@ -31,6 +31,8 @@ package cz.vutbr.fit.interlockSim.ports
  * | [trainPerceptions] | [NetworkPerceptionPort.allTrainPerceptions] | First-person perception of every active train |
  * | [switches]      | `DynamicRailSwitch.conf`/`locked`, `PathReservationRegistry.getSwitchOwner` | Position, lock and owner of every switch |
  * | [contentions]   | `RoutingServices.getContentionQuery()` | Which train waits for which section, held by whom |
+ * | [routes]        | `PathReservationRegistry.heldRoutes` | Every live route: id, owner, ends, sections, entered |
+ * | [signalClearances] | `PathReservationService.signalClearedFor` | Which train each proceed signal is cleared for |
  *
  * ## Design note
  *
@@ -71,6 +73,11 @@ package cz.vutbr.fit.interlockSim.ports
  *   which track section ([ContentionReading.sectionId], the join key to [blocks]) and which train
  *   holds it (Issue #1470, Goal 9B SP4.4). Values only, never the live `DynamicTrackBlock`.
  *   Defaults to [emptyList]: a snapshot built by hand, or before the first capture, has none.
+ * @property routes  Every live route, in ascending route id (grant) order, including the routes of
+ *   queued and exited trains (Issue #1469). A train's held routes are `routes.filter { it.trainId == t }`.
+ *   Values only. Defaults to [emptyList].
+ * @property signalClearances  One entry per semaphore that shows an allowing aspect cleared for a
+ *   train by the reservation flow, in the order of [semaphores] (Issue #1469). Defaults to [emptyList].
  *
  * @since Issue #543 (SP0.4 — Goal 10 observable simulation state)
  */
@@ -82,7 +89,9 @@ data class SimulationSnapshot(
 	val timetables: List<TimetableReading>,
 	val trainPerceptions: List<TrainPerceptionReading> = emptyList(),
 	val switches: List<SwitchReading> = emptyList(),
-	val contentions: List<ContentionReading> = emptyList()
+	val contentions: List<ContentionReading> = emptyList(),
+	val routes: List<RouteReading> = emptyList(),
+	val signalClearances: List<SignalClearanceReading> = emptyList()
 ) {
 	// ── Map-backed lookups (#967) ──────────────────────────────────────────
 	//
