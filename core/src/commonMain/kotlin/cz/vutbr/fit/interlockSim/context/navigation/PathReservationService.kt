@@ -313,6 +313,25 @@ interface PathReservationService :
 			val heldTarget: String,
 			val reason: String
 		) : ReservationResult()
+
+		/**
+		 * A [PlannedRoute] whose precondition no longer holds at the drain (Issue #1465, SP3.10): the
+		 * origin, a section, a switch or the route itself changed between the snapshot the request was
+		 * planned on and the drain. Returned only by [reservePlannedPath], before anything is reserved,
+		 * locked, cleared or merged, so nothing is rolled back. Not contention: nothing is recorded as
+		 * blocked.
+		 *
+		 * @property snapshotTick N, copied from the plan
+		 * @property drainTick D, copied from the plan
+		 * @property change the first unmet precondition
+		 * @property reason English text naming N, D and the change
+		 */
+		data class PreconditionChanged(
+			val snapshotTick: Long,
+			val drainTick: Long,
+			val change: PreconditionChange,
+			val reason: String
+		) : ReservationResult()
 	}
 
 	/**
@@ -430,6 +449,33 @@ interface PathReservationService :
 		start: DynamicPathSeparator,
 		target: DynamicPathSeparator,
 		maxDepth: Int = DEFAULT_MAX_PATH_DEPTH
+	): ReservationResult
+
+	/**
+	 * [reservePath] for a request planned on an earlier snapshot (Issue #1465, SP3.10): the only kernel
+	 * entry that takes a [PlannedRoute].
+	 *
+	 * It runs what [reservePath] runs (the route-request announcement and the stale-holding expiry), then,
+	 * after the two non-oriented endpoint guards and before the contiguity guard, re-checks the plan
+	 * against live state in this order: the origin is contiguous with the train, each planned section is
+	 * free or the train's own, each planned switch carries no live foreign claim and no lock in another
+	 * position that the commit would not take back. The first unmet condition answers
+	 * [ReservationResult.PreconditionChanged] with the plan's ticks; nothing is touched. Otherwise only
+	 * the planned section sequence is a candidate: if it is not among the live candidates of
+	 * ([start], [target]) the answer is a [ReservationResult.PreconditionChanged] of kind
+	 * [PreconditionChangeKind.ROUTE]; it never falls back to another route. The steps after the re-check
+	 * still refuse on what they guard, with their own results.
+	 *
+	 * @param trainId the requesting train
+	 * @param start the route origin
+	 * @param target the route target
+	 * @param planned the plan, resolved to live elements
+	 */
+	fun reservePlannedPath(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		planned: PlannedRoute
 	): ReservationResult
 
 	/**

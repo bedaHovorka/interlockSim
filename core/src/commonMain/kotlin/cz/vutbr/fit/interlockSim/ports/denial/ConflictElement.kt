@@ -33,7 +33,13 @@ enum class ConflictKind {
 	ENDPOINT,
 
 	/** A route, named by the route id the dispatcher sees (#1483). */
-	ROUTE
+	ROUTE,
+
+	/**
+	 * A track section of a planned route, named by its sectionId (`BlockOccupancyReading.sectionId`,
+	 * Issue #1467), never by the stable block id of [BLOCK] (Issue #1465).
+	 */
+	SECTION
 }
 
 /**

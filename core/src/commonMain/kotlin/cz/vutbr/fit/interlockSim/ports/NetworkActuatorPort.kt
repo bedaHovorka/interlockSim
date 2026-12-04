@@ -116,6 +116,25 @@ interface NetworkActuatorPort {
 		trainName: String,
 		fromEndpointName: String,
 		toEndpointName: String
+	): RouteRequestResult = requestRoute(trainName, fromEndpointName, toEndpointName, null)
+
+	/**
+	 * [requestRoute] for a command planned on an earlier snapshot (Issue #1465, SP3.10): the one body every
+	 * implementation provides; the three-argument form calls it with `null`.
+	 *
+	 * `null` [recheck] is today's behaviour, unchanged. With a [RouteRecheck], the simulation-backed port
+	 * resolves the precondition's names (origin, sections, switches) and asks the kernel to re-check them
+	 * against live state at the drain before anything is touched; a condition no longer met, or a name that
+	 * resolves to nothing, answers [RouteRequestResult.PreconditionChanged] carrying N and D. Only the
+	 * planned route is granted, never another one.
+	 *
+	 * @param recheck the precondition the command was planned on and the drain tick; `null` for none
+	 */
+	fun requestRoute(
+		trainName: String,
+		fromEndpointName: String,
+		toEndpointName: String,
+		recheck: RouteRecheck?
 	): RouteRequestResult
 
 	/**
@@ -628,6 +647,42 @@ sealed class RouteRequestResult {
 	) : Denied() {
 		init {
 			requireCode(DenialCode.UNRESOLVED_TRAIN)
+		}
+	}
+
+	/**
+	 * A route command planned on snapshot [snapshotTick] whose precondition no longer holds at drain
+	 * [drainTick] (Issue #1465, SP3.10): the route origin, a section, a switch or the route itself
+	 * changed between N and D. Nothing was reserved, locked, cleared or merged. Class `REPLAN`: the
+	 * identical command carrying the same N fails until the planner re-plans on a fresh snapshot.
+	 *
+	 * Produced only by [NetworkActuatorPort.requestRoute] with a [RouteRecheck]; a request without one
+	 * never gets it.
+	 *
+	 * @property trainName The requesting train.
+	 * @property fromEndpointName The requested origin name.
+	 * @property toEndpointName The requested target name.
+	 * @property snapshotTick N, the tick the command was planned on.
+	 * @property drainTick D, the tick of the drain.
+	 * @property denial `PRECONDITION_CHANGED`, a [Denial.PreconditionChanged] with the same N and D and the
+	 *   changed element as `conflictAt`. No default: there is no field to derive the element from.
+	 * @since Issue #1465
+	 */
+	data class PreconditionChanged(
+		val trainName: String,
+		val fromEndpointName: String,
+		val toEndpointName: String,
+		val snapshotTick: Long,
+		val drainTick: Long,
+		override val denial: Denial
+	) : Denied() {
+		init {
+			requireCode(DenialCode.PRECONDITION_CHANGED)
+			val typed = denial as? Denial.PreconditionChanged
+			require(typed != null) { "PreconditionChanged carries a Denial.PreconditionChanged, not $denial" }
+			require(typed.n == snapshotTick && typed.d == drainTick) {
+				"The denial's ticks (n=${typed.n}, d=${typed.d}) differ from the result's ($snapshotTick, $drainTick)"
+			}
 		}
 	}
 }
