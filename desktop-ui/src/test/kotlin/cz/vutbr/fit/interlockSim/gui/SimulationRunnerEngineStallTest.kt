@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
+import cz.vutbr.fit.interlockSim.gui.SimulationController.SimulationStatus.STOPPED
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
@@ -144,14 +145,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 				}
 			)
 		val stopped = CountDownLatch(1)
-		val controller =
-			SimulationController(onStateChanged = {
-				if (it ==
-					SimulationController.SimulationStatus.STOPPED
-				) {
-					stopped.countDown()
-				}
-			})
+		val controller = SimulationController(onStateChanged = { if (it == STOPPED) stopped.countDown() })
 		val wiring = SimulationRunWiring(DispatcherControlPanel(), MetricsDashboardPanel(), ConflictResolutionPanel(), null)
 		try {
 			wiring.stageRunName(example)
@@ -164,6 +158,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			assertThat(controller.lastRunAbandonedAt, name = "a returned run is not abandoned").isNull()
 			wiring.finishRun(RunEndCause.ENGINE_STALLED, null, controller.lastRunAbandonedAt)
 		} finally {
+			controller.stop()
 			wiring.stopDashboard(manual = false)
 			context.close()
 		}
@@ -173,6 +168,44 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 		assertThat(written.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "the WATCHDOG act")
 			.isEqualTo(1L)
 		assertThat(written.railwayOutcome.endTime, name = "the run record's end time").isEqualTo(context.lastRunEndTime)
+	}
+
+	@Test
+	fun `an abandoned run publishes its abandon time through the controller`() {
+		val example = ExampleNames.MULTI_TRAIN_LOOP
+		val context =
+			checkNotNull(get<ExampleRegistry>().examples[example])(
+				get<SimulationContextFactory>(),
+				arrayOf("example", example, END_TIME)
+			) as DefaultSimulationContext
+		val spin = FaultInjectionProcessFixture.spinAt(SPIN_AT)
+		val spinningThread = AtomicReference<Thread>()
+		spin.onStall = { spinningThread.set(Thread.currentThread()) }
+		context.setMainProcess(StallStartingMainProcess(spin))
+		val fakeNanos = AtomicLong(0L)
+		context.runHarnessSettings =
+			RunHarnessSettings(
+				clock = { fakeNanos.get() },
+				ticker = {
+					delay(1L)
+					if (spin.stalled) fakeNanos.addAndGet(STEP_NANOS)
+				}
+			)
+		val stopped = CountDownLatch(1)
+		val controller = SimulationController(onStateChanged = { if (it == STOPPED) stopped.countDown() })
+		try {
+			controller.start(context)
+			assertThat(stopped.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run ended").isTrue()
+			val failure = controller.lastRunFailure
+			assertThat(failure is EngineStalledException, name = "failure $failure").isTrue()
+			assertThat(controller.lastRunAbandonedAt, name = "the published abandon time")
+				.isEqualTo((failure as EngineStalledException).simTime)
+		} finally {
+			controller.stop()
+			spin.release()
+			spinningThread.get()?.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
+			context.close()
+		}
 	}
 
 	@Test

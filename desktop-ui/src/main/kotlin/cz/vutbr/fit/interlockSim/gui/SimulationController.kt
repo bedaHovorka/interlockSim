@@ -315,6 +315,8 @@ internal class SimulationController(
 		// MANUAL_STOP, and — pre-existing — the monitor's `runner === newRunner` guard can pass
 		// inside stop()'s r.stop() → runner = null tail and publish an interrupt-surfaced failure
 		// as PROCESS_FAILED for a run the user stopped (full record with the controller).
+		// The two separate volatile reads of lastFailure and abandonedAt can see an abandon land between them
+		// (the real fix, if ever wanted, is one immutable pair).
 		val capturedRunnerFailure = r.lastFailure
 		val capturedAbandonedAt = r.abandonedAt
 		cleanupSpeedListener(r)

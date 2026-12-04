@@ -1436,9 +1436,7 @@ open class DefaultSimulationContext(
 
 		// Use factory to create worker for each InOut
 		// Reuse dynamic wrappers from getInOuts() (already initialized above)
-		for (dynamicInOut in getInOuts()) {
-			workers[dynamicInOut] = processFactory.createInOutWorker(this, dynamicInOut)
-		}
+		getInOuts().associateWithTo(workers) { processFactory.createInOutWorker(this, it) }
 
 		val sim =
 			Simulation.create {
@@ -1481,16 +1479,12 @@ open class DefaultSimulationContext(
 		} catch (e: DiscoException) {
 			// A kernel-level failure must not shadow the recorded process failure (PR #1419): the
 			// wrapped SimulationException would make headless report a failed run as NOT_STARTED.
-			val failure = processFailure ?: kernelFailureOf(e)
-			runFailure = failure
-			throw failure
+			throw (processFailure ?: kernelFailureOf(e)).also { runFailure = it }
 		} catch (e: EngineStalledException) {
 			// The guard fired and the cancelled kernel threw instead of returning (Issue #1485): still a watchdog
 			// stop, so the end-time marker, the liveness flag and the stop cause are set as on the normal path.
 			endRunByWatchdog(WatchdogStopCause.ENGINE_STALLED)
-			val failure = processFailure ?: e
-			runFailure = failure
-			throw failure
+			throw (processFailure ?: e).also { runFailure = it }
 		} catch (t: Throwable) {
 			runFailure = t
 			throw t
