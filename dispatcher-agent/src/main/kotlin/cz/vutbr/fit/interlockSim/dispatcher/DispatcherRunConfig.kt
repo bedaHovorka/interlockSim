@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import io.github.oshai.kotlinlogging.KotlinLogging
 
@@ -110,6 +111,16 @@ private val logger = KotlinLogging.logger {}
  *   in simulated seconds: a run in which some train has actionable work and no command is carried out for
  *   longer ends as `DISPATCHER_IDLE`. Defaults to [DEFAULT_IDLE_BOUND_SIM_SECONDS]; the #1445 model profile
  *   later replaces it. A non-positive or non-finite value is rejected like any malformed value.
+ * @property watchdogEngineLiveness Whether the run watchdog's engine-liveness trigger (Issue #1485, trigger 1) is
+ *   armed; the off switch exists for debugger sessions, where a breakpoint freezes simulated time.
+ * @property watchdogMargin Factor on the run's pace in trigger 1's budget (ruling R1: 1.5).
+ * @property watchdogFloorSeconds Fixed wall-time allowance of trigger 1's budget (ruling R1: 120 s).
+ * @property watchdogFloorSecondsPerSimSecond Wall-time allowance per simulated second of trigger 1's budget (ruling
+ *   R1: 0.05 s).
+ * @property watchdogGraceSeconds Wall time a run cancelled by trigger 1 has to return before the minimal run JSON
+ *   is written and the process exits with code 3 (ruling R1: 10 s).
+ *   The five watchdog defaults equal `WatchdogSettings.DEFAULT` of `:core` (pinned by `WatchdogDefaultsParityTest`);
+ *   a negative or non-finite value is rejected like any malformed value.
  *
  * @since Issue #847 (SP2c.24 — headless N-run sweep driver and parameter grid);
  *   `inferenceTimeoutSeconds` added in Issue #893 iteration 2; `promptVariant` added in Issue #834
@@ -127,7 +138,12 @@ data class DispatcherRunConfig(
 	val promptVariant: PromptVariant = DEFAULT_PROMPT_VARIANT,
 	val circuitBreakerFailureThreshold: Int = DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
 	val circuitBreakerCooldownSeconds: Double = DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
-	val idleBoundSimSeconds: Double = DEFAULT_IDLE_BOUND_SIM_SECONDS
+	val idleBoundSimSeconds: Double = DEFAULT_IDLE_BOUND_SIM_SECONDS,
+	val watchdogEngineLiveness: Boolean = DEFAULT_WATCHDOG_ENGINE_LIVENESS,
+	val watchdogMargin: Double = DEFAULT_WATCHDOG_MARGIN,
+	val watchdogFloorSeconds: Double = DEFAULT_WATCHDOG_FLOOR_SECONDS,
+	val watchdogFloorSecondsPerSimSecond: Double = DEFAULT_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND,
+	val watchdogGraceSeconds: Double = DEFAULT_WATCHDOG_GRACE_SECONDS
 ) {
 	init {
 		require(tickPeriodMs >= 0) { "tickPeriodMs must be >= 0, was $tickPeriodMs" }
@@ -145,7 +161,19 @@ data class DispatcherRunConfig(
 		require(idleBoundSimSeconds > 0 && idleBoundSimSeconds.isFinite()) {
 			"idleBoundSimSeconds must be > 0 and finite, was $idleBoundSimSeconds"
 		}
+		// The watchdog values are checked by WatchdogSettings itself.
+		watchdogSettings()
 	}
+
+	/** The engine-liveness trigger's settings of this configuration (Issue #1485), for the run harness. */
+	fun watchdogSettings(): WatchdogSettings =
+		WatchdogSettings(
+			engineLiveness = watchdogEngineLiveness,
+			margin = watchdogMargin,
+			floorSeconds = watchdogFloorSeconds,
+			floorSecondsPerSimSecond = watchdogFloorSecondsPerSimSecond,
+			graceSeconds = watchdogGraceSeconds
+		)
 
 	companion object {
 		/** Property-name prefix for every knob this class reads. */
@@ -163,6 +191,11 @@ data class DispatcherRunConfig(
 		const val PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD: String = "${PREFIX}circuitBreakerFailureThreshold"
 		const val PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS: String = "${PREFIX}circuitBreakerCooldownSeconds"
 		const val PROP_IDLE_BOUND_SIM_SECONDS: String = "${PREFIX}idleBoundSimSeconds"
+		const val PROP_WATCHDOG_ENGINE_LIVENESS: String = "${PREFIX}watchdogEngineLiveness"
+		const val PROP_WATCHDOG_MARGIN: String = "${PREFIX}watchdogMargin"
+		const val PROP_WATCHDOG_FLOOR_SECONDS: String = "${PREFIX}watchdogFloorSeconds"
+		const val PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND: String = "${PREFIX}watchdogFloorSecondsPerSimSecond"
+		const val PROP_WATCHDOG_GRACE_SECONDS: String = "${PREFIX}watchdogGraceSeconds"
 
 		/**
 		 * No enforced spacing. The snapshot signal already paces the driver at one cycle per
@@ -198,6 +231,22 @@ data class DispatcherRunConfig(
 		/** Matches [cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS] (Issue #1485, ruling R2). */
 		const val DEFAULT_IDLE_BOUND_SIM_SECONDS: Double =
 			cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
+
+		/** Matches [WatchdogSettings.DEFAULT_ENGINE_LIVENESS] (Issue #1485, ruling R4). */
+		const val DEFAULT_WATCHDOG_ENGINE_LIVENESS: Boolean = WatchdogSettings.DEFAULT_ENGINE_LIVENESS
+
+		/** Matches [WatchdogSettings.DEFAULT_MARGIN] (Issue #1485, ruling R1). */
+		const val DEFAULT_WATCHDOG_MARGIN: Double = WatchdogSettings.DEFAULT_MARGIN
+
+		/** Matches [WatchdogSettings.DEFAULT_FLOOR_SECONDS] (Issue #1485, ruling R1). */
+		const val DEFAULT_WATCHDOG_FLOOR_SECONDS: Double = WatchdogSettings.DEFAULT_FLOOR_SECONDS
+
+		/** Matches [WatchdogSettings.DEFAULT_FLOOR_SECONDS_PER_SIM_SECOND] (Issue #1485, ruling R1). */
+		const val DEFAULT_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND: Double =
+			WatchdogSettings.DEFAULT_FLOOR_SECONDS_PER_SIM_SECOND
+
+		/** Matches [WatchdogSettings.DEFAULT_GRACE_SECONDS] (Issue #1485, ruling R1). */
+		const val DEFAULT_WATCHDOG_GRACE_SECONDS: Double = WatchdogSettings.DEFAULT_GRACE_SECONDS
 
 		/** Matches [cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker.DEFAULT_COOLDOWN_SECONDS]. */
 		const val DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS: Double =
@@ -272,8 +321,37 @@ data class DispatcherRunConfig(
 						resolveRaw(PROP_IDLE_BOUND_SIM_SECONDS, properties, fileProperties),
 						PROP_IDLE_BOUND_SIM_SECONDS,
 						DEFAULT_IDLE_BOUND_SIM_SECONDS
-					) { it.toDoubleOrNull()?.takeIf { parsed -> parsed > 0 && parsed.isFinite() } }
+					) { it.toDoubleOrNull()?.takeIf { parsed -> parsed > 0 && parsed.isFinite() } },
+				watchdogEngineLiveness =
+					parseOrDefault(
+						resolveRaw(PROP_WATCHDOG_ENGINE_LIVENESS, properties, fileProperties),
+						PROP_WATCHDOG_ENGINE_LIVENESS,
+						DEFAULT_WATCHDOG_ENGINE_LIVENESS
+					) { it.trim().toBooleanStrictOrNull() },
+				watchdogMargin = nonNegative(PROP_WATCHDOG_MARGIN, DEFAULT_WATCHDOG_MARGIN, properties, fileProperties),
+				watchdogFloorSeconds =
+					nonNegative(PROP_WATCHDOG_FLOOR_SECONDS, DEFAULT_WATCHDOG_FLOOR_SECONDS, properties, fileProperties),
+				watchdogFloorSecondsPerSimSecond =
+					nonNegative(
+						PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND,
+						DEFAULT_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND,
+						properties,
+						fileProperties
+					),
+				watchdogGraceSeconds =
+					nonNegative(PROP_WATCHDOG_GRACE_SECONDS, DEFAULT_WATCHDOG_GRACE_SECONDS, properties, fileProperties)
 			)
+
+		/** A non-negative, finite double setting of the precedence chain; anything else falls back to [fallback]. */
+		private fun nonNegative(
+			propertyName: String,
+			fallback: Double,
+			properties: (String) -> String?,
+			fileProperties: (String) -> String?
+		): Double =
+			parseOrDefault(resolveRaw(propertyName, properties, fileProperties), propertyName, fallback) {
+				it.toDoubleOrNull()?.takeIf { parsed -> parsed >= 0 && parsed.isFinite() }
+			}
 
 		/**
 		 * Resolves the raw string for [propertyName]: the system property if present and

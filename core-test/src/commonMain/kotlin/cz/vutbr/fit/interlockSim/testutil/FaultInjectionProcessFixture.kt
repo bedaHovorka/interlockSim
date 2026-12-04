@@ -85,6 +85,21 @@ class FaultInjectionProcessFixture(
 	companion object {
 		const val DEFAULT_NAME = "fault-injection"
 
+		/**
+		 * The cooperative spin variant (Issue #1485): a process that stops returning at [stallAt] and checks for
+		 * cancellation in its loop, so cancelling the run job ends it. See [StallingProcessFixture].
+		 */
+		fun stuckAt(stallAt: Double): StallingProcessFixture =
+			StallingProcessFixture(stallAt, StallingProcessFixture.Mode.STUCK)
+
+		/**
+		 * The non-cooperative spin variant (Issue #1485): a process that stops returning at [stallAt] and neither
+		 * suspends nor checks for cancellation; only a process exit ends it. Forked child processes only. See
+		 * [StallingProcessFixture].
+		 */
+		fun spinAt(stallAt: Double): StallingProcessFixture =
+			StallingProcessFixture(stallAt, StallingProcessFixture.Mode.SPIN)
+
 		/** The default fault: a [SimulationException] with FATAL severity whose message names [name]. */
 		fun defaultFault(name: String): SimulationException =
 			SimulationException(Severity.FATAL, "Fault injected into process $name", null, null)

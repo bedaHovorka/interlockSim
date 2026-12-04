@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
+import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
@@ -494,6 +495,56 @@ class RunRecordJsonWriterTest {
 		assertThat(commitRefusals.size, name = "commit refusal codes").isEqualTo(COMMIT_REFUSAL_CODES)
 		assertThat(json.getValue("staleRefusals").jsonPrimitive.long, name = "staleRefusals").isEqualTo(0L)
 		assertThat(json.getValue("denials").jsonArray.size, name = "denials").isEqualTo(0)
+	}
+
+	@Test
+	fun `the minimal run JSON of an engine stall carries its cause and stall time and identity and watchdog act`() {
+		val latest =
+			MetricsSnapshot(
+				time = 42.0,
+				conflictCount = 1,
+				completedTrains = 2,
+				throughput = 0.0,
+				totalWaitSeconds = 0.0,
+				averageWaitSeconds = 0.0,
+				occupiedBlocks = 0,
+				totalBlocks = 0,
+				utilization = 0.0,
+				unresolvedAtRunEndCount = 3
+			)
+
+		val json =
+			parse(
+				RunRecordJsonWriter.engineStalledJson(
+					StalledRun("native-run-1", ExampleNames.CERVENY_UJEZD, simTime = 42.0, latest, capacityShownToDispatcher = 2)
+				)
+			)
+
+		assertThat(json.getValue("runId").jsonPrimitive.content).isEqualTo("native-run-1")
+		assertThat(json.getValue("arm").jsonPrimitive.content).isEqualTo(RunRecordJsonWriter.ARM_RULE_BASED)
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
+		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
+		val outcome = json.getValue("railwayOutcome").jsonObject
+		assertThat(outcome.getValue("endTime").jsonPrimitive.content).isEqualTo("42.0")
+		assertThat(outcome.getValue("endTimeReached").jsonPrimitive.boolean).isEqualTo(false)
+		assertThat(outcome.getValue("journeysCompleted").jsonPrimitive.long).isEqualTo(2L)
+		assertThat(outcome.getValue("unresolvedAtRunEnd").jsonPrimitive.long).isEqualTo(3L)
+		assertThat(outcome.containsKey("trainsExited"), name = "an unmeasured figure").isEqualTo(false)
+		assertThat(
+			json
+				.getValue("actionsByAuthor")
+				.jsonObject
+				.getValue("WATCHDOG")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
+		assertThat(
+			json
+				.getValue("countedAutomatics")
+				.jsonObject
+				.getValue("WATCHDOG_STOP")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
+		assertThat(json.getValue("processFailure"), name = "process failure").isEqualTo(JsonNull)
 	}
 
 	private companion object {

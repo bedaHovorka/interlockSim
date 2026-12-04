@@ -309,6 +309,20 @@ class DefaultDispatcherRunRecorder(
 		updateOfferState(record)
 	}
 
+	/** Issue #1485: this run's identity, read from the watchdog's thread (immutable fields and an atomic). */
+	override fun engineStalledSnapshot(
+		simTime: Double,
+		railwayOutcome: RailwayOutcome
+	): DispatcherRunSnapshot =
+		cz.vutbr.fit.interlockSim.dispatcher.planner.engineStalledSnapshot(
+			runId,
+			arm,
+			params,
+			simTime,
+			railwayOutcome,
+			commandSource.get() ?: CommandSource.forArm(arm, params.model)
+		)
+
 	/**
 	 * Applies [record]'s whole NEXT SECTION offer state inside one [offerStateLock] critical
 	 * section — the three sums and the measured flag (Issue #1302), the failure count of a count

@@ -47,6 +47,22 @@ class SemiAutoApprovalGatewayTest {
 	}
 
 	@Test
+	fun approvalIsOpenOnlyWhileTheApproverDecides() {
+		val gateway = SemiAutoApprovalGateway()
+		var openWhileDeciding: Boolean? = null
+		gateway.setApprover {
+			openWhileDeciding = gateway.isApprovalOpen()
+			true
+		}
+
+		assertThat(gateway.isApprovalOpen(), "before").isFalse()
+		gateway.approve(DispatchDecision.ApproveTrain("T1"))
+
+		assertThat(openWhileDeciding, "while the approver decides").isEqualTo(true)
+		assertThat(gateway.isApprovalOpen(), "after").isFalse()
+	}
+
+	@Test
 	fun setApprover_returningTrue_approvesDecision() {
 		val gateway = SemiAutoApprovalGateway()
 		gateway.setApprover { true }

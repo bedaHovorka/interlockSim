@@ -20,6 +20,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
@@ -205,7 +206,8 @@ class AiSweepDriverTest {
 	fun crashIsRecorded() {
 		val runner =
 			RecordingRunner(
-				behaviour = { SweepProcessResult(exitCode = 3, timedOut = false) },
+				// A JVM abort; exit 3 is the run watchdog's engine stall (Issue #1485), see below.
+				behaviour = { SweepProcessResult(exitCode = JVM_ABORT_EXIT_CODE, timedOut = false) },
 				writesSnapshot = false
 			)
 		val summary = driverWith(runner).run(grid(repeat = 1), outputRoot, mainClass)
@@ -215,6 +217,33 @@ class AiSweepDriverTest {
 		val snapshot = written.single()
 		assertThat(snapshot.endCause).isEqualTo(RunEndCause.CRASH)
 		assertBreakerAndLatencyNotRecorded(snapshot)
+	}
+
+	@Test
+	@DisplayName("Issue #1485: a child that exits 3 without a run JSON is written as ENGINE_STALLED")
+	fun engineStallWithoutJsonIsRecordedAsEngineStalled() {
+		val runner =
+			RecordingRunner(
+				behaviour = { SweepProcessResult(exitCode = ENGINE_STALLED_EXIT_CODE, timedOut = false) },
+				writesSnapshot = false
+			)
+		val summary = driverWith(runner).run(grid(repeat = 1), outputRoot, mainClass)
+
+		assertThat(summary.failed).isEqualTo(1)
+		val snapshot = DefaultRunSnapshotStore(outputRoot).readAll(outputRoot).single()
+		assertThat(snapshot.endCause).isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(snapshot.completedNaturally).isFalse()
+	}
+
+	@Test
+	@DisplayName("Issue #1485: a child that exits 3 after writing its run JSON keeps its own ENGINE_STALLED record")
+	fun engineStallWithJsonKeepsTheChildRecord() {
+		driverWith(runnerWritingLogAndSnapshot("stalled\n", RunEndCause.ENGINE_STALLED, exitCode = ENGINE_STALLED_EXIT_CODE))
+			.run(grid(repeat = 1), outputRoot, mainClass)
+
+		val written = DefaultRunSnapshotStore(outputRoot).readAll(outputRoot)
+		assertThat(written).hasSize(1)
+		assertThat(written.single().endCause).isEqualTo(RunEndCause.ENGINE_STALLED)
 	}
 
 	/**
@@ -326,6 +355,11 @@ class AiSweepDriverTest {
 	 * and exits with [exitCode] — exit 1 with [RunEndCause.TERMINATED_EARLY] is the shape `Main`
 	 * produces when the kDisco queue drains early (Issue #909).
 	 */
+	private companion object {
+		/** The exit code of a JVM that aborted (134), a crash with no run JSON. */
+		const val JVM_ABORT_EXIT_CODE = 134
+	}
+
 	private fun runnerWritingLogAndSnapshot(
 		logContent: String,
 		endCause: RunEndCause = RunEndCause.NATURAL_COMPLETION,

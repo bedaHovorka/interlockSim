@@ -303,6 +303,7 @@ class Frame internal constructor(
 				val runFailure = simulationController.lastRunFailure
 				val runEndCause = RunFailureEnd.guiRunEndCause(simulationController.lastStopWasNatural, runFailure)
 				val processFailure = (runFailure as? ProcessFailedException)?.processFailure
+				val stalledAt = simulationController.lastRunAbandonedAt
 				val finalPacedTime = simulationController.lastRunFinalPacedTime
 				runOnEdt {
 					when (state) {
@@ -346,7 +347,7 @@ class Frame internal constructor(
 							// why the read is race-free with respect to which thread produced this
 							// STOPPED transition (manual stop() vs. the monitor thread's natural
 							// completion path both reach the identical STOPPED emission here).
-							runWiring.finishRun(runEndCause, processFailure)?.let { endedCause ->
+							runWiring.finishRun(runEndCause, processFailure, stalledAt)?.let { endedCause ->
 								statusBar.setStarvedIndicator(endedCause == RunEndCause.STARVED)
 							}
 						}

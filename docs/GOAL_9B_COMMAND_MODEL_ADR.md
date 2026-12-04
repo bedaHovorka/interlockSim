@@ -521,6 +521,16 @@ the buffer. A threaded CI run cannot choose N either. So #1480 adds a **test-onl
 - **Idle-work trigger:** checked on the simulation thread at the control step. It ends the run from that thread
   (a same-thread end, not a cross-thread `stop()`), so the verdict replays.
 - The mechanism and the grace value are decided in #1485.
+- **As built (#1485 PR B, traffic-simulation-expert ruling R1 and R5).** Two refinements of the text above:
+  - The budget is summed over the simulated time reached so far,
+    `floor + Σ (floorPerSimSecond + margin × pace) × Δsim` (120 s, 0.05 s, 1.5), not taken over the end time, and
+    the trigger fires only at a check at which simulated time did not advance. A slow run that still advances is
+    not dead; the sweep's per-run timeout remains the stop for slowness.
+  - The order is Cancel -> Wait (grace, 10 s) -> Write JSON -> Exit (code 3). The run JSON is written at grace
+    expiry, not at the fire: a run that returns within the grace period writes its full JSON through the normal
+    path (end cause `ENGINE_STALLED`), and an early write would leave two files for one run. There is no thread
+    interrupt. The guard is `EngineLivenessGuard` in `context.watchdog`; `NoCrossThreadSimulationStopArchitectureTest`
+    is the test of the no-cross-thread-stop rule.
 
 **Rule for #1485, so its tests are not flaky (QA 5).**
 - The watchdog reads the wall clock only through an injected time source.
