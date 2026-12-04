@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.persistence
 
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
@@ -43,6 +44,8 @@ import kotlin.uuid.Uuid
  *   Issue #1112); `null` when no process failed.
  * @property engineRetryBound Whether the kernel's integration retry bound ended the run
  *   (`EngineRetryBoundException`, Issue #1112).
+ * @property watchdogStop The run watchdog's cause when it ended the run (`WatchdogStopException.stopCause`,
+ *   Issue #1485); `null` when it did not.
  */
 data class RecordedRun(
 	val record: RunRecord,
@@ -50,7 +53,8 @@ data class RecordedRun(
 	val example: String?,
 	val requestedEndTime: Double?,
 	val processFailure: ProcessFailure? = null,
-	val engineRetryBound: Boolean = false
+	val engineRetryBound: Boolean = false,
+	val watchdogStop: WatchdogStopCause? = null
 )
 
 /**
@@ -79,7 +83,8 @@ data class RecordedRun(
  *   dispatcher wiring records one; `wireSynchronousDispatcher` is the only one on the native target),
  *   otherwise `NO_DISPATCHER` — the rule of `DispatcherRunSummaries.withDispatcherArm`.
  * - **End cause** ([endCause]): `PROCESS_FAILED` when a simulation process died (Issue #1112, the main
- *   process included), `ENGINE_RETRY_BOUND` when the kernel's integration retry bound ended the run;
+ *   process included), `ENGINE_RETRY_BOUND` when the kernel's integration retry bound ended the run,
+ *   `ENGINE_STALLED` or `DISPATCHER_IDLE` when the run watchdog did (Issue #1485);
  *   otherwise `TERMINATED_EARLY` when the kernel clock stopped short of the horizon by more than
  *   max(1 s, 5 %) (`RunCompletionCheck`); otherwise `STARVED` when no train left the railway
  *   (`starvationAdjusted`), else `NATURAL_COMPLETION`. The snapshot's `processFailure` carries the failure.
@@ -91,7 +96,8 @@ data class RecordedRun(
  *   zero-valued keys. The exceptions are the keys of the clean-run rule (Issue #1476), which carry every key
  *   as the JVM does: `actionsByAuthor` holds the kernel's expiry acts under `EXPIRY`, `countedAutomatics`
  *   holds them by row, `silentCyclesByCause` is all zero, and `commandSource` is `RULE_BASED` or `NONE`
- *   with an empty name, by the arm.
+ *   with an empty name, by the arm. A run the watchdog ended adds its one act (Issue #1485): `WATCHDOG_STOP`
+ *   is `1` and so is the `WATCHDOG` author, as `DefaultDispatcherRunRecorder.finish` writes them.
  *
  * The file goes to `<runsRoot>/<arm in lower case>/<timestamp>-<run id>.json`, the layout of
  * `DefaultRunSnapshotStore.write`, written to `<name>.json.tmp` first and renamed into place.
@@ -100,7 +106,7 @@ data class RecordedRun(
  */
 object RunRecordJsonWriter {
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 19
+	const val SCHEMA_VERSION: Int = 20
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -179,6 +185,10 @@ object RunRecordJsonWriter {
 
 	private const val AUTHOR_EXPIRY: String = "EXPIRY"
 
+	private const val AUTHOR_WATCHDOG: String = "WATCHDOG"
+
+	private const val WATCHDOG_STOP_ROW: String = "WATCHDOG_STOP"
+
 	/** The arm of a run that wired the synchronous rule-based dispatcher. */
 	const val ARM_RULE_BASED: String = "RULE_BASED"
 
@@ -199,6 +209,12 @@ object RunRecordJsonWriter {
 
 	/** The kernel's integration retry bound ended the run (Issue #1112, kDisco#85). */
 	const val END_ENGINE_RETRY_BOUND: String = "ENGINE_RETRY_BOUND"
+
+	/** The engine-liveness trigger of the run watchdog ended the run (Issue #1485). */
+	const val END_ENGINE_STALLED: String = "ENGINE_STALLED"
+
+	/** The idle-work trigger of the run watchdog ended the run (Issue #1485). */
+	const val END_DISPATCHER_IDLE: String = "DISPATCHER_IDLE"
 
 	/** Shortfall tolerated as complete, as a fraction of the horizon (`RunCompletionCheck`). */
 	private const val TOLERANCE_FRACTION: Double = 0.05
@@ -225,13 +241,15 @@ object RunRecordJsonWriter {
 	fun arm(record: RunRecord): String = record.capacityShownToDispatcher?.let { ARM_RULE_BASED } ?: ARM_NO_DISPATCHER
 
 	/**
-	 * The end cause of [run]: [END_PROCESS_FAILED], [END_ENGINE_RETRY_BOUND], [END_NATURAL_COMPLETION],
-	 * [END_TERMINATED_EARLY] or [END_STARVED].
+	 * The end cause of [run]: [END_PROCESS_FAILED], [END_ENGINE_RETRY_BOUND], [END_ENGINE_STALLED],
+	 * [END_DISPATCHER_IDLE], [END_NATURAL_COMPLETION], [END_TERMINATED_EARLY] or [END_STARVED].
 	 */
 	fun endCause(run: RecordedRun): String =
 		when {
 			run.processFailure != null -> END_PROCESS_FAILED
 			run.engineRetryBound -> END_ENGINE_RETRY_BOUND
+			run.watchdogStop == WatchdogStopCause.ENGINE_STALLED -> END_ENGINE_STALLED
+			run.watchdogStop == WatchdogStopCause.DISPATCHER_IDLE -> END_DISPATCHER_IDLE
 			!reachedHorizon(run.record.endTime, run.requestedEndTime) -> END_TERMINATED_EARLY
 			run.record.trainsExited == 0 -> END_STARVED
 			else -> END_NATURAL_COMPLETION
@@ -308,7 +326,7 @@ object RunRecordJsonWriter {
 			put("runId", run.runId)
 			put("arm", arm(run.record))
 			put("params", ruleBasedParameters())
-			putDispatcherFigures(run.record)
+			putDispatcherFigures(run.record, watchdogActs(run))
 			put("completedNaturally", endCause == END_NATURAL_COMPLETION)
 			put("endCause", endCause)
 			put("railwayOutcome", railwayOutcome(run.record))
@@ -334,9 +352,11 @@ object RunRecordJsonWriter {
 				put("kind", if (arm(run.record) == ARM_RULE_BASED) SOURCE_RULE_BASED else SOURCE_NONE)
 				put("name", "")
 			}
-			put("countedAutomatics", countedAutomatics(run.record))
+			put("countedAutomatics", countedAutomatics(run.record, watchdogActs(run)))
 			putJsonObject("silentCyclesByCause") { SILENT_CYCLE_CAUSE_KEYS.forEach { put(it, 0L) } }
 			// Schema 18 (Issue #1112): the process failure that ended the run, `null` when none did.
+			// Schema 20 (Issue #1485): the end causes ENGINE_STALLED and DISPATCHER_IDLE; a watchdog stop is the
+			// WATCHDOG author's one act under the WATCHDOG_STOP row (countedAutomatics and actionsByAuthor above).
 			put("processFailure", processFailure(run.processFailure))
 		}
 	}
@@ -354,24 +374,39 @@ object RunRecordJsonWriter {
 
 	/**
 	 * The counted automatics of [record] by row (Issue #1476): the kernel's expiry acts. A run without a
-	 * dispatcher agent wires no orphan sweeper, no emergency path and no watchdog, so those rows are `0`.
+	 * dispatcher agent wires no orphan sweeper and no emergency path, so those rows are `0`; the watchdog row
+	 * holds [watchdogActs] (Issue #1485).
 	 */
-	private fun countedAutomatics(record: RunRecord): JsonObject {
+	private fun countedAutomatics(
+		record: RunRecord,
+		watchdogActs: Long
+	): JsonObject {
 		val counts =
 			mapOf(
-				"EXPIRY_WHOLE_HOLDING" to record.wholeHoldingExpiryActs,
-				"EXPIRY_OCCUPYING_TAIL" to record.tailExpiryActs,
-				"EXPIRY_ON_REQUEST" to record.requestExpiryActs
+				"EXPIRY_WHOLE_HOLDING" to record.wholeHoldingExpiryActs.toLong(),
+				"EXPIRY_OCCUPYING_TAIL" to record.tailExpiryActs.toLong(),
+				"EXPIRY_ON_REQUEST" to record.requestExpiryActs.toLong(),
+				WATCHDOG_STOP_ROW to watchdogActs
 			)
-		return buildJsonObject { COUNTED_AUTOMATIC_KEYS.forEach { put(it, (counts[it] ?: 0).toLong()) } }
+		return buildJsonObject { COUNTED_AUTOMATIC_KEYS.forEach { put(it, counts[it] ?: 0L) } }
 	}
+
+	/**
+	 * The watchdog's acts in [run] (Issue #1485): `1` when the watchdog's end cause won, else `0`. A process
+	 * failure or the engine retry bound outranks a stop in [endCause], and then the watchdog did not end the run.
+	 */
+	private fun watchdogActs(run: RecordedRun): Long =
+		if (endCause(run) == END_ENGINE_STALLED || endCause(run) == END_DISPATCHER_IDLE) 1L else 0L
 
 	/** The expiry acts of [record], the `EXPIRY` author's actions (Issue #1476). */
 	private fun expiryActs(record: RunRecord): Long =
 		(record.wholeHoldingExpiryActs + record.tailExpiryActs + record.requestExpiryActs).toLong()
 
 	/** What a dispatcher recorder holds after a run in which no dispatcher agent ticked. */
-	private fun JsonObjectBuilder.putDispatcherFigures(record: RunRecord) {
+	private fun JsonObjectBuilder.putDispatcherFigures(
+		record: RunRecord,
+		watchdogActs: Long
+	) {
 		put("totalTicks", 0L)
 		putJsonObject("ticksByOutcome") {}
 		putJsonObject("timeoutNoOpByCause") {}
@@ -386,7 +421,15 @@ object RunRecordJsonWriter {
 		put("validAt1", 0.0)
 		putAbsent("correctAt1", "oracleAgreementAt1", "latencyP50Ms", "latencyP95Ms", "latencyMaxMs")
 		putJsonObject("actionsByAuthor") {
-			AUTHOR_KEYS.forEach { put(it, if (it == AUTHOR_EXPIRY) expiryActs(record) else 0L) }
+			AUTHOR_KEYS.forEach {
+				val acts =
+					when (it) {
+						AUTHOR_EXPIRY -> expiryActs(record)
+						AUTHOR_WATCHDOG -> watchdogActs
+						else -> 0L
+					}
+				put(it, acts)
+			}
 		}
 		put("unattributedApplies", 0L)
 		put("terminalFallbackEngaged", false)

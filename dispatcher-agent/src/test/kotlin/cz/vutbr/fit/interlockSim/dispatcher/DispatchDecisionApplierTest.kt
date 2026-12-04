@@ -17,13 +17,18 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
@@ -665,14 +670,65 @@ class DispatchDecisionApplierTest {
 			verify(exactly = 1) { networkActuator.setSignalAspect("zA", Signal.FREE, "T1") }
 		}
 
-		@Test
-		@DisplayName("SetSignalAspect false result (e.g. constant semaphore) does not throw")
-		fun setSignalAspect_falseResult_doesNotThrow() {
-			every { networkActuator.setSignalAspect(any(), any(), any()) } returns false
-			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zC", Signal.STOP)), ActionAuthor.LLM)
+		private fun outcomeOf(decision: DispatchDecision): ActionOutcome {
+			val outcomes = mutableListOf<ActionOutcome>()
+			val queue = ActuatorCommandQueue()
+			val applier =
+				DispatchDecisionApplier(
+					queue = queue,
+					networkActuator = networkActuator,
+					onApproveTrain = onApproveTrain,
+					actionOutcomeSink = ActionOutcomeSink { outcomes += it }
+				)
+			queue.postAll(listOf(decision), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
+
+			return outcomes.single()
+		}
+
+		@Test
+		@DisplayName("SetSignalAspect false result (e.g. constant semaphore) is a refusal, not a carried-out command")
+		fun setSignalAspect_falseResult_isRefused() {
+			every { networkActuator.setSignalAspect(any(), any(), any()) } returns false
+
+			val outcome = outcomeOf(DispatchDecision.SetSignalAspect("zC", Signal.STOP))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
+			assertThat(outcome.denial?.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		}
+
+		@Test
+		@DisplayName("SetSignalAspect true result is an APPLIED command")
+		fun setSignalAspect_trueResult_isApplied() {
+			every { networkActuator.setSignalAspect(any(), any(), any()) } returns true
+
+			val outcome = outcomeOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED)
+			assertThat(outcome.denial).isNull()
+		}
+
+		@Test
+		@DisplayName("SetSwitchPosition false result is a refusal, not a carried-out command")
+		fun setSwitchPosition_falseResult_isRefused() {
+			every { networkActuator.setSwitchPosition(any(), any()) } returns false
+
+			val outcome = outcomeOf(DispatchDecision.SetSwitchPosition("v1", RailSwitch.Conf.MAIN))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
+			assertThat(outcome.denial?.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		}
+
+		@Test
+		@DisplayName("SetSwitchPosition true result is an APPLIED command")
+		fun setSwitchPosition_trueResult_isApplied() {
+			every { networkActuator.setSwitchPosition(any(), any()) } returns true
+
+			val outcome = outcomeOf(DispatchDecision.SetSwitchPosition("v1", RailSwitch.Conf.MAIN))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED)
+			assertThat(outcome.denial).isNull()
 		}
 
 		@Test

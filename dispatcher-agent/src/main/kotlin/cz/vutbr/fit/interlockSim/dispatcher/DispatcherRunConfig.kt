@@ -106,6 +106,10 @@ private val logger = KotlinLogging.logger {}
  *   A non-finite value (`Infinity` via a -D flag parses but passes the range check) is rejected like
  *   any malformed value — WARN and the default — because an infinite cooldown would wedge the
  *   breaker OPEN with no probe, ever.
+ * @property idleBoundSimSeconds The idle bound of the run watchdog's idle-work trigger (Issue #1485, trigger 2),
+ *   in simulated seconds: a run in which some train has actionable work and no command is carried out for
+ *   longer ends as `DISPATCHER_IDLE`. Defaults to [DEFAULT_IDLE_BOUND_SIM_SECONDS]; the #1445 model profile
+ *   later replaces it. A non-positive or non-finite value is rejected like any malformed value.
  *
  * @since Issue #847 (SP2c.24 — headless N-run sweep driver and parameter grid);
  *   `inferenceTimeoutSeconds` added in Issue #893 iteration 2; `promptVariant` added in Issue #834
@@ -122,7 +126,8 @@ data class DispatcherRunConfig(
 	val inferenceTimeoutSeconds: Long = DEFAULT_INFERENCE_TIMEOUT_SECONDS,
 	val promptVariant: PromptVariant = DEFAULT_PROMPT_VARIANT,
 	val circuitBreakerFailureThreshold: Int = DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
-	val circuitBreakerCooldownSeconds: Double = DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+	val circuitBreakerCooldownSeconds: Double = DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+	val idleBoundSimSeconds: Double = DEFAULT_IDLE_BOUND_SIM_SECONDS
 ) {
 	init {
 		require(tickPeriodMs >= 0) { "tickPeriodMs must be >= 0, was $tickPeriodMs" }
@@ -136,6 +141,9 @@ data class DispatcherRunConfig(
 		}
 		require(circuitBreakerCooldownSeconds > 0 && circuitBreakerCooldownSeconds.isFinite()) {
 			"circuitBreakerCooldownSeconds must be > 0 and finite, was $circuitBreakerCooldownSeconds"
+		}
+		require(idleBoundSimSeconds > 0 && idleBoundSimSeconds.isFinite()) {
+			"idleBoundSimSeconds must be > 0 and finite, was $idleBoundSimSeconds"
 		}
 	}
 
@@ -154,6 +162,7 @@ data class DispatcherRunConfig(
 		const val PROP_PROMPT_VARIANT: String = "${PREFIX}promptVariant"
 		const val PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD: String = "${PREFIX}circuitBreakerFailureThreshold"
 		const val PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS: String = "${PREFIX}circuitBreakerCooldownSeconds"
+		const val PROP_IDLE_BOUND_SIM_SECONDS: String = "${PREFIX}idleBoundSimSeconds"
 
 		/**
 		 * No enforced spacing. The snapshot signal already paces the driver at one cycle per
@@ -185,6 +194,10 @@ data class DispatcherRunConfig(
 		/** Matches [cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD]. */
 		const val DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD: Int =
 			cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD
+
+		/** Matches [cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS] (Issue #1485, ruling R2). */
+		const val DEFAULT_IDLE_BOUND_SIM_SECONDS: Double =
+			cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
 
 		/** Matches [cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker.DEFAULT_COOLDOWN_SECONDS]. */
 		const val DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS: Double =
@@ -253,6 +266,12 @@ data class DispatcherRunConfig(
 						resolveRaw(PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS, properties, fileProperties),
 						PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
 						DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+					) { it.toDoubleOrNull()?.takeIf { parsed -> parsed > 0 && parsed.isFinite() } },
+				idleBoundSimSeconds =
+					parseOrDefault(
+						resolveRaw(PROP_IDLE_BOUND_SIM_SECONDS, properties, fileProperties),
+						PROP_IDLE_BOUND_SIM_SECONDS,
+						DEFAULT_IDLE_BOUND_SIM_SECONDS
 					) { it.toDoubleOrNull()?.takeIf { parsed -> parsed > 0 && parsed.isFinite() } }
 			)
 

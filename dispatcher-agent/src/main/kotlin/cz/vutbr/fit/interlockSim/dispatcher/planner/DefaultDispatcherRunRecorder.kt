@@ -164,6 +164,9 @@ class DefaultDispatcherRunRecorder(
 		private const val MAX_EVENT_BLOCKERS: Int = 3
 
 		private fun geometricKey(reason: String): String = RunRecordJsonWriter.geometricDetailKey(reason)
+
+		/** The end causes the run watchdog produces (Issue #1485); each one is the watchdog's one act. */
+		private val WATCHDOG_END_CAUSES = setOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE)
 	}
 
 	// ── Tick counters ────────────────────────────────────────────────────────
@@ -531,7 +534,15 @@ class DefaultDispatcherRunRecorder(
 		val latencyP95 = nearestRankPercentile(latencySamples, 95.0)
 		val latencyMax = nearestRankPercentile(latencySamples, 100.0)
 
-		val counted: Map<String, Long> = countedAutomatics.mapValues { it.value.get() }
+		// Issue #1485: the watchdog's act follows the winning end cause, so a losing finish call or a live
+		// snapshot never shows it; the WATCHDOG author's one act sits under its row C14 and joins actionsByAuthor.
+		val watchdogActs = if (endCause in WATCHDOG_END_CAUSES) 1L else 0L
+		// Added to the row, not written over it: nothing in production feeds WATCHDOG_STOP through
+		// onCountedAutomatics, but a caller that does keeps its count.
+		val counted: Map<String, Long> =
+			countedAutomatics.mapValues { it.value.get() }.toMutableMap().also {
+				it.merge(CountedAutomatic.WATCHDOG_STOP.name, watchdogActs, Long::plus)
+			}
 		// Issue #1476: the counted automatics join their authors' action counts, so the clean-run rule
 		// reads one map; c7Clean below reads only RULE_FALLBACK and SAFETY_NET, which no automatic feeds.
 		val automaticsByAuthor: Map<String, Long> =

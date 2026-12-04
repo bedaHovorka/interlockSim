@@ -792,8 +792,8 @@ too, so `releasePhantom` (C6) frees the route in the same control step.
 | `DeadlockWatchdog` → `SimulationStalled` → `errorStop` | **only `MultiTrainLoop`**. In `ShuntingLoop` (shuntingLoopAI, cervenyUjezdAI) the 180 s horizon (suspended while a hold is live on the train; #1486 §2.5) and #1485 trigger 2 are the stops | existing |
 | `Train.OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS` (180 s) → `errorStop`, suspended while a hold is live on the train (#1486 §2.5) | every loop | existing |
 | Other `errorStop`s: `MAX_ORIGIN_NO_PATH_RETRIES`, `MAX_MID_JOURNEY_NO_PATH_RETRIES`, the `InOutWorker` exception stop | every loop | existing |
-| #1485 trigger 1 and trigger 2 (§1b.1) | new | `WATCHDOG_TIMEOUT`, `DISPATCHER_IDLE` (names to confirm in #1485); author `WATCHDOG` |
-| #612 **live** conflict: `CandidateCommitter` emits `ReservationConflictDetected` with `atRunEnd` false → `DefaultCollisionDetectionService.handleReservationConflictDetected` → CRITICAL → `autoPauseOnCritical` | every context run | own end cause (O4) |
+| #1485 trigger 1 and trigger 2 (§1b.1) | trigger 2 armed in the LLM examples and the scripted CI twin (#1485 PR A); trigger 1 in every run (#1485 PR B) | `ENGINE_STALLED` (trigger 1), `DISPATCHER_IDLE` (trigger 2), both in the aborted causes; author `WATCHDOG`, row `WATCHDOG_STOP` (confirmed by #1485) |
+| #612 **live** conflict: `CandidateCommitter` emits `ReservationConflictDetected` with `atRunEnd` false → `DefaultCollisionDetectionService.handleReservationConflictDetected` → CRITICAL → `autoPauseOnCritical` | every context run | none: O4 resolved by #1485 — no run ends by the auto-pause (headless `requestPause` is a no-op; the GUI operator resumes or stops); the conflict stays in `RailwayOutcome.conflicts` |
 
 **Correction.** The one-shot end-of-run conflict flush runs once, after `run` returns
 (`DefaultSimulationContext.flushUnresolvedReservationConflicts`); since #1460 it is delivered

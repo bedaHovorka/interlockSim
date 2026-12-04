@@ -74,7 +74,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
  * | `TIMEOUT_WITH_EMERGENCY` (a `ticksByOutcome` key) | a timed-out cycle that posted an emergency command | #1484 |
  * | `seq`, `cycleId`, `observedAt`, `snapshotAt`, `drainedAt` | seq, cycle id, O, N, D (own schema number) | #1482 |
  *
- * Also open elsewhere: O4 of #1475, the end cause of the live-conflict auto-pause, is #1485's.
+ * O4 of #1475, the end cause of the live-conflict auto-pause, is resolved by #1485: it has no end cause of its
+ * own, because no run ends by the auto-pause (a headless pause is a no-op, a GUI operator resumes or stops the
+ * run, and the conflict stays recorded in `RailwayOutcome.conflicts`; #1485 ruling R6).
  * When a C10 or C11 producer is added, its leaf adds its own [CountedAutomatic] row with a schema bump.
  *
  * `c7Clean` stays as it was (no `RULE_FALLBACK` and no `SAFETY_NET` action) for the existing gate; SP6

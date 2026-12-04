@@ -15,7 +15,9 @@ import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import cz.ksimulantenbande.kdisco.DiscoException
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import org.junit.jupiter.api.DisplayName
@@ -55,6 +57,24 @@ class RunFailureEndTest {
 	}
 
 	@Test
+	fun `a watchdog stop ends with the watchdog's own end cause - Issue 1485`() {
+		assertThat(RunFailureEnd.of(DispatcherIdleException(IDLE_AT)).cause).isEqualTo(RunEndCause.DISPATCHER_IDLE)
+		assertThat(RunFailureEnd.of(EngineStalledException(IDLE_AT)).cause).isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(RunFailureEnd.of(DispatcherIdleException(IDLE_AT)).processFailure).isNull()
+	}
+
+	@Test
+	fun `failureOf finds a watchdog stop itself or as a suppressed throwable - Issue 1485`() {
+		val idle = DispatcherIdleException(IDLE_AT)
+		val cancellation = CancellationException("run-end cancellation").apply { addSuppressed(idle) }
+
+		assertThat(RunFailureEnd.failureOf(idle)).isSameInstanceAs(idle)
+		assertThat(RunFailureEnd.failureOf(cancellation)).isSameInstanceAs(idle)
+		assertThat(RunFailureEnd.guiRunEndCause(stoppedOnItsOwn = true, failure = idle))
+			.isEqualTo(RunEndCause.DISPATCHER_IDLE)
+	}
+
+	@Test
 	fun `bare process control ends as TERMINATED_EARLY`() {
 		val end = RunFailureEnd.of(null)
 
@@ -86,5 +106,9 @@ class RunFailureEndTest {
 			.isEqualTo(RunEndCause.NATURAL_COMPLETION)
 		assertThat(RunFailureEnd.guiRunEndCause(stoppedOnItsOwn = false, failure = null))
 			.isEqualTo(RunEndCause.MANUAL_STOP)
+	}
+
+	private companion object {
+		const val IDLE_AT = 42.0
 	}
 }

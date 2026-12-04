@@ -110,6 +110,9 @@ class InOutWorkerNonContiguousEntryTest : KoinTestBase() {
 		val entered = requireNotNull(run.entryReservedAt) { "the delayed train never got its entry route" }
 		assertThat(entered, "the entry follows the release").isGreaterThanOrEqualTo(released)
 		assertThat(run.refusalAtEntry, "the refused-entry state ends with the entry grant").isNull()
+		// Issue #1485, clause (d) of the idle-work trigger's actionable work: a refused entry is work.
+		assertThat(run.refusedEntryClauseAtRefusal, "refused-entry clause while refused").isEqualTo(true)
+		assertThat(run.refusedEntryClauseAtEntry, "refused-entry clause once entered").isEqualTo(false)
 		assertThat(requireNotNull(scenario.exitTimes[trainId]) { "the delayed train never exited" })
 			.isLessThan(END_TIME.toDouble())
 		assertThat(scenario.context.runRecord().refusedEntriesAtRunEnd, "nobody is refused at run end").isEmpty()
@@ -463,6 +466,14 @@ class InOutWorkerNonContiguousEntryTest : KoinTestBase() {
 		var refusalAtEntry: RefusedEntry? = null
 			private set
 
+		/** The loop's refused-entry clause of actionable work (Issue #1485) when the refusal was first seen. */
+		var refusedEntryClauseAtRefusal: Boolean? = null
+			private set
+
+		/** The same clause at the step that saw the entry route granted. */
+		var refusedEntryClauseAtEntry: Boolean? = null
+			private set
+
 		/** Installs this driver on [loop]'s control step, wrapping the listener the loop already runs. */
 		fun install(loop: ShuntingLoop) {
 			val wired = requireNotNull(loop.controlStepListener) { "runShuntingLoop did not install a listener" }
@@ -479,7 +490,10 @@ class InOutWorkerNonContiguousEntryTest : KoinTestBase() {
 					val trainId = delayedTrainId ?: return@ControlStepListener
 					val worker = requireNotNull(entryWorker)
 					val now = Process.time()
-					if (refusalSeen == null) refusalSeen = worker.refusedEntry
+					if (refusalSeen == null) {
+						refusalSeen = worker.refusedEntry
+						if (refusalSeen != null) refusedEntryClauseAtRefusal = loop.hasRefusedEntry()
+					}
 					val refusal = refusalSeen
 					if (refusal != null && releasedAt == null && now >= refusal.since + RELEASE_AFTER) {
 						// The dispatcher cancels the wrong route; the train then enters from its own InOut.
@@ -493,6 +507,7 @@ class InOutWorkerNonContiguousEntryTest : KoinTestBase() {
 					) {
 						entryReservedAt = now
 						refusalAtEntry = worker.refusedEntry
+						refusedEntryClauseAtEntry = loop.hasRefusedEntry()
 					}
 				}
 		}

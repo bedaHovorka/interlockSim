@@ -34,7 +34,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
  * | [EXPIRY] | The kernel's reservation expiry released a route by its clock (rows C1-C3 of #1475). |
  * | [ORPHAN_SWEEP] | The orphan reservation sweeper cancelled a route (rows C4-C6). |
  * | [EMERGENCY_SYSTEM] | The R9 emergency path restricted by itself (row C13; no producer yet). |
- * | [WATCHDOG] | The #1485 watchdog stopped the run (row C14; no producer yet). |
+ * | [WATCHDOG] | The #1485 watchdog stopped the run (row C14; producer: #1485). |
  *
  * **The full set (Issue #1476).** Every author other than [LLM] and [TIMEOUT_NOOP] breaks a clean run
  * (`CleanRunRule`). A low-level command inherits the author of its high-level parent. An action with no
@@ -100,7 +100,10 @@ enum class ActionAuthor {
 	/** A restricting command the R9 emergency path issued by itself (row C13; no producer yet, Issue #1476). */
 	EMERGENCY_SYSTEM,
 
-	/** The #1485 watchdog's stop of the run (row C14; no producer yet, Issue #1476). */
+	/**
+	 * The #1485 watchdog's stop of the run (row C14, Issue #1476; producer: #1485, through
+	 * `DefaultDispatcherRunRecorder.finish` on a watchdog end cause).
+	 */
 	WATCHDOG
 }
 

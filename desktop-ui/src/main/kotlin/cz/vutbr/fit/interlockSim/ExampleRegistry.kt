@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
@@ -60,6 +61,7 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
@@ -1003,6 +1005,7 @@ class ExampleRegistry {
 		val runRecorder = context.scope.getOrNull<DispatcherRunRecorder>()
 		val actionOutcomeSink =
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
+		val idleWatchdog = plannerOverride?.let { idleWorkWatchdogOf(context) }
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
 		// cannot honour the 2x real-time limit there. The AI console run passes
@@ -1036,20 +1039,11 @@ class ExampleRegistry {
 				semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
 				correlationMap = correlationMap,
 				outcomeSink = outcomeSink,
-				actionOutcomeSink = actionOutcomeSink
+				// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.
+				actionOutcomeSink =
+					idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink
 			)
-		// Evict the duplicate-suppression guard's entries for a train once any of its blocks
-		// releases — see DispatchDecisionApplier.evictReservationsFor for why this must not
-		// stay permanent (bidirectional trains can legitimately re-reserve a hop).
-		context.getRoutingServices().getPathReservationService().addBlockOccupancyListener(
-			object : BlockOccupancyListener {
-				override fun onBlockOccupancyChanged(event: BlockOccupancyEvent) {
-					if (event.type == BlockOccupancyEventType.BLOCK_RELEASED) {
-						event.trainId?.let(applier::evictReservationsFor)
-					}
-				}
-			}
-		)
+		evictReservationsOnRelease(context, applier)
 
 		// SP0.11c (Issue #746): sim-to-driver pacing signal replacing the driver's old
 		// Thread.sleep(1) wall-clock poll. AgentLoopDriver.runCycle() blocks on it instead
@@ -1135,7 +1129,7 @@ class ExampleRegistry {
 		// decisions are in the queue when onControlStep() runs.
 		val barrierSemaphore = if (barrierControlStep) Semaphore(0) else null
 
-		loop.controlStepListener =
+		val dispatchStep =
 			ControlStepListener {
 				driverSignal.signal()
 				// Issue #907: when barrierControlStep is true, block until the driver has posted its
@@ -1147,6 +1141,8 @@ class ExampleRegistry {
 				// has had a single tick to be travelled.
 				orphanSweeper.sweep()
 			}
+		// Issue #1485: the idle-work trigger wraps the whole step (applier plus sweeper) and checks after it.
+		loop.controlStepListener = withIdleWork(dispatchStep, idleWatchdog, loop, context, modeState)
 		// Issue #847 round 4 (R4-2): the driver action used to be a bare
 		// `while (loop.isSimActive()) { driver.runCycle() }`. platformStartDaemonThread runs it as
 		// `Thread { runBlocking { action() } }` with no uncaught-exception handler, so a single
@@ -1200,6 +1196,57 @@ class ExampleRegistry {
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
 		loop.agentDriverAction = { driverLoop.run() }
 	}
+
+	/**
+	 * Evict the duplicate-suppression guard's entries for a train once any of its blocks releases — see
+	 * DispatchDecisionApplier.evictReservationsFor for why this must not stay permanent (bidirectional trains
+	 * can legitimately re-reserve a hop). Extracted from [wireDispatcherAgent] unchanged (Issue #1485).
+	 */
+	private fun evictReservationsOnRelease(
+		context: DefaultSimulationContext,
+		applier: DispatchDecisionApplier
+	) {
+		context.getRoutingServices().getPathReservationService().addBlockOccupancyListener(
+			object : BlockOccupancyListener {
+				override fun onBlockOccupancyChanged(event: BlockOccupancyEvent) {
+					if (event.type == BlockOccupancyEventType.BLOCK_RELEASED) {
+						event.trainId?.let(applier::evictReservationsFor)
+					}
+				}
+			}
+		)
+	}
+
+	/**
+	 * [step] wrapped in the run watchdog's idle-work trigger when [watchdog] is armed (Issue #1485), else [step]
+	 * itself. The trigger checks after the whole step, with [loop]'s actionable work and [modeState]'s mode.
+	 */
+	private fun withIdleWork(
+		step: ControlStepListener,
+		watchdog: IdleWorkWatchdog?,
+		loop: ShuntingLoop,
+		context: DefaultSimulationContext,
+		modeState: DispatcherModeState?
+	): ControlStepListener =
+		watchdog?.let { IdleWorkWatchdogStep(step, loop::hasActionableWork, context, it, modeState) } ?: step
+
+	/**
+	 * The idle clock of the run watchdog's idle-work trigger for an LLM example's [context] (Issue #1485, ruling
+	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
+	 * rule-based control arm. Its bound comes from the dispatcher configuration
+	 * ([DispatcherRunConfig.idleBoundSimSeconds]); the dwell term is 0 until a timetable is wired (#1447).
+	 *
+	 * `longestPlannedDwellSeconds = 0.0` stays until the timetable-driven arrivals leaf of #1447 feeds the dwell
+	 * into [IdleWorkWatchdog.boundFor]: the Praha peak timetable plans a dwell of up to 1500 s, which the default
+	 * bound does not cover. `IdleBoundPrahaDwellTripwireTest` fails when the wired traffic changes that.
+	 */
+	private fun idleWorkWatchdogOf(context: DefaultSimulationContext): IdleWorkWatchdog =
+		IdleWorkWatchdog(
+			IdleWorkWatchdog.boundFor(
+				context.scope.get<DispatcherRunConfig>().idleBoundSimSeconds,
+				longestPlannedDwellSeconds = 0.0
+			)
+		)
 
 	/**
 	 * Train specs shared by the console and GUI multi-train examples:

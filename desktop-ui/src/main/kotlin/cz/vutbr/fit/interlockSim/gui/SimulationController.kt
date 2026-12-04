@@ -105,7 +105,8 @@ internal class SimulationController(
 
 	/**
 	 * The failure that ended the most recent run (Issue #1112): [SimulationRunner.lastFailure], a process
-	 * failure or the kernel's retry bound, captured with the natural STOPPED transition — and, since the
+	 * failure, the kernel's retry bound or a run-watchdog stop (Issue #1485, recorded with its own end cause),
+	 * captured with the natural STOPPED transition — and, since the
 	 * PR #1518 review, also by a [stop] that arrives after the simulation thread already failed on its
 	 * own, which publishes the runner's captured failure instead of wiping it. `null` after a manual
 	 * [stop] of a run still in flight (an interrupt-surfaced failure is not a run failure — see
@@ -279,7 +280,7 @@ internal class SimulationController(
 	 * A stop that arrives after the simulation thread has already failed on its own — before the
 	 * monitor thread could publish the transition — publishes the runner's captured failure as the
 	 * run's [lastRunFailure] instead of wiping it, so the run records
-	 * [RunEndCause.PROCESS_FAILED]/[RunEndCause.ENGINE_RETRY_BOUND] rather than
+	 * [RunEndCause.PROCESS_FAILED]/[RunEndCause.ENGINE_RETRY_BOUND] (or a watchdog end cause, Issue #1485) rather than
 	 * [RunEndCause.MANUAL_STOP] (PR #1518 review). A stop of a run still in flight records no
 	 * failure — not even one the interrupt itself surfaces afterwards, because the capture happens
 	 * before [SimulationRunner.stop] interrupts the runner.

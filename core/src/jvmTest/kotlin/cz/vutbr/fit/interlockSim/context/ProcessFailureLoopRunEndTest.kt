@@ -17,6 +17,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import assertk.assertions.prop
 import cz.ksimulantenbande.kdisco.Continuous
 import cz.ksimulantenbande.kdisco.IntegrationRetryLimitException
@@ -147,7 +148,7 @@ class ProcessFailureLoopRunEndTest : KoinTestBase() {
 	/**
 	 * The kDisco#85 MUTATION restart pattern: every derivative call schedules a process, so every
 	 * integration step restarts and the clock never leaves `t = 0`. The kernel gives up at the bound the
-	 * test sets through `DefaultSimulationContext.integrationRetryLimit`.
+	 * test sets through the run harness seam, `RunHarnessSettings.integrationRetryLimit` (Issue #1485).
 	 */
 	private class MutatingMotion(
 		private val x: Variable
@@ -177,10 +178,17 @@ class ProcessFailureLoopRunEndTest : KoinTestBase() {
 	}
 
 	@Test
+	fun `the run harness default keeps the kDisco retry bound`() {
+		assertThat(RunHarnessSettings.DEFAULT.integrationRetryLimit, name = "default retry limit").isNull()
+		assertThat(loadVyhybnaContext().tracked().runHarnessSettings, name = "a fresh context's harness")
+			.isEqualTo(RunHarnessSettings.DEFAULT)
+	}
+
+	@Test
 	fun `the kernel's integration retry bound ends the run with an EngineRetryBoundException`() {
 		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
 		context.setMainProcess(MutatingMain())
-		context.integrationRetryLimit = RETRY_LIMIT
+		context.runHarnessSettings = RunHarnessSettings(integrationRetryLimit = RETRY_LIMIT)
 		val ended = mutableListOf<RunEnded>()
 		context.onRunEnded { ended += it }
 
