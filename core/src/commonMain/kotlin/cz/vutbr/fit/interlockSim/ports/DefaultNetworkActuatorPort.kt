@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.ports
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.RouteChainState
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -221,6 +222,36 @@ class DefaultNetworkActuatorPort(
 			// Issue #1258: only the refusal is a denial; a deferral or a partial release is a partial act.
 			refused = if (release.refused) releaseRefusedDenial(trainName, release.refusedAt) else null
 		)
+	}
+
+	/**
+	 * See [NetworkActuatorPort.releaseRouteById]; the kernel side is
+	 * [PathReservationService.releaseRouteChain] (Issue #1469 PR-B, ruling R3.2). A malformed id is
+	 * [ReleasedRouteState.UNKNOWN] without reaching the kernel.
+	 */
+	override fun releaseRouteById(routeId: String): RouteRelease {
+		require(routeId.isNotBlank()) { "routeId must be non-blank" }
+		val seq = RouteIds.parse(routeId) ?: return RouteRelease(false, emptyList(), routeState = ReleasedRouteState.UNKNOWN)
+		val chain = pathReservationService.releaseRouteChain(seq)
+		val chainRouteIds = chain.chainIds.map(RouteIds::format)
+		return when (chain.state) {
+			RouteChainState.UNKNOWN_ROUTE ->
+				RouteRelease(false, emptyList(), chainRouteIds = chainRouteIds, routeState = ReleasedRouteState.UNKNOWN)
+			RouteChainState.ENTERED ->
+				RouteRelease(false, emptyList(), chainRouteIds = chainRouteIds, routeState = ReleasedRouteState.ENTERED)
+			RouteChainState.LIVE -> {
+				val release = chain.release
+				RouteRelease(
+					anyReleased = release.released.isNotEmpty() || release.deferred.isNotEmpty() || release.signalsReset > 0,
+					deferredBlockIds = release.deferred.map { BlockIdentity.stableBlockId(it) },
+					changedState = release.changedState,
+					// Only the refusal is a denial; a deferral is a partial act (#1463 Q4).
+					refused = if (release.refused) routeReleaseRefusedDenial(routeId, chain) else null,
+					chainRouteIds = chainRouteIds,
+					routeState = ReleasedRouteState.LIVE
+				)
+			}
+		}
 	}
 
 	override fun setSwitchPosition(

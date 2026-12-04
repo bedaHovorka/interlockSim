@@ -332,6 +332,7 @@ class CandidateCommitterTest : PathReservationServiceTestBase() {
 				registry = registry,
 				resetSemaphoresForReleasedBlocks = signalLedger::resetSemaphoresForReleasedBlocks,
 				resetClearedSemaphores = signalLedger::resetClearedSemaphores,
+				resetSemaphoreSet = signalLedger::resetSemaphoreSet,
 				clearBlockedTracking = contention::clearBlockedTracking
 			)
 		val fault =
