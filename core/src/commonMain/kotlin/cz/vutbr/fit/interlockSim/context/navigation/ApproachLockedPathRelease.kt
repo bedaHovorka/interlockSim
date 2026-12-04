@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.context.navigation
 
+import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 
 /**
@@ -29,12 +30,21 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
  *   `0` for a refused release (Issue #1242), which resets nothing, and for a retry whose signals already
  *   read STOP. Report-only: no caller's release decision reads it. The interface default of
  *   [ApproachLockedPathRelease.releasePathDetailed] reports `0`.
+ * @property refused `true` only for the refused release (Issue #1242, #1258): the PathInfo cannot be cut even
+ *   right after the blocks the train stands on, so nothing changed and a repeat changes nothing until the
+ *   train moves. An approach-lock deferral and a partial release also list [deferred] blocks, but a repeat
+ *   helps them, so they are `false`.
+ * @property refusedAt the separator a refused release cannot cut the route at -- the switch or rear-facing
+ *   semaphore right after the occupied head (Issue #1258); `null` unless [refused], and `null` when the head
+ *   has no unambiguous end on the PathInfo.
  * @since Issue #1050
  */
 data class PathRelease(
 	val released: List<DynamicTrackBlock>,
 	val deferred: List<DynamicTrackBlock>,
-	val signalsReset: Int = 0
+	val signalsReset: Int = 0,
+	val refused: Boolean = false,
+	val refusedAt: DynamicPathSeparator? = null
 ) {
 	/**
 	 * Whether this call changed railway state (Issue #1476): it freed a block or set a signal to STOP. The
