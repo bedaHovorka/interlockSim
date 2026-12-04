@@ -96,6 +96,13 @@ class DelegatingSimulationControllerTest {
 			calls += "currentSpeedMultiplier"
 			return speedMultiplier
 		}
+
+		@Volatile
+		var exempt: Boolean = false
+
+		override fun watchdogPace(): Double = 1.0 / speedMultiplier
+
+		override fun isWallClockExempt(): Boolean = exempt
 	}
 
 	@Nested
@@ -131,6 +138,21 @@ class DelegatingSimulationControllerTest {
 	@Nested
 	@DisplayName("Forwarding to the attached delegate")
 	inner class Forwarding {
+		@Test
+		@DisplayName("watchdogPace and isWallClockExempt forward to the delegate (Issue #1485)")
+		fun watchdogMembersForward() {
+			val delegate = RecordingDelegate()
+			delegate.speedMultiplier = 0.5
+			val controller = DelegatingSimulationController()
+			assertThat(controller.watchdogPace(), name = "NoOp pace").isEqualTo(0.0)
+			controller.delegate = delegate
+
+			assertThat(controller.watchdogPace()).isEqualTo(2.0)
+			assertThat(controller.isWallClockExempt()).isFalse()
+			delegate.exempt = true
+			assertThat(controller.isWallClockExempt()).isTrue()
+		}
+
 		@Test
 		@DisplayName("throttle forwards the simulation-time delta to the delegate")
 		fun throttleForwards() {

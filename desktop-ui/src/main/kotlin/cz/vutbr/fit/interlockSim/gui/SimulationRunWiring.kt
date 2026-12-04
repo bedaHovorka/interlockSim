@@ -177,10 +177,14 @@ internal class SimulationRunWiring(
 	 *
 	 * @param processFailure The process failure that ended the run (Issue #1112), persisted with it; `null`
 	 *   when none did.
+	 * @param stalledAt The last simulated time of a run the engine-liveness watchdog abandoned (Issue #1485), or
+	 *   `null`. Its run thread still spins, so the recorder is not finished: the same minimal run JSON the `example`
+	 *   sink writes ([DispatcherRunSummaries.persistEngineStall]) records the stall time instead.
 	 */
 	fun finishRun(
 		runEndCause: RunEndCause,
-		processFailure: ProcessFailure? = null
+		processFailure: ProcessFailure? = null,
+		stalledAt: Double? = null
 	): RunEndCause? {
 		// Log the dispatcher's final PlannerMetricsSnapshot for the run that just
 		// ended (captured at RUNNING time). Null for every example except
@@ -199,7 +203,10 @@ internal class SimulationRunWiring(
 		// it back so the verdict reaches the user instead of only the log file.
 		val runScope = wiredRunScope
 		val persistedEndCause: RunEndCause? =
-			if (runScope != null) {
+			if (runScope != null && stalledAt != null) {
+				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName)
+				RunEndCause.ENGINE_STALLED
+			} else if (runScope != null) {
 				val persisted = DispatcherRunSummaries.finishAndPersist(runScope, runEndCause, wiredRunName, processFailure)
 				persisted.endCause
 			} else {

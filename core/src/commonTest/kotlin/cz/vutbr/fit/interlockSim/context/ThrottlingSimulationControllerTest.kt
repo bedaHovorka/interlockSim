@@ -28,6 +28,16 @@ import kotlin.time.TimeSource
  */
 class ThrottlingSimulationControllerTest {
 	@Test
+	fun `the watchdog pace is the wall time slept per simulated second and a headless run is never exempt`() {
+		val controller = ThrottlingSimulationController(initialSpeedMultiplier = 2.0)
+		assertThat(controller.watchdogPace()).isEqualTo(0.5)
+		controller.speedMultiplier = 0.1
+		assertThat(controller.watchdogPace()).isEqualTo(10.0)
+		assertThat(controller.isWallClockExempt()).isFalse()
+		assertThat(NoOpSimulationController.watchdogPace(), name = "an unpaced run").isEqualTo(0.0)
+	}
+
+	@Test
 	fun `isPaused returns false`() {
 		val controller = ThrottlingSimulationController()
 		assertThat(controller.isPaused()).isFalse()

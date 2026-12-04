@@ -70,6 +70,53 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 		assertThat(probe.whileDwelling, name = "the same train dwelling there").isNotNull().isFalse()
 	}
 
+	@Test
+	fun `a train standing still away from a signal is not actionable work`() {
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
+		val loop = singleTrackLoop(context)
+		val reservations = context.getRoutingServices().getPathReservationService()
+		val probe = HaltedMidRouteProbe(loop, context, reservations)
+		loop.controlStepListener = ControlStepListener { probe.onControlStep() }
+
+		context.run()
+
+		val distance = probe.distanceToSignalWhenHalted
+		assertThat(distance, name = "the halted train's distance to the signal ahead").isNotNull()
+		assertThat(requireNotNull(distance) > 1.0, name = "halted away from the signal ($distance m)").isTrue()
+		assertThat(probe.velocityWhenHalted, name = "velocity after the halt").isEqualTo(0.0)
+		assertThat(probe.whileHalted, name = "a train standing on its route, short of the signal").isNotNull().isFalse()
+	}
+
+	/**
+	 * Admits the first queued train with an entry route that ends at the home signal and, at the first control
+	 * step at which it runs well short of that signal, halts it there (`Train.requestHalt`, velocity 0): clause
+	 * (b) must not count a train that stands still away from a signal.
+	 */
+	private class HaltedMidRouteProbe(
+		private val loop: ShuntingLoop,
+		private val context: DefaultSimulationContext,
+		private val reservations: PathReservationService
+	) {
+		private var train: Train? = null
+		var whileHalted: Boolean? = null
+			private set
+		var distanceToSignalWhenHalted: Double? = null
+			private set
+		var velocityWhenHalted: Double? = null
+			private set
+
+		fun onControlStep() {
+			val admitted = train ?: return admitFirstQueuedTrain(loop, context, reservations) { train = it }
+			if (admitted.getVelocity() > 0.0 && admitted.distanceToSignalAhead() > MIN_HALT_DISTANCE) {
+				admitted.requestHalt()
+				distanceToSignalWhenHalted = admitted.distanceToSignalAhead()
+				velocityWhenHalted = admitted.getVelocity()
+				whileHalted = loop.hasActionableWork()
+				context.stop()
+			}
+		}
+	}
+
 	/**
 	 * Admits the first queued train with an entry route that ends at the home signal, so the train runs in
 	 * and stops at that signal with no route ahead; reads the predicate while it runs, once it stands, and
@@ -89,7 +136,7 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 			private set
 
 		fun onControlStep() {
-			val admitted = train ?: return admitFirstQueuedTrain()
+			val admitted = train ?: return admitFirstQueuedTrain(loop, context, reservations) { train = it }
 			if (admitted.getVelocity() > 0.0) {
 				if (whileRunning == null) whileRunning = loop.hasActionableWork()
 			} else if (whileRunning != null && admitted.frontSection != null) {
@@ -99,21 +146,29 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 				context.stop()
 			}
 		}
-
-		private fun admitFirstQueuedTrain() {
-			val first = loop.getLatestObservation().queuedTrains.firstOrNull() ?: return
-			loop.approveQueuedTrain(first.trainId)
-			val admitted = loop.getApprovedTrains().single()
-			val entry = context.getInOuts().single { it.name == admitted.timetableOriginName }
-			val result = reservations.reservePathToAnyNextSemaphore(admitted.name, entry)
-			assertThat(result::class.simpleName, name = "entry route to the home signal")
-				.isEqualTo(PathReservationService.ReservationResult.Success::class.simpleName)
-			train = admitted
-		}
 	}
 
 	private companion object {
 		const val END_TIME = 600L
+		const val MIN_HALT_DISTANCE = 50.0
+
+		/** Approves the first queued train and reserves its entry route to the home signal; hands it to [admitted]. */
+		fun admitFirstQueuedTrain(
+			loop: ShuntingLoop,
+			context: DefaultSimulationContext,
+			reservations: PathReservationService,
+			admitted: (Train) -> Unit
+		) {
+			val first = loop.getLatestObservation().queuedTrains.firstOrNull() ?: return
+			loop.approveQueuedTrain(first.trainId)
+			val train = loop.getApprovedTrains().single()
+			val entry = context.getInOuts().single { it.name == train.timetableOriginName }
+			val result = reservations.reservePathToAnyNextSemaphore(train.name, entry)
+			assertThat(result::class.simpleName, name = "entry route to the home signal")
+				.isEqualTo(PathReservationService.ReservationResult.Success::class.simpleName)
+			admitted(train)
+		}
+
 		const val DWELL_SECONDS = 30.0
 	}
 }

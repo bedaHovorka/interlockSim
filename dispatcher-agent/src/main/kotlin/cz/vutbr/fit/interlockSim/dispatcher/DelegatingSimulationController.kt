@@ -160,6 +160,12 @@ class DelegatingSimulationController : SimulationController {
 	 */
 	override fun currentSpeedMultiplier(): Double = delegate.currentSpeedMultiplier()
 
+	/** Delegated (Issue #1485): the watchdog budget follows the GUI's or the throttle's pace. */
+	override fun watchdogPace(): Double = delegate.watchdogPace()
+
+	/** Delegated (Issue #1485): a GUI pause or an open SEMI_AUTO modal is exempt from the watchdog's clock. */
+	override fun isWallClockExempt(): Boolean = delegate.isWallClockExempt()
+
 	companion object {
 		/** Poll interval while waiting out a pause; coarse is fine — no new observations arrive while paused. */
 		private const val PAUSE_POLL_MS: Long = 10L

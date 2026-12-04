@@ -168,6 +168,28 @@ interface SimulationController {
 	 * @since Issue #926 (Goal 10 Wave 2 — throttle double-count fix)
 	 */
 	fun currentSpeedMultiplier(): Double
+
+	/**
+	 * Wall seconds per simulated second this controller paces the run at, for the engine-liveness watchdog's budget
+	 * (Issue #1485, trigger 1; ruling R1). `0.0` (the default) for a controller that does not pace: the watchdog
+	 * then allows only its floor. A pacing controller returns `1.0 / currentSpeedMultiplier()`.
+	 *
+	 * Read from the watchdog's thread, so an implementation must be safe to call there.
+	 *
+	 * @since Issue #1485 (Goal 9B SP5.12)
+	 */
+	fun watchdogPace(): Double = 0.0
+
+	/**
+	 * Whether the run is exempt from the engine-liveness watchdog's wall clock at this moment (Issue #1485, ruling
+	 * R6): paused time does not count. The default is [isPaused]; the GUI also counts an open SEMI_AUTO approval
+	 * modal, which blocks the simulation thread.
+	 *
+	 * Read from the watchdog's thread, so an implementation must be safe to call there.
+	 *
+	 * @since Issue #1485 (Goal 9B SP5.12)
+	 */
+	fun isWallClockExempt(): Boolean = isPaused()
 }
 
 /**

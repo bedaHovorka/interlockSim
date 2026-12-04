@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
 import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
+import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.util.createDirectories
 import cz.vutbr.fit.interlockSim.util.deleteFile
@@ -55,6 +56,27 @@ data class RecordedRun(
 	val processFailure: ProcessFailure? = null,
 	val engineRetryBound: Boolean = false,
 	val watchdogStop: WatchdogStopCause? = null
+)
+
+/**
+ * A run the engine-liveness trigger of the run watchdog cancelled and that did not return within the grace period
+ * (Issue #1485): it has no [RunRecord], because its run end was never delivered.
+ * [RunRecordJsonWriter.writeEngineStalled] writes its minimal run JSON from what is safe to read while its
+ * simulation thread still spins.
+ *
+ * @property runId The run's id; the file name ends with it.
+ * @property example The example the run ran; `null` when unknown.
+ * @property simTime The simulated time at which simulated time stopped.
+ * @property latest The latest metrics snapshot (`MetricsCollectionService.latestSnapshot`, safe from any thread).
+ * @property capacityShownToDispatcher The capacity a dispatcher wiring recorded before the run; it decides the arm
+ *   as [RunRecordJsonWriter.arm] does. `null` when no dispatcher was wired.
+ */
+data class StalledRun(
+	val runId: String,
+	val example: String?,
+	val simTime: Double,
+	val latest: MetricsSnapshot,
+	val capacityShownToDispatcher: Int?
 )
 
 /**
@@ -238,7 +260,10 @@ object RunRecordJsonWriter {
 	private val prettyJson = Json { prettyPrint = true }
 
 	/** The dispatcher arm the run JSON of [record] is filed under: [ARM_RULE_BASED] or [ARM_NO_DISPATCHER]. */
-	fun arm(record: RunRecord): String = record.capacityShownToDispatcher?.let { ARM_RULE_BASED } ?: ARM_NO_DISPATCHER
+	fun arm(record: RunRecord): String = armOf(record.capacityShownToDispatcher)
+
+	private fun armOf(capacityShownToDispatcher: Int?): String =
+		capacityShownToDispatcher?.let { ARM_RULE_BASED } ?: ARM_NO_DISPATCHER
 
 	/**
 	 * The end cause of [run]: [END_PROCESS_FAILED], [END_ENGINE_RETRY_BOUND], [END_ENGINE_STALLED],
@@ -284,10 +309,38 @@ object RunRecordJsonWriter {
 		runsRoot: String,
 		run: RecordedRun,
 		timestamp: String
+	): String = writeJson(runsRoot, arm(run.record), run.runId, snapshotJson(run), timestamp)
+
+	/**
+	 * Writes the minimal run JSON of [run] (Issue #1485, owner ruling), the one the JVM writes through
+	 * `DispatcherRunSummaries.persistEngineStall`: the end cause [END_ENGINE_STALLED]; the run identity; the
+	 * railway figures of the latest metrics snapshot, with [StalledRun.simTime] as the end time (end time not
+	 * reached); the watchdog's one act (`WATCHDOG_STOP` and the `WATCHDOG` author at 1). Every other counter is
+	 * zero and every other figure absent. Same layout and atomic rename as [write].
+	 *
+	 * @return the path written.
+	 * @throws IllegalStateException if a directory or the file cannot be written.
+	 */
+	fun writeEngineStalled(
+		runsRoot: String,
+		run: StalledRun,
+		timestamp: String
+	): String = writeJson(runsRoot, armOf(run.capacityShownToDispatcher), run.runId, engineStalledJson(run), timestamp)
+
+	/** The minimal run JSON of [run], in the format `DefaultRunSnapshotStore.readAll` reads (Issue #1485). */
+	fun engineStalledJson(run: StalledRun): String =
+		prettyJson.encodeToString(JsonObject.serializer(), engineStalledSnapshot(run))
+
+	private fun writeJson(
+		runsRoot: String,
+		arm: String,
+		runId: String,
+		json: String,
+		timestamp: String
 	): String {
-		val armDirectory = "${runsRoot.trimEnd('/')}/${arm(run.record).lowercase()}"
+		val armDirectory = "${runsRoot.trimEnd('/')}/${arm.lowercase()}"
 		createDirectories(armDirectory)
-		val path = "$armDirectory/${fileName(timestamp, run.runId)}"
+		val path = "$armDirectory/${fileName(timestamp, runId)}"
 		// Through a temporary file with a fresh per-write name and one rename, as DefaultRunSnapshotStore
 		// does with Files.createTempFile: a reader never sees a half-written JSON, and two writers of the
 		// same final name -- the same second and run id -- never share their temporary file, so one
@@ -295,7 +348,7 @@ object RunRecordJsonWriter {
 		// readAll reads only names ending in .json, so it skips the temporary one either way.
 		val temporary = temporaryPath(path)
 		try {
-			writeTextFile(temporary, snapshotJson(run))
+			writeTextFile(temporary, json)
 			renameFile(temporary, path)
 		} catch (e: IllegalStateException) {
 			deleteFile(temporary)
@@ -358,6 +411,66 @@ object RunRecordJsonWriter {
 			// Schema 20 (Issue #1485): the end causes ENGINE_STALLED and DISPATCHER_IDLE; a watchdog stop is the
 			// WATCHDOG author's one act under the WATCHDOG_STOP row (countedAutomatics and actionsByAuthor above).
 			put("processFailure", processFailure(run.processFailure))
+		}
+	}
+
+	/**
+	 * The minimal snapshot of [run] (Issue #1485), key for key what `engineStalledSnapshot` of `:dispatcher-agent`
+	 * builds for the same run: the zero and absent figures of a run that recorded nothing (`abortedSnapshot`).
+	 */
+	private fun engineStalledSnapshot(run: StalledRun): JsonObject {
+		val arm = armOf(run.capacityShownToDispatcher)
+		return buildJsonObject {
+			put("schemaVersion", SCHEMA_VERSION)
+			put("runId", run.runId)
+			put("arm", arm)
+			put("params", ruleBasedParameters())
+			put("totalTicks", 0L)
+			putJsonObject("ticksByOutcome") {}
+			putJsonObject("timeoutNoOpByCause") {}
+			put("llmSuccessRate", 0.0)
+			put("actionableTickRate", 0.0)
+			put("noOpRate", 0.0)
+			put("invalidOutputRate", 0.0)
+			put("repairSuccessRate", 0.0)
+			putJsonObject("emittedByActionType") {}
+			putJsonObject("rejectionsByCode") {}
+			putJsonObject("applyFailuresByCode") {}
+			put("validAt1", 0.0)
+			putAbsent("correctAt1", "oracleAgreementAt1", "latencyP50Ms", "latencyP95Ms", "latencyMaxMs")
+			putJsonObject("actionsByAuthor") { AUTHOR_KEYS.forEach { put(it, if (it == AUTHOR_WATCHDOG) 1L else 0L) } }
+			put("unattributedApplies", 0L)
+			put("terminalFallbackEngaged", false)
+			putAbsent("terminalFallbackTickIndex")
+			put("c7Clean", true)
+			put("completedNaturally", false)
+			put("endCause", END_ENGINE_STALLED)
+			putJsonObject("railwayOutcome") {
+				put("journeysCompleted", run.latest.completedTrains.toLong())
+				put("conflicts", run.latest.conflictCount.toLong())
+				put("unresolvedAtRunEnd", run.latest.unresolvedAtRunEndCount.toLong())
+				put("endTime", run.simTime)
+				put("endTimeReached", false)
+				put("simulationSeconds", run.simTime)
+			}
+			putAbsent("loggedFatalSimExceptionCount", "loggedFatalSimExceptionFirstMessage")
+			putAbsent("circuitBreakerState", "circuitBreakerTotalSkips", "circuitBreakerOpenCount")
+			putAbsent("staleOriginRefusalsAfterSilentCycle")
+			putAbsent(
+				"skippedNextSectionOffers",
+				"offeredNextSectionHops",
+				"skippedNextSectionOffersStandingAtSignal",
+				"longestSkippedOfferStreakCycles",
+				"longestSkippedOfferStreakSimSeconds"
+			)
+			put("example", run.example)
+			putAbsent("processWallSeconds", "modelProfile", "generationCutCycles")
+			putJsonObject("commandSource") {
+				put("kind", if (arm == ARM_RULE_BASED) SOURCE_RULE_BASED else SOURCE_NONE)
+				put("name", "")
+			}
+			putJsonObject("countedAutomatics") { put(WATCHDOG_STOP_ROW, 1L) }
+			putAbsent("silentCyclesByCause", "processFailure")
 		}
 	}
 

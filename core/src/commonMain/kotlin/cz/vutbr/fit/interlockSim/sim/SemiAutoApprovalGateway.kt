@@ -94,7 +94,23 @@ class SemiAutoApprovalGateway {
 	 * @return `true` to apply, `false` to drop.
 	 */
 	fun approve(decision: DispatchDecision): Boolean {
-		val current = synchronized(lock) { approver }
-		return current?.invoke(decision) ?: false
+		val current = synchronized(lock) { approver } ?: return false
+		approvalOpen = true
+		try {
+			return current.invoke(decision)
+		} finally {
+			approvalOpen = false
+		}
 	}
+
+	/** Backing field of [isApprovalOpen]: written on the simulation thread only, read from any thread. */
+	@kotlin.concurrent.Volatile
+	private var approvalOpen: Boolean = false
+
+	/**
+	 * Whether [approve] is waiting for the installed approver right now: the SEMI_AUTO modal blocks the simulation
+	 * thread meanwhile. The run watchdog's engine-liveness trigger does not count that wall time (Issue #1485,
+	 * ruling R6), until #1440 removes the modal. Safe to read from any thread.
+	 */
+	fun isApprovalOpen(): Boolean = approvalOpen
 }

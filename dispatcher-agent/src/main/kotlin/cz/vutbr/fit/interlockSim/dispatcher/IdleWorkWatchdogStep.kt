@@ -66,7 +66,9 @@ class IdleWorkWatchdogStep(
 		 * The action-outcome sink to give the applier: it notes each [ActionPhase.APPLIED] outcome into
 		 * [watchdog] at the current simulated time and passes every outcome on to [next]. The applier reports
 		 * on the simulation thread; the driver thread reports only dropped batches, as [ActionPhase.EMITTED],
-		 * which are never noted. Must not log ([ActionOutcomeSink] contract). A companion function because
+		 * which are never noted. [IdleWorkWatchdog] is not thread-safe, so this relies on that rule: an
+		 * `APPLIED` outcome is reported on the simulation thread only (this module has no simulation-thread check
+		 * to assert it). Must not log ([ActionOutcomeSink] contract). A companion function because
 		 * the applier, which takes this sink, is built before the step that wraps it.
 		 */
 		fun commandSink(

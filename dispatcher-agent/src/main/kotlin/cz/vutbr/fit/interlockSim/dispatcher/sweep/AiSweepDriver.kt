@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.sweep
 
+import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
@@ -206,10 +207,13 @@ class AiSweepDriver(
 			// Anything else means the child died before it could record anything.
 			// A stalled run's FATAL is the failure mode that matters most, so the scan goes into the
 			// child's own JSON here exactly as it does for exit 0 (Issue #1296), with its whole-run wall.
+			// Exit 3 is the run watchdog's engine-liveness trigger (Issue #1485): the child normally wrote its full or
+			// its minimal run JSON with the end cause ENGINE_STALLED; with none, the synthetic record says so too, so a
+			// stall stays distinct from a crash. TIMEOUT_ABORT above remains the backstop.
 			if (run.runId in existingRunIds(outputRoot)) {
 				patchRunFile(outputRoot, run.runId, fatalScan, processWallSeconds)
 			} else {
-				writeAbortSnapshot(run, RunEndCause.CRASH, fatalScan, processWallSeconds)
+				writeAbortSnapshot(run, abortCauseOf(result.exitCode), fatalScan, processWallSeconds)
 			}
 			return SweepRunOutcome.FAILED
 		}
@@ -251,6 +255,10 @@ class AiSweepDriver(
 			emptySet()
 		}
 	}
+
+	/** The end cause of a child that exited with [exitCode] and wrote no run JSON (Issue #1485). */
+	private fun abortCauseOf(exitCode: Int?): RunEndCause =
+		if (exitCode == ENGINE_STALLED_EXIT_CODE) RunEndCause.ENGINE_STALLED else RunEndCause.CRASH
 
 	private fun writeAbortSnapshot(
 		run: SweepRun,

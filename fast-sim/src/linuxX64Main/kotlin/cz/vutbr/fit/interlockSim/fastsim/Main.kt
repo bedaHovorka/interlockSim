@@ -140,7 +140,7 @@ internal fun filterPositionalArgs(args: Array<String>): Array<String> =
 
 /** Writes [message] followed by a newline to stderr using POSIX [fprintf] (not Kotlin stdlib). */
 @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
-private fun eprintln(message: String?) {
+internal fun eprintln(message: String?) {
 	fprintf(stderr, "%s\n", message ?: "null")
 }
 
@@ -194,7 +194,8 @@ private fun parseVerbosity(args: Array<String>): Verbosity =
  *   under `sim-<file base name>`
  * - No args or unknown command → print usage to stderr, exit 2
  *
- * Exit codes: 0 = success, 1 = simulation/runtime error, 2 = invalid arguments, 130 = interrupted (SIGINT)
+ * Exit codes: 0 = success, 1 = simulation/runtime error, 2 = invalid arguments, 3 = the run watchdog found
+ * simulated time stopped (Issue #1485), 130 = interrupted (SIGINT)
  *
  * @since Issue #415 (fast-sim native CLI)
  */
@@ -261,6 +262,7 @@ private fun runExample(
 	val reporter = TextReporter(verbosity)
 	ctx.addPropertyChangeListener(reporter)
 	val persistence = runsRoot?.let { RunRecordPersistence(it, name, endTime) }
+	armEngineWatchdog(ctx, persistence, NATIVE_PROCESS_EXIT)
 	try {
 		ctx.run()
 		printRunSummary(reporter, ctx)
@@ -270,7 +272,7 @@ private fun runExample(
 		@Suppress("TooGenericExceptionCaught") e: Exception
 	) {
 		persistence?.let { persistFailedRun(it, ctx, e) }
-		return handleInterruptedRun(reporter, ctx, e)
+		return engineStalledExitCode(e) ?: handleInterruptedRun(reporter, ctx, e)
 	} finally {
 		ctx.close()
 	}
@@ -306,7 +308,7 @@ private fun runSim(
 		return 2
 	}
 	val persistence = runsRoot?.let { RunRecordPersistence(it, simRunName(path), endTime) }
-	return runSimContext(ctx, endTime, verbosity, persistence)
+	return runSimContext(ctx, endTime, verbosity, persistence, NATIVE_PROCESS_EXIT)
 }
 
 /**
@@ -320,15 +322,19 @@ internal fun simRunName(path: String): String = "sim-${path.substringAfterLast('
  * With [persistence] the run is persisted as `example` mode persists it (Issue #1485, a review minor of
  * PR #1538): a completed run through [persistAndReport], a run that a process failure, the kernel's retry
  * bound or the run watchdog ended through [persistFailedRun]. [configure] sees the wired loop before the run
- * (a test seam). Closes [ctx].
+ * (a test seam). The run watchdog's engine-liveness trigger is armed ([armEngineWatchdog]) with [exitAction]
+ * (Issue #1485): `null` by default, so a test never ends its process; `runSim` passes [NATIVE_PROCESS_EXIT].
+ * Closes [ctx].
  *
- * @return the exit code; a failure that is not a SIGINT propagates, as before.
+ * @return the exit code: [ENGINE_STALLED_EXIT_CODE] for a run the engine-liveness trigger ended; a failure that is
+ *   not a SIGINT or an engine stall propagates, as before.
  */
 internal fun runSimContext(
 	ctx: DefaultSimulationContext,
 	endTime: Long,
 	verbosity: Verbosity,
 	persistence: RunRecordPersistence?,
+	exitAction: ((Int) -> Unit)? = null,
 	configure: (ShuntingLoop) -> Unit = {}
 ): Int {
 	val reporter = TextReporter(verbosity)
@@ -338,6 +344,7 @@ internal fun runSimContext(
 		wireSynchronousDispatcher(ctx, loop)
 		configure(loop)
 		ctx.setMainProcess(loop)
+		armEngineWatchdog(ctx, persistence, exitAction)
 		ctx.run()
 		printRunSummary(reporter, ctx)
 		persistence?.let { persistAndReport(it, ctx) }
@@ -346,7 +353,7 @@ internal fun runSimContext(
 		@Suppress("TooGenericExceptionCaught") e: Exception
 	) {
 		persistence?.let { persistFailedRun(it, ctx, e) }
-		return handleInterruptedRun(reporter, ctx, e)
+		return engineStalledExitCode(e) ?: handleInterruptedRun(reporter, ctx, e)
 	} finally {
 		ctx.close()
 	}
@@ -418,6 +425,7 @@ private fun persistAndReport(
 		when (outcome) {
 			is PersistOutcome.Written -> "Run record written: ${outcome.path}"
 			PersistOutcome.NoRecord -> "Run record not written: the run has not ended"
+			PersistOutcome.AlreadyWritten -> "Run record not written: the watchdog's minimal record came first"
 			PersistOutcome.Interrupted -> "Run record not written: the run was interrupted"
 		}
 	)
