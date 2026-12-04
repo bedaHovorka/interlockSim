@@ -228,6 +228,72 @@ class TailStallTrackerTest {
 	}
 
 	@Test
+	fun `restartClock starts the clock again at the refusing call, so the next retry is a TTL later`() {
+		at(0.0)
+		val stalled = at(TTL).single()
+		// The release was refused (Issue #1257): nothing can be freed while the train stands.
+		tracker.restartClock(stalled, tail.toSet())
+		assertThat(at(TTL + TICK)).isEmpty()
+		assertThat(at(2 * TTL - TICK)).isEmpty()
+		assertStalledAt(2 * TTL, since = TTL)
+	}
+
+	@Test
+	fun `a refused tail is retried once per TTL, a deferred tail on every tick`() {
+		// Issue #1257: the expiry restarts the clock after a refused release, keeps it after a deferral.
+		assertThat(stalledTickTimes(until = 3 * TTL) { tracker.restartClock(it, tail.toSet()) })
+			.isEqualTo(listOf(TTL, 2 * TTL, 3 * TTL))
+		tracker.forget(TRAIN)
+		val deferredFrom = 3 * TTL + TICK
+		val deferredTimes =
+			stalledTickTimes(from = deferredFrom, until = deferredFrom + TTL + 2 * TICK) {
+				tracker.keepClock(it, tail.toSet())
+			}
+		assertThat(deferredTimes)
+			.isEqualTo(listOf(deferredFrom + TTL, deferredFrom + TTL + TICK, deferredFrom + TTL + 2 * TICK))
+	}
+
+	@Test
+	fun `a train backs off after a refusal until it progresses`() {
+		at(0.0)
+		tracker.restartClock(at(TTL).single(), tail.toSet())
+		assertThat(at(TTL + TICK)).isEmpty()
+		assertThat(tracker.backingOff()).isEqualTo(setOf(TRAIN))
+		// A kept clock is no back-off ...
+		tracker.keepClock(at(2 * TTL).single(), tail.toSet())
+		assertThat(tracker.backingOff()).isEmpty()
+		// ... and progress after a refusal ends it.
+		tracker.restartClock(at(2 * TTL + TICK).single(), tail.toSet())
+		assertThat(tracker.backingOff()).isEqualTo(setOf(TRAIN))
+		train.reading -= 1.0
+		assertThat(at(2 * TTL + 2 * TICK)).isEmpty()
+		assertThat(tracker.backingOff()).isEmpty()
+	}
+
+	@Test
+	fun `a train backing off that leaves the occupying holdings is no longer listed`() {
+		at(0.0)
+		tracker.restartClock(at(TTL).single(), tail.toSet())
+		holdings = emptyList()
+		assertThat(at(TTL + TICK)).isEmpty()
+		assertThat(tracker.backingOff()).isEmpty()
+	}
+
+	/**
+	 * The loop tick every [TICK] seconds from [from] through [until]: the times [TRAIN] was reported
+	 * stalled, each stalled verdict handed to [afterRelease] as the expiry's release would.
+	 */
+	private fun stalledTickTimes(
+		from: Double = 0.0,
+		until: Double,
+		afterRelease: (TailStallTracker.StalledTail) -> Unit
+	): List<Double> =
+		generateSequence(from) { it + TICK }
+			.takeWhile { it <= until }
+			.filter { time -> at(time).onEach(afterRelease).isNotEmpty() }
+			.toList()
+
+	@Test
 	fun `forget drops the clock`() {
 		at(0.0)
 		at(TTL).single()
@@ -243,6 +309,9 @@ class TailStallTrackerTest {
 		const val TTL = 60.0
 		const val FIRST_SEEN = 50.0
 		const val STEP_GAP = 10.0
+
+		/** The loop's control tick: `ShuntingLoop.iteration()` runs every 2.0 simulated seconds. */
+		const val TICK = 2.0
 		const val READABLE_AGAIN = 3 * TTL + 2.0
 
 		/** 2 mm a step: 6 mm over the TTL, under the 1 cm threshold. */
