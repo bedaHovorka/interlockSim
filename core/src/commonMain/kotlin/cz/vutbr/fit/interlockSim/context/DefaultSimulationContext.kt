@@ -21,7 +21,10 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineLivenessGuard
+import cz.vutbr.fit.interlockSim.context.watchdog.RunHeartbeat
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
@@ -71,7 +74,6 @@ import cz.vutbr.fit.interlockSim.util.isPlatformInterrupt
 import cz.vutbr.fit.interlockSim.util.monotonicNanosKMP
 import cz.vutbr.fit.interlockSim.util.platformIdentityCode
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.runBlocking
 import cz.ksimulantenbande.kdisco.SimulationEvent as KDiscoSimulationEvent
 import cz.vutbr.fit.interlockSim.sim.events.BlockEvent as AnimBlockEvent
 
@@ -284,10 +286,17 @@ open class DefaultSimulationContext(
 	/** The simulated time at which [endRunByWatchdog] ended the current run; meaningful with [watchdogStop]. */
 	private var watchdogStopTime: Double = Double.NaN
 
+	/** The progress the current run publishes for its engine-liveness guard (Issue #1485); `null` outside a run. */
+	private var runHeartbeat: RunHeartbeat? = null
+
 	/**
 	 * The process-level settings of the next [run] (Issue #1485): the one seam a run owner sets, read once at
 	 * the start of [run] and kept for that run. [RunHarnessSettings.DEFAULT] keeps the kDisco defaults.
+	 *
+	 * `@Volatile`: a run owner may set it on another thread than the one that then calls [run] (the GUI's
+	 * `SimulationRunner` sets it on the EDT and runs on its simulation thread).
 	 */
+	@kotlin.concurrent.Volatile
 	var runHarnessSettings: RunHarnessSettings = RunHarnessSettings.DEFAULT
 
 	/** Collision warning listeners registered before run(); wired into the service at run() time. */
@@ -1364,6 +1373,10 @@ open class DefaultSimulationContext(
 	}
 
 	override fun run(controller: SimulationController) {
+		// Issue #1485: a run the engine-liveness watchdog abandoned (the GUI) never reached its run end, so its
+		// kernel is still set and its thread may still execute inside this context's processes. A second run would
+		// share them across two threads, which breaks the engine's one-thread rule. A normal run end clears it.
+		requireNoRunInProgress(simulation)
 		// Store the active controller so requestPause() can delegate to it.
 		currentController = controller
 
@@ -1387,9 +1400,9 @@ open class DefaultSimulationContext(
 		val gridEmpty = !getRailWayNetGrid().iterator().hasNext()
 		if (getGraph().isEmpty() || gridEmpty || inouts.isEmpty()) {
 			logger.warn {
-				"Cannot start simulation: graph=${if (getGraph().isEmpty()) "empty" else "ok"}, " +
-					"grid=${if (gridEmpty) "empty" else "ok"}, " +
-					"inouts=${if (inouts.isEmpty()) "empty" else "ok"}"
+				"Cannot start simulation: graph=${"empty".takeIf { getGraph().isEmpty() } ?: "ok"}, " +
+					"grid=${"empty".takeIf { gridEmpty } ?: "ok"}, " +
+					"inouts=${"empty".takeIf { inouts.isEmpty() } ?: "ok"}"
 			}
 			throw EmptyContextException()
 		}
@@ -1423,9 +1436,7 @@ open class DefaultSimulationContext(
 
 		// Use factory to create worker for each InOut
 		// Reuse dynamic wrappers from getInOuts() (already initialized above)
-		for (dynamicInOut in getInOuts()) {
-			workers[dynamicInOut] = processFactory.createInOutWorker(this, dynamicInOut)
-		}
+		getInOuts().associateWithTo(workers) { processFactory.createInOutWorker(this, it) }
 
 		val sim =
 			Simulation.create {
@@ -1434,7 +1445,6 @@ open class DefaultSimulationContext(
 		// Read once, kept for the run (Issue #1485).
 		val harness = runHarnessSettings
 		harness.integrationRetryLimit?.let { sim.integrationRetryLimit = it }
-		simulation = sim
 		endTimeReachedThisRun = false
 		processFailure = null
 		watchdogStop = null
@@ -1449,21 +1459,32 @@ open class DefaultSimulationContext(
 		// The run's own failure, kept so a throwable of the run end that takes its place still carries it.
 		var runFailure: Throwable? = null
 		try {
+			// First in the try (Issue #1485): a throw while wiring above must not leave a run that never started
+			// refusing every later run as "abandoned by the run watchdog".
+			simulation = sim
 			var stepState = StepControlState(prevTime = 0.0)
-			runBlocking {
-				sim.run(Double.MAX_VALUE) {
-					stepState = advanceControlledStep(sim, controller, stepState)
+			val heartbeat = RunHeartbeat(sim.time()).also { runHeartbeat = it }
+			// Issue #1485 (trigger 1, ruling R5): the kernel runs under the engine-liveness guard, on this thread. A
+			// cancelled run is ended here, on this thread, once the kernel has returned: an early stop, ENGINE_STALLED.
+			val engineStalled =
+				EngineLivenessGuard.runGuarded(harness, heartbeat, controller, { mainProcess }) {
+					sim.run(Double.MAX_VALUE) {
+						stepState = advanceControlledStep(sim, controller, stepState)
+					}
 				}
-			}
+			if (engineStalled) endRunByWatchdog(WatchdogStopCause.ENGINE_STALLED)
 			processFailure?.let { throw it }
 			// A process failure wins over a watchdog stop (Issue #1485): checked after it.
 			watchdogStop?.let { throw WatchdogStopException.of(it, watchdogStopTime) }
 		} catch (e: DiscoException) {
 			// A kernel-level failure must not shadow the recorded process failure (PR #1419): the
 			// wrapped SimulationException would make headless report a failed run as NOT_STARTED.
-			val failure = processFailure ?: kernelFailureOf(e)
-			runFailure = failure
-			throw failure
+			throw (processFailure ?: kernelFailureOf(e)).also { runFailure = it }
+		} catch (e: EngineStalledException) {
+			// The guard fired and the cancelled kernel threw instead of returning (Issue #1485): still a watchdog
+			// stop, so the end-time marker, the liveness flag and the stop cause are set as on the normal path.
+			endRunByWatchdog(WatchdogStopCause.ENGINE_STALLED)
+			throw (processFailure ?: e).also { runFailure = it }
 		} catch (t: Throwable) {
 			runFailure = t
 			throw t
@@ -1510,6 +1531,7 @@ open class DefaultSimulationContext(
 			throw t
 		} finally {
 			lastRunEndTime = kernelEndTime
+			runHeartbeat = null
 			simulation = null // Release reference once sim.run() returns (natural end or stop() called)
 			currentController = null
 		}
@@ -1628,6 +1650,8 @@ open class DefaultSimulationContext(
 	 * a process failure was recorded, which wins.
 	 *
 	 * Ignored before and after a run, and once a stop was already requested in it: the run is ending anyway.
+	 * [run] itself calls it for trigger 1 (Issue #1485 PR B) on the same thread, after the engine-liveness guard
+	 * cancelled the kernel and the kernel returned; the kernel stop is then a no-op.
 	 */
 	override fun endRunByWatchdog(cause: WatchdogStopCause) {
 		val sim = simulation ?: return
@@ -1737,6 +1761,8 @@ open class DefaultSimulationContext(
 		state: StepControlState
 	): StepControlState {
 		val t = sim.time()
+		// Issue #1485: progress for the engine-liveness guard, published before throttle and pause.
+		runHeartbeat?.publish(t)
 		// Reset step-time guard when target is reached (clock caught up)
 		var stepTimeTarget = state.stepTimeTarget
 		if (stepTimeTarget != null && t >= stepTimeTarget) stepTimeTarget = null
@@ -2143,5 +2169,18 @@ open class DefaultSimulationContext(
 	 */
 	fun setMainProcess(process: LoopProcess) {
 		mainProcess = process
+	}
+}
+
+/**
+ * The re-entry guard of [DefaultSimulationContext.run] (Issue #1485): a context whose previous run never reached its
+ * run end -- the GUI abandoned it to the run watchdog -- still holds that run's kernel, and its thread may still
+ * execute inside the context's processes, so it must not run again.
+ *
+ * @throws IllegalStateException when [previousKernel] is still set.
+ */
+private fun requireNoRunInProgress(previousKernel: Simulation?) {
+	check(previousKernel == null) {
+		"A previous run of this context is still executing (abandoned by the run watchdog); reload the network"
 	}
 }

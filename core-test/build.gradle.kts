@@ -23,6 +23,7 @@ val kotlinVersion: String by project
 val kdiscoVersion: String by project
 val junitJupiterVersion: String by project
 val junitPlatformVersion: String by project
+val coroutinesVersion: String by project
 
 group = "cz.vutbr.fit"
 version = "1.0"
@@ -74,6 +75,8 @@ kotlin {
 				// (Process, Condition) in commonMain signatures. :core declares kdisco with
 				// implementation(), so it does not reach this module transitively.
 				implementation("cz.ksimulantenbande.kdisco:kdisco-core:$kdiscoVersion")
+				// kotlinx-coroutines: StallingProcessFixture's cooperative stall checks for cancellation (Issue #1485).
+				implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
 			}
 		}
 		val jvmMain by getting {

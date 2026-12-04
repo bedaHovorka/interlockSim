@@ -252,6 +252,40 @@ object DispatcherRunSummaries {
 	}
 
 	/**
+	 * Writes the minimal run JSON of a run the run watchdog's engine-liveness trigger cancelled and that did not
+	 * return within the grace period (Issue #1485, owner ruling): the guard calls it from its own thread, right
+	 * before it ends the process, while the simulation thread still spins. So it reads only what is safe there: the
+	 * recorder's run identity ([DispatcherRunRecorder.engineStalledSnapshot]) and the thread-safe
+	 * [MetricsCollectionService.latestSnapshot]; the recorder is not finished and the run record does not exist.
+	 *
+	 * Written under the same rule as [finishAndPersist]: only for a run that wired a dispatcher agent or that a
+	 * sweep pointed at its own runs root, and at most once per recorder.
+	 *
+	 * @param simTime The simulated time at which simulated time stopped.
+	 * @return The written file, or `null` when nothing was written.
+	 */
+	fun persistEngineStall(
+		scope: Scope,
+		simTime: Double,
+		example: String? = null
+	): Path? {
+		val recorder = scope.getOrNull<DispatcherRunRecorder>() ?: return null
+		if (scope.agentDriverLoopOrNull() == null && !sweepConfiguredStore(scope)) return null
+		val store = scope.getOrNull<RunSnapshotStore>() ?: return null
+		val outcome =
+			scope.getOrNull<MetricsCollectionService>()?.latestSnapshot()?.toUnfinishedRunOutcome()
+				?: RailwayOutcome.UNMEASURED
+		val snapshot = recorder.engineStalledSnapshot(simTime, outcome) ?: return null
+		if (!writtenRecorders.add(recorder)) return null
+		return try {
+			store.write(withDispatcherArm(scope, snapshot).copy(example = example))
+		} catch (e: IOException) {
+			logger.error(e) { "Failed to persist the stalled run ${recorder.runId}" }
+			null
+		}
+	}
+
+	/**
 	 * Turns a [RunEndCause.NATURAL_COMPLETION] over a dead railway into [RunEndCause.STARVED].
 	 *
 	 * ## Why (Issue #930)

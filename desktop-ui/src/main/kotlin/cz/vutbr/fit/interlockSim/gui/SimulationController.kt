@@ -116,6 +116,15 @@ internal class SimulationController(
 	var lastRunFailure: SimulationException? = null
 		private set
 
+	/**
+	 * The last simulated time of a run whose thread the engine-liveness watchdog abandoned
+	 * ([SimulationRunner.abandonedAt], Issue #1485), `null` for every run that ended otherwise, a stall whose run
+	 * returned included. Published with [lastRunFailure] by both STOPPED publishers; same read protocol.
+	 */
+	@Volatile
+	var lastRunAbandonedAt: Double? = null
+		private set
+
 	/** Listener registered on the active runner for speed changes; removed on stop. */
 	private var speedListener: PropertyChangeListener? = null
 
@@ -262,6 +271,7 @@ internal class SimulationController(
 							detachAgentPacing()
 							onSpeedChanged(SimulationRunner.DEFAULT_SPEED)
 							lastRunFailure = newRunner.lastFailure
+							lastRunAbandonedAt = newRunner.abandonedAt
 							lastStopWasNatural = true
 							onStateChanged(SimulationStatus.STOPPED)
 							onCompleted()
@@ -305,7 +315,10 @@ internal class SimulationController(
 		// MANUAL_STOP, and — pre-existing — the monitor's `runner === newRunner` guard can pass
 		// inside stop()'s r.stop() → runner = null tail and publish an interrupt-surfaced failure
 		// as PROCESS_FAILED for a run the user stopped (full record with the controller).
+		// The two separate volatile reads of lastFailure and abandonedAt can see an abandon land between them
+		// (the real fix, if ever wanted, is one immutable pair).
 		val capturedRunnerFailure = r.lastFailure
+		val capturedAbandonedAt = r.abandonedAt
 		cleanupSpeedListener(r)
 		// Issue #1032: flip the run's liveness flag before the interrupt. The interrupt in
 		// r.stop() never reaches ShuntingLoop.interLoopSleep's end-time branch, so without
@@ -323,6 +336,7 @@ internal class SimulationController(
 		detachAgentPacing()
 		onSpeedChanged(SimulationRunner.DEFAULT_SPEED)
 		lastRunFailure = capturedRunnerFailure
+		lastRunAbandonedAt = capturedAbandonedAt
 		lastStopWasNatural = false
 		onStateChanged(SimulationStatus.STOPPED)
 	}

@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.context.Context
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.EmptyContextException
 import cz.vutbr.fit.interlockSim.context.JvmEditingContextFactory
@@ -20,6 +21,8 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.isProcessControl
+import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
 import cz.vutbr.fit.interlockSim.di.guiModule
 import cz.vutbr.fit.interlockSim.di.interlockSimModule
 import cz.vutbr.fit.interlockSim.di.windowLayoutModule
@@ -32,6 +35,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.sweep.AiSweepDriver
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGridException
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
@@ -92,11 +96,23 @@ class Main {
 		return editingContextFactory.createEmptyContext()
 	}
 
-	fun loadSim(args: Array<String>) {
+	/**
+	 * Runs the simulation of an XML file headless (`sim` mode), through [runSimulationContext].
+	 *
+	 * @param exitAction Ends the process when the run watchdog's engine-liveness trigger ended the run (Issue #1485).
+	 *   `null` (the default, for in-process callers such as tests) never ends the process; only `main` passes
+	 *   [PROCESS_EXIT].
+	 * @return [RunOutcome.ENGINE_STALLED] for a run the engine-liveness trigger ended, [RunOutcome.NOT_STARTED] for a
+	 *   failure that is logged here, else [RunOutcome.COMPLETED].
+	 */
+	fun loadSim(
+		args: Array<String>,
+		exitAction: ((Int) -> Unit)? = null
+	): RunOutcome {
 		try {
 			// Get context and ensure it's a SimulationContext
 			val rawContext = createContext(args)
-			rawContext.use { raw ->
+			return rawContext.use { raw ->
 				val context: SimulationContext =
 					when (raw) {
 						is SimulationContext -> raw
@@ -108,13 +124,9 @@ class Main {
 				// Only use context.use if it's a different instance from raw
 				// (to avoid double-close when rawContext is already a SimulationContext)
 				if (context === raw) {
-					context.addReportTypes(*ReportType.values())
-					context.run()
+					runSimulationContext(context, exitAction)
 				} else {
-					context.use {
-						it.addReportTypes(*ReportType.values())
-						it.run()
-					} // context closed
+					context.use { runSimulationContext(it, exitAction) } // context closed
 				}
 			} // rawContext closed
 		} catch (e: ContextCreationException) {
@@ -123,6 +135,29 @@ class Main {
 			logger.error(e) { "User hasn't specified valid file" }
 		} catch (e: SimulationException) {
 			logger.error(e) { "Simulation failed" }
+		}
+		return RunOutcome.NOT_STARTED
+	}
+
+	/**
+	 * The run of `sim` mode on [context]: every report type, and the run watchdog's engine-liveness trigger armed
+	 * with the [DispatcherRunConfig] settings (Issue #1485, ruling R8). A run that trigger ended calls [exitAction]
+	 * with [ENGINE_STALLED_EXIT_CODE], also when the cancelled run returned within the grace period, and is
+	 * [RunOutcome.ENGINE_STALLED]. Any other failure propagates.
+	 */
+	internal fun runSimulationContext(
+		context: SimulationContext,
+		exitAction: ((Int) -> Unit)?
+	): RunOutcome {
+		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { }
+		context.addReportTypes(*ReportType.values())
+		return try {
+			context.run()
+			RunOutcome.COMPLETED
+		} catch (e: EngineStalledException) {
+			logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
+			exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
+			RunOutcome.ENGINE_STALLED
 		}
 	}
 
@@ -143,13 +178,19 @@ class Main {
 	 * result into a process exit code. Reached time is tracked with a listener of this module's own
 	 * rather than read from [TextReporter], whose `lastSimTime` is private and lives in `core/`.
 	 *
+	 * @param exitAction Ends the process when a run the run watchdog cancelled does not return within the grace
+	 *   period (Issue #1485); `null` (the default, for in-process callers such as tests) never ends the process. Only
+	 *   `main` passes [PROCESS_EXIT].
 	 * @return [RunOutcome.COMPLETED] if simulated time reached the requested end time;
 	 *   [RunOutcome.TERMINATED_EARLY] if a run started and stopped short of it;
 	 *   [RunOutcome.NOT_STARTED] if no simulation ran at all (bad arguments, unknown example, or an
 	 *   exception). The last is kept distinct because it is not a deadlock and must not be counted
 	 *   as one, and because only [RunOutcome.TERMINATED_EARLY] forces a non-zero process exit.
 	 */
-	fun runExample(args: Array<String>): RunOutcome {
+	fun runExample(
+		args: Array<String>,
+		exitAction: ((Int) -> Unit)? = null
+	): RunOutcome {
 		if (args.size == 1) {
 			logger.warn { "Available examples: ${exampleRegistry.getAvailableExamples()}\nUsage: example <name> <endTime>" }
 			return RunOutcome.NOT_STARTED
@@ -170,7 +211,7 @@ class Main {
 
 		return try {
 			val simulationContextFactory = getKoin().get<SimulationContextFactory>()
-			runExampleContext(exampleFactory(simulationContextFactory, args), requestedEndTime, name)
+			runExampleContext(exampleFactory(simulationContextFactory, args), requestedEndTime, name, exitAction)
 		} catch (e: ContextCreationException) {
 			logger.error(e) { "Example context creation failed" }
 			RunOutcome.NOT_STARTED
@@ -189,12 +230,25 @@ class Main {
 	/**
 	 * Runs the example [context] that [runExample] built and classifies the run (Issue #1361: extracted so a
 	 * test can hand it a context whose main process fails). Exceptions propagate to [runExample].
+	 *
+	 * The run watchdog's engine-liveness trigger is armed (Issue #1485, ruling R5 and R8) with the
+	 * [DispatcherRunConfig] settings. A run it cancels and that returns is reported as [RunOutcome.ENGINE_STALLED];
+	 * one that does not return within the grace period gets the minimal run JSON
+	 * ([DispatcherRunSummaries.persistEngineStall]) and then [exitAction] with [ENGINE_STALLED_EXIT_CODE].
+	 *
+	 * @param exitAction Ends the process after the minimal run JSON. `null` (in-process callers such as tests)
+	 *   abandons a spinning simulation thread instead; only `main` passes [PROCESS_EXIT], through [runExample].
 	 */
 	internal fun runExampleContext(
 		context: SimulationContext,
 		requestedEndTime: Double?,
-		name: String
+		name: String,
+		exitAction: ((Int) -> Unit)? = null
 	): RunOutcome {
+		val config = context.scope.getOrNull<DispatcherRunConfig>() ?: DispatcherRunConfig.fromProperties()
+		armEngineWatchdog(context, config, exitAction) { report ->
+			DispatcherRunSummaries.persistEngineStall(context.scope, report.simTime, name)
+		}
 		val reporter = TextReporter(Verbosity.DEFAULT)
 		context.addPropertyChangeListener(reporter)
 		val simTimeTracker = SimulationTimeTracker()
@@ -229,7 +283,9 @@ class Main {
 	 * bound ended ([EngineRetryBoundException]) is reported as [RunOutcome.TERMINATED_EARLY] and still
 	 * persisted, with the end cause [RunEndCause.PROCESS_FAILED] or [RunEndCause.ENGINE_RETRY_BOUND]: the
 	 * context delivered its run end, so the run record exists. So is a run the run watchdog's idle-work trigger
-	 * ended ([WatchdogStopException], Issue #1485), with the end cause [RunEndCause.DISPATCHER_IDLE]. The same outcome covers the
+	 * ended ([WatchdogStopException], Issue #1485), with the end cause [RunEndCause.DISPATCHER_IDLE]; a run its
+	 * engine-liveness trigger ended is [RunOutcome.ENGINE_STALLED] (exit code 3) with [RunEndCause.ENGINE_STALLED].
+	 * The same outcome covers the
 	 * run-end process control the listener-guard contract lets leave [SimulationContext.run] (Issue #1324):
 	 * a cancellation that escaped the run-end delivery, bare or carrying the main-process failure as its
 	 * suppressed throwable. Any other failure propagates.
@@ -261,7 +317,7 @@ class Main {
 			} catch (e: WatchdogStopException) {
 				logger.error {
 					"Example simulation ended early: ${e.message} " +
-						"Exiting ${RunOutcome.TERMINATED_EARLY.exitCode}."
+						"Exiting ${outcomeOfEarlyEnd(RunFailureEnd.of(e)).exitCode}."
 				}
 				RunFailureEnd.of(e)
 			} catch (e: Exception) {
@@ -301,7 +357,7 @@ class Main {
 		val reachedSimTime = resolveReachedSimTime(simTimeTracker.lastSimTime, context.lastRunEndTime)
 		val outcome =
 			if (earlyEnd != null) {
-				RunOutcome.TERMINATED_EARLY
+				outcomeOfEarlyEnd(earlyEnd)
 			} else {
 				classifyRun(reachedSimTime, requestedEndTime, dispatcherGaveUp)
 			}
@@ -390,6 +446,33 @@ class Main {
 			dryRun = command.dryRun
 		)
 		return true
+	}
+
+	/**
+	 * The outcome of a run that ended early with [earlyEnd]: [RunOutcome.ENGINE_STALLED] (exit code 3) for the run
+	 * watchdog's engine-liveness trigger (Issue #1485), [RunOutcome.TERMINATED_EARLY] for every other early end.
+	 */
+	private fun outcomeOfEarlyEnd(earlyEnd: RunFailureEnd): RunOutcome =
+		if (earlyEnd.cause == RunEndCause.ENGINE_STALLED) RunOutcome.ENGINE_STALLED else RunOutcome.TERMINATED_EARLY
+
+	/**
+	 * Arms the run watchdog's engine-liveness trigger on [context] for its next run (Issue #1485, ruling R5): the
+	 * [config] settings, the minimal run JSON [engineStallSink] and the process [exitAction]. A context that is not
+	 * a [DefaultSimulationContext] has no run harness and keeps its own.
+	 */
+	private fun armEngineWatchdog(
+		context: SimulationContext,
+		config: DispatcherRunConfig,
+		exitAction: ((Int) -> Unit)?,
+		engineStallSink: (EngineStallReport) -> Unit
+	) {
+		val harnessed = context as? DefaultSimulationContext ?: return
+		harnessed.runHarnessSettings =
+			harnessed.runHarnessSettings.copy(
+				watchdog = config.watchdogSettings(),
+				engineStallSink = engineStallSink,
+				exitAction = exitAction
+			)
 	}
 
 	/**
@@ -608,6 +691,12 @@ private const val CHILD_MAIN_CLASS = "cz.vutbr.fit.interlockSim.MainKt"
 private const val SWEEP_USAGE_EXIT_CODE = 2
 
 /**
+ * The process exit the headless modes install as the run watchdog's exit action (Issue #1485): `exitProcess`, which
+ * delegates to `System.exit` and still runs the Koin shutdown hook.
+ */
+internal val PROCESS_EXIT: (Int) -> Unit = { code -> exitProcess(code) }
+
+/**
  * Parses the command mode from the argument list.
  *
  * Returns the first argument if it is a recognized mode string, or `null` if the
@@ -672,7 +761,7 @@ fun main(args: Array<String>) {
 
 	val main = getKoin().get<Main>()
 	when (parseMode(args)) {
-		"sim" -> main.loadSim(args)
+		"sim" -> main.loadSim(args, PROCESS_EXIT)
 		"simgui" -> main.loadSimWithGui(args)
 		// Issue #847 round 3 (PR #891 defect C): a headless example that stopped short of its
 		// requested end time — the signature of a deadlock — must not exit 0. #847's unattended
@@ -692,12 +781,13 @@ fun main(args: Array<String>) {
 		// Headless `example` mode only: exampleGui, simgui, sim and edit are untouched.
 		// Note this makes `./gradlew :desktop-ui:runExample` (a JavaExec task) fail on such a run.
 		"example" -> {
-			val outcome = main.runExample(args)
+			val outcome = main.runExample(args, PROCESS_EXIT)
 			// Issue #1072: one-shot headless process — close the shared Ollama/Koog executor
 			// after the run so daemon workers do not outlive main. GUI mode leaves it open
 			// until the window closes (see WindowLifecycle.requestClose).
 			DispatcherRunLifecycle.closeSharedOllamaExecutor()
-			if (outcome == RunOutcome.TERMINATED_EARLY) {
+			// Issue #1485: a run the engine-liveness trigger of the run watchdog ended exits 3 the same way.
+			if (outcome == RunOutcome.TERMINATED_EARLY || outcome == RunOutcome.ENGINE_STALLED) {
 				exitProcess(outcome.exitCode)
 			}
 		}

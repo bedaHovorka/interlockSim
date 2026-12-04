@@ -116,6 +116,9 @@ class ThrottlingSimulationController(
 	/** Returns the currently configured [speedMultiplier]. */
 	override fun currentSpeedMultiplier(): Double = speedMultiplierBacking
 
+	/** The wall seconds this controller sleeps per simulated second (Issue #1485, watchdog budget). */
+	override fun watchdogPace(): Double = 1.0 / speedMultiplierBacking
+
 	companion object {
 		/** Minimum valid speed multiplier. Alias of [SimulationPacing.MIN_SPEED]. */
 		const val MIN_SPEED: Double = SimulationPacing.MIN_SPEED
