@@ -552,7 +552,7 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 
 		// Refused at TTL and 2 TTL; the move at 2 TTL + 1 s is progress, so the next retry is one TTL after
 		// the tick that saw it. That call is deferred by the approach lock and the next tick completes it.
-		assertThat(releaseTimes.take(3)).containsExactly(TTL, 2 * TTL, 3 * TTL + TICK)
+		assertThat(releaseTimes).containsExactly(TTL, 2 * TTL, 3 * TTL + TICK, 3 * TTL + 2 * TICK)
 		assertThat(recording.expiredTailCount).isEqualTo(1)
 	}
 
