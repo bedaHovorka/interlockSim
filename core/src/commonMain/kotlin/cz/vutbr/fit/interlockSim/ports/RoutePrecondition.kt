@@ -41,7 +41,8 @@ data class RoutePrecondition(
 /**
  * One switch position a planned route needs (Issue #1465; shared with the route table of Issue #1471).
  *
- * @property switchName the switch's stable name, as the port's switch index keys it
+ * @property switchName the switch's stable name, as the port's switch index keys it (`switchesByStableName`),
+ *   the key of `SwitchReading.name`
  * @property conf the position the route needs
  */
 data class SwitchSetting(
