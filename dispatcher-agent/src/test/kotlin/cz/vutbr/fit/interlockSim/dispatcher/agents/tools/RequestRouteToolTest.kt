@@ -522,9 +522,13 @@ class RequestRouteToolTest {
 		@Test
 		@DisplayName("a stopped train whose route runs past its signal is held to it (known behaviour, #1461 R2)")
 		fun stoppedTrainWithRoutePastItsSignalIsHeldToIt() {
-			// Known behaviour (#1461 R2); V2 set_route removes it. Train #1 stands at doB1 while its
-			// held route already ends at doA1; an extension requested from doA1 is refused.
-			val error = errorOf(request(tool(emptyList()), "doA1", "A"))
+			// Known behaviour (#1461 R2); V2 set_route removes it. Train #1 stands at doB1 while its held
+			// route already ends at doA1 (the input facing doB1 awaits an extension); an extension requested
+			// from doA1 is refused by the origin rule, which holds the train to its own signal.
+			val held =
+				ownedInput(candidates = emptyList(), extendedBeyond = true)
+					.copy(awaitingRouteExtension = true, heldRouteEndName = "doA1")
+			val error = errorOf(request(tool(listOf(held)), "doA1", "A"))
 
 			assertThat(error.rejection).isEqualTo(RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION)
 		}

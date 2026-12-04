@@ -194,7 +194,10 @@ object RouteRequestAdmission {
 	 * The target guard of a section-hop route request (Issue #1461, spec SP3.1 #1456 Q6): may
 	 * [trainId]'s route from [from] end at [to]? Returns `null` when it may (or when the rule is
 	 * inert), else the [TargetRefusal]. One rule for every surface: the V1 `request_route` tool and
-	 * `ActionValidator` reach it through `NextSectionTargets`, V2 `set_route` directly.
+	 * `ActionValidator` reach it through `NextSectionTargets` for Signal targets only (an InOut target
+	 * returns earlier there, and the frozen `TARGET_NOT_TRAIN_DESTINATION` rule already refuses every exit
+	 * but the train's own); the first live producer of `HOLDING_FOR_OWN_EXIT` is V2 `set_route`, which
+	 * calls this directly.
 	 *
 	 * The inputs considered are those owned by [trainId], facing [from], with a non-empty candidate
 	 * list, [inner] before [outer] (the fixed order the shell produces them in). Verdicts, first match

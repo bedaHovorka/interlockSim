@@ -197,7 +197,8 @@ class RuleBasedDispatcher(
 			if (input.ownerTrainId != null) {
 				logger.debug {
 					"No eligible forward target from ${input.towardSemaphoreName} for ${input.ownerTrainId} " +
-						"(state ${input.state}); no reservation this tick"
+						"(state ${input.state}, awaitingRouteExtension ${input.awaitingRouteExtension}, " +
+						"heldRouteEndName ${input.heldRouteEndName}); no reservation this tick"
 				}
 			}
 			return null

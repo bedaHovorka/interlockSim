@@ -366,7 +366,7 @@ class RouteRequestAdmissionTest {
 	}
 
 	@Test
-	fun `case 5 - awaiting an extension the destination guard is inert`() {
+	fun `case 5 - awaiting an extension the destination guard is inert because the shell gives no reachable set`() {
 		val input =
 			train8Input(
 				candidates = x(s6 = false, s7 = true),

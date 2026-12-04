@@ -79,6 +79,11 @@ class BlockInputObservationImplicationsTest : KoinTestBase() {
 					(!input.awaitingRouteExtension || input.isApproachingThisInput)
 			}
 		assertThat(produced.count { it.ownerTrainId != null }, name = "$label: owned inputs seen").isGreaterThan(0)
+		// The approaching premise must really occur, else the first implication passes vacuously. The
+		// path-set-up premise is seen 0-2 times and the awaiting premise never in these 200 s seed-0 runs
+		// (also 0 at 600 s), so asserting a count for them would fail: they are reported, not asserted.
+		assertThat(produced.count { it.isApproachingThisInput }, name = "$label: approaching premise seen")
+			.isGreaterThan(0)
 		assertThat(broken, name = "$label: inputs breaking an implication").isEmpty()
 	}
 }
