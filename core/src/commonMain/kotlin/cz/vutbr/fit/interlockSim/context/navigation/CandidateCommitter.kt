@@ -358,6 +358,9 @@ internal class CandidateCommitter(
 		if (rollbackIfMergeAborted(mergeOutcome, candidate, preparation)) {
 			return null
 		}
+		// Issue #1469: one route record per successful commit, over exactly the blocks it added, opened
+		// before the events below so their listeners see the route.
+		val routeId = registry.openRoute(trainId, mergeCandidate.start, target, forwardBlocks)
 		logger.debug {
 			"reservePath: Registered PathInfo for $trainId with ${mergeCandidate.entryDirections.size} entry directions, " +
 				"reserved path has ${mergeCandidate.reservedPath.length()} elements"
@@ -371,7 +374,7 @@ internal class CandidateCommitter(
 		// the full rationale moved with the code into [emitForwardBlockReservedEvents].
 		emitForwardBlockReservedEvents(trainId, forwardBlocks)
 
-		return PathReservationService.ReservationResult.Success(blocks)
+		return PathReservationService.ReservationResult.Success(blocks, routeId)
 	}
 
 	/**

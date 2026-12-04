@@ -41,6 +41,9 @@ import kotlin.reflect.full.primaryConstructor
  * [ContentionReading]); a facet that adds a reading type without listing it here fails, so the list
  * stays the reviewed inventory.
  *
+ * Issue #1469 adds [RouteReading] and [SignalClearanceReading]: route ownership and the
+ * signal-to-train view carry names and section ids only, never a `Dynamic*` object or a `Train`.
+ *
  * Issue #1470 (Goal 9B SP4.4) adds [ContentionReading]. Its "no `DynamicTrackBlock`" criterion is the
  * violation check: a `DynamicTrackBlock` anywhere in the walk is neither a value leaf nor a reading
  * data class, so it is reported; [aReadingThatHoldsALiveBlockIsRejected] proves it.
@@ -125,6 +128,14 @@ class PlanningSnapshotValueTypeArchitectureTest {
 			.contains(ContentionReading::class)
 	}
 
+	@Test
+	fun theRouteAndSignalClearanceFacetsArePartOfTheSnapshot() {
+		val reached = walk(DispatchLoopSnapshot::class).reached
+
+		assertThat(reached, name = "reachable data classes").contains(RouteReading::class)
+		assertThat(reached, name = "reachable data classes").contains(SignalClearanceReading::class)
+	}
+
 	/** Proves the walker fails on a live object: a reading that holds a [DynamicRailSwitch]. */
 	@Test
 	fun aReadingThatHoldsALiveSwitchIsRejected() {
@@ -193,7 +204,9 @@ class PlanningSnapshotValueTypeArchitectureTest {
 				TimetableReading::class,
 				TrainPerceptionReading::class,
 				SwitchReading::class, // #1468
-				ContentionReading::class // #1470
+				ContentionReading::class, // #1470
+				RouteReading::class, // #1469
+				SignalClearanceReading::class // #1469
 			)
 	}
 }

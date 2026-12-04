@@ -866,6 +866,8 @@ class DefaultPathReservationService(
 		signalLedger.recordClearedSemaphore(trainId, semaphore)
 	}
 
+	override fun signalClearedFor(semaphore: DynamicRailSemaphore): String? = signalLedger.clearedFor(semaphore)
+
 	/**
 	 * Check if a path is currently available.
 	 *
@@ -982,7 +984,7 @@ class DefaultPathReservationService(
 						signalLedger.resetSemaphoreSet(trainId, clearedByThisCandidate)
 						// Release the wrongly reserved path -- only the blocks THIS candidate newly
 						// reserved (see releaseBypassRollbackBlocks).
-						releaseBypassRollbackBlocks(trainId, result.reservedBlocks, blocksBefore)
+						releaseBypassRollbackBlocks(trainId, result.reservedBlocks, blocksBefore, result.routeId)
 						// The transaction must also be complete on the switch and PathInfo sides
 						// (PR #901 review): a successful bypass candidate locked/registered its
 						// switches and merged its PathInfo inside reservePath. Leaving either behind
@@ -1128,12 +1130,24 @@ class DefaultPathReservationService(
 	 * caller's semaphore delta reset (`clearedByThisCandidate = clearedAfter - clearedBefore`).
 	 * Blocks already owned are skipped entirely — both `cancelPathSetup` (which would drive a live
 	 * RESERVED block to FREE) and `unregisterBlock` — so the pre-existing reservation is undisturbed.
+	 *
+	 * [routeId] is the route the candidate's commit opened (`ReservationResult.Success.routeId`); it is
+	 * withdrawn before any block is freed, so the rolled-back try uses no route id (Issue #1469). A block
+	 * that [rollbackBlock] cannot free stays owned by the train but in no route (a pre-existing failure
+	 * mode; `PlanningSnapshotLiveComparator` reports such a block as "in no route").
 	 */
 	private fun releaseBypassRollbackBlocks(
 		trainId: String,
 		reservedBlocks: List<DynamicTrackBlock>,
-		blocksBefore: Set<DynamicTrackBlock>
+		blocksBefore: Set<DynamicTrackBlock>,
+		routeId: Long?
 	) {
+		// Issue #1469 (ruling R1 (f)): a failed try uses no route id. Withdraw the route this candidate's
+		// commit opened first, while it still has every block, before the rollback below frees them.
+		// Blast-radius guard (no reordering, no code hardening): a throwing withdrawRoute check here
+		// would abort the rollback and leave the blocks registered behind the STOPped signals -- a
+		// code-bug failure mode, not an expected one.
+		routeId?.let(registry::withdrawRoute)
 		val simTime = currentSimulationTime()
 		reservedBlocks.forEach { block ->
 			// Skip blocks the train already owned before this candidate: they belong to a live

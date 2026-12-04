@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
+import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
@@ -218,6 +219,41 @@ class BypassRollbackSignalResetTest : PathReservationServiceTestBase() {
 			assertThat(registry.getOwner(block)).withMessage("owner of rolled-back block $block").isNull()
 		}
 		assertThat(registry.getSwitches("train1")).withMessage("switch ownership after the rollback").isEmpty()
+	}
+
+	/**
+	 * Issue #1469 (ruling R1 (f)): the bypass rollback undoes a commit that already opened a route, so it
+	 * withdraws that route and gives its id back: no route is left, and the next commit gets id 1 -- the
+	 * rolled-back try used none.
+	 */
+	@Test
+	@DisplayName("a rolled-back bypass candidate withdraws its route id")
+	fun bypassRollbackWithdrawsItsId() {
+		val registry: PathReservationRegistry = simulationContext.scope.get()
+		val sem1 = semaphoreNamed("sem1")
+		val requiredNext = blockBetweenRefs("RailSemaphore:sem1", "RailSwitch:swB")
+		requiredNext.setUpPath(sem1, "other-train")
+		val reserved = mutableListOf<BlockOccupancyEvent>()
+		service.addBlockOccupancyListener { event ->
+			if (event.trainId == "train1" && event.type == BlockOccupancyEventType.BLOCK_RESERVED) reserved += event
+		}
+
+		service.reservePathToAnyNextSemaphore("train1", sem1, requiredNext)
+
+		assertThat(reserved)
+			.withMessage("the bypass candidate must have been committed, or this test is vacuous")
+			.isNotEmpty()
+		assertThat(registry.heldRoutes()).withMessage("live routes after the rollback").isEmpty()
+		val probe =
+			simulationContext
+				.getGraph()
+				.values()
+				.filterIsInstance<DynamicTrackBlock>()
+				.first { registry.getOwner(it) == null && it.getState() == TrackFacility.State.FREE }
+		registry.registerAtomic("probe", listOf(probe))
+		assertThat(registry.openRoute("probe", sem1, sem1, listOf(probe)))
+			.withMessage("the id the next commit gets")
+			.isEqualTo(1L)
 	}
 
 	@Test

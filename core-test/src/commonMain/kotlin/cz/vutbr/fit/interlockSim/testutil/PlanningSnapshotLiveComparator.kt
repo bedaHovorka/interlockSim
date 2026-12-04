@@ -11,13 +11,22 @@ package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.ContentionQuery
+import cz.vutbr.fit.interlockSim.context.navigation.HeldRoute
 import cz.vutbr.fit.interlockSim.context.navigation.OpenContention
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
+import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.Cell
+import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
+import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.ports.ContentionReading
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteReading
+import cz.vutbr.fit.interlockSim.ports.SemaphoreReading
+import cz.vutbr.fit.interlockSim.ports.SignalClearanceReading
 import cz.vutbr.fit.interlockSim.ports.SwitchReading
 import cz.vutbr.fit.interlockSim.ports.TrainMotionState
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
@@ -26,6 +35,7 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ProvidesDispatchLoopObservation
 import cz.vutbr.fit.interlockSim.util.Array2DMap
 import cz.vutbr.fit.interlockSim.util.Point
+import cz.vutbr.fit.interlockSim.util.cellsOfType
 import cz.vutbr.fit.interlockSim.xml.GeneratedElementName
 
 /**
@@ -49,7 +59,13 @@ import cz.vutbr.fit.interlockSim.xml.GeneratedElementName
  * block, computed from the grid locations of its ends, an oracle independent of the port's graph
  * scan), owning train and first-observed time; the train sample (#1472): the train list by id and
  * in order against [ApprovesTrains.getApprovedTrains], then every [TrainPositionReading] field against
- * [TrainSampleOracle.liveSample], doubles exactly. Later SP4 leaves (#1469) add their facets here.
+ * [TrainSampleOracle.liveSample], doubles exactly; the routes (#1469): entry by entry and in order
+ * against [PathReservationRegistry.heldRoutes] (id `R<n>`, owner, end names, live section ids,
+ * entered), plus independent checks that the route sets of each train partition its holding, that
+ * every route block is owned by the route's train and that a route with an occupied block carries
+ * the entered latch; the signal
+ * clearances (#1469): against [PathReservationService.signalClearedFor] for every live semaphore, and
+ * each listed semaphore shows an allowing aspect in the same snapshot.
  *
  * @param context the simulation context whose live state is compared; its scope serves the registry
  * @param observation the publisher of the planning snapshot, normally the `ShuntingLoop`
@@ -64,6 +80,20 @@ class PlanningSnapshotLiveComparator(
 	private val registry: PathReservationRegistry by lazy { context.scope.get<PathReservationRegistry>() }
 
 	private val contentionQuery: ContentionQuery by lazy { context.getRoutingServices().getContentionQuery() }
+
+	private val pathService: PathReservationService by lazy {
+		context.getRoutingServices().getPathReservationService()
+	}
+
+	/** Every live semaphore, in grid scan order: cells never change at runtime. */
+	private val liveSemaphores: List<DynamicRailSemaphore> by lazy {
+		context.getRailWayNetGrid().cellsOfType<DynamicRailSemaphore>()
+	}
+
+	/** Every block of the network graph. */
+	private val liveBlocks: List<DynamicTrackBlock> by lazy {
+		context.getGraph().values().filterIsInstance<DynamicTrackBlock>().distinct()
+	}
 
 	/** Every live switch with its expected snapshot name, scanned once: cells never change at runtime. */
 	private val liveSwitches: List<Pair<String, DynamicRailSwitch>> by lazy {
@@ -106,6 +136,26 @@ class PlanningSnapshotLiveComparator(
 	var comparedTrainReadings: Int = 0
 		private set
 
+	/** The number of route readings compared so far (all ticks). */
+	var comparedRouteReadings: Int = 0
+		private set
+
+	/** Route readings with `entered` true / false, summed over all ticks. */
+	var enteredRouteReadings: Int = 0
+		private set
+
+	/** See [enteredRouteReadings]. */
+	var unenteredRouteReadings: Int = 0
+		private set
+
+	/** Ticks at which at least two trains held a route. */
+	var twoTrainRouteTicks: Int = 0
+		private set
+
+	/** The number of signal clearance readings compared so far (all ticks). */
+	var comparedClearanceReadings: Int = 0
+		private set
+
 	private val statesSeen = mutableSetOf<TrainMotionState?>()
 
 	/** Every [TrainPositionReading.state] seen in a compared train sample. */
@@ -122,6 +172,8 @@ class PlanningSnapshotLiveComparator(
 		compareSwitches(published.tick, published.snapshot.switches)
 		compareContentions(published.tick, published.snapshot.contentions)
 		compareTrains(published.tick, published.snapshot.trainPositions)
+		compareRoutes(published.tick, published.snapshot.routes)
+		compareSignalClearances(published.tick, published.snapshot.signalClearances, published.snapshot.semaphores)
 		comparedTicks++
 	}
 
@@ -169,6 +221,96 @@ class PlanningSnapshotLiveComparator(
 		comparedTrainReadings += sample.size
 		statesSeen += sample.map { it.state }
 	}
+
+	private fun compareRoutes(
+		tick: Long,
+		readings: List<RouteReading>
+	) {
+		val live = registry.heldRoutes()
+		if (readings.size != live.size) {
+			collected += "tick $tick: ${readings.size} route readings for ${live.size} live routes"
+		}
+		readings.zip(live).forEachIndexed { index, (reading, route) ->
+			val expected = route.toReading()
+			if (reading != expected) collected += "tick $tick #$index: route $reading != live $expected"
+			comparedRouteReadings++
+			if (reading.entered) enteredRouteReadings++ else unenteredRouteReadings++
+		}
+		checkRouteInvariants(tick, live)
+		if (live.map { it.trainId }.distinct().size >= 2) twoTrainRouteTicks++
+	}
+
+	/** The ruling's independent route checks (Issue #1469 R4): partition, ownership, occupied -> entered. */
+	private fun checkRouteInvariants(
+		tick: Long,
+		live: List<HeldRoute>
+	) {
+		val routeBlocks = live.flatMap { it.blocks }
+		if (routeBlocks.toSet().size != routeBlocks.size) collected += "tick $tick: a block is in two routes"
+		val heldByRoutes = routeBlocks.toSet()
+		liveBlocks.filter { registry.getOwner(it) != null && it !in heldByRoutes }.forEach { block ->
+			collected += "tick $tick: block ${liveSectionId(block)} of '${registry.getOwner(block)}' is in no route"
+		}
+		for (train in live.map { it.trainId }.distinct()) {
+			val union = live.filter { it.trainId == train }.flatMap { it.blocks }.toSet()
+			if (union != registry.getBlocks(train).toSet()) {
+				collected += "tick $tick: the routes of '$train' do not cover its holding"
+			}
+		}
+		for (route in live) {
+			route.blocks.filter { registry.getOwner(it) != route.trainId }.forEach { block ->
+				collected += "tick $tick: R${route.id} block ${liveSectionId(block)} owned by '${registry.getOwner(block)}'"
+			}
+			// One-way rule: a live route with an occupied block must carry the entered latch. entered ->
+			// occupied stops being an invariant once routes are released by id (Issues #1480/#1484).
+			val occupied = route.blocks.any { it.occupant != null || it.getState() == TrackFacility.State.OCCUPIED }
+			if (occupied && !route.entered) {
+				collected += "tick $tick: R${route.id} has an occupied block but does not carry the entered latch"
+			}
+		}
+	}
+
+	private fun compareSignalClearances(
+		tick: Long,
+		readings: List<SignalClearanceReading>,
+		semaphores: List<SemaphoreReading>
+	) {
+		val expected =
+			liveSemaphores.mapNotNull { sem ->
+				pathService.signalClearedFor(sem)?.let { SignalClearanceReading(sem.name, it) }
+			}
+		if (readings != expected) collected += "tick $tick: signal clearances $readings != live $expected"
+		val aspectByName = semaphores.associateBy { it.name }
+		for (reading in readings) {
+			val aspect = aspectByName[reading.semaphoreName]
+			if (aspect == null || !aspect.signal.isAllowing()) {
+				collected += "tick $tick: clearance $reading for a semaphore not allowing in the snapshot ($aspect)"
+			}
+			comparedClearanceReadings++
+		}
+	}
+
+	private fun HeldRoute.toReading(): RouteReading =
+		RouteReading(
+			routeId = "R$id",
+			trainId = trainId,
+			fromName = liveName(from),
+			toName = liveName(to),
+			sectionIds = blocks.map(::liveSectionId),
+			entered = entered
+		)
+
+	/**
+	 * A separator's name, or its `toString()` when it has none. A deliberate independent copy of the
+	 * kernel's internal `separatorLabel` rule, kept here as the oracle the port's naming is checked against.
+	 */
+	private fun liveName(separator: PathSeparator): String =
+		when (separator) {
+			is DynamicRailSemaphore -> separator.name.takeIf { it.isNotBlank() }
+			is DynamicInOut -> separator.name.takeIf { it.isNotBlank() }
+			is DynamicRailSwitch -> separator.name.takeIf { it.isNotBlank() }
+			else -> null
+		} ?: separator.toString()
 
 	private fun OpenContention.toReading(): ContentionReading =
 		ContentionReading(
