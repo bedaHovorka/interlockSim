@@ -36,8 +36,10 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  *
  * ## Only coded errors count
  *
- * A [ToolResult.Error] with `rejection == null` is a port failure or an unavailable sensor, not an
- * argument the model got wrong. Counting it would inflate the very rate this exists to measure.
+ * A [ToolResult.Error] with neither a `rejection` nor a `denial` is a port failure or an unavailable
+ * sensor, not an argument the model got wrong. Counting it would inflate the very rate this exists to
+ * measure. A coded error is recorded with its typed `denial` when it has one, which wins over the
+ * legacy `rejection` (Issue #1461: `TARGET_NOT_TOWARD_OWN_EXIT` has no legacy code).
  *
  * @param delegate The real tool. Its [name], [description] and [parameters] are exposed unchanged,
  *   so the LLM-facing tool schema — and `ActuatorToolSurface.assertExactly`'s four-tool count — are
@@ -68,14 +70,10 @@ class RejectionRecordingTool(
 	override suspend fun execute(args: Map<String, Any?>): ToolResult {
 		val result = delegate.execute(args)
 		val error = result as? ToolResult.Error
-		error?.rejection?.let { code ->
-			onRejection(
-				RecordedRejection(
-					toolName = delegate.name,
-					denial = code.denialCode.bareDenial(error.message),
-					subject = subjectOf(delegate.name, args)
-				)
-			)
+		val denial = error?.let { it.denial ?: it.rejection?.denialCode?.bareDenial(it.message) }
+		if (denial != null) {
+			val subject = subjectOf(delegate.name, args)
+			onRejection(RecordedRejection(toolName = delegate.name, denial = denial, subject = subject))
 		}
 		return result
 	}

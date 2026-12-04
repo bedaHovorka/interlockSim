@@ -316,7 +316,7 @@ class DispatchTickLoop(
 			if (verdict is ValidationVerdict.Rejected) {
 				logger.debug {
 					"DispatchTickLoop: action ${attributedAction.action.kind} rejected " +
-						"(${verdict.code}): ${verdict.detail}"
+						"(${verdict.denial.code}): ${verdict.detail}"
 				}
 				continue
 			}

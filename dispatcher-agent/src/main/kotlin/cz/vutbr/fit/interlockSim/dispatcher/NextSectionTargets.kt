@@ -9,9 +9,11 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.NextHopResolver
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.chosenTargetName
+import cz.vutbr.fit.interlockSim.sim.ReservationTargetPolicy
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 
 /**
  * The next-section rule for a section-hop (Signal) route target (Issue #1378): a train standing at
@@ -29,46 +31,66 @@ import cz.vutbr.fit.interlockSim.sim.chosenTargetName
  *
  * ## The rule
  *
- * The facts come from [BlockInputObservation.candidateTargets] — the very list the NEXT SECTION line
- * of the prompt (`NextHopResolver`) and the rule-based dispatcher read through
- * [cz.vutbr.fit.interlockSim.sim.ReservationTargetPolicy]. The inputs considered are those owned by
- * the train, facing `from`, with a non-empty candidate list. When `to` is among their candidates —
- * available or not; an unavailable one is the engine's to answer — the request passes. Otherwise the
- * request is refused: `to` is behind the train, sideways, or more than one section away, and the
- * refusal text names the NEXT SECTION to request instead.
+ * The rule is [RouteRequestAdmission.admits] in `:core` (Issue #1461): the one target guard, over the
+ * same [BlockInputObservation.candidateTargets] the prompt's NEXT SECTION line (`NextHopResolver`) and
+ * the rule-based dispatcher read through [ReservationTargetPolicy]. This object is its text adapter:
+ * it words the verdict for the model and adds no rule of its own. In short, a `to` not listed one
+ * section ahead of `from` for the train is refused (`TARGET_NOT_NEXT_SECTION`: behind the train,
+ * sideways, or more than one section away), and since #1461 a listed `to` that does not lead toward
+ * the train's own exit is refused while its NEXT SECTION pick does (`TARGET_NOT_TOWARD_OWN_EXIT`).
+ * The rule is **inert** whenever no input of the train faces `from` with a candidate list — the
+ * empty list means *no comparison is possible*, never *every target is wrong*.
  *
- * The rule is **inert** whenever there is no such input — the empty list means *no comparison is
- * possible* (a look-ahead request with no owned input toward `from`, a path extended beyond the
- * signal without awaiting an extension, a queued train, an empty snapshot before the first
- * capture), never *every target is wrong*.
+ * ## The text
  *
- * ## The suggested pick
- *
- * The pick is [chosenTargetName] of the first input that is eligible by
- * [NextHopResolver.isEligible] — the single NEXT SECTION eligibility predicate, the same one the
- * prompt's NEXT SECTION line uses. It is `null` when no input is eligible, including the Issue
- * #1244 case of a train awaiting a route extension whose pick is the end of the route it already
- * holds (naming that end would re-grant the held route). The pick follows that predicate but not
- * [NextHopResolver.resolveAll]'s same-tick dedup, so it may name a hop the prompt shows as
+ * Both refusals reuse one reply. With a pick ([ReservationTargetPolicy.eligibleTarget] — the
+ * single NEXT SECTION eligibility, the same one the prompt's NEXT SECTION line uses) it names the
+ * exact pair to request instead; without one it lists the sections ahead and asks for no request.
+ * The destination refusal always has a pick and returns the pick branch byte for byte (ADR §2.7
+ * amendment, #1461): no model-facing text changes. The pick is `null` when no input is eligible,
+ * including the Issue #1244 case of a train awaiting a route extension whose pick is the end of the
+ * route it already holds (naming that end would re-grant the held route). The pick does not follow
+ * `NextHopResolver.resolveAll`'s same-tick dedup, so it may name a hop the prompt shows as
  * ClaimedByAnotherTrain this tick. That costs one turn, not a stall: the engine answers the
  * follow-up request, and the refusal comes back as an outcome the model can act on.
  *
+ * `HOLDING_FOR_OWN_EXIT` (another exit while the train waits for its own) concerns an InOut target,
+ * which both callers leave to the #944 destination rule, so neither shows it to a model; it gets
+ * its own sentence here for completeness.
+ *
  * One shared entry point so the live tool (`RequestRouteTool`) and the reference validator
  * ([ActionValidator]) cannot drift apart — both emit the text of [refusal] verbatim.
- *
- * Reading `candidateTargets` here is allow-listed in `:core`'s `TargetSelectionSingleEntryTest`
- * (`ALLOWED_CANDIDATE_TARGET_FILES`) as a membership check only: this object never selects a target.
  */
 object NextSectionTargets {
 	/**
-	 * The model-facing refusal for a refused Signal target, or `null` when the request passes or the
-	 * rule is inert. The two layers emit this text verbatim, so they can no longer drift apart.
+	 * The typed refusal of a Signal target, its [Denial.detail] the model-facing text, or `null` when
+	 * the request passes or the rule is inert. The verdict is [RouteRequestAdmission.admits]'s.
 	 *
 	 * @param inner Inner block inputs; searched before [outer] — the fixed order the shell produces
-	 *   them in, owned here so a future caller cannot flip it.
+	 *   them in.
 	 * @param outer Outer block inputs.
-	 * @return The refusal text, or `null` when [to] is listed one section ahead of [from] for
-	 *   [trainId], or when no input of [trainId] facing [from] carries a candidate list (inert).
+	 */
+	fun refusalDenial(
+		inner: List<BlockInputObservation>,
+		outer: List<BlockInputObservation>,
+		trainId: String,
+		from: String,
+		to: String
+	): Denial.Plain? {
+		val refused = RouteRequestAdmission.admits(inner, outer, trainId, from, to) ?: return null
+		val text =
+			if (refused.denial.code == DenialCode.HOLDING_FOR_OWN_EXIT) {
+				holdingMessage(trainId, from, to, refused.denial.alternatives.firstOrNull())
+			} else {
+				message(trainId, from, to, pick = refused.pick, ahead = refused.ahead)
+			}
+		return refused.denial.copy(detail = text)
+	}
+
+	/**
+	 * The model-facing refusal text for a refused Signal target, or `null` when the request passes or
+	 * the rule is inert ([refusalDenial]'s detail). The two layers emit this text verbatim, so they
+	 * can no longer drift apart.
 	 */
 	fun refusal(
 		inner: List<BlockInputObservation>,
@@ -76,17 +98,7 @@ object NextSectionTargets {
 		trainId: String,
 		from: String,
 		to: String
-	): String? {
-		val matching =
-			(inner + outer).filter {
-				it.ownerTrainId == trainId && it.towardSemaphoreName == from && it.candidateTargets.isNotEmpty()
-			}
-		if (matching.isEmpty()) return null
-		val ahead = matching.flatMap { it.candidateTargets }.map { it.name }.toSet()
-		if (to in ahead) return null
-		val pick = matching.firstOrNull { NextHopResolver.isEligible(it) }?.chosenTargetName()
-		return message(trainId, from, to, pick = pick, ahead = ahead.sorted())
-	}
+	): String? = refusalDenial(inner, outer, trainId, from, to)?.detail
 
 	/**
 	 * Builds the refusal text. With a [pick], the head plus the exact pair to request instead and
@@ -112,4 +124,15 @@ object NextSectionTargets {
 				"). Make no route request for this train this tick."
 		}
 	}
+
+	/** The `HOLDING_FOR_OWN_EXIT` sentence; no live caller shows it (see this object's KDoc). */
+	private fun holdingMessage(
+		trainId: String,
+		from: String,
+		to: String,
+		ownExit: String?
+	): String =
+		"Train '$trainId' cannot go from '$from' to '$to': it is waiting for its own exit '$ownExit', " +
+			"which is held right now (up to ${ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS.toInt()} s). " +
+			"Make no route request for this train this tick."
 }

@@ -1022,7 +1022,7 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
   - `BASELINE`, `REVISED` and `REVISED_STRUCTURAL` map to V1. A new SP11 variant maps to V2.
   - The run JSON records the surface version (#1476).
 - **Frozen variants keep the 4 old tools: accepted.** They keep their schema text byte for byte, and their
-  behaviour too (§2.7).
+  behaviour too (§2.7). (one amendment: §2.7, #1461)
 
 ### 2.4 Low-level vocabulary (`:core` `commonMain`, package for #1478)
 
@@ -1256,13 +1256,34 @@ the V2 tools. The V1 tools map onto it as follows, keeping today's behaviour:
 | V1 `DispatchAction` | Command |
 |---|---|
 | `ApproveTrain(t)` | `ApproveTrain(t)` |
-| `RequestRoute(t, from, to, scope)` | Low-level `RequestTrainRoute(t, fromName = from, toName = to)`: today's endpoint request with today's candidate selection (§2.4). V1 only. The caller's `from` is passed through. Its in-turn checks stay `RequestRouteTool`'s own (`ORIGIN_NOT_AT_TRAIN_POSITION`, `TARGET_NOT_TRAIN_DESTINATION`, `TARGET_NOT_NEXT_SECTION`, `ROUTE_SPANS_ENTRY_TO_EXIT`). No `via`, no `AMBIGUOUS_TARGET`. |
+| `RequestRoute(t, from, to, scope)` | Low-level `RequestTrainRoute(t, fromName = from, toName = to)`: today's endpoint request with today's candidate selection (§2.4). V1 only. The caller's `from` is passed through. Its in-turn checks stay `RequestRouteTool`'s own (`ORIGIN_NOT_AT_TRAIN_POSITION`, `TARGET_NOT_TRAIN_DESTINATION`, `TARGET_NOT_NEXT_SECTION`, `ROUTE_SPANS_ENTRY_TO_EXIT`) and, since #1461, `TARGET_NOT_TOWARD_OWN_EXIT` (see the amendment below). No `via`, no `AMBIGUOUS_TARGET`. |
 | `CancelRoute(t)` | Low-level `ReleaseTrainRoutes(t)`: today's by-train `releasePathDetailed`, which also frees the un-travelled tail of an entered route (TSE 6). V1 only. |
 | `NoOp` | `NoOp` |
 
 "Today's behaviour" means the same tool schema, the same in-turn checks and the same kernel call at commit. One
 difference is inherent to R8 and applies to every threaded command: a V1 command commits at the first drain D after
 it arrives, and is refused with `STALE_SNAPSHOT` when D−N > K (requirement 1).
+
+> **Amendment (2026-12-01, #1461 and #1415; agent-architect and traffic-simulation-expert, arbitrated by
+> the traffic-simulation-expert, owner question P21).** "Today's behaviour" is the behaviour at `goal-9B`
+> 1ddaa1a4, with one named exception.
+> - **#1461 changes V1.** `request_route` refuses a Signal target that is one section ahead but does not
+>   lead toward the train's own exit, while the train's NEXT SECTION pick (`ReservationTargetPolicy.eligibleTarget`)
+>   leads toward it. The code is `TARGET_NOT_TOWARD_OWN_EXIT`. The reply is the existing
+>   `TARGET_NOT_NEXT_SECTION` reply that names that pick, byte for byte. No schema, system-prompt,
+>   cycle-message or tool-reply text changes. V1 never produces `HOLDING_FOR_OWN_EXIT`: an InOut target is
+>   still refused first as `TARGET_NOT_TRAIN_DESTINATION`. The rule-based arms do not move (`admits` admits
+>   every pick; `ControlArmGoldenOutcomeTest` equal).
+> - **Comparability.** V1 runs before and after #1461 stay comparable code by code: the new code counts
+>   calls that were granted before, and no existing refusal moves to it. They are not comparable on granted
+>   routes, blind class A or trains leaving by their timetable exit.
+> - **Pending measurement (SP11, #1445).** One V1 round, protocol and findings as recorded in #1445. Until
+>   it has run, the V1 guard is provisional.
+> - **#1415 does not change V1.** `RequestRouteTool.ambiguousEntryError` stays V1's answer for a queued
+>   train at a station with more than two InOuts, with the same text and code. The entry InOut
+>   (`QueuedTrainObservation.entryInOutName`) reaches the admission rule (`RouteRequestAdmission.legalOriginsOf`)
+>   and V2 `set_route` (#1480).
+> - Any further change to V1 behaviour needs its own amendment line here and its own measurement round.
 
 **`KoogAgentPlanAdapter`.**
 - Today `plan` returns `List<DispatchDecision>`. On the LLM path the list is always empty, because the tools emit

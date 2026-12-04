@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
@@ -40,7 +41,11 @@ import java.util.concurrent.TimeUnit
  * refuse a target the dispatcher's own policy picks — the request the prompt tells the model to copy —
  * the LLM arm would be locked out of the very route it is told to request. Same wiring as
  * [NextHopTargetEqualsRuleBasedPickTest]: a real `ShuntingLoop`, with the oracle and the resolver
- * evaluated on the exact per-tick observation the synchronous production wiring sees. The vyhybna
+ * evaluated on the exact per-tick observation the synchronous production wiring sees.
+ *
+ * Since Issue #1461 the rule includes the destination guard, and the invariant reads "`admits`
+ * admits every pick": [RouteRequestAdmission.admits] is asserted directly next to the text adapter,
+ * so no rule-based pick and no NEXT SECTION hop ever gets a destination code. The vyhybna
  * run is a unit test (under a second); the Praha station run is tagged `integration-test`.
  *
  * @since Issue #1378
@@ -119,6 +124,9 @@ class NextSectionTargetsAcceptRuleBasedPicksTest : DispatcherKoinTestBase() {
 					if (refusal != null) {
 						violations += "t=${observation.snapshot.simTime} $trainId $from -> $to refused: $refusal"
 					}
+					RouteRequestAdmission
+						.admits(observation.innerBlockInputs, observation.outerBlockInputs, trainId, from, to)
+						?.let { violations += "t=${observation.snapshot.simTime} $trainId $from -> $to: ${it.denial.code}" }
 				}
 				wired?.onControlStep()
 			}

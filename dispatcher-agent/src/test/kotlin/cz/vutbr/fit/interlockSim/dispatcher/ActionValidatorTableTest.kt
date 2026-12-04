@@ -14,6 +14,7 @@ import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.dispatcher.observation.BlockView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
@@ -21,6 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.CandidateTarget
 import cz.vutbr.fit.interlockSim.sim.SeparatorKind
@@ -452,5 +454,44 @@ class ActionValidatorTableTest {
 			.isEqualTo(RejectionCode.DUPLICATE_ACTION_THIS_TICK)
 		assertThat((results[3].second as ValidationVerdict.Rejected).code, name = "4th code")
 			.isEqualTo(RejectionCode.DUPLICATE_ACTION_THIS_TICK)
+	}
+
+	// ── destination guard (Issue #1461) ──────────────────────────────────────
+
+	@Test
+	@DisplayName(
+		"a listed Signal while the own exit is free one section ahead is TARGET_NOT_TOWARD_OWN_EXIT, no legacy code"
+	)
+	fun signalWhileOwnExitIsFreeIsNotTowardOwnExit() {
+		val observation =
+			obs(trains = listOf(trainView("T1", TrainPhase.RUNNING, destinationInOutName = "B")), activeCount = 1).copy(
+				innerBlockInputs =
+					listOf(
+						BlockInputObservation(
+							blockId = "kA",
+							towardSemaphoreName = "sigA",
+							state = TrackFacility.State.OCCUPIED,
+							ownerTrainId = "T1",
+							isApproachingThisInput = true,
+							pathSetUpTowardThisInput = false,
+							pathAlreadyExtendedBeyond = false,
+							candidateTargets =
+								listOf(
+									CandidateTarget("B", SeparatorKind.IN_OUT, available = true),
+									CandidateTarget("sigB", SeparatorKind.SEMAPHORE, available = true)
+								),
+							destinationName = "B"
+						)
+					)
+			)
+
+		val verdict = VALIDATOR.validate(DispatchAction.RequestRoute("T1", "sigA", "sigB", RouteScope.Section), observation)
+
+		assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+		val rejected = verdict as ValidationVerdict.Rejected
+		assertThat(rejected.denial.code).isEqualTo(DenialCode.TARGET_NOT_TOWARD_OWN_EXIT)
+		assertThat(rejected.denial.alternatives).isEqualTo(listOf("B"))
+		assertThat(rejected.code, name = "legacy code").isNull()
+		assertThat(rejected.detail).contains("Its NEXT SECTION is from 'sigA' to 'B'.")
 	}
 }
