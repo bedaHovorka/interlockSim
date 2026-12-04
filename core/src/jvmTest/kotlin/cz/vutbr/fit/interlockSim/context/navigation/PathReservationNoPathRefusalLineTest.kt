@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.single
 import assertk.assertions.startsWith
@@ -34,12 +35,14 @@ import org.slf4j.LoggerFactory
  * Issue #1393: the `NoPathExists` exit of `reservePath` (no candidate path at all) logs one
  * `reservePath: refused ...` line, at WARN, in the same family as the summary of a call that
  * exhausts its candidates. Before, that exit returned with no line, so a consumer counting the
- * refusal lines under-counted it.
+ * refusal lines under-counted it. Since Issue #1402 the line says "no switch-legal route" (the empty
+ * candidate list is the switch-constrained search's answer, Issue #1385), and the result of a semaphore
+ * start carries the separators facing the train as alternatives.
  */
 @Tag("integration-test")
 class PathReservationNoPathRefusalLineTest : CommonKoinTestBase() {
 	@Test
-	fun `a semaphore request with no topological path logs one refusal line at WARN`() {
+	fun `a semaphore request with no switch-legal route logs one refusal line at WARN`() {
 		val ctx = CommonTestFixtures.parseSimulationContext(DISCONNECTED_SEMAPHORE_XML, get()).tracked()
 		val service = ctx.getRoutingServices().getPathReservationService()
 		val start = ctx.cellsOfType<DynamicRailSemaphore>().single { it.name == S1 }
@@ -47,11 +50,15 @@ class PathReservationNoPathRefusalLineTest : CommonKoinTestBase() {
 		val (result, lines) =
 			refusalLinesOf { service.reservePath(TRAIN, start, inOut(ctx, B2)) }
 
-		assertThat(result).isEqualTo(PathReservationService.ReservationResult.NoPathExists)
+		// Issue #1402: the refusal of a semaphore start names the separators facing the train: S1 faces
+		// west, so that is the exit A1.
+		assertThat(result).isEqualTo(PathReservationService.ReservationResult.NoPathExists(listOf(A1)))
 		assertThat(lines).single().given { event ->
 			assertThat(event.level, name = "level").isEqualTo(Level.WARN)
-			assertThat(event.formattedMessage).startsWith("reservePath: refused '$TRAIN' $S1 -> $B2: ")
-			assertThat(event.formattedMessage).contains("no topological path")
+			assertThat(event.formattedMessage).isEqualTo(
+				"reservePath: refused '$TRAIN' $S1 -> $B2: no switch-legal route, 0 candidate(s) (NoPathExists)"
+			)
+			assertThat(event.formattedMessage).doesNotContain("no topological path")
 		}
 	}
 
@@ -63,10 +70,12 @@ class PathReservationNoPathRefusalLineTest : CommonKoinTestBase() {
 		val (result, lines) =
 			refusalLinesOf { service.reservePath(TRAIN, inOut(ctx, A1), inOut(ctx, B2)) }
 
-		assertThat(result).isEqualTo(PathReservationService.ReservationResult.NoPathExists)
+		// An InOut start faces no signal, so its refusal has no alternatives (Issue #1402).
+		assertThat(result).isEqualTo(PathReservationService.ReservationResult.NoPathExists())
 		assertThat(lines).single().given { event ->
 			assertThat(event.level, name = "level").isEqualTo(Level.WARN)
 			assertThat(event.formattedMessage).startsWith("reservePath: refused '$TRAIN' $A1 -> $B2: ")
+			assertThat(event.formattedMessage).contains("no switch-legal route")
 		}
 	}
 

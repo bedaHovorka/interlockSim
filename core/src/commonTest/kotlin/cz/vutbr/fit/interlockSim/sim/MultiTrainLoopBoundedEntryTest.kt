@@ -182,7 +182,7 @@ class MultiTrainLoopBoundedEntryTest : CommonKoinTestBase() {
 
 	@Test
 	fun noPathExistsFailsOnTheFirstAttempt() {
-		val (loop, counting) = runOneRefusedTrain(PathReservationService.ReservationResult.NoPathExists)
+		val (loop, counting) = runOneRefusedTrain(PathReservationService.ReservationResult.NoPathExists())
 
 		assertThat(counting.reservePathCalls, name = "reservePath calls (permanent result, no retry)").isEqualTo(1)
 		val failure = loop.getEntryFailures().single()

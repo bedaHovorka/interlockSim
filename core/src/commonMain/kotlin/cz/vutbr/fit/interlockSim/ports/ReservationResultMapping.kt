@@ -67,7 +67,7 @@ internal fun ReservationResult.toRouteRequestResult(
 			logger.info {
 				"Route DENIED for trainId=$trainName: no path exists $fromEndpointName → $toEndpointName"
 			}
-			logger.debug { "requestRoute: no topology path $fromEndpointName → $toEndpointName" }
+			logger.debug { "requestRoute: no switch-legal route $fromEndpointName → $toEndpointName" }
 			RouteRequestResult.NoRouteExists(fromEndpointName, toEndpointName, denial)
 		}
 		is ReservationResult.RouteSearchInconclusive -> {
@@ -177,7 +177,11 @@ internal fun ReservationResult.toDenial(
 	when (this) {
 		is ReservationResult.Success -> null
 		is ReservationResult.NoPathExists ->
-			Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: $fromEndpointName → $toEndpointName")
+			Denial.Plain(
+				DenialCode.NO_ROUTE_EXISTS,
+				"No path exists: $fromEndpointName → $toEndpointName",
+				alternatives = alternatives
+			)
 		is ReservationResult.RouteSearchInconclusive ->
 			Denial.Plain(
 				DenialCode.ROUTE_SEARCH_INCONCLUSIVE,

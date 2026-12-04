@@ -168,7 +168,8 @@ class RoutePreconditionPortTest : KoinTestBase() {
 	/** A kernel double that answers today's request and records every call. */
 	private fun recordingKernel(): PathReservationService =
 		mockk<PathReservationService>(relaxed = true).also {
-			every { it.reservePath(any(), any(), any(), any()) } returns PathReservationService.ReservationResult.NoPathExists
+			every { it.reservePath(any(), any(), any(), any()) } returns
+				PathReservationService.ReservationResult.NoPathExists()
 		}
 
 	@Test

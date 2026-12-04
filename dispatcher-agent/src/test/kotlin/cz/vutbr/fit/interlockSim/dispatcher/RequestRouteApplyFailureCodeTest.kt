@@ -591,7 +591,7 @@ class RequestRouteApplyFailureCodeTest {
 	@Test
 	@DisplayName("NoPathExists through a real port -> NO_ROUTE_EXISTS + AppliedOutcome.NoRoute")
 	fun noPathThroughRealPortIsNoRouteExists() {
-		val (outcomes, published) = applyThroughRealPort(PathReservationService.ReservationResult.NoPathExists)
+		val (outcomes, published) = applyThroughRealPort(PathReservationService.ReservationResult.NoPathExists())
 
 		assertThat(outcomes).hasSize(1)
 		assertThat(outcomes.first().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)

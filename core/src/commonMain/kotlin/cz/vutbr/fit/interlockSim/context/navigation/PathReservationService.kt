@@ -132,8 +132,17 @@ interface PathReservationService :
 		 *
 		 * This indicates a network topology issue (dead-end, disconnected network, or a pair whose only
 		 * paths reverse through a switch); it does not change on retry.
+		 *
+		 * A class with a defaulted field, not a `data object`, since Issue #1402: compare by value
+		 * (`is NoPathExists`), not by identity.
+		 *
+		 * @property alternatives the separators (signals or exits) facing the train from a semaphore start
+		 *   (Issue #1402, the list [RouteSearchInconclusive] carries); empty for an InOut start and for the
+		 *   refusals that found no target at all (`reservePathToAny`, `reservePathToAnyNextSemaphore`)
 		 */
-		data object NoPathExists : ReservationResult()
+		data class NoPathExists(
+			val alternatives: List<String> = emptyList()
+		) : ReservationResult()
 
 		/**
 		 * The switch-constrained route search stopped at its node budget before it found a candidate, so
