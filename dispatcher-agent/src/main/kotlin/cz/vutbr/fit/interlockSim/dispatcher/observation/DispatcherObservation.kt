@@ -158,11 +158,15 @@ data class ReservationView(
  * @property queuedSinceSimTime Simulation time this train first appeared in the queue. See
  *   [DispatcherObservationProjector] for the statefulness this requires — this value is not
  *   carried by [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation] itself.
+ * @property entryInOutName Name of the InOut this train waits at and enters through
+ *   ([cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation.entryInOutName], Issue #1415). Read by
+ *   the origin rule only; no prompt or renderer reads it.
  */
 data class QueuedTrainView(
 	val trainId: String,
 	val destinationInOutName: String,
-	val queuedSinceSimTime: Double
+	val queuedSinceSimTime: Double,
+	val entryInOutName: String
 )
 
 /**
@@ -488,6 +492,9 @@ data class DispatcherObservation(
 	 * a Kotlin data class [toString] enumerates every property, in declaration order, using each
 	 * nested value's own (equally deterministic) `toString` — so nothing in this value's shape
 	 * can change without changing the digest.
+	 *
+	 * The digest includes the queued trains' entry InOut since #1415; the RECENT TICKS `d=` value
+	 * changes for any tick with a queued train.
 	 */
 	fun digest(): String {
 		val bytes = MessageDigest.getInstance("SHA-256").digest(toString().toByteArray(Charsets.UTF_8))

@@ -179,7 +179,7 @@ class ActionValidatorPurityTest {
 				switches = emptyList(),
 				signals = emptyList(),
 				reservations = emptyList(),
-				queued = listOf(QueuedTrainView("T1", "B", 1.0)),
+				queued = listOf(QueuedTrainView("T1", "B", 1.0, "A")),
 				activeCount = 2,
 				capacity = 2, // at capacity
 				appliedOutcomes = emptyList()

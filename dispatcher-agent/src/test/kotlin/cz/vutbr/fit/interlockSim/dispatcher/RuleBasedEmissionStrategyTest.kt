@@ -107,7 +107,7 @@ class RuleBasedEmissionStrategyTest {
 			tick = 12L,
 			simTime = 120.0,
 			trains = listOf(train("T-2", TrainPhase.RUNNING), train("T-1", TrainPhase.QUEUED, frontSection = null)),
-			queued = listOf(QueuedTrainView("T-1", "B", 100.0)),
+			queued = listOf(QueuedTrainView("T-1", "B", 100.0, "A")),
 			activeCount = 1,
 			capacity = 3,
 			innerBlockInputs = listOf(blockInput("kA", "doA1")),
@@ -314,6 +314,7 @@ class RuleBasedEmissionStrategyTest {
 			assertThat(unapproved).hasSize(1)
 			assertThat(unapproved[0].trainId).isEqualTo("T-1")
 			assertThat(unapproved[0].destinationInOutName).isEqualTo("B")
+			assertThat(unapproved[0].entryInOutName).isEqualTo("A")
 		}
 
 		/**

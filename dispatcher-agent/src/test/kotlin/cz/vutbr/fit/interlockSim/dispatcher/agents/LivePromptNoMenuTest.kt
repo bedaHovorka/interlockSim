@@ -103,7 +103,7 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 	private fun fakeSensorPort(queuedTrainIds: List<String> = listOf("T1")): DispatchLoopSensorPort =
 		mockk<DispatchLoopSensorPort> {
 			every { getQueuedTrains() } returns
-				queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B") }
+				queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B", entryInOutName = "A") }
 		}
 
 	// ── Surface 1: the full system prompt KoogAgentFactory assembles ───────────────────────
@@ -244,7 +244,10 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 									)
 								)
 						),
-					unapprovedTrains = listOf(QueuedTrainObservation(trainId = "Train #3", destinationInOutName = "B")),
+					unapprovedTrains =
+						listOf(
+							QueuedTrainObservation(trainId = "Train #3", destinationInOutName = "B", entryInOutName = "A")
+						),
 					innerBlockInputs =
 						listOf(blockInput(towardSemaphoreName = "doB1", targetName = "doB2", ownerTrainId = "Train #1")),
 					outerBlockInputs = emptyList()

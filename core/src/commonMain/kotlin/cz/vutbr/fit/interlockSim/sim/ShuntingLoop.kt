@@ -530,7 +530,10 @@ class ShuntingLoop(
 		val captured = snapshotCaptureHook?.invoke() ?: SimulationSnapshot.EMPTY
 		latestObservation =
 			TickObservation(
-				queuedTrains = unapprowedTrains.map { QueuedTrainObservation(it.name, it.timetableDestinationName) },
+				queuedTrains =
+					unapprowedTrains.map {
+						QueuedTrainObservation(it.name, it.timetableDestinationName, it.timetableOriginName)
+					},
 				innerBlockInputs =
 					innerTrackBlocks.flatMap { block ->
 						block.ends().map { end -> toBlockInputObservation(block, Util.assertInstanceOf<DynamicRailSemaphore>(end)) }

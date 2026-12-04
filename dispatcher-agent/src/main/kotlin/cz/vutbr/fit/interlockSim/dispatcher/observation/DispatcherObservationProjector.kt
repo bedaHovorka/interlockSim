@@ -322,7 +322,8 @@ class DispatcherObservationProjector(
 				QueuedTrainView(
 					trainId = queuedTrain.trainId,
 					destinationInOutName = queuedTrain.destinationInOutName,
-					queuedSinceSimTime = waitStartSimTime[queuedTrain.trainId] ?: simTime
+					queuedSinceSimTime = waitStartSimTime[queuedTrain.trainId] ?: simTime,
+					entryInOutName = queuedTrain.entryInOutName
 				)
 			}.sortedBy { it.trainId }
 

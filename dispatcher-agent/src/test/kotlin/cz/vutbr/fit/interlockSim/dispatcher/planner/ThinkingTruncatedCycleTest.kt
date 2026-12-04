@@ -95,7 +95,7 @@ class ThinkingTruncatedCycleTest {
 	private val observation =
 		DispatchObservation(
 			snapshot = SimulationSnapshot.EMPTY.copy(simTime = 10.0),
-			unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A")),
+			unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
 			innerBlockInputs = emptyList(),
 			outerBlockInputs = emptyList()
 		)
@@ -409,7 +409,7 @@ class ThinkingTruncatedAdapterRulesTest {
 	private val observation =
 		DispatchObservation(
 			snapshot = SimulationSnapshot.EMPTY.copy(simTime = 5.0),
-			unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A")),
+			unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
 			innerBlockInputs = emptyList(),
 			outerBlockInputs = emptyList()
 		)

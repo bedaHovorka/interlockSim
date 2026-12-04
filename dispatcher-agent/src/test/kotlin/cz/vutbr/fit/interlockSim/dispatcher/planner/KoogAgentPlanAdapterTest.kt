@@ -267,7 +267,7 @@ class KoogAgentPlanAdapterTest {
 			silentCycleOutcome(
 				observationWithPerceptions(
 					mapOf("t1" to 5.0),
-					unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A"))
+					unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B"))
 				),
 				fallback
 			)
@@ -537,7 +537,7 @@ class KoogAgentPlanAdapterTest {
 		val recorded = mutableListOf<TickRecord>()
 		val nonIdleObservation =
 			observationWithQueue(
-				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A")),
+				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
 				approvedTrainCount = 0
 			)
 		val planAdapter = adapter(koogAgent, fallback)
@@ -655,7 +655,7 @@ class KoogAgentPlanAdapterTest {
 		}
 		val observation =
 			observationWithQueue(
-				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A")),
+				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
 				approvedTrainCount = 0
 			)
 

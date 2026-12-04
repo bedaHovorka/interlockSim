@@ -113,11 +113,19 @@ class RequestRouteToolTest {
 
 	private fun sensorPort(
 		queued: List<String>,
-		destination: String
+		destination: String,
+		entry: String? = null
 	): DispatchLoopSensorPort =
 		mockk<DispatchLoopSensorPort>(relaxed = true).also { port ->
 			every { port.getQueuedTrains() } returns
-				queued.map { QueuedTrainObservation(trainId = it, destinationInOutName = destination) }
+				queued.map {
+					// The vyhybna fixture: a queued train enters at the InOut opposite its destination.
+					QueuedTrainObservation(
+						trainId = it,
+						destinationInOutName = destination,
+						entryInOutName = entry ?: if (destination == "A") "B" else "A"
+					)
+				}
 		}
 
 	private fun requestRouteTool(
@@ -186,7 +194,7 @@ class RequestRouteToolTest {
 				SinkHolder(),
 				fourInOuts + setOf("homeE1", "homeW1"),
 				perceptionPort(emptyList()),
-				sensorPort(listOf("Train #6"), destination = "west_1"),
+				sensorPort(listOf("Train #6"), destination = "west_1", entry = "east_1"),
 				inOutNames = fourInOuts
 			)
 

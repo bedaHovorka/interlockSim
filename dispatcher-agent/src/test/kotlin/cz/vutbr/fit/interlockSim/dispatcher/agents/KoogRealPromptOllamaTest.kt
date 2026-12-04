@@ -332,7 +332,7 @@ class KoogRealPromptOllamaTest : DispatcherKoinTestBase() {
 				// a model copying an id from an earlier turn is wrong on the next one.
 				queued =
 					if (cycle % 2 == 0) {
-						listOf(QueuedTrainObservation(trainId = thirdTrainId, destinationInOutName = "B"))
+						listOf(QueuedTrainObservation(trainId = thirdTrainId, destinationInOutName = "B", entryInOutName = "A"))
 					} else {
 						emptyList()
 					}
