@@ -68,42 +68,72 @@ internal object RouteTableBuilder {
 		val naming = Naming(environment, platformTrackNames)
 		val enumerator = ElementaryRouteEnumerator(environment, navigator, RouteDerivation.ROUTE_TABLE)
 
+		return RouteTable(
+			elementaryRoutes(enumerator, naming).sortedByPair(),
+			throughRoutes(environment, enumerator, naming).sortedByPair()
+		)
+	}
+
+	/** The elementary pairs the discovery walk reaches: over-budget pairs and pairs with a route. */
+	private fun elementaryRoutes(
+		enumerator: ElementaryRouteEnumerator,
+		naming: Naming
+	): Map<RoutePair, RouteLookup> {
 		val routes = mutableMapOf<RoutePair, RouteLookup>()
 		for (pair in enumerator.enumerate()) {
 			val key = RoutePair(nameOf(pair.start), nameOf(pair.target))
-			when (val search = pair.search) {
-				is RouteSearch.BudgetExceeded -> routes.putNewPair(key, RouteLookup.BudgetExceeded(search.nodeBudget), ELEMENTARY)
-				is RouteSearch.Completed ->
-					if (pair.routes.isNotEmpty()) {
-						val found = RouteLookup.Found(pair.routes.map { naming.entryOf(it, elementary = true) })
-						routes.putNewPair(key, found, ELEMENTARY)
-					}
-			}
+			routes.putNewPair(key, elementaryLookupOf(pair, naming) ?: continue, ELEMENTARY)
+		}
+		return routes
+	}
+
+	/** The answer for one elementary pair, or `null` when its search completed with no route (not tabled). */
+	private fun elementaryLookupOf(
+		pair: EnumeratedPair,
+		naming: Naming
+	): RouteLookup? =
+		when (val search = pair.search) {
+			is RouteSearch.BudgetExceeded -> RouteLookup.BudgetExceeded(search.nodeBudget)
+			is RouteSearch.Completed ->
+				pair.routes
+					.takeIf { it.isNotEmpty() }
+					?.let { routes -> RouteLookup.Found(routes.map { naming.entryOf(it, elementary = true) }) }
 		}
 
+	/** The through routes of every ordered InOut pair with `from !== to`. */
+	private fun throughRoutes(
+		environment: SimulationEnvironment,
+		enumerator: ElementaryRouteEnumerator,
+		naming: Naming
+	): Map<RoutePair, RouteLookup> {
 		val throughRoutes = mutableMapOf<RoutePair, RouteLookup>()
 		val inOuts = environment.getInOuts().toList()
 		for (from in inOuts) {
 			for (to in inOuts) {
 				if (from === to) continue
 				val key = RoutePair(nameOf(from), nameOf(to))
-				val lookup =
-					when (val search = enumerator.search(from, to)) {
-						is RouteSearch.BudgetExceeded -> RouteLookup.BudgetExceeded(search.nodeBudget)
-						is RouteSearch.Completed ->
-							if (search.paths.isEmpty()) {
-								RouteLookup.NoRoute
-							} else {
-								RouteLookup.Found(
-									search.paths.map { naming.entryOf(enumerator.describe(from, to, it), elementary = false) }
-								)
-							}
-					}
-				throughRoutes.putNewPair(key, lookup, THROUGH)
+				throughRoutes.putNewPair(key, throughLookupOf(enumerator, naming, from, to), THROUGH)
 			}
 		}
-		return RouteTable(routes.sortedByPair(), throughRoutes.sortedByPair())
+		return throughRoutes
 	}
+
+	/** The answer for one ordered InOut pair: a budget miss, no route, or the routes. */
+	private fun throughLookupOf(
+		enumerator: ElementaryRouteEnumerator,
+		naming: Naming,
+		from: DynamicPathSeparator,
+		to: DynamicPathSeparator
+	): RouteLookup =
+		when (val search = enumerator.search(from, to)) {
+			is RouteSearch.BudgetExceeded -> RouteLookup.BudgetExceeded(search.nodeBudget)
+			is RouteSearch.Completed ->
+				if (search.paths.isEmpty()) {
+					RouteLookup.NoRoute
+				} else {
+					RouteLookup.Found(search.paths.map { naming.entryOf(enumerator.describe(from, to, it), elementary = false) })
+				}
+		}
 
 	/** A copy of this map in `(fromName, toName)` order. */
 	private fun Map<RoutePair, RouteLookup>.sortedByPair(): Map<RoutePair, RouteLookup> =
