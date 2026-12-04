@@ -100,6 +100,15 @@ class SimulationRunner(
 		private set
 
 	/**
+	 * The last simulated time of this run when the engine-liveness watchdog abandoned its spinning thread
+	 * (Issue #1485), else `null`; a stall whose run returned stays `null`. Written by the watchdog's thread by
+	 * [abandonStalledRun] before [isRunning] turns `false`.
+	 */
+	@Volatile
+	var abandonedAt: Double? = null
+		private set
+
+	/**
 	 * One paced gap between two events: the run sleeps [sleepNanos] from [startNanos] while the
 	 * simulated time moves from [baseTime] to `baseTime + delta` (Issue #1421).
 	 */
@@ -287,6 +296,7 @@ class SimulationRunner(
 				return
 			}
 			lastFailure = null
+			abandonedAt = null
 			armEngineWatchdog()
 			val thread =
 				Thread(
@@ -360,6 +370,7 @@ class SimulationRunner(
 		// agent driver would keep cycling. One @Volatile write, safe from this watchdog thread.
 		((context as? DefaultSimulationContext)?.mainProcess as? ShuntingLoop)?.signalStopped()
 		lastFailure = EngineStalledException(report.simTime)
+		abandonedAt = report.simTime
 		logger.error { "Abandoning the simulation thread: simulated time stopped at t=${report.simTime}" }
 		synchronized(lifecycleLock) { simThread = null }
 	}

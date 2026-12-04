@@ -174,7 +174,7 @@ class EngineStuckRunCancelledTest : KoinTestBase() {
 		context.onRunEnded { ended += it }
 
 		context.run()
-		// The second run throws nothing: it is neither refused nor ended by the watchdog.
+		// Run 2 reuses a finished main process, so only "not refused, delivers a run end" is pinned.
 		context.run()
 
 		assertThat(ended.size, name = "run ends delivered").isEqualTo(2)

@@ -93,6 +93,9 @@ internal fun localTimestamp(): String =
  * - **SIGINT**: an interrupted run is not persisted ([PersistOutcome.Interrupted]): it is not a measured
  *   run, and the JVM has no such path.
  *
+ * Only the watchdog's minimal JSON and the run's full JSON exclude each other ([claim]): a second
+ * [persistEngineStall] writes again (the guard calls the sink once) and so does a second [persist], by design.
+ *
  * @property runsRoot The directory of the `--runs-root` flag.
  * @property example The example name the run was started with.
  * @property endTime The requested horizon in simulated seconds.

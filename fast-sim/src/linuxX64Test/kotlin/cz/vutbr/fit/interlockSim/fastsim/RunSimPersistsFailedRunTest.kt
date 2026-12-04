@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
@@ -204,17 +205,21 @@ class RunSimPersistsFailedRunTest {
 	@Test
 	fun `a run that returns after the watchdog wrote its minimal run JSON writes no second file`() {
 		val root = newRoot("race")
-		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
-		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
-		ctx.run()
+		val persistence = RunRecordPersistence(root, ExampleNames.SHUNTING_LOOP, END_TIME)
+		// A finite run: the example ends at its end time, so the run record exists.
+		NativeExampleRegistry.create(ExampleNames.SHUNTING_LOOP, END_TIME, NativeContextFactory()).use { ctx ->
+			ctx.run()
 
-		val stalled = persistence.persistEngineStall(ctx, FAULT_AT)
-		val late = persistence.persist(ctx)
+			val stalled = persistence.persistEngineStall(ctx, FAULT_AT)
+			val late = persistence.persist(ctx)
 
-		assertThat(stalled, name = "the watchdog's file").isNotNull()
-		assertThat(late, name = "the late full record").isEqualTo(PersistOutcome.AlreadyWritten)
-		val files = listRunFiles("$root/no_dispatcher")
-		createdPaths += listOf("$root/no_dispatcher") + files
+			assertThat(stalled, name = "the watchdog's file").isNotNull()
+			assertThat(late, name = "the late full record").isEqualTo(PersistOutcome.AlreadyWritten)
+		}
+		// The example wires the synchronous dispatcher: look under both arm directories.
+		val directories = listOf("$root/no_dispatcher", "$root/rule_based")
+		val files = directories.flatMap { listRunFiles(it) }
+		createdPaths += directories + files
 		assertThat(files.size, name = "files in the runs root").isEqualTo(1)
 	}
 }

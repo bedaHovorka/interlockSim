@@ -17,7 +17,6 @@ import cz.vutbr.fit.interlockSim.context.Context
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
-import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
@@ -304,7 +303,7 @@ class Frame internal constructor(
 				val runFailure = simulationController.lastRunFailure
 				val runEndCause = RunFailureEnd.guiRunEndCause(simulationController.lastStopWasNatural, runFailure)
 				val processFailure = (runFailure as? ProcessFailedException)?.processFailure
-				val stalledAt = (runFailure as? EngineStalledException)?.simTime
+				val stalledAt = simulationController.lastRunAbandonedAt
 				val finalPacedTime = simulationController.lastRunFinalPacedTime
 				runOnEdt {
 					when (state) {

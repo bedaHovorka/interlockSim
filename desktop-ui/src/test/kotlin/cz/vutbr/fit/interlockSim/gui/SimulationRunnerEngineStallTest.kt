@@ -24,7 +24,13 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
+import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -34,8 +40,11 @@ import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import kotlinx.coroutines.delay
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import org.koin.core.module.Module
 import org.koin.test.get
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -83,6 +92,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			assertThat(runner.lastFailure is EngineStalledException, name = "last failure ${runner.lastFailure}").isTrue()
 			// The last simulated time the run published: the step before the event that spins.
 			val stalledAt = (runner.lastFailure as EngineStalledException).simTime
+			assertThat(runner.abandonedAt, name = "the abandon time").isEqualTo(stalledAt)
 			assertThat(stalledAt in (SPIN_AT - 1.0)..SPIN_AT, name = "stalled at $stalledAt").isTrue()
 			assertThat(context.runHarnessSettings.exitAction, name = "the GUI never exits the process").isNull()
 			assertThat(spinningThread.get().isAlive, name = "the spinning thread is abandoned, not killed").isTrue()
@@ -92,6 +102,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			val restartDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
 			while (runner.isRunning() && System.nanoTime() < restartDeadline) Thread.sleep(POLL_MILLIS)
 			assertThat(runner.isRunning(), name = "the restarted runner ended at once").isFalse()
+			assertThat(runner.abandonedAt, name = "a later start clears the abandon time").isNull()
 			assertFailure { context.run(runner) }
 				.isInstanceOf(IllegalStateException::class)
 				.hasMessage(
@@ -102,6 +113,66 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			spinningThread.get()?.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
 			context.close()
 		}
+	}
+
+	@Test
+	fun `a stall whose run returned is not abandoned and keeps its full run JSON through finishAndPersist`(
+		@TempDir dir: Path
+	) {
+		val example = ExampleNames.CERVENY_UJEZD_SYNC
+		val context =
+			checkNotNull(get<ExampleRegistry>().examples[example])(
+				get<SimulationContextFactory>(),
+				arrayOf("example", example, END_TIME)
+			) as DefaultSimulationContext
+		// A grace period the fake clock cannot pass: the cancelled run returns, so the sink never fires.
+		val config =
+			DispatcherRunConfig
+				.fromProperties(properties = mapOf(DispatcherRunConfig.PROP_RUN_ID to "returned-stall")::get)
+				.copy(runsRoot = dir.toString(), watchdogGraceSeconds = NO_GRACE_EXPIRY_SECONDS)
+		context.scope.declare(config)
+		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(dir))
+		val stuck = FaultInjectionProcessFixture.stuckAt(SPIN_AT)
+		context.setMainProcess(StallStartingMainProcess(stuck))
+		val fakeNanos = AtomicLong(0L)
+		context.runHarnessSettings =
+			RunHarnessSettings(
+				clock = { fakeNanos.get() },
+				ticker = {
+					delay(1L)
+					if (stuck.stalled) fakeNanos.addAndGet(STEP_NANOS)
+				}
+			)
+		val stopped = CountDownLatch(1)
+		val controller =
+			SimulationController(onStateChanged = {
+				if (it ==
+					SimulationController.SimulationStatus.STOPPED
+				) {
+					stopped.countDown()
+				}
+			})
+		val wiring = SimulationRunWiring(DispatcherControlPanel(), MetricsDashboardPanel(), ConflictResolutionPanel(), null)
+		try {
+			wiring.stageRunName(example)
+			wiring.onRunning(context, null)
+			controller.start(context)
+			assertThat(stopped.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run ended").isTrue()
+
+			assertThat(controller.lastRunFailure is EngineStalledException, name = "failure ${controller.lastRunFailure}")
+				.isTrue()
+			assertThat(controller.lastRunAbandonedAt, name = "a returned run is not abandoned").isNull()
+			wiring.finishRun(RunEndCause.ENGINE_STALLED, null, controller.lastRunAbandonedAt)
+		} finally {
+			wiring.stopDashboard(manual = false)
+			context.close()
+		}
+
+		val written = DefaultRunSnapshotStore(dir).readAll(dir).single()
+		assertThat(written.endCause).isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(written.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "the WATCHDOG act")
+			.isEqualTo(1L)
+		assertThat(written.railwayOutcome.endTime, name = "the run record's end time").isEqualTo(context.lastRunEndTime)
 	}
 
 	@Test
@@ -168,6 +239,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 		const val END_TIME = "600"
 		const val LONG_END_TIME = "100000"
 		const val STALL_TIME = 12.0
+		const val NO_GRACE_EXPIRY_SECONDS = 1.0e9
 		const val SPIN_AT = 5.0
 		const val STEP_NANOS = 10_000_000_000L
 		const val WAIT_SECONDS = 30L
