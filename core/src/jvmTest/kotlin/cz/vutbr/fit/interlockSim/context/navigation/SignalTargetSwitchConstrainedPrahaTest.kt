@@ -186,7 +186,7 @@ class SignalTargetSwitchConstrainedPrahaTest : PrahaPathReservationTestBase() {
 	@Test
 	fun `a last NoPathExists stands only when every next-semaphore attempt was permanent`() {
 		val impl = service as DefaultPathReservationService
-		val noPath = PathReservationService.ReservationResult.NoPathExists
+		val noPath = PathReservationService.ReservationResult.NoPathExists()
 
 		assertThat(impl.classifyExhaustedSemaphores(noPath, permanentAttempts = 2, attemptCount = 2))
 			.isSameInstanceAs(noPath)

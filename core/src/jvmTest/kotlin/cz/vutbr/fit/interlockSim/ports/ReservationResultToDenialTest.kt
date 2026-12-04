@@ -104,11 +104,24 @@ class ReservationResultToDenialTest {
 				),
 				Row(
 					"NoPathExists",
-					{ ReservationResult.NoPathExists },
+					{ ReservationResult.NoPathExists() },
 					RouteRequestResult.NoRouteExists(
 						"A",
 						"B",
 						Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: A → B")
+					)
+				),
+				Row(
+					"NoPathExists (facing signals, Issue #1402)",
+					{ ReservationResult.NoPathExists(alternatives = listOf("S3", "S4")) },
+					RouteRequestResult.NoRouteExists(
+						"A",
+						"B",
+						Denial.Plain(
+							DenialCode.NO_ROUTE_EXISTS,
+							"No path exists: A → B",
+							alternatives = listOf("S3", "S4")
+						)
 					)
 				),
 				Row(

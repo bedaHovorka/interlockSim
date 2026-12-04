@@ -89,7 +89,7 @@ class ReservePathToAnyPermanenceGateTest : PathReservationServiceTestBase() {
 
 	@Test
 	fun `a blocked target followed by NoPathExists ends as AllPathsBlocked`() {
-		scriptTargets(BLOCKED, ReservationResult.NoPathExists)
+		scriptTargets(BLOCKED, ReservationResult.NoPathExists())
 
 		assertThat(spy.reservePathToAny(TRAIN, zA)).isInstanceOf<ReservationResult.AllPathsBlocked>()
 	}
@@ -140,9 +140,9 @@ class ReservePathToAnyPermanenceGateTest : PathReservationServiceTestBase() {
 
 	@Test
 	fun `every target without a route keeps NoPathExists`() {
-		scriptTargets(ReservationResult.NoPathExists)
+		scriptTargets(ReservationResult.NoPathExists())
 
-		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists)
+		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists())
 	}
 
 	@Test
@@ -154,9 +154,9 @@ class ReservePathToAnyPermanenceGateTest : PathReservationServiceTestBase() {
 
 	@Test
 	fun `a mixed all-permanent set keeps the last target's permanent class`() {
-		scriptTargets(GEOMETRIC, DIVERGENT, ReservationResult.NoPathExists)
+		scriptTargets(GEOMETRIC, DIVERGENT, ReservationResult.NoPathExists())
 
-		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists)
+		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists())
 	}
 
 	@Test

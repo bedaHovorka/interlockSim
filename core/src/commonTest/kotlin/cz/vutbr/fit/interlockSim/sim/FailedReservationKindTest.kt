@@ -81,7 +81,7 @@ class FailedReservationKindTest {
 	fun `every kernel refusal has its kind and a success is no failure`() {
 		val expected =
 			mapOf(
-				ReservationResult.NoPathExists to FailedReservationKind.NO_ROUTE,
+				ReservationResult.NoPathExists() to FailedReservationKind.NO_ROUTE,
 				ReservationResult.RouteSearchInconclusive(1, 1, emptyList()) to FailedReservationKind.NO_ROUTE,
 				ReservationResult.AllPathsBlocked(1) to FailedReservationKind.ALL_PATHS_BLOCKED,
 				ReservationResult.NonContiguousStart("S1", "gap") to FailedReservationKind.ORIGIN_NOT_CONTIGUOUS,

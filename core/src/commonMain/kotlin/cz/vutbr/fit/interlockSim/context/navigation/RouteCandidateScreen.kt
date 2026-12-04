@@ -392,6 +392,11 @@ internal class RouteCandidateScreen(
 	 * lookup degrades to an empty list and is logged at DEBUG, never swallowed silently; kDisco's process
 	 * control rethrows ([rethrowProcessControl]) and an Error is never caught, like in every catch of the
 	 * guard contract.
+	 *
+	 * Every `NoPathExists` refusal now runs this walk and its per-target `probeRoutes` (cache hits in a simulation
+	 * context; with `cacheRoutes = false` each refusal adds enumerations, and an over-budget hop probe could add a
+	 * budget event). With a `maxDepth` below `DEFAULT_MAX_PATH_DEPTH` the names could include the requested target,
+	 * because the filter probes at the default depth (harmless).
 	 */
 	internal fun facingNextSignalNames(start: DynamicPathSeparator): List<String> =
 		try {

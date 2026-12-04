@@ -624,7 +624,7 @@ class Sp2c20ActionAttributionTest {
 					// not contention, so excluded from ALL_PATHS_BLOCKED.
 					"DIVERGES_FROM_HELD_ROUTE",
 					// Issue #973: a refusal that never reached pathfinding (unknown endpoint), split
-					// out of NO_ROUTE_EXISTS so that code means only "no topological path".
+					// out of NO_ROUTE_EXISTS so that code means only "no switch-legal route".
 					"UNRESOLVED_ENDPOINT"
 				)
 			)

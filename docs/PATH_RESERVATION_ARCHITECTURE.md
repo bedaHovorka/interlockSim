@@ -352,7 +352,7 @@ TrackReservationException (sealed class)
 | **AlreadyReservedConflict** | Block reserved from different separator (TOCTOU race) | Try next path in list | Low |
 | **InvalidStateTransition** | State machine violation (programming error) | Try next path, log error | Medium |
 | **RegistrationResult.Conflict** | Registry detects ownership conflict | Rollback blocks, return Conflict | Medium |
-| **NoPathExists** | No topological route (disconnected network) | Report to caller | High |
+| **NoPathExists** | No switch-legal route (none in the topology graph, or only switch-blind or reversal-only ones) | Report to caller | High |
 | **NonContiguousStart** | Start separator bounds none of the train's blocks (Issue #893, A-R1); will never succeed while the train stays where it is | Caller must request a different origin; do NOT retry the same start | High |
 | **GeometricallyImpossible** | The request can never succeed as asked: non-oriented start or end, or EVERY candidate failed geometrically (rear-facing START or END, unconfigurable switch; Issues #903, #937, #1188, #1200) | Caller must not retry the same request; a mix with a merely busy candidate stays `AllPathsBlocked` | High |
 | **DivergesFromHeldRoute** | Every candidate leaves the route the train already holds (Issue #1066) | Extend from the held target or cancel the route first | Medium |
