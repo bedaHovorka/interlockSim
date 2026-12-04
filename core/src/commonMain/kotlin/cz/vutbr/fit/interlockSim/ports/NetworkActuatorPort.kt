@@ -430,8 +430,8 @@ sealed class RouteRequestResult {
 	 * request will always yield the same result.  The dispatcher should log this as an error.
 	 *
 	 * Means only one thing: **the topology was searched and holds no path** — the endpoints are
-	 * as requested, but the topology graph connects no path between them (e.g. disconnected
-	 * sub-networks).  Maps from
+	 * as requested, but there is no switch-legal route between them: the topology graph
+	 * has none, or only switch-blind or reversal-only ones (e.g. Praha S2 -> S11).  Maps from
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.NoPathExists].
 	 * A refusal that never reached pathfinding because an endpoint name did not resolve is
 	 * [UnresolvedEndpoint], not this result (Issue #973).
@@ -440,7 +440,8 @@ sealed class RouteRequestResult {
 	 *
 	 * @property fromEndpointName The requested entry point name.
 	 * @property toEndpointName   The requested exit point name.
-	 * @property denial `NO_ROUTE_EXISTS`; `alternatives` are filled by Issue #1402.
+	 * @property denial `NO_ROUTE_EXISTS`; `alternatives` are the separators facing the train from a
+	 *   semaphore origin (Issue #1402); empty for an InOut origin.
 	 */
 	data class NoRouteExists(
 		val fromEndpointName: String,

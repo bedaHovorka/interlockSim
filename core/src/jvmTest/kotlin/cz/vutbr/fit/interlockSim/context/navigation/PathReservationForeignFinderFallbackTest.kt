@@ -54,7 +54,7 @@ class PathReservationForeignFinderFallbackTest : PathReservationServiceTestBase(
 
 		assertThat(events, name = "budget events behind the refusal").isEmpty()
 		assertThat(results.single(), name = "the InOut verdict").isEqualTo(
-			PathReservationService.ReservationResult.NoPathExists
+			PathReservationService.ReservationResult.NoPathExists()
 		)
 		// All this must hold on the navigator's own topology view (it holds paths for the refused pair),
 		// enumerated exactly once by the re-query -- the read below is that same cache entry.

@@ -87,7 +87,7 @@ class ForwardSectionResolutionTest : PathReservationServiceTestBase() {
 
 		for (start in listOf(inOutA, semaphoreZA)) {
 			assertThat(service.reservePathToAnyNextSemaphore("train1", start), name = "reserve from $start")
-				.isEqualTo(PathReservationService.ReservationResult.NoPathExists)
+				.isEqualTo(PathReservationService.ReservationResult.NoPathExists())
 			assertThat(service.findNextReservationTarget(start), name = "target from $start").isNull()
 			assertThat(service.findReservationTargetCandidates(start, null), name = "candidates from $start")
 				.isEqualTo(emptyList())
@@ -101,7 +101,7 @@ class ForwardSectionResolutionTest : PathReservationServiceTestBase() {
 
 		for (start in listOf(inOutA, semaphoreZA)) {
 			assertThat(service.reservePathToAnyNextSemaphore("train1", start), name = "reserve from $start")
-				.isEqualTo(PathReservationService.ReservationResult.NoPathExists)
+				.isEqualTo(PathReservationService.ReservationResult.NoPathExists())
 			assertThat(service.findNextReservationTarget(start), name = "target from $start").isNull()
 			assertThat(service.findReservationTargetCandidates(start, null), name = "candidates from $start")
 				.isEqualTo(emptyList())
