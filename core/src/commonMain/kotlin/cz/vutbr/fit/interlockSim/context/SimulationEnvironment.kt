@@ -13,6 +13,7 @@ import cz.ksimulantenbande.kdisco.Condition
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
@@ -387,7 +388,7 @@ interface SimulationEnvironment : NetworkState {
 	 * @param cause Which watchdog trigger ends the run.
 	 * @since Issue #1485 (Goal 9B SP5.12)
 	 */
-	fun endRunByWatchdog(cause: cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause)
+	fun endRunByWatchdog(cause: WatchdogStopCause)
 
 	/**
 	 * Check if a report type is currently enabled.

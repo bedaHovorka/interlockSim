@@ -391,8 +391,12 @@ object RunRecordJsonWriter {
 		return buildJsonObject { COUNTED_AUTOMATIC_KEYS.forEach { put(it, counts[it] ?: 0L) } }
 	}
 
-	/** The watchdog's acts in [run] (Issue #1485): `1` when the watchdog ended it, else `0`. */
-	private fun watchdogActs(run: RecordedRun): Long = if (run.watchdogStop != null) 1L else 0L
+	/**
+	 * The watchdog's acts in [run] (Issue #1485): `1` when the watchdog's end cause won, else `0`. A process
+	 * failure or the engine retry bound outranks a stop in [endCause], and then the watchdog did not end the run.
+	 */
+	private fun watchdogActs(run: RecordedRun): Long =
+		if (endCause(run) == END_ENGINE_STALLED || endCause(run) == END_DISPATCHER_IDLE) 1L else 0L
 
 	/** The expiry acts of [record], the `EXPIRY` author's actions (Issue #1476). */
 	private fun expiryActs(record: RunRecord): Long =

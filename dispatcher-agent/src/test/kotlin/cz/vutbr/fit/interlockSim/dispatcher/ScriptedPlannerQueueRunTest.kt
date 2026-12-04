@@ -23,6 +23,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isZero
 import assertk.assertions.messageContains
 import assertk.assertions.prop
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
@@ -37,9 +38,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.ScriptedQueueRun
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.ScriptedWiring
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.wireScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
@@ -147,6 +152,41 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		assertThat(second.runEndTime, name = "second run end time").isNotNull().isEqualTo(first.runEndTime)
 		assertThat(second.snapshot.endCause).isEqualTo(RunEndCause.DISPATCHER_IDLE)
 	}
+
+	@Test
+	fun `a second run on the same context and the same idle clock is ended by the idle-work watchdog too`() {
+		// Defensive pin (#1485): no production path reruns a context today, but should one clock outlive a run,
+		// the next run must still be stopped.
+		// A loop cannot run twice (its LoopProcess stays terminated), so the second run wires a fresh loop around
+		// the clock of the first.
+		val context = TestFixtures.newShuntingSimulationContext().tracked()
+		val first = wire(context)
+		val second = wire(context, first.watchdog)
+
+		listOf(first, second).forEachIndexed { index, wiring ->
+			context.setMainProcess(wiring.loop)
+			assertFailure { context.run() }.isInstanceOf(DispatcherIdleException::class)
+			// Loop state such as the queue carries over between runs, so only the window is pinned.
+			assertThat(context.lastRunEndTime, name = "end time of run ${index + 1}")
+				.isNotNull()
+				.all {
+					isGreaterThan(SHORT_IDLE_BOUND)
+					isLessThan(SHUNTING_LOOP_END_TIME_SECONDS)
+				}
+		}
+	}
+
+	private fun wire(
+		context: DefaultSimulationContext,
+		watchdog: IdleWorkWatchdog? = null
+	): ScriptedWiring =
+		wireScriptedThroughQueue(
+			context = context,
+			planner = ScriptedPlanner.silent(SILENT_SCRIPT),
+			endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME,
+			idleBoundSimSeconds = SHORT_IDLE_BOUND,
+			watchdog = watchdog ?: IdleWorkWatchdog(SHORT_IDLE_BOUND)
+		)
 
 	@Test
 	fun `a silent run under the default idle bound runs to its end time and is STARVED`() {

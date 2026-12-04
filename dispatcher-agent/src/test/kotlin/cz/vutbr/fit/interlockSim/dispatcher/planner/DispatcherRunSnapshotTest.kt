@@ -15,7 +15,6 @@ import assertk.assertions.contains
 import assertk.assertions.containsOnly
 import assertk.assertions.hasMessage
 import assertk.assertions.isEqualTo
-import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.ExampleNames
@@ -211,7 +210,7 @@ class DispatcherRunSnapshotTest {
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
 		// Issue #1485: later than #1464's typed denials, which followed #1112's process failure.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
-			.isGreaterThan(SCHEMA_VERSION_WITH_TYPED_DENIALS)
+			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS + 1)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TYPED_DENIALS)
 			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS)
 		assertThat(SCHEMA_VERSION_WITH_TYPED_DENIALS).isEqualTo(SCHEMA_VERSION_WITH_PROCESS_FAILURE + 1)

@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -41,7 +42,7 @@ class RuleBasedArmDoesNotArmIdleWatchdogTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
 	private fun assertNotArmed(
-		map: Map<String, (SimulationContextFactory, Array<String>) -> cz.vutbr.fit.interlockSim.context.SimulationContext>,
+		map: Map<String, (SimulationContextFactory, Array<String>) -> SimulationContext>,
 		example: String
 	) {
 		createExampleContextFromMap(map, get<SimulationContextFactory>(), example).use { context ->

@@ -86,6 +86,45 @@ class IdleWorkWatchdogTest {
 	}
 
 	@Test
+	fun `a second run on the same clock fires at the same step as the first`() {
+		val watchdog = IdleWorkWatchdog(BOUND)
+		val steps = (0..TEN_BOUNDS).map { it * STEP }
+
+		fun firstFire() = steps.firstOrNull { watchdog.atControlStep(it, actionable = true, manualMode = false) }
+
+		val firstRun = firstFire()
+		val secondRun = firstFire()
+
+		assertThat(firstRun, name = "first run fire").isEqualTo(BOUND + STEP)
+		assertThat(secondRun, name = "second run fire").isEqualTo(firstRun)
+	}
+
+	@Test
+	fun `a command late in the previous run does not delay the next run`() {
+		val watchdog = IdleWorkWatchdog(BOUND)
+		watchdog.atControlStep(0.0, actionable = true, manualMode = false)
+		watchdog.noteCommandCarriedOut(LATE_COMMAND)
+		watchdog.atControlStep(LATE_COMMAND + STEP, actionable = true, manualMode = false)
+
+		val fires =
+			(0..TEN_BOUNDS).map { it * STEP }.filter { watchdog.atControlStep(it, actionable = true, manualMode = false) }
+
+		assertThat(fires).isEqualTo(listOf(BOUND + STEP))
+	}
+
+	@Test
+	fun `reset clears a fire`() {
+		val watchdog = IdleWorkWatchdog(BOUND)
+		watchdog.atControlStep(0.0, actionable = true, manualMode = false)
+		watchdog.atControlStep(BOUND + STEP, actionable = true, manualMode = false)
+
+		watchdog.reset()
+
+		assertThat(watchdog.atControlStep(0.0, actionable = true, manualMode = false)).isFalse()
+		assertThat(watchdog.atControlStep(BOUND + STEP, actionable = true, manualMode = false)).isTrue()
+	}
+
+	@Test
 	fun `fires once`() {
 		val watchdog = IdleWorkWatchdog(BOUND)
 		watchdog.atControlStep(0.0, actionable = true, manualMode = false)
@@ -112,5 +151,6 @@ class IdleWorkWatchdogTest {
 		const val BOUND = 20.0
 		const val STEP = 2.0
 		const val TEN_BOUNDS = 100
+		const val LATE_COMMAND = 500.0
 	}
 }

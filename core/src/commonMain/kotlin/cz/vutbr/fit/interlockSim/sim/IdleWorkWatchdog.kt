@@ -25,7 +25,18 @@ import kotlin.math.max
  * drain, by any author. A refusal is never noted, so a model that sends only refused commands cannot keep a
  * dead run alive. What counts as actionable work is `ShuntingLoop.hasActionableWork`.
  *
- * Fires once: after the first fire every later step answers `false`.
+ * Fires once per run: after the first fire every later step answers `false`. Each run starts a fresh simulation at
+ * simulated time 0. No production path runs one context twice today (the GUI and the console start each example
+ * context once, and a `ShuntingLoop` cannot run twice). Should one clock ever outlive a run, a step or a command
+ * noted at a time earlier than the last one seen means a new run and calls [reset]. Edge case: a previous run
+ * that ended at t=0 is not detected, which is harmless (a fire needs `simTime > bound > 0` and every carried
+ * time is 0).
+ *
+ * SEMI_AUTO is intended to count as activity: its approval blocks the simulation thread with a modal dialog today
+ * (ADR section 4), so simulated time and the idle clock stand still while the operator reads, and an approval
+ * commits as an APPLIED outcome and resets the clock. MANUAL differs because the operator acts outside the drain,
+ * where the sink cannot see it. After #1440 the flow is pause, approve, resume, and a pause also freezes
+ * simulated time.
  *
  * @property boundSimSeconds The idle bound in simulated seconds ([boundFor]).
  * @since Issue #1485 (Goal 9B SP5.12)
@@ -47,8 +58,25 @@ class IdleWorkWatchdog(
 
 	private var fired: Boolean = false
 
+	/** The latest simulated time fed to this clock; `null` before the first feed. */
+	private var lastSeenAt: Double? = null
+
+	/** Clears the clock for a new run: the last command, the pending work and the fire. */
+	fun reset() {
+		lastCommandAt = null
+		workSince = null
+		fired = false
+	}
+
+	private fun noteTime(simTime: Double) {
+		val seen = lastSeenAt
+		if (seen != null && simTime < seen) reset()
+		lastSeenAt = simTime
+	}
+
 	/** Notes a command carried out at [simTime]: the idle time restarts there. */
 	fun noteCommandCarriedOut(simTime: Double) {
+		noteTime(simTime)
 		lastCommandAt = simTime
 	}
 
@@ -64,6 +92,7 @@ class IdleWorkWatchdog(
 		actionable: Boolean,
 		manualMode: Boolean
 	): Boolean {
+		noteTime(simTime)
 		if (fired) return false
 		if (!actionable) {
 			workSince = null

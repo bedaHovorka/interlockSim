@@ -410,9 +410,6 @@ class DefaultDispatcherRunRecorder(
 		val existing = frozenSnapshot.get()
 		if (existing != null) return existing
 
-		// Issue #1485: the single producer of the watchdog's act. A watchdog end cause is the WATCHDOG author's
-		// one act under its row C14; buildSnapshot joins the row into actionsByAuthor.
-		if (cause in WATCHDOG_END_CAUSES) countedAutomatics.getValue(CountedAutomatic.WATCHDOG_STOP.name).set(1L)
 		val terminal = buildSnapshot(endCause = cause)
 		// compareAndSet ensures only one winner; loser reads the winner's value.
 		return if (frozenSnapshot.compareAndSet(null, terminal)) {
@@ -537,7 +534,15 @@ class DefaultDispatcherRunRecorder(
 		val latencyP95 = nearestRankPercentile(latencySamples, 95.0)
 		val latencyMax = nearestRankPercentile(latencySamples, 100.0)
 
-		val counted: Map<String, Long> = countedAutomatics.mapValues { it.value.get() }
+		// Issue #1485: the watchdog's act follows the winning end cause, so a losing finish call or a live
+		// snapshot never shows it; the WATCHDOG author's one act sits under its row C14 and joins actionsByAuthor.
+		val watchdogActs = if (endCause in WATCHDOG_END_CAUSES) 1L else 0L
+		// Added to the row, not written over it: nothing in production feeds WATCHDOG_STOP through
+		// onCountedAutomatics, but a caller that does keeps its count.
+		val counted: Map<String, Long> =
+			countedAutomatics.mapValues { it.value.get() }.toMutableMap().also {
+				it.merge(CountedAutomatic.WATCHDOG_STOP.name, watchdogActs, Long::plus)
+			}
 		// Issue #1476: the counted automatics join their authors' action counts, so the clean-run rule
 		// reads one map; c7Clean below reads only RULE_FALLBACK and SAFETY_NET, which no automatic feeds.
 		val automaticsByAuthor: Map<String, Long> =

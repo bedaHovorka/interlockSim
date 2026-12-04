@@ -158,6 +158,34 @@ class DefaultDispatcherRunRecorderTest {
 	}
 
 	@Test
+	fun `the first finish decides the watchdog act - Issue 1485`() {
+		val starved = recorder().also { it.finish(RunEndCause.STARVED) }.finish(RunEndCause.DISPATCHER_IDLE)
+
+		assertThat(starved.endCause).isEqualTo(RunEndCause.STARVED)
+		assertThat(starved.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(0L)
+		assertThat(starved.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(0L)
+	}
+
+	@Test
+	fun `a live snapshot shows no watchdog act - Issue 1485`() {
+		val snap = recorder().snapshot()
+
+		assertThat(snap.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(0L)
+		assertThat(snap.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(0L)
+	}
+
+	@Test
+	fun `a failed process counts no watchdog act and an idle stop counts one - Issue 1485`() {
+		val failed = recorder().finish(RunEndCause.PROCESS_FAILED)
+		val idle = recorder().finish(RunEndCause.DISPATCHER_IDLE)
+
+		assertThat(failed.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(0L)
+		assertThat(failed.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(0L)
+		assertThat(idle.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(1L)
+		assertThat(idle.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(1L)
+	}
+
+	@Test
 	fun `snapshot returns null endCause while run is in progress`() {
 		val r = recorder()
 		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 1.0))

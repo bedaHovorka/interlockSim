@@ -95,14 +95,27 @@ fun runScriptedThroughQueue(
 	planner: ScriptedPlanner,
 	endTime: Long,
 	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS
-): ScriptedQueueRun {
+): ScriptedQueueRun = wireScriptedThroughQueue(context, planner, endTime, idleBoundSimSeconds).run()
+
+/**
+ * The wiring half of [runScriptedThroughQueue]: builds the loop, the applier, the recorder and the idle-work
+ * step on [context] once. A [watchdog] passed in is shared with an earlier wiring, so a test can run a second
+ * fresh loop around the clock of the first (Issue #1485).
+ */
+fun wireScriptedThroughQueue(
+	context: DefaultSimulationContext,
+	planner: ScriptedPlanner,
+	endTime: Long,
+	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
+	watchdog: IdleWorkWatchdog =
+		IdleWorkWatchdog(IdleWorkWatchdog.boundFor(idleBoundSimSeconds, longestPlannedDwellSeconds = 0.0))
+): ScriptedWiring {
 	context.getInOuts()
 	val loop = ShuntingLoop(context, endTime)
 	val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 	val correlationMap = CommandCorrelationMap()
 	val queue = ActuatorCommandQueue(correlationMap = correlationMap)
 	val recorder = scriptedRecorder(planner)
-	val watchdog = IdleWorkWatchdog(IdleWorkWatchdog.boundFor(idleBoundSimSeconds, longestPlannedDwellSeconds = 0.0))
 	val applier =
 		scriptedApplier(
 			context,
@@ -115,25 +128,38 @@ fun runScriptedThroughQueue(
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener = IdleWorkWatchdogStep(step, loop::hasActionableWork, context, watchdog)
 	context.setMainProcess(loop)
-	val idle =
-		try {
-			context.run()
-			false
-		} catch (_: DispatcherIdleException) {
-			true
-		}
+	return ScriptedWiring(context, loop, recorder, step, watchdog)
+}
 
-	val record =
-		checkNotNull(context.getMetricsServices().getMetricsCollectionService().runRecord()) {
-			"The scripted run ended without a run record"
-		}
-	return ScriptedQueueRun(
-		loop = loop,
-		snapshot = recorder.finishScriptedRun(record, idle),
-		railwayOutcome = context.scriptedRailwayOutcome(),
-		controlTicks = step.controlTicks,
-		runEndTime = context.lastRunEndTime
-	)
+/** A wired scripted run: [run] runs the context once and records the outcome. */
+class ScriptedWiring internal constructor(
+	private val context: DefaultSimulationContext,
+	val loop: ShuntingLoop,
+	private val recorder: DispatcherRunRecorder,
+	private val step: ScriptedControlStep,
+	val watchdog: IdleWorkWatchdog
+) {
+	/** Runs the context once; a run the idle-work watchdog ends is recorded as [RunEndCause.DISPATCHER_IDLE]. */
+	fun run(): ScriptedQueueRun {
+		val idle =
+			try {
+				context.run()
+				false
+			} catch (_: DispatcherIdleException) {
+				true
+			}
+		val record =
+			checkNotNull(context.getMetricsServices().getMetricsCollectionService().runRecord()) {
+				"The scripted run ended without a run record"
+			}
+		return ScriptedQueueRun(
+			loop = loop,
+			snapshot = recorder.finishScriptedRun(record, idle),
+			railwayOutcome = context.scriptedRailwayOutcome(),
+			controlTicks = step.controlTicks,
+			runEndTime = context.lastRunEndTime
+		)
+	}
 }
 
 /** The run recorder of a scripted run: an LLM arm, with the command source scripted under the script name. */
@@ -169,7 +195,7 @@ private fun scriptedApplier(
  * observation, posts its commands with author `LLM`, records the tick and drains the queue through
  * [applier] in the same step (O = N = D).
  */
-private class ScriptedControlStep(
+internal class ScriptedControlStep(
 	private val planner: ScriptedPlanner,
 	private val loop: ShuntingLoop,
 	private val queue: ActuatorCommandQueue,

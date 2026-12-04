@@ -11,7 +11,6 @@ package cz.vutbr.fit.interlockSim.persistence
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.matches
 import assertk.assertions.startsWith
@@ -209,6 +208,45 @@ class RunRecordJsonWriterTest {
 				.getValue("WATCHDOG")
 				.jsonPrimitive.long
 		).isEqualTo(1L)
+	}
+
+	@Test
+	fun `a process failure that outranks a watchdog stop counts no watchdog act - Issue 1485`() {
+		val json =
+			parse(
+				RunRecordJsonWriter.snapshotJson(run(processFailure = FAILURE, watchdogStop = WatchdogStopCause.DISPATCHER_IDLE))
+			)
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("PROCESS_FAILED")
+		assertNoWatchdogAct(json)
+	}
+
+	@Test
+	fun `the engine retry bound that outranks a watchdog stop counts no watchdog act - Issue 1485`() {
+		val json =
+			parse(
+				RunRecordJsonWriter.snapshotJson(run(engineRetryBound = true, watchdogStop = WatchdogStopCause.DISPATCHER_IDLE))
+			)
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("ENGINE_RETRY_BOUND")
+		assertNoWatchdogAct(json)
+	}
+
+	private fun assertNoWatchdogAct(json: JsonObject) {
+		assertThat(
+			json
+				.getValue("countedAutomatics")
+				.jsonObject
+				.getValue("WATCHDOG_STOP")
+				.jsonPrimitive.long
+		).isEqualTo(0L)
+		assertThat(
+			json
+				.getValue("actionsByAuthor")
+				.jsonObject
+				.getValue("WATCHDOG")
+				.jsonPrimitive.long
+		).isEqualTo(0L)
 	}
 
 	@Test
@@ -427,7 +465,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isGreaterThan(0)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(20)
 	}
 
 	@Test

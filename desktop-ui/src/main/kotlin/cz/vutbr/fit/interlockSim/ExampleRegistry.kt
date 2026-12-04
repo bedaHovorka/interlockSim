@@ -1235,6 +1235,10 @@ class ExampleRegistry {
 	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
 	 * rule-based control arm. Its bound comes from the dispatcher configuration
 	 * ([DispatcherRunConfig.idleBoundSimSeconds]); the dwell term is 0 until a timetable is wired (#1447).
+	 *
+	 * `longestPlannedDwellSeconds = 0.0` stays until the timetable-driven arrivals leaf of #1447 feeds the dwell
+	 * into [IdleWorkWatchdog.boundFor]: the Praha peak timetable plans a dwell of up to 1500 s, which the default
+	 * bound does not cover. `IdleBoundPrahaDwellTripwireTest` fails when the wired traffic changes that.
 	 */
 	private fun idleWorkWatchdogOf(context: DefaultSimulationContext): IdleWorkWatchdog =
 		IdleWorkWatchdog(

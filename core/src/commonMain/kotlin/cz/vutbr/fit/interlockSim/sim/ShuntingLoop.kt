@@ -897,9 +897,10 @@ class ShuntingLoop(
 	 * - (a) a queued train could be admitted: the queue is not empty and fewer trains than the station
 	 *   capacity are approved, so an `approve_train` would pass the capacity gate of [approveQueuedTrain]
 	 *   (a queue full to capacity is a correct wait);
-	 * - (b) an approved train that has entered and not terminated stands at a signal at STOP with no route
-	 *   ahead: velocity zero, not in a station dwell, front at the signal ([STANDING_AT_SEPARATOR_TOLERANCE],
-	 *   the test of [isStandingAwaitingExtension]); a train standing with a route ahead, or dwelling, is not;
+	 * - (b) an approved train that has entered (front section set) and not terminated stands still, not in a
+	 *   station dwell, with the signal ahead within [STANDING_AT_SEPARATOR_TOLERANCE]
+	 *   (`distanceToSignalAhead() <= tolerance`, the test of [isStandingAwaitingExtension]); the code reads
+	 *   neither the signal's aspect nor a route, so a train held at a signal that shows free counts too;
 	 * - (c) a held train has no route ahead ([heldWithoutRoute], a hook until #1483);
 	 * - (d) an InOut refuses a train's entry ([hasRefusedEntry], Issue #1457).
 	 *
@@ -919,7 +920,11 @@ class ShuntingLoop(
 	/** Clause (a) of [hasActionableWork]: a queued train would pass the capacity gate. */
 	private fun canAdmitQueuedTrain(): Boolean = unapprowedTrains.isNotEmpty() && approwedTrains.size < stationCapacity
 
-	/** Clause (b) of [hasActionableWork]: [train] stands at a signal at STOP with no route ahead. */
+	/**
+	 * Clause (b) of [hasActionableWork]: [train] has a front section, is not terminated, has velocity 0, is in no
+	 * station dwell and has `distanceToSignalAhead() <= STANDING_AT_SEPARATOR_TOLERANCE`. It does not read the
+	 * aspect or the route. Known limit: it over-counts a train standing before a signal that shows free.
+	 */
 	private fun isStandingAtStopSignal(train: Train): Boolean =
 		train.frontSection != null &&
 			!train.terminated() &&
