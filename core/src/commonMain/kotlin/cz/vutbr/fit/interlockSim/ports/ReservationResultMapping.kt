@@ -11,6 +11,8 @@ package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.BlockedCandidate
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChange
+import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChangeKind
 import cz.vutbr.fit.interlockSim.ports.denial.BlockedCandidateView
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
@@ -132,6 +134,22 @@ internal fun ReservationResult.toRouteRequestResult(
 			}
 			RouteRequestResult.DivergesFromHeldRoute(heldTarget, reason, denial)
 		}
+		is ReservationResult.PreconditionChanged -> {
+			// Issue #1465: a stale plan, refused at the drain before anything was touched. The kernel
+			// logged its own INFO line; this is the port's summary.
+			logger.info {
+				"Route DENIED for trainId=$trainName: precondition changed " +
+					"($fromEndpointName → $toEndpointName): $reason"
+			}
+			RouteRequestResult.PreconditionChanged(
+				trainName,
+				fromEndpointName,
+				toEndpointName,
+				snapshotTick,
+				drainTick,
+				denial
+			)
+		}
 	}
 }
 
@@ -190,6 +208,29 @@ internal fun ReservationResult.toDenial(
 				conflictAt = ConflictElement(ConflictKind.ROUTE_END, heldTarget),
 				alternatives = listOf(heldTarget)
 			)
+		is ReservationResult.PreconditionChanged ->
+			Denial.PreconditionChanged(
+				DenialCode.PRECONDITION_CHANGED,
+				reason,
+				blockedBy = listOfNotNull(change.holder),
+				conflictAt = conflictElementOf(change),
+				n = snapshotTick,
+				d = drainTick
+			)
+	}
+
+/**
+ * The changed element of a precondition refusal (Issue #1465): the origin as an endpoint, a section by its
+ * sectionId ([ConflictKind.SECTION], never a stable block id), a switch with its positions, the route by
+ * its routeKey.
+ */
+private fun conflictElementOf(change: PreconditionChange): ConflictElement =
+	when (change.kind) {
+		PreconditionChangeKind.ORIGIN -> ConflictElement(ConflictKind.ENDPOINT, change.name)
+		PreconditionChangeKind.SECTION -> ConflictElement(ConflictKind.SECTION, change.name, change.holder)
+		PreconditionChangeKind.SWITCH ->
+			ConflictElement(ConflictKind.SWITCH, change.name, change.holder, change.held, change.required)
+		PreconditionChangeKind.ROUTE -> ConflictElement(ConflictKind.ROUTE, change.name)
 	}
 
 /**

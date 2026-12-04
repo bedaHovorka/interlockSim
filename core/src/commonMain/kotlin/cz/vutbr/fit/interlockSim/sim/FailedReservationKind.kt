@@ -54,7 +54,14 @@ enum class FailedReservationKind {
 	 * Issue #1459). A run record lists only the kinds it saw, so this entry adds no key to a run
 	 * without such a refusal.
 	 */
-	UNKNOWN_TRAIN;
+	UNKNOWN_TRAIN,
+
+	/**
+	 * A route planned on an earlier snapshot whose precondition no longer held at the drain
+	 * ([RouteRequestResult.PreconditionChanged], [ReservationResult.PreconditionChanged], Issue #1465). No
+	 * production path passes a plan yet, so no run record lists it.
+	 */
+	PRECONDITION_CHANGED;
 
 	/** @since Issue #1304 (Goal 6 SP6) */
 	companion object {
@@ -76,6 +83,7 @@ enum class FailedReservationKind {
 				is RouteRequestResult.GeometricallyImpossible -> GEOMETRICALLY_IMPOSSIBLE
 				is RouteRequestResult.DivergesFromHeldRoute -> DIVERGES_FROM_HELD_ROUTE
 				is RouteRequestResult.UnknownTrain -> UNKNOWN_TRAIN
+				is RouteRequestResult.PreconditionChanged -> PRECONDITION_CHANGED
 			}
 
 		/**
@@ -93,6 +101,7 @@ enum class FailedReservationKind {
 				is ReservationResult.NonContiguousStart -> ORIGIN_NOT_CONTIGUOUS
 				is ReservationResult.GeometricallyImpossible -> GEOMETRICALLY_IMPOSSIBLE
 				is ReservationResult.DivergesFromHeldRoute -> DIVERGES_FROM_HELD_ROUTE
+				is ReservationResult.PreconditionChanged -> PRECONDITION_CHANGED
 			}
 	}
 }

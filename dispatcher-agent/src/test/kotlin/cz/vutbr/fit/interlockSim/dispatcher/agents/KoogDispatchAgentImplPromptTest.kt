@@ -21,6 +21,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -408,6 +412,37 @@ class KoogDispatchAgentImplPromptTest {
 
 		assertThat(prompt).contains(
 			"request_route for \"T-1\" (Nope -> InOut-B): REFUSED — endpoint 'Nope' does not exist on this network."
+		)
+	}
+
+	// ── Issue #1465: a stale plan refused at the drain carries the kernel's reason verbatim ─────────
+
+	@Test
+	@DisplayName("PreconditionChanged carries the precondition reason verbatim")
+	fun preconditionChangedCarriesTheReasonVerbatim() {
+		val prompt =
+			promptFor(
+				AppliedOutcome.PreconditionChanged(
+					trainId = "T-1",
+					fromEndpointName = "zA",
+					toEndpointName = "doB1",
+					denial =
+						Denial.PreconditionChanged(
+							DenialCode.PRECONDITION_CHANGED,
+							"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'",
+							blockedBy = listOf("T-2"),
+							conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)", "T-2"),
+							n = 7L,
+							d = 9L
+						),
+					id = CommandId(1L),
+					tickIndex = 1L
+				)
+			)
+
+		assertThat(prompt).contains(
+			"request_route for \"T-1\" (zA -> doB1): REFUSED — the state changed since this route was planned: " +
+				"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'"
 		)
 	}
 }

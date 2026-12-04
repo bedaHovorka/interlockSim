@@ -957,6 +957,10 @@ open class MultiTrainLoop(
 					"MultiTrainLoop: route diverges from the held route for ${train.name}: ${result.reason}"
 				}
 			}
+			is PathReservationService.ReservationResult.PreconditionChanged -> {
+				// Issue #1465: not expected here -- this loop passes no precondition.
+				logger.warn { "MultiTrainLoop: precondition changed for ${train.name}: ${result.reason}" }
+			}
 		}
 	}
 

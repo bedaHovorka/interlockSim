@@ -43,7 +43,8 @@ private val logger = KotlinLogging.logger {}
  * [DefaultNetworkPerceptionPort].  All cached objects are stable for the lifetime of a
  * simulation context; no element is added or removed at runtime.
  *
- * The `requestRoute` method has one body, `reserveByEndpoints` (Issue #1459, SP3.1 #1456 Q1): it
+ * The `requestRoute` method has one body, `reserveByEndpoints` (Issue #1459, SP3.1 #1456 Q1; the
+ * four-argument member since Issue #1465): it
  * checks the train name, resolves both endpoint names with this port's own index
  * ([resolveEndpoint] over the InOut and semaphore caches, InOut first) and calls
  * [PathReservationService.reservePath] with the located separators. Every caller -- the
@@ -98,13 +99,18 @@ class DefaultNetworkActuatorPort(
 
 	// ── NetworkActuatorPort ───────────────────────────────────────────────
 
+	/** Resolves a [RouteRecheck]'s names; its sectionId index is built on the first recheck only (Issue #1465). */
+	private val preconditionResolver by lazy { RoutePreconditionResolver(env, switchByName) }
+
+	/** The one body of both `requestRoute` forms: `null` [recheck] is today's request (Issue #1465). */
 	override fun requestRoute(
 		trainName: String,
 		fromEndpointName: String,
-		toEndpointName: String
+		toEndpointName: String,
+		recheck: RouteRecheck?
 	): RouteRequestResult {
 		require(trainName.isNotBlank()) { "trainName must be non-blank" }
-		return reserveByEndpoints(trainName, fromEndpointName, toEndpointName)
+		return reserveByEndpoints(trainName, fromEndpointName, toEndpointName, recheck)
 	}
 
 	/**
@@ -118,13 +124,18 @@ class DefaultNetworkActuatorPort(
 	 * 2. **Endpoints:** both names are resolved with this port's index ([resolveEndpoint], InOut
 	 *    first); a name that resolves to nothing is [RouteRequestResult.UnresolvedEndpoint] (Issue
 	 *    #973) and the kernel is not asked.
-	 * 3. **Kernel:** [PathReservationService.reservePath], then the one exhaustive mapping
-	 *    `toRouteRequestResult` (Issues #968, #1464), which attaches the typed denial.
+	 * 3. **Kernel:** with no [recheck], [PathReservationService.reservePath], exactly today's call. With one
+	 *    (Issue #1465), its names are resolved first ([RoutePreconditionResolver]; a name that fails is a
+	 *    fail-closed [RouteRequestResult.PreconditionChanged] and the kernel is not asked), then
+	 *    [PathReservationService.reservePlannedPath].
+	 * 4. The one exhaustive mapping `toRouteRequestResult` (Issues #968, #1464), which attaches the typed
+	 *    denial.
 	 */
 	private fun reserveByEndpoints(
 		trainName: String,
 		fromEndpointName: String,
-		toEndpointName: String
+		toEndpointName: String,
+		recheck: RouteRecheck?
 	): RouteRequestResult {
 		if (isKnownTrain(trainName) == false) {
 			logger.warn {
@@ -139,9 +150,18 @@ class DefaultNetworkActuatorPort(
 		val to =
 			resolveEndpoint(toEndpointName, inOutByName, semaphoreByName)
 				?: return unresolvedEndpointResult(trainName, fromEndpointName, toEndpointName, toEndpointName)
-		return pathReservationService
-			.reservePath(trainName, from, to)
-			.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
+		if (recheck == null) {
+			return pathReservationService
+				.reservePath(trainName, from, to)
+				.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
+		}
+		return when (val resolution = preconditionResolver.resolve(trainName, fromEndpointName, toEndpointName, recheck)) {
+			is PreconditionResolution.Refused -> resolution.result
+			is PreconditionResolution.Resolved ->
+				pathReservationService
+					.reservePlannedPath(trainName, from, to, resolution.planned)
+					.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
+		}
 	}
 
 	/**
