@@ -18,6 +18,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -77,6 +79,28 @@ class ToolDrivenDecisionsReleaseRouteTest {
 		).isTrue()
 		verify(exactly = 1) { actuator.releaseRouteDetailed("T-087") }
 		verify(exactly = 0) { actuator.releaseRoute(any()) }
+	}
+
+	@Test
+	fun `a refused release is logged as refused with its denial, not as partly released (Issue 1258)`() {
+		val denial = Denial.Plain(DenialCode.RELEASE_REFUSED, "refused at swX; clears only when the train moves")
+		val actuator =
+			actuatorReturning(
+				RouteRelease(anyReleased = true, deferredBlockIds = listOf("k1"), changedState = false, refused = denial)
+			)
+
+		applyDecision(actuator)
+
+		val messages = appender.list.map { it.formattedMessage }
+		assertThat(
+			messages.any {
+				it.startsWith("unit-test: ReleaseRoute train 'T-087' refused") &&
+					"RELEASE_REFUSED" in it &&
+					"clears only when the train moves" in it
+			},
+			"the refusal must be logged with its denial"
+		).isTrue()
+		assertThat(messages.none { "only partly released" in it }, "a refusal is not a partial release").isTrue()
 	}
 
 	@Test

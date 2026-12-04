@@ -13,6 +13,9 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.Block
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
 import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChange
 import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChangeKind
+import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
+import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
+import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.ports.denial.BlockedCandidateView
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
@@ -306,4 +309,31 @@ internal fun unresolvedEndpointResult(
 			"($fromEndpointName → $toEndpointName): ${result.denial.detail}"
 	}
 	return result
+}
+
+/**
+ * The `RELEASE_REFUSED` denial of a refused route release (Issue #1258, #1463 Q4): `PathRelease.refused`, built by
+ * [DefaultNetworkActuatorPort.releaseRouteDetailed]. [refusedAt] is the switch or rear-facing signal right after
+ * the blocks the train stands on, where the route cannot be cut; `null` (no `conflictAt`) when the kernel found
+ * no unambiguous cut point.
+ */
+internal fun releaseRefusedDenial(
+	trainName: String,
+	refusedAt: DynamicPathSeparator?
+): Denial.Plain {
+	val conflictAt =
+		when (refusedAt) {
+			is DynamicRailSwitch -> ConflictElement(ConflictKind.SWITCH, refusedAt.name)
+			is DynamicRailSemaphore -> ConflictElement(ConflictKind.SIGNAL, refusedAt.name)
+			// The remaining DynamicPathSeparator implementor, a DynamicInOut, can never be the boundary a
+			// trim refused for: a PathInfo ends at its target InOut, so only the two arms above name one.
+			else -> null
+		}
+	val at = conflictAt?.let { " (at ${it.name})" }.orEmpty()
+	return Denial.Plain(
+		DenialCode.RELEASE_REFUSED,
+		"Route release of '$trainName' refused: the route cannot be cut right after the block(s) the train " +
+			"stands on$at, so nothing was freed and no signal was reset; this clears only when the train moves",
+		conflictAt = conflictAt
+	)
 }

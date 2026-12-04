@@ -543,8 +543,8 @@ class DispatchDecisionApplier(
 				ApplyResult(true)
 			}
 			is DispatchDecision.ReleaseRoute -> {
-				applyReleaseRoute(decision, correlation)
-				ApplyResult(true)
+				// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
+				ApplyResult(true, applyReleaseRoute(decision, correlation))
 			}
 			is DispatchDecision.RequestRoute -> {
 				val denial = applyRequestRoute(decision, correlation)
@@ -794,12 +794,13 @@ class DispatchDecisionApplier(
 	 * Applies [decision] through the shared [applyToolDrivenToActuator] helper (which calls
 	 * [NetworkActuatorPort.releaseRouteDetailed] and logs) and publishes an
 	 * [AppliedOutcome.Released] built from the reported [RouteRelease] when a [correlation] is
-	 * available.
+	 * available. Returns [RouteRelease.refused], the `RELEASE_REFUSED` denial of a refused release
+	 * (Issue #1258), or `null`.
 	 */
 	private fun applyReleaseRoute(
 		decision: DispatchDecision.ReleaseRoute,
 		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
+	): Denial? {
 		val release = applyThroughSharedHelper<ToolDrivenOutcome.RouteReleased>(decision).release
 		publishOutcome(correlation) {
 			AppliedOutcome.Released(
@@ -807,9 +808,11 @@ class DispatchDecisionApplier(
 				anyReleased = release.anyReleased,
 				deferredBlockIds = release.deferredBlockIds,
 				id = it.id,
-				tickIndex = it.tickIndex
+				tickIndex = it.tickIndex,
+				refused = release.refused
 			)
 		}
+		return release.refused
 	}
 
 	/**
