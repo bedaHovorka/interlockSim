@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.TrackOccupant
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.testutil.DRAINED_AT_TICK
 import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
 import cz.vutbr.fit.interlockSim.testutil.PLANNED_AT_TICK
@@ -455,5 +456,30 @@ class PreconditionRecheckMutatorTest : ReservationExpiryTestBase() {
 		mutate(simulationContext)
 
 		assertCommitsLikeNullPath(reservePlanned("T", "zA", "doB1", planned), "T", "zA", "doB1", mutate)
+	}
+
+	// ── Step 0 guards outrank the re-check (P13, Issue #1465): the re-check reads only what the guards let through ──
+
+	@Test
+	fun plannedRequestWithNonOrientedStartStillRefusesGeometricallyImpossible() {
+		val planned = plan("T", "zA", "doB1")
+
+		val result =
+			service.reservePlannedPath(
+				"T",
+				// A switch is not a route endpoint: the Step 0 start guard refuses a plan that names one,
+				// before the re-check can look at the plan at all.
+				switchIn(simulationContext, "vA"),
+				separatorNamed(simulationContext, "doB1"),
+				planned
+			)
+
+		assertThat(result).isInstanceOf<PathReservationService.ReservationResult.GeometricallyImpossible>()
+		val refused = result as PathReservationService.ReservationResult.GeometricallyImpossible
+		assertThat(refused.failure.reason).isEqualTo(GeometricReason.NON_ORIENTED_ORIGIN)
+		assertThat(refused.failure.element).isEqualTo("vA")
+		// Refused before the re-check and before anything was reserved, locked or cleared.
+		assertThat(registry.getBlocks("T")).isEmpty()
+		assertThat(registry.getPathInfo("T")).isNull()
 	}
 }

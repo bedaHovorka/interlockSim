@@ -17,12 +17,8 @@ import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
-import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
-import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
-import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
-import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
@@ -30,6 +26,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
+import cz.vutbr.fit.interlockSim.sim.separatorName
 import cz.vutbr.fit.interlockSim.testutil.DRAINED_AT_TICK
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.PLANNED_AT_TICK
@@ -76,17 +73,11 @@ class RoutePreconditionPortTest : KoinTestBase() {
 		sectionIdsOf(context)
 			.entries
 			.single { (block, _) ->
-				block.ends().mapNotNull { nameOf(it) }.toSet() ==
+				// The perception port's name mapping, not a local copy of it: a separator name read the
+				// same way it is read on the wire (Issue #1465 review).
+				block.ends().mapNotNull { separatorName(it) }.toSet() ==
 					setOf(first, second)
 			}.value
-
-	private fun nameOf(separator: PathSeparator): String? =
-		when (separator) {
-			is DynamicRailSemaphore -> separator.name
-			is DynamicRailSwitch -> separator.name
-			is DynamicInOut -> separator.name
-			else -> null
-		}
 
 	@Test
 	fun stalePreconditionSectionFreedThenTakenCarriesNAndD() {
@@ -149,6 +140,29 @@ class RoutePreconditionPortTest : KoinTestBase() {
 
 		assertThat(planned).isEqualTo(today)
 		assertThat(commitStateOf(context, "T")).isEqualTo(commitStateOf(twin, "T"))
+	}
+
+	@Test
+	fun throughRouteNotACandidateRefusesWithUnnamedRouteConflict() {
+		// A through route carries no routeKey: asking over a pair whose candidates never match its
+		// sections refuses with the route change, the conflict element stays nameless, and the reason
+		// says "(through route)" — pinning both the kernel's wording and the port's mapping.
+		val precondition = fresh("zA", "doB1").copy(routeKey = null)
+		val before = commitStateOf(context, "T")
+
+		val result = DefaultNetworkActuatorPort(context).requestRoute("T", "zA", "doB2", recheck(precondition))
+
+		assertThat(result).isInstanceOf<RouteRequestResult.PreconditionChanged>()
+		val refused = result as RouteRequestResult.PreconditionChanged
+		val denial = refused.denial as Denial.PreconditionChanged
+		assertThat(denial.conflictAt).isEqualTo(ConflictElement(ConflictKind.ROUTE, null))
+		assertThat(denial.detail)
+			.isEqualTo(
+				"Precondition changed between tick 7 and tick 9: planned route (through route) " +
+					"is not a route from 'zA' to 'doB2'"
+			)
+		assertThat(denial.blockedBy).isEmpty()
+		assertThat(commitStateOf(context, "T")).isEqualTo(before)
 	}
 
 	/** A kernel double that answers today's request and records every call. */

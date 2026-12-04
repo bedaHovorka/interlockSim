@@ -292,6 +292,11 @@ class DefaultPathReservationService(
 	 * See [PathReservationService.reservePlannedPath] (Issue #1465): the entry work of [reservePath] (the
 	 * announcement and the stale-holding expiry, so the re-check reads the state after the entry's own
 	 * expiry), then the internal [reservePath] with the plan.
+	 *
+	 * The depth is deliberately not a parameter and pins [DEFAULT_MAX_PATH_DEPTH] (review round of Issue
+	 * #1465): that shared constant is load-bearing for the parity argument — "a fresh plan commits exactly
+	 * as a request without one" reads the plain [reservePath]'s candidates on the same state, and that
+	 * entry takes no depth from its caller either.
 	 */
 	override fun reservePlannedPath(
 		trainId: String,

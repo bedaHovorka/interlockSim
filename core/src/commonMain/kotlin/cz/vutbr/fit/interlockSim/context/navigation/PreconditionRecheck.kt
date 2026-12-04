@@ -10,7 +10,7 @@
 package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
-import cz.vutbr.fit.interlockSim.objects.tracks.areAllFreeOrOwnedBy
+import cz.vutbr.fit.interlockSim.objects.tracks.isFreeOrOwnedBy
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val logger = KotlinLogging.logger {}
@@ -82,7 +82,7 @@ internal class PreconditionRecheck(
 		planned: PlannedRoute
 	) = planned.sections
 		.distinctBy { it.block }
-		.firstOrNull { !listOf(it.block).areAllFreeOrOwnedBy(trainId) }
+		.firstOrNull { !it.block.isFreeOrOwnedBy(trainId) }
 		?.let { section ->
 			val holder = section.block.trainName
 			refusal(
