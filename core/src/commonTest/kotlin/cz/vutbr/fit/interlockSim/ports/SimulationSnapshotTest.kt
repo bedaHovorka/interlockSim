@@ -347,7 +347,8 @@ class SimulationSnapshotTest {
 				override fun requestRoute(
 					trainName: String,
 					fromEndpointName: String,
-					toEndpointName: String
+					toEndpointName: String,
+					recheck: RouteRecheck?
 				): RouteRequestResult = RouteRequestResult.NoRouteExists(fromEndpointName, toEndpointName)
 
 				override fun releaseRoute(trainName: String): Boolean = false

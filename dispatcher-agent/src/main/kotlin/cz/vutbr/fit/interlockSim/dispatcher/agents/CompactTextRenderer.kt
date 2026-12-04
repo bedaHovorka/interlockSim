@@ -229,6 +229,11 @@ class CompactTextRenderer : ObservationRenderer {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"DIVERGES_FROM_HELD_ROUTE (held target ${outcome.heldTarget})"
 
+			// Issue #1465: a stale plan, refused at the drain.
+			is AppliedOutcome.PreconditionChanged ->
+				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
+					"PRECONDITION_CHANGED — ${outcome.reason}"
+
 			is AppliedOutcome.Released -> {
 				val status =
 					when {

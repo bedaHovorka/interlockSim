@@ -120,6 +120,20 @@ internal class RouteCandidateScreen(
 	): Boolean = block.occupant?.name == trainId
 
 	/**
+	 * The predicate of [rejectNonContiguousStart], without its logging or its result (Issue #1465): an
+	 * empty footprint passes vacuously, otherwise [start] must bound a footprint block. The precondition
+	 * re-check of a planned route reads it.
+	 *
+	 * @param footprint the train's footprint; a caller that holds [footprintOf]'s result already — the
+	 *   reject does, and needs it for its refusal — passes it instead of paying a second graph scan
+	 */
+	internal fun isContiguousStart(
+		trainId: String,
+		start: DynamicPathSeparator,
+		footprint: Set<DynamicTrackBlock> = footprintOf(trainId)
+	): Boolean = footprint.isEmpty() || footprint.any { block -> start in block.ends() }
+
+	/**
 	 * The contiguity invariant (Issue #893, task A-R1): a route may only start where the
 	 * requesting train actually is.
 	 *
@@ -147,14 +161,17 @@ internal class RouteCandidateScreen(
 		start: DynamicPathSeparator
 	): PathReservationService.ReservationResult.NonContiguousStart? {
 		val footprint = footprintOf(trainId)
-		if (footprint.isEmpty()) {
-			logger.debug {
-				"reservePath: '$trainId' holds and occupies no block; contiguity check passes " +
-					"vacuously for start ${separatorLabel(start)}"
+		// The pass test itself is [isContiguousStart]'s; this wrapper adds only the vacuous-pass
+		// log and the refusal for the failed test.
+		if (isContiguousStart(trainId, start, footprint)) {
+			if (footprint.isEmpty()) {
+				logger.debug {
+					"reservePath: '$trainId' holds and occupies no block; contiguity check passes " +
+						"vacuously for start ${separatorLabel(start)}"
+				}
 			}
 			return null
 		}
-		if (footprint.any { block -> start in block.ends() }) return null
 
 		val legalStarts =
 			footprint

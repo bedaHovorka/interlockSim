@@ -147,7 +147,13 @@ class DenialCodeTableTest {
 					count = 1
 				),
 				Denial.Stale(DenialCode.STALE_SNAPSHOT, "d", n = 1, d = 4, k = 2),
-				Denial.PreconditionChanged(DenialCode.PRECONDITION_CHANGED, "d", n = 1, d = 2)
+				Denial.PreconditionChanged(
+					DenialCode.PRECONDITION_CHANGED,
+					"d",
+					conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)"),
+					n = 1,
+					d = 2
+				)
 			)
 		assertThat(all.map { it.code.subtype }, name = "subtypes")
 			.isEqualTo(listOf(PLAIN, CONTENTION, GEOMETRIC, STALE, DenialSubtype.PRECONDITION_CHANGED))

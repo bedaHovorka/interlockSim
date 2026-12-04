@@ -236,6 +236,12 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 				"$logPrefix: RequestRoute for unknown train '${result.trainName}' " +
 					"($fromEndpointName → $toEndpointName): neither approved nor queued"
 			}
+
+		// Issue #1465: a stale plan; this applier passes no precondition today.
+		is RouteRequestResult.PreconditionChanged ->
+			toolDrivenLogger.warn {
+				"$logPrefix: RequestRoute precondition changed for $trainName — ${result.denial.detail}"
+			}
 	}
 	return result
 }

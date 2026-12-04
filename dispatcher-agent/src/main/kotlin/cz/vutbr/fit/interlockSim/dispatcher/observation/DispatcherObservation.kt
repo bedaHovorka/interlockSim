@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import java.security.MessageDigest
@@ -308,6 +309,29 @@ sealed interface AppliedOutcome {
 		override val id: CommandId,
 		override val tickIndex: Long
 	) : AppliedOutcome
+
+	/**
+	 * `request_route` was planned on an earlier snapshot and a precondition it needs no longer held at the
+	 * drain (Issue #1465): the origin, a section, a switch or the route changed. Nothing was reserved.
+	 * Retrying the identical plan is futile; the agent has to plan again on a fresh snapshot.
+	 *
+	 * Unreachable today: no applier passes a precondition yet.
+	 */
+	data class PreconditionChanged(
+		val trainId: String,
+		val fromEndpointName: String,
+		val toEndpointName: String,
+		/**
+		 * The port's typed denial, whole: the changed element (`conflictAt`), the blocking train
+		 * (`blockedBy`) and the ticks N and D, for a re-planner reading the outcome channel.
+		 */
+		val denial: Denial.PreconditionChanged,
+		override val id: CommandId,
+		override val tickIndex: Long
+	) : AppliedOutcome {
+		/** The denial's English detail, naming N, D and the changed element. */
+		val reason: String get() = denial.detail
+	}
 
 	/**
 	 * `cancel_route` completed; [anyReleased] is `true` if at least one block was released.

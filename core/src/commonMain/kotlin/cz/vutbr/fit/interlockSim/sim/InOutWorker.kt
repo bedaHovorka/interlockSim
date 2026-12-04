@@ -16,6 +16,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.PreconditionChanged
 import cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
@@ -254,18 +255,9 @@ class InOutWorker(
 						logger.error { "${time()} APPROVAL_ERROR: $errorMsg" }
 						throw SimulationException(errorMsg)
 					}
-					is PathReservationService.ReservationResult.DivergesFromHeldRoute -> {
-						// Issue #1066. Unreachable by construction: a
-						// train at the head of this InOut's admission queue has no stored PathInfo, so
-						// there is no held route a candidate could diverge from. Failing loudly beats
-						// `continue`, which would re-attempt the same refused request without
-						// advancing simulation time.
-						val errorMsg =
-							"InOut ${inOut.name} - Route diverges from the route already held by " +
-								"train $trainId: ${result.reason}"
-						logger.error { "${time()} APPROVAL_ERROR: $errorMsg" }
-						throw SimulationException(errorMsg)
-					}
+					// Issues #1066, #1465: unreachable by construction, see unreachableRefusal.
+					is PathReservationService.ReservationResult.DivergesFromHeldRoute,
+					is PreconditionChanged -> throw unreachableRefusal(trainId, result)
 				}
 			} catch (e: Exception) {
 				logger.warn {
@@ -289,6 +281,31 @@ class InOutWorker(
 		// Issue #1457: an empty queue has no head train, so no refused entry can still run.
 		staleOriginTrainId = null
 		myIdle = true
+	}
+
+	/**
+	 * The failure for a refusal this worker's entry reservation cannot get, logged at ERROR. Failing loudly
+	 * beats `continue`, which would re-attempt the same refused request without advancing simulation time.
+	 * - [PathReservationService.ReservationResult.DivergesFromHeldRoute] (Issue #1066): a train at the head
+	 *   of this InOut's admission queue has no stored PathInfo, so there is no held route a candidate could
+	 *   diverge from.
+	 * - [PreconditionChanged] (Issue #1465): only `reservePlannedPath` answers it, and no precondition is
+	 *   passed here.
+	 */
+	private fun unreachableRefusal(
+		trainId: String,
+		result: PathReservationService.ReservationResult
+	): SimulationException {
+		val errorMsg =
+			when (result) {
+				is PathReservationService.ReservationResult.DivergesFromHeldRoute ->
+					"InOut ${inOut.name} - Route diverges from the route already held by train $trainId: ${result.reason}"
+				is PreconditionChanged ->
+					"InOut ${inOut.name} - unexpected: no precondition is passed here: ${result.reason}"
+				else -> error("unreachableRefusal takes DivergesFromHeldRoute or PreconditionChanged only, not $result")
+			}
+		logger.error { "${time()} APPROVAL_ERROR: $errorMsg" }
+		return SimulationException(errorMsg)
 	}
 
 	/**
