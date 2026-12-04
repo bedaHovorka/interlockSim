@@ -91,12 +91,15 @@ private val logger: KLogger = registryLogger
  * ## Structure (Issue #1172)
  *
  * The registry is the single public owner of the train -> blocks / switches / PathInfo state and
- * keeps the whole public contract. Since Issue #1172 it delegates to three internal units, one per
+ * keeps the whole public contract. Since Issue #1172 it delegates to internal units, one per
  * ownership concern, and composes the operations that span them (whole-route teardown in
  * [unregister], the per-block release funnel in [unregisterBlock]):
  * - [BlockOwnershipTable] -- block ownership and registration timestamps
  * - [SwitchOwnershipTable] -- switch claims, their flank purpose and the stale-claim rule
  * - [PathInfoStore] -- the stored PathInfo and its trim bookkeeping, merging through [PathInfoMerger]
+ * - [RouteStore] -- the route records (Issue #1469): one per successful commit ([openRoute]), pruned
+ *   only by the block removers [unregisterBlock], [unregister] and [clear], read through
+ *   [heldRoutes] / [heldRoute]
  *
  * The facade still exceeds detekt's `TooManyFunctions` limit: every public operation stays on it.
  *
@@ -214,6 +217,9 @@ class PathReservationRegistry(
 	/** PathInfo bookkeeping: Train ID -> the route it is driving (Issue #295/#296). */
 	private val pathInfoStore = PathInfoStore(context, blockTable::getBlocks)
 
+	/** Route records: the blocks each successful commit added, per route id (Issue #1469). */
+	private val routeStore = RouteStore()
+
 	/**
 	 * Subscribe an external agent to block occupancy/release events.
 	 *
@@ -293,6 +299,7 @@ class PathReservationRegistry(
 	fun unregister(trainId: String): List<DynamicTrackBlock> {
 		val blocks = blockTable.removeTrain(trainId)
 		if (blocks != null) pathInfoStore.remove(trainId)
+		routeStore.onTrainRemoved(trainId)
 
 		// Issue #1103 review: whole-route teardown releases the switch claims too. A switch claim
 		// can exist without a block entry -- exactly the stale shape -- so the wholesale release
@@ -348,6 +355,7 @@ class PathReservationRegistry(
 		block: DynamicTrackBlock
 	): Boolean {
 		if (!blockTable.release(trainId, block)) return false
+		routeStore.onBlockReleased(block)
 
 		// Issue #1103: the block is gone, so a plain claim at its ends that no held block protects
 		// any more is stale now; release it here, where every per-block release passes, rather than
@@ -518,7 +526,8 @@ class PathReservationRegistry(
 	 * Register switches as FLANK protection for a train (Issue #1076 review).
 	 *
 	 * [registerSwitches] (same atomic foreign-owner rejection), with flank claims -- see
-	 * [SwitchOwnershipTable] for why. An empty list registers nothing.
+	 * [SwitchOwnershipTable] for why. An empty list registers nothing. No production caller since
+	 * Issue #1460 (see [SwitchOwnershipTable]).
 	 *
 	 * @throws IllegalStateException if any switch is already registered to a different
 	 *   train; no registry state is mutated in that case
@@ -534,8 +543,9 @@ class PathReservationRegistry(
 	/**
 	 * Undo a flank promotion: turn [trainId]'s flank claim on [switch] back into a plain claim, with
 	 * the owner and the physical lock unchanged (Issue #1218). Only a caller that knows the claim was
-	 * plain before its own failed registration may call it -- the facade's route rollback, for a
-	 * switch a failed route listed as flank over the train's earlier plain claim. Once plain, the
+	 * plain before its own failed registration may call it -- a route rollback, for a switch a failed
+	 * route listed as flank over the train's earlier plain claim (the deleted facade's rollback until
+	 * Issue #1460; kept for flank protection on the service path, Goal 4, #1501). Once plain, the
 	 * claim is subject to the [isStaleSwitchOwnership] rule again.
 	 *
 	 * @return `true` if demoted; `false` (and no change) when [switch] has no claim, another train
@@ -819,7 +829,59 @@ class PathReservationRegistry(
 		blockTable.clear()
 		switchTable.clear()
 		pathInfoStore.clear()
+		routeStore.clear()
 	}
+
+	/**
+	 * Open the route record of one successful commit (Issue #1469, ruling R1) and return its id: ids
+	 * start at 1, rise in grant order and are unique among the routes that stay live; a
+	 * bypass-rolled-back route's id ([withdrawRoute]) is re-issued to the next commit, so a withdrawn
+	 * id is never observable through a snapshot or control-step read. The record's unit
+	 * is the commit's newly reserved [blocks]; the route then loses blocks only through
+	 * [unregisterBlock], [unregister] and [clear], never through a PathInfo trim, merge or restore.
+	 *
+	 * @param from The start of the PathInfo segment the commit registered
+	 * @param to The commit's target
+	 * @throws IllegalStateException if [blocks] is empty, or a block is not owned by [trainId] or is
+	 *   already in a route
+	 */
+	internal fun openRoute(
+		trainId: String,
+		from: DynamicPathSeparator,
+		to: DynamicPathSeparator,
+		blocks: List<DynamicTrackBlock>
+	): Long {
+		check(blocks.isNotEmpty()) { "A route of '$trainId' needs at least one block" }
+		blocks.forEach { block ->
+			check(blockTable.getOwner(block) == trainId) {
+				"Block $block cannot open a route of '$trainId': it is owned by '${blockTable.getOwner(block)}'"
+			}
+			check(!routeStore.contains(block)) { "Block $block cannot open a route of '$trainId': it is in a route" }
+		}
+		return routeStore.open(trainId, from, to, blocks)
+	}
+
+	/**
+	 * Delete route [id] and give its id back to the counter (Issue #1469, ruling R1 (f)). Only the
+	 * bypass rollback of `reservePathToAnyNextSemaphore` calls it, in the same synchronous call as the
+	 * commit, so no snapshot or control-step read can see the withdrawn route (only an in-commit
+	 * block-occupancy listener can). It leaves the blocks to the caller's rollback.
+	 *
+	 * @throws IllegalStateException unless [id] is the newest issued id and its record still has every
+	 *   block it was opened with
+	 */
+	internal fun withdrawRoute(id: Long) {
+		routeStore.withdraw(id)
+	}
+
+	/**
+	 * Every live route record, as copies in id (grant) order (Issue #1469). Pure read apart from the
+	 * `entered` latch, which it refreshes (ruling R1 (b)); no decision of the kernel reads that latch.
+	 */
+	fun heldRoutes(): List<HeldRoute> = routeStore.snapshot()
+
+	/** The live route [id] as a copy, or `null` when it was never issued, is freed or was withdrawn. */
+	fun heldRoute(id: Long): HeldRoute? = routeStore.get(id)
 
 	/** Count of trains with at least one reserved block. */
 	fun trainCount(): Int = blockTable.trainCount()

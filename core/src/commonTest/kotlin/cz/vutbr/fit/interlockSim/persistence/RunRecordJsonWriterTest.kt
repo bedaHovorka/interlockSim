@@ -15,8 +15,17 @@ import assertk.assertions.isNotEqualTo
 import assertk.assertions.matches
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
+import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
+import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
+import cz.vutbr.fit.interlockSim.sim.RefusedEntry
+import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
@@ -33,6 +42,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -92,20 +102,25 @@ class RunRecordJsonWriterTest {
 					realTimeRatio = 400.0,
 					routeSearchBudgetExceeded = 0,
 					reservePathCalls = 77
-				)
+				),
+			refusedEntriesAtRunEnd = listOf(RefusedEntry("T3", "west_entry_1", EntryRefusalKind.NON_CONTIGUOUS, since = 42.0))
 		)
 
 	private fun run(
 		record: RunRecord = record(),
 		requestedEndTime: Double? = 600.0,
-		mainProcessFailed: Boolean = false
+		processFailure: ProcessFailure? = null,
+		engineRetryBound: Boolean = false,
+		watchdogStop: WatchdogStopCause? = null
 	): RecordedRun =
 		RecordedRun(
 			record = record,
 			runId = "native-run-1",
 			example = ExampleNames.CERVENY_UJEZD,
 			requestedEndTime = requestedEndTime,
-			mainProcessFailed = mainProcessFailed
+			processFailure = processFailure,
+			engineRetryBound = engineRetryBound,
+			watchdogStop = watchdogStop
 		)
 
 	private fun parse(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
@@ -140,10 +155,119 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
-	fun `a run whose main process failed terminated early even at its horizon`() {
-		val run = run(mainProcessFailed = true)
+	fun `a run that a process failure ended is PROCESS_FAILED even at its horizon - Issue 1112`() {
+		val run = run(processFailure = FAILURE)
 
-		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
+	}
+
+	@Test
+	fun `a run that the kernel retry bound ended is ENGINE_RETRY_BOUND - Issue 1112`() {
+		val run = run(record(endTime = 0.0), engineRetryBound = true)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_ENGINE_RETRY_BOUND)
+	}
+
+	@Test
+	fun `a run that the idle-work watchdog ended is DISPATCHER_IDLE - Issue 1485`() {
+		val run = run(record(endTime = 120.0), watchdogStop = WatchdogStopCause.DISPATCHER_IDLE)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_DISPATCHER_IDLE)
+	}
+
+	@Test
+	fun `a run that the engine-liveness watchdog ended is ENGINE_STALLED - Issue 1485`() {
+		val run = run(record(endTime = 120.0), watchdogStop = WatchdogStopCause.ENGINE_STALLED)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
+	}
+
+	@Test
+	fun `a process failure wins over a watchdog stop - Issue 1485`() {
+		val run = run(processFailure = FAILURE, watchdogStop = WatchdogStopCause.DISPATCHER_IDLE)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
+	}
+
+	@Test
+	fun `a watchdog stop is the WATCHDOG author's one act under the WATCHDOG_STOP row - Issue 1485`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run(watchdogStop = WatchdogStopCause.DISPATCHER_IDLE)))
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("DISPATCHER_IDLE")
+		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
+		assertThat(
+			json
+				.getValue("countedAutomatics")
+				.jsonObject
+				.getValue("WATCHDOG_STOP")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
+		assertThat(
+			json
+				.getValue("actionsByAuthor")
+				.jsonObject
+				.getValue("WATCHDOG")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
+	}
+
+	@Test
+	fun `a process failure that outranks a watchdog stop counts no watchdog act - Issue 1485`() {
+		val json =
+			parse(
+				RunRecordJsonWriter.snapshotJson(run(processFailure = FAILURE, watchdogStop = WatchdogStopCause.DISPATCHER_IDLE))
+			)
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("PROCESS_FAILED")
+		assertNoWatchdogAct(json)
+	}
+
+	@Test
+	fun `the engine retry bound that outranks a watchdog stop counts no watchdog act - Issue 1485`() {
+		val json =
+			parse(
+				RunRecordJsonWriter.snapshotJson(run(engineRetryBound = true, watchdogStop = WatchdogStopCause.DISPATCHER_IDLE))
+			)
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("ENGINE_RETRY_BOUND")
+		assertNoWatchdogAct(json)
+	}
+
+	private fun assertNoWatchdogAct(json: JsonObject) {
+		assertThat(
+			json
+				.getValue("countedAutomatics")
+				.jsonObject
+				.getValue("WATCHDOG_STOP")
+				.jsonPrimitive.long
+		).isEqualTo(0L)
+		assertThat(
+			json
+				.getValue("actionsByAuthor")
+				.jsonObject
+				.getValue("WATCHDOG")
+				.jsonPrimitive.long
+		).isEqualTo(0L)
+	}
+
+	@Test
+	fun `the snapshot carries the process failure and its end cause - Issue 1112`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run(processFailure = FAILURE)))
+
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("PROCESS_FAILED")
+		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
+		val failure = json.getValue("processFailure").jsonObject
+		assertThat(failure.getValue("processName").jsonPrimitive.content).isEqualTo("T7")
+		assertThat(failure.getValue("exceptionType").jsonPrimitive.content).isEqualTo("SimulationException")
+		assertThat(failure.getValue("message").jsonPrimitive.content).isEqualTo("Fault injected into process T7")
+		assertThat(failure.getValue("time").jsonPrimitive.content).isEqualTo("120.5")
+	}
+
+	@Test
+	fun `a run without a process failure writes it as null - Issue 1112`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		assertThat(json.getValue("processFailure")).isEqualTo(JsonNull)
 	}
 
 	@Test
@@ -183,6 +307,43 @@ class RunRecordJsonWriterTest {
 		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
 		assertThat(json.getValue("totalTicks").jsonPrimitive.long).isEqualTo(0L)
 		assertThat(json.getValue("c7Clean").jsonPrimitive.boolean).isEqualTo(true)
+	}
+
+	@Test
+	fun `the counted automatics carry the expiry acts by row and add up under the EXPIRY author - Issue 1476`() {
+		val acts = record().copy(wholeHoldingExpiryActs = 3, tailExpiryActs = 2, requestExpiryActs = 1)
+		val json = parse(RunRecordJsonWriter.snapshotJson(run(acts)))
+
+		val counted = json.getValue("countedAutomatics").jsonObject
+		assertThat(counted.keys).isEqualTo(RunRecordJsonWriter.COUNTED_AUTOMATIC_KEYS.toSet())
+		assertThat(counted.getValue("EXPIRY_WHOLE_HOLDING").jsonPrimitive.long).isEqualTo(3L)
+		assertThat(counted.getValue("EXPIRY_OCCUPYING_TAIL").jsonPrimitive.long).isEqualTo(2L)
+		assertThat(counted.getValue("EXPIRY_ON_REQUEST").jsonPrimitive.long).isEqualTo(1L)
+		listOf("SWEEP_STALE", "SWEEP_PARTIAL", "SWEEP_PHANTOM", "EMERGENCY_RESTRICTION", "WATCHDOG_STOP").forEach {
+			assertThat(counted.getValue(it).jsonPrimitive.long, name = it).isEqualTo(0L)
+		}
+		val byAuthor = json.getValue("actionsByAuthor").jsonObject
+		assertThat(byAuthor.keys).isEqualTo(RunRecordJsonWriter.AUTHOR_KEYS.toSet())
+		assertThat(byAuthor.getValue("EXPIRY").jsonPrimitive.long).isEqualTo(6L)
+		byAuthor.filterKeys { it != "EXPIRY" }.forEach { (author, count) ->
+			assertThat(count.jsonPrimitive.long, name = author).isEqualTo(0L)
+		}
+	}
+
+	@Test
+	fun `a run without a dispatcher agent writes its command source and silent cycles and unattributed count`() {
+		val ruleBased = parse(RunRecordJsonWriter.snapshotJson(run()))
+		val noDispatcher = parse(RunRecordJsonWriter.snapshotJson(run(record(capacityShownToDispatcher = null))))
+
+		val source = ruleBased.getValue("commandSource").jsonObject
+		assertThat(source.getValue("kind").jsonPrimitive.content).isEqualTo(RunRecordJsonWriter.SOURCE_RULE_BASED)
+		assertThat(source.getValue("name").jsonPrimitive.content).isEqualTo("")
+		val none = noDispatcher.getValue("commandSource").jsonObject
+		assertThat(none.getValue("kind").jsonPrimitive.content).isEqualTo(RunRecordJsonWriter.SOURCE_NONE)
+		val silent = ruleBased.getValue("silentCyclesByCause").jsonObject
+		assertThat(silent.keys).isEqualTo(setOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP"))
+		silent.forEach { (cause, count) -> assertThat(count.jsonPrimitive.long, name = cause).isEqualTo(0L) }
+		assertThat(ruleBased.getValue("unattributedApplies").jsonPrimitive.long).isEqualTo(0L)
 	}
 
 	@Test
@@ -230,6 +391,21 @@ class RunRecordJsonWriterTest {
 		// The JVM mapping sorts the knot (RunRecordOutcomes.toStallOutcome).
 		assertThat(stall.getValue("knot").toString()).isEqualTo("""["T1","T2"]""")
 		assertThat(stall.getValue("cycle").toString()).isEqualTo("""["T1","T2"]""")
+		// Issue #1457 (schema version 14), as RunRecordOutcomes.toRefusedEntryOutcome maps it.
+		assertThat(outcome.getValue("refusedEntriesAtRunEnd").toString())
+			.isEqualTo("""[{"trainId":"T3","inOut":"west_entry_1","kind":"NON_CONTIGUOUS","since":42.0}]""")
+	}
+
+	/**
+	 * Issue #1342 (schema 16): a run without an LLM dispatcher made no LLM calls, so the
+	 * generation-cut counter is a measured zero — the same figure a JVM recorder publishes for the
+	 * run, which `RunRecordJsonReadBackTest` compares whole.
+	 */
+	@Test
+	fun `the snapshot records the generation-cut counter as a measured zero`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		assertThat(json.getValue("generationCutCycles").jsonPrimitive.long).isEqualTo(0L)
 	}
 
 	@Test
@@ -288,6 +464,93 @@ class RunRecordJsonWriterTest {
 
 	@Test
 	fun `the schema version is a number the store accepts`() {
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(13)
+		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
+		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(20)
+	}
+
+	@Test
+	fun `a run without a dispatcher agent writes every typed denial key as zero in enum order - Issue 1464`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+		val commitRefusals =
+			DenialCode.entries
+				.filter {
+					it.stage == DenialStage.COMMIT && it != DenialCode.STALE_SNAPSHOT && it != DenialCode.RELEASE_REFUSED
+				}.map { it.name }
+		val geometricDetails =
+			(GeometricReason.entries.map { it.name } + "UNCLASSIFIED").map { "GEOMETRICALLY_IMPOSSIBLE/$it" }
+		val expected =
+			mapOf(
+				"denialsByCode" to DenialCode.entries.map { it.name },
+				"denialsByClass" to DenialClass.entries.map { it.name },
+				"denialsByCodeAndDetail" to geometricDetails,
+				"commitRefusalsByCode" to commitRefusals
+			)
+
+		expected.forEach { (key, names) ->
+			val counts = json.getValue(key).jsonObject
+			assertThat(counts.keys.toList(), name = "$key keys").isEqualTo(names)
+			counts.forEach { (name, count) -> assertThat(count.jsonPrimitive.long, name = "$key $name").isEqualTo(0L) }
+		}
+		assertThat(commitRefusals.size, name = "commit refusal codes").isEqualTo(COMMIT_REFUSAL_CODES)
+		assertThat(json.getValue("staleRefusals").jsonPrimitive.long, name = "staleRefusals").isEqualTo(0L)
+		assertThat(json.getValue("denials").jsonArray.size, name = "denials").isEqualTo(0)
+	}
+
+	@Test
+	fun `the minimal run JSON of an engine stall carries its cause and stall time and identity and watchdog act`() {
+		val latest =
+			MetricsSnapshot(
+				time = 42.0,
+				conflictCount = 1,
+				completedTrains = 2,
+				throughput = 0.0,
+				totalWaitSeconds = 0.0,
+				averageWaitSeconds = 0.0,
+				occupiedBlocks = 0,
+				totalBlocks = 0,
+				utilization = 0.0,
+				unresolvedAtRunEndCount = 3
+			)
+
+		val json =
+			parse(
+				RunRecordJsonWriter.engineStalledJson(
+					StalledRun("native-run-1", ExampleNames.CERVENY_UJEZD, simTime = 42.0, latest, capacityShownToDispatcher = 2)
+				)
+			)
+
+		assertThat(json.getValue("runId").jsonPrimitive.content).isEqualTo("native-run-1")
+		assertThat(json.getValue("arm").jsonPrimitive.content).isEqualTo(RunRecordJsonWriter.ARM_RULE_BASED)
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
+		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
+		val outcome = json.getValue("railwayOutcome").jsonObject
+		assertThat(outcome.getValue("endTime").jsonPrimitive.content).isEqualTo("42.0")
+		assertThat(outcome.getValue("endTimeReached").jsonPrimitive.boolean).isEqualTo(false)
+		assertThat(outcome.getValue("journeysCompleted").jsonPrimitive.long).isEqualTo(2L)
+		assertThat(outcome.getValue("unresolvedAtRunEnd").jsonPrimitive.long).isEqualTo(3L)
+		assertThat(outcome.containsKey("trainsExited"), name = "an unmeasured figure").isEqualTo(false)
+		assertThat(
+			json
+				.getValue("actionsByAuthor")
+				.jsonObject
+				.getValue("WATCHDOG")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
+		assertThat(
+			json
+				.getValue("countedAutomatics")
+				.jsonObject
+				.getValue("WATCHDOG_STOP")
+				.jsonPrimitive.long
+		).isEqualTo(1L)
+		assertThat(json.getValue("processFailure"), name = "process failure").isEqualTo(JsonNull)
+	}
+
+	private companion object {
+		/** The commit codes of #1463 without STALE_SNAPSHOT and RELEASE_REFUSED: a guard against a vacuous filter. */
+		const val COMMIT_REFUSAL_CODES = 13
+
+		val FAILURE = ProcessFailure("T7", "SimulationException", "Fault injected into process T7", 120.5)
 	}
 }

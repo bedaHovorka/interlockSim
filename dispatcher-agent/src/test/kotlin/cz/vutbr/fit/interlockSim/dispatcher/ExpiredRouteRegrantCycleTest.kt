@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationServic
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationExpired
 import cz.vutbr.fit.interlockSim.context.navigation.onReservationExpired
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.ExpiredRouteQuarantine
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
@@ -317,6 +318,8 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		recordConflicts(stack.context, record)
 		installControlStep(stack, dispatcher, scenario, applier, record)
 		stack.context.setMainProcess(stack.loop)
+		// Since Issue #1112 a process failure ends the run and propagates from run() as a ProcessFailedException;
+		// the recorder keeps catching whatever still reaches the uncaught-exception handler.
 		record.uncaught = UncaughtSimulationExceptions.record { stack.context.run() }.uncaught
 		record.hold = scenario.hold
 		return record
@@ -427,7 +430,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 						loop.getInnerBlockInputs(),
 						loop.getOuterBlockInputs()
 					)
-				stack.queue.postAll(dispatcher.decide(observation))
+				stack.queue.postAll(dispatcher.decide(observation), ActionAuthor.RULE_BASED)
 				applier.onControlStep()
 				scenario.holdAfterTheDispatcher()
 				recordHeldTrain(scenario.hold, stack.registry, record)

@@ -89,6 +89,8 @@ class Issue1050WholeRouteReleaseApproachLockTest : DispatcherKoinTestBase() {
 		val injector = releaseInjector(actuator, perception, registry, injection, watch, repeat)
 		Issue1025CommittedTrainReleaseScenario.installInjectorActivation(loop, injector)
 
+		// Since Issue #1112 a train FATAL ends the run and run() throws it (ProcessFailedException); the recorder
+		// keeps the uncaught-handler check for anything kDisco cannot report to the context.
 		val run = UncaughtSimulationExceptions.record { context.run() }
 
 		assertThat(run.uncaught, "exceptions that escaped a train process (the #1025/#1050 FATAL)").isEmpty()

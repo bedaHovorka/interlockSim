@@ -1,13 +1,13 @@
 # Interlocking Scope Limitations
 
-**Last Updated:** 2026-10-29
+**Last Updated:** 2026-11-28
 **Related Issue:** #893 (path-reservation review, Phase 6)
 
 ## Purpose
 
 This document records the deliberate abstraction-level simplifications in the simulator's interlocking model versus real ESA-11 / SŽ (Správa železnic) interlocking practice. It exists so future readers know what is **intentionally not modelled**, why each omission is still safe in this simulator, and where the abstraction would have to grow to match a real installation. It is the doc-only companion to the Phase 5 code fixes (F1/F2/F3, PR #901, squash `0d348f2b`) and the G1–G7 signal-clearing invariants documented in [PATH_RESERVATION_ARCHITECTURE.md](PATH_RESERVATION_ARCHITECTURE.md) §5.
 
-The findings F4 (simplifications) and F5 (revisiting-route caveat) are gemma4 Phase-4 rulings: SIMPLIFICATION-ACCEPTABLE with a fail-safe caveat.
+The findings F4 (simplifications) and F5 (revisiting-route caveat) are gemma4 Phase-4 rulings: SIMPLIFICATION-ACCEPTABLE with a fail-safe caveat. §B6 is the exception: it records a simulation-safety gap (finding F1 of the #1487 conflicting-routes spec, not the Phase 5 F1 above) that is not safe and whose fix is an owner decision.
 
 ---
 
@@ -57,17 +57,21 @@ What it *does* cost is a stall, now bounded: the train holds its admission slot 
 
 - `SwitchConfigurator.extractUniqueSwitches` derives switches solely from `pathInfo.reservedPath` — the running path.
 - `CandidateCommitter.configureAndRegisterSwitches` → `SwitchConfigurator.registerSwitches` → `registry.registerSwitches` locks each on-route switch. No flank switches are provisioned or locked.
-- Since Issue #1065, that lock is now HONOURED by the reservation path itself, not only by the legacy facade below: `DynamicRailSwitch.setUpPath` refuses to move a switch a live route already holds locked in a different position (safety property SI-5, `changeConf` already honoured it; `setUpPath` did not). Before #1065, `configureSwitchesInPath` silently re-threw an on-route switch already locked for a DIFFERENT train's live route.
+- Since Issue #1065, that lock is now HONOURED by the reservation path itself, not only by the legacy facade (deleted by Issue #1460): `DynamicRailSwitch.setUpPath` refuses to move a switch a live route already holds locked in a different position (safety property SI-5, `changeConf` already honoured it; `setUpPath` did not). Before #1065, `configureSwitchesInPath` silently re-threw an on-route switch already locked for a DIFFERENT train's live route.
 
-Flank protection is a concept of the **legacy `InterlockingFacade` path only**:
+Flank protection was a concept of the **legacy four-condition `InterlockingFacade` path only**, and
+that path was deleted by Issue #1460 (Goal 9B SP3.5): its condition 2 (`checkSwitchPositions`, the
+`route.flank` loop) and its flank lock (`lockRouteAtomic` → `lockSwitches(trainId, running, flank)`)
+left with it. What stays is the vocabulary (`TrainRoute.flank`, `lang/vocab/TrainRoute.kt`) and the
+registry's flank marker (`PathReservationRegistry.registerFlankSwitches`, `demoteFlankClaim`,
+`SwitchClaim.isFlank`), which no production code writes any more.
 
-- The `InterlockingFacade` class KDoc — ESA-11 condition 2: "All flank-protection switches (odvratné výhybky) are in their required (safe) position."
-- `TrainRoute.flank` (`lang/vocab/TrainRoute.kt`, the `flank` property and its `@property` KDoc) — `val flank: List<SwitchSetting> = emptyList()`.
-- `DefaultInterlockingFacade`: the condition-2 call `checkSwitchPositions(route)` in `requestRoute`, the granted-route log's switch count (`route.running.size + route.flank.size`), the `checkSwitchPositions` method itself, its `for (switchSetting in route.flank)` loop, and `lockSwitches(trainId, runningSwitches, flankSwitches)` (the `running + flank` switches locked).
+**Known scope limitation:** no production path provisions flank protection. The reservation-service
+path relies on the route's running switches being sufficient. A topology that requires
+flank-protection switches to be locked for safety would not have them locked. Flank protection on the
+service path is Goal 4 (#1501, which reuses `registerFlankSwitches`).
 
-**Known scope limitation:** the reservation-service path does not provision flank protection. It relies on the route's running switches being sufficient, or on the facade path for flank-sensitive layouts. A topology that requires flank-protection switches to be locked for safety, accessed only through the reservation-service path, would not have them locked.
-
-**Consequence for Issues #1065/#1076/#1103's stale-lock reclamation:** `PathReservationRegistry.reclaimStaleSwitchOwnership` -- run by `unregisterBlock` for the freed block's ends on every per-block release path since Issue #1103 (whole-route teardown goes through `registry.unregister`, which releases the switch claims wholesale itself), and by `SwitchConfigurator.reclaimStaleForeignSwitchOwnership` for a candidate's switches (Step 2e.5, Issue #1076) -- releases a switch once its owner holds no BLOCK adjacent to it. That predicate assumes a switch protects only the route(s) it is physically adjacent to. Facade flank grants are the exception — a flank switch protects a route it is NOT adjacent to — so since the Issue #1076 review round the registry marks them: `lockRouteAtomic` registers pure flank switches through `PathReservationRegistry.registerFlankSwitches`, and `PathReservationRegistry.isStaleSwitchOwnership` -- the one staleness rule BOTH reclamation call sites use -- never reports a marked switch as stale while its registration stands (the marker is cleared by `unregisterSwitch`/`unregisterSwitches` on release). A future reservation-service flank provisioning (F4) must use the same marker, or extend the reclamation predicates, or both.
+**Consequence for Issues #1065/#1076/#1103's stale-lock reclamation:** `PathReservationRegistry.reclaimStaleSwitchOwnership` -- run by `unregisterBlock` for the freed block's ends on every per-block release path since Issue #1103 (whole-route teardown goes through `registry.unregister`, which releases the switch claims wholesale itself), and by `SwitchConfigurator.reclaimStaleForeignSwitchOwnership` for a candidate's switches (Step 2e.5, Issue #1076) -- releases a switch once its owner holds no BLOCK adjacent to it. That predicate assumes a switch protects only the route(s) it is physically adjacent to. Flank grants are the exception — a flank switch protects a route it is NOT adjacent to — so since the Issue #1076 review round the registry marks them: a flank writer (the deleted facade's `lockRouteAtomic` until Issue #1460) registers pure flank switches through `PathReservationRegistry.registerFlankSwitches`, and `PathReservationRegistry.isStaleSwitchOwnership` -- the one staleness rule BOTH reclamation call sites use -- never reports a marked switch as stale while its registration stands (the marker is cleared by `unregisterSwitch`/`unregisterSwitches` on release). A future reservation-service flank provisioning (F4) must use the same marker, or extend the reclamation predicates, or both.
 
 ---
 
@@ -107,6 +111,21 @@ The conflation is a **known simplification**: the simulator does not distinguish
 ## B5. Revisiting / Circular-Route Partial-Release Caveat (F5)
 
 `resetSemaphoresForReleasedBlocks` is **fail-safe but not proven-safe** for a revisiting / circular route: it is proven safe only for suffix / rearmost releases on a non-revisiting route, and the semaphore it resets may govern a still-reserved downstream block, or re-entry into a loop. The failure direction is fail-safe (`Signal.STOP` authorises nothing, so the worst case is a stalled train), and the caller is responsible for staying within the proven-safe scope. The full statement and the interface KDoc quote are in [PATH_RESERVATION_ARCHITECTURE.md](PATH_RESERVATION_ARCHITECTURE.md) §5 (Proven-Safe Scope).
+
+---
+
+## B6. Diamond Crossings Not Modelled — the Červený Újezd Scissors Diagonals Are Not Mutually Excluded (#1487 finding F1)
+
+**A simulation-safety finding, not a modelling nicety.** `data.xsd` has no diamond-crossing or crossing element: a network holds only `RailSwitch`, `RailSemaphore`, `InOut` and `SimpleTrackBlock`. Červený Újezd (`BuiltinNetworks.CERVENY_UJEZD_XML`) has two scissors crossovers, and in each one the two diagonals are separate `SimpleTrackBlock`s that cross on the grid without a common node or section:
+
+- West throat: the diagonal `vW1–vW4` crosses the diagonal `vW2–vW3`.
+- East throat: the diagonal `vE1–vE4` crosses the diagonal `vE2–vE3`.
+
+The diamond in the middle of each scissors is therefore not modelled. **The reservation path grants both crossing routes at once**: `PathReservationRegistry` separates routes only by section and switch ownership, and the two routes share neither. Examples: `homeW1→e32` (over `vW1` BRANCH and `vW4`) together with `homeW2→e31` (over `vW2` BRANCH and `vW3`), or `w31→west_entry_2` together with `homeW1→e32`. Occupancy is tracked per track section, so nothing in the simulator detects two trains on one diamond. A rule-based or LLM dispatcher can set such a pair today; in railway terms that is a collision risk the model does not exclude.
+
+**Where it is visible.** The conflicting-routes table (`ConflictingRoutesTable`, #1535) derives crossings from the grid geometry (the straight segment between a section's end cells, an integer orientation test) and lists these pairs as type (c) with `enforced = false` (`NOT_ENFORCED`): 2 crossing section pairs and 32 (c)-only route pairs on Červený Újezd, pinned by `ConflictingRoutesTableTest.scissorsDiamondsAreTypeCNotEnforced`. vyhybna and Praha hl.n. have no crossing.
+
+**The fix is an owner decision.** Closing the gap changes what the reservation path refuses, which is a #1442 non-goal. Either a crossing element in the XML model or a shared virtual section on the diamond would close it; the table would then give these pairs type (a), and with it the enforcement, without any table change.
 
 ---
 

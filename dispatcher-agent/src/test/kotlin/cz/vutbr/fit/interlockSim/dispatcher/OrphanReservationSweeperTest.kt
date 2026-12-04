@@ -15,6 +15,10 @@ import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathRelease
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
@@ -28,12 +32,15 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 
 /**
  * Unit tests for [OrphanReservationSweeper] (Issue #847 round 3, PR #891 defect B).
@@ -132,7 +139,7 @@ class OrphanReservationSweeperTest {
 						}
 				)
 			every { sensorPort.getQueuedTrains() } returns
-				tick.queuedTrains.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B") }
+				tick.queuedTrains.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B", entryInOutName = "A") }
 			sweeper.sweep()
 		}
 		return sweeper
@@ -171,6 +178,304 @@ class OrphanReservationSweeperTest {
 
 		verify(exactly = 2) { actuatorPort.releaseRouteDetailed("Train #1") }
 		assertThat(sweeper.staleReleaseCount).isEqualTo(2)
+	}
+
+	@Test
+	@DisplayName("a stale release deferred by approach locking counts one act for its episode (Issue #1476)")
+	fun deferredStaleReleaseCountsOneAct() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returnsMany
+			listOf(RouteRelease(true, listOf("k1")), RouteRelease(true, emptyList()))
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(simTime = 0.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 70.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 72.0, blocks = listOf(reserved("k1", "Train #1")), activeTrains = listOf("Train #1"))
+					)
+			)
+
+		// Two state-changing calls of one episode: the release counter sees both, the act counter one.
+		assertThat(sweeper.staleReleaseCount).isEqualTo(2)
+		assertThat(sweeper.staleActCount).isEqualTo(1)
+		assertThat(sweeper.phantomActCount).isEqualTo(0)
+		assertThat(sweeper.partialActCount).isEqualTo(0)
+	}
+
+	@Test
+	@DisplayName("a phantom release the releaser refuses counts no act (Issue #1476)")
+	fun refusedPhantomReleaseCountsNoAct() {
+		// The #1242 refusal: the whole route deferred, nothing freed, no signal reset.
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns
+			RouteRelease(true, listOf("k1"), changedState = false)
+		val leftover = listOf(reserved("k1", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(simTime = 10.0, blocks = leftover, activeTrains = listOf("Train #2")),
+						Tick(simTime = 11.0, blocks = leftover, activeTrains = listOf("Train #2"))
+					)
+			)
+
+		verify(exactly = 2) { actuatorPort.releaseRouteDetailed("Train #1") }
+		// The release counter keeps its legacy meaning; the act counter sees no state change.
+		assertThat(sweeper.phantomReleaseCount).isEqualTo(2)
+		assertThat(sweeper.phantomActCount).isEqualTo(0)
+	}
+
+	@Test
+	@DisplayName("a stale release the releaser refuses counts no act (Issue #1476)")
+	fun refusedStaleReleaseCountsNoAct() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns
+			RouteRelease(true, listOf("k1", "kA"), changedState = false)
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(simTime = 0.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 70.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 72.0, blocks = held, activeTrains = listOf("Train #1"))
+					)
+			)
+
+		verify(exactly = 2) { actuatorPort.releaseRouteDetailed("Train #1") }
+		assertThat(sweeper.staleReleaseCount).isEqualTo(2)
+		assertThat(sweeper.staleActCount).isEqualTo(0)
+	}
+
+	/** The `RELEASE_REFUSED` answer of a refused release (Issue #1258): nothing changed, the whole route kept. */
+	private fun refusedRelease(vararg kept: String) =
+		RouteRelease(
+			true,
+			kept.toList(),
+			changedState = false,
+			refused = Denial.Plain(DenialCode.RELEASE_REFUSED, "refused; clears only when the train moves")
+		)
+
+	@Test
+	@DisplayName("a refused phantom release is not repeated while the held set is unchanged (Issue #1258)")
+	fun refusedPhantomReleaseIsNotRepeatedUntilTheHoldingChanges() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		sweepAll(
+			ticks =
+				listOf(
+					Tick(simTime = 10.0, blocks = held, activeTrains = listOf("Train #2")),
+					Tick(simTime = 11.0, blocks = held, activeTrains = listOf("Train #2")),
+					Tick(simTime = 12.0, blocks = held, activeTrains = listOf("Train #2"))
+				)
+		)
+
+		verify(exactly = 1) { actuatorPort.releaseRouteDetailed("Train #1") }
+	}
+
+	@Test
+	@DisplayName("a refused phantom release is retried once the held set changed (Issue #1258)")
+	fun refusedPhantomReleaseIsRetriedOnceTheHoldingChanged() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")
+
+		sweepAll(
+			ticks =
+				listOf(
+					Tick(10.0, listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1")), listOf("Train #2")),
+					Tick(11.0, listOf(occupied("k1", "Train #1"), reserved("kA", "Train #1")), listOf("Train #2"))
+				)
+		)
+
+		verify(exactly = 2) { actuatorPort.releaseRouteDetailed("Train #1") }
+	}
+
+	@Test
+	@DisplayName("a refused release is retried once per stale threshold even with an unchanged held set (Issue #1258)")
+	fun refusedReleaseIsRetriedOncePerStaleThreshold() {
+		// The kernel's refusal also reads what the snapshot does not show (an occupant on a block that is not yet
+		// OCCUPIED, signal aspects, closing booking windows), so an unchanged held set bounds the skip only in
+		// time: one more call per staleAfterSimSeconds after the refusal.
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		sweepAll(
+			staleAfterSimSeconds = 60.0,
+			ticks =
+				listOf(10.0, 12.0, 69.0, 70.0, 72.0, 129.0, 130.0).map {
+					Tick(simTime = it, blocks = held, activeTrains = listOf("Train #2"))
+				}
+		)
+
+		// Refused at 10, retried at 70 (10 + 60) and at 130 (70 + 60); every other tick is skipped.
+		verify(exactly = 3) { actuatorPort.releaseRouteDetailed("Train #1") }
+	}
+
+	/**
+	 * A mock-level shape: the kernel cannot refuse an all-RESERVED holding (a refusal needs a train standing on
+	 * part of the route), but the stale branch only ever sees such holdings, so the port answer is scripted.
+	 */
+	@Test
+	@DisplayName("a refused stale release is not repeated while the held set is unchanged (Issue #1258)")
+	fun refusedStaleReleaseIsNotRepeatedUntilTheHoldingChanges() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(simTime = 0.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 70.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 72.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 74.0, blocks = held, activeTrains = listOf("Train #1"))
+					)
+			)
+
+		verify(exactly = 1) { actuatorPort.releaseRouteDetailed("Train #1") }
+		assertThat(sweeper.staleActCount).isEqualTo(0)
+	}
+
+	@Test
+	@DisplayName("a refused release is logged at INFO once per train, then at DEBUG (Issue #1258)")
+	fun refusedReleaseIsLoggedOncePerTrain() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")
+		val sweeperLogger = LoggerFactory.getLogger(OrphanReservationSweeper::class.java) as Logger
+		val appender = ListAppender<ILoggingEvent>().also { it.start() }
+		// Restore the saved level: a fixed one would leak into later test classes.
+		val originalLevel = sweeperLogger.level
+		sweeperLogger.level = Level.DEBUG
+		sweeperLogger.addAppender(appender)
+		try {
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(10.0, listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1")), listOf("Train #2")),
+						Tick(11.0, listOf(occupied("k1", "Train #1"), reserved("kA", "Train #1")), listOf("Train #2"))
+					)
+			)
+		} finally {
+			sweeperLogger.detachAppender(appender)
+			sweeperLogger.level = originalLevel
+		}
+
+		val refusals =
+			appender.list.filter { "RELEASE_REFUSED" in it.formattedMessage }
+		assertThat(refusals.map { it.level }).isEqualTo(listOf(Level.INFO, Level.DEBUG))
+	}
+
+	@Test
+	@DisplayName("the leftover route of an exited train is a phantom release, one act however often it is retried (C6)")
+	fun exitedTrainLeftoverRouteCountsOnePhantomAct() {
+		// Train #1 has left the railway: it is neither active nor queued, but still holds its route.
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returnsMany
+			listOf(RouteRelease(true, listOf("kA")), RouteRelease(true, emptyList()))
+		val leftover = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(simTime = 10.0, blocks = leftover, activeTrains = listOf("Train #2")),
+						Tick(simTime = 11.0, blocks = listOf(reserved("kA", "Train #1")), activeTrains = listOf("Train #2")),
+						Tick(simTime = 12.0, blocks = emptyList(), activeTrains = listOf("Train #2"))
+					)
+			)
+
+		verify(exactly = 2) { actuatorPort.releaseRouteDetailed("Train #1") }
+		assertThat(sweeper.phantomReleaseCount).isEqualTo(2)
+		assertThat(sweeper.phantomActCount).isEqualTo(1)
+	}
+
+	@Test
+	@DisplayName("a phantom owner that holds a route again after it held nothing starts a new act")
+	fun phantomOwnerHoldingAgainIsANewAct() {
+		val route = listOf(reserved("k1", "T1"))
+
+		val sweeper =
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(simTime = 10.0, blocks = route),
+						Tick(simTime = 11.0, blocks = emptyList()),
+						Tick(simTime = 12.0, blocks = route)
+					)
+			)
+
+		assertThat(sweeper.phantomActCount).isEqualTo(2)
+	}
+
+	@Test
+	@DisplayName("a tail release deferred by approach locking counts its act on the deferring sweep (Issue #1476)")
+	fun deferredTailReleaseCountsOneActOnItsFirstCall() {
+		val outcomes = ArrayDeque(listOf(TailRelease(emptyList(), deferred = true), TailRelease(listOf("kB"))))
+		val releaser = PartialRouteReleaser { _, _ -> outcomes.removeFirst() }
+		val standing = listOf(occupied("kA", "Train #1"), reserved("kB", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				partialReleaser = releaser,
+				ticks =
+					listOf(
+						Tick(simTime = 0.0, blocks = standing, activeTrains = listOf("Train #1")),
+						// Stale: the release defers, the signals dropped to STOP -- the act counts now.
+						Tick(simTime = 70.0, blocks = standing, activeTrains = listOf("Train #1")),
+						Tick(simTime = 71.0, blocks = standing, activeTrains = listOf("Train #1"))
+					)
+			)
+
+		assertThat(sweeper.partialReleaseCount).isEqualTo(1)
+		assertThat(sweeper.partialActCount).isEqualTo(1)
+	}
+
+	@Test
+	@DisplayName("a deferred tail whose train moves on and stalls again is a second act (Issue #1476 review)")
+	fun tailThatChangesAfterADeferralStartsANewAct() {
+		val outcomes = ArrayDeque(listOf(TailRelease(emptyList(), deferred = true), TailRelease(listOf("kC"))))
+		val releaser = PartialRouteReleaser { _, _ -> outcomes.removeFirst() }
+		val first = listOf(occupied("kA", "Train #1"), reserved("kB", "Train #1"), reserved("kC", "Train #1"))
+		// The committed train booked kB inside the booking window: a new tail, a new clock.
+		val moved = listOf(occupied("kA", "Train #1"), occupied("kB", "Train #1"), reserved("kC", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				partialReleaser = releaser,
+				ticks =
+					listOf(
+						Tick(simTime = 0.0, blocks = first, activeTrains = listOf("Train #1")),
+						Tick(simTime = 70.0, blocks = first, activeTrains = listOf("Train #1")),
+						Tick(simTime = 71.0, blocks = moved, activeTrains = listOf("Train #1")),
+						Tick(simTime = 140.0, blocks = moved, activeTrains = listOf("Train #1"))
+					)
+			)
+
+		assertThat(sweeper.partialReleaseCount).isEqualTo(1)
+		assertThat(sweeper.partialActCount).isEqualTo(2)
+	}
+
+	@Test
+	@DisplayName("a deferred stale route whose holding changes and goes stale again is a second act (Issue #1476 review)")
+	fun staleHoldingThatChangesAfterADeferralStartsANewAct() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returnsMany
+			listOf(RouteRelease(true, listOf("k1")), RouteRelease(true, emptyList()))
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+		// After the deferral the train is granted a new route: the holding changed, the clock restarts.
+		val regranted = listOf(reserved("k1", "Train #1"), reserved("k5", "Train #1"))
+
+		val sweeper =
+			sweepAll(
+				ticks =
+					listOf(
+						Tick(simTime = 0.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 70.0, blocks = held, activeTrains = listOf("Train #1")),
+						Tick(simTime = 72.0, blocks = regranted, activeTrains = listOf("Train #1")),
+						Tick(simTime = 140.0, blocks = regranted, activeTrains = listOf("Train #1"))
+					)
+			)
+
+		assertThat(sweeper.staleActCount).isEqualTo(2)
 	}
 
 	@Test

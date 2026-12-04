@@ -34,17 +34,20 @@ import kotlin.math.round
  * the rest, or frees nothing when the PathInfo cannot be trimmed to the kept blocks. A train with no
  * tail (the #943 waiter at a STOP signal, which has consumed its leg) is skipped silently. This
  * expiry's own release is not progress: the tracker keeps the clock with the remaining tail
- * ([TailStallTracker.keepClock]), so a deferred head is retried on the next call.
+ * ([TailStallTracker.keepClock]), so a deferred head is retried on the next call. A refused release
+ * ([PathRelease.refused]: the PathInfo cannot be trimmed, so nothing is freed while the train stands)
+ * restarts the clock instead ([TailStallTracker.restartClock], Issue #1257): the refused tail is
+ * retried once per TTL, not on every call, and stays in its episode in between.
  *
  * **Approach lock (Issue #1050).** The release keeps a block a train may be committed to, drops
  * the signals to STOP and frees the rest (contract: [ApproachLockedPathRelease.releasePathDetailed];
  * booking window: `RouteReleaser.approachLockDeferredUntil`). The holding is offered again on the
  * next call. A completion is logged and counted once, on the call that frees the
  * last un-entered block; a deferral is logged at INFO once per stall episode of the train, later
- * ones at DEBUG (ruling D5): a tail whose PathInfo cannot be trimmed is deferred on every call while
- * the train stands. When even the blocks it stands on cannot end the PathInfo, the release refuses
- * before any signal reset, so those calls leave the train's aspects as they are; the releaser logs
- * that refusal at INFO once per train, not once per episode (Issue #1242).
+ * ones at DEBUG (ruling D5). When even the blocks the train stands on cannot end the PathInfo, the
+ * release refuses before any signal reset and is retried once per TTL (Issue #1257), so those calls
+ * leave the train's aspects as they are; the releaser logs that refusal at INFO once per train, not
+ * once per episode (Issue #1242).
  *
  * [expireStale] with no exempt train is the loop tick ([ReservationExpiry.expireStaleReservations]
  * on the service): the simulation loops call it once per control step, and it judges every train.
@@ -102,6 +105,26 @@ internal class DefaultReservationExpiry(
 	internal var expiredTailCount: Int = 0
 		private set
 
+	/** See [ExpiryTotalsQuery.wholeHoldingExpiryActs] (Issue #1476). */
+	internal var wholeHoldingExpiryActs: Int = 0
+		private set
+
+	/** See [ExpiryTotalsQuery.tailExpiryActs] (Issue #1476). */
+	internal var tailExpiryActs: Int = 0
+		private set
+
+	/** See [ExpiryTotalsQuery.requestExpiryActs] (Issue #1476). */
+	internal var requestExpiryActs: Int = 0
+		private set
+
+	/**
+	 * Trains whose current expiry episode has already been counted as an act (Issue #1476): the first
+	 * call that changed railway state counted it, so its deferred retries do not. An entry clears when
+	 * the episode completes, or when the train leaves both phases' candidate sets (an LLM cancel or a
+	 * new claim ended the episode), like [deferralLoggedTrains].
+	 */
+	private val countedEpisodeTrains = mutableSetOf<String>()
+
 	/**
 	 * Trains whose expiry release threw and was logged at WARN; later failures log at DEBUG
 	 * (Issue #1174). An entry clears when the train leaves both phases' candidate sets (a new claim
@@ -133,17 +156,29 @@ internal class DefaultReservationExpiry(
 	internal fun expireStale(exceptTrainId: String?): Int {
 		val stale = staleHoldings(exceptTrainId)
 		val stalled = stallTracker.stalled(exceptTrainId)
-		if (stale.isEmpty() && stalled.isEmpty() && failedExpiryTrains.isEmpty() && deferralLoggedTrains.isEmpty()) {
+		if (stale.isEmpty() &&
+			stalled.isEmpty() &&
+			failedExpiryTrains.isEmpty() &&
+			deferralLoggedTrains.isEmpty() &&
+			countedEpisodeTrains.isEmpty()
+		) {
 			return 0
 		}
 		// A train no longer in the candidate set gets a fresh WARN / INFO should it fail or defer again.
 		// The exempt requester's holding is not attempted here, so its old markers must survive
 		// the call: a failed self-request may not silence the next tick's WARN (Issue #1174).
-		val attempted = stale.map { it.trainId } + stalled.map { it.holding.trainId } + listOfNotNull(exceptTrainId)
+		// A train backing off after a refused tail release is still in its episode (Issue #1257): its
+		// markers survive the calls between its retries, as they did when it was retried on every call.
+		val attempted =
+			stale.map { it.trainId } + stalled.map { it.holding.trainId } + stallTracker.backingOff() +
+				listOfNotNull(exceptTrainId)
 		failedExpiryTrains.retainAll(attempted.toSet())
 		deferralLoggedTrains.retainAll(attempted.toSet())
-		// Each completed expiry is counted by [countAndAnnounce], before its event is delivered.
-		return stale.count { expireHolding(it) } + stalled.count { expireTail(it) }
+		countedEpisodeTrains.retainAll(attempted.toSet())
+		// Each completed expiry is counted by [countAndAnnounce], before its event is delivered; each
+		// act by [countAct], on the first call of its episode that changed railway state (Issue #1476).
+		val onRequest = exceptTrainId != null
+		return stale.count { expireHolding(it, onRequest) } + stalled.count { expireTail(it, onRequest) }
 	}
 
 	/** Phase 1's candidates: stale whole-route holdings of trains that stand on nothing. */
@@ -160,10 +195,14 @@ internal class DefaultReservationExpiry(
 	}
 
 	/** Release one stale [holding]; `true` when nothing of it is left. */
-	private fun expireHolding(holding: ExpiredHolding): Boolean {
+	private fun expireHolding(
+		holding: ExpiredHolding,
+		onRequest: Boolean
+	): Boolean {
 		val trainId = holding.trainId
 		val age = roundedToTenth(holding.ageSimSeconds)
 		val release = releaseContained(trainId) ?: return false
+		countAct(trainId, release, onRequest, ReservationExpired.Kind.WHOLE_HOLDING)
 		if (release.deferred.isNotEmpty()) {
 			logDeferral(trainId) {
 				"Reservation expiry deferred for '$trainId': no new claim for ${age}s of simulated time " +
@@ -173,6 +212,7 @@ internal class DefaultReservationExpiry(
 			return false
 		}
 		deferralLoggedTrains.remove(trainId)
+		countedEpisodeTrains.remove(trainId)
 		countAndAnnounce(
 			ReservationExpired(
 				trainId,
@@ -196,24 +236,41 @@ internal class DefaultReservationExpiry(
 	 * Release the un-entered tail of one [stalled] train (Issue #1220); `true` when none of its
 	 * tail is left. The blocks it stands on stay: the release keeps them.
 	 */
-	private fun expireTail(stalled: TailStallTracker.StalledTail): Boolean {
+	private fun expireTail(
+		stalled: TailStallTracker.StalledTail,
+		onRequest: Boolean
+	): Boolean {
 		val trainId = stalled.holding.trainId
 		val age = roundedToTenth(stalled.stalledForSimSeconds)
+		// After a refusal the clock restarted, so the age counts only the time since that retry.
+		val since = if (stalled.snapshot.afterRefusal) "another " else ""
 		val release = releaseContained(trainId) ?: return false
+		countAct(trainId, release, onRequest, ReservationExpired.Kind.OCCUPYING_TRAIN_TAIL)
 		val remaining = registry.getBlocks(trainId).filter(::isUnenteredReservation)
 		if (remaining.isNotEmpty()) {
-			// This expiry's own release is not progress: keep the clock, so the rest is retried.
-			stallTracker.keepClock(stalled, remaining.toSet())
+			// This expiry's own release is not progress. A refusal frees nothing while the train stands,
+			// so its clock restarts and it is retried a TTL later (Issue #1257); a deferral keeps the
+			// clock, so the rest is retried on the next call.
+			val cause =
+				if (release.refused) {
+					stallTracker.restartClock(stalled, remaining.toSet())
+					"a PathInfo that cannot be trimmed to the blocks the train stands on; refused, so retried " +
+						"after another TTL"
+				} else {
+					stallTracker.keepClock(stalled, remaining.toSet())
+					"approach locking kept them (the PathInfo cannot be cut past an approach-locked block, " +
+						"or a drop failed); retried on the next call"
+				}
 			logDeferral(trainId) {
-				"Reservation tail expiry deferred for '$trainId': no progress for ${age}s of simulated time " +
+				"Reservation tail expiry deferred for '$trainId': no progress for $since${age}s of simulated time " +
 					"(TTL ${ttlSimSeconds}s), but ${remaining.size} un-entered block(s) stay reserved -- " +
-					"approach locking, or a PathInfo that cannot be trimmed to the blocks the train stands " +
-					"on; retried on the next call (Issue #1220)"
+					"$cause (Issue #1220)"
 			}
 			return false
 		}
 		stallTracker.forget(trainId)
 		deferralLoggedTrains.remove(trainId)
+		countedEpisodeTrains.remove(trainId)
 		countAndAnnounce(
 			ReservationExpired(
 				trainId,
@@ -254,6 +311,28 @@ internal class DefaultReservationExpiry(
 			}
 		failedExpiryTrains.remove(trainId)
 		return release
+	}
+
+	/**
+	 * Count one expiry act of [trainId] (Issue #1476): once per episode, on the first call whose
+	 * [release] changed railway state ([PathRelease.changedState]) -- it freed a block or set at least one
+	 * signal to STOP. A refused release (Issue #1242) and a retry whose signals already read STOP changed
+	 * nothing and are no act. An act at the top of another train's request ([onRequest]) counts under row
+	 * C3, whatever its [kind]; on the loop tick under C1 or C2 by [kind].
+	 */
+	private fun countAct(
+		trainId: String,
+		release: PathRelease,
+		onRequest: Boolean,
+		kind: ReservationExpired.Kind
+	) {
+		if (!release.changedState) return
+		if (!countedEpisodeTrains.add(trainId)) return
+		when {
+			onRequest -> requestExpiryActs++
+			kind == ReservationExpired.Kind.WHOLE_HOLDING -> wholeHoldingExpiryActs++
+			else -> tailExpiryActs++
+		}
 	}
 
 	/** Log a deferral of [trainId] at INFO the first time, at DEBUG afterwards (Issue #1220 ruling D5, #1228). */

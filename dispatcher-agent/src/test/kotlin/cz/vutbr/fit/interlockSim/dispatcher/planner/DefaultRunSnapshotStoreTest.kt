@@ -218,8 +218,8 @@ class DefaultRunSnapshotStoreTest {
 		val typed = results.first().rejectionsByCodeTyped()
 		assertThat(typed[RejectionCode.TARGET_NOT_TRAIN_DESTINATION]).isEqualTo(4L)
 		val report = RunReportAggregator(store).aggregate(results)
-		assertThat(report.rejectionCounts[RejectionCode.TARGET_NOT_NEXT_SECTION]).isEqualTo(0L)
-		assertThat(report.rejectionCounts[RejectionCode.TARGET_NOT_TRAIN_DESTINATION]).isEqualTo(4L)
+		assertThat(report.rejectionCounts[RejectionCode.TARGET_NOT_NEXT_SECTION.denialCode]).isEqualTo(0L)
+		assertThat(report.rejectionCounts[RejectionCode.TARGET_NOT_TRAIN_DESTINATION.denialCode]).isEqualTo(4L)
 	}
 
 	/**

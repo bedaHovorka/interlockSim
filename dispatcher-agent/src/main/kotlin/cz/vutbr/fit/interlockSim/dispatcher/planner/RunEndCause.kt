@@ -68,5 +68,54 @@ enum class RunEndCause {
 	TIMEOUT_ABORT,
 
 	/** An unhandled exception or fatal error ended the run abnormally. */
-	CRASH
+	CRASH,
+
+	/**
+	 * A simulation process died of a plain failure, so the simulation context stopped the run at the model
+	 * time of the failure and recorded [DispatcherRunSnapshot.processFailure] (Issue #1112); the main
+	 * process's death (Issue #1361) is one case of it.
+	 *
+	 * Distinct from [CRASH]: the run itself ran, its run end was delivered and its run record is complete up
+	 * to the failure, and the failure is named. A [CRASH] is a run nothing recorded, the sweep driver's
+	 * verdict on a child that died. Distinct from [TERMINATED_EARLY]: the run did not drain or stop short on
+	 * its own, a defect ended it.
+	 *
+	 * @since Issue #1112 (schema version 18)
+	 */
+	PROCESS_FAILED,
+
+	/**
+	 * The kernel's continuous integration restarted more often in a row than its retry bound allows
+	 * (kDisco#85), so `Simulation.run` gave up (Issue #1112). No process failed.
+	 *
+	 * Distinct from [CRASH] for the same reason as [PROCESS_FAILED]: the run ran, its run end was delivered
+	 * and its record exists; the engine named why it stopped. Distinct from [PROCESS_FAILED]: the model's
+	 * continuous part, not one process, could not advance the clock.
+	 *
+	 * @since Issue #1112 (schema version 18)
+	 */
+	ENGINE_RETRY_BOUND,
+
+	/**
+	 * The run watchdog's engine-liveness trigger ended the run (Issue #1485, trigger 1): wall time ran past the
+	 * budget while simulated time did not advance (the kDisco F1 shape). Producer: #1485 PR B.
+	 *
+	 * Distinct from [TIMEOUT_ABORT], the sweep driver's external kill of the JVM: this verdict comes from
+	 * inside the run and names a stall, not a slow machine. Never clean; counted as aborted.
+	 *
+	 * @since Issue #1485 (schema version 20)
+	 */
+	ENGINE_STALLED,
+
+	/**
+	 * The run watchdog's idle-work trigger ended the run (Issue #1485, trigger 2): a train had actionable work
+	 * and no command was carried out for longer than the idle bound, counted in simulated seconds at the
+	 * control step. The one end cause of a lost or silent model.
+	 *
+	 * Distinct from [STARVED], a run that reached its end time with no train out: this run was stopped early,
+	 * at the simulated time the bound ran out. Never clean; counted as aborted.
+	 *
+	 * @since Issue #1485 (schema version 20)
+	 */
+	DISPATCHER_IDLE
 }

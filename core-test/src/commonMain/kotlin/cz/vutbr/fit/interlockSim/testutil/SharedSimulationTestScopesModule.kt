@@ -15,19 +15,11 @@ import cz.vutbr.fit.interlockSim.objects.paths.PathInfoBuilder
 import cz.vutbr.fit.interlockSim.pathfinding.AutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultAutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
-import cz.vutbr.fit.interlockSim.sim.DefaultInterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.DefaultSimulationProcessFactory
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionDetectionService
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
-import cz.vutbr.fit.interlockSim.sim.conflict.AutoConflictResolutionService
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
-import cz.vutbr.fit.interlockSim.sim.conflict.DefaultAutoConflictResolutionService
 import cz.vutbr.fit.interlockSim.sim.conflict.DefaultConflictResolver
-import cz.vutbr.fit.interlockSim.sim.conflict.DefaultDispatcherPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.DispatcherPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.StrategyPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.TemporalConflictDetector
 import cz.vutbr.fit.interlockSim.sim.metrics.DefaultMetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsConfig
@@ -72,7 +64,7 @@ val sharedSimulationTestScopesModule: Module =
 			}
 
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 		}
 
@@ -123,7 +115,7 @@ val sharedSimulationTestScopesModule: Module =
 			}
 
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 
 			scoped<CollisionDetectionService> {
@@ -133,29 +125,11 @@ val sharedSimulationTestScopesModule: Module =
 				DefaultCollisionDetectionService(context, context)
 			}
 
-			scoped<TemporalConflictDetector> {
-				val context =
-					getSource<DefaultSimulationContext>()
-						?: throw IllegalStateException("DefaultSimulationContext source not found in scope")
-				TemporalConflictDetector(context)
-			}
-
 			scoped<ConflictResolver> {
 				val context =
 					getSource<DefaultSimulationContext>()
 						?: throw IllegalStateException("DefaultSimulationContext source not found in scope")
-				DefaultConflictResolver.forEnvironment(
-					context,
-					preferenceStore = get<StrategyPreferenceStore>()
-				)
-			}
-
-			scoped<StrategyPreferenceStore> { StrategyPreferenceStore() }
-
-			scoped<DispatcherPreferenceStore> { DefaultDispatcherPreferenceStore() }
-
-			scoped<AutoConflictResolutionService> {
-				DefaultAutoConflictResolutionService(get<ConflictResolver>(), get<DispatcherPreferenceStore>())
+				DefaultConflictResolver.forEnvironment(context)
 			}
 
 			scoped<MetricsCollectionService> {
@@ -163,17 +137,6 @@ val sharedSimulationTestScopesModule: Module =
 					getSource<DefaultSimulationContext>()
 						?: throw IllegalStateException("DefaultSimulationContext source not found in scope")
 				DefaultMetricsCollectionService(context, config = getOrNull<MetricsConfig>() ?: MetricsConfig.ALL)
-			}
-
-			// SP3.5 (Issue #573): InterlockingFacade — same binding as production CoreModule.
-			// Required so tests that wire DefaultNetworkActuatorPort via the facade chokepoint
-			// can resolve InterlockingFacade from the context scope.
-			scoped<InterlockingFacade> {
-				val context =
-					getSource<DefaultSimulationContext>()
-						?: throw IllegalStateException("DefaultSimulationContext source not found in scope")
-				val registry: PathReservationRegistry = get()
-				DefaultInterlockingFacade(context, registry)
 			}
 		}
 	}

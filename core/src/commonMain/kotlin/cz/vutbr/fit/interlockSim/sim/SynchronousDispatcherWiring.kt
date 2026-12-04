@@ -72,23 +72,22 @@ private val logger = KotlinLogging.logger {}
  *   ([ShuntingLoop.stationCapacity]: 2 on `vyhybna.xml`, the topology value elsewhere — the
  *   vyhybna default [RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS] does not leak into other
  *   stations, Issue #1162)
- * @param interlockingFacade SP3.5 (Issue #573): when non-null, [DefaultNetworkActuatorPort.requestRoute]
- *   is routed through the interlocking safety kernel as the single chokepoint.
- *   Pass `null` (default) for `:fast-sim` native binary and legacy test wiring that runs
- *   without Koin DI; those callers fall back to the direct
- *   [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService] path.
  * @param trainDecisionPolicy SP4.3 (Issue #565): per-train reactive acceleration policy,
  *   applied once per approved train after dispatcher decisions.  Defaults to
  *   [AlgorithmicTrainDecisionPolicy].  Pass a custom implementation to spy on or
  *   replace the algorithmic acceleration logic in tests.
  * @return the wired dispatcher (Issue #1162: lets a caller read the admission cap it got)
- * @since Issue #733 / #742 follow-up (SP0.11 green-up); SP4.3 (#565) adds [trainDecisionPolicy]
+ * @since Issue #733 / #742 follow-up (SP0.11 green-up); SP4.3 (#565) adds [trainDecisionPolicy];
+ *   Issue #1459 drops the `interlockingFacade` parameter: the port is built as
+ *   `DefaultNetworkActuatorPort(env)`, exactly as the dispatcher-agent Koin module builds it, so
+ *   `:fast-sim`, the `*Sync` examples and the agent stack run the same code from the endpoint name
+ *   to [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.reservePath] (SP3.1 #1456
+ *   Q3). No Koin lookup is made here.
  */
 fun wireSynchronousDispatcher(
 	env: SimulationEnvironment,
 	loop: ShuntingLoop,
 	maxConcurrentTrains: Int = loop.stationCapacity,
-	interlockingFacade: InterlockingFacade? = null,
 	trainDecisionPolicy: TrainDecisionPolicy = AlgorithmicTrainDecisionPolicy()
 ): RuleBasedDispatcher {
 	val perceptionPort =
@@ -96,7 +95,7 @@ fun wireSynchronousDispatcher(
 			env = env,
 			activeTrains = loop::getApprovedTrains
 		)
-	val actuatorPort = DefaultNetworkActuatorPort(env = env, interlockingFacade = interlockingFacade)
+	val actuatorPort = DefaultNetworkActuatorPort(env = env)
 	val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = maxConcurrentTrains)
 	// Issue #1304: the cap this dispatcher decides with, next to the station's topology capacity.
 	env
@@ -200,6 +199,7 @@ internal fun applyDecision(
 			is RouteRequestResult.Reserved -> loop.incrementBlockTransition(decision.trainId)
 			else -> {
 				// Blocked/conflict outcomes are routine "wait and retry next tick" contention.
+				// UnknownTrain is not: it is a dispatcher defect (the port already warned), Issue #1459.
 				logger.debug {
 					"wireSynchronousDispatcher: ReservePath ${decision.fromSemaphoreName} → " +
 						"${decision.toTargetName} for ${decision.trainId} not applied: $result"

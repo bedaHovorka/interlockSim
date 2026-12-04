@@ -19,6 +19,10 @@ import assertk.assertions.isTrue
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
@@ -138,7 +142,8 @@ class ActuatorPortsTest {
 		override fun requestRoute(
 			trainName: String,
 			fromEndpointName: String,
-			toEndpointName: String
+			toEndpointName: String,
+			recheck: RouteRecheck?
 		): RouteRequestResult {
 			lastRouteTrainName = trainName
 			lastRouteFrom = fromEndpointName
@@ -272,7 +277,8 @@ class ActuatorPortsTest {
 		override fun requestRoute(
 			trainName: String,
 			fromEndpointName: String,
-			toEndpointName: String
+			toEndpointName: String,
+			recheck: RouteRecheck?
 		): RouteRequestResult {
 			require(trainName.isNotBlank()) { "trainName must be non-blank" }
 			require(fromEndpointName in validEndpointNames) { "Unknown endpoint: $fromEndpointName" }
@@ -381,28 +387,56 @@ class ActuatorPortsTest {
 			when (result) {
 				is RouteRequestResult.Reserved -> "reserved"
 				is RouteRequestResult.NoRouteExists -> "no-route"
+				is RouteRequestResult.RouteSearchInconclusive -> "route-search-inconclusive"
 				is RouteRequestResult.AllPathsBlocked -> "blocked"
 				is RouteRequestResult.Conflict -> "conflict"
 				is RouteRequestResult.OriginNotContiguous -> "origin-not-contiguous"
-				is RouteRequestResult.ConditionFailed -> "condition-failed"
 				is RouteRequestResult.GeometricallyImpossible -> "geometrically-impossible"
 				is RouteRequestResult.DivergesFromHeldRoute -> "diverges-from-held-route"
 				is RouteRequestResult.UnresolvedEndpoint -> "unresolved-endpoint"
+				is RouteRequestResult.UnknownTrain -> "unknown-train"
+				is RouteRequestResult.PreconditionChanged -> "precondition-changed"
 			}
 		assertThat(describe(RouteRequestResult.Reserved("T1", 3))).isEqualTo("reserved")
 		assertThat(describe(RouteRequestResult.NoRouteExists("A", "B"))).isEqualTo("no-route")
+		assertThat(
+			describe(
+				RouteRequestResult.RouteSearchInconclusive(
+					"A",
+					"B",
+					Denial.Plain(DenialCode.ROUTE_SEARCH_INCONCLUSIVE, "over budget")
+				)
+			)
+		).isEqualTo("route-search-inconclusive")
 		assertThat(describe(RouteRequestResult.AllPathsBlocked(2))).isEqualTo("blocked")
 		assertThat(describe(RouteRequestResult.Conflict("B", "T2"))).isEqualTo("conflict")
 		assertThat(describe(RouteRequestResult.OriginNotContiguous("doA1", "T1 is not at doA1")))
 			.isEqualTo("origin-not-contiguous")
-		assertThat(describe(RouteRequestResult.ConditionFailed("reason", retryable = true)))
-			.isEqualTo("condition-failed")
 		assertThat(describe(RouteRequestResult.GeometricallyImpossible("reason")))
 			.isEqualTo("geometrically-impossible")
 		assertThat(describe(RouteRequestResult.DivergesFromHeldRoute("doA2", "reason")))
 			.isEqualTo("diverges-from-held-route")
 		assertThat(describe(RouteRequestResult.UnresolvedEndpoint("Nope")))
 			.isEqualTo("unresolved-endpoint")
+		assertThat(describe(RouteRequestResult.UnknownTrain("T9"))).isEqualTo("unknown-train")
+		assertThat(
+			describe(
+				RouteRequestResult.PreconditionChanged(
+					"T1",
+					"A",
+					"B",
+					7L,
+					9L,
+					Denial.PreconditionChanged(
+						DenialCode.PRECONDITION_CHANGED,
+						"changed",
+						conflictAt = ConflictElement(ConflictKind.ROUTE, "A-B"),
+						n = 7L,
+						d = 9L
+					)
+				)
+			)
+		).isEqualTo("precondition-changed")
 	}
 
 	@Test

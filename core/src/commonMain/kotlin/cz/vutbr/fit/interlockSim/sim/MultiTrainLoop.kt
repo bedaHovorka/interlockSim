@@ -23,6 +23,9 @@ import cz.vutbr.fit.interlockSim.context.navigation.onSwitchClaimsReleased
 import cz.vutbr.fit.interlockSim.exceptions.SimulationStalled
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.toDenial
 import cz.vutbr.fit.interlockSim.sim.collision.TrainSnapshot
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.platformSleep
@@ -209,7 +212,8 @@ open class MultiTrainLoop(
 
 		/**
 		 * No route connects the entry and exit: the route search found none, or `reservePath`
-		 * answered [PathReservationService.ReservationResult.NoPathExists]. Permanent, so it is
+		 * answered [PathReservationService.ReservationResult.NoPathExists] or (Issue #1464)
+		 * [PathReservationService.ReservationResult.RouteSearchInconclusive]. Permanent, so it is
 		 * not retried.
 		 */
 		NO_ROUTE,
@@ -249,7 +253,33 @@ open class MultiTrainLoop(
 		val attempts: Int,
 		val lastResult: PathReservationService.ReservationResult?,
 		val simTime: Double
-	)
+	) {
+		/**
+		 * The typed denial of this failure, for the SP9 resolver (#1463 Q4, TSE 3; Issue #1464), derived from the
+		 * fields and never stored:
+		 * - the denial of [lastResult] when a `reservePath` call was made, whatever its class
+		 *   ([EntryFailureKind.ATTEMPTS_EXHAUSTED] can end on a REPLAN refusal);
+		 * - `NO_ROUTE_EXISTS` for [EntryFailureKind.NO_ROUTE] without a call (the route search found no
+		 *   candidate). An over-budget route search is not told apart there: the gate reads an empty
+		 *   candidate list either way, and no shipped network reaches the budget;
+		 * - `UNRESOLVED_ENDPOINT` for [EntryFailureKind.UNKNOWN_IN_OUT];
+		 * - `null` otherwise (an attempt the gate refused before any call, never today).
+		 *
+		 * The resolver takes only an exhausted WAIT; an exhausted REPLAN or any NEVER is a harness or geometry
+		 * defect.
+		 */
+		val lastDenial: Denial?
+			get() =
+				when {
+					kind == EntryFailureKind.UNKNOWN_IN_OUT ->
+						// Which of the two names is unknown is not recorded, so no conflictAt element is named.
+						Denial.Plain(DenialCode.UNRESOLVED_ENDPOINT, "Unknown route endpoint: $inName or $outName")
+					lastResult != null -> lastResult.toDenial(inName, outName)
+					kind == EntryFailureKind.NO_ROUTE ->
+						Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: $inName → $outName")
+					else -> null
+				}
+	}
 
 	/** A generated train's spec with its resolved entry and exit. */
 	private data class TrainEntry(
@@ -305,10 +335,12 @@ open class MultiTrainLoop(
 	 * **Threading contract:** written only on the kDisco simulation thread, one whole-list
 	 * replacement at a time; read from any thread. `@Volatile` publishes each replacement, so a
 	 * reader always walks a frozen list and can never observe a half-applied mutation. This is what
-	 * makes [getApprovedTrains] and [getTrainSnapshot] safe off the simulation thread — before the
-	 * copy-on-write conversion both walked the live mutable list and could raise
-	 * `ConcurrentModificationException` (or read a nulled-out slot) out of the collision-detection
-	 * path while the simulation admitted or retired a train.
+	 * makes [getApprovedTrains] and the train lookup inside [getTrainSnapshot] safe off the
+	 * simulation thread — before the copy-on-write conversion both walked the live mutable list and
+	 * could raise `ConcurrentModificationException` (or read a nulled-out slot) out of the
+	 * collision-detection path while the simulation admitted or retired a train. The list is the
+	 * only thing this contract covers: the live velocity and distance pair that [getTrainSnapshot]
+	 * reads is not safe off the simulation thread (see [getTrainSnapshot] and #1472).
 	 *
 	 * A lock was deliberately not used: [getTrainSnapshot] can be re-entered on the simulation
 	 * thread itself from inside the collision-warning emit path, and the non-reentrant
@@ -786,7 +818,9 @@ open class MultiTrainLoop(
 					}
 					return EntryAttemptOutcome.Reserved
 				}
-				is PathReservationService.ReservationResult.NoPathExists -> EntryFailureKind.NO_ROUTE
+				is PathReservationService.ReservationResult.NoPathExists,
+				// Issue #1464: an over-budget search is permanent too, counted as no route.
+				is PathReservationService.ReservationResult.RouteSearchInconclusive -> EntryFailureKind.NO_ROUTE
 				is PathReservationService.ReservationResult.GeometricallyImpossible ->
 					EntryFailureKind.GEOMETRICALLY_IMPOSSIBLE
 				else -> null
@@ -883,6 +917,11 @@ open class MultiTrainLoop(
 			is PathReservationService.ReservationResult.NoPathExists -> {
 				logger.warn { "MultiTrainLoop: no path ${inIo.name} -> ${outIo.name} for ${train.name}" }
 			}
+			is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
+				logger.warn {
+					"MultiTrainLoop: route search inconclusive ${inIo.name} -> ${outIo.name} for ${train.name}"
+				}
+			}
 			is PathReservationService.ReservationResult.AllPathsBlocked -> {
 				logger.debug {
 					"MultiTrainLoop: all paths blocked for ${train.name}, will retry"
@@ -917,6 +956,10 @@ open class MultiTrainLoop(
 				logger.warn {
 					"MultiTrainLoop: route diverges from the held route for ${train.name}: ${result.reason}"
 				}
+			}
+			is PathReservationService.ReservationResult.PreconditionChanged -> {
+				// Issue #1465: not expected here -- this loop passes no precondition.
+				logger.warn { "MultiTrainLoop: precondition changed for ${train.name}: ${result.reason}" }
 			}
 		}
 	}
@@ -1054,20 +1097,30 @@ open class MultiTrainLoop(
 	 * Register this method as the snapshot provider via
 	 * `collisionDetectionService.registerTrainSnapshotProvider(multiTrainLoop::getTrainSnapshot)`.
 	 *
-	 * **Threading (Issue #1028):** in production this runs on the kDisco simulation thread. Its
-	 * only production caller is `DefaultCollisionDetectionService.evaluatePredictiveTtc`, reached
-	 * from `handleBlockEvent` for [cz.vutbr.fit.interlockSim.sim.events.BlockEvent.BlockReserved]
+	 * **Threading (Issue #1028, Issue #1449):** call this only on the simulation thread. The rule
+	 * holds while `run` is driven by `runBlocking` (`DefaultSimulationContext.run`): the engine
+	 * then runs on the one thread that `runBlocking` drives, so every event handler and process
+	 * body sees the train's live values between engine steps, consistently. The only production
+	 * caller is `DefaultCollisionDetectionService.evaluatePredictiveTtc`, reached from
+	 * `handleBlockEvent` for [cz.vutbr.fit.interlockSim.sim.events.BlockEvent.BlockReserved]
 	 * and `BlockReleased` — block events emitted through kDisco `emitCustom` while a simulation
-	 * process runs. There it reads the train's live values between events, consistently.
+	 * process runs.
 	 *
-	 * Safe to call from any other thread too (only tests do so, e.g.
-	 * `ExampleRegistryCollisionWiringTest` and `MultiTrainLoopSnapshotRaceTest`): the lookup walks
-	 * the immutable copy-on-write snapshot described on [approvedTrains], and the returned
-	 * [TrainSnapshot] is already an immutable value. Its velocity is a continuous value read live.
-	 * Its totalDistance adds the traversed-blocks length (a discrete field) to the live integrated
-	 * position, so an off-thread caller can catch that pair torn — off by up to one section
-	 * length — not only stale: a point-in-time estimate, not a value consistent with any one
-	 * simulation instant.
+	 * The velocity and distance pair is not published to other threads. Velocity is a
+	 * continuous value (`Variable.state`) read live. Its totalDistance adds the traversed-blocks
+	 * length (a discrete field) to the live integrated position, and the two are separate reads.
+	 * An off-thread caller can therefore catch that pair torn — off by up to one section
+	 * length — so the [TrainSnapshot] describes a state the train never had, not merely a stale
+	 * one. Only the lookup is thread-safe: it walks the immutable copy-on-write snapshot described
+	 * on [approvedTrains] and returns an immutable [TrainSnapshot] value, so an off-thread call
+	 * (today only tests, e.g. `ExampleRegistryCollisionWiringTest` and
+	 * `MultiTrainLoopSnapshotRaceTest`) cannot throw, but it does not get a consistent pair.
+	 *
+	 * Off-thread readers must not read engine fields. They get one immutable value built on the
+	 * simulation thread and published through a `@Volatile` or atomic field — the planning
+	 * snapshot of #1472, which takes the train sample inside the snapshot. The two rules sit side
+	 * by side: the "Threading contract" of [approvedTrains] makes the membership lookup safe
+	 * off-thread; this rule keeps the live velocity and distance on the simulation thread.
 	 *
 	 * @param trainId The identifier of the queried train (matches [Train.name]).
 	 * @return A [TrainSnapshot] capturing the train's current velocity, position, and length;

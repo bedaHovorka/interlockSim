@@ -318,7 +318,7 @@ class RunReportAggregatorTest {
 		val snap1 = runSnapshot(runId = "s1", rejections = mapOf(RejectionCode.UNKNOWN_TRAIN to 3L))
 		val snap2 = runSnapshot(runId = "s2", rejections = mapOf(RejectionCode.UNKNOWN_TRAIN to 2L))
 		val report = aggregator.aggregate(listOf(snap1, snap2))
-		assertThat(report.rejectionCounts[RejectionCode.UNKNOWN_TRAIN]).isEqualTo(5L)
+		assertThat(report.rejectionCounts[RejectionCode.UNKNOWN_TRAIN.denialCode]).isEqualTo(5L)
 	}
 
 	@Test
@@ -326,7 +326,7 @@ class RunReportAggregatorTest {
 		val snap1 = runSnapshot(runId = "af1", applyFailures = mapOf(ApplyFailureCode.ALL_PATHS_BLOCKED to 4L))
 		val snap2 = runSnapshot(runId = "af2", applyFailures = mapOf(ApplyFailureCode.ALL_PATHS_BLOCKED to 1L))
 		val report = aggregator.aggregate(listOf(snap1, snap2))
-		assertThat(report.applyFailureCounts[ApplyFailureCode.ALL_PATHS_BLOCKED]).isEqualTo(5L)
+		assertThat(report.applyFailureCounts[ApplyFailureCode.ALL_PATHS_BLOCKED.denialCode]).isEqualTo(5L)
 	}
 
 	@Test
@@ -1188,6 +1188,49 @@ class RunReportAggregatorTest {
 				.lines()
 				.first { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
 		assertThat(rowCells(armRow)[1], "pooled run count").isEqualTo("10")
+	}
+
+	// ── Issue #1479: a scripted run never counts in an LLM campaign ─────────────
+
+	@Test
+	fun `a scripted run with an LLM arm is not counted in that arm's report`() {
+		val llm = DispatcherArm.LLM_TOOL_CALLING
+		val llmRun = runSnapshot(runId = "llm", arm = llm, model = "qwen")
+		val explicitLlmRun =
+			runSnapshot(runId = "llm-explicit", arm = llm, model = "qwen")
+				.copy(commandSource = CommandSource(CommandSourceKind.LLM, "qwen"))
+		val scripted =
+			runSnapshot(runId = "scripted", arm = llm)
+				.copy(commandSource = CommandSource(CommandSourceKind.SCRIPTED, "perfect-dispatcher"))
+
+		val report = aggregator.aggregateByArm(listOf(llmRun, explicitLlmRun, scripted)).single { it.arm == llm }
+
+		assertThat(report.runCount).isEqualTo(2)
+		assertThat(report.snapshots.map { it.runId }).isEqualTo(listOf("llm", "llm-explicit"))
+	}
+
+	@Test
+	fun `an LLM arm report of scripted runs only is empty and keeps its arm`() {
+		val scripted =
+			runSnapshot(runId = "scripted", arm = DispatcherArm.LLM_CONSTRAINED_JSON)
+				.copy(commandSource = CommandSource(CommandSourceKind.SCRIPTED, "perfect-dispatcher"))
+
+		val report = aggregator.aggregate(listOf(scripted))
+
+		assertThat(report.runCount).isEqualTo(0)
+		assertThat(report.arm).isEqualTo(DispatcherArm.LLM_CONSTRAINED_JSON)
+		assertThat(report.gatePassed).isFalse()
+	}
+
+	@Test
+	fun `the rule-based arm keeps its runs whatever their command source`() {
+		val control =
+			runSnapshot(runId = "control", arm = DispatcherArm.RULE_BASED)
+				.copy(commandSource = CommandSource(CommandSourceKind.SCRIPTED, "x"))
+
+		val report = aggregator.aggregate(listOf(control))
+
+		assertThat(report.runCount).isEqualTo(1)
 	}
 
 	// ── Helpers ──────────────────────────────────────────────────────────────

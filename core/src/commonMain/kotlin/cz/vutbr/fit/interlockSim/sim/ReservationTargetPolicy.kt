@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
+import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+
 /**
  * The dispatcher's choice of forward-reservation target among the candidates the shell reports
  * (Issue #970): the route-selection act that [RuleBasedDispatcher] used to delegate to the shell.
@@ -44,7 +46,8 @@ package cz.vutbr.fit.interlockSim.sim
  *
  * A separate object rather than a [RuleBasedDispatcher] member because every dispatcher —
  * including `:dispatcher-agent`'s `NextHopResolver`, which tells an LLM which hop the
- * rule-based arm would make — must reach its target through this one policy (Issue #1152).
+ * rule-based arm would make — must reach its target through this one policy (Issue #1152), and
+ * since Issue #1461 through its one eligibility, [eligibleTarget].
  *
  * @since Issue #970
  */
@@ -159,6 +162,48 @@ object ReservationTargetPolicy {
 			destinationWaitSeconds < OWN_EXIT_WAIT_BOUND_SECONDS &&
 			isWaitingForOwnExit(candidates, destinationName)
 
+	/**
+	 * The one next-section eligibility (Issue #1461, spec SP3.1 #1456 Q6): the target a forward
+	 * reservation from [input] would be made to, or `null` when [input] is not eligible. Every
+	 * dispatcher reaches it: `RuleBasedDispatcher.checkInput`, and in `:dispatcher-agent` the NEXT
+	 * SECTION line (`NextHopResolver`) and the request-route guard ([RouteRequestAdmission.admits]).
+	 *
+	 * The state-keyed form of the Java `ShuntingLoop.checkOneEnd`:
+	 * - `FREE`: never eligible;
+	 * - `OCCUPIED`: eligible when the occupant approaches this input
+	 *   ([BlockInputObservation.isApproachingThisInput]) and its path is not already extended beyond
+	 *   it, unless it awaits an extension ([BlockInputObservation.awaitingRouteExtension], Issue #1060);
+	 * - `RESERVED`: eligible when the path is set up toward this input
+	 *   ([BlockInputObservation.pathSetUpTowardThisInput]) and not already extended beyond it.
+	 *
+	 * An eligible input then needs a pick ([chosenTargetName], bound once), and an awaiting train's
+	 * pick must not be the end of the route it already holds ([BlockInputObservation.heldRouteEndName],
+	 * Issue #1244): requesting it would re-grant the held route.
+	 *
+	 * Callers keep their own same-tick dedup; it runs after this call, so the order of claims is the
+	 * one `RuleBasedDispatcher` always had. Pinned row by row by `EligibleTargetTableTest`.
+	 */
+	fun eligibleTarget(input: BlockInputObservation): String? {
+		val live =
+			when (input.state) {
+				TrackFacility.State.FREE -> false
+				TrackFacility.State.OCCUPIED ->
+					input.isApproachingThisInput && (!input.pathAlreadyExtendedBeyond || input.awaitingRouteExtension)
+				TrackFacility.State.RESERVED -> input.pathSetUpTowardThisInput && !input.pathAlreadyExtendedBeyond
+			}
+		if (!live) return null
+		val pick = input.chosenTargetName() ?: return null
+		return pick.takeUnless { input.awaitingRouteExtension && it == input.heldRouteEndName }
+	}
+
+	/**
+	 * Whether [pick] holds [input] out for its blocked own exit (Issue #1299): the condition
+	 * [holdsOutForOwnExit] over the input's own facts, shared so [RouteRequestAdmission.admits]
+	 * refuses another exit exactly while the pick waits (Issue #1461).
+	 */
+	fun isHoldingOutForOwnExit(input: BlockInputObservation): Boolean =
+		holdsOutForOwnExit(input.candidateTargets, input.destinationName, input.destinationWaitSeconds)
+
 	/** Sort key for [pick]: exits first. Explicit so the order does not hang on enum declaration order. */
 	private val SeparatorKind.rank: Int
 		get() =
@@ -172,9 +217,9 @@ object ReservationTargetPolicy {
  * The name this input's reservation would be made to, or `null` when no candidate is available —
  * [ReservationTargetPolicy.pick] applied to [BlockInputObservation.candidateTargets] with the
  * input's [BlockInputObservation.destinationName] (Issue #1278) and
- * [BlockInputObservation.destinationWaitSeconds] (Issue #1299), resolved
- * from the same list `RuleBasedDispatcher.reserveOrDefer` reads, so the two arms cannot disagree
- * about which separator a given input leads to (Issue #1152).
+ * [BlockInputObservation.destinationWaitSeconds] (Issue #1299), resolved from the same list
+ * `RuleBasedDispatcher.checkInput` reads through [ReservationTargetPolicy.eligibleTarget], so the
+ * two arms cannot disagree about which separator a given input leads to (Issue #1152).
  *
  * Every dispatcher resolves its target through this seam. Selecting from the raw candidate list
  * instead is a second opinion about which route to set, and the

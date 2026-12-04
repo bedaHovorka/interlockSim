@@ -27,12 +27,15 @@ import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeAggregator
@@ -58,6 +61,7 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
@@ -596,14 +600,33 @@ class ExampleRegistry {
 	/**
 	 * Overrides the Koin-scoped [DispatcherRunRecorder] (bound `DispatcherAgentModule`-wide with
 	 * arm = RULE_BASED / empty model) with the LLM_TOOL_CALLING arm and the run's actual
-	 * [RunParameters], so the per-run JSON identifies its own arm. Used by both shared helpers,
+	 * [RunParameters], so the per-run JSON identifies its own arm, and with the model profile read from
+	 * [ModelfileHashSource] at run start (Issue #1342). Used by both shared helpers,
 	 * [llmShuntingLoopExample] (console) and [llmGuiShuntingLoopExample] (GUI).
 	 * Issue #847 round 4 (R4-5) / #928.
+	 *
+	 * **The read does not block construction (Issue #1531).** This starts the run's one read in
+	 * the context's [ModelProfileHolder] on its own daemon thread and returns at once; the recorder
+	 * reads the profile through `ModelProfileHolder::awaitBlocking` when it builds a snapshot, and
+	 * [wireDispatcherAgent] makes the driver loop await it before its first cycle — so the read is
+	 * complete before the first LLM cycle and every snapshot carries it, while an unreachable Ollama
+	 * no longer holds the thread that builds the example (on the GUI path, the one that opens the run
+	 * window). A failed or over-bound read is recorded as absent; nothing is cached by tag name,
+	 * since that would pool two runs on the same tag but a rebuilt Modelfile — the exact
+	 * misconfiguration the record exists to expose.
+	 *
+	 * Two waits remain, both bounded by [ModelProfileHolder.DEFAULT_AWAIT_BOUND] (10 s) and felt
+	 * only while Ollama hangs: the driver waits before cycle 1 while the headless simulation clock
+	 * advances without dispatcher decisions, and the recorder's `finish()` waits for the read — on
+	 * the Swing event dispatch thread when a GUI LLM run is stopped within that time. The read must
+	 * start here, before the context starts its main process (see [ModelProfileHolder]).
 	 */
 	private fun declareLlmToolCallingRecorder(
 		scope: Scope,
 		circuitBreaker: LlmCircuitBreaker
 	) {
+		val modelProfile = scope.get<ModelProfileHolder>()
+		modelProfile.start(scope.get<OllamaExecutorConfig>().modelName, scope.get<ModelfileHashSource>())
 		scope.declare<DispatcherRunRecorder>(
 			DefaultDispatcherRunRecorder(
 				// Issue #847 (SP2c.24): the sweep driver assigns a deterministic run id per grid
@@ -613,7 +636,10 @@ class ExampleRegistry {
 				arm = DispatcherArm.LLM_TOOL_CALLING,
 				params =
 					llmRunParameters(scope.get<OllamaExecutorConfig>(), scope.get<DispatcherRunConfig>()),
-				circuitBreaker = circuitBreaker
+				circuitBreaker = circuitBreaker,
+				// Issue #1342: which Modelfile (and num_predict cap) the run's tag resolves to, read
+				// once per run, started above (Issue #1531). A failed read records it absent.
+				modelProfileProvider = modelProfile::awaitBlocking
 			)
 		)
 	}
@@ -979,6 +1005,7 @@ class ExampleRegistry {
 		val runRecorder = context.scope.getOrNull<DispatcherRunRecorder>()
 		val actionOutcomeSink =
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
+		val idleWatchdog = plannerOverride?.let { idleWorkWatchdogOf(context) }
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
 		// cannot honour the 2x real-time limit there. The AI console run passes
@@ -1012,20 +1039,11 @@ class ExampleRegistry {
 				semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
 				correlationMap = correlationMap,
 				outcomeSink = outcomeSink,
-				actionOutcomeSink = actionOutcomeSink
+				// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.
+				actionOutcomeSink =
+					idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink
 			)
-		// Evict the duplicate-suppression guard's entries for a train once any of its blocks
-		// releases — see DispatchDecisionApplier.evictReservationsFor for why this must not
-		// stay permanent (bidirectional trains can legitimately re-reserve a hop).
-		context.getRoutingServices().getPathReservationService().addBlockOccupancyListener(
-			object : BlockOccupancyListener {
-				override fun onBlockOccupancyChanged(event: BlockOccupancyEvent) {
-					if (event.type == BlockOccupancyEventType.BLOCK_RELEASED) {
-						event.trainId?.let(applier::evictReservationsFor)
-					}
-				}
-			}
-		)
+		evictReservationsOnRelease(context, applier)
 
 		// SP0.11c (Issue #746): sim-to-driver pacing signal replacing the driver's old
 		// Thread.sleep(1) wall-clock poll. AgentLoopDriver.runCycle() blocks on it instead
@@ -1055,6 +1073,10 @@ class ExampleRegistry {
 				// against. It previously had no production caller, so a recorded run reported zero
 				// ticks no matter how long it ran.
 				onTickRecord = runRecorder?.let { it::onTick },
+				// Issue #1477: a cycle the LLM planner leaves without a tick outcome fails loudly and drops
+				// its returned batch; its dispatching decisions reach the applier's own outcome sink (the
+				// aggregator and the run recorder) as unattributed actions, so the run is not judged clean.
+				droppedActionSink = actionOutcomeSink,
 				// Issue #847 (SP2c.24): the grid's tickPeriodMs axis. Zero by default, so a run
 				// that does not set the property paces exactly as it did before.
 				tickPeriodMs = context.scope.get<DispatcherRunConfig>().tickPeriodMs,
@@ -1107,7 +1129,7 @@ class ExampleRegistry {
 		// decisions are in the queue when onControlStep() runs.
 		val barrierSemaphore = if (barrierControlStep) Semaphore(0) else null
 
-		loop.controlStepListener =
+		val dispatchStep =
 			ControlStepListener {
 				driverSignal.signal()
 				// Issue #907: when barrierControlStep is true, block until the driver has posted its
@@ -1119,6 +1141,8 @@ class ExampleRegistry {
 				// has had a single tick to be travelled.
 				orphanSweeper.sweep()
 			}
+		// Issue #1485: the idle-work trigger wraps the whole step (applier plus sweeper) and checks after it.
+		loop.controlStepListener = withIdleWork(dispatchStep, idleWatchdog, loop, context, modeState)
 		// Issue #847 round 4 (R4-2): the driver action used to be a bare
 		// `while (loop.isSimActive()) { driver.runCycle() }`. platformStartDaemonThread runs it as
 		// `Thread { runBlocking { action() } }` with no uncaught-exception handler, so a single
@@ -1131,6 +1155,10 @@ class ExampleRegistry {
 		val driverLoop =
 			AgentDriverLoop(
 				isActive = loop::isSimActive,
+				// Issue #1531: the run's model-profile read (started by an LLM example, never by a
+				// rule-based one) is complete before the first cycle. The bound reference resolves the
+				// holder here, not on the driver thread, which may run while the scope is closing.
+				beforeFirstCycle = context.scope.get<ModelProfileHolder>()::await,
 				// Issue #907: when barrierControlStep is true, wrap runCycle to release the semaphore
 				// exactly when the driver completes a full cycle (runCycle returned true — decisions
 				// were sensed, decided, and posted). A no-op cycle (signal timeout, runCycle returns
@@ -1168,6 +1196,57 @@ class ExampleRegistry {
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
 		loop.agentDriverAction = { driverLoop.run() }
 	}
+
+	/**
+	 * Evict the duplicate-suppression guard's entries for a train once any of its blocks releases — see
+	 * DispatchDecisionApplier.evictReservationsFor for why this must not stay permanent (bidirectional trains
+	 * can legitimately re-reserve a hop). Extracted from [wireDispatcherAgent] unchanged (Issue #1485).
+	 */
+	private fun evictReservationsOnRelease(
+		context: DefaultSimulationContext,
+		applier: DispatchDecisionApplier
+	) {
+		context.getRoutingServices().getPathReservationService().addBlockOccupancyListener(
+			object : BlockOccupancyListener {
+				override fun onBlockOccupancyChanged(event: BlockOccupancyEvent) {
+					if (event.type == BlockOccupancyEventType.BLOCK_RELEASED) {
+						event.trainId?.let(applier::evictReservationsFor)
+					}
+				}
+			}
+		)
+	}
+
+	/**
+	 * [step] wrapped in the run watchdog's idle-work trigger when [watchdog] is armed (Issue #1485), else [step]
+	 * itself. The trigger checks after the whole step, with [loop]'s actionable work and [modeState]'s mode.
+	 */
+	private fun withIdleWork(
+		step: ControlStepListener,
+		watchdog: IdleWorkWatchdog?,
+		loop: ShuntingLoop,
+		context: DefaultSimulationContext,
+		modeState: DispatcherModeState?
+	): ControlStepListener =
+		watchdog?.let { IdleWorkWatchdogStep(step, loop::hasActionableWork, context, it, modeState) } ?: step
+
+	/**
+	 * The idle clock of the run watchdog's idle-work trigger for an LLM example's [context] (Issue #1485, ruling
+	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
+	 * rule-based control arm. Its bound comes from the dispatcher configuration
+	 * ([DispatcherRunConfig.idleBoundSimSeconds]); the dwell term is 0 until a timetable is wired (#1447).
+	 *
+	 * `longestPlannedDwellSeconds = 0.0` stays until the timetable-driven arrivals leaf of #1447 feeds the dwell
+	 * into [IdleWorkWatchdog.boundFor]: the Praha peak timetable plans a dwell of up to 1500 s, which the default
+	 * bound does not cover. `IdleBoundPrahaDwellTripwireTest` fails when the wired traffic changes that.
+	 */
+	private fun idleWorkWatchdogOf(context: DefaultSimulationContext): IdleWorkWatchdog =
+		IdleWorkWatchdog(
+			IdleWorkWatchdog.boundFor(
+				context.scope.get<DispatcherRunConfig>().idleBoundSimSeconds,
+				longestPlannedDwellSeconds = 0.0
+			)
+		)
 
 	/**
 	 * Train specs shared by the console and GUI multi-train examples:

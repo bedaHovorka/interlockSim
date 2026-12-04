@@ -19,8 +19,10 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
+import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
+import cz.vutbr.fit.interlockSim.sim.RefusedEntry
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.RunEnded
 import cz.vutbr.fit.interlockSim.sim.SweeperReleaseKind
@@ -39,6 +41,9 @@ class RunEndAccountingTest {
 	private class FakeExpiryTotals : ExpiryTotalsQuery {
 		override var expiredHoldingCount: Int = 0
 		override var expiredTailCount: Int = 0
+		override var wholeHoldingExpiryActs: Int = 0
+		override var tailExpiryActs: Int = 0
+		override var requestExpiryActs: Int = 0
 	}
 
 	private val expiryTotals = FakeExpiryTotals()
@@ -179,11 +184,26 @@ class RunEndAccountingTest {
 	}
 
 	@Test
+	fun `the expiry acts of the counted automatics come from the view by row - Issue 1476`() {
+		expiryTotals.wholeHoldingExpiryActs = 3
+		expiryTotals.tailExpiryActs = 2
+		expiryTotals.requestExpiryActs = 1
+
+		val s = summary()
+		assertThat(s.wholeHoldingExpiryActs).isEqualTo(3)
+		assertThat(s.tailExpiryActs).isEqualTo(2)
+		assertThat(s.requestExpiryActs).isEqualTo(1)
+	}
+
+	@Test
 	fun `without an expiry view the expiry totals read zero`() {
 		val s = RunEndAccounting().summary(EMPTY)
 
 		assertThat(s.expiredHoldingCount).isZero()
 		assertThat(s.expiredTailCount).isZero()
+		assertThat(s.wholeHoldingExpiryActs).isZero()
+		assertThat(s.tailExpiryActs).isZero()
+		assertThat(s.requestExpiryActs).isZero()
 	}
 
 	@Test
@@ -221,6 +241,17 @@ class RunEndAccountingTest {
 		assertThat(s.journeysCompleted).isEqualTo(7)
 		assertThat(s.conflicts).isEqualTo(1)
 		assertThat(s.unresolvedAtRunEnd).isEqualTo(3)
+	}
+
+	/** Issue #1457: the refused entries of the run end reach the summary; none before the run ended. */
+	@Test
+	fun `the refused entries of the run end are carried into the summary`() {
+		val refused = RefusedEntry("T1", "west_entry_1", EntryRefusalKind.NON_CONTIGUOUS, since = 4.0)
+		assertThat(summary().refusedEntriesAtRunEnd, "before the run ended").isEmpty()
+
+		accounting.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0, refusedEntries = listOf(refused)))
+
+		assertThat(summary().refusedEntriesAtRunEnd).isEqualTo(listOf(refused))
 	}
 
 	@Test

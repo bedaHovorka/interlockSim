@@ -105,10 +105,14 @@ data class DispatchObservation(
  * @property trainId The train's name/identifier.
  * @property destinationInOutName Name of the InOut this train is timetabled to exit
  *   through.
+ * @property entryInOutName Name of the InOut this train waits at and enters through: its
+ *   `Train.timetableOriginName`, fixed while it is queued (a queued train's timetable is never
+ *   reversed). Required on purpose (Issue #1415): the queued train's route can start only here.
  */
 data class QueuedTrainObservation(
 	val trainId: String,
-	val destinationInOutName: String
+	val destinationInOutName: String,
+	val entryInOutName: String
 )
 
 /**

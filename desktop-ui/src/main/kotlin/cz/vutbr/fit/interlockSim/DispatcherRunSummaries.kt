@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DecisionRateReport
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
@@ -22,16 +23,19 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayProgress
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
+import cz.vutbr.fit.interlockSim.dispatcher.planner.countedAutomaticsFrom
 import cz.vutbr.fit.interlockSim.dispatcher.planner.progress
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toUnfinishedRunOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.scope.Scope
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -133,10 +137,13 @@ object DispatcherRunSummaries {
 	 * finished a recorder or wrote a snapshot, `build/reports/dispatcher-runs/` was never created,
 	 * and SP2c.23's aggregator (#846) rendered an all-zero report over an empty directory.
 	 *
-	 * [DispatcherRunRecorder.finish] is idempotent, so calling this from both the GUI Stop handler
+	 * `DispatcherRunRecorder.finish` is idempotent, so calling this from both the GUI Stop handler
 	 * and a sweep driver is harmless — but *writing* is not idempotent, and a duplicated run file
 	 * would inflate the run count that #846's `runCount >= 10` gate gates on. The already-finished
-	 * case therefore returns `null` without writing.
+	 * case therefore returns `null` without writing. The run-end accounting this method performs
+	 * before `finish()` (the railway outcome and the counted automatics) is one-shot per recorder
+	 * for the same reason — see the `runEndAccountings` gate in the method body (PR #1518 review):
+	 * two racing callers must not both add the accumulator rows.
 	 *
 	 * Must be called inside `context.use { … }`: everything is read from the context scope, which
 	 * closes with the context.
@@ -152,13 +159,16 @@ object DispatcherRunSummaries {
 	 *   so the report never pools wall time across networks (Issue #1306). A GUI run passes its
 	 *   example name, or [fileRunName] of the XML file it ran (Issue #1328); `null` when the caller
 	 *   does not know it.
+	 * @param processFailure The process failure that ended the run (Issue #1112), persisted as
+	 *   [DispatcherRunSnapshot.processFailure]; `null` when no process failed.
 	 * @return what was recorded, including the file written (`null` if this context has no
 	 *   dispatcher recorder or store, or the run was already persisted).
 	 */
 	fun finishAndPersist(
 		scope: Scope,
 		cause: RunEndCause,
-		example: String? = null
+		example: String? = null,
+		processFailure: ProcessFailure? = null
 	): Persisted {
 		val outcome = railwayOutcomeFrom(scope)
 		val effectiveCause = starvationAdjusted(cause, outcome)
@@ -168,15 +178,40 @@ object DispatcherRunSummaries {
 		// Issue #834 (SP2c.11): hand the recorder what the railway achieved BEFORE finishing it.
 		// finish() freezes the snapshot, so an outcome recorded afterwards would be dropped — and
 		// this is the last moment at which the scope still holds both the simulation context and
-		// its main process. Idempotent-safe: on a second finishAndPersist for the same run the
-		// recorder is already frozen and this write cannot alter the frozen snapshot.
-		recorder.recordRailwayOutcome(outcome)
-		// finish() is idempotent by contract (SP2c.22) precisely so several callers may invoke it,
-		// so it needs no guard of its own — and an earlier version that guarded it silently stopped
-		// the GUI finishing its recorder at all, which FrameDispatcherMetricsLogTest caught. Only
-		// the *write* is deduped, further down, because writing twice would put the same run in the
-		// sweep directory twice and inflate #846's `runCount >= 10` gate.
-		val snapshot = recorder.finish(effectiveCause)
+		// its main process.
+		//
+		// PR #1518 review (first finding): the run-end accounting below — the railway outcome and
+		// the Issue #1476 counted automatics — must happen ONCE per recorder and MUST freeze with
+		// it. finish() is idempotent "precisely so several callers may invoke it" (SP2c.22) — the
+		// GUI's Stop handler and a sweep driver both may — but the two additions are accumulators,
+		// not replaces, so two callers that both complete their accounting before either finish()
+		// freezes the snapshot double the persisted `countedAutomatics` C1-C6 rows and, through
+		// them, their `actionsByAuthor` entries. The runEndAccountings gate makes the accounting
+		// and the freeze of each recorder one critical section: the first caller under the lock
+		// adds the rows and freezes; any racing or later caller skips the additions and its
+		// finish() just returns the frozen snapshot. finish() itself is deliberately NOT deduped —
+		// an earlier version that skipped it on the second caller silently stopped the GUI
+		// finishing its recorder at all, which FrameDispatcherMetricsLogTest caught. Only the
+		// *write*, further down, is deduped separately, because writing twice would put the same
+		// run in the sweep directory twice and inflate #846's `runCount >= 10` gate.
+		val runEnd = runEndAccountingFor(recorder)
+		val snapshot =
+			synchronized(runEnd.lock) {
+				if (!runEnd.accounted) {
+					recorder.recordRailwayOutcome(outcome)
+					// Issue #1476: the counted automatics without an action path -- the kernel's expiry
+					// acts from the run record, the sweeper's acts from the sweeper -- added once,
+					// before finish() freezes them.
+					recorder.onCountedAutomatics(
+						countedAutomaticsFrom(
+							scope.getOrNull<MetricsCollectionService>()?.runRecord(),
+							scope.publishedOrNull<OrphanReservationSweeper>()
+						)
+					)
+					runEnd.accounted = true
+				}
+				recorder.finish(effectiveCause)
+			}
 		recorder.logFinalSummary()
 
 		// The recorder and store are bound `scoped` on DefaultSimulationContext, so EVERY context can
@@ -202,13 +237,51 @@ object DispatcherRunSummaries {
 			return Persisted(null, effectiveCause, outcome)
 		}
 		return try {
-			Persisted(store.write(withDispatcherArm(scope, snapshot).copy(example = example)), effectiveCause, outcome)
+			Persisted(
+				store.write(withDispatcherArm(scope, snapshot).copy(example = example, processFailure = processFailure)),
+				effectiveCause,
+				outcome
+			)
 		} catch (e: IOException) {
 			// A run whose measurement file cannot be written is a lost data point, not a failed
 			// simulation: the run itself completed and its console summary is already logged. #847's
 			// sweep detects the gap from the missing file rather than from a crashed process.
 			logger.error(e) { "Failed to persist dispatcher run ${recorder.runId}" }
 			Persisted(null, effectiveCause, outcome)
+		}
+	}
+
+	/**
+	 * Writes the minimal run JSON of a run the run watchdog's engine-liveness trigger cancelled and that did not
+	 * return within the grace period (Issue #1485, owner ruling): the guard calls it from its own thread, right
+	 * before it ends the process, while the simulation thread still spins. So it reads only what is safe there: the
+	 * recorder's run identity ([DispatcherRunRecorder.engineStalledSnapshot]) and the thread-safe
+	 * [MetricsCollectionService.latestSnapshot]; the recorder is not finished and the run record does not exist.
+	 *
+	 * Written under the same rule as [finishAndPersist]: only for a run that wired a dispatcher agent or that a
+	 * sweep pointed at its own runs root, and at most once per recorder.
+	 *
+	 * @param simTime The simulated time at which simulated time stopped.
+	 * @return The written file, or `null` when nothing was written.
+	 */
+	fun persistEngineStall(
+		scope: Scope,
+		simTime: Double,
+		example: String? = null
+	): Path? {
+		val recorder = scope.getOrNull<DispatcherRunRecorder>() ?: return null
+		if (scope.agentDriverLoopOrNull() == null && !sweepConfiguredStore(scope)) return null
+		val store = scope.getOrNull<RunSnapshotStore>() ?: return null
+		val outcome =
+			scope.getOrNull<MetricsCollectionService>()?.latestSnapshot()?.toUnfinishedRunOutcome()
+				?: RailwayOutcome.UNMEASURED
+		val snapshot = recorder.engineStalledSnapshot(simTime, outcome) ?: return null
+		if (!writtenRecorders.add(recorder)) return null
+		return try {
+			store.write(withDispatcherArm(scope, snapshot).copy(example = example))
+		} catch (e: IOException) {
+			logger.error(e) { "Failed to persist the stalled run ${recorder.runId}" }
+			null
 		}
 	}
 
@@ -231,9 +304,11 @@ object DispatcherRunSummaries {
 	 *
 	 * ## Only NATURAL_COMPLETION is adjusted
 	 *
-	 * [RunEndCause.MANUAL_STOP], [RunEndCause.TERMINATED_EARLY], [RunEndCause.TIMEOUT_ABORT] and
-	 * [RunEndCause.CRASH] already say something more specific about why the run ended, and all four
-	 * already yield `completedNaturally = false`. Overwriting them would lose information and gain
+	 * [RunEndCause.MANUAL_STOP], [RunEndCause.TERMINATED_EARLY], [RunEndCause.TIMEOUT_ABORT],
+	 * [RunEndCause.CRASH], [RunEndCause.PROCESS_FAILED], [RunEndCause.ENGINE_RETRY_BOUND],
+	 * [RunEndCause.ENGINE_STALLED] and [RunEndCause.DISPATCHER_IDLE] (Issue #1485) already say
+	 * something more specific about why the run ended, and all of them already yield
+	 * `completedNaturally = false`. Overwriting them would lose information and gain
 	 * nothing.
 	 *
 	 * A short run that had no time to complete a journey is reported as starved, which is the
@@ -325,7 +400,15 @@ object DispatcherRunSummaries {
 	private fun withDispatcherArm(
 		scope: Scope,
 		snapshot: DispatcherRunSnapshot
-	): DispatcherRunSnapshot = if (wiresDispatcher(scope)) snapshot else snapshot.copy(arm = DispatcherArm.NO_DISPATCHER)
+	): DispatcherRunSnapshot =
+		if (wiresDispatcher(scope)) {
+			snapshot
+		} else {
+			snapshot.copy(
+				arm = DispatcherArm.NO_DISPATCHER,
+				commandSource = CommandSource.forArm(DispatcherArm.NO_DISPATCHER, snapshot.params.model)
+			)
+		}
 
 	/**
 	 * Whether the run owned by [scope] wired a dispatcher: a dispatcher agent, or a capacity
@@ -353,4 +436,40 @@ object DispatcherRunSummaries {
 	 * bounded by the number of runs in one process.
 	 */
 	private val writtenRecorders = ConcurrentHashMap.newKeySet<DispatcherRunRecorder>()
+
+	/**
+	 * The run-end accounting of [finishAndPersist], once per [DispatcherRunRecorder] (PR #1518
+	 * review, first finding). The railway outcome and the counted automatics the run-end path adds
+	 * are accumulators — unlike the recorder's counters they have no one-shot semantics of their
+	 * own — and several lifecycle paths may call [finishAndPersist] for the same recorder: the two
+	 * racing callers would otherwise both add the C1-C6 rows before either `finish()` freezes the
+	 * snapshot, doubling the persisted values.
+	 *
+	 * [lock] serialises the accounting and the `finish()` it freezes with, so the second caller
+	 * never freezes a snapshot without the first caller's rows: it enters the critical section
+	 * after the first one released it, sees [accounted], and only reads the frozen snapshot. The
+	 * flag is read and written only under [lock].
+	 *
+	 * Keyed on the recorder instance, like [writtenRecorders], and for the same reasons: the
+	 * instance is the run's real identity, the id is only its label. It is keyed by **identity** —
+	 * an [IdentityHashMap] — and not a `ConcurrentHashMap`: a test-double recorder (a relaxed
+	 * MockK in `FrameDispatcherMetricsLogTest`) records every intercepted call, so a lookup that
+	 * called the key's `hashCode` would leave an unverified `hashCode` in that recording and fail
+	 * its `confirmVerified`; identity hashing never reaches the key's own methods. The map is
+	 * guarded by its own monitor, which is taken and released around the lookup only, never nested
+	 * with [RunEndAccounting.lock]. Growth is bounded by the number of runs in one process.
+	 */
+	private class RunEndAccounting {
+		val lock = Any()
+
+		var accounted = false
+	}
+
+	private val runEndAccountings: MutableMap<DispatcherRunRecorder, RunEndAccounting> = IdentityHashMap()
+
+	/** The run-end accounting holder of [recorder], created under the map's monitor on first use. */
+	private fun runEndAccountingFor(recorder: DispatcherRunRecorder): RunEndAccounting =
+		synchronized(runEndAccountings) {
+			runEndAccountings.getOrPut(recorder) { RunEndAccounting() }
+		}
 }

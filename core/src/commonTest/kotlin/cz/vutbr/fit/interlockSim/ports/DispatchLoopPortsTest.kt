@@ -37,7 +37,7 @@ class DispatchLoopPortsTest {
 
 	@Test
 	fun `getQueuedTrains returns list from the observation provider`() {
-		val expected = listOf(QueuedTrainObservation("Train #1", "inout_A"))
+		val expected = listOf(QueuedTrainObservation("Train #1", "inout_A", "inout_B"))
 		val port = DefaultDispatchLoopSensorPort { makeObservation(queuedTrains = expected) }
 
 		assertThat(port.getQueuedTrains()).isSameInstanceAs(expected)
@@ -72,16 +72,16 @@ class DispatchLoopPortsTest {
 	@Test
 	fun `per-field accessor reads the latest observation on each call`() {
 		var callCount = 0
-		val obs1 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T1", "A")))
-		val obs2 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T2", "B")))
+		val obs1 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T1", "A", "B")))
+		val obs2 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T2", "B", "A")))
 		val port =
 			DefaultDispatchLoopSensorPort {
 				callCount++
 				if (callCount == 1) obs1 else obs2
 			}
 
-		assertThat(port.getQueuedTrains()).isEqualTo(listOf(QueuedTrainObservation("T1", "A")))
-		assertThat(port.getQueuedTrains()).isEqualTo(listOf(QueuedTrainObservation("T2", "B")))
+		assertThat(port.getQueuedTrains()).isEqualTo(listOf(QueuedTrainObservation("T1", "A", "B")))
+		assertThat(port.getQueuedTrains()).isEqualTo(listOf(QueuedTrainObservation("T2", "B", "A")))
 	}
 
 	// ── snapshot() atomicity contract (Critical #1 / #3) ──────────────────────
@@ -89,7 +89,7 @@ class DispatchLoopPortsTest {
 	@Test
 	fun `snapshot returns all three fields from a single provider invocation`() {
 		var calls = 0
-		val queued = listOf(QueuedTrainObservation("T1", "A"))
+		val queued = listOf(QueuedTrainObservation("T1", "A", "B"))
 		val inner = listOf(makeBlockInput("k1", "zA"))
 		val outer = listOf(makeBlockInput("kA", "doA1"))
 		val port =
@@ -114,7 +114,7 @@ class DispatchLoopPortsTest {
 		// them. This is intentional per-field-only atomicity; callers needing cross-field
 		// consistency must use snapshot().
 		var tick = 0
-		val tick0 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T0", "A")))
+		val tick0 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T0", "A", "B")))
 		val tick1 = makeObservation(innerBlockInputs = listOf(makeBlockInput("k1", "zA")))
 		val port =
 			DefaultDispatchLoopSensorPort {
@@ -124,7 +124,7 @@ class DispatchLoopPortsTest {
 			}
 
 		// First accessor sees tick 0's queue; second sees tick 1's inner inputs — different ticks.
-		assertThat(port.getQueuedTrains()).isEqualTo(listOf(QueuedTrainObservation("T0", "A")))
+		assertThat(port.getQueuedTrains()).isEqualTo(listOf(QueuedTrainObservation("T0", "A", "B")))
 		assertThat(port.getInnerBlockInputs()).isEqualTo(listOf(makeBlockInput("k1", "zA")))
 	}
 
@@ -134,7 +134,7 @@ class DispatchLoopPortsTest {
 		// the returned bundle's fields all belong to the SAME tick (here tick 0), so the
 		// innerBlockInputs that were absent in tick0 read back empty alongside tick0's queue.
 		var tick = 0
-		val tick0 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T0", "A")))
+		val tick0 = makeObservation(queuedTrains = listOf(QueuedTrainObservation("T0", "A", "B")))
 		val tick1 = makeObservation(innerBlockInputs = listOf(makeBlockInput("k1", "zA")))
 		val port =
 			DefaultDispatchLoopSensorPort {
@@ -145,7 +145,7 @@ class DispatchLoopPortsTest {
 
 		val s = port.snapshot()
 
-		assertThat(s.queuedTrains).isEqualTo(listOf(QueuedTrainObservation("T0", "A")))
+		assertThat(s.queuedTrains).isEqualTo(listOf(QueuedTrainObservation("T0", "A", "B")))
 		// tick0 had no innerBlockInputs — atomicity means we see tick0's emptiness, not tick1's data.
 		assertThat(s.innerBlockInputs).isEmpty()
 	}
@@ -167,7 +167,7 @@ class DispatchLoopPortsTest {
 		// lists of that observation, by reference. A regression that drops either field or fills
 		// in a default instead shows up as tick 0 or the EMPTY sentinel here.
 		val hookSnapshot = emptySnapshot(42.0)
-		val queued = listOf(QueuedTrainObservation("T1", "A"))
+		val queued = listOf(QueuedTrainObservation("T1", "A", "B"))
 		val port =
 			DefaultDispatchLoopSensorPort { makeObservation(queuedTrains = queued, tick = 7L, snapshot = hookSnapshot) }
 
@@ -186,7 +186,7 @@ class DispatchLoopPortsTest {
 		// `fun interface`, so callers may supply a lambda instead of an object expression.
 		val snapshot =
 			DispatchLoopSnapshot(
-				queuedTrains = listOf(QueuedTrainObservation("T1", "A")),
+				queuedTrains = listOf(QueuedTrainObservation("T1", "A", "B")),
 				innerBlockInputs = emptyList(),
 				outerBlockInputs = emptyList()
 			)

@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
@@ -266,7 +267,7 @@ class KoogAgentPlanAdapterTest {
 			silentCycleOutcome(
 				observationWithPerceptions(
 					mapOf("t1" to 5.0),
-					unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A"))
+					unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B"))
 				),
 				fallback
 			)
@@ -536,7 +537,7 @@ class KoogAgentPlanAdapterTest {
 		val recorded = mutableListOf<TickRecord>()
 		val nonIdleObservation =
 			observationWithQueue(
-				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A")),
+				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
 				approvedTrainCount = 0
 			)
 		val planAdapter = adapter(koogAgent, fallback)
@@ -654,7 +655,7 @@ class KoogAgentPlanAdapterTest {
 		}
 		val observation =
 			observationWithQueue(
-				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A")),
+				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
 				approvedTrainCount = 0
 			)
 
@@ -984,11 +985,11 @@ class KoogAgentPlanAdapterTest {
 		val planAdapter = adapter(koogAgent, fallback, commandQueue = commandQueue, circuitBreaker = breaker)
 
 		val result1 = runBlocking { planAdapter.plan(observationAt(1.0)) }
-		commandQueue.postAll(result1)
+		commandQueue.postAll(result1, ActionAuthor.LLM)
 		val tick1 = correlationMap.correlate(result1.single())?.tickIndex
 
 		val result2 = runBlocking { planAdapter.plan(observationAt(2.0)) }
-		commandQueue.postAll(result2)
+		commandQueue.postAll(result2, ActionAuthor.LLM)
 		val tick2 = correlationMap.correlate(result2.single())?.tickIndex
 
 		assertThat(tick1).isNotNull()

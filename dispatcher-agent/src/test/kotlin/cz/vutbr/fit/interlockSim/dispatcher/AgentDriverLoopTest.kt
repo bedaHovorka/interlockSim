@@ -14,13 +14,21 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isLessThan
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Unit tests for [AgentDriverLoop] (Issue #847 round 4, finding R4-2).
@@ -69,6 +77,73 @@ class AgentDriverLoopTest {
 		assertThat(cycles, "cycles run").isEqualTo(3)
 		assertThat(loop.stoppedByFailures, "stoppedByFailures").isFalse()
 		assertThat(loop.failureCount, "failureCount").isEqualTo(0)
+	}
+
+	/** Issue #1531: the run-start work (the model-profile read) completes before the first cycle. */
+	@Test
+	@DisplayName("beforeFirstCycle runs once, before the first cycle")
+	fun beforeFirstCycleRunsBeforeTheFirstCycle() {
+		val events = mutableListOf<String>()
+		var cycles = 0
+		val loop =
+			AgentDriverLoop(
+				isActive = { cycles < 2 },
+				runCycle = {
+					cycles++
+					events += "cycle"
+					true
+				},
+				beforeFirstCycle = { events += "before" }
+			)
+
+		runBlocking { loop.run() }
+
+		assertThat(events).isEqualTo(listOf("before", "cycle", "cycle"))
+	}
+
+	/** Issue #1531: a run stopped before its first cycle still waits for the run-start work. */
+	@Test
+	@DisplayName("beforeFirstCycle runs even when the loop is inactive from the start")
+	fun beforeFirstCycleRunsWhenInactive() {
+		var before = 0
+		val loop = AgentDriverLoop(isActive = { false }, runCycle = { true }, beforeFirstCycle = { before++ })
+
+		runBlocking { loop.run() }
+
+		assertThat(before, "beforeFirstCycle calls").isEqualTo(1)
+		assertThat(loop.cycleCount, "cycles").isEqualTo(0L)
+	}
+
+	/**
+	 * Issue #1531 review: the driver waits for the model-profile read with the suspending
+	 * [ModelProfileHolder.await], so cancelling the driver ends the wait at once instead of after
+	 * the read's bound.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a driver cancelled while it waits for the model-profile read stops waiting quickly")
+	fun cancelledDriverStopsWaitingForTheRead() {
+		val release = CountDownLatch(1)
+		val entered = CountDownLatch(1)
+		val holder = ModelProfileHolder()
+		holder.start("qwen2.5:7b-instruct") { tag ->
+			entered.countDown()
+			// Bounded so a failed assert cannot leave the daemon reader spinning behind the latch.
+			release.await(5_000L, TimeUnit.MILLISECONDS)
+			ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null)
+		}
+		val loop = AgentDriverLoop(isActive = { true }, runCycle = { true }, beforeFirstCycle = holder::await)
+
+		runBlocking {
+			val driver = launch(Dispatchers.Default) { loop.run() }
+			assertThat(entered.await(5, TimeUnit.SECONDS), "the read reached the source").isTrue()
+			val cancelledAt = System.nanoTime()
+			driver.cancelAndJoin()
+			val millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelledAt)
+			assertThat(millis, "cancel-to-join in ms").isLessThan(1_000L)
+		}
+		assertThat(loop.cycleCount, "cycles").isEqualTo(0L)
+		release.countDown()
 	}
 
 	@Test

@@ -9,19 +9,22 @@
  */
 package cz.vutbr.fit.interlockSim.ports
 
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.RouteChainState
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
+import cz.vutbr.fit.interlockSim.sim.ApprovesTrains
+import cz.vutbr.fit.interlockSim.sim.ProvidesDispatchLoopObservation
 import cz.vutbr.fit.interlockSim.sim.resolveEndpoint
-import cz.vutbr.fit.interlockSim.sim.toRouteResponse
-import cz.vutbr.fit.interlockSim.sim.unresolvedEndpointDenial
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import cz.vutbr.fit.interlockSim.util.cellsByName
+import cz.vutbr.fit.interlockSim.util.switchesByStableName
+import cz.vutbr.fit.interlockSim.xml.GeneratedElementName
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val logger = KotlinLogging.logger {}
@@ -41,9 +44,13 @@ private val logger = KotlinLogging.logger {}
  * [DefaultNetworkPerceptionPort].  All cached objects are stable for the lifetime of a
  * simulation context; no element is added or removed at runtime.
  *
- * The `requestRoute` method maps directly to
- * [PathReservationService.reservePath] with the located [DynamicInOut] objects as
- * endpoints.  `releaseRouteDetailed` maps to [PathReservationService.releasePathDetailed], and
+ * The `requestRoute` method has one body, `reserveByEndpoints` (Issue #1459, SP3.1 #1456 Q1; the
+ * four-argument member since Issue #1465): it
+ * checks the train name, resolves both endpoint names with this port's own index
+ * ([resolveEndpoint] over the InOut and semaphore caches, InOut first) and calls
+ * [PathReservationService.reservePath] with the located separators. Every caller -- the
+ * dispatcher-agent stack, [cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher] and
+ * `:fast-sim` -- runs that same code from the name to the kernel.  `releaseRouteDetailed` maps to [PathReservationService.releasePathDetailed], and
  * `releaseRoute` reduces its result to a Boolean.  Switch and
  * signal commands mutate the respective dynamic wrapper's property directly (same pattern
  * used by the interlocking and dispatcher logic in [ShuntingLoop]).
@@ -56,19 +63,17 @@ private val logger = KotlinLogging.logger {}
  *
  * ## Thread-safety
  *
- * Not thread-safe.  All calls must originate from the single kDisco simulation thread.
+ * Not thread-safe.  All calls must originate from the single kDisco simulation thread
+ * (SP3.1 #1456 Q9): at the control-step drain, inside a kDisco process, or in teardown. Its
+ * production callers of [requestRoute] are the three appliers `DispatchDecisionApplier`
+ * (`:dispatcher-agent`), `applyDecision` (`SynchronousDispatcherWiring`) and
+ * `applyToolDrivenToActuator` (`ToolDrivenDecisions`), each at the drain; `TargetSelectionSingleEntryTest`
+ * pins that set. The routing thread and the dispatcher thread never call this port: they post
+ * commands.
  *
  * @param env The simulation environment providing element lookups and routing services.
  * @param pathReservationService Path reservation service (defaults to
  *   `env.getRoutingServices().getPathReservationService()`); injectable for testing.
- * @param interlockingFacade SP3.5 (Issue #573): when non-null, [requestRoute] is routed
- *   through the interlocking safety kernel as the **single chokepoint** protecting all
- *   callers (Koog tools arriving via `ActuatorCommandQueue` (`:dispatcher-agent`),
- *   [cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher],
- *   `DispatchDecisionApplier` (`:dispatcher-agent`)).
- *   When `null` (default), falls back to the legacy direct
- *   [PathReservationService.reservePath] path — used by `:fast-sim` and tests that run
- *   without Koin DI. Production wiring always provides the facade.
  *
  * @see NetworkActuatorPort
  * @see DefaultNetworkPerceptionPort
@@ -77,8 +82,7 @@ private val logger = KotlinLogging.logger {}
 class DefaultNetworkActuatorPort(
 	private val env: SimulationEnvironment,
 	private val pathReservationService: PathReservationService =
-		env.getRoutingServices().getPathReservationService(),
-	private val interlockingFacade: InterlockingFacade? = null
+		env.getRoutingServices().getPathReservationService()
 ) : NetworkActuatorPort {
 	// ── Caches built once at construction ─────────────────────────────────
 
@@ -96,145 +100,95 @@ class DefaultNetworkActuatorPort(
 
 	// ── NetworkActuatorPort ───────────────────────────────────────────────
 
+	/** Resolves a [RouteRecheck]'s names; its sectionId index is built on the first recheck only (Issue #1465). */
+	private val preconditionResolver by lazy { RoutePreconditionResolver(env, switchByName) }
+
+	/** The one body of both `requestRoute` forms: `null` [recheck] is today's request (Issue #1465). */
 	override fun requestRoute(
 		trainName: String,
 		fromEndpointName: String,
-		toEndpointName: String
+		toEndpointName: String,
+		recheck: RouteRecheck?
 	): RouteRequestResult {
 		require(trainName.isNotBlank()) { "trainName must be non-blank" }
-
-		// SP3.5: route through the interlocking safety kernel when wired in production. An endpoint
-		// name that does not resolve comes back as a DenialCause.UnresolvedEndpoint denial on both
-		// branches (Issue #973); only a blank train name throws.
-		val response =
-			interlockingFacade?.requestRouteByEndpoints(trainName, fromEndpointName, toEndpointName)
-				?: reserveWithoutFacade(trainName, fromEndpointName, toEndpointName)
-		return when (response) {
-			is InterlockingFacade.RouteResponse.Granted ->
-				RouteRequestResult.Reserved(
-					trainName = trainName,
-					blocksCount = response.lockedRoute.blocks.size
-				)
-			is InterlockingFacade.RouteResponse.Denied ->
-				classifyDenial(trainName, fromEndpointName, toEndpointName, response)
-		}
+		return reserveByEndpoints(trainName, fromEndpointName, toEndpointName, recheck)
 	}
 
 	/**
-	 * Legacy path (no facade), used by the `:fast-sim` native binary and tests that run without Koin
-	 * DI: resolves both endpoints and calls [PathReservationService.reservePath] directly.
-	 */
-	private fun reserveWithoutFacade(
-		trainName: String,
-		fromEndpointName: String,
-		toEndpointName: String
-	): InterlockingFacade.RouteResponse {
-		val from =
-			resolveEndpoint(fromEndpointName, inOutByName, semaphoreByName)
-				?: return unresolvedEndpointDenial(fromEndpointName)
-		val to =
-			resolveEndpoint(toEndpointName, inOutByName, semaphoreByName)
-				?: return unresolvedEndpointDenial(toEndpointName)
-		return pathReservationService
-			.reservePath(trainName, from, to)
-			.toRouteResponse(trainName, fromEndpointName, toEndpointName)
-	}
-
-	/**
-	 * The **one** mapping across the facade → port boundary (Issue #968, owner ruling D7): translates
-	 * an [InterlockingFacade.RouteResponse.Denied] into its [RouteRequestResult]. Both branches of
-	 * [requestRoute] go through it, so one kernel outcome always classifies the same way.
+	 * The one body of [requestRoute] (Issue #1459, SP3.1 #1456 Q1). In order:
 	 *
-	 * The `when` branches on [InterlockingFacade.RouteResponse.DenialCause] with no `else`, so a new
-	 * cause is a compile error here rather than a silent collapse (the defect Issue #834 task
-	 * alpha-7a fixed).
-	 *
-	 * @since Issue #834 (SP2c.11 — Goal 10, task alpha-7a)
+	 * 1. **Train check** (ADR part 1b open point O2, owner ruling O6): a train the main process does
+	 *    not know, approved or queued, gets [RouteRequestResult.UnknownTrain] and nothing is
+	 *    reserved, so no route can get a phantom owner. It is a result, never a `require`: the
+	 *    synchronous `applyDecision` drops an [IllegalArgumentException] silently. See
+	 *    [isKnownTrain] for when the check is skipped.
+	 * 2. **Endpoints:** both names are resolved with this port's index ([resolveEndpoint], InOut
+	 *    first); a name that resolves to nothing is [RouteRequestResult.UnresolvedEndpoint] (Issue
+	 *    #973) and the kernel is not asked.
+	 * 3. **Kernel:** with no [recheck], [PathReservationService.reservePath], exactly today's call. With one
+	 *    (Issue #1465), its names are resolved first ([RoutePreconditionResolver]; a name that fails is a
+	 *    fail-closed [RouteRequestResult.PreconditionChanged] and the kernel is not asked), then
+	 *    [PathReservationService.reservePlannedPath].
+	 * 4. The one exhaustive mapping `toRouteRequestResult` (Issues #968, #1464), which attaches the typed
+	 *    denial.
 	 */
-	private fun classifyDenial(
+	private fun reserveByEndpoints(
 		trainName: String,
 		fromEndpointName: String,
 		toEndpointName: String,
-		response: InterlockingFacade.RouteResponse.Denied
-	): RouteRequestResult =
-		when (val cause = response.cause) {
-			is InterlockingFacade.RouteResponse.DenialCause.NoPath -> {
-				logger.debug { "requestRoute: no topology path $fromEndpointName → $toEndpointName" }
-				RouteRequestResult.NoRouteExists(fromEndpointName, toEndpointName)
+		recheck: RouteRecheck?
+	): RouteRequestResult {
+		if (isKnownTrain(trainName) == false) {
+			logger.warn {
+				"requestRoute: unknown train '$trainName' ($fromEndpointName → $toEndpointName): " +
+					"neither approved nor queued, nothing reserved"
 			}
-			is InterlockingFacade.RouteResponse.DenialCause.AllPathsBlocked -> {
-				logger.debug {
-					"requestRoute: all paths blocked $fromEndpointName → $toEndpointName " +
-						"(attempted: ${cause.attemptedPaths})"
-				}
-				RouteRequestResult.AllPathsBlocked(cause.attemptedPaths)
-			}
-			is InterlockingFacade.RouteResponse.DenialCause.Conflict -> {
-				logger.warn {
-					"requestRoute: conflict reserving $fromEndpointName → $toEndpointName for " +
-						"$trainName — block '${cause.blockName ?: "unnamed"}' " +
-						"owned by '${cause.existingOwner}'"
-				}
-				RouteRequestResult.Conflict(
-					blockName = cause.blockName,
-					existingOwner = cause.existingOwner
-				)
-			}
-			is InterlockingFacade.RouteResponse.DenialCause.NonContiguousStart -> {
-				// Issue #893 (task A-R1b): the reason is preserved verbatim -- the agent prompt
-				// renders it unchanged (AppliedOutcome.OriginNotContiguous).
-				logger.warn {
-					"requestRoute: non-contiguous origin for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${response.reason}"
-				}
-				RouteRequestResult.OriginNotContiguous(fromEndpointName, response.reason)
-			}
-			is InterlockingFacade.RouteResponse.DenialCause.UnresolvedEndpoint -> {
-				// Issue #973: the refusal never reached pathfinding, so it is not "no topological
-				// path" -- name the endpoint the caller has to correct instead.
-				logger.warn {
-					"requestRoute: unresolved endpoint '${cause.endpointName}' for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${response.reason}"
-				}
-				RouteRequestResult.UnresolvedEndpoint(cause.endpointName)
-			}
-			is InterlockingFacade.RouteResponse.DenialCause.ConditionFailed -> {
-				// A four-condition requestRoute refusal (Issue #834 review finding #2): the kernel
-				// denied before/without a reservation-service outcome, so there is no candidate-path
-				// count and no owning train — but the retryability flag is meaningful
-				// (a block occupied by another train is transient; an empty route is permanent).
-				// Preserve the flag rather than collapsing onto NoRouteExists (which would mislabel
-				// transient contention as permanent) or AllPathsBlocked (which would invent a count).
-				if (cause.retryable) {
-					logger.warn {
-						"requestRoute: four-condition refusal (transient) for $trainName " +
-							"($fromEndpointName → $toEndpointName): ${response.reason}"
-					}
-				} else {
-					logger.warn {
-						"requestRoute: four-condition refusal (permanent) for $trainName " +
-							"($fromEndpointName → $toEndpointName): ${response.reason}"
-					}
-				}
-				RouteRequestResult.ConditionFailed(response.reason, cause.retryable)
-			}
-			is InterlockingFacade.RouteResponse.DenialCause.GeometricallyImpossible -> {
-				// Issue #903: a permanent geometric impossibility; the reason is preserved verbatim.
-				logger.warn {
-					"requestRoute: geometrically impossible route for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${cause.reason}"
-				}
-				RouteRequestResult.GeometricallyImpossible(cause.reason)
-			}
-			is InterlockingFacade.RouteResponse.DenialCause.DivergesFromHeldRoute -> {
-				// Issue #1066: the reason is preserved.
-				logger.warn {
-					"requestRoute: route diverges from the held route for $trainName " +
-						"($fromEndpointName → $toEndpointName): ${cause.reason}"
-				}
-				RouteRequestResult.DivergesFromHeldRoute(cause.heldTarget, cause.reason)
-			}
+			return RouteRequestResult.UnknownTrain(trainName)
 		}
+		val from =
+			resolveEndpoint(fromEndpointName, inOutByName, semaphoreByName)
+				?: return unresolvedEndpointResult(trainName, fromEndpointName, toEndpointName, fromEndpointName)
+		val to =
+			resolveEndpoint(toEndpointName, inOutByName, semaphoreByName)
+				?: return unresolvedEndpointResult(trainName, fromEndpointName, toEndpointName, toEndpointName)
+		if (recheck == null) {
+			return pathReservationService
+				.reservePath(trainName, from, to)
+				.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
+		}
+		return when (val resolution = preconditionResolver.resolve(trainName, fromEndpointName, toEndpointName, recheck)) {
+			is PreconditionResolution.Refused -> resolution.result
+			is PreconditionResolution.Resolved ->
+				pathReservationService
+					.reservePlannedPath(trainName, from, to, resolution.planned)
+					.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
+		}
+	}
+
+	/**
+	 * Whether the main process knows [trainName] as approved ([ApprovesTrains.getApprovedTrains])
+	 * or queued ([ProvidesDispatchLoopObservation.latestDispatchLoopSnapshot], the interface lookup
+	 * `MainProcessDispatchLoopSensorPort` uses, so this port names no loop class); `null` when there
+	 * is nothing to check against:
+	 * [env] is not a [DefaultSimulationContext], it has no main process yet, or the main process
+	 * keeps neither list. A `null` skips the check, per the Issue #1459 owner ruling; note the
+	 * intended difference from `RequestRouteTool.knownTrainIds`, which refuses to validate against
+	 * a single missing-source list. No production main process with exactly one list reaches
+	 * these appliers.
+	 *
+	 * The queued list is the one the loop published at the start of its current iteration, the
+	 * list every dispatcher decides from; a train it approved since then is in the approved list.
+	 * The synchronous rule-based wiring decides against the live queue at its drain step, one step
+	 * ahead of that snapshot: a train queued inside the gap gets [RouteRequestResult.UnknownTrain]
+	 * for that tick and is retried next tick (fail-closed, nothing reserved).
+	 */
+	private fun isKnownTrain(trainName: String): Boolean? {
+		val mainProcess = (env as? DefaultSimulationContext)?.mainProcess ?: return null
+		val approved = (mainProcess as? ApprovesTrains)?.getApprovedTrains()
+		val queued = (mainProcess as? ProvidesDispatchLoopObservation)?.latestDispatchLoopSnapshot()?.queuedTrains
+		if (approved == null && queued == null) return null
+		return approved.orEmpty().any { it.name == trainName } || queued.orEmpty().any { it.trainId == trainName }
+	}
 
 	override fun releaseRoute(trainName: String): Boolean = releaseRouteDetailed(trainName).anyReleased
 
@@ -261,8 +215,43 @@ class DefaultNetworkActuatorPort(
 		// the deferral, as before; a repeat is refused the same way until the head has moved on.
 		return RouteRelease(
 			anyReleased = release.released.isNotEmpty() || release.deferred.isNotEmpty() || hadClearedSignals,
-			deferredBlockIds = release.deferred.map { BlockIdentity.stableBlockId(it) }
+			deferredBlockIds = release.deferred.map { BlockIdentity.stableBlockId(it) },
+			// Issue #1476: what the release really changed, for the counted automatics; the refusal above
+			// reports `anyReleased` and changes nothing.
+			changedState = release.changedState,
+			// Issue #1258: only the refusal is a denial; a deferral or a partial release is a partial act.
+			refused = if (release.refused) releaseRefusedDenial(trainName, release.refusedAt) else null
 		)
+	}
+
+	/**
+	 * See [NetworkActuatorPort.releaseRouteById]; the kernel side is
+	 * [PathReservationService.releaseRouteChain] (Issue #1469 PR-B, ruling R3.2). A malformed id is
+	 * [ReleasedRouteState.UNKNOWN] without reaching the kernel.
+	 */
+	override fun releaseRouteById(routeId: String): RouteRelease {
+		require(routeId.isNotBlank()) { "routeId must be non-blank" }
+		val seq = RouteIds.parse(routeId) ?: return RouteRelease(false, emptyList(), routeState = ReleasedRouteState.UNKNOWN)
+		val chain = pathReservationService.releaseRouteChain(seq)
+		val chainRouteIds = chain.chainIds.map(RouteIds::format)
+		return when (chain.state) {
+			RouteChainState.UNKNOWN_ROUTE ->
+				RouteRelease(false, emptyList(), chainRouteIds = chainRouteIds, routeState = ReleasedRouteState.UNKNOWN)
+			RouteChainState.ENTERED ->
+				RouteRelease(false, emptyList(), chainRouteIds = chainRouteIds, routeState = ReleasedRouteState.ENTERED)
+			RouteChainState.LIVE -> {
+				val release = chain.release
+				RouteRelease(
+					anyReleased = release.released.isNotEmpty() || release.deferred.isNotEmpty() || release.signalsReset > 0,
+					deferredBlockIds = release.deferred.map { BlockIdentity.stableBlockId(it) },
+					changedState = release.changedState,
+					// Only the refusal is a denial; a deferral is a partial act (#1463 Q4).
+					refused = if (release.refused) routeReleaseRefusedDenial(routeId, chain) else null,
+					chainRouteIds = chainRouteIds,
+					routeState = ReleasedRouteState.LIVE
+				)
+			}
+		}
 	}
 
 	override fun setSwitchPosition(
@@ -342,8 +331,13 @@ class DefaultNetworkActuatorPort(
 		env.getRailWayNetGrid().cellsByName<DynamicRailSemaphore> { it.name }
 
 	/**
-	 * Scans the grid once to build a name→switch index.
+	 * Scans the grid once to build a name→switch index ([switchesByStableName]). A switch loaded
+	 * from XML always has a name (the reader generates one for an unnamed switch); a switch of a
+	 * context built in code may be blank and is then addressed by the same generated form,
+	 * [GeneratedElementName.switchName] (Issue #1473). A generated name that meets the name of
+	 * another NodeCell never reaches this index: `DefaultSimulationContext.fromEditingContext`
+	 * rejects such a network (Issue #1534). Duplicate explicit names keep the last-wins order, the
+	 * documented contract of the index.
 	 */
-	private fun buildSwitchCache(): Map<String, DynamicRailSwitch> =
-		env.getRailWayNetGrid().cellsByName<DynamicRailSwitch> { it.name }
+	private fun buildSwitchCache(): Map<String, DynamicRailSwitch> = env.getRailWayNetGrid().switchesByStableName().toMap()
 }

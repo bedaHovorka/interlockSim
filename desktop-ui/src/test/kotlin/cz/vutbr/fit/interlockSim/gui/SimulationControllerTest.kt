@@ -16,8 +16,13 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import cz.vutbr.fit.interlockSim.testutil.pacedGapNanos
@@ -34,6 +39,7 @@ import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.SwingUtilities
+import kotlin.coroutines.cancellation.CancellationException
 import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationController
 
 /**
@@ -345,6 +351,177 @@ class SimulationControllerTest {
 
 		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
 		assertThat(controller.lastStopWasNatural).isTrue()
+	}
+
+	// ── lastRunFailure (Issue #1112: a GUI run a process failure ended) ──────
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that ended with a ProcessFailedException keeps it as the last run failure")
+	fun processFailureIsKeptAsTheLastRunFailure() {
+		val completedLatch = CountDownLatch(1)
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		every { context.run(ofType<CoreSimulationController>()) } throws failure
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunFailure).isSameInstanceAs(failure)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run-end cancellation that carries a process failure as suppressed records PROCESS_FAILED")
+	fun runEndCancellationCarryingAProcessFailureIsProcessFailed() {
+		val completedLatch = CountDownLatch(1)
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		// As endRun does when a run-end listener cancels after the run failed (Issue #1324).
+		val cancellation = CancellationException("run-end cancellation injected by the test").apply { addSuppressed(failure) }
+		every { context.run(ofType<CoreSimulationController>()) } throws cancellation
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunFailure).isSameInstanceAs(failure)
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastStopWasNatural, controller.lastRunFailure))
+			.isEqualTo(RunEndCause.PROCESS_FAILED)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that ended on its own without a failure has no last run failure")
+	fun naturalFinishHasNoLastRunFailure() {
+		val completedLatch = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers { /* returns immediately */ }
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunFailure).isNull()
+	}
+
+	// ── the stop()-after-failure race (PR #1518 review) ───────────────────────
+
+	/**
+	 * PR #1518 review, second finding: `stop()` can run after the simulation thread has already
+	 * failed but before the monitor thread publishes the `STOPPED` transition — the runner is still
+	 * installed although [SimulationRunner.isRunning] is false. In that state the runner's
+	 * [SimulationRunner.lastFailure] already holds the [ProcessFailedException] (or
+	 * [cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException]), and the manual stop must
+	 * publish it as the run's failure — the cause the run JSON records — not wipe it to
+	 * [RunEndCause.MANUAL_STOP].
+	 *
+	 * The deterministic shape: the runner is started directly (not through
+	 * [SimulationController.start], so no monitor thread exists to publish the transition) and the
+	 * test waits for the simulation thread to fail and end before calling [SimulationController.stop].
+	 * That reproduces the review's exact interleaving — a failed runner, no published transition —
+	 * with no timing to lose.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a stop() after the simulation thread already failed keeps that run failure")
+	fun stopAfterSimThreadFailedKeepsTheRunFailure() {
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		every { context.run(ofType<CoreSimulationController>()) } throws failure
+
+		val runner = SimulationRunner(context)
+		val controller = createController()
+		controller.runner = runner // internal setter seam (Issue #1331): no monitor thread is launched
+		runner.start()
+		awaitRunnerFailedAndEnded(runner, failure)
+
+		controller.stop()
+
+		assertThat(controller.runner).isNull()
+		assertThat(controller.lastRunFailure, "captured run failure").isSameInstanceAs(failure)
+		assertThat(controller.lastStopWasNatural).isFalse()
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastStopWasNatural, controller.lastRunFailure))
+			.isEqualTo(RunEndCause.PROCESS_FAILED)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a genuine manual stop still records no last run failure")
+	fun genuineManualStopRecordsNoRunFailure() {
+		val started = CountDownLatch(1)
+		val blockSim = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			started.countDown()
+			blockSim.await(10, TimeUnit.SECONDS)
+		}
+
+		val runner = SimulationRunner(context)
+		val controller = createController()
+		controller.runner = runner
+		runner.start()
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+
+		controller.stop()
+		blockSim.countDown()
+
+		assertThat(controller.lastRunFailure).isNull()
+		assertThat(controller.lastStopWasNatural).isFalse()
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastStopWasNatural, controller.lastRunFailure))
+			.isEqualTo(RunEndCause.MANUAL_STOP)
+	}
+
+	/**
+	 * Pins the ordering the fix relies on: the failure is captured BEFORE
+	 * [SimulationController.stop] interrupts the runner, so the captured value — null, in this
+	 * test — is deterministic and independent of how far the interrupted thread has unwound when
+	 * stop() returns. The interrupt a manual stop issues can itself surface from the dying run as
+	 * a process failure and reach [SimulationRunner.lastFailure] after the stop; that one belongs
+	 * to a run the user stopped, and the transition must still record [RunEndCause.MANUAL_STOP].
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a failure the stop() interrupt surfaces afterwards does not record a failure")
+	fun interruptSurfacedFailureDoesNotTurnAManualStopIntoOne() {
+		val started = CountDownLatch(1)
+		val blockSim = CountDownLatch(1)
+		val interruptFailure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			started.countDown()
+			try {
+				blockSim.await(10, TimeUnit.SECONDS)
+			} catch (e: InterruptedException) {
+				// What the run's unwinding can surface when the interrupt lands inside it: a failure
+				// the failure lookup captures once the thread reaches SimulationRunner's own catch.
+				throw interruptFailure
+			}
+		}
+
+		val runner = SimulationRunner(context)
+		val controller = createController()
+		controller.runner = runner
+		runner.start()
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+
+		controller.stop()
+		awaitRunnerFailedAndEnded(runner, interruptFailure)
+
+		assertThat(controller.lastRunFailure).isNull()
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastStopWasNatural, controller.lastRunFailure))
+			.isEqualTo(RunEndCause.MANUAL_STOP)
+	}
+
+	private fun awaitRunnerFailedAndEnded(
+		runner: SimulationRunner,
+		failure: SimulationException?
+	) {
+		// Bounded wait for the simulation thread to fail and end: the runner writes lastFailure
+		// before its finally clears the sim thread, so an ended thread implies the captured failure
+		// is visible (it is @Volatile).
+		var waitedMillis = 0
+		while (runner.isRunning() && waitedMillis < 5_000) {
+			Thread.sleep(5)
+			waitedMillis += 5
+		}
+		assertThat(runner.isRunning(), "simulation thread ended").isFalse()
+		assertThat(runner.lastFailure, "runner holds the failure").isSameInstanceAs(failure)
 	}
 
 	// ── lastRunFinalPacedTime (PR #1430 review: the clock's final position) ───

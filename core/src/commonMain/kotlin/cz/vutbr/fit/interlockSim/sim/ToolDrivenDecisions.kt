@@ -135,7 +135,14 @@ fun DispatchDecision.applyToolDrivenToActuator(
 			}
 			val release = actuator.releaseRouteDetailed(trainName)
 			val released = release.anyReleased
-			if (release.deferred) {
+			val refused = release.refused
+			if (refused != null) {
+				// Issue #1258: a refusal changed nothing and a repeat changes nothing until the train moves,
+				// so it is not reported as a partial release.
+				toolDrivenLogger.info {
+					"$logPrefix: ReleaseRoute train '$trainName' refused (${refused.code}): ${refused.detail}"
+				}
+			} else if (release.deferred) {
 				toolDrivenLogger.info {
 					"$logPrefix: ReleaseRoute train '$trainName' only partly released -- approach locking kept " +
 						"${release.deferredBlockIds.joinToString(", ")} reserved (Issue #1050)"
@@ -202,7 +209,9 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 					"block '${result.blockName ?: "unnamed"}' owned by '${result.existingOwner}'"
 			}
 
-		is RouteRequestResult.NoRouteExists ->
+		// Issue #1464: an over-budget search has the outcome of no route.
+		is RouteRequestResult.NoRouteExists,
+		is RouteRequestResult.RouteSearchInconclusive ->
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute no route exists $fromEndpointName → $toEndpointName for $trainName"
 			}
@@ -218,13 +227,6 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 				"$logPrefix: RequestRoute origin not contiguous for $trainName — ${result.reason}"
 			}
 
-		is RouteRequestResult.ConditionFailed ->
-			toolDrivenLogger.warn {
-				"$logPrefix: RequestRoute four-condition refusal for $trainName " +
-					"($fromEndpointName → $toEndpointName${if (result.retryable) ", transient" else ", permanent"}): " +
-					result.reason
-			}
-
 		is RouteRequestResult.GeometricallyImpossible ->
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute geometrically impossible for $trainName — ${result.reason}"
@@ -234,6 +236,18 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute diverges from the held route for $trainName " +
 					"(held target ${result.heldTarget}) — ${result.reason}"
+			}
+
+		is RouteRequestResult.UnknownTrain ->
+			toolDrivenLogger.warn {
+				"$logPrefix: RequestRoute for unknown train '${result.trainName}' " +
+					"($fromEndpointName → $toEndpointName): neither approved nor queued"
+			}
+
+		// Issue #1465: a stale plan; this applier passes no precondition today.
+		is RouteRequestResult.PreconditionChanged ->
+			toolDrivenLogger.warn {
+				"$logPrefix: RequestRoute precondition changed for $trainName — ${result.denial.detail}"
 			}
 	}
 	return result

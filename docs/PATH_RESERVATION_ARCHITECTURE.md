@@ -86,10 +86,11 @@ Train requests path → Navigator finds routes → Service validates blocks
 - Provide atomic registration with all-or-nothing semantics
 - Hold switch claims and the merged `PathInfo` per train
 
-**Delegates:** the registry is a facade over three units, each owning its own maps.
+**Delegates:** the registry is a facade over four units, each owning its own maps.
 - `BlockOwnershipTable` - the train ↔ block mapping (`trainToBlocks` / `blockToTrain`) and the registration times the expiry reads
 - `SwitchOwnershipTable` - switch claims (`SwitchClaim`, including the flank marker) and stale-claim reclamation
 - `PathInfoStore` with `PathInfoMerger` - the per-train `PathInfo`, merged on every extension
+- `RouteStore` - the route records (Issue #1469), see below
 
 **Key Methods:**
 - `registerAtomic()` - Atomic registration with conflict detection
@@ -98,6 +99,36 @@ Train requests path → Navigator finds routes → Service validates blocks
 - `registerSwitches()` / `registerFlankSwitches()` / `reclaimStaleSwitchOwnership()` - Switch claims
 - `registerPathInfo()` / `restorePathInfo()` / `trimPathInfoToHeldBlocks()` / `canTrimPathInfoTo()` - PathInfo merge, snapshot restore and tail trimming
 - `expiredHoldings()` - Un-entered holdings older than the TTL, read by `DefaultReservationExpiry`
+- `heldRoutes()` / `heldRoute(id)` - The live route records (Issue #1469)
+
+**Route records (#1469):** every successful commit opens exactly one route record, from
+`CandidateCommitter.finalizePreparedCandidate` after `rollbackIfMergeAborted`, through
+`PathReservationRegistry.openRoute`. Its unit is the commit's newly reserved (`forwardBlocks`) blocks, so
+the route sets of a train partition its holding. Ids are `Long`, start at 1, rise in grant order and are
+never reused in the registry's life (`clear` keeps the counter); the ports show them as `R<n>`
+(`RouteIds`). The already-owned branch (`reserveAlreadyOwnedPath`) adds no block and opens no route
+(`ReservationResult.Success.routeId` is `null`). A try that ends as a refusal or a commit-internal
+rollback never reaches `openRoute`; the one post-success rollback, the bypass branch of
+`reservePathToAnyNextSemaphore`, gives its id back through `PathReservationRegistry.withdrawRoute`.
+Routes follow blocks, not `PathInfo`: they lose blocks only in `unregisterBlock`, `unregister` and
+`clear` (a route left without blocks is deleted), never through a `PathInfo` trim, merge or restore.
+`HeldRoute.entered` latches once the owner stands on a block of the route. The planning snapshot
+reads the records as `SimulationSnapshot.routes` and the cleared-signal owners, through
+`PathReservationService.signalClearedFor`, as `SimulationSnapshot.signalClearances`.
+
+**Release by route id (#1469 PR-B):** `PathReservationService.releaseRouteChain` (body
+`RouteReleaser.releaseRouteChain`, port `NetworkActuatorPort.releaseRouteById`) releases a route and every
+later route of the same train (the chain: each next route starts where the previous one ends) as one unit.
+An unknown id or a chain with an entered route changes nothing (`RouteChainState.UNKNOWN_ROUTE` /
+`ENTERED`). Unless the chain is the whole holding, one preflight requires that the `PathInfo` can be cut
+back to exactly the route's start (`pathInfoEndAfter(kept).boundary` is the route's `from` and
+`canTrimPathInfoTo` agrees); otherwise the release is refused (`PathRelease.refused`, `RELEASE_REFUSED` at
+the port) and changes nothing. Then the chain's signals go to STOP, newest route first; an approach-locked
+chain block or an open booking window defers the whole chain, else every chain block is freed. Unlike the
+release by train it never resets a block's `reservedFrom` signal and calls `resetClearedSemaphores` only
+when the chain is the whole holding (then the train's other recorded signals go to STOP last, so no proceed
+aspect stays lit for a train holding nothing), so the routes the train keeps keep their signals. No
+production caller yet (#1480, #1484).
 
 **Why Bidirectional?**
 - O(1) conflict detection via the block → train map
@@ -321,7 +352,7 @@ TrackReservationException (sealed class)
 | **AlreadyReservedConflict** | Block reserved from different separator (TOCTOU race) | Try next path in list | Low |
 | **InvalidStateTransition** | State machine violation (programming error) | Try next path, log error | Medium |
 | **RegistrationResult.Conflict** | Registry detects ownership conflict | Rollback blocks, return Conflict | Medium |
-| **NoPathExists** | No topological route (disconnected network) | Report to caller | High |
+| **NoPathExists** | No switch-legal route (none in the topology graph, or only switch-blind or reversal-only ones) | Report to caller | High |
 | **NonContiguousStart** | Start separator bounds none of the train's blocks (Issue #893, A-R1); will never succeed while the train stays where it is | Caller must request a different origin; do NOT retry the same start | High |
 | **GeometricallyImpossible** | The request can never succeed as asked: non-oriented start or end, or EVERY candidate failed geometrically (rear-facing START or END, unconfigurable switch; Issues #903, #937, #1188, #1200) | Caller must not retry the same request; a mix with a merely busy candidate stays `AllPathsBlocked` | High |
 | **DivergesFromHeldRoute** | Every candidate leaves the route the train already holds (Issue #1066) | Extend from the held target or cancel the route first | Medium |
@@ -404,7 +435,7 @@ when (val result = registry.registerAtomic(trainId, blocks)) {
 | G3 | A signal-config failure in `reservePath` Step 2g must undo any PARTIAL aspect write (START may be physically lit though `recordClearedSemaphore` never ran) via `resetSemaphoreSet` + `resetUnrecordedStartSignal`. | A5 | `CandidateCommitter.configureCandidateStartSignal`, undo in `CandidateCommitter.rollbackFailedStartSignalCandidate` (through `ClearedSignalLedger.resetCandidateSignals`); resets in `ClearedSignalLedger.resetSemaphoreSet` / `resetUnrecordedStartSignal` |
 | G4 | A route whose START semaphore faces AWAY from the requested direction must be rejected outright (a rear-facing START grants no proceed authority — a #566-class stall). Since Issue #1378 the rule is applied before any block, switch or signal is touched (Step 1.4), so it also refuses a switch-free reversal onto the train's own block (Praha `S9 -> S15` on `k6`, formerly granted by the already-owned early return) and an already-owned sub-route re-requested from a signal the train has passed (the SP2b.9 no-op re-issue, formerly `Success`). The screen fails open on an unresolvable pair and does not judge an InOut start. The reason names the signals or exits that do face the train (`none` when there are none). The Step 2g check and the already-owned SKIP arm stay as defence in depth; all three share one facing rule, `semaphoreFacesNextBlockOrOpen`. | A1, #1378 | `RouteCandidateScreen.rearFacingStartReason` / `screenRearFacingStarts` (`reservePath` Step 1.4); `RouteSignalConfigurator.configureStartSignal` (`StartSignalResult.RejectedG4`) |
 | G5 | `DispatchDecision.SetSignalAspect` carries an optional `trainName`; `DefaultNetworkActuatorPort.setSignalAspect` has an attributed 3-arg overload recording through the same single ledger — closing the tracking-contract hole for any future caller. (Attribution-only; no live behaviour change.) | A6 | PR #899 (squash `8082f900`) |
-| G6 | Every cleared signal — including ones written by external paths (`DefaultInterlockingFacade.clearSignal`, the facade's block-list `requestRoute`) — must be folded into the single service ledger (`recordExternalClearedSemaphore`) so a later `releasePath`/sweeper reset can find and drop it. | A6 | `PathReservationService.recordExternalClearedSemaphore`; impl `DefaultPathReservationService.recordExternalClearedSemaphore` (delegates to `ClearedSignalLedger`) |
+| G6 | Every cleared signal — including ones written by external paths (`DefaultNetworkActuatorPort.setSignalAspect`; until Issue #1460 also the deleted facade's `clearSignal` and block-list `requestRoute`) — must be folded into the single service ledger (`recordExternalClearedSemaphore`) so a later `releasePath`/sweeper reset can find and drop it. | A6 | `PathReservationService.recordExternalClearedSemaphore`; impl `DefaultPathReservationService.recordExternalClearedSemaphore` (delegates to `ClearedSignalLedger`) |
 | G7 | `releasePath` must reset a train's cleared signals BEFORE its `blocks.isEmpty()` early return, and `releaseRoute` must report truthfully (via `hasClearedSignals`) when a train holds cleared signals but zero blocks — a signals-only reclaim counts as work done. | A7 | impl `RouteReleaser.release` (the signal reset runs before the empty-blocks early return), `PathReservationService.hasClearedSignals` |
 | G8 | A route whose END semaphore faces AWAY from the direction of travel at arrival must be rejected before any block, switch or signal is touched (a rear-facing end leaves the train standing at its last facing signal, holding track it cannot use — the #1031/#1060 stall). InOut ends are exempt; the direction is judged per candidate at the target's own cell. Recorded as a geometric failure, so a request whose every candidate ends rear-facing is `GeometricallyImpossible`. | #1064 | `RouteCandidateScreen.rearFacingEndReason` (`reservePath` Step 1.5) |
 | G9 | Safety property SI-5: `DynamicRailSwitch.setUpPath` must never move a switch that is locked in a DIFFERENT position — a live route's own switch lock is authoritative, the same way `changeConf` already honours it. A candidate that needs the other position throws `SwitchLockedException`, caught before configuration touches `conf` or `locked`. Unlike G4/G8, this is TRANSIENT contention (`AllPathsBlocked`), never `GeometricallyImpossible` — the switch frees once its holder's route releases it, and misclassifying it would make `InOutWorker` throw instead of letting the train wait (the #1031 stall's root cause: `configureSwitchesInPath` silently re-threw a live route's switch, corrupting it before the Step 2i merge-abort rollback ever ran). A companion reclamation (`PathReservationRegistry.unregisterBlock` → `SwitchOwnershipTable.reclaimStaleSwitchOwnership`, since #1103) releases a switch lock once its owner holds no block adjacent to it, with a reclaim failure contained there, so a train that has merely PASSED a switch does not block every other train forever. | #1065 | `DynamicRailSwitch.kt` `setUpPath`; `SwitchConfigurator.kt` `configureSwitchesInPath`/`SwitchConfigOutcome`; `PathReservationRegistry.kt` `unregisterBlock`/`reclaimStaleSwitchOwnership` |

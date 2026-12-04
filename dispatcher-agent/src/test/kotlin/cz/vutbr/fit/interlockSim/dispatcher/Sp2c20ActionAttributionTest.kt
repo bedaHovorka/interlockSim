@@ -406,7 +406,7 @@ class Sp2c20ActionAttributionTest {
 			// Clear any log events from setup
 			appender.list.clear()
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// The sink was called exactly once (one ApproveTrain decision)
@@ -435,7 +435,7 @@ class Sp2c20ActionAttributionTest {
 					actionOutcomeSink = sink
 				)
 
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(0)
@@ -454,7 +454,7 @@ class Sp2c20ActionAttributionTest {
 					// actionOutcomeSink = null (default)
 				)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep() // must not throw
 		}
 
@@ -480,7 +480,7 @@ class Sp2c20ActionAttributionTest {
 					actionOutcomeSink = sink
 				)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(1)
@@ -513,7 +513,7 @@ class Sp2c20ActionAttributionTest {
 					actionOutcomeSink = sink
 				)
 
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(1)
@@ -601,7 +601,8 @@ class Sp2c20ActionAttributionTest {
 		 * `ORIGIN_NOT_CONTIGUOUS` is the one deliberate addition since SP2c.20 (Issue #893,
 		 * task A-R1): a route origin that is not contiguous with the train's own footprint is
 		 * an LLM-output error and must be counted apart from `ALL_PATHS_BLOCKED` contention.
-		 * The guard itself stands — every further entry still has to be argued for here.
+		 * The guard itself stands — every further entry still has to be argued for here. Issue #1464 deleted
+		 * `CONDITION_FAILED` (#1463 Q2); typed decoders skip that name in older run JSONs.
 		 */
 		@Test
 		@DisplayName("ApplyFailureCode has exactly the expected entries — no stray additions")
@@ -615,8 +616,6 @@ class Sp2c20ActionAttributionTest {
 					"APPROVE_REJECTED",
 					"CAP_EXCEEDED_APPLY",
 					"ORIGIN_NOT_CONTIGUOUS",
-					// Issue #834 review finding #2: four-condition interlocking refusal code.
-					"CONDITION_FAILED",
 					"DROPPED_INVALID",
 					// Issue #903: permanent geometric impossibility (rear-facing START or
 					// unconfigurable switch), excluded from ALL_PATHS_BLOCKED's contention bucket.
@@ -625,7 +624,7 @@ class Sp2c20ActionAttributionTest {
 					// not contention, so excluded from ALL_PATHS_BLOCKED.
 					"DIVERGES_FROM_HELD_ROUTE",
 					// Issue #973: a refusal that never reached pathfinding (unknown endpoint), split
-					// out of NO_ROUTE_EXISTS so that code means only "no topological path".
+					// out of NO_ROUTE_EXISTS so that code means only "no switch-legal route".
 					"UNRESOLVED_ENDPOINT"
 				)
 			)
@@ -728,7 +727,7 @@ class Sp2c20ActionAttributionTest {
 			val map = CommandCorrelationMap()
 			map.newCycle()
 			val decisions = listOf(DispatchDecision.ApproveTrain("T-1"))
-			map.register(decisions)
+			map.register(decisions, ActionAuthor.LLM)
 			map.correlate(decisions[0]) // evict
 			assertThat(map.unattributedApplies).isZero()
 		}

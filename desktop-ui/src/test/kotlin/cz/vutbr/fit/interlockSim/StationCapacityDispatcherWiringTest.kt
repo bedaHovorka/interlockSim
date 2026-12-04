@@ -92,7 +92,7 @@ class StationCapacityDispatcherWiringTest : KoinTestBase() {
 		DispatchObservation.from(
 			simTime = 0.0,
 			trainPositions = emptyList(),
-			unapprovedTrains = (1..FIVE_TRAINS).map { QueuedTrainObservation("T$it", "out") },
+			unapprovedTrains = (1..FIVE_TRAINS).map { QueuedTrainObservation("T$it", "out", "in") },
 			innerBlockInputs = emptyList(),
 			outerBlockInputs = emptyList()
 		)

@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.ContextSlots
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
@@ -26,7 +27,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.PreparedEntryJourney
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationSource
@@ -48,7 +51,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import org.koin.core.module.Module
@@ -119,6 +121,7 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [DispatcherRunConfig] | singleton | [DispatcherRunConfig.fromProperties] |
  * | [OllamaExecutorConfig] | singleton | [OllamaExecutorConfig.default] |
  * | [OllamaSimpleExecutor] | singleton | [OllamaSimpleExecutor] |
+ * | [ModelfileHashSource] | singleton | [OllamaModelfileHashSource] |
  * | [ToolGroupRegistry] | singleton | [ToolGroupRegistry] |
  * | [NetworkPerceptionPort] | per [DefaultSimulationContext] | [DefaultNetworkPerceptionPort] |
  * | [NetworkActuatorPort] | per [DefaultSimulationContext] | [DefaultNetworkActuatorPort] |
@@ -133,6 +136,7 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [SemiAutoApprovalGateway] | per [DefaultSimulationContext] | new instance |
  * | [DelegatingSimulationController] | per [DefaultSimulationContext] | new instance |
  * | [AgentDriverLoopHolder] | per [DefaultSimulationContext] | new, empty instance |
+ * | [ModelProfileHolder] | per [DefaultSimulationContext] | new, empty instance |
  * | [ContextSlots] | per [DefaultSimulationContext] | new, empty instance |
  * | [SinkHolder] | per [DefaultSimulationContext] | new instance |
  * | [CycleHistory] | per [DefaultSimulationContext] | new instance |
@@ -220,6 +224,11 @@ val dispatcherAgentModule: Module =
 			onClose { it?.close() }
 		}
 
+		// Issue #1342: reads the LLM run's model profile (the derived tag's Modelfile hash and
+		// num_predict) from Ollama's /api/show once at run start. Stateless: each fetch builds and
+		// closes its own short-lived client, so one instance serves every context.
+		single<ModelfileHashSource> { OllamaModelfileHashSource(get<OllamaExecutorConfig>().ollamaEndpoint) }
+
 		// Tool group registry (singleton).
 		// Registry logic is stateless; it just coordinates tool assembly per context.
 		// Actual tools (perception/actuator) are assembled per-context below.
@@ -246,12 +255,10 @@ val dispatcherAgentModule: Module =
 			// routing services and dynamic wrappers.
 			scoped<NetworkActuatorPort> {
 				val context = requireContextSource()
-				// InterlockingFacade is wired as the single chokepoint so all requestRoute calls
-				// (tool → queue → applier → port) pass through the safety kernel.
-				DefaultNetworkActuatorPort(
-					env = context,
-					interlockingFacade = context.scope.get<InterlockingFacade>()
-				)
+				// Issue #1459: built exactly as wireSynchronousDispatcher builds it -- one branch from the
+				// endpoint name to PathReservationService.reservePath for every caller (tool → queue →
+				// applier → port), no facade.
+				DefaultNetworkActuatorPort(env = context)
 			}
 
 			// CommandCorrelationMap (scoped per context).
@@ -349,6 +356,13 @@ val dispatcherAgentModule: Module =
 			// published with Scope.declare: a declared instance is served to every later context
 			// that declares none, so a dispatcher-free run would see an earlier run's loop.
 			scoped<AgentDriverLoopHolder> { AgentDriverLoopHolder() }
+
+			// ModelProfileHolder (Issue #1531) — the run's one model-profile read. An LLM example
+			// starts it (ExampleRegistry.declareLlmToolCallingRecorder) without waiting; the driver
+			// loop awaits it before its first cycle and the recorder at every snapshot. A rule-based
+			// run never starts it, so it makes no /api/show call. Scoped for the same reason as
+			// AgentDriverLoopHolder above: a declared instance would leak to later contexts.
+			scoped<ModelProfileHolder> { ModelProfileHolder() }
 
 			// ContextSlots (Issue #1348) — the same per-context fix for every other instance a wiring
 			// layer publishes (measuring planner, pacing controller, snapshot signal, orphan sweeper,

@@ -31,7 +31,11 @@ jobs:
       contents: read      # checkout
       checks: write       # test reporting
       packages: read      # GitHub Packages (kDisco dependency)
-    timeout-minutes: 25  # Increased from 15 to 25 minutes for Kotlin compilation overhead
+    # 25 was measured dead on 2026-12-03: the whole job took 22m (16:10Z) and 24m36s (19:00Z),
+    # then a run on a stack branch was cancelled at 25m in the native test step with every
+    # earlier step green. Each step keeps its own hang guard below, so this is only the
+    # total budget: 45 gives headroom over the ~25m the steps need today.
+    timeout-minutes: 45
 
     steps:
     - name: Checkout repository
@@ -149,7 +153,8 @@ jobs:
       # tests (the LowTrafficExitNativeSeedTest seed alone is tens of seconds), so the limit
       # grew past the suite even before runner variance. 10 gives honest headroom; a real
       # native-test failure still fails far under it (the suite reports verdicts in seconds).
-      timeout-minutes: 10
+      # 2026-12-03: 6m49s, 8m19s and 8m34s (cut by the job limit) — 10 was near dead again; 15.
+      timeout-minutes: 15
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

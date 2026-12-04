@@ -26,7 +26,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *
  * [ActionOutcomeSink.onActionOutcome] is invoked inside the kDisco event loop and is contractually
  * forbidden from logging — every log call injects latency into the physics loop. This class
- * therefore adds nothing of its own: no logging, no per-call allocation beyond the iteration.
+ * therefore adds nothing of its own beyond the `repeat` count: no logging, and no per-call allocation beyond the
+ * iteration and one copy of a refused outcome.
  *
  * Exceptions are **not** swallowed. A delegate that throws aborts the fan-out and propagates to the
  * applier, which is the caller entitled to decide what a broken metrics consumer means. Swallowing
@@ -40,8 +41,16 @@ class CompositeActionOutcomeSink(
 ) : ActionOutcomeSink {
 	constructor(vararg delegates: ActionOutcomeSink) : this(delegates.toList())
 
+	private val repeats = RepeatCounter()
+
+	/**
+	 * Forwards [outcome] to every delegate with its `repeat` stamped ([RepeatCounter], Issue #1464): the one
+	 * place where the applier's outcomes meet, so every consumer reads the same count. An outcome without a
+	 * denial is forwarded as it came.
+	 */
 	override fun onActionOutcome(outcome: ActionOutcome) {
-		delegates.forEach { it.onActionOutcome(outcome) }
+		val stamped = if (outcome.denial == null) outcome else outcome.copy(repeat = repeats.next(outcome))
+		delegates.forEach { it.onActionOutcome(stamped) }
 	}
 
 	companion object {

@@ -17,6 +17,8 @@ import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.slf4j.Logger.ROOT_LOGGER_NAME
@@ -34,12 +36,13 @@ class ActionOutcomeAggregatorTest {
 		phase: ActionPhase = ActionPhase.APPLIED,
 		rejection: RejectionCode? = null,
 		applyFailure: ApplyFailureCode? = null,
-		author: ActionAuthor = ActionAuthor.LLM
+		author: ActionAuthor? = ActionAuthor.LLM,
+		tickIndex: Long = 1L
 	) = ActionOutcome(
 		phase = phase,
 		rejection = rejection,
 		applyFailure = applyFailure,
-		authored = AuthoredAction(author, "", "RequestRoute", 1L)
+		authored = AuthoredAction(author, "", "RequestRoute", tickIndex)
 	)
 
 	@Test
@@ -51,6 +54,7 @@ class ActionOutcomeAggregatorTest {
 		ActionPhase.entries.forEach { assertThat(snapshot.countsByPhase.getValue(it)).isZero() }
 		ApplyFailureCode.entries.forEach { assertThat(snapshot.countsByApplyFailure.getValue(it)).isZero() }
 		ActionAuthor.entries.forEach { assertThat(snapshot.countsByAuthor.getValue(it)).isZero() }
+		assertThat(snapshot.unattributedOutcomes).isZero()
 	}
 
 	@Test
@@ -87,6 +91,25 @@ class ActionOutcomeAggregatorTest {
 		assertThat(snapshot.countsByApplyFailure.getValue(ApplyFailureCode.NO_ROUTE_EXISTS)).isZero()
 	}
 
+	/** Issue #1464: every typed denial is counted by its code, a code without a legacy name included. */
+	@Test
+	@DisplayName("counts by denial code include the codes new in #1464")
+	fun countsByDenialCode() {
+		val aggregator = ActionOutcomeAggregator()
+		aggregator.onActionOutcome(
+			ActionOutcome(
+				ActionPhase.APPLIED_THEN_FAILED,
+				DenialCode.UNRESOLVED_TRAIN.bareDenial("Unknown train 'T9'"),
+				AuthoredAction(ActionAuthor.LLM, "", "RequestRoute", 1L)
+			)
+		)
+
+		val snapshot = aggregator.getSnapshot()
+		assertThat(snapshot.countsByDenialCode.getValue(DenialCode.UNRESOLVED_TRAIN)).isEqualTo(1L)
+		assertThat(snapshot.countsByDenialCode.getValue(DenialCode.STALE_SNAPSHOT)).isZero()
+		assertThat(snapshot.countsByApplyFailure.values.sum()).isZero()
+	}
+
 	@Test
 	@DisplayName("counts by author increment correctly")
 	fun countsByAuthor() {
@@ -99,6 +122,34 @@ class ActionOutcomeAggregatorTest {
 		assertThat(snapshot.countsByAuthor.getValue(ActionAuthor.LLM)).isEqualTo(2L)
 		assertThat(snapshot.countsByAuthor.getValue(ActionAuthor.RULE_BASED)).isEqualTo(1L)
 		assertThat(snapshot.countsByAuthor.getValue(ActionAuthor.RULE_FALLBACK)).isZero()
+	}
+
+	@Test
+	@DisplayName("an outcome with no known author counts as unattributed, under no author (Issue #1477)")
+	fun unknownAuthorIsUnattributed() {
+		val aggregator = ActionOutcomeAggregator()
+		aggregator.onActionOutcome(outcome(author = null))
+
+		val snapshot = aggregator.getSnapshot()
+		assertThat(snapshot.totalOutcomes).isEqualTo(1L)
+		assertThat(snapshot.unattributedOutcomes).isEqualTo(1L)
+		ActionAuthor.entries.forEach { assertThat(snapshot.countsByAuthor.getValue(it)).isZero() }
+	}
+
+	@Test
+	@DisplayName(
+		"an outcome with the missing-correlation tick index counts as unattributed even with an author set, " +
+			"the same rule as the run recorder (Issue #1477)"
+	)
+	fun missingCorrelationTickIndexIsUnattributed() {
+		val aggregator = ActionOutcomeAggregator()
+		aggregator.onActionOutcome(
+			outcome(author = ActionAuthor.LLM, tickIndex = AuthoredAction.UNATTRIBUTED_TICK_INDEX)
+		)
+
+		val snapshot = aggregator.getSnapshot()
+		assertThat(snapshot.unattributedOutcomes).isEqualTo(1L)
+		assertThat(snapshot.countsByAuthor.getValue(ActionAuthor.LLM)).isZero()
 	}
 
 	@Test

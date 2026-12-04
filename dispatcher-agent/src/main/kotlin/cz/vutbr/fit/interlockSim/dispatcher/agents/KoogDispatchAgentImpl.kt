@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
+import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -403,13 +404,10 @@ class KoogDispatchAgentImpl(
 					"REFUSED — the train's route already continues toward ${outcome.heldTarget} on " +
 					"another track; extend from ${outcome.heldTarget} or cancel the route first."
 
-			// Issue #834 review finding #2: a four-condition interlocking refusal. The kernel's
-			// reason already explains the refusal; retryable is surfaced so the model does not
-			// retry a permanent output defect. Not produced on the production request_route path.
-			is AppliedOutcome.ConditionFailed ->
+			// Issue #1465: the plan is stale; the kernel's reason names what changed between N and D.
+			is AppliedOutcome.PreconditionChanged ->
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
-					"REFUSED — ${outcome.reason}" +
-					(if (outcome.retryable) " (retry later)" else " (fix the request)")
+					"REFUSED — the state changed since this route was planned: ${outcome.reason}"
 
 			is AppliedOutcome.Released ->
 				if (outcome.deferredBlockIds.isNotEmpty()) {

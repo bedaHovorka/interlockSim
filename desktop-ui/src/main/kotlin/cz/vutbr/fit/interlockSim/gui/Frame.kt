@@ -11,11 +11,13 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.DispatcherRunLifecycle
 import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
+import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.SimulationTimeTracker
 import cz.vutbr.fit.interlockSim.context.Context
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
@@ -297,12 +299,11 @@ class Frame internal constructor(
 				// race-free): captures which RunEndCause produced this STOPPED transition, and
 				// the run's final paced position the controller kept before it cleared the
 				// runner (PR #1430 review: the clock's final refresh reads it).
-				val runEndCause =
-					if (simulationController.lastStopWasNatural) {
-						RunEndCause.NATURAL_COMPLETION
-					} else {
-						RunEndCause.MANUAL_STOP
-					}
+				// Issue #1112: a run that a process failure or the kernel's retry bound ended records that cause.
+				val runFailure = simulationController.lastRunFailure
+				val runEndCause = RunFailureEnd.guiRunEndCause(simulationController.lastStopWasNatural, runFailure)
+				val processFailure = (runFailure as? ProcessFailedException)?.processFailure
+				val stalledAt = simulationController.lastRunAbandonedAt
 				val finalPacedTime = simulationController.lastRunFinalPacedTime
 				runOnEdt {
 					when (state) {
@@ -339,14 +340,14 @@ class Frame internal constructor(
 							clock.stopUpdates()
 							railwayNetGridCanvas.captureFinalFrameAndPause()
 							// One last dashboard poll, then stop (Issue #675 + #1326).
-							runWiring.stopDashboard(manual = runEndCause != RunEndCause.NATURAL_COMPLETION)
+							runWiring.stopDashboard(manual = runEndCause == RunEndCause.MANUAL_STOP)
 							// Finish the run record, release the Koog agent (issues #830, #930).
 							// runEndCause was captured above, before this runOnEdt block, from
 							// SimulationController.lastStopWasNatural — see that property's kdoc for
 							// why the read is race-free with respect to which thread produced this
 							// STOPPED transition (manual stop() vs. the monitor thread's natural
 							// completion path both reach the identical STOPPED emission here).
-							runWiring.finishRun(runEndCause)?.let { endedCause ->
+							runWiring.finishRun(runEndCause, processFailure, stalledAt)?.let { endedCause ->
 								statusBar.setStarvedIndicator(endedCause == RunEndCause.STARVED)
 							}
 						}
@@ -694,7 +695,7 @@ class Frame internal constructor(
 		// Apply the current auto-halt setting to the newly created service (Goal 3 SP6).
 		applyAutoHaltSetting(autoHaltTrainOnViolation)
 
-		// Register conflict-detected listener to drive ConflictResolutionPanel (Goal 9 SP5, SC3 + SC4).
+		// Register conflict-detected listener to drive ConflictResolutionPanel (Goal 9 SP5).
 		runWiring.wireConflictResolution(context)
 
 		// Clear any stale warnings from a previous run.
@@ -767,8 +768,6 @@ class Frame internal constructor(
 		// Clear the warning indicator when the simulation stops (Issue #616).
 		statusBar.setWarningIndicator(false)
 		// Clear and hide the conflict resolution panel when the simulation stops (Goal 9 SP5).
-		// Drop the operator-Apply callback so it can no longer reference this run's stores.
-		runWiring.unwireConflictResolution()
 		conflictResolutionPanel.clearResolutions()
 	}
 

@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import java.security.MessageDigest
@@ -60,6 +61,10 @@ enum class TrainPhase { QUEUED, RUNNING, DWELLING, HELD, EXITED }
  *   currently waiting (running, or exited). See [DispatcherObservationProjector] for the
  *   statefulness this requires.
  * @property waitSeconds `simTime - waitingSinceSimTime`, or `0.0` when not currently waiting.
+ * @property originInOutName The InOut the train's timetable enters at, or `null` when the snapshot
+ *   carries no timetable for it (always for a queued train). `ActionValidator` reads it for the
+ *   not-yet-entered origin rule of [cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.legalOriginsOf]
+ *   (Issue #1414).
  */
 data class TrainView(
 	val trainId: String,
@@ -72,7 +77,8 @@ data class TrainView(
 	val signalAheadAspect: Signal?,
 	val distanceToSignalAheadMetres: Double,
 	val waitingSinceSimTime: Double?,
-	val waitSeconds: Double
+	val waitSeconds: Double,
+	val originInOutName: String? = null
 )
 
 /**
@@ -152,11 +158,15 @@ data class ReservationView(
  * @property queuedSinceSimTime Simulation time this train first appeared in the queue. See
  *   [DispatcherObservationProjector] for the statefulness this requires — this value is not
  *   carried by [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation] itself.
+ * @property entryInOutName Name of the InOut this train waits at and enters through
+ *   ([cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation.entryInOutName], Issue #1415). Read by
+ *   the origin rule only; no prompt or renderer reads it.
  */
 data class QueuedTrainView(
 	val trainId: String,
 	val destinationInOutName: String,
-	val queuedSinceSimTime: Double
+	val queuedSinceSimTime: Double,
+	val entryInOutName: String
 )
 
 /**
@@ -264,30 +274,6 @@ sealed interface AppliedOutcome {
 	) : AppliedOutcome
 
 	/**
-	 * `request_route` failed because one of the four ESA-11 route conditions refused it (the
-	 * four-condition [cz.vutbr.fit.interlockSim.sim.InterlockingFacade.requestRoute] path). The
-	 * [retryable] flag carries the transient-vs-permanent split the single outcome variant cannot:
-	 * `true` is track contention (a block occupied or switch locked by another train — retry
-	 * later, like [Blocked]/[Conflicted]); `false` is a permanent dispatcher output defect (empty
-	 * route, mismatched entry signal, unknown name, un-clearable signal — fix the request, like
-	 * [NoRoute]/[OriginNotContiguous]). [reason] is the kernel's prose, fed back to the model.
-	 *
-	 * Not produced on the production `request_route` path (which uses `requestRouteByEndpoints`);
-	 * see [cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode.CONDITION_FAILED].
-	 */
-	data class ConditionFailed(
-		val trainId: String,
-		val fromEndpointName: String,
-		val toEndpointName: String,
-		/** `true` = transient contention (retry later); `false` = permanent output defect. */
-		val retryable: Boolean,
-		/** Kernel denial reason prose, fed back to the agent. */
-		val reason: String,
-		override val id: CommandId,
-		override val tickIndex: Long
-	) : AppliedOutcome
-
-	/**
 	 * `request_route` failed because the candidate that came closest was **permanently**
 	 * impossible, not merely busy; the impossibility classes are listed on
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.GeometricallyImpossible].
@@ -329,6 +315,29 @@ sealed interface AppliedOutcome {
 	) : AppliedOutcome
 
 	/**
+	 * `request_route` was planned on an earlier snapshot and a precondition it needs no longer held at the
+	 * drain (Issue #1465): the origin, a section, a switch or the route changed. Nothing was reserved.
+	 * Retrying the identical plan is futile; the agent has to plan again on a fresh snapshot.
+	 *
+	 * Unreachable today: no applier passes a precondition yet.
+	 */
+	data class PreconditionChanged(
+		val trainId: String,
+		val fromEndpointName: String,
+		val toEndpointName: String,
+		/**
+		 * The port's typed denial, whole: the changed element (`conflictAt`), the blocking train
+		 * (`blockedBy`) and the ticks N and D, for a re-planner reading the outcome channel.
+		 */
+		val denial: Denial.PreconditionChanged,
+		override val id: CommandId,
+		override val tickIndex: Long
+	) : AppliedOutcome {
+		/** The denial's English detail, naming N, D and the changed element. */
+		val reason: String get() = denial.detail
+	}
+
+	/**
 	 * `cancel_route` completed; [anyReleased] is `true` if at least one block was released.
 	 *
 	 * [deferredBlockIds] non-empty (Issue #1050) means the release is not complete: every block not
@@ -346,13 +355,19 @@ sealed interface AppliedOutcome {
 	 * Residual: a kept block whose own release failed (a WARN'd internal failure of the
 	 * `releaseAllBut` drop) lands in neither list, so "every other block was freed" does not
 	 * account for it.
+	 *
+	 * [refused] is the port's `RouteRelease.refused` (Issue #1258): the `RELEASE_REFUSED` denial when the release
+	 * was refused (nothing changed; a repeat changes nothing until the train moves), `null` for a release that
+	 * freed blocks or deferred part of the route. The rendered text does not read it yet: a prompt change that
+	 * uses it needs its own measurement round (#1255).
 	 */
 	data class Released(
 		val trainId: String,
 		val anyReleased: Boolean,
 		val deferredBlockIds: List<String> = emptyList(),
 		override val id: CommandId,
-		override val tickIndex: Long
+		override val tickIndex: Long,
+		val refused: Denial? = null
 	) : AppliedOutcome
 
 	/**
@@ -386,7 +401,9 @@ sealed interface AppliedOutcome {
 	/**
 	 * The decision was dropped because [NetworkActuatorPort] threw an
 	 * [IllegalArgumentException] (e.g. the LLM hallucinated an endpoint name that
-	 * doesn't exist in this station). The command was **not** applied.
+	 * doesn't exist in this station), or because the port refused a route for a train that is
+	 * neither queued nor active (`RouteRequestResult.UnknownTrain`, Issue #1459). The command was
+	 * **not** applied.
 	 */
 	data class DroppedInvalid(
 		/** Tool name that produced the command (e.g. `"request_route"`, `"cancel_route"`). */
@@ -475,6 +492,9 @@ data class DispatcherObservation(
 	 * a Kotlin data class [toString] enumerates every property, in declaration order, using each
 	 * nested value's own (equally deterministic) `toString` — so nothing in this value's shape
 	 * can change without changing the digest.
+	 *
+	 * The digest includes the queued trains' entry InOut since #1415; the RECENT TICKS `d=` value
+	 * changes for any tick with a queued train.
 	 */
 	fun digest(): String {
 		val bytes = MessageDigest.getInstance("SHA-256").digest(toString().toByteArray(Charsets.UTF_8))

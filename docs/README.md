@@ -32,6 +32,7 @@ Directories covered as a single history entry (their files are not listed one by
 - [INTERLOCKING_SCOPE_LIMITATIONS.md](INTERLOCKING_SCOPE_LIMITATIONS.md) - deliberate interlocking simplifications.
 - [ENGINE_CONTINUOUS_RATIONALE.md](ENGINE_CONTINUOUS_RATIONALE.md) - why `Engine` extends `Continuous`.
 - [SIMULATION_SPEED_CONTROL.md](SIMULATION_SPEED_CONTROL.md) - live wall-clock speed control for the animated simulation.
+- [GOAL_9B_COMMAND_MODEL_ADR.md](GOAL_9B_COMMAND_MODEL_ADR.md) - Goal 9B command-model ADR: threading, timing and replay (part 1), the clean-run rule and counted automatics (part 1b), the command vocabulary and LLM tools (part 2) (#1474, #1475, #1486).
 - [FAST_SIM_BENCHMARK.md](FAST_SIM_BENCHMARK.md) - native versus JVM performance benchmark of the fast-sim binary (history, 2026-03; a measurement at that date, #418).
 - [diagrams/README.md](diagrams/README.md) - PlantUML sources (`diagrams/*.puml`) and rendered images of the context architecture.
 - [grid-parameterization-architecture.puml](grid-parameterization-architecture.puml) - PlantUML class diagram of the grid parameterization design.
@@ -60,6 +61,7 @@ Start with [GRID_PARAMETERIZATION_README.md](GRID_PARAMETERIZATION_README.md), t
 
 ## Goal 9B demand list
 
+- [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md) - the Praha hl.n. peak-hour timetable 07:00-08:00 derived from the public timetable and scaled by the track-count ratio: sourced facts, estimates, line-to-InOut mapping, switch-legal changes, simplifications, turnaround share and the arrival-disturbance ranges (Goal 9B SP13.1, #1489).
 - [goal9b-demands/SP1-fail-fast-harness.md](goal9b-demands/SP1-fail-fast-harness.md) - reservation cost per entry attempt and attempt counts on Praha (Goal 1B SP1, #1148).
 - [goal9b-demands/SP2-station-abstraction.md](goal9b-demands/SP2-station-abstraction.md) - which station facts a dispatcher takes from the topology (capacity rule, platform tracks, entry/exit blocks) and which still come from per-scenario configuration (Goal 1B SP2, #1149).
 - [goal9b-demands/SP3-cerveny-ujezd-scenario.md](goal9b-demands/SP3-cerveny-ujezd-scenario.md) - the Červený Újezd scenario runs deterministically on the `Station` abstraction and launches by name (CLI, GUI, native); the run's Goal 9B demands D1–D6 (route conflict set, line-clear consent, shunting, per-line capacity, agent capacity, signal names) (Goal 1B SP3, #1150).

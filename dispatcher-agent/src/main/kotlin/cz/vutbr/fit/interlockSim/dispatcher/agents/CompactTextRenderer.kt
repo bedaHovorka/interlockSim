@@ -119,7 +119,7 @@ class CompactTextRenderer : ObservationRenderer {
 		val verdictStr =
 			when (verdict) {
 				ValidationVerdict.Valid -> "VALID"
-				is ValidationVerdict.Rejected -> "REJECTED(${verdict.code.name})"
+				is ValidationVerdict.Rejected -> "REJECTED(${verdict.denial.code.name})"
 			}
 		return "$actionStr->$verdictStr"
 	}
@@ -219,7 +219,7 @@ class CompactTextRenderer : ObservationRenderer {
 
 			// Issue #903: permanent geometric impossibility (classes: see
 			// ReservationResult.GeometricallyImpossible), not ordinary contention. Surfaced with the full
-			// reason, mirroring ConditionFailed below rather than OriginNotContiguous's minimal shape.
+			// reason, rather than OriginNotContiguous's minimal shape.
 			is AppliedOutcome.GeometricallyImpossible ->
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"GEOMETRICALLY_IMPOSSIBLE — ${outcome.reason}"
@@ -229,12 +229,10 @@ class CompactTextRenderer : ObservationRenderer {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"DIVERGES_FROM_HELD_ROUTE (held target ${outcome.heldTarget})"
 
-			// Issue #834 review finding #2: four-condition refusal. Not produced on the production
-			// request_route path; kept total by the same exhaustiveness property as the siblings.
-			is AppliedOutcome.ConditionFailed ->
+			// Issue #1465: a stale plan, refused at the drain.
+			is AppliedOutcome.PreconditionChanged ->
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
-					"CONDITION_FAILED (${if (outcome.retryable) "transient" else "permanent"}) — " +
-					outcome.reason
+					"PRECONDITION_CHANGED — ${outcome.reason}"
 
 			is AppliedOutcome.Released -> {
 				val status =

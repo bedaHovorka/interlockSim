@@ -25,19 +25,11 @@ import cz.vutbr.fit.interlockSim.objects.paths.PathInfoBuilder
 import cz.vutbr.fit.interlockSim.pathfinding.AutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultAutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
-import cz.vutbr.fit.interlockSim.sim.DefaultInterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.DefaultSimulationProcessFactory
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionDetectionService
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
-import cz.vutbr.fit.interlockSim.sim.conflict.AutoConflictResolutionService
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
-import cz.vutbr.fit.interlockSim.sim.conflict.DefaultAutoConflictResolutionService
 import cz.vutbr.fit.interlockSim.sim.conflict.DefaultConflictResolver
-import cz.vutbr.fit.interlockSim.sim.conflict.DefaultDispatcherPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.DispatcherPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.StrategyPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.TemporalConflictDetector
 import cz.vutbr.fit.interlockSim.sim.metrics.DefaultMetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsConfig
@@ -156,9 +148,9 @@ val navigationModule: Module =
 			}
 
 			// RouteFinder: scoped to editing context
-			// Builds on AutomaticPathFindingService (same scope)
+			// Lists routes with the scope's TopologyNavigator (bounded switch-constrained search, Issue #1462)
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 		}
 
@@ -223,9 +215,9 @@ val navigationModule: Module =
 			}
 
 			// RouteFinder: scoped to simulation context
-			// Builds on AutomaticPathFindingService (same scope)
+			// Lists routes with the scope's TopologyNavigator (bounded switch-constrained search, Issue #1462)
 			scoped<RouteFinder> {
-				DefaultRouteFinder(get<AutomaticPathFindingService>())
+				DefaultRouteFinder(get<TopologyNavigator>())
 			}
 
 			// CollisionDetectionService: scoped to simulation context (Issue #611 Goal 3 SP1)
@@ -239,47 +231,17 @@ val navigationModule: Module =
 				DefaultCollisionDetectionService(context, context)
 			}
 
-			// TemporalConflictDetector: scoped to simulation context (Issue #583 Goal 9 SP2)
-			// Subscribes to block events in its init{} block to run the lookahead scan.
-			// The context serves as SimulationEnvironment (block-event source).
-			scoped<TemporalConflictDetector> {
-				val context =
-					getSource<DefaultSimulationContext>()
-						?: throw IllegalStateException(NO_SIMULATION_CONTEXT_SOURCE)
-				TemporalConflictDetector(context)
-			}
-
 			// ConflictResolver: scoped to simulation context (Issue #585 Goal 9 SP3)
 			// MUST be built via forEnvironment(context) so routeFinder/inOuts/networkState
 			// come from the same SimulationEnvironment that emits ConflictDetectedEvents —
 			// otherwise the contested-block filter silently breaks (see DefaultConflictResolver
-			// "Context coupling" KDoc). The scoped StrategyPreferenceStore is injected so the
-			// resolver uses the preference-aware ranker overload (Goal 9 SC4 learning loop).
+			// "Context coupling" KDoc). It ranks with the base ranker only: the in-run
+			// preference learning of Goal 9 SC4 was removed by Goal 9B SP2.2 (Issue #1454).
 			scoped<ConflictResolver> {
 				val context =
 					getSource<DefaultSimulationContext>()
 						?: throw IllegalStateException(NO_SIMULATION_CONTEXT_SOURCE)
-				DefaultConflictResolver.forEnvironment(
-					context,
-					preferenceStore = get<StrategyPreferenceStore>()
-				)
-			}
-
-			// StrategyPreferenceStore: scoped to simulation context (Issue #592 Goal 9 SC4)
-			// One learning counter per simulation run; scoped (not single) so concurrent runs
-			// don't mix. Thread-safe: read by the resolver on the simulation thread and written
-			// by the operator-selection UI on the EDT.
-			scoped<StrategyPreferenceStore> { StrategyPreferenceStore() }
-
-			// DispatcherPreferenceStore: scoped to simulation context (Issue #568 Goal 9 SP5)
-			// One history per simulation run; scoped (not single) so concurrent runs don't mix.
-			scoped<DispatcherPreferenceStore> { DefaultDispatcherPreferenceStore() }
-
-			// AutoConflictResolutionService: scoped to simulation context (Issue #568 Goal 9 SP5)
-			// Headless picker: takes the top-ranked resolution and records it in the store.
-			// Advisory-only — enactment is a later slice (see #568).
-			scoped<AutoConflictResolutionService> {
-				DefaultAutoConflictResolutionService(get<ConflictResolver>(), get<DispatcherPreferenceStore>())
+				DefaultConflictResolver.forEnvironment(context)
 			}
 
 			// MetricsCollectionService: scoped to simulation context (Issue #672 Goal 6 SP1)
@@ -290,19 +252,6 @@ val navigationModule: Module =
 					getSource<DefaultSimulationContext>()
 						?: throw IllegalStateException(NO_SIMULATION_CONTEXT_SOURCE)
 				DefaultMetricsCollectionService(context, config = getOrNull<MetricsConfig>() ?: MetricsConfig.ALL)
-			}
-
-			// InterlockingFacade: scoped to simulation context (Issue #572 SP3.4 Goal 10)
-			// Safety kernel for ESA-11 four-condition route locking.
-			// The context serves as SimulationEnvironment for block/switch queries; the registry
-			// is SHARED with PathReservationService (same scoped instance) so a route granted by
-			// the facade is released correctly by PathReservationService.releasePath().
-			scoped<InterlockingFacade> {
-				val context =
-					getSource<DefaultSimulationContext>()
-						?: throw IllegalStateException(NO_SIMULATION_CONTEXT_SOURCE)
-				val registry: PathReservationRegistry = get()
-				DefaultInterlockingFacade(context, registry)
 			}
 		}
 	}

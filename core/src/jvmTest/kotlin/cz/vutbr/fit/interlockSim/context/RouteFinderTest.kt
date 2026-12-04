@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.context
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -19,7 +20,14 @@ import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.context.navigation.DEFAULT_MAX_PATH_DEPTH
+import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
+import cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator
 import cz.vutbr.fit.interlockSim.objects.cells.InOut
+import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
+import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.pathfinding.DefaultAutomaticPathFindingService
+import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
 import cz.vutbr.fit.interlockSim.pathfinding.PathCostFunctions
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestContextBuilder
@@ -237,6 +245,76 @@ class RouteFinderTest : KoinTestBase() {
 			} finally {
 				ctx.close()
 			}
+		}
+	}
+
+	/**
+	 * Issue #1462 (SP3.7): [DefaultRouteFinder] lists routes with the navigator's bounded, cached
+	 * [TopologyNavigator.findAllSwitchConstrainedPaths] itself, not through
+	 * [DefaultAutomaticPathFindingService.findAllPaths]; the routes, their costs and their order stay those
+	 * the service lists.
+	 */
+	@Nested
+	@DisplayName("bounded search")
+	inner class BoundedSearch {
+		/** A navigator that records each `(start, target, maxDepth)` of a switch-constrained search. */
+		private inner class RecordingNavigator(
+			private val real: TopologyNavigator
+		) : TopologyNavigator by real {
+			val searches = mutableListOf<Triple<PathSeparator, PathSeparator, Int>>()
+
+			override fun findAllSwitchConstrainedPaths(
+				start: PathSeparator,
+				target: PathSeparator,
+				maxDepth: Int
+			): List<List<TrackSection>> {
+				searches += Triple(start, target, maxDepth)
+				return real.findAllSwitchConstrainedPaths(start, target, maxDepth)
+			}
+		}
+
+		@Test
+		fun `searches once through the navigator at the default depth`() {
+			val ctx = shuntingLoopContext()
+			val a = findInOut(ctx, "A")
+			val b = findInOut(ctx, "B")
+			val navigator = RecordingNavigator(DefaultTopologyNavigator(ctx))
+
+			val routes = DefaultRouteFinder(navigator).findRoutes(a, b, ctx)
+
+			assertThat(routes).hasSize(2)
+			assertThat(navigator.searches).containsExactly(Triple(a, b, DEFAULT_MAX_PATH_DEPTH))
+		}
+
+		@Test
+		fun `lists the routes, costs and order of the automatic path finding service`() {
+			val ctx = shuntingLoopContext()
+			val a = findInOut(ctx, "A")
+			val b = findInOut(ctx, "B")
+			val navigator = DefaultTopologyNavigator(ctx)
+			val service = DefaultAutomaticPathFindingService(navigator)
+			val finder = DefaultRouteFinder(navigator)
+
+			val costs =
+				listOf(PathCostFunctions.BY_ELEMENT_COUNT, PathCostFunctions.BY_LENGTH, PathCostFunctions.BY_TRAVEL_TIME)
+			for (cost in costs) {
+				val expected = service.findAllPaths(a, b, costFunction = cost).map { it.sections to it.totalCost }
+				val actual = finder.findRoutes(a, b, ctx, costFunction = cost).map { it.segments to it.cost }
+				assertThat(actual, name = "routes by $cost").isEqualTo(expected)
+			}
+		}
+
+		@Test
+		fun `maxRoutes keeps the cheapest routes in order`() {
+			val ctx = shuntingLoopContext()
+			val a = findInOut(ctx, "A")
+			val b = findInOut(ctx, "B")
+			val finder = ctx.getRouteFinder()
+			val all = finder.findRoutes(a, b, ctx, costFunction = PathCostFunctions.BY_LENGTH)
+
+			val capped = finder.findRoutes(a, b, ctx, maxRoutes = 1, costFunction = PathCostFunctions.BY_LENGTH)
+
+			assertThat(capped.map { it.segments }).isEqualTo(all.take(1).map { it.segments })
 		}
 	}
 

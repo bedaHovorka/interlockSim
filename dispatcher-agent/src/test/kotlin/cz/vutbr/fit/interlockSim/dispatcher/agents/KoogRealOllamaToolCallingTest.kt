@@ -148,7 +148,7 @@ class KoogRealOllamaToolCallingTest {
 		val observation =
 			DispatchObservation(
 				snapshot = SimulationSnapshot.EMPTY,
-				unapprovedTrains = listOf(QueuedTrainObservation(trainId = "T1", destinationInOutName = "B")),
+				unapprovedTrains = listOf(QueuedTrainObservation(trainId = "T1", destinationInOutName = "B", entryInOutName = "A")),
 				innerBlockInputs = emptyList(),
 				outerBlockInputs = emptyList()
 			)
@@ -218,7 +218,7 @@ class KoogRealOllamaToolCallingTest {
 		val observation =
 			DispatchObservation(
 				snapshot = SimulationSnapshot.EMPTY,
-				unapprovedTrains = listOf(QueuedTrainObservation(trainId = "T1", destinationInOutName = "B")),
+				unapprovedTrains = listOf(QueuedTrainObservation(trainId = "T1", destinationInOutName = "B", entryInOutName = "A")),
 				innerBlockInputs = emptyList(),
 				outerBlockInputs = emptyList()
 			)
@@ -439,7 +439,7 @@ class KoogRealOllamaToolCallingTest {
 					).decideAsync(
 						DispatchObservation(
 							snapshot = SimulationSnapshot.EMPTY,
-							unapprovedTrains = listOf(QueuedTrainObservation("T-42", "B")),
+							unapprovedTrains = listOf(QueuedTrainObservation("T-42", "B", "A")),
 							innerBlockInputs = emptyList(),
 							outerBlockInputs = emptyList()
 						)
@@ -526,7 +526,7 @@ class KoogRealOllamaToolCallingTest {
 						).decideAsync(
 							DispatchObservation(
 								snapshot = SimulationSnapshot.EMPTY,
-								unapprovedTrains = listOf(QueuedTrainObservation("T1", "B")),
+								unapprovedTrains = listOf(QueuedTrainObservation("T1", "B", "A")),
 								innerBlockInputs = emptyList(),
 								outerBlockInputs = emptyList()
 							)

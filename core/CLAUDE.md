@@ -20,6 +20,8 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 ./gradlew :core:checkCoreCommonMainPurity   # commonMain purity gate (part of check)
 ./gradlew :core:docLineAnchorCheck          # doc line-anchor tripwire (docs/**/*.md)
 ./gradlew :core:dtMaxSingleSiteCheck        # dtMax single-site tripwire (every module's src)
+./gradlew :core:navListingCallersCheck      # switch-blind listing-caller tripwire (every module's src)
+./gradlew :core:crossThreadStopCheck        # no cross-thread Simulation.stop() tripwire (every module's src)
 ```
 
 - **Purity gate:** `checkCoreCommonMainPurity` fails the build if
@@ -31,7 +33,14 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 - **dtMax has one production site:** `dtMaxSingleSiteCheck` runs `DtMaxSingleSiteTripwireTest`
   (`jvmTest/.../sim/`), which greps every module's `src/` trees (declared as the task's inputs,
   #1377) and fails on any `dtMax = …` statement outside `Generator.startAction` and its test allowlist.
-  Both tripwire tests run only on their own tasks, which finalize `jvmTest` and are part of `check`.
+- **Switch-blind listing callers:** `navListingCallersCheck` (Issue #1466) runs
+  `SwitchBlindListingCallersTest`, which pins the production callers of `findAllTopologicalPaths`
+  across every module's `src/` trees (also declared as the task's inputs).
+- **No cross-thread `Simulation.stop()`:** `crossThreadStopCheck` (Issue #1485) runs
+  `NoCrossThreadSimulationStopArchitectureTest`: a kDisco `Simulation.stop()` appears only in the three
+  allowed `DefaultSimulationContext` functions, and the run watchdog's package never stops, pauses or interrupts.
+  These tripwire tests run only on their own tasks, which finalize `jvmTest` and are part of `check`
+  (`docLineAnchorCheck` finalizes `jvmTest` the same way).
 - **`linuxX64Test` JUnit XML reports are disabled** in `core/build.gradle.kts` — a
   workaround for a Gradle × Kotlin/Native race
   ([gradle/gradle#33990](https://github.com/gradle/gradle/issues/33990), KT-69896)

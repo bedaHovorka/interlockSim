@@ -100,5 +100,13 @@ class DispatcherDefaultsResourceTest {
 		// Issue #1058: reproduces the compiled LlmCircuitBreaker defaults, not a sweep-chosen value.
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD)).isEqualTo("3")
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS)).isEqualTo("60")
+		// Issue #1485 (ruling R2): the idle-work trigger's bound, clearly above Train's 180 s conflict horizon.
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS)).isEqualTo("300")
+		// Issue #1485 (ruling R1 and R4): the engine-liveness trigger's committed values.
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS)).isEqualTo("true")
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_WATCHDOG_MARGIN)).isEqualTo("1.5")
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS)).isEqualTo("120")
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND)).isEqualTo("0.05")
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_WATCHDOG_GRACE_SECONDS)).isEqualTo("10")
 	}
 }

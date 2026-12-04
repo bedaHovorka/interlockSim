@@ -12,6 +12,9 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
 
 /**
@@ -24,7 +27,7 @@ import kotlinx.serialization.Serializable
  *
  * [schemaVersion] is incremented whenever fields are added or removed, or when an enum
  * vocabulary used by a stored field changes, so that the SP2c.23 aggregator can detect and
- * handle old JSON files without crashing. Current version: **12** (version 2 added
+ * handle old JSON files without crashing. Current version: **20** (version 2 added
  * [railwayOutcome], Issue #834/SP2c.11; version 3 added [loggedFatalSimExceptionCount] and
  * [loggedFatalSimExceptionFirstMessage] under the now-superseded names; version 5 renamed those
  * fields to their current names, Issue #913; version 6 added [actionableTickRate], Issue #927;
@@ -35,7 +38,15 @@ import kotlinx.serialization.Serializable
  * [staleOriginRefusalsAfterSilentCycle], Issue #1365, persisted the run record figures in
  * [railwayOutcome], Issue #676; version 12 added the skipped NEXT SECTION offer figures
  * from [skippedNextSectionOffers] to [longestSkippedOfferStreakSimSeconds], Issue #1302; version 13
- * added the performance row and [example], Issue #1306).
+ * added the performance row and [example], Issue #1306; version 14 added
+ * [RailwayOutcome.refusedEntriesAtRunEnd], Issue #1457; version 15 added [modelProfile] and the
+ * [TimeoutNoOpCause.THINKING_TRUNCATED] cause key, Issue #1342; version 16 added
+ * [generationCutCycles], the owner ruling of the #1342 review round; version 17 added [commandSource],
+ * [countedAutomatics] and [silentCyclesByCause] and the four automatic authors, Issue #1476; version 18
+ * added [processFailure] and the end causes [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND],
+ * Issue #1112; version 19 added the typed denial keys from [denialsByCode] to [denials] and deleted
+ * `CONDITION_FAILED`, Issue #1464; version 20 added the run watchdog's end causes [RunEndCause.ENGINE_STALLED]
+ * and [RunEndCause.DISPATCHER_IDLE], Issue #1485 — see [SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES]).
  *
  * ### Compatibility with version 1 and 2 files — decided, not discovered
  *
@@ -103,8 +114,13 @@ import kotlinx.serialization.Serializable
  * @property invalidOutputRate Fraction of ticks that were [TickOutcome.TIMEOUT_NOOP] (0.0–1.0).
  * @property repairSuccessRate Fraction of [TickOutcome.LLM_REPAIRED] ticks among all ticks (0.0–1.0).
  * @property emittedByActionType Count of emitted actions grouped by action kind string.
- * @property rejectionsByCode Pre-queue rejection counts per [RejectionCode] name.
- * @property applyFailuresByCode Apply-time failure counts per [ApplyFailureCode] name.
+ * @property rejectionsByCode Pre-queue rejection counts per [RejectionCode] name: from schema 19 the view of
+ *   [denialsByCode] filtered to the [RejectionCode] names (#1463 Q6). A file before schema 19 may hold a name that
+ *   no longer exists; [rejectionsByCodeTyped] skips it.
+ * @property applyFailuresByCode Apply-time failure counts per [ApplyFailureCode] name: from schema 19 the view of
+ *   [denialsByCode] filtered to the [ApplyFailureCode] names, so a commit code new in #1464
+ *   (`UNRESOLVED_TRAIN`, `ROUTE_SEARCH_INCONCLUSIVE`) is not in it. Every file before schema 19 holds
+ *   `"CONDITION_FAILED": 0`; [applyFailuresByCodeTyped] skips that name.
  * @property validAt1 Fraction of single-action ticks where the action was valid (0.0–1.0).
  * @property correctAt1 Fraction of valid single-action ticks that were also correct (oracle match); `null` when no oracle.
  * @property oracleAgreementAt1 Fraction of ticks where the LLM's top action matched the oracle's; `null` when no oracle.
@@ -119,8 +135,12 @@ import kotlinx.serialization.Serializable
  *   [latencyP50Ms].
  * @property latencyMaxMs Maximum tick latency in milliseconds; `null` when unmeasured — also
  *   `null` on [RunEndCause.TIMEOUT_ABORT] / [RunEndCause.CRASH] snapshots, like [latencyP50Ms].
- * @property actionsByAuthor Count of actions per [ActionAuthor] name.
- * @property unattributedApplies Count of applied decisions whose correlation entry was missing.
+ * @property actionsByAuthor Count of actions per [ActionAuthor] name. From schema 17 (Issue #1476) it also
+ *   holds the counted automatics of [countedAutomatics], added under their authors, so the clean-run rule
+ *   ([CleanRunRule]) reads one map.
+ * @property unattributedApplies Count of applied decisions whose correlation entry was missing: the
+ *   unattributed-action counter of the clean-run rule (Issue #1476), which #1477 fills for every action
+ *   without an author. Kept under its existing key.
  * @property terminalFallbackEngaged Whether the terminal fallback guard engaged during this run.
  * @property terminalFallbackTickIndex Tick at which the terminal fallback first engaged; `null` when [terminalFallbackEngaged] is false.
  * @property c7Clean Whether no [ActionAuthor.RULE_FALLBACK] or [ActionAuthor.SAFETY_NET] actions were observed.
@@ -205,6 +225,43 @@ import kotlinx.serialization.Serializable
  *   from launching the child JVM to its exit: JVM start, network loading, the run and its persistence
  *   (Issue #1306). The kernel-only wall is [RailwayOutcome.wallSeconds]. Present for an aborted run
  *   too (a timed-out run carries its timeout); `null` outside a sweep and in files before version 12.
+ * @property modelProfile The derived Ollama tag the LLM run used, its Modelfile hash and its
+ *   `num_predict` cap, read from `/api/show` at run start (Issue #1342). `null` for a run with no LLM
+ *   (the rule-based arms), a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot, and files before version 15.
+ * @property generationCutCycles The cycles of the run whose reply the model profile's `num_predict`
+ *   cut (Ollama `done_reason == "length"`, read per cycle by `OllamaReplyObserver`), whatever their
+ *   recorded outcome — the owner ruling of the #1342 review round. The no-emission cut ending shows
+ *   as `timeoutNoOpByCause[THINKING_TRUNCATED]`; the counter is the structured trace for the mixed
+ *   cycles the emission seal leaves behind: a command from an earlier complete reply classified
+ *   their tick, and the cut still shows here. A counter, not a verdict: `0` means measured as none
+ *   (the rule-based arm makes no LLM calls); `null` means *not measured* — a run JSON written
+ *   before this field existed, or a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot whose child JVM
+ *   never reported it.
+ * @property commandSource What issued the run's commands ([CommandSource], Issue #1476): the model tag of an
+ *   LLM run, the script name of a scripted run, `RULE_BASED` or `NONE`. `null` only in files before schema
+ *   17; [commandSourceOrDerived] maps those by arm.
+ * @property countedAutomatics One counter per counted automatic without an action path, keyed by
+ *   [CountedAutomatic] name, every row present (Issue #1476). `null` means *not measured*: a file before
+ *   schema 17, or a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot. Absent is never clean.
+ * @property silentCyclesByCause The silent cycles by [SilentCycleCause] name, every cause present (Issue
+ *   #1476); derived from [ticksByOutcome] and [timeoutNoOpByCause]. `null` in files before schema 17.
+ * @property processFailure The simulation process failure that ended the run (Issue #1112): the process, the
+ *   exception's simple name and message, and the model time; set exactly when [endCause] is
+ *   [RunEndCause.PROCESS_FAILED]. `null` for any other run and in files before schema 18.
+ * @property denialsByCode Every typed refusal by `DenialCode` name, every code present (Issue #1464); the `:core`
+ *   `RunRecordJsonWriter` writes the same zero-filled keys in the same order. `null` in files before schema 19
+ *   and in a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot (not measured).
+ * @property denialsByClass The same refusals by `DenialClass` name (`WAIT`, `REPLAN`, `NEVER`); `null` exactly
+ *   when [denialsByCode] is.
+ * @property denialsByCodeAndDetail The `GEOMETRICALLY_IMPOSSIBLE` refusals by reason, keyed
+ *   `GEOMETRICALLY_IMPOSSIBLE/<GeometricReason>`, a denial built without a reason under
+ *   `GEOMETRICALLY_IMPOSSIBLE/UNCLASSIFIED`; `null` exactly when [denialsByCode] is.
+ * @property commitRefusalsByCode The commit-stage refusals by code, without `STALE_SNAPSHOT` (a pacing outcome,
+ *   counted in [staleRefusals]) and `RELEASE_REFUSED` (not a refused command); `null` exactly when [denialsByCode]
+ *   is.
+ * @property staleRefusals The `STALE_SNAPSHOT` refusals, kept apart so the dispatcher's own defect rates stay clean;
+ *   `null` exactly when [denialsByCode] is.
+ * @property denials One [DenialEvent] per refusal, in the recorded order; `null` exactly when [denialsByCode] is.
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -265,7 +322,19 @@ data class DispatcherRunSnapshot(
 	val longestSkippedOfferStreakCycles: Long? = null,
 	val longestSkippedOfferStreakSimSeconds: Double? = null,
 	val example: String? = null,
-	val processWallSeconds: Double? = null
+	val processWallSeconds: Double? = null,
+	val modelProfile: ModelProfileRecord? = null,
+	val generationCutCycles: Long? = null,
+	val commandSource: CommandSource? = null,
+	val countedAutomatics: Map<String, Long>? = null,
+	val silentCyclesByCause: Map<String, Long>? = null,
+	val processFailure: ProcessFailure? = null,
+	val denialsByCode: Map<String, Long>? = null,
+	val denialsByClass: Map<String, Long>? = null,
+	val denialsByCodeAndDetail: Map<String, Long>? = null,
+	val commitRefusalsByCode: Map<String, Long>? = null,
+	val staleRefusals: Long? = null,
+	val denials: List<DenialEvent>? = null
 ) {
 	companion object {
 		/**
@@ -348,10 +417,83 @@ data class DispatcherRunSnapshot(
 		 *   [processWallSeconds]. Every new field
 		 *   defaults to `null`, so every version 1-12 file still decodes, with them absent; no existing
 		 *   field changed meaning.
+		 * - **14** — Issue #1457 (Goal 9B SP3.2), [railwayOutcome] gained
+		 *   [RailwayOutcome.refusedEntriesAtRunEnd]: the trains a non-contiguous entry refusal kept
+		 *   waiting at their InOut to the end of the run, which used to end the run with a FATAL
+		 *   `SimulationException` instead. It defaults to `null`, so every version 1-13 file still
+		 *   decodes, with it absent (not measured).
+		 * - **15** — Issue #1342, added [modelProfile] (the derived Ollama tag, the SHA-256 of its
+		 *   Modelfile and its `num_predict`) and the [TimeoutNoOpCause.THINKING_TRUNCATED] key of
+		 *   [timeoutNoOpByCause], counting cycles whose generation the cap cut. [modelProfile]
+		 *   defaults to `null`, so every version 1-14 file still decodes, with it absent; their
+		 *   cause map lacks the new key, which means not measured — older runs could not see a cut
+		 *   generation, so a cut there ended as a silent cycle, a failure or a fallback.
+		 * - **16** — Issue #1342 (the owner ruling of the 2026-11-27 review round), added
+		 *   [generationCutCycles]: the cycles a cut generation hit, whatever the tick outcome their
+		 *   emissions classified. It defaults to `null`, so every version 1-15 file still decodes,
+		 *   with it absent (not measured) — the cuts before it shipped are only named in the cause
+		 *   map above, and only for their no-emission endings.
+		 *
+		 * - **17** — Issue #1476 (Goal 9B SP5.3), the clean-run rule ([CleanRunRule]). [ActionAuthor] gained
+		 *   `EXPIRY`, `ORPHAN_SWEEP`, `EMERGENCY_SYSTEM` and `WATCHDOG`; the snapshot gained [commandSource],
+		 *   [countedAutomatics] (one counter per counted automatic without an action path, rows C1-C6, C13
+		 *   and C14 of #1475) and [silentCyclesByCause]; [actionsByAuthor] now also holds the counted
+		 *   automatics under their authors. The expiry and sweeper acts are counted once per episode on its
+		 *   first state-changing call, so they can differ from [RailwayOutcome]'s release counts, which keep
+		 *   their meaning. The unattributed-action counter keeps its key, [unattributedApplies]. Every new
+		 *   field defaults to `null`, so every version 1-16 file still decodes, with them absent; such a file
+		 *   is never clean, and [commandSourceOrDerived] gives its source by arm.
+		 *
+		 * - **18** — Issue #1112, a process failure ends the run: [RunEndCause] gained
+		 *   [RunEndCause.PROCESS_FAILED] (a simulation process died; the main process's death, recorded as
+		 *   [RunEndCause.TERMINATED_EARLY] before, is one case) and [RunEndCause.ENGINE_RETRY_BOUND] (the kernel's
+		 *   integration retry bound, kDisco#85), and the snapshot gained [processFailure]. It defaults to `null`,
+		 *   so every version 1-17 file still decodes, with it absent. A version 1-17 run in which a non-main
+		 *   process died ran on without it and recorded an ordinary end cause, so those runs are not comparable
+		 *   with version 18 ones on any failed run.
+		 *
+		 * - **19** — Issue #1464 (Goal 9B SP3.9), typed denials. The snapshot gained [denialsByCode],
+		 *   [denialsByClass], [denialsByCodeAndDetail], [commitRefusalsByCode], [staleRefusals] and the [denials]
+		 *   event array; the codes `ROUTE_SEARCH_INCONCLUSIVE`, `PRECONDITION_CHANGED`, `STALE_SNAPSHOT`,
+		 *   `RELEASE_REFUSED`, `UNRESOLVED_TRAIN`, `TARGET_NOT_TOWARD_OWN_EXIT`, `HOLDING_FOR_OWN_EXIT`,
+		 *   `AMBIGUOUS_TARGET`, `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` and `HOLD_CONFLICTS_WITH_ROUTE` appear only in those
+		 *   keys (each counts zero until its producer lands). [rejectionsByCode] and [applyFailuresByCode] keep
+		 *   exactly the schema-13 names minus `CONDITION_FAILED`, which is deleted; the typed decoders skip it in
+		 *   older files. Two legacy counts narrow: `DROPPED_INVALID` no longer counts the port's unknown-train
+		 *   refusal (now `UNRESOLVED_TRAIN`); `NO_ROUTE_EXISTS` no longer counts an over-budget search (now
+		 *   `ROUTE_SEARCH_INCONCLUSIVE`; no shipped network reaches the budget). Every new field defaults to `null`,
+		 *   so every version 1-18 file still decodes, with them absent.
+		 *
+		 * - Version 20 (Issue #1485), the run watchdog: [RunEndCause] gained [RunEndCause.ENGINE_STALLED]
+		 *   (trigger 1, engine liveness) and [RunEndCause.DISPATCHER_IDLE] (trigger 2, idle work), both
+		 *   aborted and never clean. A watchdog stop is the `WATCHDOG` author's one act, under the
+		 *   `WATCHDOG_STOP` row of [countedAutomatics]. No field was added, so every older file still
+		 *   decodes; an older run that a silent model left idle recorded [RunEndCause.STARVED] instead.
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 13
+		const val CURRENT_SCHEMA_VERSION: Int = 20
+
+		/**
+		 * Schema version that introduced the typed denial keys and deleted `CONDITION_FAILED` (Issue #1464). A file
+		 * of an older schema has no typed denial figures and may carry the deleted name. Pinned so a later bump does
+		 * not move it.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_TYPED_DENIALS: Int = 19
+
+		/**
+		 * Schema version that introduced the run watchdog's end causes [RunEndCause.ENGINE_STALLED] and
+		 * [RunEndCause.DISPATCHER_IDLE] (Issue #1485). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE]; the tests that pin the current version compare against it.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES: Int = 20
+
+		/**
+		 * Schema version that introduced the clean-run rule's counters (Issue #1476). A file of an older
+		 * schema is never clean ([CleanRunRule]). Pinned, like
+		 * [SCHEMA_VERSION_INTRODUCING_ACTIONABLE_TICK_RATE], so a later bump does not re-flag it.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE: Int = 17
 
 		/**
 		 * Schema version that introduced [actionableTickRate] (Issue #927). Snapshots decoded
@@ -382,13 +524,44 @@ fun DispatcherRunSnapshot.ticksByOutcomeTyped(): Map<TickOutcome, Long> =
 fun DispatcherRunSnapshot.timeoutNoOpByCauseTyped(): Map<TimeoutNoOpCause, Long> =
 	timeoutNoOpByCause.mapKeys { (k, _) -> TimeoutNoOpCause.valueOf(k) }
 
-/** Returns [DispatcherRunSnapshot.rejectionsByCode] with enum keys restored. */
+/**
+ * Returns [DispatcherRunSnapshot.rejectionsByCode] with enum keys restored. A name that is no longer a
+ * [RejectionCode] (a file of an older schema) is skipped and logged at DEBUG (Issue #1464, #1463 KTL 2).
+ */
 fun DispatcherRunSnapshot.rejectionsByCodeTyped(): Map<RejectionCode, Long> =
-	rejectionsByCode.mapKeys { (k, _) -> RejectionCode.valueOf(k) }
+	typedSkippingLegacyNames(rejectionsByCode, "rejectionsByCode") { name ->
+		RejectionCode.entries.firstOrNull { it.name == name }
+	}
 
-/** Returns [DispatcherRunSnapshot.applyFailuresByCode] with enum keys restored. */
+/**
+ * Returns [DispatcherRunSnapshot.applyFailuresByCode] with enum keys restored. A name that is no longer an
+ * [ApplyFailureCode] — `CONDITION_FAILED`, which every file before schema 19 carries — is skipped and logged at
+ * DEBUG (Issue #1464, #1463 KTL 2).
+ */
 fun DispatcherRunSnapshot.applyFailuresByCodeTyped(): Map<ApplyFailureCode, Long> =
-	applyFailuresByCode.mapKeys { (k, _) -> ApplyFailureCode.valueOf(k) }
+	typedSkippingLegacyNames(applyFailuresByCode, "applyFailuresByCode") { name ->
+		ApplyFailureCode.entries.firstOrNull { it.name == name }
+	}
+
+private val snapshotLogger = KotlinLogging.logger {}
+
+private fun <E : Enum<E>> DispatcherRunSnapshot.typedSkippingLegacyNames(
+	counts: Map<String, Long>,
+	field: String,
+	lookup: (String) -> E?
+): Map<E, Long> =
+	buildMap {
+		counts.forEach { (name, count) ->
+			val code = lookup(name)
+			if (code == null) {
+				snapshotLogger.debug {
+					"Run $runId (schema $schemaVersion): skipping the legacy $field name '$name' ($count)"
+				}
+			} else {
+				put(code, count)
+			}
+		}
+	}
 
 /** Returns [DispatcherRunSnapshot.actionsByAuthor] with enum keys restored. */
 fun DispatcherRunSnapshot.actionsByAuthorTyped(): Map<ActionAuthor, Long> =

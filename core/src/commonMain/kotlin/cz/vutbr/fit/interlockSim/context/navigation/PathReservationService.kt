@@ -11,12 +11,14 @@ package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
+import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 
 /** Path-search depth bound shared by this interface's `maxDepth` defaults and the discovery enumeration. */
 internal const val DEFAULT_MAX_PATH_DEPTH = 100
@@ -78,7 +80,8 @@ interface PathReservationService :
 	BlockReleaseSteps,
 	ContentionQuery,
 	ExpiryTotalsQuery,
-	ReservationExpiry {
+	ReservationExpiry,
+	SignalClearanceQuery {
 	/**
 	 * Result of a path reservation attempt.
 	 *
@@ -94,8 +97,8 @@ interface PathReservationService :
 	 *
 	 * ## Failure Cases
 	 *
-	 * - **NoPathExists**: No switch-legal route between start and target (none exists, or the bounded
-	 *   search exceeded its budget; Issue #1385)
+	 * - **NoPathExists**: No switch-legal route between start and target (Issue #1385)
+	 * - **RouteSearchInconclusive**: The bounded route search exceeded its budget (Issue #1464)
 	 * - **AllPathsBlocked**: Route(s) exist but all are occupied/reserved
 	 * - **Conflict**: Attempted to reserve block already owned by different train
 	 * - **NonContiguousStart**: The start separator is nowhere near the requesting train
@@ -115,17 +118,51 @@ interface PathReservationService :
 		 * @property reservedBlocks List of blocks reserved in path order (start to target)
 		 */
 		data class Success(
-			val reservedBlocks: List<DynamicTrackBlock>
+			val reservedBlocks: List<DynamicTrackBlock>,
+			/**
+			 * The id of the route record this commit opened ([PathReservationRegistry.heldRoute], Issue
+			 * #1469); `null` on the already-owned branch, which adds no block and opens no route.
+			 */
+			val routeId: Long? = null
 		) : ReservationResult()
 
 		/**
-		 * No switch-legal route between start and target: none exists, or the bounded search exceeded
-		 * its budget (Issue #1385).
+		 * No switch-legal route between start and target: the search completed and found none (Issue
+		 * #1385). An over-budget search is [RouteSearchInconclusive] instead (Issue #1464).
 		 *
 		 * This indicates a network topology issue (dead-end, disconnected network, or a pair whose only
 		 * paths reverse through a switch); it does not change on retry.
+		 *
+		 * A class with a defaulted field, not a `data object`, since Issue #1402: compare by value
+		 * (`is NoPathExists`), not by identity.
+		 *
+		 * @property alternatives the separators (signals or exits) facing the train from a semaphore start
+		 *   (Issue #1402, the list [RouteSearchInconclusive] carries); empty for an InOut start and for the
+		 *   refusals that found no target at all (`reservePathToAny`, `reservePathToAnyNextSemaphore`)
 		 */
-		data object NoPathExists : ReservationResult()
+		data class NoPathExists(
+			val alternatives: List<String> = emptyList()
+		) : ReservationResult()
+
+		/**
+		 * The switch-constrained route search stopped at its node budget before it found a candidate, so
+		 * there is no answer about the pair (Issue #1464, 1B-SP4 D3). Classified only after zero
+		 * candidates, from the navigator's cached search, so it adds no search.
+		 *
+		 * Every consumer treats it as [NoPathExists]: permanent (the answer is cached per pair and the
+		 * topology never changes), not retried, counted as "no route". No shipped network reaches the
+		 * budget.
+		 *
+		 * @property nodeBudget the search's node budget
+		 * @property expandedNodes the nodes the search expanded before it stopped
+		 * @property alternatives the signals facing the train from a semaphore start (a shorter hop);
+		 *   empty for an InOut start
+		 */
+		data class RouteSearchInconclusive(
+			val nodeBudget: Int,
+			val expandedNodes: Int,
+			val alternatives: List<String>
+		) : ReservationResult()
 
 		/**
 		 * Path(s) exist but all are blocked (OCCUPIED or RESERVED by other trains).
@@ -204,11 +241,13 @@ interface PathReservationService :
 		 *   the separator carries no name).
 		 * @property reason English explanation naming the start and, when the train has a
 		 *   footprint, the separators that *would* have been legal starts.
+		 * @property legalStarts the legal starts that [reason] lists, sorted (Issue #1464)
 		 * @since Issue #893 (phase alpha, task A-R1)
 		 */
 		data class NonContiguousStart(
 			val startName: String,
-			val reason: String
+			val reason: String,
+			val legalStarts: List<String> = emptyList()
 		) : ReservationResult()
 
 		/**
@@ -247,10 +286,15 @@ interface PathReservationService :
 		 * @property reason English explanation of which impossibility class fired. For a candidate-level
 		 *   class it names the candidate that hit it; for a non-oriented route origin or end it names the
 		 *   offending endpoint, because no candidate exists yet.
+		 * @property failure the same first failure, machine-readable (Issue #1464): its
+		 *   [GeometricFailure.detail] equals [reason]. No default, so every producer classifies.
+		 * @property count how many candidates failed geometrically; `1` for a request-level class
 		 * @since Issue #903
 		 */
 		data class GeometricallyImpossible(
-			val reason: String
+			val reason: String,
+			val failure: GeometricFailure,
+			val count: Int = 1
 		) : ReservationResult()
 
 		/**
@@ -284,7 +328,57 @@ interface PathReservationService :
 			val heldTarget: String,
 			val reason: String
 		) : ReservationResult()
+
+		/**
+		 * A [PlannedRoute] whose precondition no longer holds at the drain (Issue #1465, SP3.10): the
+		 * origin, a section, a switch or the route itself changed between the snapshot the request was
+		 * planned on and the drain. Returned only by [reservePlannedPath], before anything is reserved,
+		 * locked, cleared or merged, so nothing is rolled back. Not contention: nothing is recorded as
+		 * blocked.
+		 *
+		 * @property snapshotTick N, copied from the plan
+		 * @property drainTick D, copied from the plan
+		 * @property change the first unmet precondition
+		 * @property reason English text naming N, D and the change
+		 */
+		data class PreconditionChanged(
+			val snapshotTick: Long,
+			val drainTick: Long,
+			val change: PreconditionChange,
+			val reason: String
+		) : ReservationResult()
 	}
+
+	/**
+	 * The first geometric failure of a request, machine-readable (Issue #1464, #1463 Q4).
+	 *
+	 * @property reason which impossibility class fired
+	 * @property candidateIndex the candidate that hit it; `null` for a request-level class
+	 * @property element the separator the class is about (the non-oriented endpoint, the rear-facing
+	 *   signal); `null` when it is not known (an unconfigurable switch)
+	 * @property alternatives the signals or exits facing the train, for a rear-facing start or end
+	 * @property detail the English reason text, byte for byte the text the request reports
+	 */
+	data class GeometricFailure(
+		val reason: GeometricReason,
+		val candidateIndex: Int?,
+		val element: String?,
+		val alternatives: List<String>,
+		val detail: String
+	)
+
+	/**
+	 * A foreign switch claim of a blocked candidate (Issue #1464, #1463 Q4).
+	 *
+	 * @property held the switch's position at the scan
+	 * @property required the position the candidate needs, known only when the committer met the claim
+	 *   on this switch (`SwitchConfigOutcome.Locked`); `null` otherwise, so a claim on a switch already
+	 *   in the needed position shows as a claim, not a position conflict
+	 */
+	data class ClaimedSwitchPosition(
+		val held: RailSwitch.Conf,
+		val required: RailSwitch.Conf?
+	)
 
 	/**
 	 * One candidate route of a refused request and what held it (Issue #1269, Goal 9B demand 1):
@@ -300,11 +394,14 @@ interface PathReservationService :
 	 *   train attributed)
 	 * @property lockedSwitches Each switch of the candidate whose live claim belongs to another
 	 *   train, with that train (a stale claim is left out: the next attempt reclaims it)
+	 * @property lockedSwitchPositions The held and required position of each claim in
+	 *   [lockedSwitches], same keys and order (Issue #1464)
 	 */
 	data class BlockedCandidate(
 		val candidateIndex: Int,
 		val blockedBlocks: Map<DynamicTrackBlock, String?>,
-		val lockedSwitches: Map<DynamicRailSwitch, String>
+		val lockedSwitches: Map<DynamicRailSwitch, String>,
+		val lockedSwitchPositions: Map<DynamicRailSwitch, ClaimedSwitchPosition> = emptyMap()
 	) {
 		/** The trains named by [blockedBlocks] and [lockedSwitches], in first-seen order. */
 		val blockingTrains: Set<String>
@@ -370,6 +467,33 @@ interface PathReservationService :
 	): ReservationResult
 
 	/**
+	 * [reservePath] for a request planned on an earlier snapshot (Issue #1465, SP3.10): the only kernel
+	 * entry that takes a [PlannedRoute].
+	 *
+	 * It runs what [reservePath] runs (the route-request announcement and the stale-holding expiry), then,
+	 * after the two non-oriented endpoint guards and before the contiguity guard, re-checks the plan
+	 * against live state in this order: the origin is contiguous with the train, each planned section is
+	 * free or the train's own, each planned switch carries no live foreign claim and no lock in another
+	 * position that the commit would not take back. The first unmet condition answers
+	 * [ReservationResult.PreconditionChanged] with the plan's ticks; nothing is touched. Otherwise only
+	 * the planned section sequence is a candidate: if it is not among the live candidates of
+	 * ([start], [target]) the answer is a [ReservationResult.PreconditionChanged] of kind
+	 * [PreconditionChangeKind.ROUTE]; it never falls back to another route. The steps after the re-check
+	 * still refuse on what they guard, with their own results.
+	 *
+	 * @param trainId the requesting train
+	 * @param start the route origin
+	 * @param target the route target
+	 * @param planned the plan, resolved to live elements
+	 */
+	fun reservePlannedPath(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		planned: PlannedRoute
+	): ReservationResult
+
+	/**
 	 * Whether this service currently owns at least one semaphore recorded as cleared for
 	 * [trainId] -- a proceed aspect [trainId] obtained through [reservePath] that [releasePath]
 	 * (or [resetSemaphoresForReleasedBlocks]) has not yet returned to
@@ -403,8 +527,10 @@ interface PathReservationService :
 	 *
 	 * Before this method, only [reservePath]'s own internal recording populated this service's
 	 * cleared-signal ledger. Any OTHER code path that lit a semaphore directly --
-	 * [cz.vutbr.fit.interlockSim.sim.DefaultInterlockingFacade]'s block-list form of
-	 * `requestRoute` chief among them -- left this service's ledger blind to it, so a release
+	 * the block-list `requestRoute` of the four-condition interlocking facade chief among them
+	 * (deleted by Issue #1460; the caller left is
+	 * [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort.setSignalAspect]) -- left this
+	 * service's ledger blind to it, so a release
 	 * routed through this service (the `OrphanReservationSweeper`, via
 	 * [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort.releaseRoute]) never reset a
 	 * facade-granted entry signal: it stayed lit forever after a sweep. This method closes that
@@ -431,28 +557,6 @@ interface PathReservationService :
 	)
 
 	/**
-	 * Emit [BlockEvent.ReservationConflictDetected] for every blocked-path contention
-	 * that is still unresolved when the simulation ends. This is the "unresolved by
-	 * end of run" signal for genuine, never-clearing contention (e.g. a real deadlock),
-	 * as distinct from routine "train waits its turn, then proceeds" contention -- however
-	 * long that takes mid-run -- which always resolves (via [reservePath] `Success` or
-	 * [releasePath]) before the run ends and is therefore never reported this way.
-	 *
-	 * Must be called exactly once, after [cz.vutbr.fit.interlockSim.context.SimulationContext.run]
-	 * has fully returned (see [cz.vutbr.fit.interlockSim.context.DefaultSimulationContext]'s
-	 * post-loop cleanup). The caller is responsible for delivering the returned events to
-	 * whatever is listening for [BlockEvent]s -- this method intentionally does not emit
-	 * them onto the simulation's own event bus, since that bus stops delivering events once
-	 * the run has ended.
-	 *
-	 * @param simulationEndTime Simulation clock value to stamp on the returned event(s).
-	 * @return Events for contention that was never resolved before the run ended;
-	 *         empty if there is none.
-	 * @since Issue #612 (Goal 3 SP2 follow-up)
-	 */
-	fun flushUnresolvedConflicts(simulationEndTime: Double): List<BlockEvent.ReservationConflictDetected>
-
-	/**
 	 * Check if a path is currently available (all blocks FREE).
 	 *
 	 * This is a read-only operation that does NOT reserve the path.
@@ -467,6 +571,8 @@ interface PathReservationService :
 	 * @param target Target path separator
 	 * @param maxDepth Maximum search depth for path finding (default: [DEFAULT_MAX_PATH_DEPTH])
 	 * @return true if at least one free path exists, false otherwise
+	 * @throws cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException when the route search
+	 *   ran over its node budget, so the availability is unknown (Issue #1466: fail fast, never "blocked")
 	 */
 	fun isPathAvailable(
 		start: PathSeparator,
@@ -685,6 +791,10 @@ interface PathReservationService :
 	 * waitUntil(pathFree)  // Wait until path becomes free
 	 * ```
 	 *
+	 * Fails fast over budget (Issue #1466): an over-budget route search throws out of the condition, so
+	 * the waiting process fails and the run ends as a process failure (Issue #1112) instead of waiting
+	 * forever.
+	 *
 	 * ## Null Handling
 	 *
 	 * Unlike `reservePathToAnyNextSemaphore()`, this method accepts nullable `next`:
@@ -694,6 +804,8 @@ interface PathReservationService :
 	 * @param start Starting path separator
 	 * @param next First track section after start (null if none exists)
 	 * @return true if path exists and is available (all blocks FREE), false otherwise
+	 * @throws cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException when a route search
+	 *   to a next target ran over its node budget, so the availability is unknown (Issue #1466)
 	 * @see isPathAvailable
 	 * @see reservePathToAnyNextSemaphore
 	 */
