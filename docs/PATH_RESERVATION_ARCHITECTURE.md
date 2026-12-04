@@ -86,10 +86,11 @@ Train requests path → Navigator finds routes → Service validates blocks
 - Provide atomic registration with all-or-nothing semantics
 - Hold switch claims and the merged `PathInfo` per train
 
-**Delegates:** the registry is a facade over three units, each owning its own maps.
+**Delegates:** the registry is a facade over four units, each owning its own maps.
 - `BlockOwnershipTable` - the train ↔ block mapping (`trainToBlocks` / `blockToTrain`) and the registration times the expiry reads
 - `SwitchOwnershipTable` - switch claims (`SwitchClaim`, including the flank marker) and stale-claim reclamation
 - `PathInfoStore` with `PathInfoMerger` - the per-train `PathInfo`, merged on every extension
+- `RouteStore` - the route records (Issue #1469), see below
 
 **Key Methods:**
 - `registerAtomic()` - Atomic registration with conflict detection
@@ -98,6 +99,22 @@ Train requests path → Navigator finds routes → Service validates blocks
 - `registerSwitches()` / `registerFlankSwitches()` / `reclaimStaleSwitchOwnership()` - Switch claims
 - `registerPathInfo()` / `restorePathInfo()` / `trimPathInfoToHeldBlocks()` / `canTrimPathInfoTo()` - PathInfo merge, snapshot restore and tail trimming
 - `expiredHoldings()` - Un-entered holdings older than the TTL, read by `DefaultReservationExpiry`
+- `heldRoutes()` / `heldRoute(id)` - The live route records (Issue #1469)
+
+**Route records (#1469):** every successful commit opens exactly one route record, from
+`CandidateCommitter.finalizePreparedCandidate` after `rollbackIfMergeAborted`, through
+`PathReservationRegistry.openRoute`. Its unit is the commit's newly reserved (`forwardBlocks`) blocks, so
+the route sets of a train partition its holding. Ids are `Long`, start at 1, rise in grant order and are
+never reused in the registry's life (`clear` keeps the counter); the ports show them as `R<n>`
+(`RouteIds`). The already-owned branch (`reserveAlreadyOwnedPath`) adds no block and opens no route
+(`ReservationResult.Success.routeId` is `null`). A try that ends as a refusal or a commit-internal
+rollback never reaches `openRoute`; the one post-success rollback, the bypass branch of
+`reservePathToAnyNextSemaphore`, gives its id back through `PathReservationRegistry.withdrawRoute`.
+Routes follow blocks, not `PathInfo`: they lose blocks only in `unregisterBlock`, `unregister` and
+`clear` (a route left without blocks is deleted), never through a `PathInfo` trim, merge or restore.
+`HeldRoute.entered` latches once the owner stands on a block of the route. The planning snapshot
+reads the records as `SimulationSnapshot.routes` and the cleared-signal owners, through
+`PathReservationService.signalClearedFor`, as `SimulationSnapshot.signalClearances`.
 
 **Why Bidirectional?**
 - O(1) conflict detection via the block → train map

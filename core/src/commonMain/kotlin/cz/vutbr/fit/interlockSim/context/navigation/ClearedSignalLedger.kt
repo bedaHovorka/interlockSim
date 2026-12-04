@@ -272,6 +272,13 @@ internal class ClearedSignalLedger {
 	}
 
 	/**
+	 * The train [semaphore] is recorded as cleared for, while it shows an allowing aspect; `null` at STOP
+	 * or when nothing recorded it (Issue #1469, `PathReservationService.signalClearedFor`).
+	 */
+	fun clearedFor(semaphore: DynamicRailSemaphore): String? =
+		if (semaphore.signal.isAllowing()) semaphoreClearedFor[semaphore] else null
+
+	/**
 	 * `clearedSemaphores[trainId]`, defaulting to an empty set. Extracted so every snapshot call site in
 	 * [CandidateCommitter] and [DefaultPathReservationService] stays branch-free (a bare elvis `?:` at the call
 	 * site would otherwise count against that method's own cyclomatic complexity).
