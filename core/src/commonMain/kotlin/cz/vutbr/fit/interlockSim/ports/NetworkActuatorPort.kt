@@ -225,6 +225,31 @@ interface NetworkActuatorPort {
 	fun releaseRouteDetailed(trainName: String): RouteRelease = RouteRelease(releaseRoute(trainName), emptyList())
 
 	/**
+	 * Release route [routeId] (`R<n>`, as the snapshot's `routes` facet shows it) and every later route of the
+	 * same train, as one unit (Issue #1469 PR-B, ruling R3.2; ADR part 2 §2.4 cancel chain). The kernel side is
+	 * `PathReservationService.releaseRouteChain`.
+	 *
+	 * - The chain is freed whole, deferred whole (an approach lock or an open booking window on one of its
+	 *   blocks: its signals go to STOP, newest route first, and a repeat after the window frees it), or refused
+	 *   whole: [RouteRelease.refused] carries `RELEASE_REFUSED` when the train's route cannot be cut back to the
+	 *   route's start, and then nothing changed.
+	 * - The signals of the routes the train keeps are never touched.
+	 * - [RouteRelease.chainRouteIds] lists the chain, the given route first.
+	 * - [RouteRelease.routeState] is [ReleasedRouteState.UNKNOWN] for an id with no live route (malformed, never
+	 *   issued, or freed) and [ReleasedRouteState.ENTERED] when a route of the chain is entered. Neither is a
+	 *   denial here and neither changes anything: the applier, which knows the snapshot the command was made
+	 *   from, decides what they mean (#1480, #1484).
+	 *
+	 * No production caller yet. The default throws, so a port that cannot release by id says so.
+	 *
+	 * @throws IllegalArgumentException if [routeId] is blank.
+	 * @throws UnsupportedOperationException from the default implementation.
+	 * @since Issue #1469
+	 */
+	fun releaseRouteById(routeId: String): RouteRelease =
+		throw UnsupportedOperationException("releaseRouteById is not supported by this port")
+
+	/**
 	 * Command a named rail switch to the given position.
 	 *
 	 * The switch is set only if it is not currently locked (i.e. no train is occupying
@@ -315,19 +340,42 @@ interface NetworkActuatorPort {
  *   `conflictAt` names the switch or rear-facing signal the route cannot be cut at. `null` for a release that
  *   freed something or deferred part of the route -- a deferred release is a partial act, not a denial
  *   (#1463 Q4) -- and for a port that cannot tell (the interface default).
+ * @property chainRouteIds the routes a [NetworkActuatorPort.releaseRouteById] call acted on, the given route
+ *   first (Issue #1469); empty for a release by train and for an unknown route
+ * @property routeState whether the route of a [NetworkActuatorPort.releaseRouteById] call was live, unknown or
+ *   entered (Issue #1469); [ReleasedRouteState.LIVE] for a release by train
  * @since Issue #1050
  */
 data class RouteRelease(
 	val anyReleased: Boolean,
 	val deferredBlockIds: List<String>,
 	val changedState: Boolean = anyReleased,
-	val refused: Denial? = null
+	val refused: Denial? = null,
+	val chainRouteIds: List<String> = emptyList(),
+	val routeState: ReleasedRouteState = ReleasedRouteState.LIVE
 ) {
 	/**
 	 * `true` when part of the route was kept back; see [NetworkActuatorPort.releaseRouteDetailed]
 	 * for which blocks are kept and when a repeated call frees them.
 	 */
 	val deferred: Boolean get() = deferredBlockIds.isNotEmpty()
+}
+
+/**
+ * What a [NetworkActuatorPort.releaseRouteById] call found for its route id (Issue #1469, ruling R3.2). Only
+ * [LIVE] can change state; [UNKNOWN] and [ENTERED] are not denials at the port.
+ *
+ * @since Issue #1469
+ */
+enum class ReleasedRouteState {
+	/** The route was live and not entered: the release ran (freed, deferred or refused). */
+	LIVE,
+
+	/** No live route has that id (malformed, never issued, or freed): nothing changed. */
+	UNKNOWN,
+
+	/** A route of the chain is entered: nothing changed. */
+	ENTERED
 }
 
 /**

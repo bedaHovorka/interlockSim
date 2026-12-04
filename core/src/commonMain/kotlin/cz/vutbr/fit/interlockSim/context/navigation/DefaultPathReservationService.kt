@@ -163,6 +163,7 @@ class DefaultPathReservationService(
 			registry = registry,
 			resetSemaphoresForReleasedBlocks = signalLedger::resetSemaphoresForReleasedBlocks,
 			resetClearedSemaphores = signalLedger::resetClearedSemaphores,
+			resetSemaphoreSet = signalLedger::resetSemaphoreSet,
 			clearBlockedTracking = contention::clearBlockedTracking
 		)
 
@@ -848,6 +849,9 @@ class DefaultPathReservationService(
 
 	/** See [RouteReleaser.releasePathDetailed] (Issue #1050 approach locking). */
 	override fun releasePathDetailed(trainId: String): PathRelease = releaser.releasePathDetailed(trainId)
+
+	/** See [RouteReleaser.releaseRouteChain] (Issue #1469 PR-B). */
+	override fun releaseRouteChain(routeId: Long): RouteChainRelease = releaser.releaseRouteChain(routeId)
 
 	/** See [PathReservationService.hasClearedSignals]; answered by [ClearedSignalLedger.hasClearedSignals]. */
 	override fun hasClearedSignals(trainId: String): Boolean = signalLedger.hasClearedSignals(trainId)

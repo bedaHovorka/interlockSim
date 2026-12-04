@@ -13,6 +13,8 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.Block
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
 import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChange
 import cz.vutbr.fit.interlockSim.context.navigation.PreconditionChangeKind
+import cz.vutbr.fit.interlockSim.context.navigation.RouteChainRelease
+import cz.vutbr.fit.interlockSim.context.navigation.separatorLabel
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
@@ -321,19 +323,41 @@ internal fun releaseRefusedDenial(
 	trainName: String,
 	refusedAt: DynamicPathSeparator?
 ): Denial.Plain {
-	val conflictAt =
-		when (refusedAt) {
-			is DynamicRailSwitch -> ConflictElement(ConflictKind.SWITCH, refusedAt.name)
-			is DynamicRailSemaphore -> ConflictElement(ConflictKind.SIGNAL, refusedAt.name)
-			// The remaining DynamicPathSeparator implementor, a DynamicInOut, can never be the boundary a
-			// trim refused for: a PathInfo ends at its target InOut, so only the two arms above name one.
-			else -> null
-		}
+	val conflictAt = refusalConflictAt(refusedAt)
 	val at = conflictAt?.let { " (at ${it.name})" }.orEmpty()
 	return Denial.Plain(
 		DenialCode.RELEASE_REFUSED,
 		"Route release of '$trainName' refused: the route cannot be cut right after the block(s) the train " +
 			"stands on$at, so nothing was freed and no signal was reset; this clears only when the train moves",
 		conflictAt = conflictAt
+	)
+}
+
+/** The switch or signal a refused release cannot cut at, as a [ConflictElement]; `null` for anything else. */
+private fun refusalConflictAt(refusedAt: DynamicPathSeparator?): ConflictElement? =
+	when (refusedAt) {
+		is DynamicRailSwitch -> ConflictElement(ConflictKind.SWITCH, refusedAt.name)
+		is DynamicRailSemaphore -> ConflictElement(ConflictKind.SIGNAL, refusedAt.name)
+		// The remaining DynamicPathSeparator implementor, a DynamicInOut, can never be the boundary a
+		// trim refused for: a PathInfo ends at its target InOut, so only the two arms above name one.
+		else -> null
+	}
+
+/**
+ * The `RELEASE_REFUSED` denial of a refused release by route id (Issue #1469 PR-B, ruling R3.2): the train's
+ * route cannot be cut back to the start of route [routeId] ([RouteChainRelease.release]'s `refusedAt`), so
+ * nothing changed.
+ */
+internal fun routeReleaseRefusedDenial(
+	routeId: String,
+	chain: RouteChainRelease
+): Denial.Plain {
+	val refusedAt = chain.release.refusedAt
+	val fromName = refusedAt?.let(::separatorLabel) ?: "its start"
+	return Denial.Plain(
+		DenialCode.RELEASE_REFUSED,
+		"Release of route $routeId refused: the route held by '${chain.trainId}' cannot be cut back to $fromName; " +
+			"nothing changed",
+		conflictAt = refusalConflictAt(refusedAt)
 	)
 }

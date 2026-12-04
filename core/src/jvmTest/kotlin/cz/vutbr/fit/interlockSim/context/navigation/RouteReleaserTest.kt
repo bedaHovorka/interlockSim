@@ -60,6 +60,10 @@ class RouteReleaserTest : PathReservationServiceTestBase() {
 				calls += "resetCleared($trainId,held=$stillHeld)"
 				0
 			},
+			resetSemaphoreSet = { trainId, semaphores ->
+				calls += "resetSet($trainId,${semaphores.size})"
+				0
+			},
 			clearBlockedTracking = { trainId -> calls += "clearBlocked($trainId)" }
 		)
 
