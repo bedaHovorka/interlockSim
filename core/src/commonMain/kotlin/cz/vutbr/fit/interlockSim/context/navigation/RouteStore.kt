@@ -39,7 +39,12 @@ internal class RouteStore {
 	private val routes = LinkedHashMap<Long, Record>()
 	private val routeOfBlock = HashMap<DynamicTrackBlock, Long>()
 
-	/** The id the next [open] issues. Never reset, so an id is never reused in the registry's life. */
+	/**
+	 * The id the next [open] issues. Never reset; only [withdraw] hands an id back. A withdrawn route's
+	 * id is re-issued to the next commit, so among the routes that stay live ids rise in grant order and
+	 * are unique for the registry's life; a withdrawn id is never observable through a snapshot or a
+	 * control-step read.
+	 */
 	private var nextSeq: Long = 1
 
 	/** Whether [block] belongs to a live route. */
@@ -65,8 +70,14 @@ internal class RouteStore {
 	}
 
 	/**
-	 * Delete the newest route [id] and give its id back (ruling R1 (f)): only for a rollback in the same
-	 * synchronous call as the commit, before anything can have read the id.
+	 * Delete the newest route [id] and give its id back (ruling R1 (f)): only for the bypass rollback, in
+	 * the same synchronous call as the commit. Snapshot and control-step reads can never see the route
+	 * then (captures run at control steps, never inside a commit); only a block-occupancy listener running
+	 * inside the same commit's event emissions can see the transient route, and its id is then re-issued.
+	 *
+	 * Withdraw-before-free keeps the rolled-back try id-less and the preconditions checkable (id newest,
+	 * blocks unshrunk); a throwing check here would leave the blocks registered behind STOPped signals
+	 * (a code-bug failure mode, not an expected one).
 	 *
 	 * @throws IllegalStateException if [id] is not the newest issued id, is no longer live, or has lost
 	 *   a block since it was opened
@@ -105,7 +116,7 @@ internal class RouteStore {
 		}
 	}
 
-	/** Delete every route. The id counter is kept, so ids stay unique for the registry's life. */
+	/** Delete every route. The id counter is kept, so ids stay monotonic for the registry's life. */
 	fun clear() {
 		routes.clear()
 		routeOfBlock.clear()
@@ -120,7 +131,7 @@ internal class RouteStore {
 	private fun Record.toHeldRoute(): HeldRoute =
 		HeldRoute(id, trainId, from, to, blocks.toList(), entered = latchEntered(this))
 
-	/** `latched || owner stands on a block of the route now`, stored back (ruling R1 (b)). */
+	/** `latched || a train stands on a block of the route now`, stored back (ruling R1 (b)). */
 	private fun latchEntered(record: Record): Boolean {
 		if (!record.enteredLatch && record.blocks.any(::isTrainOnBlock)) record.enteredLatch = true
 		return record.enteredLatch

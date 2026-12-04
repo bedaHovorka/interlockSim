@@ -1144,6 +1144,9 @@ class DefaultPathReservationService(
 	) {
 		// Issue #1469 (ruling R1 (f)): a failed try uses no route id. Withdraw the route this candidate's
 		// commit opened first, while it still has every block, before the rollback below frees them.
+		// Blast-radius guard (no reordering, no code hardening): a throwing withdrawRoute check here
+		// would abort the rollback and leave the blocks registered behind the STOPped signals -- a
+		// code-bug failure mode, not an expected one.
 		routeId?.let(registry::withdrawRoute)
 		val simTime = currentSimulationTime()
 		reservedBlocks.forEach { block ->

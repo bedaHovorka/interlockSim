@@ -15,7 +15,6 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
@@ -36,8 +35,9 @@ import org.koin.core.component.get
  * Issue #1469 (#1467 spec §7): every [RouteReading] and [SignalClearanceReading] of the published
  * snapshot equals the live route records ([PathReservationRegistry.heldRoutes]) and the live
  * `PathReservationService.signalClearedFor` at the same tick, plus the ruling's independent checks
- * (the route sets of a train partition its holding, every route block is owned by its train, `entered`
- * equals live occupancy, every clearance is an allowing aspect of the same snapshot).
+ * (the route sets of a train partition its holding, every route block is owned by its train, a route
+ * with an occupied block carries the entered latch, every clearance is an allowing aspect of the
+ * same snapshot).
  *
  * [PlanningSnapshotLiveComparator] is installed last, around the test's own listener and the
  * dispatcher's, so it runs first after publication (spec rule P3).
@@ -176,8 +176,8 @@ class RouteReadingLiveEqualityTest : KoinTestBase() {
 				if (phantomRouteSeen && phantomRoutes.isEmpty()) ticksAfterExpiry++
 			}
 
-		val expiry = (run.context.getRoutingServices().getPathReservationService() as DefaultPathReservationService).expiry
-		assertThat(expiry.expiredHoldingCount, name = "ReservationExpired (whole holding) count").isGreaterThan(0)
+		val expiryTotals = run.context.getRoutingServices().getExpiryTotalsQuery()
+		assertThat(expiryTotals.expiredHoldingCount, name = "ReservationExpired (whole holding) count").isGreaterThan(0)
 		assertThat(phantomRouteSeen, name = "the phantom route was in a snapshot").isTrue()
 		assertThat(ticksAfterExpiry, name = "ticks compared after the expiry").isGreaterThanOrEqualTo(1)
 	}

@@ -14,7 +14,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 
 /**
  * One live route record as the kernel reads it (Issue #1469, ruling R2.4): the blocks one successful
- * commit added, which of them the owner still holds, and whether the owner has entered the route.
+ * commit added, which of them the owner still holds, and whether a train has entered the route.
  *
  * A copy: changing the registry later does not change a [HeldRoute] already read. Live types are
  * allowed here because this is the kernel; only `ports` turns them into names (`RouteReading`).
@@ -26,8 +26,9 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
  * @property to The commit's target.
  * @property blocks The blocks of the route the owner still holds, in the commit's path order. Never
  *   empty: a route whose last block goes is deleted.
- * @property entered `true` once the owner has stood on a block of the route at any registry touch of
- *   it (a latch that never resets, ruling R1 (b)).
+ * @property entered true once some train has stood on a block of the route at any registry touch of
+ *   it (a latch that never resets, ruling R1 (b)) — in practice the owner, since no kernel flow
+ *   lets a foreign train stand on a block another train holds.
  */
 data class HeldRoute(
 	val id: Long,

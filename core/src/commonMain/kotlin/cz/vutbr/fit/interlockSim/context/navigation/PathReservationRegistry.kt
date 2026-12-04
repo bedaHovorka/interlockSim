@@ -834,7 +834,9 @@ class PathReservationRegistry(
 
 	/**
 	 * Open the route record of one successful commit (Issue #1469, ruling R1) and return its id: ids
-	 * start at 1, rise in grant order and are never reused in this registry's life. The record's unit
+	 * start at 1, rise in grant order and are unique among the routes that stay live; a
+	 * bypass-rolled-back route's id ([withdrawRoute]) is re-issued to the next commit, so a withdrawn
+	 * id is never observable through a snapshot or control-step read. The record's unit
 	 * is the commit's newly reserved [blocks]; the route then loses blocks only through
 	 * [unregisterBlock], [unregister] and [clear], never through a PathInfo trim, merge or restore.
 	 *
@@ -862,7 +864,8 @@ class PathReservationRegistry(
 	/**
 	 * Delete route [id] and give its id back to the counter (Issue #1469, ruling R1 (f)). Only the
 	 * bypass rollback of `reservePathToAnyNextSemaphore` calls it, in the same synchronous call as the
-	 * commit, so nothing can have read the id. It leaves the blocks to the caller's rollback.
+	 * commit, so no snapshot or control-step read can see the withdrawn route (only an in-commit
+	 * block-occupancy listener can). It leaves the blocks to the caller's rollback.
 	 *
 	 * @throws IllegalStateException unless [id] is the newest issued id and its record still has every
 	 *   block it was opened with

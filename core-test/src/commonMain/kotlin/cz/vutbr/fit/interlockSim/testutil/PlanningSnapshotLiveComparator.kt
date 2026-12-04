@@ -62,7 +62,8 @@ import cz.vutbr.fit.interlockSim.xml.GeneratedElementName
  * [TrainSampleOracle.liveSample], doubles exactly; the routes (#1469): entry by entry and in order
  * against [PathReservationRegistry.heldRoutes] (id `R<n>`, owner, end names, live section ids,
  * entered), plus independent checks that the route sets of each train partition its holding, that
- * every route block is owned by the route's train and that `entered` equals live occupancy; the signal
+ * every route block is owned by the route's train and that a route with an occupied block carries
+ * the entered latch; the signal
  * clearances (#1469): against [PathReservationService.signalClearedFor] for every live semaphore, and
  * each listed semaphore shows an allowing aspect in the same snapshot.
  *
@@ -239,7 +240,7 @@ class PlanningSnapshotLiveComparator(
 		if (live.map { it.trainId }.distinct().size >= 2) twoTrainRouteTicks++
 	}
 
-	/** The ruling's independent route checks (Issue #1469 R4): partition, ownership, entered = occupancy. */
+	/** The ruling's independent route checks (Issue #1469 R4): partition, ownership, occupied -> entered. */
 	private fun checkRouteInvariants(
 		tick: Long,
 		live: List<HeldRoute>
@@ -260,9 +261,11 @@ class PlanningSnapshotLiveComparator(
 			route.blocks.filter { registry.getOwner(it) != route.trainId }.forEach { block ->
 				collected += "tick $tick: R${route.id} block ${liveSectionId(block)} owned by '${registry.getOwner(block)}'"
 			}
+			// One-way rule: a live route with an occupied block must carry the entered latch. entered ->
+			// occupied stops being an invariant once routes are released by id (Issues #1480/#1484).
 			val occupied = route.blocks.any { it.occupant != null || it.getState() == TrackFacility.State.OCCUPIED }
-			if (route.entered != occupied) {
-				collected += "tick $tick: R${route.id} entered=${route.entered} but live occupancy=$occupied"
+			if (occupied && !route.entered) {
+				collected += "tick $tick: R${route.id} has an occupied block but does not carry the entered latch"
 			}
 		}
 	}
