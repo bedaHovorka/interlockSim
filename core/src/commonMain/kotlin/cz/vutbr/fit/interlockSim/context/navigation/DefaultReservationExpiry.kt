@@ -44,11 +44,10 @@ import kotlin.math.round
  * booking window: `RouteReleaser.approachLockDeferredUntil`). The holding is offered again on the
  * next call. A completion is logged and counted once, on the call that frees the
  * last un-entered block; a deferral is logged at INFO once per stall episode of the train, later
- * ones at DEBUG (ruling D5): a tail whose PathInfo cannot be trimmed even after the blocks the train
- * stands on (a refused release) is retried once per TTL (Issue #1257). When even the blocks it stands
- * on cannot end the PathInfo, the release refuses
- * before any signal reset, so those calls leave the train's aspects as they are; the releaser logs
- * that refusal at INFO once per train, not once per episode (Issue #1242).
+ * ones at DEBUG (ruling D5). When even the blocks the train stands on cannot end the PathInfo, the
+ * release refuses before any signal reset and is retried once per TTL (Issue #1257), so those calls
+ * leave the train's aspects as they are; the releaser logs that refusal at INFO once per train, not
+ * once per episode (Issue #1242).
  *
  * [expireStale] with no exempt train is the loop tick ([ReservationExpiry.expireStaleReservations]
  * on the service): the simulation loops call it once per control step, and it judges every train.
@@ -243,6 +242,8 @@ internal class DefaultReservationExpiry(
 	): Boolean {
 		val trainId = stalled.holding.trainId
 		val age = roundedToTenth(stalled.stalledForSimSeconds)
+		// After a refusal the clock restarted, so the age counts only the time since that retry.
+		val since = if (stalled.snapshot.afterRefusal) "another " else ""
 		val release = releaseContained(trainId) ?: return false
 		countAct(trainId, release, onRequest, ReservationExpired.Kind.OCCUPYING_TRAIN_TAIL)
 		val remaining = registry.getBlocks(trainId).filter(::isUnenteredReservation)
@@ -257,11 +258,11 @@ internal class DefaultReservationExpiry(
 						"after another TTL"
 				} else {
 					stallTracker.keepClock(stalled, remaining.toSet())
-					"approach locking, or a PathInfo that cannot be trimmed to the blocks the train stands " +
-						"on; retried on the next call"
+					"approach locking kept them (the PathInfo cannot be cut past an approach-locked block, " +
+						"or a drop failed); retried on the next call"
 				}
 			logDeferral(trainId) {
-				"Reservation tail expiry deferred for '$trainId': no progress for ${age}s of simulated time " +
+				"Reservation tail expiry deferred for '$trainId': no progress for $since${age}s of simulated time " +
 					"(TTL ${ttlSimSeconds}s), but ${remaining.size} un-entered block(s) stay reserved -- " +
 					"$cause (Issue #1220)"
 			}

@@ -528,6 +528,60 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 		assertThat(recording.expiredTailCount).isEqualTo(1)
 	}
 
+	@Test
+	fun `a refused tail is retried a TTL after the cause clears (Issue 1257)`() {
+		val releaseTimes = mutableListOf<Double>()
+		val recording = timedExpiry(releaseTimes)
+		val occupant = ProgressStub(TRAIN)
+		lateinit var stand: GrantedStand
+
+		runInOrder(
+			listOf(0.0 to { stand = grantAndStandBeforeSwitchVa(occupant) }),
+			// The train rolls on, first into vA-doA1 (still no end for the PathInfo), then into doA1-doB1: the
+			// PathInfo can now end at its block, so the release is no longer refused.
+			listOf(
+				(2 * TTL + 1.0) to {
+					stand.held[1].enter(occupant)
+					stand.held.first().leave(occupant)
+					stand.held[1].leave(occupant)
+					stand.held[2].enter(occupant)
+				}
+			),
+			ticks(0.0, 5 * TTL, tick = { recording.expireStale(null) })
+		)
+
+		// Refused at TTL and 2 TTL; the move at 2 TTL + 1 s is progress, so the next retry is one TTL after
+		// the tick that saw it. That call is deferred by the approach lock and the next tick completes it.
+		assertThat(releaseTimes.take(3)).containsExactly(TTL, 2 * TTL, 3 * TTL + TICK)
+		assertThat(recording.expiredTailCount).isEqualTo(1)
+	}
+
+	@Test
+	fun `an episode that was refused after an act still counts that one act (Issue 1257)`() {
+		val scripted = ArrayDeque<(List<DynamicTrackBlock>) -> PathRelease>()
+		// The first call deferred on the approach lock after resetting a signal (an act), the second is
+		// refused, the third, one TTL later, resets a signal again: one episode, one act.
+		scripted += { PathRelease(emptyList(), it, signalsReset = 1) }
+		scripted += { PathRelease(emptyList(), it, refused = true) }
+		scripted += { PathRelease(emptyList(), it, signalsReset = 1) }
+		val times = mutableListOf<Double>()
+		val acting =
+			expiryWith { trainId ->
+				times += currentSimulationTime()
+				val remaining = registry.getBlocks(trainId).drop(1)
+				(scripted.removeFirstOrNull() ?: { PathRelease(emptyList(), it, refused = true) })(remaining)
+			}
+
+		runInOrder(
+			listOf(0.0 to { reserveWholeRouteStandingOnKa(TRAIN, ProgressStub(TRAIN)) }),
+			ticks(0.0, 3 * TTL, tick = { acting.expireStale(null) })
+		)
+
+		assertThat(times.take(3)).containsExactly(TTL, TTL + TICK, 2 * TTL + TICK)
+		assertThat(acting.tailExpiryActs, "tail acts").isEqualTo(1)
+		assertThat(acting.expiredTailCount).isEqualTo(0)
+	}
+
 	/** A [DefaultReservationExpiry] over this test's registry whose release records the sim time of each call. */
 	private fun timedExpiry(times: MutableList<Double>): DefaultReservationExpiry =
 		expiryWith { trainId ->
@@ -542,13 +596,13 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 	)
 
 	/** Grants [TRAIN] the route zA -> doB1 and puts it on the route's first block, zA-vA. */
-	private fun grantAndStandBeforeSwitchVa(): GrantedStand {
-		val held = assertReservationSuccess(service.reservePath(TRAIN, zA, findSemaphoreByName("doB1"))).reservedBlocks
+	private fun grantAndStandBeforeSwitchVa(occupant: TrackOccupant = ProgressStub(TRAIN)): GrantedStand {
+		val held = assertReservationSuccess(service.reservePath(TRAIN, zA, inB)).reservedBlocks
 		val zAvA = blockBetween("zA", "vA")
 		assertThat(held.first()).isSameInstanceAs(zAvA)
 		// The train stands on the block before switch vA: the PathInfo cannot end at a switch, so
 		// releasePathDetailed frees nothing however often it is asked (D4).
-		zAvA.enter(ProgressStub(TRAIN))
+		zAvA.enter(occupant)
 		return GrantedStand(held, semaphoreAspects())
 	}
 
@@ -561,6 +615,12 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 		assertThat(registry.getBlocks(TRAIN)).containsExactly(*held.toTypedArray())
 		assertThat(tailLines(expiryLog, DEFERRED, Level.INFO)).hasSize(1)
 		assertThat(tailLines(expiryLog, DEFERRED, Level.DEBUG)).hasSize(3)
+		// Issue #1257: the first line reports the stall, every retry after a refusal only the time since it,
+		// and the cause is the refusal, not the approach lock.
+		assertThat(tailLines(expiryLog, DEFERRED, Level.INFO).single().formattedMessage).contains("no progress for 60.0s")
+		tailLines(expiryLog, DEFERRED, Level.DEBUG).forEach {
+			assertThat(it.formattedMessage).contains("no progress for another 60.0s")
+		}
 		assertThat(tailLines(expiryLog, EXPIRED, Level.INFO)).isEmpty()
 		assertThat(expiry.expiredTailCount).isEqualTo(0)
 		// A refused release is a deferral for the expiry: no event over the whole run, so no
