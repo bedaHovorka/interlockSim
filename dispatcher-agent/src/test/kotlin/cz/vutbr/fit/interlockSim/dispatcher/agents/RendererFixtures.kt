@@ -104,7 +104,7 @@ object RendererFixtures {
 				),
 			queued =
 				listOf(
-					QueuedTrainView("T-4", "B", 498.0)
+					QueuedTrainView("T-4", "B", 498.0, "A")
 				),
 			activeCount = 1,
 			capacity = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,

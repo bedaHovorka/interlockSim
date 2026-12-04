@@ -181,7 +181,8 @@ class RuleBasedEmissionStrategy(
 				obs.queued.map { queuedTrain ->
 					QueuedTrainObservation(
 						trainId = queuedTrain.trainId,
-						destinationInOutName = queuedTrain.destinationInOutName
+						destinationInOutName = queuedTrain.destinationInOutName,
+						entryInOutName = queuedTrain.entryInOutName
 					)
 				},
 			innerBlockInputs = obs.innerBlockInputs,

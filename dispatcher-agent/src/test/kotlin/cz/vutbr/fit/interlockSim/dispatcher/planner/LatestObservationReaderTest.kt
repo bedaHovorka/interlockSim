@@ -51,7 +51,7 @@ class LatestObservationReaderTest {
 
 	private val record =
 		DispatchLoopSnapshot(
-			queuedTrains = listOf(QueuedTrainObservation("Train #5", "A")),
+			queuedTrains = listOf(QueuedTrainObservation("Train #5", "A", "B")),
 			innerBlockInputs = listOf(input.copy(blockId = "k1", towardSemaphoreName = "doA1")),
 			outerBlockInputs = listOf(input),
 			tick = 7L,

@@ -124,7 +124,7 @@ class DispatchTickLoopStabilityHeavyTest {
 						waitSeconds = 1.0
 					)
 				),
-			queued = listOf(QueuedTrainView("T-1", "B", 0.0)),
+			queued = listOf(QueuedTrainView("T-1", "B", 0.0, "A")),
 			activeCount = 0,
 			capacity = 3
 		)

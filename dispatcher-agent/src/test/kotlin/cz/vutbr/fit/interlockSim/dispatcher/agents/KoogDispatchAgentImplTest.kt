@@ -62,7 +62,10 @@ class KoogDispatchAgentImplTest {
 						)
 					}
 			),
-		unapprovedTrains = queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "exitA") },
+		unapprovedTrains =
+			queuedTrainIds.map {
+				QueuedTrainObservation(trainId = it, destinationInOutName = "exitA", entryInOutName = "entryA")
+			},
 		innerBlockInputs = emptyList(),
 		outerBlockInputs = emptyList()
 	)
@@ -250,7 +253,7 @@ class KoogDispatchAgentImplTest {
 			DispatchObservation(
 				snapshot = SimulationSnapshot.EMPTY,
 				unapprovedTrains =
-					listOf(QueuedTrainObservation(trainId = "T9", destinationInOutName = "zZZ_no_leak")),
+					listOf(QueuedTrainObservation(trainId = "T9", destinationInOutName = "zZZ_no_leak", entryInOutName = "zZZ_entry")),
 				innerBlockInputs = emptyList(),
 				outerBlockInputs = emptyList()
 			)
@@ -261,7 +264,7 @@ class KoogDispatchAgentImplTest {
 			aiAgent.run(
 				match { prompt ->
 					val queuedLine = prompt.lineSequence().first { it.contains("T9") }
-					queuedLine.contains("needs approve_train only") && !queuedLine.contains("zZZ_no_leak")
+					queuedLine.contains("needs approve_train only") && !queuedLine.contains("zZZ")
 				},
 				null
 			)

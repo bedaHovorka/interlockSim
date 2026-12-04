@@ -91,7 +91,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 	private fun fakeSensorPort(queuedTrainIds: List<String> = listOf("T1")): DispatchLoopSensorPort =
 		mockk<DispatchLoopSensorPort> {
 			every { getQueuedTrains() } returns
-				queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B") }
+				queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B", entryInOutName = "A") }
 		}
 
 	/**

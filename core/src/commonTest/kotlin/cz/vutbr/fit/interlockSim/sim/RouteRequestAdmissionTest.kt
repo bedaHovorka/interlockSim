@@ -81,36 +81,76 @@ class RouteRequestAdmissionTest {
 
 	private fun legal(
 		snapshot: SimulationSnapshot,
-		isQueued: Boolean = false,
+		queued: QueuedTrainObservation? = null,
 		inOutNames: Set<String> = IN_OUTS
-	): LegalOrigins? = RouteRequestAdmission.legalOriginsOf(snapshot, TRAIN, isQueued, inOutNames)
+	): LegalOrigins? = RouteRequestAdmission.legalOriginsOf(snapshot, TRAIN, queued, inOutNames)
+
+	/** [TRAIN] queued at [entry], bound for `B`. */
+	private fun queuedAt(entry: String): QueuedTrainObservation = QueuedTrainObservation(TRAIN, "B", entry)
 
 	// ── queued train ────────────────────────────────────────────────────────
 
+	/** Issue #1415: the queue carries the entry InOut, so the rule names it, not every InOut. */
 	@Test
-	fun `a queued train may start only at an InOut`() {
-		val rule = legal(snapshot(), isQueued = true)
+	fun `a queued train may start only at its entry InOut`() {
+		val rule = legal(snapshot(), queued = queuedAt("A"))
 
-		assertThat(rule).isEqualTo(LegalOrigins.AtInOut(IN_OUTS))
+		assertThat(rule).isEqualTo(LegalOrigins.AtInOut(setOf("A")))
 		assertThat(rule!!.accepts("A")).isTrue()
 		assertThat(rule.accepts("doB1")).isFalse()
 	}
 
+	/** Issue #1415 on a four-InOut station: another InOut than the entry is refused too. */
+	@Test
+	fun `a queued train at a four-InOut station may not start at another InOut`() {
+		val rule = legal(snapshot(), queued = queuedAt("S-Vin-1"), inOutNames = PRAHA_IN_OUTS)
+
+		assertThat(rule).isEqualTo(LegalOrigins.AtInOut(setOf("S-Vin-1")))
+		assertThat(rule!!.accepts("S-Vin-1")).isTrue()
+		assertThat(rule.accepts("S-Vin-2")).isFalse()
+		assertThat(rule.accepts("N-Lib-1")).isFalse()
+	}
+
+	/** Issue #1415: a blank entry (no production path makes one) refuses every origin, never all InOuts. */
+	@Test
+	fun `a queued train with a blank entry fails closed`() {
+		val rule = legal(snapshot(), queued = queuedAt(" "))
+
+		assertThat(rule).isEqualTo(LegalOrigins.AtInOut(emptySet()))
+		assertThat(rule!!.accepts("A")).isFalse()
+		assertThat(rule.accepts("B")).isFalse()
+	}
+
 	@Test
 	fun `a queued train has no origin rule without InOut names`() {
-		assertThat(legal(snapshot(), isQueued = true, inOutNames = emptySet())).isNull()
+		assertThat(legal(snapshot(), queued = queuedAt("A"), inOutNames = emptySet())).isNull()
 	}
 
 	@Test
 	fun `a train neither queued nor active has no origin rule`() {
-		assertThat(legal(snapshot(), isQueued = false)).isNull()
+		assertThat(legal(snapshot(), queued = null)).isNull()
 	}
 
 	@Test
 	fun `a queued train that is already active is judged by its perception`() {
-		val rule = legal(snapshot(perception(signalAheadName = "doA1")), isQueued = true)
+		val rule = legal(snapshot(perception(signalAheadName = "doA1")), queued = queuedAt("A"))
 
 		assertThat(rule).isEqualTo(LegalOrigins.AtSignal("doA1"))
+	}
+
+	@Test
+	fun `the facts overload names the queued entry`() {
+		val facts =
+			OriginFacts(
+				queuedEntryInOutName = "B",
+				isActive = false,
+				frontSectionName = null,
+				timetableOriginName = null,
+				signalAheadName = null,
+				velocity = 0.0
+			)
+
+		assertThat(RouteRequestAdmission.legalOriginsOf(facts, IN_OUTS)).isEqualTo(LegalOrigins.AtInOut(setOf("B")))
 	}
 
 	// ── approved, not yet entered ───────────────────────────────────────────
@@ -187,7 +227,7 @@ class RouteRequestAdmissionTest {
 	fun `the facts overload answers like the snapshot overload`() {
 		val facts =
 			OriginFacts(
-				isQueued = false,
+				queuedEntryInOutName = null,
 				isActive = true,
 				frontSectionName = null,
 				timetableOriginName = "A",
@@ -221,7 +261,7 @@ class RouteRequestAdmissionTest {
 	fun `a stopped train with its route set past its signal is held to it - known behaviour until V2 set_route`() {
 		val facts =
 			OriginFacts(
-				isQueued = false,
+				queuedEntryInOutName = null,
 				isActive = true,
 				frontSectionName = "k-S_60_4-S7",
 				timetableOriginName = "S-Vin-1",

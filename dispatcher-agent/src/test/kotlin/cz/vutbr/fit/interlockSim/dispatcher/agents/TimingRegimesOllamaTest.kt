@@ -140,7 +140,7 @@ class TimingRegimesOllamaTest {
 	private val observation =
 		DispatchObservation(
 			snapshot = SimulationSnapshot.EMPTY,
-			unapprovedTrains = listOf(QueuedTrainObservation(trainId = "T1", destinationInOutName = "B")),
+			unapprovedTrains = listOf(QueuedTrainObservation(trainId = "T1", destinationInOutName = "B", entryInOutName = "A")),
 			innerBlockInputs = emptyList(),
 			outerBlockInputs = emptyList()
 		)

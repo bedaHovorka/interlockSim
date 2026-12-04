@@ -423,15 +423,16 @@ class RequestRouteTool(
 	 * sweeper reclaims the reservation — the "correctly directed, wrongly placed" half of that
 	 * stall.
 	 *
-	 * ## Limitation: "an InOut", not "*the* entry InOut"
+	 * ## V1 frozen behaviour (ADR §2.7 amendment)
 	 *
-	 * [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation] carries only `trainId` and
-	 * `destinationInOutName` — the queuing InOut is not exposed, and no new `:core` query surface
-	 * may be added for it. The enforceable rule is therefore
-	 * the weaker "a queued train's origin must be an InOut, not a Signal". Combined with the
-	 * existing "cannot depart FROM the destination" rule this pins the origin exactly on a
-	 * two-InOut network such as `vyhybna.xml`. On a larger one it does not, so there every route
-	 * for a queued train is refused ([ambiguousEntryError], Issue #1155). This is
+	 * Since Issue #1415 [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation.entryInOutName] carries
+	 * the queuing InOut, and [RouteRequestAdmission.legalOriginsOf] narrows the rule to it. This V1
+	 * tool still answers exactly as before: on a two-InOut network such as `vyhybna.xml` the entry is
+	 * the one InOut that is not the destination (a request FROM the destination is refused earlier),
+	 * so the narrowed rule accepts the same origin and the reply still names the InOuts other than the
+	 * destination; on a larger network every route for a queued train is refused
+	 * ([ambiguousEntryError], Issue #1155), ahead of the rule. `RequestRouteToolV1QueuedOriginFrozenTest`
+	 * pins both. The entry reaches V2 `set_route` through the rule (#1480). This is
 	 * the only guard for a queued train (its footprint is empty, so the kernel's contiguity check
 	 * passes vacuously); see the table at
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.NonContiguousStart]
@@ -528,9 +529,9 @@ class RequestRouteTool(
 		trainId: String,
 		fromEndpointName: String
 	): ToolResult.Error? {
-		val isQueued = sensorPort?.getQueuedTrains()?.any { it.trainId == trainId } ?: false
+		val queued = sensorPort?.getQueuedTrains()?.firstOrNull { it.trainId == trainId }
 		val snapshot = perceptionPort?.snapshot() ?: SimulationSnapshot.EMPTY
-		val rule = RouteRequestAdmission.legalOriginsOf(snapshot, trainId, isQueued, inOutNames) ?: return null
+		val rule = RouteRequestAdmission.legalOriginsOf(snapshot, trainId, queued, inOutNames) ?: return null
 		return when (rule) {
 			is LegalOrigins.AtInOut -> queuedOriginError(trainId, fromEndpointName, rule)
 			is LegalOrigins.AtEntry ->
@@ -552,8 +553,12 @@ class RequestRouteTool(
 	}
 
 	/**
-	 * Refuses any route for a queued train whose entry point this tool cannot pin (Issue #1155).
+	 * Refuses any route for a queued train at a station with more than two InOuts (Issue #1155).
 	 *
+	 * V1 frozen behaviour (ADR §2.7 amendment): the entry is known since #1415
+	 * ([cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation.entryInOutName]) and reaches V2
+	 * `set_route` through [RouteRequestAdmission.legalOriginsOf]; this V1 reply, its text and its code
+	 * stay as they are. The original reason, for the record:
 	 * "An InOut other than the destination" pins the entry only on a two-InOut station. With more
 	 * InOuts (Červený Újezd has four) a route from the wrong one is accepted, the train later enters
 	 * at its real InOut holding blocks elsewhere, and its own path setup fails as non-contiguous —
