@@ -34,14 +34,24 @@ package cz.vutbr.fit.interlockSim.ports
  * navigator there. A published table comes only from `RouteTableBuilder.build`; a table built by
  * hand (tests, [EMPTY]) must never be published to the routing thread.
  *
+ * Read-only by contract: the constructor is `internal` and the maps are never exposed as mutable, but
+ * do not downcast the returned collections to mutable types.
+ *
  * @property routes the elementary routes by `(start, target)`, in `(fromName, toName)` order
  * @property throughRoutes the routes of every ordered InOut pair, in `(fromName, toName)` order
  */
-data class RouteTable(
+@ConsistentCopyVisibility
+data class RouteTable internal constructor(
 	val routes: Map<RoutePair, RouteLookup>,
 	val throughRoutes: Map<RoutePair, RouteLookup>
 ) {
-	/** The elementary pairs, in `(fromName, toName)` order. */
+	init {
+		require(routes.values.none { it is RouteLookup.NoRoute }) {
+			"NoRoute occurs only in throughRoutes; an elementary pair without a route is not tabled"
+		}
+	}
+
+	/** The elementary pairs, in `(fromName, toName)` order; a read-only view, do not downcast it to a mutable type. */
 	val pairs: Set<RoutePair> get() = routes.keys
 
 	/** The elementary routes from [fromName] to [toName], or `null` when the pair is not tabled. */
@@ -127,6 +137,7 @@ data class RouteTableEntry(
 /**
  * The static travel cost of one section entered from the route's direction.
  *
+ * @property sectionId the `sectionId` (`BlockOccupancyReading.sectionId`) of the section
  * @property lengthMetres the section length
  * @property maxSpeedMps the speed limit entered from the route's direction
  * @property seconds `PathCostFunctions.BY_TRAVEL_TIME` of the section from that direction

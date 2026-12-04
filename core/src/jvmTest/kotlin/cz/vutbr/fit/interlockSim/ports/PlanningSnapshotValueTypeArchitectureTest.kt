@@ -48,6 +48,9 @@ import kotlin.reflect.full.primaryConstructor
  * Issue #1470 (Goal 9B SP4.4) adds [ContentionReading]. Its "no `DynamicTrackBlock`" criterion is the
  * violation check: a `DynamicTrackBlock` anywhere in the walk is neither a value leaf nor a reading
  * data class, so it is reported; [aReadingThatHoldsALiveBlockIsRejected] proves it.
+ *
+ * Limit: a generic sealed subtype is not handled (`createType()` of a generic subtype has no arguments);
+ * none is reachable today.
  */
 class PlanningSnapshotValueTypeArchitectureTest {
 	private data class Walk(
@@ -63,8 +66,11 @@ class PlanningSnapshotValueTypeArchitectureTest {
 		walk: Walk
 	) {
 		if (!walk.reached.add(cls)) return
-		// A `data object` (Issue #1471, RouteLookup.NoRoute) is a value leaf: it has no state to walk.
-		if (cls.objectInstance != null) return
+		// A `data object` (Issue #1471, RouteLookup.NoRoute) has no constructor, but any property it declares is walked.
+		if (cls.objectInstance != null) {
+			cls.memberProperties.forEach { visitType(it.returnType, "$path.${it.name}", walk) }
+			return
+		}
 		val constructor = cls.primaryConstructor
 		if (constructor == null) {
 			walk.violations += "$path: ${cls.qualifiedName} has no primary constructor"
@@ -168,6 +174,16 @@ class PlanningSnapshotValueTypeArchitectureTest {
 			.contains(DynamicTrackBlock::class.qualifiedName.orEmpty())
 	}
 
+	/** Proves the walker looks inside a `data object`: one that declares a live-block property. */
+	@Test
+	fun aDataObjectWithALiveBlockPropertyIsRejected() {
+		val walk = walk(ObjectReadingHolder::class)
+
+		assertThat(walk.violations, name = "violations for a data object with a live block").isNotEmpty()
+		assertThat(walk.violations.joinToString(), name = "violation text")
+			.contains(DynamicTrackBlock::class.qualifiedName.orEmpty())
+	}
+
 	/** Proves the walker fails on a live object: a reading that holds a [DynamicRailSwitch]. */
 	@Test
 	fun aReadingThatHoldsALiveSwitchIsRejected() {
@@ -214,6 +230,18 @@ class PlanningSnapshotValueTypeArchitectureTest {
 	/** Not a real reading: the root that reaches [SealedReading]. */
 	private data class SealedReadingHolder(
 		val reading: SealedReading
+	)
+
+	/** Not a real reading: a fixture for [aDataObjectWithALiveBlockPropertyIsRejected]. */
+	private sealed interface ObjectReading {
+		data object LiveBlockObject : ObjectReading {
+			val block: DynamicTrackBlock? = null
+		}
+	}
+
+	/** Not a real reading: the root that reaches [ObjectReading]. */
+	private data class ObjectReadingHolder(
+		val reading: ObjectReading
 	)
 
 	private companion object {

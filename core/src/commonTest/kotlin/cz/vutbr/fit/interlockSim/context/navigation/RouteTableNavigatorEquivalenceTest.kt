@@ -145,6 +145,17 @@ class RouteTableNavigatorEquivalenceTest : CommonKoinTestBase() {
 	}
 
 	@Test
+	fun buildingTheTableTwiceOnPrahaGivesStructurallyEqualTables() {
+		val first = load(NetworkResources.PRAHA_HLAVNI_NADRAZI_XML).table
+		val second = load(NetworkResources.PRAHA_HLAVNI_NADRAZI_XML).table
+
+		assertThat(second, name = "second build").isEqualTo(first)
+		assertThat(second.routes.keys.toList(), name = "elementary pair order").isEqualTo(first.routes.keys.toList())
+		assertThat(second.throughRoutes.keys.toList(), name = "through pair order")
+			.isEqualTo(first.throughRoutes.keys.toList())
+	}
+
+	@Test
 	fun routeKeyIsNullExactlyOnThroughEntries() {
 		for (xml in allStations) {
 			val table = load(xml).table

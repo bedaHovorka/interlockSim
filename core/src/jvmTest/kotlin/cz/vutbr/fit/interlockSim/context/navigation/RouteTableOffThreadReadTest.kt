@@ -45,6 +45,11 @@ import kotlin.test.Test
  * while a two-train Praha `MultiTrainLoop` runs (the `PrahaBoundedRouteSearchTest` scenario). Every
  * read equals the table, and the table equals what the navigator answers on the simulation thread
  * in the middle of the run.
+ *
+ * What it proves: no reader sees the table change during the run, and the table is published through
+ * the happens-before edge of `Thread.start`; for a value-only table that meets the AC. It does not
+ * test unsafe publication more broadly (no racy hand-off is attempted). The "mid-run" oracle is taken
+ * at the first `reservePath` call, not at a later point of the run.
  */
 @Tag("integration-test")
 class RouteTableOffThreadReadTest : CommonKoinTestBase() {
