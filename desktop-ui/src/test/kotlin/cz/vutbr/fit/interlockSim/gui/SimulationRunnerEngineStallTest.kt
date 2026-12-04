@@ -23,9 +23,11 @@ import cz.vutbr.fit.interlockSim.StallStartingMainProcess
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -36,6 +38,7 @@ import org.koin.core.module.Module
 import org.koin.test.get
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The GUI variant of the run watchdog's engine-liveness trigger (Issue #1485, ruling R5, R6 and R8): a run whose
@@ -57,6 +60,8 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 				arrayOf("example", example, END_TIME)
 			) as DefaultSimulationContext
 		val spin = FaultInjectionProcessFixture.spinAt(SPIN_AT)
+		val spinningThread = AtomicReference<Thread>()
+		spin.onStall = { spinningThread.set(Thread.currentThread()) }
 		context.setMainProcess(StallStartingMainProcess(spin))
 		val fakeNanos = AtomicLong(0L)
 		context.runHarnessSettings =
@@ -80,7 +85,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			val stalledAt = (runner.lastFailure as EngineStalledException).simTime
 			assertThat(stalledAt in (SPIN_AT - 1.0)..SPIN_AT, name = "stalled at $stalledAt").isTrue()
 			assertThat(context.runHarnessSettings.exitAction, name = "the GUI never exits the process").isNull()
-			assertThat(simulationThreadAlive(), name = "the spinning thread is abandoned, not killed").isTrue()
+			assertThat(spinningThread.get().isAlive, name = "the spinning thread is abandoned, not killed").isTrue()
 
 			// Start again: the context refuses a second run while the abandoned one still executes in it.
 			runner.start()
@@ -94,8 +99,37 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 				)
 		} finally {
 			spin.release()
+			spinningThread.get()?.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
+			context.close()
+		}
+	}
+
+	@Test
+	fun `abandoning a stalled run clears the ShuntingLoop liveness flag`() {
+		val context =
+			checkNotNull(get<ExampleRegistry>().examples[ExampleNames.SHUNTING_LOOP])(
+				get<SimulationContextFactory>(),
+				arrayOf("example", ExampleNames.SHUNTING_LOOP, LONG_END_TIME)
+			) as DefaultSimulationContext
+		val loop = context.mainProcess as ShuntingLoop
+		val runner = SimulationRunner(context)
+		var simThread: Thread? = null
+		try {
+			runner.start()
 			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-			while (simulationThreadAlive() && System.nanoTime() < deadline) Thread.sleep(POLL_MILLIS)
+			while (!loop.isSimActive() && System.nanoTime() < deadline) Thread.sleep(POLL_MILLIS)
+			assertThat(loop.isSimActive(), name = "the run is live").isTrue()
+			simThread = Thread.getAllStackTraces().keys.firstOrNull { it.name.startsWith(SIMULATION_THREAD) && it.isAlive }
+
+			context.runHarnessSettings.engineStallSink(EngineStallReport(STALL_TIME))
+
+			assertThat(loop.isSimActive(), name = "the liveness flag is down").isFalse()
+			assertThat(runner.isRunning(), name = "the runner let go of the thread").isFalse()
+			assertThat(runner.lastFailure is EngineStalledException, name = "last failure ${runner.lastFailure}").isTrue()
+		} finally {
+			// runner.stop() can no longer reach the thread once the sink released it.
+			simThread?.interrupt()
+			simThread?.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
 			context.close()
 		}
 	}
@@ -130,12 +164,10 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 		}
 	}
 
-	private fun simulationThreadAlive(): Boolean =
-		// Coroutine debug mode appends the running coroutine to the thread name.
-		Thread.getAllStackTraces().keys.any { it.name.startsWith(SIMULATION_THREAD) && it.isAlive }
-
 	private companion object {
 		const val END_TIME = "600"
+		const val LONG_END_TIME = "100000"
+		const val STALL_TIME = 12.0
 		const val SPIN_AT = 5.0
 		const val STEP_NANOS = 10_000_000_000L
 		const val WAIT_SECONDS = 30L

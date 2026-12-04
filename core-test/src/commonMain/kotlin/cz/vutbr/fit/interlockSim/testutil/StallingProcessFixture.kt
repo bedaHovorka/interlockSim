@@ -55,6 +55,14 @@ class StallingProcessFixture(
 	var stalled: Boolean = false
 		private set
 
+	/**
+	 * Called on the body's own thread when it starts to stall, before it spins. A test sets it to capture that
+	 * thread (`Thread.currentThread()`; this source set is common code) and so asserts on, and joins, the spinning
+	 * thread itself rather than any thread of the same name.
+	 */
+	@kotlin.concurrent.Volatile
+	var onStall: (() -> Unit)? = null
+
 	@kotlin.concurrent.Volatile
 	private var released: Boolean = false
 
@@ -69,6 +77,7 @@ class StallingProcessFixture(
 			"Stalling fixture activated at simulated time $activationTime, after its target time $stallAt"
 		}
 		hold(stallAt - activationTime)
+		onStall?.invoke()
 		stalled = true
 		when (mode) {
 			Mode.STUCK ->

@@ -40,7 +40,8 @@ private val logger = KotlinLogging.logger {}
  * 3. **Write JSON.** If the run has not returned by then -- a body that spins without suspending, which neither
  *    kDisco's `stop()` nor cancellation interrupts -- it calls [engineStallSink], which writes the minimal run
  *    JSON. It is written only here, not at the fire: a run that returns within the grace period writes its full
- *    JSON, and writing early would leave two files for one run.
+ *    JSON, and writing early would leave two files for one run. A run that returns after the sink wrote keeps the
+ *    minimal JSON (JVM: deduplicated per recorder; native: one claim per run).
  * 4. **Exit.** It then calls [exitAction] with [ENGINE_STALLED_EXIT_CODE]. Only a process owner installs one (JVM
  *    `Main`, `:fast-sim`); without it (GUI, in-process tests) the spinning thread is abandoned.
  *

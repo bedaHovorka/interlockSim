@@ -47,7 +47,8 @@ private fun writeStalledRun(
 	simTime: Double
 ) {
 	try {
-		eprintln("Run record written: ${persistence.persistEngineStall(env, simTime)}")
+		val path = persistence.persistEngineStall(env, simTime)
+		eprintln(if (path != null) "Run record written: $path" else "Run record not written: the run's own record came first")
 	} catch (e: IllegalStateException) {
 		eprintln("Error: run record not written: ${e.message}")
 	}

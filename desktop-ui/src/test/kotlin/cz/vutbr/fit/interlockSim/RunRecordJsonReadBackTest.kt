@@ -37,6 +37,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.applyFailuresByCodeTyped
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
+import cz.vutbr.fit.interlockSim.gui.DispatcherControlPanel
+import cz.vutbr.fit.interlockSim.gui.MetricsDashboardPanel
+import cz.vutbr.fit.interlockSim.gui.SimulationRunWiring
+import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.persistence.StalledRun
@@ -364,6 +368,62 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		assertThat(CleanRunRule.violations(jvm), name = "an engine stall is never clean")
 			.containsAtLeast(CleanRunRule.Violation.NOT_NATURAL_COMPLETION, CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
 		assertThat(comparable(native), name = "native minimal snapshot").isEqualTo(comparable(jvm))
+	}
+
+	@ParameterizedTest(name = "{0}: the GUI's finishRun of an abandoned run writes what the example sink writes (arm {1})")
+	@MethodSource("cz.vutbr.fit.interlockSim.RunRecordJsonReadBackTest#stalledCases")
+	@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `the GUI's abandoned run records the stall time like the example sink`(
+		example: String,
+		expectedArm: DispatcherArm,
+		@TempDir dir: Path
+	) {
+		val exampleRoot = dir.resolve("example")
+		val guiRoot = dir.resolve("gui")
+
+		fun stalledContext(root: Path): DefaultSimulationContext {
+			val context =
+				checkNotNull(get<ExampleRegistry>().examples[example])(
+					get<SimulationContextFactory>(),
+					arrayOf("example", example, "600")
+				) as DefaultSimulationContext
+			val config =
+				DispatcherRunConfig.fromProperties(
+					properties = mapOf(DispatcherRunConfig.PROP_RUN_ID to JVM_RUN_ID)::get
+				)
+			context.scope.declare(config.copy(runsRoot = root.toString()))
+			context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
+			return context
+		}
+		val exampleContext = stalledContext(exampleRoot)
+		val guiContext = stalledContext(guiRoot)
+		val wiring = SimulationRunWiring(DispatcherControlPanel(), MetricsDashboardPanel(), ConflictResolutionPanel(), null)
+		try {
+			DispatcherRunSummaries.persistEngineStall(exampleContext.scope, STALLED_AT, example)
+
+			wiring.stageRunName(example)
+			wiring.onRunning(guiContext, null)
+			val ended = wiring.finishRun(RunEndCause.ENGINE_STALLED, null, STALLED_AT)
+			// A second write for the same recorder is deduplicated: one file per run.
+			DispatcherRunSummaries.persistEngineStall(guiContext.scope, STALLED_AT, example)
+
+			assertThat(ended, name = "the cause finishRun reports").isEqualTo(RunEndCause.ENGINE_STALLED)
+		} finally {
+			wiring.stopDashboard(manual = false)
+			exampleContext.close()
+			guiContext.close()
+		}
+		val viaExample = DefaultRunSnapshotStore(exampleRoot).readAll(exampleRoot).single()
+		val viaGui = DefaultRunSnapshotStore(guiRoot).readAll(guiRoot).single()
+		assertThat(viaGui.endCause).isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(viaGui.arm).isEqualTo(expectedArm)
+		assertThat(viaGui.railwayOutcome.endTime, name = "GUI end time").isEqualTo(STALLED_AT)
+		assertThat(viaGui.example).isEqualTo(example)
+		assertThat(comparable(viaGui), name = "GUI snapshot").isEqualTo(comparable(viaExample))
+		assertThat(
+			Files.walk(guiRoot).use { files -> files.filter { Files.isRegularFile(it) }.count() },
+			name = "files in the GUI runs root"
+		).isEqualTo(1L)
 	}
 
 	/** [snapshot] without its run id and without the zero entries of its count maps. */

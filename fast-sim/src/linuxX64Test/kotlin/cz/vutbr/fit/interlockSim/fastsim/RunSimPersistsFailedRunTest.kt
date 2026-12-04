@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.fastsim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
@@ -198,6 +199,23 @@ class RunSimPersistsFailedRunTest {
 		assertThat(field(path, "endCause"), name = "end cause").isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
 		assertThat(field(path, "example"), name = "example").isEqualTo("sim-$FILE_NAME")
 		assertThat(exits, name = "process exits").isEqualTo(listOf(ENGINE_STALLED_EXIT_CODE))
+	}
+
+	@Test
+	fun `a run that returns after the watchdog wrote its minimal run JSON writes no second file`() {
+		val root = newRoot("race")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+		ctx.run()
+
+		val stalled = persistence.persistEngineStall(ctx, FAULT_AT)
+		val late = persistence.persist(ctx)
+
+		assertThat(stalled, name = "the watchdog's file").isNotNull()
+		assertThat(late, name = "the late full record").isEqualTo(PersistOutcome.AlreadyWritten)
+		val files = listRunFiles("$root/no_dispatcher")
+		createdPaths += listOf("$root/no_dispatcher") + files
+		assertThat(files.size, name = "files in the runs root").isEqualTo(1)
 	}
 }
 

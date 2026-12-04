@@ -169,11 +169,15 @@ class EngineStuckRunCancelledTest : KoinTestBase() {
 	fun `a context whose run ended normally runs again`() {
 		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
 		context.setMainProcess(ShuntingLoop(context, endTime = SHORT_END_TIME))
+		// Pending listeners are re-wired on each run.
+		val ended = mutableListOf<RunEnded>()
+		context.onRunEnded { ended += it }
 
 		context.run()
+		// The second run throws nothing: it is neither refused nor ended by the watchdog.
 		context.run()
 
-		assertThat(context.lastRunEndTime, name = "second run end time").isNotNull()
+		assertThat(ended.size, name = "run ends delivered").isEqualTo(2)
 	}
 
 	@Test
@@ -201,8 +205,58 @@ class EngineStuckRunCancelledTest : KoinTestBase() {
 			}
 	}
 
+	/**
+	 * A controller whose step wait from [BLOCK_AT_STEP] on outlives the run: on its cancellation it throws [failure]
+	 * instead. The earlier steps let the main process start, so its liveness flag is up when the kernel fails.
+	 */
+	private class FailingOnCancelController(
+		private val failure: Throwable
+	) : SimulationController by NoOpSimulationController {
+		private var steps = 0
+
+		/** Whether the blocking wait was entered; the test's fake clock advances only from then on. */
+		@Volatile
+		var blocked = false
+
+		override suspend fun awaitIfPaused() {
+			if (++steps < BLOCK_AT_STEP) return
+			blocked = true
+			try {
+				awaitCancellation()
+			} catch (_: CancellationException) {
+				throw failure
+			}
+		}
+	}
+
+	@Test
+	fun `a run whose cancelled kernel fails still ends through the watchdog as an early engine stall`() {
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
+		val loop = ShuntingLoop(context, endTime = END_TIME)
+		context.setMainProcess(loop)
+		val failure = IllegalStateException("kernel failure surfaced by the cancellation")
+		val controller = FailingOnCancelController(failure)
+		val time = FakeTime { controller.blocked }
+		context.runHarnessSettings = time.harness()
+		val ended = mutableListOf<RunEnded>()
+		context.onRunEnded { ended += it }
+
+		assertFailure { context.run(controller) }
+			.isInstanceOf(EngineStalledException::class)
+			.cause()
+			.isNotNull()
+			.isEqualTo(failure)
+
+		// endRunByWatchdog ran: the run end is an early stop and the dispatcher-agent liveness flag is down.
+		assertThat(ended.map { it.endTimeReached }, name = "run ends delivered").isEqualTo(listOf(false))
+		assertThat(loop.isSimActive(), name = "sim-active flag the async driver polls").isFalse()
+		val summary = context.getMetricsServices().getMetricsCollectionService().runEndSummary()
+		assertThat(summary.classification).isEqualTo(RunEndClassification.TERMINATED_EARLY)
+	}
+
 	private companion object {
 		const val SHORT_END_TIME = 20L
+		const val BLOCK_AT_STEP = 5
 		const val END_TIME = 600L
 
 		/** A control-step time: control steps fire every 2 simulated seconds from t = 0. */

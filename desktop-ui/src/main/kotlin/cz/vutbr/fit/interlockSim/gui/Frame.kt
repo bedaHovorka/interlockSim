@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.context.Context
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
@@ -303,6 +304,7 @@ class Frame internal constructor(
 				val runFailure = simulationController.lastRunFailure
 				val runEndCause = RunFailureEnd.guiRunEndCause(simulationController.lastStopWasNatural, runFailure)
 				val processFailure = (runFailure as? ProcessFailedException)?.processFailure
+				val stalledAt = (runFailure as? EngineStalledException)?.simTime
 				val finalPacedTime = simulationController.lastRunFinalPacedTime
 				runOnEdt {
 					when (state) {
@@ -346,7 +348,7 @@ class Frame internal constructor(
 							// why the read is race-free with respect to which thread produced this
 							// STOPPED transition (manual stop() vs. the monitor thread's natural
 							// completion path both reach the identical STOPPED emission here).
-							runWiring.finishRun(runEndCause, processFailure)?.let { endedCause ->
+							runWiring.finishRun(runEndCause, processFailure, stalledAt)?.let { endedCause ->
 								statusBar.setStarvedIndicator(endedCause == RunEndCause.STARVED)
 							}
 						}

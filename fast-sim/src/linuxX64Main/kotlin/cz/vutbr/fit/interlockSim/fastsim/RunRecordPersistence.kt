@@ -29,6 +29,7 @@ import platform.posix.strftime
 import platform.posix.time
 import platform.posix.time_tVar
 import platform.posix.tm
+import kotlin.concurrent.AtomicInt
 
 /** The flag that makes `example` mode write its run JSON: `--runs-root=<dir>`, one token (Issue #1327). */
 internal const val CMD_RUNS_ROOT_PREFIX = "--runs-root="
@@ -104,12 +105,21 @@ internal class RunRecordPersistence(
 	private val interrupted: () -> Boolean = ::isInterrupted
 ) {
 	/**
+	 * Which of the two writers owns this run's file: [CLAIM_FREE], [CLAIM_STALL] (the watchdog thread wrote the
+	 * minimal JSON) or [CLAIM_RUN] (the simulation thread wrote the full one). The two race when a cancelled run
+	 * returns just as the grace period ends; the loser writes nothing, so a run never leaves two files (the JVM's
+	 * `writtenRecorders` rule). Repeated [persist] calls of one run stay allowed.
+	 */
+	private val claim = AtomicInt(CLAIM_FREE)
+
+	/**
 	 * Writes the run JSON of [env]'s ended run.
 	 *
 	 * @param processFailure The process failure that ended the run (Issue #1112), `null` when none did.
 	 * @param engineRetryBound Whether the kernel's integration retry bound ended the run (Issue #1112).
 	 * @param watchdogStop The run watchdog's cause when it ended the run (Issue #1485), `null` when it did not.
-	 * @return what was done: the path written, or why nothing was.
+	 * @return what was done: the path written, or why nothing was ([PersistOutcome.AlreadyWritten] when the watchdog
+	 *   thread wrote the minimal run JSON of this run first).
 	 * @throws IllegalStateException if a directory or the file cannot be written.
 	 */
 	fun persist(
@@ -124,6 +134,7 @@ internal class RunRecordPersistence(
 		return when {
 			interrupted() -> PersistOutcome.Interrupted
 			record == null -> PersistOutcome.NoRecord
+			!claim.compareAndSet(CLAIM_FREE, CLAIM_RUN) && claim.value != CLAIM_RUN -> PersistOutcome.AlreadyWritten
 			else -> {
 				val twin = NativeExampleRegistry.jvmTwinOf(example)
 				val run = RecordedRun(record, runId, twin, endTime.toDouble(), processFailure, engineRetryBound, watchdogStop)
@@ -139,7 +150,7 @@ internal class RunRecordPersistence(
 	 * metrics snapshot and the capacity the dispatcher wiring recorded before the run.
 	 *
 	 * @param simTime The simulated time at which simulated time stopped.
-	 * @return the path written.
+	 * @return the path written, or `null` when the run's own full JSON was written first.
 	 * @throws IllegalStateException if a directory or the file cannot be written.
 	 */
 	fun persistEngineStall(
@@ -147,7 +158,8 @@ internal class RunRecordPersistence(
 		simTime: Double,
 		runId: String = RunRecordJsonWriter.newRunId(),
 		timestamp: String = localTimestamp()
-	): String {
+	): String? {
+		if (!claim.compareAndSet(CLAIM_FREE, CLAIM_STALL) && claim.value != CLAIM_STALL) return null
 		val metrics = env.getMetricsServices().getMetricsCollectionService()
 		val run =
 			StalledRun(
@@ -161,6 +173,10 @@ internal class RunRecordPersistence(
 	}
 }
 
+private const val CLAIM_FREE = 0
+private const val CLAIM_STALL = 1
+private const val CLAIM_RUN = 2
+
 /** What [RunRecordPersistence.persist] did. */
 internal sealed interface PersistOutcome {
 	/** The run JSON was written to [path]. */
@@ -170,6 +186,9 @@ internal sealed interface PersistOutcome {
 
 	/** Nothing was written: the run has no record, it has not ended. */
 	data object NoRecord : PersistOutcome
+
+	/** Nothing was written: the run watchdog's thread already wrote this run's minimal run JSON (Issue #1485). */
+	data object AlreadyWritten : PersistOutcome
 
 	/** Nothing was written: the run was interrupted (SIGINT), so it is not a measured run. */
 	data object Interrupted : PersistOutcome

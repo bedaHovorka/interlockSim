@@ -11,12 +11,12 @@ package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import assertk.assertions.isNotEmpty
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -85,16 +85,25 @@ class MainEngineStallExitTest : KoinTestBase() {
 				}
 			)
 		val exits = CopyOnWriteArrayList<Int>()
-
-		val outcome = get<Main>().runSimulationContext(context) { exits += it }
+		// Main arms the watchdog from the system properties, overwriting any setting made on the harness above: a
+		// huge grace period keeps the guard's own exit from firing, so the one call is the returned path's.
+		val graceProperty = DispatcherRunConfig.PROP_WATCHDOG_GRACE_SECONDS
+		val previousGrace = System.getProperty(graceProperty)
+		System.setProperty(graceProperty, HUGE_GRACE_SECONDS)
+		val outcome =
+			try {
+				get<Main>().runSimulationContext(context) { exits += it }
+			} finally {
+				if (previousGrace == null) System.clearProperty(graceProperty) else System.setProperty(graceProperty, previousGrace)
+			}
 
 		assertThat(outcome).isEqualTo(RunOutcome.ENGINE_STALLED)
-		assertThat(exits, name = "exit action calls").isNotEmpty()
-		assertThat(exits.toSet(), name = "exit codes").isEqualTo(setOf(ENGINE_STALLED_EXIT_CODE))
+		assertThat(exits.toList(), name = "exit action calls").isEqualTo(listOf(ENGINE_STALLED_EXIT_CODE))
 	}
 
 	private companion object {
 		const val END_TIME = "600"
+		const val HUGE_GRACE_SECONDS = "1000000000"
 		const val SHORT_END_TIME = "30"
 		const val STALL_AT = 5.0
 		const val STEP_NANOS = 10_000_000_000L

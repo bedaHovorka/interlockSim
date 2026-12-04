@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineLivenessGuard
 import cz.vutbr.fit.interlockSim.context.watchdog.RunHeartbeat
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
@@ -1446,7 +1447,6 @@ open class DefaultSimulationContext(
 		// Read once, kept for the run (Issue #1485).
 		val harness = runHarnessSettings
 		harness.integrationRetryLimit?.let { sim.integrationRetryLimit = it }
-		simulation = sim
 		endTimeReachedThisRun = false
 		processFailure = null
 		watchdogStop = null
@@ -1461,6 +1461,9 @@ open class DefaultSimulationContext(
 		// The run's own failure, kept so a throwable of the run end that takes its place still carries it.
 		var runFailure: Throwable? = null
 		try {
+			// First in the try (Issue #1485): a throw while wiring above must not leave a run that never started
+			// refusing every later run as "abandoned by the run watchdog".
+			simulation = sim
 			var stepState = StepControlState(prevTime = 0.0)
 			val heartbeat = RunHeartbeat(sim.time()).also { runHeartbeat = it }
 			// Issue #1485 (trigger 1, ruling R5): the kernel runs under the engine-liveness guard, on this thread. A
@@ -1479,6 +1482,13 @@ open class DefaultSimulationContext(
 			// A kernel-level failure must not shadow the recorded process failure (PR #1419): the
 			// wrapped SimulationException would make headless report a failed run as NOT_STARTED.
 			val failure = processFailure ?: kernelFailureOf(e)
+			runFailure = failure
+			throw failure
+		} catch (e: EngineStalledException) {
+			// The guard fired and the cancelled kernel threw instead of returning (Issue #1485): still a watchdog
+			// stop, so the end-time marker, the liveness flag and the stop cause are set as on the normal path.
+			endRunByWatchdog(WatchdogStopCause.ENGINE_STALLED)
+			val failure = processFailure ?: e
 			runFailure = failure
 			throw failure
 		} catch (t: Throwable) {

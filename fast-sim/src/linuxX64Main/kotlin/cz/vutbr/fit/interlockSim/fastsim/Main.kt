@@ -425,6 +425,7 @@ private fun persistAndReport(
 		when (outcome) {
 			is PersistOutcome.Written -> "Run record written: ${outcome.path}"
 			PersistOutcome.NoRecord -> "Run record not written: the run has not ended"
+			PersistOutcome.AlreadyWritten -> "Run record not written: the watchdog's minimal record came first"
 			PersistOutcome.Interrupted -> "Run record not written: the run was interrupted"
 		}
 	)

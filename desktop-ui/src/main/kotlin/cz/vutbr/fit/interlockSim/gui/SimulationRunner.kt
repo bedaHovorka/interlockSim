@@ -355,6 +355,10 @@ class SimulationRunner(
 	 * run finished. The daemon thread is abandoned, not killed; the editor stays usable.
 	 */
 	private fun abandonStalledRun(report: EngineStallReport) {
+		// Flag first (Issue #1032 order): the abandoned thread never reaches its finally block and the natural STOPPED
+		// path does not call SimulationController.stop(), so the dispatcher-agent liveness flag would stay up and the
+		// agent driver would keep cycling. One @Volatile write, safe from this watchdog thread.
+		((context as? DefaultSimulationContext)?.mainProcess as? ShuntingLoop)?.signalStopped()
 		lastFailure = EngineStalledException(report.simTime)
 		logger.error { "Abandoning the simulation thread: simulated time stopped at t=${report.simTime}" }
 		synchronized(lifecycleLock) { simThread = null }
