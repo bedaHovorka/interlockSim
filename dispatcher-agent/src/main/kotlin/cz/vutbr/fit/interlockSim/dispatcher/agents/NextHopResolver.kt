@@ -11,28 +11,28 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.chosenTargetName
+import cz.vutbr.fit.interlockSim.sim.ReservationTargetPolicy
 
 /**
  * Finds the one forward route request that would help a given active train this cycle, or
  * classifies why none applies (Issue #893, phase beta, task B1 — the observation half of the
  * alpha/beta fix).
  *
- * ## Precondition rule (agent-architect B1; byte-for-byte the rule-based dispatcher)
+ * ## Precondition rule (agent-architect B1; the rule-based dispatcher's own call)
  *
- * Mirrors [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher.reserveOrDefer]'s own eligibility
- * check exactly, so the model is never pointed at a route the rule-based dispatcher itself would
- * refuse to even consider: the first input, in deterministic list order
- * ([DispatchObservation.innerBlockInputs] then [DispatchObservation.outerBlockInputs]), owned by
- * the train, not already extended beyond, either approached by or reserved toward that train, and
- * having an available forward candidate — [chosenTargetName] non-null over
- * [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.candidateTargets] (Issue #1152) — and, for a
- * train awaiting a route extension, a pick other than the end of the route it already holds
+ * Calls [ReservationTargetPolicy.eligibleTarget], the one next-section eligibility
+ * `RuleBasedDispatcher.checkInput` calls too (Issue #1461), so the model is never pointed at a
+ * route the rule-based dispatcher itself would refuse to even consider: the first input, in
+ * deterministic list order ([DispatchObservation.innerBlockInputs] then
+ * [DispatchObservation.outerBlockInputs]), owned by the train for which `eligibleTarget` names a
+ * target — approached while occupied or set up toward while reserved, not already extended beyond
+ * (unless awaiting an extension), with an available pick that, for a train awaiting a route
+ * extension, is not the end of the route it already holds
  * ([cz.vutbr.fit.interlockSim.sim.BlockInputObservation.heldRouteEndName], Issue #1244).
  *
  * ## Same-tick same-target dedup lives in [resolveAll], not [resolve] (Issue #834, SP2c.11, task 8)
  *
- * [resolve] mirrors `reserveOrDefer`'s **per-input** predicate only and stays that way
+ * [resolve] applies `checkInput`'s **per-input** predicate only and stays that way
  * deliberately: it is documented and tested as a *pure, per-train, in-isolation* function (see
  * [NextHopResolverTest][cz.vutbr.fit.interlockSim.dispatcher.agents.NextHopResolverTest]), with
  * no notion of what any other train's line this same cycle names. Calling it once per train, as
@@ -90,12 +90,10 @@ object NextHopResolver {
 		observation: DispatchObservation
 	): NextHopOutcome {
 		val inputs = observation.innerBlockInputs + observation.outerBlockInputs
-		val hop = firstEligibleInput(inputs, trainId)
-		if (hop != null) {
-			return NextHopOutcome.Hop(
-				fromSignalName = hop.towardSemaphoreName,
-				toTargetName = requireNotNull(hop.chosenTargetName())
-			)
+		for (input in inputs) {
+			if (input.ownerTrainId != trainId) continue
+			val target = ReservationTargetPolicy.eligibleTarget(input) ?: continue
+			return NextHopOutcome.Hop(fromSignalName = input.towardSemaphoreName, toTargetName = target)
 		}
 		return fallbackOutcome(inputs, trainId)
 	}
@@ -142,9 +140,8 @@ object NextHopResolver {
 		for (candidate in inputs) {
 			val ownerId = candidate.ownerTrainId ?: continue
 			if (ownerId in decidedTrains) continue
-			if (!isEligible(candidate)) continue
+			val target = ReservationTargetPolicy.eligibleTarget(candidate) ?: continue
 			decidedTrains += ownerId
-			val target = requireNotNull(candidate.chosenTargetName())
 			if (claimedSeparators.add(target)) {
 				hopByTrain[ownerId] =
 					NextHopOutcome.Hop(fromSignalName = candidate.towardSemaphoreName, toTargetName = target)
@@ -173,30 +170,6 @@ object NextHopResolver {
 	 */
 	fun offeredNextHopOutcomes(observation: DispatchObservation): Map<String, NextHopOutcome> =
 		resolveAll(observation.snapshot.trainPositions.map { it.trainId }, observation)
-
-	/**
-	 * `true` when [input] qualifies as a forward-reservation candidate for its owner — the single
-	 * NEXT SECTION eligibility predicate. Also used by
-	 * [cz.vutbr.fit.interlockSim.dispatcher.NextSectionTargets] for the target its rejection names
-	 * (Issue #1378), so a refusal never suggests a hop this prompt would not offer.
-	 */
-	internal fun isEligible(input: BlockInputObservation): Boolean =
-		(!input.pathAlreadyExtendedBeyond || input.awaitingRouteExtension) &&
-			(input.isApproachingThisInput || input.pathSetUpTowardThisInput) &&
-			// Issue #1244: an awaiting train whose pick is the end of the route it already holds has
-			// nothing to extend toward; RuleBasedDispatcher skips it the same way. The pick is bound
-			// once: chosenTargetName() re-picks (a fresh sorted list) per call, and the core's own
-			// reserveOrDefer binds it the same way.
-			input.chosenTargetName().let { chosen ->
-				chosen != null &&
-					!(input.awaitingRouteExtension && chosen == input.heldRouteEndName)
-			}
-
-	/** The first (list-order) input owned by [trainId] and qualifying per [isEligible], or `null`. */
-	private fun firstEligibleInput(
-		inputs: List<BlockInputObservation>,
-		trainId: String
-	): BlockInputObservation? = inputs.firstOrNull { it.ownerTrainId == trainId && isEligible(it) }
 
 	/**
 	 * The outcome for a train with no [NextHopOutcome.Hop] this cycle (never claimed by an

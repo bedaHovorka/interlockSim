@@ -119,7 +119,7 @@ class CompactTextRenderer : ObservationRenderer {
 		val verdictStr =
 			when (verdict) {
 				ValidationVerdict.Valid -> "VALID"
-				is ValidationVerdict.Rejected -> "REJECTED(${verdict.code.name})"
+				is ValidationVerdict.Rejected -> "REJECTED(${verdict.denial.code.name})"
 			}
 		return "$actionStr->$verdictStr"
 	}

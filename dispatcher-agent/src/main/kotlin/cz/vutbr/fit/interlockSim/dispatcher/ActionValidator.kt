@@ -427,7 +427,9 @@ class ActionValidator(
 
 	/**
 	 * Rejects a section-hop (Signal) target that is not listed one section ahead of the origin for
-	 * this train — the [RejectionCode.TARGET_NOT_NEXT_SECTION] twin of the live check in
+	 * this train, or (Issue #1461) one that does not lead toward its own exit while its NEXT SECTION
+	 * pick does — the [RejectionCode.TARGET_NOT_NEXT_SECTION] / `TARGET_NOT_TOWARD_OWN_EXIT` twin of
+	 * the live check in
 	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.tools.RequestRouteTool.execute] (Issue #1378). Both
 	 * call the same rule, [NextSectionTargets], over the observation's inner and outer block inputs,
 	 * and return the same text.
@@ -443,15 +445,15 @@ class ActionValidator(
 	): ValidationVerdict.Rejected? {
 		if (inOutNames.isEmpty()) return null
 		if (action.scope != RouteScope.Section || action.toEndpointName in inOutNames) return null
-		val refusal =
-			NextSectionTargets.refusal(
+		val denial =
+			NextSectionTargets.refusalDenial(
 				observation.innerBlockInputs,
 				observation.outerBlockInputs,
 				action.trainId,
 				action.fromEndpointName,
 				action.toEndpointName
 			) ?: return null
-		return rejected(RejectionCode.TARGET_NOT_NEXT_SECTION, refusal)
+		return ValidationVerdict.Rejected(denial)
 	}
 
 	private fun validateRequestRoutePathAvailability(

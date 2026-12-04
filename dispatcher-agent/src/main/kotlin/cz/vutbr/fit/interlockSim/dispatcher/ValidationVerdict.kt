@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+
 /**
  * Outcome of [ActionValidator.validate] for one [DispatchAction] (SP2c.3, Issue #826).
  *
@@ -17,7 +19,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * - [Valid] — the action passed all pre-execution checks and may be converted to a
  *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posted to the
  *   [ActuatorCommandQueue].
- * - [Rejected] — the action was rejected before any mutation occurred; [Rejected.code]
+ * - [Rejected] — the action was rejected before any mutation occurred; [Rejected.denial]
  *   is the machine-readable reason the dispatcher can read on the next tick.
  *
  * @since Issue #826 (SP2c.3 — Goal 10)
@@ -31,13 +33,27 @@ sealed interface ValidationVerdict {
 	/**
 	 * The action was rejected by [ActionValidator].
 	 *
-	 * @property code Machine-readable reason code. The same code that will appear in the
-	 *   next tick's applied-outcomes channel (SP2c.17) so the LLM can adapt its next decision.
-	 * @property detail Human-readable explanation. Never empty; always explains which field
-	 *   was invalid or which state constraint was violated.
+	 * @property denial The typed pre-check denial (Issue #1461): its code, its detail and, for a
+	 *   next-section refusal, the targets to request instead. A code without a legacy name
+	 *   (`TARGET_NOT_TOWARD_OWN_EXIT`, `HOLDING_FOR_OWN_EXIT`) is carried here only.
 	 */
 	data class Rejected(
-		val code: RejectionCode,
-		val detail: String
-	) : ValidationVerdict
+		val denial: Denial
+	) : ValidationVerdict {
+		/** A rejection that knows only its legacy [code] and [detail]. */
+		constructor(code: RejectionCode, detail: String) : this(code.denialCode.bareDenial(detail))
+
+		/**
+		 * Machine-readable legacy reason code, the same code that will appear in the next tick's
+		 * applied-outcomes channel (SP2c.17); `null` for a pre-check code new in #1464 that has no
+		 * legacy name — never filed under another one.
+		 */
+		val code: RejectionCode? get() = RejectionCode.of(denial.code)
+
+		/**
+		 * Human-readable explanation. Never empty; always explains which field was invalid or which
+		 * state constraint was violated.
+		 */
+		val detail: String get() = denial.detail
+	}
 }

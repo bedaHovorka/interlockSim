@@ -114,6 +114,22 @@ class RejectionRecordingToolTest {
 	}
 
 	@Test
+	@DisplayName("a typed denial without a legacy code is recorded under its own code (Issue #1461)")
+	fun typedDenialWithoutLegacyCodeIsRecorded() {
+		val reported = mutableListOf<RecordedRejection>()
+		val denial = Denial.Plain(DenialCode.TARGET_NOT_TOWARD_OWN_EXIT, "use S7", alternatives = listOf("S7"))
+		val tool =
+			RejectionRecordingTool(StubTool("request_route", ToolResult.Error("use S7", denial = denial))) {
+				reported += it
+			}
+
+		runBlocking { tool.execute(mapOf("trainName" to "Train #8", "fromEndpointName" to "X", "toEndpointName" to "S3")) }
+
+		assertThat(reported.single().denial).isEqualTo(denial)
+		assertThat(reported.single().code, "legacy code").isEqualTo(null)
+	}
+
+	@Test
 	@DisplayName("a successful call reports nothing")
 	fun successReportsNothing() {
 		val reported = mutableListOf<RecordedRejection>()

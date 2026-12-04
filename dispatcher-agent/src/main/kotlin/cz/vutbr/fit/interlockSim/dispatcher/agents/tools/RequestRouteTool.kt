@@ -104,7 +104,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * nothing about where the train finishes — the destination rule above therefore does not apply to
  * it. Instead it must lie **one section ahead** of the train, and [execute] refuses a target that
  * is not, with [RejectionCode.TARGET_NOT_NEXT_SECTION] and a reply naming the train's NEXT
- * SECTION. The rule is [NextSectionTargets], shared with
+ * SECTION. Since Issue #1461 a listed target that does not lead toward the train's own exit is
+ * refused too while the NEXT SECTION pick does (`TARGET_NOT_TOWARD_OWN_EXIT`, same reply; no legacy
+ * code, recorded through [ToolResult.Error.denial]). The rule is [NextSectionTargets], shared with
  * [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator]; the behind-the-train Praha stall it
  * closes and the exact inertness contract are told once in [NextSectionTargets]'s KDoc, and the
  * block inputs come from [sensorPort].
@@ -334,9 +336,11 @@ class RequestRouteTool(
 	}
 
 	/**
-	 * Refuses a Signal target that is not one section ahead of the train (Issue #1378) — see
-	 * [NextSectionTargets] for the rule and the Praha stall it closes, and
-	 * [RejectionCode.TARGET_NOT_NEXT_SECTION] for the code.
+	 * Refuses a Signal target that is not one section ahead of the train (Issue #1378), or that does
+	 * not lead toward the train's own exit while its NEXT SECTION pick does (Issue #1461) — see
+	 * [NextSectionTargets] for the rule ([RouteRequestAdmission.admits]) and its text, and
+	 * [RejectionCode.TARGET_NOT_NEXT_SECTION] / `DenialCode.TARGET_NOT_TOWARD_OWN_EXIT` for the codes.
+	 * The destination refusal reuses the pick-branch reply byte for byte (ADR §2.7 amendment).
 	 *
 	 * Reads the block inputs from one [DispatchLoopSensorPort.snapshot] call, so all inputs come from
 	 * the same tick. Inert when [inOutNames] is empty (every target would look like a Signal), when
@@ -350,15 +354,17 @@ class RequestRouteTool(
 	): ToolResult.Error? {
 		if (inOutNames.isEmpty() || toEndpointName in inOutNames) return null
 		val snapshot = sensorPort?.snapshot() ?: return null
-		val refusal =
-			NextSectionTargets.refusal(
+		val denial =
+			NextSectionTargets.refusalDenial(
 				snapshot.innerBlockInputs,
 				snapshot.outerBlockInputs,
 				trainId,
 				fromEndpointName,
 				toEndpointName
 			) ?: return null
-		return ToolResult.Error(refusal, rejection = RejectionCode.TARGET_NOT_NEXT_SECTION)
+		// TARGET_NOT_NEXT_SECTION keeps its legacy code; TARGET_NOT_TOWARD_OWN_EXIT has none and is
+		// recorded through the typed denial only (Issue #1461), never as TARGET_NOT_NEXT_SECTION.
+		return ToolResult.Error(denial.detail, rejection = RejectionCode.of(denial.code), denial = denial)
 	}
 
 	/**

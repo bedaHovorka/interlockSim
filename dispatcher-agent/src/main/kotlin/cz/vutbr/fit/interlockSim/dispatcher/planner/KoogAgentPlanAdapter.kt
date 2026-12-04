@@ -1101,8 +1101,8 @@ class KoogAgentPlanAdapter(
 	 * Two endings worth knowing:
 	 * - [TickOutcome.LLM_SILENT_ALL_MOVING] is always (0, 0) by construction: the branch is taken only
 	 *   when no block input [needsPathExtension], and that predicate is a superset of
-	 *   `NextHopResolver.isEligible`, so no hop is offered. It is computed anyway, so a drift between
-	 *   the two predicates would show up as a non-zero count.
+	 *   `ReservationTargetPolicy.eligibleTarget` (Issue #1461), so no hop is offered. It is computed
+	 *   anyway, so a drift between the two predicates would show up as a non-zero count.
 	 * - On the defensive `decisions.isNotEmpty()` arm of [handleSuccess] (dead today, see
 	 *   [reportActedCycle]) the returned decisions are not in [SinkHolder.emittedActionsThisCycle],
 	 *   so their trains would count as skipped.

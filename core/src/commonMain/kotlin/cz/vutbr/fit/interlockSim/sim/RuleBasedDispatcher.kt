@@ -9,7 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
-import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
@@ -179,9 +178,9 @@ class RuleBasedDispatcher(
 	 *
 	 * @param claimedSeparators Separators already claimed by an earlier input in this same
 	 *   [checkAllInputs] batch; mutated in place when this call claims a new one.
-	 * @return A [DispatchDecision.ReservePath] when the block state warrants one,
-	 *   [ReservationTargetPolicy] picks an available candidate from
-	 *   [BlockInputObservation.candidateTargets], and that separator has not already been
+	 * @return A [DispatchDecision.ReservePath] when [ReservationTargetPolicy.eligibleTarget] names a
+	 *   target (the block state warrants one and the pick is an available candidate from
+	 *   [BlockInputObservation.candidateTargets]) and that separator has not already been
 	 *   claimed this tick; `null` when the state requires no action (FREE, or occupied/reserved
 	 *   but not eligible toward this input, or already extended, or no available candidate one
 	 *   section ahead, or an awaiting train's pick is the end of the route it already holds
@@ -190,62 +189,17 @@ class RuleBasedDispatcher(
 	private fun checkInput(
 		input: BlockInputObservation,
 		claimedSeparators: MutableSet<String>
-	): DispatchDecision.ReservePath? =
-		when (input.state) {
-			TrackFacility.State.FREE -> null
-
-			TrackFacility.State.OCCUPIED -> {
-				if (!input.isApproachingThisInput) {
-					null
-				} else if (input.pathAlreadyExtendedBeyond && !input.awaitingRouteExtension) {
-					logger.debug {
-						"Path already extends beyond ${input.towardSemaphoreName} for ${input.ownerTrainId}, " +
-							"skipping redundant reservation"
-					}
-					null
-				} else {
-					reserveOrDefer(input, claimedSeparators)
-				}
-			}
-
-			TrackFacility.State.RESERVED -> {
-				if (!input.pathSetUpTowardThisInput) {
-					null
-				} else if (input.pathAlreadyExtendedBeyond) {
-					logger.debug {
-						"Path already extends beyond ${input.towardSemaphoreName} for ${input.ownerTrainId} " +
-							"(reserved block), skipping"
-					}
-					null
-				} else {
-					reserveOrDefer(input, claimedSeparators)
-				}
-			}
-		}
-
-	/**
-	 * Shared tail of the OCCUPIED/RESERVED [checkInput] branches: chooses the target among
-	 * [BlockInputObservation.candidateTargets] through [chosenTargetName] (Issue #970) and emits
-	 * a [DispatchDecision.ReservePath] toward it, unless no candidate is available or the chosen
-	 * separator was already claimed by an earlier input this tick (see [checkAllInputs]).
-	 * [BlockInputObservation.candidateTargets] is the only target input read here.
-	 */
-	private fun reserveOrDefer(
-		input: BlockInputObservation,
-		claimedSeparators: MutableSet<String>
 	): DispatchDecision.ReservePath? {
-		val target = input.chosenTargetName()
+		// Issue #1461: the one eligibility (state, extended/awaiting, pick, #1244 held end) — the same
+		// call the NEXT SECTION line and the request-route guard make. The claim below still follows it.
+		val target = ReservationTargetPolicy.eligibleTarget(input)
 		if (target == null) {
-			logger.debug {
-				"No FREE next separator from ${input.towardSemaphoreName} for ${input.ownerTrainId}, " +
-					"deferring reservation"
-			}
-			return null
-		}
-		if (input.awaitingRouteExtension && target == input.heldRouteEndName) {
-			logger.debug {
-				"Train ${input.ownerTrainId} stands at ${input.towardSemaphoreName} awaiting an extension, but its " +
-					"route already ends at $target; not re-requesting the route it holds (Issue #1244)"
+			if (input.ownerTrainId != null) {
+				logger.debug {
+					"No eligible forward target from ${input.towardSemaphoreName} for ${input.ownerTrainId} " +
+						"(state ${input.state}, awaitingRouteExtension ${input.awaitingRouteExtension}, " +
+						"heldRouteEndName ${input.heldRouteEndName}); no reservation this tick"
+				}
 			}
 			return null
 		}
