@@ -430,8 +430,8 @@ sealed class RouteRequestResult {
 	 * request will always yield the same result.  The dispatcher should log this as an error.
 	 *
 	 * Means only one thing: **the topology was searched and holds no path** — the endpoints are
-	 * as requested, but the topology graph connects no path between them (e.g. disconnected
-	 * sub-networks).  Maps from
+	 * as requested, but there is no switch-legal route between them: the topology graph
+	 * has none, or only switch-blind or reversal-only ones (e.g. Praha S2 -> S11).  Maps from
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.NoPathExists].
 	 * A refusal that never reached pathfinding because an endpoint name did not resolve is
 	 * [UnresolvedEndpoint], not this result (Issue #973).

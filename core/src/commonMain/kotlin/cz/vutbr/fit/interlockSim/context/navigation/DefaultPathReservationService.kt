@@ -684,7 +684,8 @@ class DefaultPathReservationService(
 	 * Since Issue #1385 the empty candidate list means "no switch-legal route": the switch-constrained
 	 * search completed and found none (an over-budget search logs [logInconclusiveRefusal] instead,
 	 * Issue #1464). The line says so since Issue #1402; its one wording pin is
-	 * `PathReservationNoPathRefusalLineTest`.
+	 * `PathReservationNoPathRefusalLineTest`. The claim holds for the navigator's own search; with an injected
+	 * finder the empty list can also mean "or a foreign finder returned none".
 	 */
 	private fun logNoPathRefusal(
 		trainId: String,
@@ -711,6 +712,12 @@ class DefaultPathReservationService(
 	 * `NoPathExists` since Issue #1402), from one read; an InOut start has none. With a [planned] route
 	 * (Issue #1465) the empty list is the restricted one, so the answer is the plan's ROUTE change,
 	 * without a search.
+	 *
+	 * Cost: every `NoPathExists` refusal now runs the facing walk and its per-target `probeRoutes` (cache hits
+	 * in a simulation context; outside one, `cacheRoutes = false`, each refusal adds enumerations, and an
+	 * over-budget hop probe could add a budget event on an otherwise plain NoPath refusal; no shipped network
+	 * reaches the budget). Depth edge: with a `maxDepth` below [DEFAULT_MAX_PATH_DEPTH] the alternatives could
+	 * name the requested target itself, because the facing filter probes at the default depth (harmless).
 	 *
 	 * The producer assumption (PR #1552 review, Copilot thread PRRT_kwDOQyJ9Cc6-alOv): candidates for an
 	 * InOut pair come from the injected [routeFinder], and the zero-candidate verdict re-queries the
