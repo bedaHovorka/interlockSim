@@ -217,7 +217,9 @@ class DefaultNetworkActuatorPort(
 			deferredBlockIds = release.deferred.map { BlockIdentity.stableBlockId(it) },
 			// Issue #1476: what the release really changed, for the counted automatics; the refusal above
 			// reports `anyReleased` and changes nothing.
-			changedState = release.changedState
+			changedState = release.changedState,
+			// Issue #1258: only the refusal is a denial; a deferral or a partial release is a partial act.
+			refused = if (release.refused) releaseRefusedDenial(trainName, release.refusedAt) else null
 		)
 	}
 

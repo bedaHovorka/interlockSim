@@ -215,6 +215,7 @@ interface NetworkActuatorPort {
 	 * train stands on (a switch or rear-facing signal there, Issue #1242): then no signal changes and
 	 * nothing is freed, every block is listed as deferred, and a retry is refused the same way until
 	 * the head reaches a block the route can be cut after.
+	 * [RouteRelease.refused] carries its `RELEASE_REFUSED` denial (Issue #1258); a deferral never does.
 	 *
 	 * The default delegates to [releaseRoute] and reports nothing deferred.
 	 *
@@ -310,9 +311,10 @@ interface NetworkActuatorPort {
  *   (`PathRelease.changedState`, Issue #1476) -- unlike [anyReleased], which also reports a refused
  *   release that changed nothing. The counted automatics read it; it defaults to [anyReleased] for a
  *   port that cannot tell.
- * @property refused the typed denial when the release was refused (`RELEASE_REFUSED`, Issue #1258);
- *   `null` for a release that freed something or deferred part of the route -- a deferred release is a
- *   partial act, not a denial (#1463 Q4). Always `null` until Issue #1258 sets it.
+ * @property refused the typed denial when the release was refused (`RELEASE_REFUSED`, WAIT, Issue #1258): its
+ *   `conflictAt` names the switch or rear-facing signal the route cannot be cut at. `null` for a release that
+ *   freed something or deferred part of the route -- a deferred release is a partial act, not a denial
+ *   (#1463 Q4) -- and for a port that cannot tell (the interface default).
  * @since Issue #1050
  */
 data class RouteRelease(

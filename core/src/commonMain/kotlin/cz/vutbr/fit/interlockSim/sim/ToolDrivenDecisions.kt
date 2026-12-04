@@ -135,7 +135,14 @@ fun DispatchDecision.applyToolDrivenToActuator(
 			}
 			val release = actuator.releaseRouteDetailed(trainName)
 			val released = release.anyReleased
-			if (release.deferred) {
+			val refused = release.refused
+			if (refused != null) {
+				// Issue #1258: a refusal changed nothing and a repeat changes nothing until the train moves,
+				// so it is not reported as a partial release.
+				toolDrivenLogger.info {
+					"$logPrefix: ReleaseRoute train '$trainName' refused (${refused.code}): ${refused.detail}"
+				}
+			} else if (release.deferred) {
 				toolDrivenLogger.info {
 					"$logPrefix: ReleaseRoute train '$trainName' only partly released -- approach locking kept " +
 						"${release.deferredBlockIds.joinToString(", ")} reserved (Issue #1050)"

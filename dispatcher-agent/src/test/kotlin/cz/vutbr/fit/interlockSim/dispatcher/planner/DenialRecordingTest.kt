@@ -117,6 +117,55 @@ class DenialRecordingTest {
 		assertThat(listOf(stale.n, stale.d, stale.repeat.toLong())).containsExactly(1L, 4L, 0L)
 	}
 
+	/**
+	 * The run-JSON side of a dispatcher-authored release refusal (#1258): a `RELEASE_REFUSED` commit denial
+	 * of a `cancel_route` is one `denials[]` event that carries the command and the cut point, and stays
+	 * out of `commitRefusalsByCode`, so a refused release never moves `correct@1` (#1463 Q4). The schema
+	 * fields are schema 19's, unchanged.
+	 */
+	@Test
+	fun `a release refusal records one event at cancel_route and stays out of the commit refusals`() {
+		val recorder = recorder()
+
+		recorder.onActionOutcome(
+			ActionOutcome(
+				ActionPhase.APPLIED_THEN_FAILED,
+				Denial.Plain(
+					DenialCode.RELEASE_REFUSED,
+					"Route release of 'T1' refused: clears only when the train moves",
+					conflictAt = ConflictElement(ConflictKind.SWITCH, "swX")
+				),
+				AuthoredAction(ActionAuthor.LLM, "r", "ReleaseRoute", 1L),
+				ActionSubject("cancel_route", "T1")
+			)
+		)
+
+		val snapshot = recorder.snapshot()
+		assertThat(snapshot.denialsByCode?.get("RELEASE_REFUSED"), name = "denials by code").isEqualTo(1L)
+		assertThat(snapshot.denialsByClass?.get("WAIT"), name = "denials by class").isEqualTo(1L)
+		assertThat(snapshot.commitRefusalsByCode?.containsKey("RELEASE_REFUSED"), name = "release key")
+			.isEqualTo(false)
+		assertThat(snapshot.commitRefusalsByCode?.values?.sum(), name = "commit refusals").isEqualTo(0L)
+		val event = snapshot.denials!!.single()
+		assertThat(event.seq, name = "first commit refusal").isEqualTo(0L)
+		assertThat(event.copy(seq = null)).isEqualTo(
+			DenialEvent(
+				tick = 1L,
+				seq = null,
+				author = "LLM",
+				trainId = "T1",
+				command = "cancel_route",
+				code = "RELEASE_REFUSED",
+				denialClass = "WAIT",
+				stage = "COMMIT",
+				conflictKind = "SWITCH",
+				conflictAt = "swX",
+				blockedBy = emptyList(),
+				repeat = 1
+			)
+		)
+	}
+
 	@Test
 	fun `a geometric denial is keyed by its reason, an unclassified one as UNCLASSIFIED`() {
 		val recorder = recorder()

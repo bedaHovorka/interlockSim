@@ -153,7 +153,11 @@ class DefaultDispatcherRunRecorder(
 
 		private val GEOMETRIC_DETAIL_KEYS: List<String> = RunRecordJsonWriter.GEOMETRIC_DETAIL_KEYS
 
-		/** Commit codes outside `commitRefusalsByCode`: a pacing outcome and a release refusal (#1463 Q6). */
+		/**
+		 * Commit codes outside `commitRefusalsByCode` (#1463 Q6): a pacing outcome and every code of
+		 * [NOT_A_REFUSED_COMMAND] (the release refusal). One definition in the `:core` writer, so the JVM and the
+		 * native run JSON cannot drift.
+		 */
 		private val NOT_COMMIT_REFUSALS: Set<DenialCode> = RunRecordJsonWriter.NOT_COMMIT_REFUSALS
 
 		/** At most this many trains of `blockedBy` go into a [DenialEvent] (#1463 Q6). */
