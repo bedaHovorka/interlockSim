@@ -22,14 +22,14 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
-import cz.vutbr.fit.interlockSim.ports.RouteLookup
-import cz.vutbr.fit.interlockSim.ports.RoutePair
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.CandidateTarget
 import cz.vutbr.fit.interlockSim.sim.SeparatorKind
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -508,15 +508,17 @@ class ActionValidatorTableTest {
 
 	// ── queued train: the entry InOut (Issue #1415) ─────────────────────────────────
 
-	/** A route table whose InOut `A` starts one pair, to `sigA`; `C` starts one pair, to `sigB`. */
+	/**
+	 * A route table whose InOut `A` starts one pair, to `sigA`; `C` starts one pair, to `sigB`. A MockK
+	 * stub: the RouteTable constructor is internal to :core, and this test isolates the validator's
+	 * decisions from the table; firstOfferedEntryRoute itself is tested in :core on real networks.
+	 */
 	private val entryRouteTable: RouteTable =
-		RouteTable(
-			mapOf(
-				RoutePair("A", "sigA") to RouteLookup.Found(listOf(tableEntry("A", "sigA"))),
-				RoutePair("C", "sigB") to RouteLookup.Found(listOf(tableEntry("C", "sigB")))
-			),
-			emptyMap()
-		)
+		mockk {
+			every { firstOfferedEntryRoute(any()) } returns null
+			every { firstOfferedEntryRoute("A") } returns tableEntry("A", "sigA")
+			every { firstOfferedEntryRoute("C") } returns tableEntry("C", "sigB")
+		}
 
 	private fun tableEntry(
 		from: String,
@@ -549,6 +551,36 @@ class ActionValidatorTableTest {
 			)
 
 		assertThat(verdict).isEqualTo(ValidationVerdict.Valid)
+	}
+
+	@Test
+	@DisplayName("#1415: the entry route stays Valid with real-shaped block inputs (not built by the projector)")
+	fun queuedTrainEntryRouteIsValidWithRealBlockInputs() {
+		val input =
+			BlockInputObservation(
+				blockId = "kA",
+				towardSemaphoreName = "A",
+				state = TrackFacility.State.FREE,
+				ownerTrainId = "T1",
+				isApproachingThisInput = false,
+				pathSetUpTowardThisInput = false,
+				pathAlreadyExtendedBeyond = false,
+				candidateTargets = listOf(CandidateTarget("sigA", SeparatorKind.SEMAPHORE, available = true)),
+				destinationName = "B"
+			)
+		val observation =
+			queuedObs("A").copy(
+				blocks = listOf(blockView("kA", TrackFacility.State.FREE)),
+				innerBlockInputs = listOf(input)
+			)
+
+		val verdict =
+			entryValidator.validate(DispatchAction.RequestRoute("T1", "A", "sigA", RouteScope.Section), observation)
+
+		assertThat(verdict).isEqualTo(ValidationVerdict.Valid)
+		val wrongTarget =
+			entryValidator.validate(DispatchAction.RequestRoute("T1", "A", "sigB", RouteScope.Section), observation)
+		assertThat((wrongTarget as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_NOT_ADMITTED)
 	}
 
 	@Test

@@ -264,7 +264,7 @@ class KoogDispatchAgentImplTest {
 			aiAgent.run(
 				match { prompt ->
 					val queuedLine = prompt.lineSequence().first { it.contains("T9") }
-					queuedLine.contains("needs approve_train only") && !queuedLine.contains("zZZ_no_leak")
+					queuedLine.contains("needs approve_train only") && !queuedLine.contains("zZZ")
 				},
 				null
 			)

@@ -287,6 +287,8 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 				assertThat(observation.blocks.map { it.blockId }).containsExactly("k1", "kB")
 				assertThat(observation.signals.map { it.name }).containsExactly("doA1", "zB")
 				assertThat(observation.queued.map { it.trainId }).containsExactly("Train #3", "Train #7")
+				assertThat(observation.queued.map { it.trainId to it.entryInOutName })
+					.containsExactly("Train #3" to "A", "Train #7" to "B")
 			}
 		}
 

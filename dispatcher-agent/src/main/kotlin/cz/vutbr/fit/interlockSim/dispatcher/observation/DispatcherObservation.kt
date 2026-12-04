@@ -492,6 +492,9 @@ data class DispatcherObservation(
 	 * a Kotlin data class [toString] enumerates every property, in declaration order, using each
 	 * nested value's own (equally deterministic) `toString` — so nothing in this value's shape
 	 * can change without changing the digest.
+	 *
+	 * The digest includes the queued trains' entry InOut since #1415; the RECENT TICKS `d=` value
+	 * changes for any tick with a queued train.
 	 */
 	fun digest(): String {
 		val bytes = MessageDigest.getInstance("SHA-256").digest(toString().toByteArray(Charsets.UTF_8))

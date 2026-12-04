@@ -808,7 +808,7 @@ class DispatchTickLoopTest {
 			val queuedObs =
 				observation(
 					trains = listOf(queuedTrain("T-1")),
-					queued = listOf(QueuedTrainView("T-1", "B", 0.0, "A")),
+					queued = listOf(QueuedTrainView("T-1", "B", 0.0, "B")),
 					activeCount = 0
 				)
 			val admittedObs =

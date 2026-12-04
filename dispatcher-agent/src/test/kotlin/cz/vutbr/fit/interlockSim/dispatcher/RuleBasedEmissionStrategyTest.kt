@@ -314,6 +314,7 @@ class RuleBasedEmissionStrategyTest {
 			assertThat(unapproved).hasSize(1)
 			assertThat(unapproved[0].trainId).isEqualTo("T-1")
 			assertThat(unapproved[0].destinationInOutName).isEqualTo("B")
+			assertThat(unapproved[0].entryInOutName).isEqualTo("A")
 		}
 
 		/**

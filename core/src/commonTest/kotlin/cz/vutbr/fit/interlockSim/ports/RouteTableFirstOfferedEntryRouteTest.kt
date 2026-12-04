@@ -72,7 +72,7 @@ class RouteTableFirstOfferedEntryRouteTest {
 	@Test
 	fun aPairWithoutAFoundLookupFailsClosed() {
 		assertThat(table(RoutePair("E", "S1") to RouteLookup.BudgetExceeded(50)).firstOfferedEntryRoute("E")).isNull()
-		assertThat(table(RoutePair("E", "S1") to RouteLookup.NoRoute).firstOfferedEntryRoute("E")).isNull()
+		// NoRoute cannot occur in the elementary table: RouteTable's init refuses it.
 	}
 
 	@Test

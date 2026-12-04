@@ -14,6 +14,7 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
@@ -246,11 +247,17 @@ class QueuedTrainEntryRouteThenAdmitTest : KoinTestBase() {
 				.filter { it.isNotBlank() }
 				.sorted()
 				.firstNotNullOfOrNull { entry -> multiRouteEntry(table, entry) }
-		if (multiRoute == null) {
-			logger.info { "no multi-route entry on Praha" }
-			return
-		}
-		val (entry, routes) = multiRoute
+		// Pins the CURRENT fact: no Praha entry has a multi-route first pair. The variant check below arms
+		// (runs, and the pin then fails, prompting an update) when the fixture gains a multi-route entry.
+		multiRoute?.let { (entry, routes) -> checkNonFirstVariantEntersAndExits(ctx, entry, routes) }
+		assertThat(multiRoute, name = "Praha multi-route entry").isNull()
+	}
+
+	private fun checkNonFirstVariantEntersAndExits(
+		ctx: DefaultSimulationContext,
+		entry: String,
+		routes: List<RouteTableEntry>
+	) {
 		val blockedSection = routes[0].sectionIds.first { it !in routes[1].sectionIds }
 		logger.info {
 			"Praha #1415 check: E=$entry next=${routes[0].toName} routes[0]=${routes[0].sectionIds} " +
