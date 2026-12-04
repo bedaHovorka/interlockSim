@@ -1400,9 +1400,9 @@ open class DefaultSimulationContext(
 		val gridEmpty = !getRailWayNetGrid().iterator().hasNext()
 		if (getGraph().isEmpty() || gridEmpty || inouts.isEmpty()) {
 			logger.warn {
-				"Cannot start simulation: graph=${if (getGraph().isEmpty()) "empty" else "ok"}, " +
-					"grid=${if (gridEmpty) "empty" else "ok"}, " +
-					"inouts=${if (inouts.isEmpty()) "empty" else "ok"}"
+				"Cannot start simulation: graph=${"empty".takeIf { getGraph().isEmpty() } ?: "ok"}, " +
+					"grid=${"empty".takeIf { gridEmpty } ?: "ok"}, " +
+					"inouts=${"empty".takeIf { inouts.isEmpty() } ?: "ok"}"
 			}
 			throw EmptyContextException()
 		}
