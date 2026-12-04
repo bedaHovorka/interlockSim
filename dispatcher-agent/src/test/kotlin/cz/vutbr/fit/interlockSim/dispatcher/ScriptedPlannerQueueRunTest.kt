@@ -17,10 +17,13 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isLessThan
+import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isZero
 import assertk.assertions.messageContains
 import assertk.assertions.prop
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
@@ -35,9 +38,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.ScriptedQueueRun
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.ScriptedWiring
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.wireScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
@@ -62,11 +69,15 @@ import java.nio.file.Path
  */
 @DisplayName("ScriptedPlanner through ActuatorCommandQueue (Issue #1479)")
 class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
-	private fun run(planner: ScriptedPlanner): ScriptedQueueRun =
+	private fun run(
+		planner: ScriptedPlanner,
+		idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS
+	): ScriptedQueueRun =
 		runScriptedThroughQueue(
 			context = TestFixtures.newShuntingSimulationContext().tracked(),
 			planner = planner,
-			endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME
+			endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME,
+			idleBoundSimSeconds = idleBoundSimSeconds
 		)
 
 	@Test
@@ -98,14 +109,15 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
-	fun `silent mode on shuntingLoop records no action, admits no train and counts every silent cycle by cause`() {
-		val run = run(ScriptedPlanner.silent(SILENT_SCRIPT))
+	fun `silent mode on shuntingLoop is ended by the idle-work watchdog and counts every silent cycle by cause`() {
+		val run = run(ScriptedPlanner.silent(SILENT_SCRIPT), idleBoundSimSeconds = SHORT_IDLE_BOUND)
 
-		assertThat(
-			run.snapshot.actionsByAuthor.values
-				.sum(),
-			name = "recorded actions"
-		).isZero()
+		// Issue #1485 converts the former STARVED assertion: the idle-work trigger ends a silent run with its
+		// own end cause, a failed run.
+		assertThat(run.snapshot.endCause, name = "end cause of a silent run").isEqualTo(RunEndCause.DISPATCHER_IDLE)
+		assertThat(run.runEndTime, name = "run end time").isNotNull().isLessThan(SHUNTING_LOOP_END_TIME_SECONDS)
+		// The trains stood at their entry signals: queued, none admitted.
+		assertThat(run.loop.getLatestObservation().queuedTrains, name = "queued trains").isNotEmpty()
 		assertThat(run.loop.getMaxConcurrentTrains(), name = "trains ever admitted at once").isZero()
 		assertThat(run.loop.getApprovedTrains()).isEmpty()
 		assertThat(run.controlTicks, name = "control ticks").isGreaterThan(0L)
@@ -120,11 +132,71 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		)
 		assertThat(run.snapshot.totalTicks).isEqualTo(run.controlTicks)
 		assertThat(run.snapshot.commandSource).isEqualTo(CommandSource(CommandSourceKind.SCRIPTED, SILENT_SCRIPT))
-		// The run end mirrors production (#930, DispatcherRunSummaries.starvationAdjusted): a natural
-		// completion in which no train exited is recorded as STARVED, so a silent run is not clean.
-		// The #1485 idle-work trigger changes the cause again (a failed run with its own end cause);
-		// #1485 converts this assertion, it does not delete it.
-		assertThat(run.snapshot.endCause, name = "end cause of a silent run").isEqualTo(RunEndCause.STARVED)
+		// The watchdog's stop is the WATCHDOG author's one act, so a silent run is not clean for two reasons.
+		assertThat(run.snapshot.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "C14 row")
+			.isEqualTo(1L)
+		assertThat(
+			run.snapshot.actionsByAuthor
+				.filterValues { it != 0L },
+			name = "recorded actions"
+		).isEqualTo(mapOf(ActionAuthor.WATCHDOG.name to 1L))
+		assertThat(CleanRunRule.violations(run.snapshot), name = "why a silent run is not clean")
+			.isEqualTo(listOf(CleanRunRule.Violation.NOT_NATURAL_COMPLETION, CleanRunRule.Violation.COUNTED_AUTHOR_ACTED))
+	}
+
+	@Test
+	fun `two silent runs are ended by the idle-work watchdog at the same simulated time`() {
+		val first = run(ScriptedPlanner.silent(SILENT_SCRIPT), idleBoundSimSeconds = SHORT_IDLE_BOUND)
+		val second = run(ScriptedPlanner.silent(SILENT_SCRIPT), idleBoundSimSeconds = SHORT_IDLE_BOUND)
+
+		assertThat(second.runEndTime, name = "second run end time").isNotNull().isEqualTo(first.runEndTime)
+		assertThat(second.snapshot.endCause).isEqualTo(RunEndCause.DISPATCHER_IDLE)
+	}
+
+	@Test
+	fun `a second run on the same context and the same idle clock is ended by the idle-work watchdog too`() {
+		// Defensive pin (#1485): no production path reruns a context today, but should one clock outlive a run,
+		// the next run must still be stopped.
+		// A loop cannot run twice (its LoopProcess stays terminated), so the second run wires a fresh loop around
+		// the clock of the first.
+		val context = TestFixtures.newShuntingSimulationContext().tracked()
+		val first = wire(context)
+		val second = wire(context, first.watchdog)
+
+		listOf(first, second).forEachIndexed { index, wiring ->
+			context.setMainProcess(wiring.loop)
+			assertFailure { context.run() }.isInstanceOf(DispatcherIdleException::class)
+			// Loop state such as the queue carries over between runs, so only the window is pinned.
+			assertThat(context.lastRunEndTime, name = "end time of run ${index + 1}")
+				.isNotNull()
+				.all {
+					isGreaterThan(SHORT_IDLE_BOUND)
+					isLessThan(SHUNTING_LOOP_END_TIME_SECONDS)
+				}
+		}
+	}
+
+	private fun wire(
+		context: DefaultSimulationContext,
+		watchdog: IdleWorkWatchdog? = null
+	): ScriptedWiring =
+		wireScriptedThroughQueue(
+			context = context,
+			planner = ScriptedPlanner.silent(SILENT_SCRIPT),
+			endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME,
+			idleBoundSimSeconds = SHORT_IDLE_BOUND,
+			watchdog = watchdog ?: IdleWorkWatchdog(SHORT_IDLE_BOUND)
+		)
+
+	@Test
+	fun `a silent run under the default idle bound runs to its end time and is STARVED`() {
+		// The default bound (300 s) is longer than the 120 s scripted horizon, so the trigger never fires here
+		// (ruling R2); the run end then mirrors production (#930, DispatcherRunSummaries.starvationAdjusted).
+		val run = run(ScriptedPlanner.silent(SILENT_SCRIPT))
+
+		assertThat(run.snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.STARVED)
+		assertThat(run.snapshot.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "C14 row")
+			.isEqualTo(0L)
 		assertThat(CleanRunRule.violations(run.snapshot), name = "why a silent run is not clean")
 			.isEqualTo(listOf(CleanRunRule.Violation.NOT_NATURAL_COMPLETION))
 	}
@@ -264,6 +336,10 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 
 	private companion object {
 		const val SILENT_SCRIPT = "silent"
+
+		/** A short idle bound (simulated seconds), well inside the scripted horizon. */
+		const val SHORT_IDLE_BOUND = 20.0
+		val SHUNTING_LOOP_END_TIME_SECONDS = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME.toDouble()
 		const val EXPIRY_SCRIPT = "lets-a-route-expire"
 
 		/** A train name the generator never produces. */

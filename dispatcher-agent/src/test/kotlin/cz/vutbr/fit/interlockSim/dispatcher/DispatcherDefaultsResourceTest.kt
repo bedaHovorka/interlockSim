@@ -100,5 +100,7 @@ class DispatcherDefaultsResourceTest {
 		// Issue #1058: reproduces the compiled LlmCircuitBreaker defaults, not a sweep-chosen value.
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD)).isEqualTo("3")
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS)).isEqualTo("60")
+		// Issue #1485 (ruling R2): the idle-work trigger's bound, clearly above Train's 180 s conflict horizon.
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS)).isEqualTo("300")
 	}
 }

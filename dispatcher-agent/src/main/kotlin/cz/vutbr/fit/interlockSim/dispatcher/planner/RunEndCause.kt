@@ -94,5 +94,28 @@ enum class RunEndCause {
 	 *
 	 * @since Issue #1112 (schema version 18)
 	 */
-	ENGINE_RETRY_BOUND
+	ENGINE_RETRY_BOUND,
+
+	/**
+	 * The run watchdog's engine-liveness trigger ended the run (Issue #1485, trigger 1): wall time ran past the
+	 * budget while simulated time did not advance (the kDisco F1 shape). Producer: #1485 PR B.
+	 *
+	 * Distinct from [TIMEOUT_ABORT], the sweep driver's external kill of the JVM: this verdict comes from
+	 * inside the run and names a stall, not a slow machine. Never clean; counted as aborted.
+	 *
+	 * @since Issue #1485 (schema version 20)
+	 */
+	ENGINE_STALLED,
+
+	/**
+	 * The run watchdog's idle-work trigger ended the run (Issue #1485, trigger 2): a train had actionable work
+	 * and no command was carried out for longer than the idle bound, counted in simulated seconds at the
+	 * control step. The one end cause of a lost or silent model.
+	 *
+	 * Distinct from [STARVED], a run that reached its end time with no train out: this run was stopped early,
+	 * at the simulated time the bound ran out. Never clean; counted as aborted.
+	 *
+	 * @since Issue #1485 (schema version 20)
+	 */
+	DISPATCHER_IDLE
 }

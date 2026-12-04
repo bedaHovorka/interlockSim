@@ -61,7 +61,9 @@ enum class RunOutcome(
  *
  * [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND] (Issue #1112) are not produced here:
  * a run a process failure or the kernel's retry bound ended exits as [RunOutcome.TERMINATED_EARLY], and
- * `Main.runAndReport`, which caught the failure, records the more specific cause in the run JSON.
+ * `Main.runAndReport`, which caught the failure, records the more specific cause in the run JSON. The same holds
+ * for [RunEndCause.DISPATCHER_IDLE] (Issue #1485, the run watchdog's idle-work trigger). [RunEndCause.ENGINE_STALLED]
+ * gets its own exit code with #1485 PR B.
  *
  * @since Issue #847 round 4 (PR #891); updated Issue #909 (disambiguate TERMINATED_EARLY), Issue #1112
  */

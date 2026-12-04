@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.containsAtLeast
 import assertk.assertions.doesNotContain
 import assertk.assertions.endsWith
 import assertk.assertions.hasSize
@@ -21,8 +22,10 @@ import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Variable
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
@@ -33,6 +36,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.applyFailuresByCodeTyped
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
@@ -113,6 +117,25 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 
 		override suspend fun iteration() {
 			// Nothing to do: the fixture ends the run.
+		}
+
+		override suspend fun interLoopSleep() {
+			hold(1.0)
+		}
+	}
+
+	/**
+	 * A main process that the run watchdog's idle-work trigger ends on its second control step (#1485): it calls
+	 * the same-thread end the idle-work step calls.
+	 */
+	private class IdleStoppedMainProcess(
+		private val env: SimulationEnvironment
+	) : LoopProcess() {
+		private var steps = 0
+
+		override suspend fun iteration() {
+			steps++
+			if (steps == 2) env.endRunByWatchdog(WatchdogStopCause.DISPATCHER_IDLE)
 		}
 
 		override suspend fun interLoopSleep() {
@@ -203,6 +226,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 			MainProcess.FAILS -> context.setMainProcess(FailingMainProcess())
 			MainProcess.WORKER_FAILS -> context.setMainProcess(WorkerFailingMainProcess())
 			MainProcess.RETRY_BOUND -> context.setMainProcess(RetryBoundMainProcess())
+			MainProcess.WATCHDOG_IDLE -> context.setMainProcess(IdleStoppedMainProcess(context))
 		}
 		val recordSource = context.getMetricsServices().getRunRecordSource()
 
@@ -218,7 +242,8 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 					example,
 					endTime.toDouble(),
 					processFailure = mainProcess.expectedFailure,
-					engineRetryBound = mainProcess == MainProcess.RETRY_BOUND
+					engineRetryBound = mainProcess == MainProcess.RETRY_BOUND,
+					watchdogStop = mainProcess.watchdogStop
 				),
 				TIMESTAMP
 			)
@@ -235,6 +260,11 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		assertThat(jvm.endCause, name = "JVM end cause").isEqualTo(expectedCause)
 		assertThat(jvm.processFailure, name = "JVM process failure").isEqualTo(mainProcess.expectedFailure)
 		assertThat(jvm.arm, name = "JVM arm").isEqualTo(expectedArm)
+		if (mainProcess.watchdogStop != null) {
+			// The run is not clean for the watchdog's own two reasons (a run without a dispatcher has a third).
+			assertThat(CleanRunRule.violations(jvm), name = "a watchdog stop is never clean")
+				.containsAtLeast(CleanRunRule.Violation.NOT_NATURAL_COMPLETION, CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
+		}
 		assertThat(native.runId, name = "native run id").isEqualTo(NATIVE_RUN_ID)
 		assertThat(
 			native.schemaVersion,
@@ -313,9 +343,11 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 	 * Which main process the case runs.
 	 *
 	 * @property expectedFailure The process failure the run records (#1112), `null` for a run without one.
+	 * @property watchdogStop The run watchdog's cause that ends the run (#1485), `null` for a run without one.
 	 */
 	enum class MainProcess(
-		val expectedFailure: ProcessFailure? = null
+		val expectedFailure: ProcessFailure? = null,
+		val watchdogStop: WatchdogStopCause? = null
 	) {
 		/** The example's own main process. */
 		EXAMPLE,
@@ -344,7 +376,10 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		),
 
 		/** [RetryBoundMainProcess]: the kernel reaches its integration retry bound (#1112, kDisco#85). */
-		RETRY_BOUND
+		RETRY_BOUND,
+
+		/** [IdleStoppedMainProcess]: the run watchdog's idle-work trigger ends the run (#1485). */
+		WATCHDOG_IDLE(watchdogStop = WatchdogStopCause.DISPATCHER_IDLE)
 	}
 
 	companion object {
@@ -365,7 +400,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		 * write the same `example`. `multiTrainLoop` wires no dispatcher. A 20 s horizon lets trains in but
 		 * none out (starved); a main process that ends at once stops the run short of its horizon; the
 		 * failing main process dies (#1361 (e)); a non-main process dies, or the kernel reaches its retry bound
-		 * (#1112).
+		 * (#1112); the run watchdog's idle-work trigger ends the run, which is written and not clean (#1485).
 		 */
 		@JvmStatic
 		fun cases(): Stream<Arguments> =
@@ -417,6 +452,13 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 					"600",
 					MainProcess.RETRY_BOUND,
 					RunEndCause.ENGINE_RETRY_BOUND,
+					DispatcherArm.NO_DISPATCHER
+				),
+				Arguments.of(
+					ExampleNames.MULTI_TRAIN_LOOP,
+					"600",
+					MainProcess.WATCHDOG_IDLE,
+					RunEndCause.DISPATCHER_IDLE,
 					DispatcherArm.NO_DISPATCHER
 				)
 			)

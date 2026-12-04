@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.fastsim
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import kotlinx.cinterop.ByteVar
@@ -75,7 +76,8 @@ internal fun localTimestamp(): String =
 	}
 
 /**
- * Persists the run JSON of one native `example` run under [runsRoot] (Issue #1327, Goal 6).
+ * Persists the run JSON of one native `example` or `sim` run under [runsRoot] (Issue #1327, Goal 6; `sim` since
+ * Issue #1485, filed under its run name `sim-<file base name>`).
  *
  * The JSON is `:core`'s [RunRecordJsonWriter] output for the run's record. The native side works out the
  * rest as follows:
@@ -105,6 +107,7 @@ internal class RunRecordPersistence(
 	 *
 	 * @param processFailure The process failure that ended the run (Issue #1112), `null` when none did.
 	 * @param engineRetryBound Whether the kernel's integration retry bound ended the run (Issue #1112).
+	 * @param watchdogStop The run watchdog's cause when it ended the run (Issue #1485), `null` when it did not.
 	 * @return what was done: the path written, or why nothing was.
 	 * @throws IllegalStateException if a directory or the file cannot be written.
 	 */
@@ -112,6 +115,7 @@ internal class RunRecordPersistence(
 		env: SimulationEnvironment,
 		processFailure: ProcessFailure? = null,
 		engineRetryBound: Boolean = false,
+		watchdogStop: WatchdogStopCause? = null,
 		runId: String = RunRecordJsonWriter.newRunId(),
 		timestamp: String = localTimestamp()
 	): PersistOutcome {
@@ -121,7 +125,7 @@ internal class RunRecordPersistence(
 			record == null -> PersistOutcome.NoRecord
 			else -> {
 				val twin = NativeExampleRegistry.jvmTwinOf(example)
-				val run = RecordedRun(record, runId, twin, endTime.toDouble(), processFailure, engineRetryBound)
+				val run = RecordedRun(record, runId, twin, endTime.toDouble(), processFailure, engineRetryBound, watchdogStop)
 				PersistOutcome.Written(RunRecordJsonWriter.write(runsRoot, run, timestamp))
 			}
 		}

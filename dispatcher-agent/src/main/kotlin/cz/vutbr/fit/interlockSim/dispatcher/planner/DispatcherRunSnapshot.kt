@@ -27,7 +27,7 @@ import kotlinx.serialization.Serializable
  *
  * [schemaVersion] is incremented whenever fields are added or removed, or when an enum
  * vocabulary used by a stored field changes, so that the SP2c.23 aggregator can detect and
- * handle old JSON files without crashing. Current version: **19** (version 2 added
+ * handle old JSON files without crashing. Current version: **20** (version 2 added
  * [railwayOutcome], Issue #834/SP2c.11; version 3 added [loggedFatalSimExceptionCount] and
  * [loggedFatalSimExceptionFirstMessage] under the now-superseded names; version 5 renamed those
  * fields to their current names, Issue #913; version 6 added [actionableTickRate], Issue #927;
@@ -45,7 +45,8 @@ import kotlinx.serialization.Serializable
  * [countedAutomatics] and [silentCyclesByCause] and the four automatic authors, Issue #1476; version 18
  * added [processFailure] and the end causes [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND],
  * Issue #1112; version 19 added the typed denial keys from [denialsByCode] to [denials] and deleted
- * `CONDITION_FAILED`, Issue #1464).
+ * `CONDITION_FAILED`, Issue #1464; version 20 added the run watchdog's end causes [RunEndCause.ENGINE_STALLED]
+ * and [RunEndCause.DISPATCHER_IDLE], Issue #1485 — see [SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES]).
  *
  * ### Compatibility with version 1 and 2 files — decided, not discovered
  *
@@ -463,9 +464,15 @@ data class DispatcherRunSnapshot(
 		 *   `ROUTE_SEARCH_INCONCLUSIVE`; no shipped network reaches the budget). Every new field defaults to `null`,
 		 *   so every version 1-18 file still decodes, with them absent.
 		 *
+		 * - Version 20 (Issue #1485), the run watchdog: [RunEndCause] gained [RunEndCause.ENGINE_STALLED]
+		 *   (trigger 1, engine liveness) and [RunEndCause.DISPATCHER_IDLE] (trigger 2, idle work), both
+		 *   aborted and never clean. A watchdog stop is the `WATCHDOG` author's one act, under the
+		 *   `WATCHDOG_STOP` row of [countedAutomatics]. No field was added, so every older file still
+		 *   decodes; an older run that a silent model left idle recorded [RunEndCause.STARVED] instead.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 19
+		const val CURRENT_SCHEMA_VERSION: Int = 20
 
 		/**
 		 * Schema version that introduced the typed denial keys and deleted `CONDITION_FAILED` (Issue #1464). A file
@@ -473,6 +480,13 @@ data class DispatcherRunSnapshot(
 		 * not move it.
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_TYPED_DENIALS: Int = 19
+
+		/**
+		 * Schema version that introduced the run watchdog's end causes [RunEndCause.ENGINE_STALLED] and
+		 * [RunEndCause.DISPATCHER_IDLE] (Issue #1485). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE]; the tests that pin the current version compare against it.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES: Int = 20
 
 		/**
 		 * Schema version that introduced the clean-run rule's counters (Issue #1476). A file of an older

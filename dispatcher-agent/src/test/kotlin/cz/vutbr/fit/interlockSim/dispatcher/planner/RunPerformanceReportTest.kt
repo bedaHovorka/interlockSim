@@ -159,12 +159,29 @@ class RunPerformanceReportTest {
 		assertThat(md).contains(ABORTED_LINE_PREFIX + "2" + ABORTED_LINE_SUFFIX)
 	}
 
+	@Test
+	fun `a run that the run watchdog ended counts as aborted - Issue 1485`() {
+		val md =
+			render(
+				listOf(
+					run("s1", ExampleNames.SHUNTING_LOOP, wallSeconds = 1.5, reservePathCalls = 30L, processWallSeconds = 2.0),
+					run("i1", ExampleNames.SHUNTING_LOOP, wallSeconds = 0.5, reservePathCalls = 3L, processWallSeconds = 1.0)
+						.copy(endCause = RunEndCause.DISPATCHER_IDLE),
+					run("e1", ExampleNames.SHUNTING_LOOP, wallSeconds = 0.5, reservePathCalls = 0L, processWallSeconds = 1.0)
+						.copy(endCause = RunEndCause.ENGINE_STALLED)
+				)
+			)
+
+		assertThat(md).contains(ABORTED_LINE_PREFIX + "2" + ABORTED_LINE_SUFFIX)
+	}
+
 	private companion object {
 		/** Index of the Example cell: after the 11 parameter-identity cells. */
 		const val EXAMPLE_COLUMN = 11
 		const val PERFORMANCE_COLUMNS = 21
 		const val UNNAMED = "(unnamed)"
-		const val ABORTED_LINE_PREFIX = "- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED or ENGINE_RETRY_BOUND): "
+		const val ABORTED_LINE_PREFIX =
+			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED, ENGINE_RETRY_BOUND, ENGINE_STALLED or DISPATCHER_IDLE): "
 		const val ABORTED_LINE_SUFFIX =
 			"; a TIMEOUT_ABORT or CRASH run has no kernel wall, every whole-run wall is in the Whole run line"
 	}
