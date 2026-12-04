@@ -10,19 +10,14 @@
 package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
-import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.InOut
-import cz.vutbr.fit.interlockSim.objects.cells.NodeCell
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.Cell
-import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
-import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import cz.vutbr.fit.interlockSim.util.DynamicWrapperUtils
 import cz.vutbr.fit.interlockSim.util.Point
-import cz.vutbr.fit.interlockSim.util.cellsOfType
 
 /**
  * The conflict types of spec #1487 Section 1, with their letter. (a)-(d) are derived; (e) flank
@@ -77,11 +72,8 @@ internal data class TableRoute(
 	val entries: List<Point>,
 	val switches: Map<String, RailSwitch.Conf>
 ) {
-	/** The switch part of [key]: `name:POS,name:POS`, in `String` order. */
-	private val switchEntries: String = switches.entries.sortedBy { it.key }.joinToString(",") { "${it.key}:${it.value}" }
-
-	/** The route key `from→to[sw1:POS,sw2:POS…]` (spec #1487 Question 2), switches in `String` order. */
-	val key: String = "$from→$to[$switchEntries]"
+	/** The route key `from→to[sw1:POS,sw2:POS…]` (spec #1487 Question 2), switches in `String` order ([routeKeyOf]). */
+	val key: String = routeKeyOf(from, to, switches)
 
 	/** The entry point of each section, by section name; built once because every pair test reads it. */
 	val entryBySection: Map<String, Point> = sections.zip(entries).toMap()
@@ -128,9 +120,9 @@ internal data class NamedSegment(
  * switch configurations, signal orientation and grid coordinates; it never reads block states,
  * current switch positions, the reservation registry, trains or the clock. Of the discovery code it
  * calls only [ReservationTargetDiscovery.resolveForwardSection],
- * [ReservationTargetDiscovery.findNextSemaphoresVia] and
- * [TopologyNavigator.findAllSwitchConstrainedPaths] (with [semaphoreFacesArrivalVia] for the facing
- * test), so the route set is the one the reservation path can set.
+ * [ReservationTargetDiscovery.rawTargetsVia] and the bounded switch-constrained route search
+ * (with [semaphoreFacesArrivalVia] for the facing test), through [ElementaryRouteEnumerator], the
+ * walk the route table of Issue #1471 shares, so the route set is the one the reservation path can set.
  *
  * The table changes nothing: it does not change what the reservation path refuses (#1442 non-goal).
  * An absent pair means "not in conflict as far as the model can tell", never "safe to set now".
@@ -166,14 +158,10 @@ internal class ConflictingRoutesTable private constructor(
 	): ConflictRow? = if (keyA < keyB) rowByPairKey["$keyA|$keyB"] else rowByPairKey["$keyB|$keyA"]
 
 	companion object {
-		private const val CALLER = "ConflictingRoutesTable"
 		private const val UNKNOWN_SECTION = "unknown"
 
 		/** A track section has two end cells. */
 		private const val SECTION_ENDS = 2
-
-		/** A switch wired on at most this many legs has no position choice. */
-		private const val TWO_LEGS = 2
 
 		/**
 		 * Derive the table of [environment], a freshly loaded context with no train, using [navigator]
@@ -228,123 +216,34 @@ internal class ConflictingRoutesTable private constructor(
 			return named
 		}
 
-		/** Every route from every start, in key order (Question 1). */
+		/**
+		 * Every route from every start, in key order (Question 1): the routes of
+		 * [ElementaryRouteEnumerator]; a pair whose search ran over the node budget gives no route, as
+		 * the fail-closed discovery filter answers it.
+		 */
 		private fun deriveRoutes(
 			environment: SimulationEnvironment,
 			navigator: TopologyNavigator,
 			sectionName: Map<DynamicTrackBlock, String>
 		): List<TableRoute> {
-			val discovery = ReservationTargetDiscovery(navigator, environment)
-			val starts: List<OrientedPathSeparator> =
-				environment.getRailWayNetGrid().cellsOfType<DynamicRailSemaphore>() + environment.getInOuts()
-			val routes = mutableListOf<TableRoute>()
-			for (start in starts) {
-				val (dynamicStart, forward) =
-					discovery.resolveForwardSection(start, CALLER, warnOnMiss = false) ?: continue
-				for (target in discovery.findNextSemaphoresVia(dynamicStart, forward)) {
-					navigator
-						.findAllSwitchConstrainedPaths(dynamicStart, target, DEFAULT_MAX_PATH_DEPTH)
-						.filter { it.isNotEmpty() && it.first() == forward }
-						.mapNotNullTo(routes) { path -> routeOf(environment, dynamicStart, target, path, sectionName) }
-				}
-			}
+			val routes =
+				ElementaryRouteEnumerator(environment, navigator, RouteDerivation.CONFLICT_TABLE)
+					.enumerate()
+					.flatMap { it.routes }
+					.map { route ->
+						TableRoute(
+							from = nameOf(route.start),
+							to = nameOf(route.target),
+							fromIsInOut = DynamicWrapperUtils.unwrapToStatic(route.start) is InOut,
+							toIsInOut = DynamicWrapperUtils.unwrapToStatic(route.target) is InOut,
+							sections = route.path.map { sectionName[it] ?: error("$ERROR section $it is not a graph block") },
+							entries = route.entries,
+							switches = keySwitchesOf(route, RouteDerivation.CONFLICT_TABLE)
+						)
+					}
 			val sorted = routes.sortedBy { it.key }
 			requireDistinctSorted(sorted.map { it.key }, "routes have the key")
 			return sorted
-		}
-
-		/**
-		 * The route of one switch-legal [path] from [start] to [target], or `null` when the path is not
-		 * one route: it passes a signal that faces the train or an InOut, or it ends at a signal from
-		 * behind.
-		 */
-		private fun routeOf(
-			environment: SimulationEnvironment,
-			start: PathSeparator,
-			target: PathSeparator,
-			path: List<TrackSection>,
-			sectionName: Map<DynamicTrackBlock, String>
-		): TableRoute? {
-			val grid = environment.getRailWayNetGrid()
-			val names = mutableListOf<String>()
-			val entries = mutableListOf<Point>()
-			val switches = mutableMapOf<String, RailSwitch.Conf>()
-			var at: PathSeparator = start
-			for ((index, section) in path.withIndex()) {
-				names += sectionName[section] ?: error("$ERROR section $section is not a graph block")
-				entries += grid.getLocation(environment.toDynamic(at)) ?: error("$ERROR $at has no grid location")
-				val reached = section.getSecondEnd(at)
-				val next = path.getOrNull(index + 1)
-				when {
-					next == null -> if (!endsFacing(environment, reached, section)) return null
-					!passable(environment, reached, section) -> return null
-					else ->
-						runningPosition(environment, reached, section, next)?.let { (name, conf) ->
-							recordRunningPosition(switches, name, conf) { "from ${nameOf(start)} to ${nameOf(target)}" }
-						}
-				}
-				at = reached
-			}
-			return TableRoute(
-				from = nameOf(start),
-				to = nameOf(target),
-				fromIsInOut = DynamicWrapperUtils.unwrapToStatic(start) is InOut,
-				toIsInOut = DynamicWrapperUtils.unwrapToStatic(target) is InOut,
-				sections = names,
-				entries = entries,
-				switches = switches.entries.sortedBy { it.key }.associate { it.key to it.value }
-			)
-		}
-
-		/** A route ends at an InOut, or at a signal that faces the train arriving over [arrival] (G8). */
-		private fun endsFacing(
-			environment: SimulationEnvironment,
-			reached: PathSeparator,
-			arrival: TrackSection
-		): Boolean {
-			val static = DynamicWrapperUtils.unwrapToStatic(reached)
-			return static is InOut ||
-				(
-					reached is OrientedPathSeparator &&
-						semaphoreFacesArrivalVia(environment, environment.toDynamic(reached) as OrientedPathSeparator, arrival) ==
-						true
-				)
-		}
-
-		/** A route passes switches and signals that do not face the train; never an InOut. */
-		private fun passable(
-			environment: SimulationEnvironment,
-			reached: PathSeparator,
-			arrival: TrackSection
-		): Boolean {
-			val static = DynamicWrapperUtils.unwrapToStatic(reached)
-			return when {
-				static is InOut -> false
-				static is RailSwitch -> true
-				reached is OrientedPathSeparator ->
-					semaphoreFacesArrivalVia(environment, environment.toDynamic(reached) as OrientedPathSeparator, arrival) !=
-						true
-				else -> true
-			}
-		}
-
-		/**
-		 * The position the route needs at [reached] between [arrival] and [departure], or `null` when
-		 * [reached] is not a switch or is wired on two legs only (no position choice).
-		 */
-		private fun runningPosition(
-			environment: SimulationEnvironment,
-			reached: PathSeparator,
-			arrival: TrackSection,
-			departure: TrackSection
-		): Pair<String, RailSwitch.Conf>? {
-			val switch = DynamicWrapperUtils.unwrapToStatic(reached) as? RailSwitch ?: return null
-			val dynamic = environment.toDynamic(reached)
-			val location = environment.getRailWayNetGrid().getLocation(dynamic) ?: error("$ERROR $reached has no grid location")
-			if (environment.getGraph().assignedEdges(location).size <= TWO_LEGS) return null
-			val from = arrivalSegmentAt(environment, dynamic, arrival)
-			val to = arrivalSegmentAt(environment, dynamic, departure)
-			return switch.getName() to switchPosition(switch, from, to)
 		}
 
 		/** The row of the pair ([a], [b]) with [a] before [b] in key order, or `null` when they do not conflict. */
@@ -385,12 +284,11 @@ internal class ConflictingRoutesTable private constructor(
 		}
 
 		private fun nameOf(separator: PathSeparator): String =
-			(DynamicWrapperUtils.unwrapToStatic(separator) as? NodeCell)?.getName()?.takeIf { it.isNotBlank() }
-				?: error("$ERROR separator $separator has no name")
+			ElementaryRouteEnumerator.nameOf(separator, RouteDerivation.CONFLICT_TABLE)
 	}
 }
 
-private const val ERROR = "Conflict table derivation error:"
+private val ERROR = RouteDerivation.CONFLICT_TABLE.errorPrefix
 
 /**
  * Fail when [sorted] (names in `String` order) holds a name twice; the message names the first
@@ -409,28 +307,32 @@ internal fun requireDistinctSorted(
 /**
  * The position of [switch] that joins the segments [from] and [to] of its cell.
  *
+ * @param errorPrefix the first words of the error message: the table that derives ([RouteDerivation])
  * @throws IllegalStateException when a segment is unknown or no position joins the two
  */
 internal fun switchPosition(
 	switch: RailSwitch,
 	from: Cell.Segment?,
-	to: Cell.Segment?
+	to: Cell.Segment?,
+	errorPrefix: String = ERROR
 ): RailSwitch.Conf =
 	(if (from != null && to != null) switch.confs[from, to] else null)
-		?: error("$ERROR switch ${switch.getName()} joins no position from $from to $to")
+		?: error("$errorPrefix switch ${switch.getName()} joins no position from $from to $to")
 
 /**
  * Record that the route [route] runs over switch [name] in position [conf].
  *
+ * @param errorPrefix the first words of the error message: the table that derives ([RouteDerivation])
  * @throws IllegalStateException when the route already runs over that switch
  */
 internal fun recordRunningPosition(
 	switches: MutableMap<String, RailSwitch.Conf>,
 	name: String,
 	conf: RailSwitch.Conf,
+	errorPrefix: String = ERROR,
 	route: () -> String
 ) {
-	check(name !in switches) { "$ERROR the route ${route()} runs over switch $name twice" }
+	check(name !in switches) { "$errorPrefix the route ${route()} runs over switch $name twice" }
 	switches[name] = conf
 }
 

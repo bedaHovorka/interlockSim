@@ -615,7 +615,22 @@ internal class ReservationTargetDiscovery(
 		logger.trace {
 			"findNextSemaphoresVia: Starting multi-path search from $start via $next"
 		}
+		return prioritizeInOuts(drivableTargets(start, next, rawTargetsVia(start, next), failFastOverBudget))
+	}
 
+	/**
+	 * The walk of [findNextSemaphoresVia] without its route filter: every InOut and every signal that
+	 * faces the train where the walk reaches it, from [start] through [next], in walk order and
+	 * distinct. Unlike [findNextSemaphoresVia] it keeps a find whose route search runs over the node
+	 * budget, so a caller that records over-budget pairs (the route table, Issue #1471) sees it; a
+	 * caller must still check that a route reaches each find.
+	 *
+	 * @throws IllegalStateException if [start] has no location or no connection to [next]
+	 */
+	internal fun rawTargetsVia(
+		start: PathSeparator,
+		next: TrackSection
+	): List<DynamicPathSeparator> {
 		// The start segment is only the connection check now (Issue #1390): each reached signal is
 		// judged at its own cell, by the segment the walk arrives through.
 		val startSegment = calculateTravelDirection(start, next)
@@ -650,7 +665,7 @@ internal class ReservationTargetDiscovery(
 			}
 		}
 
-		return prioritizeInOuts(drivableTargets(start, next, validTargets, failFastOverBudget))
+		return validTargets.distinct()
 	}
 
 	/**

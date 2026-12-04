@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.sim.SeparatorKind
 import org.junit.jupiter.api.Test
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
+import kotlin.reflect.full.createType
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
 
@@ -47,6 +48,9 @@ import kotlin.reflect.full.primaryConstructor
  * Issue #1470 (Goal 9B SP4.4) adds [ContentionReading]. Its "no `DynamicTrackBlock`" criterion is the
  * violation check: a `DynamicTrackBlock` anywhere in the walk is neither a value leaf nor a reading
  * data class, so it is reported; [aReadingThatHoldsALiveBlockIsRejected] proves it.
+ *
+ * Limit: a generic sealed subtype is not handled (`createType()` of a generic subtype has no arguments);
+ * none is reachable today.
  */
 class PlanningSnapshotValueTypeArchitectureTest {
 	private data class Walk(
@@ -62,6 +66,11 @@ class PlanningSnapshotValueTypeArchitectureTest {
 		walk: Walk
 	) {
 		if (!walk.reached.add(cls)) return
+		// A `data object` (Issue #1471, RouteLookup.NoRoute) has no constructor, but any property it declares is walked.
+		if (cls.objectInstance != null) {
+			cls.memberProperties.forEach { visitType(it.returnType, "$path.${it.name}", walk) }
+			return
+		}
 		val constructor = cls.primaryConstructor
 		if (constructor == null) {
 			walk.violations += "$path: ${cls.qualifiedName} has no primary constructor"
@@ -97,6 +106,9 @@ class PlanningSnapshotValueTypeArchitectureTest {
 					}
 				}
 			cls.isData && cls.java.packageName in READING_PACKAGES -> visitClass(cls, path, walk)
+			// A sealed reading (Issue #1471, RouteLookup) is walked through every subtype.
+			cls.isSealed && cls.java.packageName in READING_PACKAGES ->
+				cls.sealedSubclasses.forEach { visitType(it.createType(), "$path:${it.simpleName}", walk) }
 			else -> walk.violations += "$path: ${cls.qualifiedName} is not a value type"
 		}
 	}
@@ -136,6 +148,42 @@ class PlanningSnapshotValueTypeArchitectureTest {
 		assertThat(reached, name = "reachable data classes").contains(SignalClearanceReading::class)
 	}
 
+	/** The route table of Issue #1471 holds values only: no `Dynamic*` reference (#1467 §7). */
+	@Test
+	fun theRouteTableReachesOnlyValueTypes() {
+		val walk = walk(RouteTable::class)
+
+		assertThat(walk.violations, name = "non-value types in the route table").isEmpty()
+	}
+
+	@Test
+	fun theRouteTableWalkReachesExactlyTheReviewedTypes() {
+		val walk = walk(RouteTable::class)
+
+		assertThat(walk.reached, name = "classes reachable from RouteTable")
+			.containsExactlyInAnyOrder(*EXPECTED_ROUTE_TABLE_TYPES.toTypedArray())
+	}
+
+	/** Proves the sealed branch walks every subtype: a sealed reading with a live-block subtype. */
+	@Test
+	fun aSealedReadingWithALiveSubtypeIsRejected() {
+		val walk = walk(SealedReadingHolder::class)
+
+		assertThat(walk.violations, name = "violations for a sealed reading with a live subtype").isNotEmpty()
+		assertThat(walk.violations.joinToString(), name = "violation text")
+			.contains(DynamicTrackBlock::class.qualifiedName.orEmpty())
+	}
+
+	/** Proves the walker looks inside a `data object`: one that declares a live-block property. */
+	@Test
+	fun aDataObjectWithALiveBlockPropertyIsRejected() {
+		val walk = walk(ObjectReadingHolder::class)
+
+		assertThat(walk.violations, name = "violations for a data object with a live block").isNotEmpty()
+		assertThat(walk.violations.joinToString(), name = "violation text")
+			.contains(DynamicTrackBlock::class.qualifiedName.orEmpty())
+	}
+
 	/** Proves the walker fails on a live object: a reading that holds a [DynamicRailSwitch]. */
 	@Test
 	fun aReadingThatHoldsALiveSwitchIsRejected() {
@@ -166,6 +214,34 @@ class PlanningSnapshotValueTypeArchitectureTest {
 	private data class LiveBlockHoldingReading(
 		val sectionId: String,
 		val block: DynamicTrackBlock?
+	)
+
+	/** Not a real reading: a fixture for [aSealedReadingWithALiveSubtypeIsRejected]. */
+	private sealed interface SealedReading {
+		data class Plain(
+			val name: String
+		) : SealedReading
+
+		data class LiveBlock(
+			val block: DynamicTrackBlock?
+		) : SealedReading
+	}
+
+	/** Not a real reading: the root that reaches [SealedReading]. */
+	private data class SealedReadingHolder(
+		val reading: SealedReading
+	)
+
+	/** Not a real reading: a fixture for [aDataObjectWithALiveBlockPropertyIsRejected]. */
+	private sealed interface ObjectReading {
+		data object LiveBlockObject : ObjectReading {
+			val block: DynamicTrackBlock? = null
+		}
+	}
+
+	/** Not a real reading: the root that reaches [ObjectReading]. */
+	private data class ObjectReadingHolder(
+		val reading: ObjectReading
 	)
 
 	private companion object {
@@ -207,6 +283,19 @@ class PlanningSnapshotValueTypeArchitectureTest {
 				ContentionReading::class, // #1470
 				RouteReading::class, // #1469
 				SignalClearanceReading::class // #1469
+			)
+
+		/** The value types of the route table (Issue #1471); never part of the per-tick snapshot. */
+		val EXPECTED_ROUTE_TABLE_TYPES: List<KClass<*>> =
+			listOf(
+				RouteTable::class,
+				RoutePair::class,
+				RouteLookup.Found::class,
+				RouteLookup.NoRoute::class,
+				RouteLookup.BudgetExceeded::class,
+				RouteTableEntry::class,
+				SectionCost::class,
+				SwitchSetting::class
 			)
 	}
 }
