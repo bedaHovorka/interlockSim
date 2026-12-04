@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 
 /**
  * Base interface for domain tools exposed to Koog agents.
@@ -147,8 +148,22 @@ sealed interface ToolResult {
 		 *
 		 * [message] remains what the LLM sees; this field never reaches it.
 		 */
-		val rejection: RejectionCode? = null
-	) : ToolResult
+		val rejection: RejectionCode? = null,
+		/**
+		 * The typed pre-check denial of this rejection (Issue #1461), or `null` when [rejection] alone
+		 * says it. Needed for a code that has no legacy [RejectionCode] (`TARGET_NOT_TOWARD_OWN_EXIT`):
+		 * then [rejection] is `null` and this field carries the code, so the rejection is still
+		 * recorded, never filed under a legacy name. When both are set they name the same code.
+		 * Like [rejection], it never reaches the LLM.
+		 */
+		val denial: Denial? = null
+	) : ToolResult {
+		init {
+			require(denial == null || rejection == null || rejection.denialCode == denial.code) {
+				"rejection $rejection and denial ${denial?.code} must name the same code"
+			}
+		}
+	}
 }
 
 /**
