@@ -139,7 +139,7 @@ class OrphanReservationSweeperTest {
 						}
 				)
 			every { sensorPort.getQueuedTrains() } returns
-				tick.queuedTrains.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B") }
+				tick.queuedTrains.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B", entryInOutName = "A") }
 			sweeper.sweep()
 		}
 		return sweeper

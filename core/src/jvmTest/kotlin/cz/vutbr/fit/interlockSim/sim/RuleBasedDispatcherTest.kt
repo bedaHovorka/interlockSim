@@ -66,7 +66,7 @@ class RuleBasedDispatcherTest {
 	private fun queued(
 		trainId: String,
 		destinationInOutName: String = "outA"
-	): QueuedTrainObservation = QueuedTrainObservation(trainId, destinationInOutName)
+	): QueuedTrainObservation = QueuedTrainObservation(trainId, destinationInOutName, entryInOutName = "inA")
 
 	/**
 	 * Builds an input. [candidateTargets] defaults to the one available semaphore named by

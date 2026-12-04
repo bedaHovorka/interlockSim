@@ -484,7 +484,7 @@ class DefaultNetworkActuatorPortTest {
 				every { loop.getApprovedTrains() } returns approved.map(::train)
 				every { loop.latestDispatchLoopSnapshot() } returns
 					DispatchLoopSnapshot(
-						queuedTrains = queued.map { QueuedTrainObservation(it, "B") },
+						queuedTrains = queued.map { QueuedTrainObservation(it, "B", "A") },
 						innerBlockInputs = emptyList(),
 						outerBlockInputs = emptyList()
 					)

@@ -62,7 +62,9 @@ object RouteRequestAdmission {
 	 * [SimulationSnapshot]; a caller that holds the same facts in another projection (the
 	 * dispatcher observation's `TrainView`) builds them directly, so both apply one rule.
 	 *
-	 * @property isQueued The train waits in the admission queue (queued trains are not in the snapshot).
+	 * @property queuedEntryInOutName The InOut the train waits at in the admission queue
+	 *   ([QueuedTrainObservation.entryInOutName]; queued trains are not in the snapshot), `null` when it
+	 *   is not queued (Issue #1415).
 	 * @property isActive The train is approved and has a perception.
 	 * @property frontSectionName The block holding the train's front, `null` before it has entered.
 	 * @property timetableOriginName The InOut the train's timetable enters at, if known.
@@ -70,7 +72,7 @@ object RouteRequestAdmission {
 	 * @property velocity The train's speed in m/s.
 	 */
 	data class OriginFacts(
-		val isQueued: Boolean,
+		val queuedEntryInOutName: String?,
 		val isActive: Boolean,
 		val frontSectionName: String?,
 		val timetableOriginName: String?,
@@ -86,7 +88,10 @@ object RouteRequestAdmission {
 		/** Whether a route starting at [fromEndpointName] satisfies this rule. */
 		fun accepts(fromEndpointName: String): Boolean = fromEndpointName in names
 
-		/** A queued train has not entered: its route starts at an InOut. */
+		/**
+		 * A queued train has not entered: its route starts at its entry InOut (Issue #1415), the one
+		 * member of [names]; empty when the entry is blank, which refuses every origin.
+		 */
 		data class AtInOut(
 			override val names: Set<String>
 		) : LegalOrigins
@@ -119,19 +124,20 @@ object RouteRequestAdmission {
 	 * The legal origins of [trainId]'s next route, read from [snapshot]; `null` when no origin rule
 	 * applies (a moving train on the network, or a train neither queued nor active).
 	 *
-	 * [isQueued] comes from the caller, because the snapshot lists approved trains only.
-	 * [inOutNames] are the network's InOuts; without them the queued rule is inert.
+	 * [queued] is the train's queue entry, `null` when it is not queued; it comes from the caller,
+	 * because the snapshot lists approved trains only. [inOutNames] are the network's InOuts; without
+	 * them the queued rule is inert.
 	 */
 	fun legalOriginsOf(
 		snapshot: SimulationSnapshot,
 		trainId: String,
-		isQueued: Boolean,
+		queued: QueuedTrainObservation?,
 		inOutNames: Set<String>
 	): LegalOrigins? {
 		val perception = snapshot.trainPerception(trainId)
 		val facts =
 			OriginFacts(
-				isQueued = isQueued,
+				queuedEntryInOutName = queued?.entryInOutName,
 				isActive = perception != null,
 				frontSectionName = perception?.frontSectionName,
 				timetableOriginName = snapshot.trainTimetable(trainId)?.originInOutName,
@@ -144,7 +150,8 @@ object RouteRequestAdmission {
 	/**
 	 * The rule itself, over [facts]:
 	 *
-	 * - a queued, not yet active train: the [inOutNames] ([LegalOrigins.AtInOut]);
+	 * - a queued, not yet active train: its entry InOut ([LegalOrigins.AtInOut], Issue #1415); a blank
+	 *   entry gives an empty set, which refuses every origin (fail closed, never "every InOut");
 	 * - an active train without a front section and with a timetable origin: that origin plus the
 	 *   signal ahead ([LegalOrigins.AtEntry]), narrowed to the signal when the train stands at it
 	 *   ([LegalOrigins.AtSignal] with `entryInOut`);
@@ -156,7 +163,9 @@ object RouteRequestAdmission {
 		inOutNames: Set<String>
 	): LegalOrigins? {
 		if (!facts.isActive) {
-			return if (facts.isQueued && inOutNames.isNotEmpty()) LegalOrigins.AtInOut(inOutNames) else null
+			val entry = facts.queuedEntryInOutName ?: return null
+			if (inOutNames.isEmpty()) return null
+			return LegalOrigins.AtInOut(setOfNotNull(entry.takeIf { it.isNotBlank() }))
 		}
 		val standing = standingSignalName(facts.velocity, facts.signalAheadName)
 		if (facts.frontSectionName == null) {
