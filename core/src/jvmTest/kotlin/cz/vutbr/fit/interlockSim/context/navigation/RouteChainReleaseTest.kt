@@ -26,12 +26,16 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
+import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.ThrowingBlockReleaseListener
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The per-route chain release by route id (Issue #1469 PR-B, ruling R3.1; ADR part 2 §2.4): releasing
@@ -39,7 +43,9 @@ import org.junit.jupiter.api.Test
  *
  * Runs on the two-switch line (`A - k1 - s1 - k2 - swX - k3 - s3 - k4 - swY - k5 - s5 - k6 - B`), where
  * three real `reservePath` commits of train1 give three routes: R1 = A→s1 (k1), R2 = s1→s3 (k2, k3) and
- * R3 = s3→B (k4..k6).
+ * R3 = s3→B (k4..k6). [openRouteRing] carves route records of those same blocks whose `from`/`to` chain
+ * around a cycle, so the chain rule's "later" (granted after) is pinned against a ring, and the
+ * throwing-listener rows pin the released set and process control of the freeing loop.
  */
 class RouteChainReleaseTest : PathReservationServiceTestBase() {
 	override fun loadTestContext(): DefaultSimulationContext =
@@ -231,6 +237,49 @@ class RouteChainReleaseTest : PathReservationServiceTestBase() {
 		}
 
 	@Test
+	fun wholeHoldingDeferralSweepsEveryLedgerSignalAndDefersAsAUnit() =
+		runBlocking {
+			reserveThreeRoutes()
+			// The queued train has not read its entry aspect yet: aIn's proceed approach-locks k1, so
+			// releasing the first route of the queued train defers the WHOLE holding -- and, the chain
+			// being the whole holding, sweeps every ledger signal of the train after the chain's own
+			// (ruling R3.1 as amended for #1469 PR-B concern 5).
+			assertThat(aIn().signal.isAllowing(), "the entry signal of the queued train").isTrue()
+			val outcomes = mutableListOf<RouteChainRelease>()
+
+			Simulation
+				.create {
+					Process.activate(
+						object : Process() {
+							override suspend fun actions() {
+								outcomes += releaseChain(r1.id)
+								hold(0.5)
+								outcomes += releaseChain(r1.id)
+							}
+						}
+					)
+				}.run(10.0)
+
+			outcomes.forEach { result ->
+				assertThat(result.state).isEqualTo(RouteChainState.LIVE)
+				assertThat(result.release.released, "nothing freed inside the booking window").isEmpty()
+				assertThat(result.release.deferred, "the whole holding deferred as a unit").isEqualTo(allBlocks)
+				assertThat(result.release.refused, "a deferral is not a refusal").isFalse()
+			}
+			assertThat(outcomes[0].release.signalsReset, "the entry signal and both route starts swept")
+				.isEqualTo(3)
+			assertThat(aIn().signal, "the entry signal swept too").isEqualTo(Signal.STOP)
+			assertThat(findSemaphoreByName("s1").signal).isEqualTo(Signal.STOP)
+			assertThat(findSemaphoreByName("s3").signal).isEqualTo(Signal.STOP)
+			assertThat(service.hasClearedSignals(TRAIN), "the ledger keeps nothing for the train")
+				.isFalse()
+			assertThat(registry.getBlocks(TRAIN), "every chain block stays reserved")
+				.containsExactly(*allBlocks.toTypedArray())
+			assertThat(outcomes[1].release.signalsReset, "the retry inside the window sweeps nothing more")
+				.isEqualTo(0)
+		}
+
+	@Test
 	fun chainSignalsGoToStopNewestRouteFirst() {
 		reserveThreeRoutes()
 		enterR1()
@@ -318,6 +367,111 @@ class RouteChainReleaseTest : PathReservationServiceTestBase() {
 		assertThat(again.routeId, "the next commit gets a new id").isNotNull().isEqualTo(4L)
 	}
 
+	@Test
+	fun aRouteRecordRingReleasesOnlyTheNewestIdDespiteAnEnteredEarlierRoute() {
+		val ring = openRouteRing()
+		// train1 stands on k1: the ring's first route is entered, and no route of the chain the
+		// ruling walks (R-newest alone) is -- the misreport would come from an earlier route through
+		// the bare-adjacency walk [R-newest, R-first, R-second].
+		ring.enterFirst()
+		val pathInfoBefore = registry.getPathInfo(TRAIN)
+
+		val result = releaseChain(ring.newestId)
+
+		assertThat(result.state, "a live release, the entered earlier route notwithstanding")
+			.isEqualTo(RouteChainState.LIVE)
+		assertThat(result.chainIds, "only the newest id is in the chain").containsExactly(ring.newestId)
+		assertThat(result.release.released, "the newest route alone is freed").isEqualTo(listOf(ring.k4))
+		assertThat(result.release.deferred).isEmpty()
+		assertThat(result.release.refused, "the cut back to the released route's start is valid").isFalse()
+		assertThat(registry.getOwner(ring.k4), "the freed block").isNull()
+		assertThat(ring.k4.getState()).isEqualTo(TrackFacility.State.FREE)
+		assertThat(registry.getBlocks(TRAIN).toSet(), "the earlier routes stay held")
+			.isEqualTo(setOf(ring.k1, ring.k2, ring.k3))
+		assertThat(registry.heldRoutes().map { it.id }, "the earlier routes keep their records")
+			.containsExactly(ring.firstId, ring.secondId)
+		assertThat(registry.getPathInfo(TRAIN), "the PathInfo already ended at the released route's start")
+			.isSameInstanceAs(pathInfoBefore)
+	}
+
+	@Test
+	fun releasingTheFirstIdOfARouteRecordRingStillTakesItsTrueLaterRoutes() {
+		val ring = openRouteRing()
+		// Every proceed aspect off: no approach lock, so the chain rule alone decides the chain.
+		aIn().signal = Signal.STOP
+		findSemaphoreByName("s1").signal = Signal.STOP
+
+		val result = releaseChain(ring.firstId)
+
+		assertThat(result.state).isEqualTo(RouteChainState.LIVE)
+		assertThat(result.chainIds, "the later ids stay in the chain")
+			.containsExactly(ring.firstId, ring.secondId, ring.newestId)
+		assertThat(result.release.released.toSet(), "the whole ring is freed").isEqualTo(ring.blocks.toSet())
+		assertThat(registry.getBlocks(TRAIN)).isEmpty()
+		assertThat(registry.heldRoutes()).isEmpty()
+		assertThat(registry.getPathInfo(TRAIN), "the whole holding drops the PathInfo").isNull()
+		assertThat(findSwitchByName("swX").locked, "and the switch claims").isFalse()
+	}
+
+	@Test
+	fun aThrowingLegacyListenerLeavesTheFreedChainTruthfullyReported() =
+		runBlocking {
+			reserveThreeRoutes()
+			enterR1()
+			// s1 still shows proceed: the first release defers the whole chain and sweeps its signals,
+			// releasing no block and so failing no event yet; the legacy listener fails them all on
+			// the freeing retry, whose ownership changes already ran with the announcements.
+			environment.addBlockOccupancyListener(ThrowingBlockReleaseListener())
+			val outcomes = mutableListOf<RouteChainRelease>()
+
+			Simulation
+				.create {
+					Process.activate(
+						object : Process() {
+							override suspend fun actions() {
+								outcomes += releaseChain(r2.id)
+								hold(1.5)
+								outcomes += releaseChain(r2.id)
+							}
+						}
+					)
+				}.run(10.0)
+
+			assertThat(outcomes[0].release.released, "nothing freed inside the booking window").isEmpty()
+			assertThat(outcomes[0].release.signalsReset, "the chain's signals went to STOP").isEqualTo(2)
+			assertThat(outcomes[0].release.changedState, "the deferral's sweep counts as a state change").isTrue()
+			assertThat(outcomes[1].release.released, "the freed chain stays truthful although every event failed")
+				.isEqualTo(r2.blocks + r3.blocks)
+			assertThat(outcomes[1].release.signalsReset, "the retry's signals already read STOP").isEqualTo(0)
+			assertThat(outcomes[1].release.changedState, "the freed chain is no longer misreported as unchanged")
+				.isTrue()
+			(r2.blocks + r3.blocks).forEach { block ->
+				assertThat(registry.getOwner(block), "the registry drop is irreversible").isNull()
+			}
+			assertThat(registry.getBlocks(TRAIN), "the kept R1 stays").containsExactly(*r1.blocks.toTypedArray())
+		}
+
+	@Test
+	fun aCancellingLegacyListenerLeavesTheChainReleaseAsProcessControl() {
+		reserveThreeRoutes()
+		enterR1()
+		// s1 at STOP keeps no approach lock alive, so the release frees one block at a time and the
+		// first BlockReleased hits the listener.
+		findSemaphoreByName("s1").signal = Signal.STOP
+		val cancellation = CancellationException("cancellation injected by the test")
+		environment.addBlockOccupancyListener(
+			BlockOccupancyListener { event ->
+				if (event.type == BlockOccupancyEventType.BLOCK_RELEASED) throw cancellation
+			}
+		)
+
+		val caught = runCatching { releaseChain(r2.id) }.exceptionOrNull()
+
+		assertThat(caught, "the process control left the release").isSameInstanceAs(cancellation)
+		assertThat(registry.getOwner(r2.blocks.first()), "the freed block stays freed").isNull()
+		assertThat(registry.getOwner(r3.blocks.first()), "the failure stopped further drops").isEqualTo(TRAIN)
+	}
+
 	private fun assertNothingChanged(
 		result: RouteChainRelease,
 		aspects: Map<String, Signal>
@@ -329,6 +483,51 @@ class RouteChainReleaseTest : PathReservationServiceTestBase() {
 		assertThat(semaphoreAspects()).isEqualTo(aspects)
 		assertThat(registry.getBlocks(TRAIN).toSet()).isEqualTo(allBlocks.toSet())
 		assertThat(registry.heldRoutes().map { it.id }).containsExactly(1L, 2L, 3L)
+	}
+
+	/**
+	 * The ring surgery (PR #1561 review, Important 1): a real commit reserves k1..k3 and builds the
+	 * PathInfo A→s3; its route record is withdrawn again (a bypass-rolled-back id is never published),
+	 * k4 joins the holding through the registry alone, and three route records are carved whose
+	 * `from`/`to` chain around a cycle — R-first = A→s1 (k1), R-second = s1→s3 (k2, k3) and R-newest =
+	 * s3→A (k4, its `to` the lie [PathReservationRegistry.openRoute] allows, since no real commit on the
+	 * line can ever close a loop). The shape no legitimate chain ever produces is what the "later" half
+	 * of the chain rule must keep out: releasing R-newest must not walk the adjacency backwards into
+	 * the earlier ids.
+	 */
+	private fun openRouteRing(): RouteRing {
+		val a = inOutNamed("A")
+		val s1 = findSemaphoreByName("s1")
+		val s3 = findSemaphoreByName("s3")
+		val committed = assertReservationSuccess(service.reservePath(TRAIN, a, s3))
+		registry.withdrawRoute(checkNotNull(committed.routeId))
+		val k1 = blockBetween("A", "s1")
+		val k2 = blockBetween("s1", "swX")
+		val k3 = blockBetween("swX", "s3")
+		val k4 = blockBetween("s3", "swY")
+		registry.registerAtomic(TRAIN, listOf(k4))
+		val firstId = registry.openRoute(TRAIN, a, s1, listOf(k1))
+		val secondId = registry.openRoute(TRAIN, s1, s3, listOf(k2, k3))
+		val newestId = registry.openRoute(TRAIN, s3, a, listOf(k4))
+		assertThat(registry.heldRoutes().map { it.id }, "the ring ids rise in grant order")
+			.containsExactly(firstId, secondId, newestId)
+		return RouteRing(firstId, secondId, newestId, listOf(k1, k2, k3, k4))
+	}
+
+	/** The route-record ring and its blocks: ids in grant order, k1..k4 in path order. */
+	private class RouteRing(
+		val firstId: Long,
+		val secondId: Long,
+		val newestId: Long,
+		val blocks: List<DynamicTrackBlock>
+	) {
+		val k1: DynamicTrackBlock get() = blocks[0]
+		val k2: DynamicTrackBlock get() = blocks[1]
+		val k3: DynamicTrackBlock get() = blocks[2]
+		val k4: DynamicTrackBlock get() = blocks[3]
+
+		/** train1 stands on k1, the first route's block: the first route is entered. */
+		fun enterFirst(): FakeTrackOccupant = FakeTrackOccupant(TRAIN).also { k1.enter(it) }
 	}
 
 	private companion object {

@@ -161,15 +161,22 @@ internal class RouteReleaser(
 	}
 
 	/**
-	 * [route], then the live route of the same train that starts where the previous one ends, repeated (ruling
-	 * R3.1 step 2). Under PathInfo contiguity there is at most one; if there are more, the lowest id wins.
+	 * [route], then every later route of the same train that starts where the previous one ends, repeated
+	 * (ruling R3.1 step 2). Later = granted after (the previous route id <) on top of the endpoint
+	 * adjacency: ids rise in grant order among live routes, so every legitimate chain -- production
+	 * commits forward-extend the held walk with ids strictly rising -- keeps passing, while a ring of
+	 * route records whose `from`/`to` loops back to an earlier id stops the walk. Under PathInfo
+	 * contiguity there is at most one; if there are more, the lowest id wins.
 	 */
 	private fun chainOf(route: HeldRoute): List<HeldRoute> {
 		val ofTrain = registry.heldRoutes().filter { it.trainId == route.trainId }
 		val chain = mutableListOf(route)
 		while (true) {
 			val last = chain.last()
-			val next = ofTrain.filter { candidate -> candidate.from === last.to && chain.none { it.id == candidate.id } }
+			val next =
+				ofTrain.filter { candidate ->
+					candidate.from === last.to && candidate.id > last.id && chain.none { it.id == candidate.id }
+				}
 			if (next.isEmpty()) return chain
 			if (next.size > 1) {
 				logger.warn {
@@ -257,6 +264,12 @@ internal class RouteReleaser(
 	/**
 	 * Frees the chain blocks one by one through [dropFreedBlock] (which reclaims the switches no kept block
 	 * needs), then cuts the PathInfo back to the blocks the train keeps: the freeing loop of [releaseAllBut].
+	 *
+	 * An ownership change is already irreversible when the event listener fails: the block is freed
+	 * and [PathRelease.released] lists it -- [registry] owns it no more -- although its announcement
+	 * failed; the released set stays truthful and the failure loses only that block's announcement,
+	 * so the loop goes on with the next block. kDisco's process control ([rethrowProcessControl]) is
+	 * rethrown, never swallowed.
 	 */
 	private fun releaseChainBlocks(
 		trainId: String,
@@ -270,8 +283,9 @@ internal class RouteReleaser(
 				try {
 					dropFreedBlock(trainId, block)
 				} catch (e: Exception) {
+					rethrowProcessControl(e)
 					logger.warn(e) { "releaseRouteChain: Failed to drop released block $block" }
-					false
+					registry.getOwner(block) == null
 				}
 			}
 		// The preflight in releaseRouteChain already validated this cut.
@@ -531,10 +545,12 @@ internal class RouteReleaser(
 	 * approach-locked ([approachLocked]), occupied, booking window. The release is complete -- the
 	 * kept blocks leave with the train -- when none is approach-locked or in a window; only then is
 	 * the line free of any promise that a later call frees something. A block of the release that
-	 * could not be dropped (its WARN is logged) is counted in the line, never reported as freed --
-	 * and conversely, a block whose release announcement threw (Issue #1202) is already FREE and
-	 * unowned: the line counts it as freed, [PathRelease] does not. Log-only: it changes no signal,
-	 * block or [PathRelease].
+	 * could not be dropped (its WARN is logged) is counted in the line, never reported as freed.
+	 * An ownership change is already irreversible when the event listener fails: a block whose
+	 * release announcement threw (Issue #1202) is already FREE and unowned, so the line counts it
+	 * as freed and [PathRelease.released] reports it too -- the released set stays truthful and the
+	 * failure loses only that block's announcement, so the loop goes on with the next block.
+	 * kDisco's process control ([rethrowProcessControl]) is rethrown, never swallowed.
 	 */
 	private fun releaseAllBut(
 		trainId: String,
@@ -549,8 +565,9 @@ internal class RouteReleaser(
 				try {
 					dropFreedBlock(trainId, block)
 				} catch (e: Exception) {
+					rethrowProcessControl(e)
 					logger.warn(e) { "releasePath: Failed to drop released block $block" }
-					false
+					registry.getOwner(block) == null
 				}
 			}
 		// The PathInfo still describes the freed blocks; cut it to what the train holds. The
@@ -558,10 +575,9 @@ internal class RouteReleaser(
 		// in that validation -- logged loudly by the registry rather than silently ignored.
 		registry.trimPathInfoToHeldBlocks(trainId)
 		// Freed here = the block no longer has an owner: a clean drop unregisters it, and a drop
-		// whose announcement threw (Issue #1202) unregisters before its announce, so the line counts
-		// it as freed while the PathRelease above keeps it out. The expiry's own line counts that
-		// PathRelease list (DefaultReservationExpiry), so the two adjacent lines may legitimately
-		// differ on an announce throw.
+		// whose announcement threw (Issue #1202) unregisters before its announce. The PathRelease
+		// above reports that block too now, so the two lines -- the expiry's own releases read this
+		// list (DefaultReservationExpiry) -- agree on an announce throw.
 		val freedForLog = toRelease.count { registry.getOwner(it) == null }
 		logger.info { releasedLine(trainId, freedForLog, toRelease.size, kept, approachLocked) }
 		return PathRelease(released, kept)

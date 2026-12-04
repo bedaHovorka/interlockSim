@@ -78,9 +78,12 @@ enum class RouteChainState {
  * @property state whether the route was live, unknown or entered; only [RouteChainState.LIVE] can change state
  * @property chainIds the ids of the chain, the given route first, in chain order; empty for
  *   [RouteChainState.UNKNOWN_ROUTE]
- * @property release what the call freed, kept or refused: all-or-nothing, so either every chain block is in
- *   [PathRelease.released] or none is. [PathRelease.refused] is `true` when the PathInfo cannot be cut back to
- *   the route's start ([PathRelease.refusedAt]); empty lists for an unknown or entered route
+ * @property release what the call freed, kept or refused: [PathRelease.released] lists the chain blocks
+ *   whose drop succeeded, so a blocked drop (its WARN is logged) makes it a subset of the chain -- a
+ *   block whose registry ownership was already removed when the failure hit counts as released even
+ *   though its event failed, and a block still owned is reported in neither list. [PathRelease.refused]
+ *   is `true` when the PathInfo cannot be cut back to the route's start ([PathRelease.refusedAt]); empty
+ *   lists for an unknown or entered route
  * @property trainId the owner of the route; `null` for [RouteChainState.UNKNOWN_ROUTE]
  * @since Issue #1469
  */
