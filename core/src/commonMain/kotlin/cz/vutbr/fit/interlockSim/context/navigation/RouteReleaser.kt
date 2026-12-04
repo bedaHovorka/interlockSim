@@ -197,6 +197,10 @@ internal class RouteReleaser(
 				"the train stands on (${kept.size} kept), so nothing was freed, no signal was reset and the " +
 				"whole route stays reserved (Issue #1050, #1242)"
 		}
+		// `refusedAt` comes from this second, independent query of the same PathInfo: it names the denial's
+		// conflictAt only, so it is observability. In the exotic "block twice" shape (a merged circular
+		// route) it need not equal the boundary the trim refused for; the `null` stands for the head
+		// having no unambiguous end, not for "nothing was refused".
 		val refusedAt = registry.pathInfoEndAfter(trainId, blocks.filter(::isTrainOnBlock))?.boundary
 		return PathRelease(emptyList(), blocks, refused = true, refusedAt = refusedAt)
 	}

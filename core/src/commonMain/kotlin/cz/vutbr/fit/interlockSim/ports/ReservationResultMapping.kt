@@ -325,6 +325,8 @@ internal fun releaseRefusedDenial(
 		when (refusedAt) {
 			is DynamicRailSwitch -> ConflictElement(ConflictKind.SWITCH, refusedAt.name)
 			is DynamicRailSemaphore -> ConflictElement(ConflictKind.SIGNAL, refusedAt.name)
+			// The remaining DynamicPathSeparator implementor, a DynamicInOut, can never be the boundary a
+			// trim refused for: a PathInfo ends at its target InOut, so only the two arms above name one.
 			else -> null
 		}
 	val at = conflictAt?.let { " (at ${it.name})" }.orEmpty()

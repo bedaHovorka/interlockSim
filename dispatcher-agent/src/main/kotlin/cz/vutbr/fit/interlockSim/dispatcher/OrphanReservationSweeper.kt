@@ -433,7 +433,8 @@ class OrphanReservationSweeper(
 		}
 		countAct(SweepBranch.PHANTOM, owner, release.changedState, completed = !release.deferred)
 		// Issue #1050: a deferred release kept blocks reserved; the phantom is offered again next
-		// sweep like any unknown owner, so there is no clock to keep.
+		// sweep like any unknown owner, so there is no clock to keep -- until a refusal defers
+		// the next offer by staleAfterSimSeconds (Issue #1258).
 		holdings.remove(owner)
 	}
 

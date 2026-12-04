@@ -35,7 +35,10 @@ import org.junit.jupiter.api.Test
  * ([DefaultNetworkActuatorPort.releaseRouteDetailed]) on the two-switch line (the fixture of
  * `RouteReleaserPartialReleaseTest`): only the #1242 refusal carries a `RELEASE_REFUSED` denial in
  * [RouteRelease.refused]; an approach-lock deferral and a partial release are partial acts with none
- * (#1463 Q4).
+ * (#1463 Q4). The fourth row pins the other #1242 half end to end, on the same fixture and port: a
+ * refusal whose occupied head ends at the rear-facing semaphore s5 names that signal -- the kernel row
+ * of the semaphore boundary, whose two denial shapes alone are pinned at mapping level in
+ * [releaseRefusedDenial]'s mapping row below.
  */
 class ReleaseRefusedDenialTest : PathReservationServiceTestBase() {
 	override fun loadTestContext(): DefaultSimulationContext =
@@ -89,6 +92,30 @@ class ReleaseRefusedDenialTest : PathReservationServiceTestBase() {
 		assertThat(release.deferredBlockIds, "the kept head")
 			.isEqualTo(blocks.take(3).map { BlockIdentity.stableBlockId(it) })
 		assertThat(release.refused, "a partial release is not a denial").isNull()
+	}
+
+	@Test
+	fun `a refusal whose occupied head ends at a rear-facing semaphore names that signal end to end`() {
+		val blocks = reserveRouteAToB()
+		val occupant = FakeTrackOccupant("train1")
+		blocks.take(5).forEach { it.enter(occupant) }
+		// s5's west face is toward the A→B train, so the PathInfo cannot end at it and the tail-boundary
+		// cut is refused; the STOP here only closes k6's approach lock, exactly as row 3's s3 STOP does.
+		findSemaphoreByName("s5").signal = Signal.STOP
+
+		val release = release()
+
+		val denial = release.refused
+		assertThat(denial, "the refusal's denial").isNotNull()
+		denial!!
+		assertThat(denial.code).isEqualTo(DenialCode.RELEASE_REFUSED)
+		assertThat(denial.denialClass).isEqualTo(DenialClass.WAIT)
+		assertThat(denial.conflictAt, "the cut point").isEqualTo(ConflictElement(ConflictKind.SIGNAL, "s5"))
+		assertThat(denial.detail).contains("clears only when the train moves")
+		assertThat(denial.blockedBy, "no other train holds it back").isEmpty()
+		assertThat(release.changedState, "a refusal changes nothing").isFalse()
+		assertThat(release.deferredBlockIds, "the whole route is kept")
+			.isEqualTo(blocks.map { BlockIdentity.stableBlockId(it) })
 	}
 
 	@Test
