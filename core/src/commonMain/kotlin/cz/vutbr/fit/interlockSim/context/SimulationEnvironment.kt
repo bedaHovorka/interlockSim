@@ -13,6 +13,7 @@ import cz.ksimulantenbande.kdisco.Condition
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
@@ -377,6 +378,17 @@ interface SimulationEnvironment : NetworkState {
 	 * @see stop Normal simulation termination
 	 */
 	fun errorStop(error: Throwable)
+
+	/**
+	 * End the current run by the run watchdog of Issue #1485, with its own end cause [cause]. **Simulation
+	 * thread only**: it stops the kernel from inside, as a process failure does, never from another thread
+	 * (kDisco F4). The run's end is delivered and the run is never clean; `SimulationContext.run()` throws the
+	 * matching `WatchdogStopException` after the run end.
+	 *
+	 * @param cause Which watchdog trigger ends the run.
+	 * @since Issue #1485 (Goal 9B SP5.12)
+	 */
+	fun endRunByWatchdog(cause: WatchdogStopCause)
 
 	/**
 	 * Check if a report type is currently enabled.

@@ -271,7 +271,8 @@ object DispatcherRunSummaries {
 	 * ## Only NATURAL_COMPLETION is adjusted
 	 *
 	 * [RunEndCause.MANUAL_STOP], [RunEndCause.TERMINATED_EARLY], [RunEndCause.TIMEOUT_ABORT],
-	 * [RunEndCause.CRASH], [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND] already say
+	 * [RunEndCause.CRASH], [RunEndCause.PROCESS_FAILED], [RunEndCause.ENGINE_RETRY_BOUND],
+	 * [RunEndCause.ENGINE_STALLED] and [RunEndCause.DISPATCHER_IDLE] (Issue #1485) already say
 	 * something more specific about why the run ended, and all of them already yield
 	 * `completedNaturally = false`. Overwriting them would lose information and gain
 	 * nothing.

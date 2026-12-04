@@ -338,11 +338,25 @@ class CleanRunRuleTest {
 	}
 
 	@ParameterizedTest(name = "a run that ended {0} is not clean")
-	@EnumSource(RunEndCause::class, names = ["NATURAL_COMPLETION"], mode = EnumSource.Mode.EXCLUDE)
+	@EnumSource(
+		RunEndCause::class,
+		names = ["NATURAL_COMPLETION", "ENGINE_STALLED", "DISPATCHER_IDLE"],
+		mode = EnumSource.Mode.EXCLUDE
+	)
 	fun `only a natural completion can be clean`(cause: RunEndCause) {
 		val snapshot = llmRun().finish(cause)
 
 		assertThat(CleanRunRule.violations(snapshot)).containsExactly(CleanRunRule.Violation.NOT_NATURAL_COMPLETION)
+	}
+
+	/** Issue #1485: a watchdog end cause is also the WATCHDOG author's act, so the run fails both rules. */
+	@ParameterizedTest(name = "a run that ended {0} is not clean, and its watchdog acted")
+	@EnumSource(RunEndCause::class, names = ["ENGINE_STALLED", "DISPATCHER_IDLE"])
+	fun `a watchdog stop is not a natural completion and is a counted author's act`(cause: RunEndCause) {
+		val snapshot = llmRun().finish(cause)
+
+		assertThat(CleanRunRule.violations(snapshot))
+			.containsExactly(CleanRunRule.Violation.NOT_NATURAL_COMPLETION, CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
 	}
 
 	@Test

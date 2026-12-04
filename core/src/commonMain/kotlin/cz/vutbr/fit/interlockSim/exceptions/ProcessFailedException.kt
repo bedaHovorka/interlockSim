@@ -77,8 +77,9 @@ open class ProcessFailedException(
 }
 
 /**
- * The run failure [thrown] stands for (Issue #1112): [thrown] itself when it is a [ProcessFailedException] or an
- * [EngineRetryBoundException], else the first such throwable among its suppressed ones -- a run-end listener's
+ * The run failure [thrown] stands for (Issue #1112): [thrown] itself when it is a [ProcessFailedException], an
+ * [EngineRetryBoundException] or a [WatchdogStopException] (Issue #1485), else the first such throwable among its
+ * suppressed ones -- a run-end listener's
  * process control carries the run's failure there (`DefaultSimulationContext.endRun`, Issue #1324) -- else
  * `null`. The one lookup of every caller that records a failed run (desktop-ui headless and GUI, fast-sim).
  */
@@ -89,6 +90,7 @@ private fun asRunFailure(t: Throwable): SimulationException? =
 	when (t) {
 		is ProcessFailedException -> t
 		is EngineRetryBoundException -> t
+		is WatchdogStopException -> t
 		else -> null
 	}
 

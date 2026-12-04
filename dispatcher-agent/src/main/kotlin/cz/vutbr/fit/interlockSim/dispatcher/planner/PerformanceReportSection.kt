@@ -41,7 +41,15 @@ internal object PerformanceReportSection {
 	private const val NOT_MEASURED = "n/a"
 
 	private val ABORTED_CAUSES =
-		setOf(RunEndCause.TIMEOUT_ABORT, RunEndCause.CRASH, RunEndCause.PROCESS_FAILED, RunEndCause.ENGINE_RETRY_BOUND)
+		setOf(
+			RunEndCause.TIMEOUT_ABORT,
+			RunEndCause.CRASH,
+			RunEndCause.PROCESS_FAILED,
+			RunEndCause.ENGINE_RETRY_BOUND,
+			// Issue #1485: the run watchdog's two end causes.
+			RunEndCause.ENGINE_STALLED,
+			RunEndCause.DISPATCHER_IDLE
+		)
 
 	/**
 	 * Appends the Performance table for [cells] (ranked Parameter Sweep cells), one row per cell
@@ -116,7 +124,8 @@ internal object PerformanceReportSection {
 			"",
 			"- Whole run (forked JVM, measured by aiSweep): " + wallSummary(runs.mapNotNull { it.processWallSeconds }, "runs"),
 			"- Kernel only (run record): " + wallSummary(runs.mapNotNull { it.railwayOutcome.wallSeconds }, "measured runs"),
-			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED or ENGINE_RETRY_BOUND): $aborted; " +
+			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED, ENGINE_RETRY_BOUND, ENGINE_STALLED or " +
+				"DISPATCHER_IDLE): $aborted; " +
 				"a TIMEOUT_ABORT or CRASH run has no kernel wall, every whole-run wall is in the Whole run line"
 		)
 	}

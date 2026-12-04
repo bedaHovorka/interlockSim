@@ -537,10 +537,13 @@ class DispatchDecisionApplier(
 			// publish no outcome (no AppliedOutcome is defined for them); ReleaseRoute and
 			// RequestRoute map the helper's reported ToolDrivenOutcome to an AppliedOutcome
 			// (Issue #960).
-			is DispatchDecision.SetSignalAspect,
+			is DispatchDecision.SetSignalAspect -> {
+				val applied = applyThroughSharedHelper<ToolDrivenOutcome.SignalSet>(decision).applied
+				ApplyResult(true, if (applied) null else refusedSignal(decision))
+			}
 			is DispatchDecision.SetSwitchPosition -> {
-				decision.applyToolDrivenToActuator(networkActuator, TOOL_DRIVEN_LOG_PREFIX)
-				ApplyResult(true)
+				val applied = applyThroughSharedHelper<ToolDrivenOutcome.SwitchSet>(decision).applied
+				ApplyResult(true, if (applied) null else refusedSwitch(decision))
 			}
 			is DispatchDecision.ReleaseRoute -> {
 				// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
@@ -555,6 +558,21 @@ class DispatchDecisionApplier(
 				ApplyResult(true, denial)
 			}
 		}
+
+	/**
+	 * The denial of a refused [DispatchDecision.SetSignalAspect]: the port answered `false` (Issue #1485), so
+	 * the command was not carried out and must not restart the idle-work clock. Reuses
+	 * [DenialCode.DROPPED_INVALID]; a new code would reshape the per-code rows (schema bump).
+	 */
+	private fun refusedSignal(decision: DispatchDecision.SetSignalAspect): Denial =
+		Denial.Plain(DenialCode.DROPPED_INVALID, "Signal '${decision.semaphoreName}' does not exist or is constant")
+
+	/**
+	 * The denial of a refused [DispatchDecision.SetSwitchPosition], as [refusedSignal]. A "locked" switch is
+	 * really WAIT-class rather than NEVER; a future `set_switch` tool leaf owns a dedicated code.
+	 */
+	private fun refusedSwitch(decision: DispatchDecision.SetSwitchPosition): Denial =
+		Denial.Plain(DenialCode.DROPPED_INVALID, "Switch '${decision.switchName}' does not exist or is locked")
 
 	/**
 	 * Publishes an [AppliedOutcome] built by [outcome] to [outcomeSink] when [correlation] is

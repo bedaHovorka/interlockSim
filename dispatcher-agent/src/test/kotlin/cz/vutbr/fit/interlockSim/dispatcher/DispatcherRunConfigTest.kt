@@ -369,5 +369,28 @@ class DispatcherRunConfigTest {
 		assertThat(config.inferenceTimeoutSeconds).isEqualTo(30L)
 		assertThat(config.circuitBreakerFailureThreshold).isEqualTo(3)
 		assertThat(config.circuitBreakerCooldownSeconds).isEqualTo(60.0)
+		// Issue #1485: the idle-work trigger's bound, ruling R2.
+		assertThat(config.idleBoundSimSeconds).isEqualTo(300.0)
+	}
+
+	@Test
+	@DisplayName("Issue #1485: idleBoundSimSeconds resolves system property > committed file > code constant")
+	fun idleBoundFollowsThePrecedenceChain() {
+		val file = mapOf(DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to "600")
+
+		assertThat(configOf(file, DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to "20").idleBoundSimSeconds)
+			.isEqualTo(20.0)
+		assertThat(configOf(file).idleBoundSimSeconds).isEqualTo(600.0)
+		assertThat(configOf(emptyMap()).idleBoundSimSeconds).isEqualTo(DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS)
+	}
+
+	@Test
+	@DisplayName("Issue #1485: a non-positive or non-finite idleBoundSimSeconds falls back to the default")
+	fun invalidIdleBoundFallsBack() {
+		listOf("0", "-1", "Infinity", "NaN", "soon").forEach { raw ->
+			assertThat(configOf(DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to raw).idleBoundSimSeconds, name = raw)
+				.isEqualTo(DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS)
+		}
+		assertFailure { DispatcherRunConfig(idleBoundSimSeconds = 0.0) }.isInstanceOf<IllegalArgumentException>()
 	}
 }

@@ -205,8 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `current schema version is 19`() {
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS)
+	fun `the current schema version is the one introducing the watchdog end causes`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
+		// Issue #1485: later than #1464's typed denials, which followed #1112's process failure.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
+			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS + 1)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TYPED_DENIALS)
 			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS)
 		assertThat(SCHEMA_VERSION_WITH_TYPED_DENIALS).isEqualTo(SCHEMA_VERSION_WITH_PROCESS_FAILURE + 1)
@@ -254,11 +258,25 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry — the last one is Issue #1464's typed denials (19).
+	 * stored shape, with its KDoc history entry. Issue #1485 made the last bump (the watchdog end
+	 * causes); its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at version 19`() {
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(19)
+	fun `the run JSON schema stays at the version of the watchdog end causes`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
+	}
+
+	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */
+	@Test
+	fun `serialization round-trips the watchdog end causes`() {
+		listOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE).forEach { cause ->
+			val snap = snapshotWith().copy(endCause = cause, completedNaturally = false)
+
+			val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+			assertThat(encoded).contains("\"endCause\": \"${cause.name}\"")
+			assertThat(json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded).endCause).isEqualTo(cause)
+		}
 	}
 
 	/** Issue #1342: a version 14 file has no model profile and decodes with it absent. */

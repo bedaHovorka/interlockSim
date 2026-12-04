@@ -25,6 +25,8 @@ import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.exceptions.requireSimulation
 import cz.vutbr.fit.interlockSim.exceptions.requireSimulationNotNull
 import cz.vutbr.fit.interlockSim.objects.cells.CellUtilities
@@ -219,7 +221,11 @@ open class DefaultSimulationContext(
 
 	/**
 	 * kdisco-engine Simulation instance; set in [run], used in [stop] to signal exit.
+	 *
+	 * `@Volatile` (Issue #1485, a review minor of PR #1538): [stop] reads it from the GUI thread while [run]
+	 * writes it on the simulation thread.
 	 */
+	@kotlin.concurrent.Volatile
 	private var simulation: Simulation? = null
 
 	/** Block-event listeners registered before run(); wired into kdisco at run() time. */
@@ -270,11 +276,19 @@ open class DefaultSimulationContext(
 	private var processFailure: ProcessFailedException? = null
 
 	/**
-	 * The kernel's integration retry bound for the next [run] (`Simulation.integrationRetryLimit`,
-	 * kDisco#85); `null` keeps the kDisco default, as production does. A test seam (Issue #1112): a test sets
-	 * a small bound to reach it without depending on the default.
+	 * The run watchdog's cause when it ended the current run (Issue #1485), recorded by [endRunByWatchdog];
+	 * `null` otherwise. Reset at the start of each run.
 	 */
-	internal var integrationRetryLimit: Int? = null
+	private var watchdogStop: WatchdogStopCause? = null
+
+	/** The simulated time at which [endRunByWatchdog] ended the current run; meaningful with [watchdogStop]. */
+	private var watchdogStopTime: Double = Double.NaN
+
+	/**
+	 * The process-level settings of the next [run] (Issue #1485): the one seam a run owner sets, read once at
+	 * the start of [run] and kept for that run. [RunHarnessSettings.DEFAULT] keeps the kDisco defaults.
+	 */
+	var runHarnessSettings: RunHarnessSettings = RunHarnessSettings.DEFAULT
 
 	/** Collision warning listeners registered before run(); wired into the service at run() time. */
 	private val pendingCollisionWarningListeners: MutableList<(CollisionWarning) -> Unit> = mutableListOf()
@@ -1417,10 +1431,13 @@ open class DefaultSimulationContext(
 			Simulation.create {
 				Process.activate(requireNotNull(mainProcess) { "mainProcess must be initialized before activation" })
 			}
-		integrationRetryLimit?.let { sim.integrationRetryLimit = it }
+		// Read once, kept for the run (Issue #1485).
+		val harness = runHarnessSettings
+		harness.integrationRetryLimit?.let { sim.integrationRetryLimit = it }
 		simulation = sim
 		endTimeReachedThisRun = false
 		processFailure = null
+		watchdogStop = null
 		sim.onEvent(::noteEndTimeReached) // Issue #1304
 		sim.onProcessFailure(::stopOnProcessFailure) // Issue #1112 (and #1361 for the main process)
 		// Wire pre-registered listeners into kdisco simulation, each behind the delivery guard (Issue #1361)
@@ -1439,6 +1456,8 @@ open class DefaultSimulationContext(
 				}
 			}
 			processFailure?.let { throw it }
+			// A process failure wins over a watchdog stop (Issue #1485): checked after it.
+			watchdogStop?.let { throw WatchdogStopException.of(it, watchdogStopTime) }
 		} catch (e: DiscoException) {
 			// A kernel-level failure must not shadow the recorded process failure (PR #1419): the
 			// wrapped SimulationException would make headless report a failed run as NOT_STARTED.
@@ -1598,6 +1617,28 @@ open class DefaultSimulationContext(
 			main.signalStopped()
 		}
 		simulation?.stop()
+	}
+
+	/**
+	 * End the current run by the run watchdog (Issue #1485), on the simulation thread only: it mirrors
+	 * [stopOnProcessFailure]. It records [cause] (the first cause of a run wins), revokes the end-time marker
+	 * (Issue #1304), clears a [ShuntingLoop] main process's liveness flag (Issue #1032) and stops the kernel
+	 * last. [run] delivers the run end as an early stop and then throws the
+	 * [WatchdogStopException][cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException] of [cause], unless
+	 * a process failure was recorded, which wins.
+	 *
+	 * Ignored before and after a run, and once a stop was already requested in it: the run is ending anyway.
+	 */
+	override fun endRunByWatchdog(cause: WatchdogStopCause) {
+		val sim = simulation ?: return
+		if (sim.isStopRequested() || watchdogStop != null) return
+		watchdogStop = cause
+		watchdogStopTime = sim.time()
+		logger.warn { "The run watchdog ends the run at t=$watchdogStopTime: $cause" }
+		endTimeReachedThisRun = false
+		val main = mainProcess
+		if (main is ShuntingLoop) main.signalStopped()
+		sim.stop()
 	}
 
 	/**
