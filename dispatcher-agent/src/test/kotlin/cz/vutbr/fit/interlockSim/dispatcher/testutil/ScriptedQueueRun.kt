@@ -80,8 +80,11 @@ class ScriptedQueueRun(
  * - each control step is one tick ([scriptedTickOutcome]): [TickOutcome.LLM_ACTIONS] when the
  *   planner wrote at least one command other than `NoOp`, [TickOutcome.LLM_NO_OP] when it wrote
  *   nothing or only `NoOp` (a scripted silence is an explicit decision to do nothing, counted
- *   under the `NO_OP` silent-cycle cause). After #1478 the two become distinct:
- *   an explicit `NoOp` command maps to `NO_OP` and an empty list maps to `EMPTY_PLAN`;
+ *   under the `NO_OP` silent-cycle cause). The two are not distinct yet: an empty list and a
+ *   `NoOp`-only list both record as `LLM_NO_OP` today, and `EMPTY_PLAN` is fed only by unparseable
+ *   or unrepairable LLM outputs and the `LLM_SILENT_*` outcomes, never by a scripted tick. The
+ *   `NO_OP`/`EMPTY_PLAN` split is owned by #1480, when the translator wires the planner to the
+ *   low-level queue;
  * - the run-level command source is [CommandSourceKind.SCRIPTED] with the script name;
  * - the run end ([finishScriptedRun]) mirrors production: the measured railway outcome and the
  *   counted automatics are recorded before the snapshot freezes, and the end cause follows the run

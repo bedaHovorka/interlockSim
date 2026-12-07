@@ -15,10 +15,10 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isTrue
 import org.junit.jupiter.api.Test
-import java.util.concurrent.CountDownLatch
+import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
+@Timeout(LOW_LEVEL_QUEUE_CONCURRENCY_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 class LowLevelCommandQueueConcurrencyTest {
 	private val producers = 6
 	private val batchesPerProducer = 500
@@ -42,24 +42,10 @@ class LowLevelCommandQueueConcurrencyTest {
 	@Test
 	fun `every command posted by several producers is drained exactly once, in per-producer order`() {
 		val queue = LowLevelCommandQueue()
-		val start = CountDownLatch(1)
-		val done = CountDownLatch(producers)
-		val workers =
-			(0 until producers).map { p ->
-				thread(name = "producer-$p") {
-					start.await()
-					repeat(batchesPerProducer) { b -> queue.post(batchOf(p, b)) }
-					done.countDown()
-				}
+		val drained =
+			drainWhileProducersPost(queue, producerCount = producers, threadNamePrefix = "producer") { p ->
+				repeat(batchesPerProducer) { b -> queue.post(batchOf(p, b)) }
 			}
-
-		val drained = mutableListOf<LowLevelBatch>()
-		start.countDown()
-		while (done.count > 0L) {
-			drained += queue.drain()
-		}
-		workers.forEach { it.join(TimeUnit.SECONDS.toMillis(30)) }
-		drained += queue.drain()
 
 		val trains = drained.flatMap { batch -> batch.commands.map { (it as LowLevelCommand.AdmitTrain).train } }
 		assertThat(trains.size).isEqualTo(producers * batchesPerProducer * commandsPerBatch)

@@ -15,10 +15,10 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isTrue
 import org.junit.jupiter.api.Test
-import java.util.concurrent.CountDownLatch
+import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
+@Timeout(LOW_LEVEL_QUEUE_CONCURRENCY_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 class BatchNeverSplitAcrossDrainsTest {
 	private val producers = 4
 	private val batchesPerProducer = 400
@@ -41,33 +41,17 @@ class BatchNeverSplitAcrossDrainsTest {
 	@Test
 	fun `every drained batch is the whole posted batch, and it is drained by exactly one drain`() {
 		val queue = LowLevelCommandQueue()
-		val start = CountDownLatch(1)
-		val done = CountDownLatch(producers)
-		val workers =
-			(0 until producers).map { p ->
-				thread(name = "batch-producer-$p") {
-					start.await()
-					repeat(batchesPerProducer) { b -> queue.post(batchOf(p, b)) }
-					done.countDown()
-				}
+		val drained =
+			drainWhileProducersPost(queue, producerCount = producers, threadNamePrefix = "batch-producer") { p ->
+				repeat(batchesPerProducer) { b -> queue.post(batchOf(p, b)) }
 			}
-
-		val drains = mutableListOf<List<LowLevelBatch>>()
-		start.countDown()
-		while (done.count > 0L) {
-			drains += queue.drain()
-		}
-		workers.forEach { it.join(TimeUnit.SECONDS.toMillis(30)) }
-		drains += queue.drain()
 
 		val drainsByCycle = mutableMapOf<Long, Int>()
-		drains.forEach { drain ->
-			drain.forEach { batch ->
-				drainsByCycle.merge(batch.cycleId, 1, Int::plus)
-				val producer = (batch.cycleId / 1_000_000L).toInt()
-				val index = (batch.cycleId % 1_000_000L).toInt()
-				assertThat(batch, name = "batch ${batch.cycleId} drained whole").isEqualTo(batchOf(producer, index))
-			}
+		drained.forEach { batch ->
+			drainsByCycle.merge(batch.cycleId, 1, Int::plus)
+			val producer = (batch.cycleId / 1_000_000L).toInt()
+			val index = (batch.cycleId % 1_000_000L).toInt()
+			assertThat(batch, name = "batch ${batch.cycleId} drained whole").isEqualTo(batchOf(producer, index))
 		}
 		assertThat(drainsByCycle.size).isEqualTo(producers * batchesPerProducer)
 		assertThat(drainsByCycle.values.all { it == 1 }, name = "each batch in exactly one drain").isTrue()
