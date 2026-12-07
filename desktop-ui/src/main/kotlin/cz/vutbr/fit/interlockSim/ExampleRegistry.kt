@@ -44,6 +44,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeAggregator
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CompositeActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
@@ -1016,27 +1017,14 @@ class ExampleRegistry {
 		// binding is a factory that takes the capacity explicitly, so each context plans with its
 		// own station's cap and never reads another context's declared StationCapacity.
 		val planner = plannerOverride ?: context.scope.get<DispatcherPlanner> { parametersOf(stationCapacity) }
-		// SP2b.6 (Issue #561): scoped sink that forwards each applied decision to the GUI
-		// DispatcherControlPanel (the "Why this route?" button). Null-tolerant: console runs
-		// resolve the hub but never attach a sink, so onDecisionApplied is a no-op there.
-		val decisionListener = context.scope.getOrNull<DispatchDecisionListenerHub>()
 		// SP2b.4 (Issue #559): scoped mode state that gates decisions per operator selection.
 		// Null-tolerant: if the dispatcher-agent module is not loaded the applier falls back to
 		// its pre-SP2b.4 behaviour (apply everything without consulting the mode state).
 		val modeState = context.scope.getOrNull<DispatcherModeState>()
-		// SP2b.6 follow-up (Issue #806): scoped approval gateway for SEMI_AUTO decisions.
-		// The gateway holds a mutable approver (null until SimulationRunWiring.wireDispatcherControlPanel
-		// installs the SemiAutoApprovalDialog). Headless runs leave the approver null, so
-		// gateway.approve() returns false and every SEMI_AUTO actuating decision is dropped
-		// (DispatchDecisionApplier already logs a warning in that case). Null-tolerant here
-		// too: if the scope does not contain the gateway the semiAutoApprover is null and the
-		// applier's own "no approver" fallback applies.
-		val semiAutoGateway = context.scope.getOrNull<SemiAutoApprovalGateway>()
 		// SP2c.17 (#840): correlation map and outcome channel for pushed outcome attribution.
 		// Null-tolerant: if the dispatcher-agent module is not loaded these stay null and the
 		// applier falls back to fire-and-forget behaviour (pre-SP2c.17 compatibility).
 		val correlationMap = context.scope.getOrNull<CommandCorrelationMap>()
-		val outcomeSink = context.scope.getOrNull<AppliedOutcomeChannel>()
 		// SP2c.20 follow-up (#843): scoped ActionOutcomeAggregator so per-action attribution
 		// (author, phase, ApplyFailureCode) reaches a real consumer in production, not just tests.
 		val actionOutcomeAggregator = context.scope.getOrNull<ActionOutcomeAggregator>()
@@ -1075,37 +1063,14 @@ class ExampleRegistry {
 		recordShownCapacity(context, loop)
 
 		val applier =
-			DispatchDecisionApplier(
-				queue = decisions,
-				networkActuator = actuatorPort,
-				onApproveTrain = loop::approveQueuedTrain,
-				// SP2c.18 (#841): live active-train count provider for apply-time cap enforcement.
-				// loop.getApprovedTrains() returns the sim-thread-owned list as a snapshot; calling
-				// .size on it on the sim thread (inside onControlStep) is safe and gives the live
-				// count after any earlier approvals in the same drained batch.
-				activeTrainCountProvider = { loop.getApprovedTrains().size },
-				// Issue #1155: the station's own cap (4 on Červený Újezd), not vyhybna's default 2;
-				// declared below for the agent's prompt too.
-				maxConcurrentTrains = loop.stationCapacity,
-				onBlockTransition = loop::incrementBlockTransition,
-				onFailedReservation = loop::incrementFailedReservation,
-				// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step.
-				trainLifecyclePort = holdPortOf(context, loop, actuatorPort),
-				onDecisionApplied = decisionListener,
-				modeState = modeState,
-				semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
-				correlationMap = correlationMap,
-				outcomeSink = outcomeSink,
-				// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.
-				actionOutcomeSink =
-					idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink,
-				// Issue #1480: commands are translated against the tick's snapshot and drained in this step.
-				snapshotSource = loop::latestDispatchLoopSnapshot,
-				// Issue #1480: the switch reading the executor refuses a produced SetSwitch on.
-				switchConditions = EnvironmentSwitchConditions(context),
-				// Issue #1482: every drained command of the routed path is a railway event of the recording.
-				commitObserver = capture?.let { it::onCommit } ?: {},
-				routed = routed
+			applierOf(
+				context,
+				loop,
+				decisions,
+				actuatorPort,
+				idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink,
+				capture,
+				routed
 			)
 		evictReservationsOnRelease(context, applier)
 
@@ -1229,21 +1194,7 @@ class ExampleRegistry {
 				// also covers the AgentDriverLoop maxConsecutiveFailures exit (10 consecutive throws):
 				// it is unreachable for the rule-based planner because runCycle() cannot throw, so the
 				// driver thread never returns while the sim is blocked on the barrier.
-				runCycle =
-					if (barrierSemaphore != null) {
-						{
-							try {
-								val didWork = driver.runCycle()
-								if (didWork) barrierSemaphore.release()
-								didWork
-							} catch (e: Throwable) {
-								barrierSemaphore.release()
-								throw e
-							}
-						}
-					} else {
-						driver::runCycle
-					}
+				runCycle = runCycleOf(driver, barrierSemaphore)
 			)
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
 		// Issue #1482: a replay runs no dispatcher thread and no routing thread.
@@ -1259,17 +1210,100 @@ class ExampleRegistry {
 		routed: RoutedPipeline?,
 		correlationMap: CommandCorrelationMap?
 	): DecisionChannel =
-		if (routed ==
-			null
-		) {
-			DirectDecisionHandOff(correlationMap)
-		} else {
-			context.scope.get<ActuatorCommandQueue>()
+		when (routed) {
+			null -> DirectDecisionHandOff(correlationMap)
+			else -> context.scope.get<ActuatorCommandQueue>()
 		}
+
+	/**
+	 * The [DispatchDecisionApplier] of [wireDispatcherAgent]: it drains [decisions] on [loop]'s control step through
+	 * [actuatorPort], reports each outcome to [actionOutcomeSink], and on the [routed] path shows each drained
+	 * command to [capture]. The scoped GUI sink, mode state, approval gateway, correlation map and outcome channel
+	 * are read from [context]'s scope here: the same scoped instances [wireDispatcherAgent] reads.
+	 */
+	private fun applierOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		decisions: DecisionChannel,
+		actuatorPort: NetworkActuatorPort,
+		actionOutcomeSink: ActionOutcomeSink?,
+		capture: CommandStreamCapture?,
+		routed: RoutedPipeline?
+	): DispatchDecisionApplier {
+		// SP2b.6 (Issue #561): scoped sink that forwards each applied decision to the GUI
+		// DispatcherControlPanel (the "Why this route?" button). Null-tolerant: console runs
+		// resolve the hub but never attach a sink, so onDecisionApplied is a no-op there.
+		val decisionListener = context.scope.getOrNull<DispatchDecisionListenerHub>()
+		// SP2b.6 follow-up (Issue #806): scoped approval gateway for SEMI_AUTO decisions.
+		// The gateway holds a mutable approver (null until SimulationRunWiring.wireDispatcherControlPanel
+		// installs the SemiAutoApprovalDialog). Headless runs leave the approver null, so
+		// gateway.approve() returns false and every SEMI_AUTO actuating decision is dropped
+		// (DispatchDecisionApplier already logs a warning in that case). Null-tolerant here
+		// too: if the scope does not contain the gateway the semiAutoApprover is null and the
+		// applier's own "no approver" fallback applies.
+		val semiAutoGateway = context.scope.getOrNull<SemiAutoApprovalGateway>()
+		return DispatchDecisionApplier(
+			queue = decisions,
+			networkActuator = actuatorPort,
+			onApproveTrain = loop::approveQueuedTrain,
+			// SP2c.18 (#841): live active-train count provider for apply-time cap enforcement.
+			// loop.getApprovedTrains() returns the sim-thread-owned list as a snapshot; calling
+			// .size on it on the sim thread (inside onControlStep) is safe and gives the live
+			// count after any earlier approvals in the same drained batch.
+			activeTrainCountProvider = { loop.getApprovedTrains().size },
+			// Issue #1155: the station's own cap (4 on Červený Újezd), not vyhybna's default 2;
+			// declared below for the agent's prompt too.
+			maxConcurrentTrains = loop.stationCapacity,
+			onBlockTransition = loop::incrementBlockTransition,
+			onFailedReservation = loop::incrementFailedReservation,
+			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step.
+			trainLifecyclePort = holdPortOf(context, loop, actuatorPort),
+			onDecisionApplied = decisionListener,
+			modeState = context.scope.getOrNull<DispatcherModeState>(),
+			semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
+			correlationMap = context.scope.getOrNull<CommandCorrelationMap>(),
+			outcomeSink = context.scope.getOrNull<AppliedOutcomeChannel>(),
+			// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.
+			actionOutcomeSink = actionOutcomeSink,
+			// Issue #1480: commands are translated against the tick's snapshot and drained in this step.
+			snapshotSource = loop::latestDispatchLoopSnapshot,
+			// Issue #1480: the switch reading the executor refuses a produced SetSwitch on.
+			switchConditions = EnvironmentSwitchConditions(context),
+			// Issue #1482: every drained command of the routed path is a railway event of the recording.
+			commitObserver = capture?.let { it::onCommit } ?: {},
+			routed = routed
+		)
+	}
+
+	/**
+	 * The driver loop's cycle (Issue #907): [driver]'s own when [barrierSemaphore] is `null`, else a cycle that
+	 * releases the semaphore exactly when the driver completes a full cycle, and defensively when it throws (see
+	 * the comment at the call site in [wireDispatcherAgent]).
+	 */
+	private fun runCycleOf(
+		driver: AgentLoopDriver,
+		barrierSemaphore: Semaphore?
+	): suspend () -> Boolean {
+		if (barrierSemaphore == null) return driver::runCycle
+		return {
+			try {
+				val didWork = driver.runCycle()
+				if (didWork) barrierSemaphore.release()
+				didWork
+			} catch (e: Throwable) {
+				barrierSemaphore.release()
+				throw e
+			}
+		}
+	}
 
 	/**
 	 * The hold port of the agent stack on [loop] (Issue #1483, ADR part 2 §2.5), installed as the loop's hold
 	 * evaluator. No arm holds a train yet, so its hold table stays empty and the evaluation is a no-op.
+	 *
+	 * TODO(SP9 (b)): the port gets `RouteTable.EMPTY` until the producer of the agent stack's route table lands, so
+	 * until then a give-way hold is refused at D unless its point is the end of one of X's live routes or lies
+	 * between two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.command.translate.forTrainWillPass]).
 	 */
 	private fun holdPortOf(
 		context: DefaultSimulationContext,

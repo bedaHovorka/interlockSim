@@ -50,6 +50,17 @@ import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
  * keeps a held signal from being cleared by another path (`ClearedSignalLedger`, #1484) and the hold-aware
  * path-wait horizon of the train (R24).
  *
+ * **Bounds and limits.**
+ * - Stranding: an `AfterTrainClears(X, P)` hold whose X never clears P ends only when X exits; an X that was
+ *   queued at install and is never admitted never ends it. The #1485 idle-work trigger catches such a run
+ *   only where it is wired: the optional run watchdog of the desktop `ExampleRegistry`; neither
+ *   `wireSynchronousDispatcher` nor fast-sim has one.
+ * - No ideal-stop check (ADR §2.5, B1): a moving train under a proceed aspect is held with no check that it
+ *   can still stop before the signal; the STOP is set at once and `Train.boundaryGuard` stops the train
+ *   where it is.
+ * - A low-level `Hold(T, AfterTrainClears(T, P))` (replay and emergency paths reach the port without the
+ *   translator) is refused `DROPPED_INVALID`: a train cannot give way to itself.
+ *
  * The live state at D is the loop's published snapshot ([snapshotSource]): an inline arm drains right after
  * the publication, so that snapshot is D (ADR part 1 §2, P3).
  *
@@ -134,13 +145,18 @@ class DefaultTrainLifecyclePort internal constructor(
 
 	override fun evaluateHolds() {
 		if (holds.isEmpty()) return
-		val due = holds.filter { (train, hold) -> !world.isActive(train) || isDue(hold) }.keys
+		// A plain loop: isDue updates the hold's latch and its forTrainSeen flag, so the side effect stays visible.
+		val due = mutableListOf<String>()
+		for ((train, hold) in holds) {
+			if (!world.isActive(train) || isDue(hold)) due += train
+		}
 		due.forEach(::end)
 	}
 
 	override fun hasHeldTrainWithoutRoute(): Boolean =
 		holds.isNotEmpty() && holds.keys.any { world.isActive(it) && !world.hasRouteAhead(it) }
 
+	/** Whether [hold] ends now; for a give-way hold it first updates the hold's latch and its forTrainSeen flag. */
 	private fun isDue(hold: Hold): Boolean =
 		when (val release = hold.release) {
 			is HoldRelease.AtSimTime -> world.simTime() >= release.simTime
