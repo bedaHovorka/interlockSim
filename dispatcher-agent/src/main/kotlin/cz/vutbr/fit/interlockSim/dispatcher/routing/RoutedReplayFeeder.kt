@@ -77,7 +77,6 @@ fun HighLevelCommand.toDispatchDecision(): DispatchDecision? =
 		is HighLevelCommand.ReservePath -> DispatchDecision.ReservePath(train, fromSemaphoreName, toTargetName)
 		is HighLevelCommand.RequestRoute -> DispatchDecision.RequestRoute(train, fromName, toName)
 		is HighLevelCommand.CancelTrainRoutes -> DispatchDecision.ReleaseRoute(train)
-		is HighLevelCommand.HoldFor -> DispatchDecision.HoldTrain(train, holdDurationSeconds)
 		is HighLevelCommand.NoOp -> DispatchDecision.NoAction
 		is HighLevelCommand.SetRoute,
 		is HighLevelCommand.Reroute,

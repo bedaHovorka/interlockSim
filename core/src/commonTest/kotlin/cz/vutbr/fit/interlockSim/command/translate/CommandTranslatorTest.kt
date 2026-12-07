@@ -357,18 +357,13 @@ class CommandTranslatorTest {
 
 	@Test
 	fun `hold_train becomes a hold released after the other train clears the point`() {
-		val translation = translate(HighLevelCommand.HoldTrain("T1", forTrain = "T3", clearOf = "S3"))
+		// B is ahead of T3, which runs on R3 (S3 -> B); a clear_of behind it is HoldClearOfNotAheadRefusedTest's.
+		val translation = translate(HighLevelCommand.HoldTrain("T1", forTrain = "T3", clearOf = "B"))
 
 		assertThat(translation.refusals).isEmpty()
 		assertThat(translation.batch.commands).containsExactly(
-			LowLevelCommand.Hold("T1", HoldRelease.AfterTrainClears("T3", "S3"), author, 0L)
+			LowLevelCommand.Hold("T1", HoldRelease.AfterTrainClears("T3", "B"), author, 0L)
 		)
-	}
-
-	@Test
-	fun `the transitional timed hold keeps its duration`() {
-		assertThat(translate(HighLevelCommand.HoldFor("T1", 30.0)).batch.commands)
-			.containsExactly(LowLevelCommand.Hold("T1", HoldRelease.ForDuration(30.0), author, 0L))
 	}
 
 	@Test
@@ -404,8 +399,7 @@ class CommandTranslatorTest {
 				HighLevelCommand.NoOp(),
 				HighLevelCommand.RequestRoute("T1", "S1", "S2"),
 				HighLevelCommand.CancelTrainRoutes("T1"),
-				HighLevelCommand.ReservePath("T1", "S1", "S2"),
-				HighLevelCommand.HoldFor("T1", 5.0)
+				HighLevelCommand.ReservePath("T1", "S1", "S2")
 			)
 
 		val commands = translate(*everyCommand.toTypedArray()).batch.commands

@@ -184,7 +184,8 @@ class RuleBasedEmissionStrategyTest {
 				RuleBasedEmissionStrategy(
 					ScriptedDispatcher(
 						listOf(
-							DispatchDecision.HoldTrain("T-2", holdDurationSeconds = 5.0),
+							// Issue #1483: was the retired HoldTrain; ReleaseRoute is as far outside the vocabulary.
+							DispatchDecision.ReleaseRoute("T-2"),
 							DispatchDecision.ApproveTrain("T-1")
 						)
 					)

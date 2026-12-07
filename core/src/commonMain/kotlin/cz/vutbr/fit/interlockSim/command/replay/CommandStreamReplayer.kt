@@ -230,7 +230,6 @@ fun HighLevelCommand.renamed(rename: (String) -> String): HighLevelCommand =
 		is HighLevelCommand.RequestRoute -> copy(train = rename(train))
 		is HighLevelCommand.CancelTrainRoutes -> copy(train = rename(train))
 		is HighLevelCommand.ReservePath -> copy(train = rename(train))
-		is HighLevelCommand.HoldFor -> copy(train = rename(train))
 	}
 
 /** [this] with every train name passed through [rename]. */

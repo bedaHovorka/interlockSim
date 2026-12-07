@@ -1,0 +1,167 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.ports
+
+import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
+import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.sim.Train
+import cz.vutbr.fit.interlockSim.sim.events.BlockEvent
+import cz.vutbr.fit.interlockSim.sim.separatorName
+import cz.vutbr.fit.interlockSim.util.currentSimulationTime
+
+/**
+ * What [DefaultTrainLifecyclePort] reads and writes of the live railway, on the simulation thread. A point is
+ * named by its separator name (signal, switch or InOut); a block is bounded by a point when the point is one of
+ * its two ends.
+ *
+ * @since Issue #1483 (Goal 9B SP5.10)
+ */
+internal interface HoldWorld {
+	/** The simulated time now, in seconds. */
+	fun simTime(): Double
+
+	/** Whether [train] is approved and has not exited. */
+	fun isActive(train: String): Boolean
+
+	/** The hold signal of [train]: the signal it stands at or the next one ahead; `null` when there is none. */
+	fun holdSignalOf(train: String): String?
+
+	/** The aspect [signal] shows, or `null` for an unknown name. */
+	fun aspectOf(signal: String): Signal?
+
+	/** Sets [signal] to [aspect] on behalf of [train]; `false` when the signal cannot show it. */
+	fun setAspect(
+		signal: String,
+		aspect: Signal,
+		train: String
+	): Boolean
+
+	/** Whether [train] physically occupies a block bounded by [point]. */
+	fun occupiesBlockBoundedBy(
+		train: String,
+		point: String
+	): Boolean
+
+	/** Whether [train] occupies or holds (reserves) a block bounded by [point]. */
+	fun holdsBlockBoundedBy(
+		train: String,
+		point: String
+	): Boolean
+
+	/** Whether [train] holds a reserved block it does not occupy yet: its route ahead is set. */
+	fun hasRouteAhead(train: String): Boolean
+
+	/**
+	 * Subscribes [onOccupied] to every entry of a train into a block: the entering train and the names of the block's
+	 * ends. Called at most once per port, on the first give-way hold, so a run with no such hold subscribes
+	 * nothing.
+	 */
+	fun watchOccupations(onOccupied: (train: String, boundaryNames: Set<String>) -> Unit)
+}
+
+/**
+ * The [HoldWorld] of a running simulation: [env]'s blocks and signals, the trains of [activeTrains], and
+ * [actuator]'s `setSignalAspect` for every aspect write.
+ *
+ * @since Issue #1483 (Goal 9B SP5.10)
+ */
+internal class EnvHoldWorld(
+	private val env: SimulationEnvironment,
+	private val activeTrains: () -> List<Train>,
+	private val actuator: NetworkActuatorPort
+) : HoldWorld {
+	/** Every block, read once on first use: blocks are not added or removed at run time. */
+	private val blocksByEnd: Map<String, List<DynamicTrackBlock>> by lazy {
+		val byEnd = linkedMapOf<String, MutableList<DynamicTrackBlock>>()
+		env.getGraph().values().filterIsInstance<DynamicTrackBlock>().forEach { block ->
+			block
+				.ends()
+				.mapNotNull(::separatorName)
+				.distinct()
+				.forEach { byEnd.getOrPut(it) { mutableListOf() } += block }
+		}
+		byEnd
+	}
+
+	private val allBlocks: List<DynamicTrackBlock> by lazy {
+		env
+			.getGraph()
+			.values()
+			.filterIsInstance<DynamicTrackBlock>()
+			.toList()
+	}
+
+	private val signalsByName: Map<String, DynamicRailSemaphore> by lazy {
+		blocksByEnd.values
+			.flatten()
+			.flatMap { it.ends().toList() }
+			.filterIsInstance<DynamicRailSemaphore>()
+			.filter { it.name.isNotBlank() }
+			.associateBy { it.name }
+	}
+
+	private fun train(name: String): Train? = activeTrains().firstOrNull { it.name == name && !it.terminated() }
+
+	override fun simTime(): Double = currentSimulationTime()
+
+	override fun isActive(train: String): Boolean = train(train) != null
+
+	override fun holdSignalOf(train: String): String? =
+		(train(train)?.nextSemaphore() as? DynamicRailSemaphore)?.let(::separatorName)
+
+	override fun aspectOf(signal: String): Signal? = signalsByName[signal]?.signal
+
+	override fun setAspect(
+		signal: String,
+		aspect: Signal,
+		train: String
+	): Boolean = actuator.setSignalAspect(signal, aspect, train)
+
+	private fun DynamicTrackBlock.occupiedBy(train: String): Boolean =
+		getState() == TrackFacility.State.OCCUPIED && (occupant?.name ?: trainName) == train
+
+	override fun occupiesBlockBoundedBy(
+		train: String,
+		point: String
+	): Boolean = blocksByEnd[point].orEmpty().any { it.occupiedBy(train) }
+
+	override fun holdsBlockBoundedBy(
+		train: String,
+		point: String
+	): Boolean = blocksByEnd[point].orEmpty().any { it.occupiedBy(train) || it.trainName == train }
+
+	override fun hasRouteAhead(train: String): Boolean =
+		allBlocks.any { it.getState() == TrackFacility.State.RESERVED && it.trainName == train }
+
+	/**
+	 * Listens on [env]'s block-event bus ([SimulationEnvironment.addBlockEventListener]), where
+	 * `Train.Front.separatorAction` fires [BlockEvent.OccupancySet] on every block entry, with or without a GUI.
+	 * Not on [SimulationEnvironment.addBlockOccupancyListener]: that channel carries only reservations and
+	 * releases (a [DynamicTrackBlock] has no event sink in a simulation context), and not on
+	 * [SimulationEnvironment.onBlockEvent], which ignores a listener added after the run has started, while
+	 * this subscription is made lazily, on the first give-way hold.
+	 */
+	override fun watchOccupations(onOccupied: (train: String, boundaryNames: Set<String>) -> Unit) {
+		env.addBlockEventListener { event ->
+			if (event is BlockEvent.OccupancySet) {
+				onOccupied(
+					event.occupant.name,
+					event.block
+						.ends()
+						.mapNotNull(::separatorName)
+						.toSet()
+				)
+			}
+		}
+	}
+}

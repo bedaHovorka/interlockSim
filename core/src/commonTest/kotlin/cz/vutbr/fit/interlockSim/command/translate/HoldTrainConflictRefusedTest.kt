@@ -88,16 +88,30 @@ class HoldTrainConflictRefusedTest {
 	@Test
 	fun `a hold whose clear_of names a switch is accepted like any point`() {
 		// ADR part 2 §2.3: clear_of names a signal, switch or InOut. The switch v1 of the route table is a
-		// known name; the conflict rule, not the name gate, decides whether the hold stands.
+		// known name; the conflict rule and the far-side rule (#1483), not the name gate, decide whether the
+		// hold stands. T5 stands at S1, so v1 lies ahead of it on the S1 -> S2 routes, and T1 holds no route.
+		val snapshot =
+			TranslatorFixtures.snapshot(
+				routes = emptyList(),
+				perceptions =
+					listOf(
+						TranslatorFixtures.perception("T1", "S1"),
+						TranslatorFixtures.perception("T5", "S1")
+					)
+			)
+
 		val translation =
-			translate(
-				listOf(TranslatorFixtures.r1, TranslatorFixtures.r3),
-				HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "v1")
+			CommandTranslator.translate(
+				snapshot,
+				TranslatorFixtures.routeTable,
+				listOf(HighLevelCommand.HoldTrain("T1", forTrain = "T5", clearOf = "v1")),
+				ActionAuthor.LLM,
+				cycleId = 1L
 			)
 
 		assertThat(translation.refusals).isEmpty()
 		assertThat(translation.batch.commands).containsExactly(
-			LowLevelCommand.Hold("T1", HoldRelease.AfterTrainClears("T2", "v1"), ActionAuthor.LLM, 0L)
+			LowLevelCommand.Hold("T1", HoldRelease.AfterTrainClears("T5", "v1"), ActionAuthor.LLM, 0L)
 		)
 	}
 

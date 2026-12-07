@@ -1,0 +1,116 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.ports
+
+import cz.vutbr.fit.interlockSim.objects.cells.Signal
+
+/**
+ * A [HoldWorld] as plain values for the hold-table tests: the test moves the trains by editing the sets.
+ *
+ * - [active]: the approved trains;
+ * - [signalAhead]: each train's hold signal;
+ * - [aspects]: the signals' aspects; [aspectWrites] records every write;
+ * - [occupying] and [holding]: per train, the points bounding a block it occupies, or occupies or reserves;
+ * - [withRouteAhead]: the trains with a reserved block ahead.
+ */
+internal class FakeHoldWorld(
+	var time: Double = 0.0
+) : HoldWorld {
+	val active = mutableSetOf<String>()
+	val signalAhead = mutableMapOf<String, String>()
+	val aspects = mutableMapOf<String, Signal>()
+	val aspectWrites = mutableListOf<Triple<String, Signal, String>>()
+	val occupying = mutableMapOf<String, MutableSet<String>>()
+	val holding = mutableMapOf<String, MutableSet<String>>()
+	val withRouteAhead = mutableSetOf<String>()
+	var reads: Int = 0
+	private val watchers = mutableListOf<(String, Set<String>) -> Unit>()
+
+	/** Moves [train] onto a block bounded by [points]: it occupies and holds it. */
+	fun onto(
+		train: String,
+		vararg points: String
+	) {
+		occupying.getOrPut(train) { mutableSetOf() }.addAll(points)
+		holding.getOrPut(train) { mutableSetOf() }.addAll(points)
+	}
+
+	/** Moves [train] off every block bounded by [point]. */
+	fun offOf(
+		train: String,
+		point: String
+	) {
+		occupying[train]?.remove(point)
+		holding[train]?.remove(point)
+	}
+
+	/** An occupancy event between two control steps: [train] entered a block bounded by [points]. */
+	fun occupationEvent(
+		train: String,
+		vararg points: String
+	) {
+		watchers.forEach { it(train, points.toSet()) }
+	}
+
+	override fun simTime(): Double {
+		reads++
+		return time
+	}
+
+	override fun isActive(train: String): Boolean {
+		reads++
+		return train in active
+	}
+
+	override fun holdSignalOf(train: String): String? {
+		reads++
+		return if (train in active) signalAhead[train] else null
+	}
+
+	override fun aspectOf(signal: String): Signal? {
+		reads++
+		return aspects[signal]
+	}
+
+	override fun setAspect(
+		signal: String,
+		aspect: Signal,
+		train: String
+	): Boolean {
+		aspectWrites += Triple(signal, aspect, train)
+		aspects[signal] = aspect
+		return true
+	}
+
+	override fun occupiesBlockBoundedBy(
+		train: String,
+		point: String
+	): Boolean {
+		reads++
+		return point in occupying[train].orEmpty()
+	}
+
+	override fun holdsBlockBoundedBy(
+		train: String,
+		point: String
+	): Boolean {
+		reads++
+		return point in holding[train].orEmpty()
+	}
+
+	override fun hasRouteAhead(train: String): Boolean {
+		reads++
+		return train in withRouteAhead
+	}
+
+	override fun watchOccupations(onOccupied: (train: String, boundaryNames: Set<String>) -> Unit) {
+		watchers += onOccupied
+	}
+}

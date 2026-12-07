@@ -139,8 +139,12 @@ queue, the translator, the held SEMI_AUTO row, the planning snapshot and the rou
   queue beside it.
 - Until the old queue is removed, every arm drains exactly one of the two queues, never both. So each run still has
   one commit point.
-- #1483 deletes `ActuatorCommandQueue` once the rule-based arm, its last producer, has moved. The actuator list of
-  `Goal9C7ArchitectureTest` follows the rename in the same PR.
+- #1483 does not delete `ActuatorCommandQueue` (amended by the #1483 revision of 2026-11-29). It takes the
+  rule-based arms of the agent stack off the queue: their driver hands each cycle's decisions to the simulation
+  thread through a direct hand-off (`DirectDecisionHandOff`), where they are translated inline after the
+  `barrierSemaphore` acquire (§2, "Inline arms"). The class, and the rename in the actuator list of
+  `Goal9C7ArchitectureTest`, go with the `DispatchTickLoop` family in #1440 (Order 7), the queue's last
+  producer.
 
 **atomicfu purity result.** The low-level queue does **not** become expect/actual.
 - The worktree was a throwaway on `goal-9B`, created 2026-11-27 and removed after the run. A probe in `:core`
@@ -702,7 +706,17 @@ changes and are not listed here.
     `ReplayComparator` reports the first difference by section, index and field. Author counters count drained
     commands; a translator refusal at N (no command reaches the drain) is not replayed. No V1 command of today's
     routed path is refused there.
-- **#1483:** the removal of `ActuatorCommandQueue` and the `Goal9C7ArchitectureTest` rename.
+- **#1483:** not the removal of `ActuatorCommandQueue` nor the `Goal9C7ArchitectureTest` rename: both go with the
+  `DispatchTickLoop` family in #1440 (amended by the #1483 revision of 2026-11-29, see §1). The rule-based arms
+  leave the queue here, through `DirectDecisionHandOff` (`RuleBasedArmLeavesActuatorCommandQueueTest`).
+  *As built:* `TrainLifecyclePort` is `hold(trainId, release): HoldOutcome` and `releaseHold(trainId)`, no
+  longer a `fun interface`; the production class is `DefaultTrainLifecyclePort` in `ports`, wired into
+  `wireSynchronousDispatcher` and the agent stack's `DispatchDecisionApplier` and installed as
+  `ShuntingLoop.holdEvaluator` (the `TrainHoldEvaluator` that `ShuntingLoop.iteration` calls after
+  `expireStaleReservations`). The transitional `HighLevelCommand.HoldFor` and `HoldRelease.ForDuration` are
+  removed; the timed form is `AtSimTime(t_D + d)`. The far-side rule is `HoldTranslation`'s
+  `forTrainWillPass`, asked at O and N by the translator and at D by the port. Not yet in it: the
+  `ClearedSignalLedger` check (#1484) and the hold-aware path-wait horizon (R24).
 - **#1484:** the drain order (emergency queue first, at every drain) and the five emergency tests of §4.
 - **#1485:** the margin, the grace period and the end-run mechanism, under the injected-seam rule (§7).
 - **#1440 (SP6):** the non-modal rewrite of `SemiAutoApprovalGateway` and `SemiAutoApprovalDialog`.

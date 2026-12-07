@@ -26,8 +26,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.DecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
@@ -64,6 +66,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
@@ -1005,7 +1008,6 @@ class ExampleRegistry {
 		val perceptionPort = context.scope.get<NetworkPerceptionPort>()
 		val actuatorPort = context.scope.get<NetworkActuatorPort>()
 
-		val queue = context.scope.get<ActuatorCommandQueue>()
 		// Issue #1155: the loop's own admission cap (4 on Červený Újezd, 2 on vyhybna). The applier,
 		// the agent's prompt and — since Issue #1303 — the rule-based planner all take this value.
 		val stationCapacity = StationCapacity(loop.stationCapacity)
@@ -1054,6 +1056,11 @@ class ExampleRegistry {
 		val routed = if (plannerTickSource != null || replay != null) routedPipelineOf(context, loop) else null
 		val capture = commandStreamCaptureOf(context, routed, stream, modeState)
 		val replayFeeder = replayFeederOf(context, routed, capture, replay)
+		// Issue #1483: every other arm (the rule-based arms) leaves the ActuatorCommandQueue too. The driver hands
+		// each cycle's decisions over directly; the applier takes them at the control step (after the barrier
+		// acquire on the lock-stepped console arm) and translates them inline. The queue stays for #1440 (here it is
+		// only the never-posted source of a routed arm's applier).
+		val decisions = decisionChannelOf(context, routed, correlationMap)
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
 		// cannot honour the 2x real-time limit there. The AI console run passes
@@ -1069,7 +1076,7 @@ class ExampleRegistry {
 
 		val applier =
 			DispatchDecisionApplier(
-				queue = queue,
+				queue = decisions,
 				networkActuator = actuatorPort,
 				onApproveTrain = loop::approveQueuedTrain,
 				// SP2c.18 (#841): live active-train count provider for apply-time cap enforcement.
@@ -1082,6 +1089,8 @@ class ExampleRegistry {
 				maxConcurrentTrains = loop.stationCapacity,
 				onBlockTransition = loop::incrementBlockTransition,
 				onFailedReservation = loop::incrementFailedReservation,
+				// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step.
+				trainLifecyclePort = holdPortOf(context, loop, actuatorPort),
 				onDecisionApplied = decisionListener,
 				modeState = modeState,
 				semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
@@ -1107,8 +1116,7 @@ class ExampleRegistry {
 		// Declared in scope (Issue #847 round 4, R4-1) so the end-of-run summary can report how many
 		// control ticks were coalesced away while the driver was busy inside an inference. That
 		// number is the whole of round 3's unreconciled "301 control ticks vs 20-29 planner cycles".
-		val driverSignal = DefaultSnapshotSignal()
-		context.scope.publish(driverSignal)
+		val driverSignal = DefaultSnapshotSignal().also { context.scope.publish(it) }
 		// Issue #1155: KoogAgentFactory reads this when it builds the agent, so the prompt and the
 		// cycle message state the cap this loop enforces (the applier above uses the same value).
 		context.scope.publish(stationCapacity)
@@ -1117,7 +1125,7 @@ class ExampleRegistry {
 			AgentLoopDriver(
 				perceptionPort = perceptionPort,
 				planner = planner,
-				commandQueue = queue,
+				commandQueue = decisions,
 				controller = controller,
 				dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
 				snapshotSignal = driverSignal,
@@ -1241,6 +1249,34 @@ class ExampleRegistry {
 		// Issue #1482: a replay runs no dispatcher thread and no routing thread.
 		if (replay == null) loop.agentDriverAction = withRoutingThread(routed) { driverLoop.run() }
 	}
+
+	/**
+	 * Where the driver posts and the applier drains (Issue #1483): a [DirectDecisionHandOff] for an arm without a
+	 * [routed] pipeline (the rule-based arms), else the context's never-posted [ActuatorCommandQueue].
+	 */
+	private fun decisionChannelOf(
+		context: DefaultSimulationContext,
+		routed: RoutedPipeline?,
+		correlationMap: CommandCorrelationMap?
+	): DecisionChannel =
+		if (routed ==
+			null
+		) {
+			DirectDecisionHandOff(correlationMap)
+		} else {
+			context.scope.get<ActuatorCommandQueue>()
+		}
+
+	/**
+	 * The hold port of the agent stack on [loop] (Issue #1483, ADR part 2 §2.5), installed as the loop's hold
+	 * evaluator. No arm holds a train yet, so its hold table stays empty and the evaluation is a no-op.
+	 */
+	private fun holdPortOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		actuatorPort: NetworkActuatorPort
+	): DefaultTrainLifecyclePort =
+		DefaultTrainLifecyclePort(context, loop, actuator = actuatorPort).also { loop.holdEvaluator = it }
 
 	/**
 	 * The command stream of the run (Issue #1482): what an LLM run or its replay needs to record ([stream] given and

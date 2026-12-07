@@ -38,8 +38,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *   [DispatchDecisionApplier] can correlate applied outcomes back to the originating agent cycle.
  *
  * Since Issue #1481 no LLM example posts here: the LLM arm hands its cycles to the routing thread
- * ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]). The rule-based arm and the
- * `DispatchTickLoop` family still do, until #1483 and #1440 remove the queue.
+ * ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]). Since Issue #1483 no rule-based arm of the
+ * agent stack does either: it hands its cycles over through a [DirectDecisionHandOff]. Only the
+ * `DispatchTickLoop` family still posts here, until #1440 removes the queue.
  *
  * @since Issue #730 (SP0.8 — Goal 10); [correlationMap] added in Issue #840 (SP2c.17);
  *   [resetCycleActuatorCount]/[actedViaToolsThisCycle] removed in SP2c.6 (#829)
@@ -47,7 +48,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class ActuatorCommandQueue(
 	private val capacity: Int = DEFAULT_CAPACITY,
 	private val correlationMap: CommandCorrelationMap? = null
-) : DecisionPoster {
+) : DecisionChannel {
 	companion object {
 		/** Default maximum queue capacity. */
 		const val DEFAULT_CAPACITY: Int = 10_000
@@ -130,7 +131,7 @@ class ActuatorCommandQueue(
 	 *
 	 * @return All queued decisions in FIFO order; empty if the queue was empty.
 	 */
-	fun drain(): List<DispatchDecision> {
+	override fun drain(): List<DispatchDecision> {
 		val result = mutableListOf<DispatchDecision>()
 		var decision: DispatchDecision? = queue.poll()
 		while (decision != null) {

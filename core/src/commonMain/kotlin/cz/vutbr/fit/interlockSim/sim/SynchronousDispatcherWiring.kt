@@ -21,9 +21,11 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainActuatorPort
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import io.github.oshai.kotlinlogging.KotlinLogging
 
@@ -122,7 +124,11 @@ fun wireSynchronousDispatcher(
 			activeTrains = loop::getApprovedTrains
 		)
 	val actuatorPort = DefaultNetworkActuatorPort(env = env)
-	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
+	// Issue #1483 (ADR part 2 §2.5): the hold port of this arm, evaluated by the loop at every control step. The
+	// rule-based dispatcher never holds, so its hold table stays empty and the evaluation is a no-op.
+	val lifecyclePort = DefaultTrainLifecyclePort(env, loop, { routeTable }, actuatorPort)
+	loop.holdEvaluator = lifecyclePort
+	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, lifecyclePort, commitObserver)
 	val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = maxConcurrentTrains)
 	// Issue #1304: the cap this dispatcher decides with, next to the station's topology capacity.
 	env
@@ -184,7 +190,8 @@ fun wireInlineCommandSource(
 	commitObserver: (CommandCommit) -> Unit = {}
 ) {
 	val perceptionPort = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)
-	val pipeline = inlinePipeline(loop, env, DefaultNetworkActuatorPort(env = env), routeTable, commitObserver)
+	val pipeline =
+		inlinePipeline(loop, env, DefaultNetworkActuatorPort(env = env), routeTable, commitObserver = commitObserver)
 	loop.snapshotCaptureHook = perceptionPort::captureSnapshot
 	loop.controlStepListener =
 		ControlStepListener {
@@ -197,13 +204,17 @@ fun wireInlineCommandSource(
 		}
 }
 
-/** The inline pipeline of [loop]: the agent stack's executor on [actuatorPort], admitting through the loop,
- * with the switch reading of [env] wired so a `SetSwitch` is refused unless it is free (Issue #1480). */
+/**
+ * The inline pipeline of [loop]: the agent stack's executor on [actuatorPort], admitting through the loop,
+ * holding through [trainLifecyclePort] (`null`: no hold port), and with the switch reading of [env] wired so
+ * a `SetSwitch` is refused unless it is free (Issue #1480).
+ */
 internal fun inlinePipeline(
 	loop: ShuntingLoop,
 	env: SimulationContext,
 	actuatorPort: DefaultNetworkActuatorPort,
 	routeTable: RouteTable,
+	trainLifecyclePort: TrainLifecyclePort? = null,
 	commitObserver: (CommandCommit) -> Unit
 ): InlineCommandPipeline =
 	InlineCommandPipeline(
@@ -212,6 +223,7 @@ internal fun inlinePipeline(
 			NetworkCommandExecutor(
 				actuatorPort,
 				loop::approveQueuedTrain,
+				trainLifecyclePort,
 				switchConditions = EnvironmentSwitchConditions(env)
 			),
 		commitObserver = commitObserver
@@ -302,7 +314,7 @@ private const val SYNC_LOG_PREFIX = "wireSynchronousDispatcher"
  *   (#1304), and the block-transition counter is left alone, as documented for
  *   `DispatchDecision.RequestRoute`;
  * - a by-train release: its log lines;
- * - a timed hold on an arm without a train-lifecycle port: ignored with a warning, as before.
+ * - a hold on an arm without a train-lifecycle port: ignored with a warning.
  */
 fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 	val command = commit.command
@@ -321,15 +333,14 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 		CommitResult.NoTrainLifecyclePort ->
 			if (command is LowLevelCommand.Hold) {
 				logger.warn {
-					"$SYNC_LOG_PREFIX: HoldTrain not supported in synchronous path " +
-						"(trainId=${command.train}, release=${command.release}) — ignored. " +
-						"Use the async DispatchDecisionApplier path for LLM-backed dispatchers."
+					"$SYNC_LOG_PREFIX: no train-lifecycle port wired; hold ignored " +
+						"(trainId=${command.train}, release=${command.release})"
 				}
 			}
 		is CommitResult.Refused -> logger.debug { "$SYNC_LOG_PREFIX: $command refused: ${result.denial.detail}" }
 		is CommitResult.NotCarried ->
 			logger.debug { "$SYNC_LOG_PREFIX: $command not carried: ${result.denial.detail}" }
-		CommitResult.Admitted, CommitResult.Done, is CommitResult.HoldRequested -> Unit
+		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> Unit
 	}
 }
 

@@ -1,0 +1,173 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.ports
+
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.translate.forTrainWillPass
+import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
+
+/**
+ * The production [TrainLifecyclePort] (command-model ADR part 2 §2.5): it keeps the hold table, puts each held
+ * train's hold signal to STOP through the actuator's `setSignalAspect` path, and ends the holds at the control
+ * step ([evaluateHolds], called from `ShuntingLoop.iteration` as the loop's [TrainHoldEvaluator]).
+ *
+ * **Install (at the drain D).** A hold is refused `DROPPED_INVALID` when the train is not active, is already
+ * held or has no signal left ahead, and a give-way hold also when its other train X can no longer pass the
+ * point P at D: no route-table chain from X's live position to its exit passes P (the commit half of the
+ * far-side rule; the translator refuses the same at O and N with `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN`).
+ * Otherwise the hold signal is put to STOP for the train, and for a give-way hold the latch "X has occupied a
+ * block bounded by P" is set at once when X occupies such a block now.
+ *
+ * **Release (at each control step).**
+ * - `AfterTrainClears(X, P)`: the latch is set from the block-entry events, and X clears P when the latch is set
+ *   and X neither occupies nor holds a block bounded by P any more, or when X has exited.
+ * - `AtSimTime(t)`: at the first evaluation at or after `t`, so the resolution is one control step.
+ * - `OnRelease`: never by itself; only [releaseHold] ends it.
+ * - A held train that exits leaves the table.
+ *
+ * When a hold ends the signal is cleared again, to the aspect it showed at install, if the train's route is
+ * still set. No new kDisco process, wait or scheduled event is added, and with an empty table [evaluateHolds]
+ * reads and writes nothing, so a run with no hold is unchanged (#895). Not in this class yet: the check that
+ * keeps a held signal from being cleared by another path (`ClearedSignalLedger`, #1484) and the hold-aware
+ * path-wait horizon of the train (R24).
+ *
+ * The live state at D is the loop's published snapshot ([snapshotSource]): an inline arm drains right after
+ * the publication, so that snapshot is D (ADR part 1 §2, P3).
+ *
+ * Simulation thread only.
+ *
+ * @since Issue #1483 (Goal 9B SP5.10)
+ */
+class DefaultTrainLifecyclePort internal constructor(
+	private val world: HoldWorld,
+	private val snapshotSource: () -> DispatchLoopSnapshot,
+	private val routeTable: () -> RouteTable
+) : TrainLifecyclePort,
+	TrainHoldEvaluator {
+	/**
+	 * The port of [loop] over [env]: the loop's approved trains and its published snapshot, and [actuator] for
+	 * the signal writes.
+	 *
+	 * @param routeTable the #1471 route table of the far-side rule; empty until a producer builds it
+	 */
+	constructor(
+		env: SimulationEnvironment,
+		loop: ShuntingLoop,
+		routeTable: () -> RouteTable = { RouteTable.EMPTY },
+		actuator: NetworkActuatorPort = DefaultNetworkActuatorPort(env)
+	) : this(EnvHoldWorld(env, loop::getApprovedTrains, actuator), loop::latestDispatchLoopSnapshot, routeTable)
+
+	private class Hold(
+		val release: HoldRelease,
+		val signal: String,
+		val aspectBefore: Signal?
+	) {
+		var latched: Boolean = false
+		var forTrainSeen: Boolean = false
+	}
+
+	/** The hold table, in install order. */
+	private val holds = LinkedHashMap<String, Hold>()
+
+	private var watching = false
+
+	/** Whether [trainId] is held now. */
+	fun isHeld(trainId: String): Boolean = trainId in holds
+
+	override fun hold(
+		trainId: String,
+		release: HoldRelease
+	): HoldOutcome {
+		val refusal =
+			when {
+				trainId in holds -> "Train '$trainId' is already held"
+				!world.isActive(trainId) -> "Train '$trainId' is not an active train; nothing to hold"
+				release is HoldRelease.AfterTrainClears && !forTrainWillPass(snapshotSource(), routeTable(), release) ->
+					"Train '${release.trainId}' can no longer pass '${release.clearOfName}'; the hold would never end"
+				else -> null
+			}
+		if (refusal != null) return dropped(refusal)
+		val signal = world.holdSignalOf(trainId) ?: return dropped("Train '$trainId' has no signal left ahead")
+		val aspectBefore = world.aspectOf(signal)
+		if (!world.setAspect(signal, Signal.STOP, trainId)) return dropped("Signal '$signal' cannot show STOP")
+		val entry = Hold(release, signal, aspectBefore)
+		if (release is HoldRelease.AfterTrainClears) {
+			watchOccupations()
+			entry.forTrainSeen = world.isActive(release.trainId)
+			entry.latched = world.occupiesBlockBoundedBy(release.trainId, release.clearOfName)
+		}
+		holds[trainId] = entry
+		return HoldOutcome.Accepted
+	}
+
+	override fun releaseHold(trainId: String): HoldOutcome {
+		if (trainId !in holds) {
+			return HoldOutcome.Refused(Denial.Plain(DenialCode.NO_ROUTE_HELD, "Train '$trainId' is not held"))
+		}
+		end(trainId)
+		return HoldOutcome.Accepted
+	}
+
+	override fun evaluateHolds() {
+		if (holds.isEmpty()) return
+		val due = holds.filter { (train, hold) -> !world.isActive(train) || isDue(hold) }.keys
+		due.forEach(::end)
+	}
+
+	override fun hasHeldTrainWithoutRoute(): Boolean =
+		holds.isNotEmpty() && holds.keys.any { world.isActive(it) && !world.hasRouteAhead(it) }
+
+	private fun isDue(hold: Hold): Boolean =
+		when (val release = hold.release) {
+			is HoldRelease.AtSimTime -> world.simTime() >= release.simTime
+			HoldRelease.OnRelease -> false
+			is HoldRelease.AfterTrainClears -> {
+				val forTrain = release.trainId
+				val active = world.isActive(forTrain)
+				if (active && world.occupiesBlockBoundedBy(forTrain, release.clearOfName)) hold.latched = true
+				val exited = hold.forTrainSeen && !active
+				hold.forTrainSeen = hold.forTrainSeen || active
+				exited || (hold.latched && !world.holdsBlockBoundedBy(forTrain, release.clearOfName))
+			}
+		}
+
+	private fun end(trainId: String) {
+		val hold = holds.remove(trainId) ?: return
+		val before = hold.aspectBefore
+		if (before != null && before != Signal.STOP && world.isActive(trainId) && world.hasRouteAhead(trainId)) {
+			world.setAspect(hold.signal, before, trainId)
+		}
+	}
+
+	/** Subscribes the latch to the block-entry events, once, on the first give-way hold. */
+	private fun watchOccupations() {
+		if (watching) return
+		watching = true
+		world.watchOccupations { train, boundaryNames ->
+			holds.values.forEach { hold ->
+				val release = hold.release
+				if (release is HoldRelease.AfterTrainClears &&
+					release.trainId == train &&
+					release.clearOfName in boundaryNames
+				) {
+					hold.latched = true
+				}
+			}
+		}
+	}
+
+	private fun dropped(detail: String): HoldOutcome =
+		HoldOutcome.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, detail))
+}

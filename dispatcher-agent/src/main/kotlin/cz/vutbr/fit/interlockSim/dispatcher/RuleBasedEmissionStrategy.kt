@@ -233,7 +233,7 @@ class RuleBasedEmissionStrategy(
 			// treats as "nothing to do" rather than "timeout" (only null triggers TIMEOUT_NOOP).
 			DispatchDecision.NoAction -> null
 
-			// Any other subtype (HoldTrain, SetSignalAspect, SetSwitchPosition, ReleaseRoute, RequestRoute)
+			// Any other subtype (SetSignalAspect, SetSwitchPosition, ReleaseRoute, RequestRoute)
 			// is outside the rule-based dispatcher's output vocabulary — ignore.
 			else -> null
 		}

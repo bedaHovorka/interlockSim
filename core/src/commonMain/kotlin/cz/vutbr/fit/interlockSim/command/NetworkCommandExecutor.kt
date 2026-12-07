@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.command
 
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.ReleasedRouteState
 import cz.vutbr.fit.interlockSim.ports.RouteRecheck
@@ -30,15 +31,16 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * | `ReleaseTrainRoutes` (V1) | [NetworkActuatorPort.releaseRouteDetailed] |
  * | `ReleaseRoute` | [NetworkActuatorPort.releaseRouteById]; a route that went or was entered between N and D is `PRECONDITION_CHANGED` |
  * | `AdmitTrain` | [admitTrain] |
- * | `Hold` for a duration (today's `HoldTrain`) | [TrainLifecyclePort.holdTrain], unchanged |
+ * | `Hold` | [TrainLifecyclePort.hold] with its release (#1483) |
+ * | `ReleaseHold` | [TrainLifecyclePort.releaseHold] (#1483) |
  * | `SetSwitch` | refused `CONFLICT` when [switchConditions] reads it locked, occupied or flank-protected; else [NetworkActuatorPort.setSwitchPosition]. Without a reader it is refused `CONFLICT`: a move that cannot be checked against the ADR's conditions is not made |
  *
- * Refused until their leaf lands, changing nothing: the give-way and emergency holds and `ReleaseHold` (the
- * hold table, #1483), `RenewRoute` (no kernel renew yet) and a restricting command in the routing queue
- * (the emergency channel, #1484).
+ * Refused until their leaf lands, changing nothing: `RenewRoute` (no kernel renew yet) and a restricting
+ * command in the routing queue (the emergency channel, #1484). Without a [trainLifecyclePort] a `Hold` is
+ * [CommitResult.NoTrainLifecyclePort] and a `ReleaseHold` is refused `NO_ROUTE_HELD`: nothing is held.
  *
  * @param admitTrain admits a queued train (`ShuntingLoop.approveQueuedTrain`)
- * @param trainLifecyclePort the hold port; `null` for an arm without one, as today
+ * @param trainLifecyclePort the hold port; `null` for an arm without one
  * @param switchConditions the live switch reading `SetSwitch` is refused on. Every arm wiring builds
  *   [EnvironmentSwitchConditions]; without a reader `SetSwitch` is refused (the port alone checks only the
  *   lock, so an occupied, unlocked switch could otherwise be thrown)
@@ -80,8 +82,7 @@ class NetworkCommandExecutor(
 				CommitResult.Admitted
 			}
 			is LowLevelCommand.Hold -> hold(command)
-			is LowLevelCommand.ReleaseHold ->
-				refused(DenialCode.NO_ROUTE_HELD, "No hold to release: train '${command.train}' is not held")
+			is LowLevelCommand.ReleaseHold -> releaseHold(command)
 			is LowLevelCommand.RenewRoute ->
 				refused(DenialCode.DROPPED_INVALID, "Route ${command.routeId} cannot be renewed: no kernel renewal yet")
 			is LowLevelCommand.SetSwitch -> setSwitch(command)
@@ -116,15 +117,21 @@ class NetworkCommandExecutor(
 	}
 
 	private fun hold(command: LowLevelCommand.Hold): CommitResult {
-		val release = command.release
-		if (release !is HoldRelease.ForDuration) {
-			return refused(
-				DenialCode.DROPPED_INVALID,
-				"A hold of train '${command.train}' released by $release needs the hold table, which is not there yet"
-			)
-		}
 		val port = trainLifecyclePort ?: return CommitResult.NoTrainLifecyclePort
-		return CommitResult.HoldRequested(port.holdTrain(command.train, release.seconds))
+		return when (val outcome = port.hold(command.train, command.release)) {
+			HoldOutcome.Accepted -> CommitResult.Held
+			is HoldOutcome.Refused -> CommitResult.Refused(outcome.denial)
+		}
+	}
+
+	private fun releaseHold(command: LowLevelCommand.ReleaseHold): CommitResult {
+		val port =
+			trainLifecyclePort
+				?: return refused(DenialCode.NO_ROUTE_HELD, "No hold to release: train '${command.train}' is not held")
+		return when (val outcome = port.releaseHold(command.train)) {
+			HoldOutcome.Accepted -> CommitResult.Done
+			is HoldOutcome.Refused -> CommitResult.Refused(outcome.denial)
+		}
 	}
 
 	private fun setSwitch(command: LowLevelCommand.SetSwitch): CommitResult {
