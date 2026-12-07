@@ -171,6 +171,16 @@ class TrainLifecyclePortHoldReleaseTest {
 	}
 
 	@Test
+	fun `a released hold gives the signal the aspect of the route set now`() {
+		world.continuationAspects["S1"] = Signal.S40
+		port.hold("T1", HoldRelease.OnRelease)
+
+		port.releaseHold("T1")
+
+		assertThat(world.aspects["S1"], name = "the route's aspect, not the FREE of install").isEqualTo(Signal.S40)
+	}
+
+	@Test
 	fun `a released hold does not clear the signal again when the route is gone`() {
 		port.hold("T1", HoldRelease.AtSimTime(104.0))
 		world.withRouteAhead -= "T1"

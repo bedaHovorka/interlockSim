@@ -37,8 +37,15 @@ import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
  * - `OnRelease`: never by itself; only [releaseHold] ends it.
  * - A held train that exits leaves the table.
  *
- * When a hold ends the signal is cleared again, to the aspect it showed at install, if the train's route is
- * still set. No new kDisco process, wait or scheduled event is added, and with an empty table [evaluateHolds]
+ * **End.** The aspect the signal showed at install is never written back: the route may have been cancelled
+ * or replaced during the hold. When the signal showed a proceed aspect at install, the end asks
+ * [HoldWorld.reclearForRoute] to clear it from the route set now: only a reserved path of the train that
+ * starts at the signal gives it an aspect, the one the route-setting rule gives that path, recorded as cleared
+ * for the train. With no such path (the continuation was cancelled, even with approach blocks still reserved)
+ * the signal stays at STOP and nothing is recorded; a route set later clears it the normal way. A signal that
+ * showed STOP at install is left at STOP: the hold took no proceed aspect away.
+ *
+ * No new kDisco process, wait or scheduled event is added, and with an empty table [evaluateHolds]
  * reads and writes nothing, so a run with no hold is unchanged (#895). Not in this class yet: the check that
  * keeps a held signal from being cleared by another path (`ClearedSignalLedger`, #1484) and the hold-aware
  * path-wait horizon of the train (R24).
@@ -72,7 +79,7 @@ class DefaultTrainLifecyclePort internal constructor(
 	private class Hold(
 		val release: HoldRelease,
 		val signal: String,
-		val aspectBefore: Signal?
+		val proceedAtInstall: Boolean
 	) {
 		var latched: Boolean = false
 		var forTrainSeen: Boolean = false
@@ -100,9 +107,9 @@ class DefaultTrainLifecyclePort internal constructor(
 			}
 		if (refusal != null) return dropped(refusal)
 		val signal = world.holdSignalOf(trainId) ?: return dropped("Train '$trainId' has no signal left ahead")
-		val aspectBefore = world.aspectOf(signal)
+		val proceedAtInstall = world.aspectOf(signal)?.isAllowing() == true
 		if (!world.setAspect(signal, Signal.STOP, trainId)) return dropped("Signal '$signal' cannot show STOP")
-		val entry = Hold(release, signal, aspectBefore)
+		val entry = Hold(release, signal, proceedAtInstall)
 		if (release is HoldRelease.AfterTrainClears) {
 			watchOccupations()
 			entry.forTrainSeen = world.isActive(release.trainId)
@@ -143,12 +150,14 @@ class DefaultTrainLifecyclePort internal constructor(
 			}
 		}
 
+	/**
+	 * Ends the hold of [trainId]. The aspect is derived from the route set now ([HoldWorld.reclearForRoute]),
+	 * never restored from install: a cancelled continuation leaves the signal at STOP, a replacement route
+	 * gets its own aspect.
+	 */
 	private fun end(trainId: String) {
 		val hold = holds.remove(trainId) ?: return
-		val before = hold.aspectBefore
-		if (before != null && before != Signal.STOP && world.isActive(trainId) && world.hasRouteAhead(trainId)) {
-			world.setAspect(hold.signal, before, trainId)
-		}
+		if (hold.proceedAtInstall && world.isActive(trainId)) world.reclearForRoute(trainId, hold.signal)
 	}
 
 	/** Subscribes the latch to the block-entry events, once, on the first give-way hold. */

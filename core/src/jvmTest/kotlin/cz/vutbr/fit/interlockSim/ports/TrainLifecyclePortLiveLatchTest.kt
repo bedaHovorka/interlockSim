@@ -66,6 +66,11 @@ class TrainLifecyclePortLiveLatchTest : PathReservationServiceTestBase() {
 				}
 
 				override fun hasRouteAhead(train: String): Boolean = true
+
+				override fun reclearForRoute(
+					train: String,
+					signal: String
+				): Boolean = setAspect(signal, Signal.FREE, train)
 			}
 		port = DefaultTrainLifecyclePort(world, { TranslatorFixtures.snapshot() }, { TranslatorFixtures.routeTable })
 
@@ -98,7 +103,7 @@ class TrainLifecyclePortLiveLatchTest : PathReservationServiceTestBase() {
 		port.evaluateHolds()
 
 		assertThat(port.isHeld(HELD_TRAIN)).isFalse()
-		assertThat(aspectWrites, name = "STOP at install, the aspect before at the end")
+		assertThat(aspectWrites, name = "STOP at install, the route's aspect at the end")
 			.isEqualTo(listOf(HOLD_SIGNAL to Signal.STOP, HOLD_SIGNAL to Signal.FREE))
 	}
 

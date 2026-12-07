@@ -10,10 +10,14 @@
 package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.PathResult
+import cz.vutbr.fit.interlockSim.context.navigation.extractUniqueBlocks
+import cz.vutbr.fit.interlockSim.context.navigation.semaphoreFacesNextBlockOrOpen
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.sim.Train
 import cz.vutbr.fit.interlockSim.sim.events.BlockEvent
 import cz.vutbr.fit.interlockSim.sim.separatorName
@@ -60,6 +64,21 @@ internal interface HoldWorld {
 
 	/** Whether [train] holds a reserved block it does not occupy yet: its route ahead is set. */
 	fun hasRouteAhead(train: String): Boolean
+
+	/**
+	 * Clears [signal] again for [train] at the end of a hold, by the route-setting rule and from the route set
+	 * NOW: only when [train] holds a reserved path that starts at [signal] (`findReservedPathForTrain`) and the
+	 * signal faces that path's first block, it gets the aspect the route-setting code gives a route start
+	 * (`RouteSignalConfigurator`: `configureSemaphoreSignal` for that block) and is recorded as cleared for
+	 * [train]. Otherwise it is left as it is (STOP) and nothing is recorded: an approach block still reserved
+	 * is not a route through [signal].
+	 *
+	 * @return whether [signal] shows a proceed aspect for [train] afterwards
+	 */
+	fun reclearForRoute(
+		train: String,
+		signal: String
+	): Boolean
 
 	/**
 	 * Subscribes [onOccupied] to every entry of a train into a block: the entering train and the names of the block's
@@ -142,6 +161,32 @@ internal class EnvHoldWorld(
 
 	override fun hasRouteAhead(train: String): Boolean =
 		allBlocks.any { it.getState() == TrackFacility.State.RESERVED && it.trainName == train }
+
+	/**
+	 * The route-start rule of `RouteSignalConfigurator.configureStartSignal`, composed from the same shared
+	 * pieces: the facing test [semaphoreFacesNextBlockOrOpen], the aspect of
+	 * [SimulationEnvironment.configureSemaphoreSignal] for the path's first block (its speed limit from the
+	 * signal) and the cleared-signal ledger entry (the actuator's attributed `setSignalAspect`, which records
+	 * through `PathReservationService.recordExternalClearedSemaphore` into the same ledger the configurator
+	 * writes). The path is the one the train itself would follow from the signal
+	 * (`TrainNavigationService.findReservedPathForTrain`): every block of it reserved for the train, up to the
+	 * next signal.
+	 */
+	override fun reclearForRoute(
+		train: String,
+		signal: String
+	): Boolean {
+		val semaphore = signalsByName[signal] ?: return false
+		val navigation = env.getRoutingServices().getTrainNavigationService()
+		val path = (navigation.findReservedPathForTrain(train, semaphore) as? PathResult.Available)?.path ?: return false
+		val firstBlock = extractUniqueBlocks(path.filterIsInstance<TrackSection>()).firstOrNull() ?: return false
+		if (!semaphoreFacesNextBlockOrOpen(env, semaphore, firstBlock)) return false
+		env.configureSemaphoreSignal(semaphore, firstBlock)
+		val aspect = semaphore.signal
+		// The attributed write of the aspect just set changes nothing on the signal (its direction stays) and
+		// records it as cleared for the train in the ledger.
+		return aspect.isAllowing() && actuator.setSignalAspect(signal, aspect, train)
+	}
 
 	/**
 	 * Listens on [env]'s block-event bus ([SimulationEnvironment.addBlockEventListener]), where

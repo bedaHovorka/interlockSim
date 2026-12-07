@@ -18,7 +18,9 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
  * - [signalAhead]: each train's hold signal;
  * - [aspects]: the signals' aspects; [aspectWrites] records every write;
  * - [occupying] and [holding]: per train, the points bounding a block it occupies, or occupies or reserves;
- * - [withRouteAhead]: the trains with a reserved block ahead.
+ * - [withRouteAhead]: the trains with a reserved block ahead; here also the trains whose reserved route runs on
+ *   through their hold signal, so [reclearForRoute] clears it to [continuationAspects] (default FREE). A test of
+ *   the release over a cancelled or replaced route needs the real blocks: `TrainLifecyclePortReleaseRouteTest`.
  */
 internal class FakeHoldWorld(
 	var time: Double = 0.0
@@ -30,6 +32,7 @@ internal class FakeHoldWorld(
 	val occupying = mutableMapOf<String, MutableSet<String>>()
 	val holding = mutableMapOf<String, MutableSet<String>>()
 	val withRouteAhead = mutableSetOf<String>()
+	val continuationAspects = mutableMapOf<String, Signal>()
 	var reads: Int = 0
 	private val watchers = mutableListOf<(String, Set<String>) -> Unit>()
 
@@ -108,6 +111,15 @@ internal class FakeHoldWorld(
 	override fun hasRouteAhead(train: String): Boolean {
 		reads++
 		return train in withRouteAhead
+	}
+
+	override fun reclearForRoute(
+		train: String,
+		signal: String
+	): Boolean {
+		reads++
+		if (train !in withRouteAhead) return false
+		return setAspect(signal, continuationAspects[signal] ?: Signal.FREE, train)
 	}
 
 	override fun watchOccupations(onOccupied: (train: String, boundaryNames: Set<String>) -> Unit) {
