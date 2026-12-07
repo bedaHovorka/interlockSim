@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
+import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val logger = KotlinLogging.logger {}
@@ -75,12 +76,13 @@ private val logger = KotlinLogging.logger {}
 class DefaultTrainLifecyclePort internal constructor(
 	private val world: HoldWorld,
 	private val snapshotSource: () -> DispatchLoopSnapshot,
-	private val routeTable: () -> RouteTable
+	private val routeTable: () -> RouteTable,
+	runs: SimulationEnvironment? = null
 ) : TrainLifecyclePort,
 	TrainHoldEvaluator {
 	/**
 	 * The port of [loop] over [env]: the loop's approved trains and its published snapshot, and [actuator] for
-	 * the signal writes.
+	 * the signal writes. Its hold state is per run of [env] ([forgetRun] at every `RunEnded`).
 	 *
 	 * @param routeTable the #1471 route table of the far-side rule; empty until a producer builds it
 	 */
@@ -89,7 +91,13 @@ class DefaultTrainLifecyclePort internal constructor(
 		loop: ShuntingLoop,
 		routeTable: () -> RouteTable = { RouteTable.EMPTY },
 		actuator: NetworkActuatorPort = DefaultNetworkActuatorPort(env)
-	) : this(EnvHoldWorld(env, loop::getApprovedTrains, actuator), loop::latestDispatchLoopSnapshot, routeTable)
+	) : this(EnvHoldWorld(env, loop::getApprovedTrains, actuator), loop::latestDispatchLoopSnapshot, routeTable, env)
+
+	init {
+		// Per run, like the routing run and the command-stream capture: a GUI Stop and Start runs the same context
+		// and loop again. Registered at wiring, before the first run(), so it is delivered at every run's end.
+		runs?.onRunEnded { forgetRun() }
+	}
 
 	private class Hold(
 		val release: HoldRelease,
@@ -199,7 +207,20 @@ class DefaultTrainLifecyclePort internal constructor(
 		}
 	}
 
-	/** Subscribes the latch to the block-entry events, once, on the first give-way hold. */
+	/**
+	 * Forgets the ended run's holds and drops the latch subscription (Issue #1483), on the simulation thread at
+	 * `RunEnded`: a hold never outlives its run, and the next run's first give-way hold subscribes afresh, so no
+	 * listener accumulates. No signal is touched: the run is over, and its signals are not this port's to clear.
+	 */
+	internal fun forgetRun() {
+		holds.clear()
+		if (watching) {
+			world.stopWatchingOccupations()
+			watching = false
+		}
+	}
+
+	/** Subscribes the latch to the block-entry events, once per run, on its first give-way hold. */
 	private fun watchOccupations() {
 		if (watching) return
 		watching = true

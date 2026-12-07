@@ -228,6 +228,20 @@ class TrainLifecyclePortHoldReleaseTest {
 	}
 
 	@Test
+	fun `a run end forgets the holds and the latch subscription and leaves the signal as it is`() {
+		giveWay()
+		val writes = world.aspectWrites.toList()
+
+		port.forgetRun()
+
+		assertThat(port.isHeld("T1"), name = "held after the run end").isFalse()
+		assertThat(world.watcherCount, name = "latch subscriptions after the run end").isEqualTo(0)
+		assertThat(world.aspectWrites, name = "no signal write at the run end").isEqualTo(writes)
+		assertThat(giveWay(), name = "the next run's hold").isEqualTo(HoldOutcome.Accepted)
+		assertThat(world.watcherCount, name = "latch subscriptions in the next run").isEqualTo(1)
+	}
+
+	@Test
 	fun `a held train that exits leaves the hold table`() {
 		port.hold("T1", HoldRelease.OnRelease)
 

@@ -36,6 +36,9 @@ internal class FakeHoldWorld(
 	var reads: Int = 0
 	private val watchers = mutableListOf<(String, Set<String>) -> Unit>()
 
+	/** How many latch subscriptions are live now. */
+	val watcherCount: Int get() = watchers.size
+
 	/** Moves [train] onto a block bounded by [points]: it occupies and holds it. */
 	fun onto(
 		train: String,
@@ -124,5 +127,9 @@ internal class FakeHoldWorld(
 
 	override fun watchOccupations(onOccupied: (train: String, boundaryNames: Set<String>) -> Unit) {
 		watchers += onOccupied
+	}
+
+	override fun stopWatchingOccupations() {
+		watchers.clear()
 	}
 }

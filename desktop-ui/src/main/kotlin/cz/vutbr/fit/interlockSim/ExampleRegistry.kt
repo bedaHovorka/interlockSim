@@ -1301,9 +1301,9 @@ class ExampleRegistry {
 	 * The hold port of the agent stack on [loop] (Issue #1483, ADR part 2 §2.5), installed as the loop's hold
 	 * evaluator. No arm holds a train yet, so its hold table stays empty and the evaluation is a no-op.
 	 *
-	 * TODO(SP9 (b)): the port gets `RouteTable.EMPTY` until the producer of the agent stack's route table lands, so
-	 * until then a give-way hold is refused at D unless its point is the end of one of X's live routes or lies
-	 * between two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.command.translate.forTrainWillPass]).
+	 * Open point: the port gets `RouteTable.EMPTY` until the hold producer (SP9 (b), #1484) supplies a table; until
+	 * then a give-way hold is refused at D unless its point is the end of one of X's live routes or lies between
+	 * two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.command.translate.forTrainWillPass]).
 	 */
 	private fun holdPortOf(
 		context: DefaultSimulationContext,

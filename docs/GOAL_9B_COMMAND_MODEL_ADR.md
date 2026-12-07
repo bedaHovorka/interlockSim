@@ -710,13 +710,42 @@ changes and are not listed here.
   `DispatchTickLoop` family in #1440 (amended by the #1483 revision of 2026-11-29, see §1). The rule-based arms
   leave the queue here, through `DirectDecisionHandOff` (`RuleBasedArmLeavesActuatorCommandQueueTest`).
   *As built:* `TrainLifecyclePort` is `hold(trainId, release): HoldOutcome` and `releaseHold(trainId)`, no
-  longer a `fun interface`; the production class is `DefaultTrainLifecyclePort` in `ports`, wired into
-  `wireSynchronousDispatcher` and the agent stack's `DispatchDecisionApplier` and installed as
+  longer a `fun interface`. The production class is `DefaultTrainLifecyclePort` in `ports`. Every wiring that
+  carries out commands builds it on its own actuator, passes it to its executor and installs it as
   `ShuntingLoop.holdEvaluator` (the `TrainHoldEvaluator` that `ShuntingLoop.iteration` calls after
-  `expireStaleReservations`). The transitional `HighLevelCommand.HoldFor` and `HoldRelease.ForDuration` are
-  removed; the timed form is `AtSimTime(t_D + d)`. The far-side rule is `HoldTranslation`'s
-  `forTrainWillPass`, asked at O and N by the translator and at D by the port. Not yet in it: the
-  `ClearedSignalLedger` check (#1484) and the hold-aware path-wait horizon (R24).
+  `expireStaleReservations`):
+  - `wireSynchronousDispatcher` (the `*Sync` examples and fast-sim);
+  - `wireInlineCommandSource` (the scripted CI twin of the LLM arm);
+  - the lagged test seam of `:core-test`, `wireLaggedCommandSource`, and its replay, `LaggedReplayRuns`;
+  - the agent stack, through `ExampleRegistry.holdPortOf`, for its `DispatchDecisionApplier`.
+
+  The transitional `HighLevelCommand.HoldFor` and `HoldRelease.ForDuration` are removed; the timed form is
+  `AtSimTime(t_D + d)`. The far-side rule is `HoldTranslation`'s `forTrainWillPass`, asked at O and N by the
+  translator and at D by the port. It reads X's live routes from X's tail: the end of a route, the start of a
+  route X has not entered, and `RouteReading.innerPointNames`, the named points between two blocks a route still
+  holds. The route-table chain search is a breadth-first search over (node, passed) states.
+
+  **How a hold ends.** The aspect the hold signal S showed at install is never written back: the route through
+  S may have been cancelled or replaced during the hold. When S showed a proceed aspect at install, the end
+  clears S again from the route set now (`HoldWorld.reclearForRoute`). S gets an aspect only when the train holds
+  a reserved path that starts at S (`TrainNavigationService.findReservedPathForTrain`). The aspect is the one
+  the route-start rule gives that path: the facing test `semaphoreFacesNextBlockOrOpen`, then
+  `configureSemaphoreSignal` for the path's first block. The actuator's attributed `setSignalAspect` records it
+  as cleared for the train. This happens only while S is still the train's hold signal (`Train.nextSemaphore()`).
+  A train that has passed S can still hold a path from S, because it occupies the blocks beyond, so S is not
+  cleared behind its head. With no such path S stays at STOP (logged at WARN) until a route is set through it or
+  the #1485 trigger ends the run. A signal that showed STOP at install, or one the train has passed, is left as
+  it is.
+
+  **Latch channel.** The latch listens on `SimulationEnvironment.addBlockEventListener` (the block-event bus,
+  where `Train.Front` fires every block entry), not on the occupancy listener that the §2.5 text names: that
+  channel carries reservations and releases only, no entries.
+
+  **Per run.** The port is subscribed to the context's `RunEnded`. At every run end it forgets its holds and
+  drops its latch subscription, so a GUI Stop and Start on the same context starts with an empty table. A run
+  end touches no signal.
+
+  Not yet in it: the `ClearedSignalLedger` check (#1484) and the hold-aware path-wait horizon (R24).
 - **#1484:** the drain order (emergency queue first, at every drain) and the five emergency tests of §4.
 - **#1485:** the margin, the grace period and the end-run mechanism, under the injected-seam rule (§7).
 - **#1440 (SP6):** the non-modal rewrite of `SemiAutoApprovalGateway` and `SemiAutoApprovalDialog`.

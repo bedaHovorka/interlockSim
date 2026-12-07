@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.sim.Train
 import cz.vutbr.fit.interlockSim.sim.events.BlockEvent
+import cz.vutbr.fit.interlockSim.sim.events.BlockEventListener
 import cz.vutbr.fit.interlockSim.sim.separatorName
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 
@@ -89,10 +90,13 @@ internal interface HoldWorld {
 
 	/**
 	 * Subscribes [onOccupied] to every entry of a train into a block: the entering train and the names of the block's
-	 * ends. Called at most once per port, on the first give-way hold, so a run with no such hold subscribes
+	 * ends. Called at most once per run of a port, on its first give-way hold, so a run with no such hold subscribes
 	 * nothing.
 	 */
 	fun watchOccupations(onOccupied: (train: String, boundaryNames: Set<String>) -> Unit)
+
+	/** Drops the subscription of [watchOccupations], at the end of a run; nothing when there is none. */
+	fun stopWatchingOccupations()
 }
 
 /**
@@ -135,6 +139,9 @@ internal class EnvHoldWorld(
 			.filter { it.name.isNotBlank() }
 			.associateBy { it.name }
 	}
+
+	/** The latch subscription of the current run, or `null` (per run: [stopWatchingOccupations] drops it). */
+	private var occupationListener: BlockEventListener? = null
 
 	private fun train(name: String): Train? = activeTrains().firstOrNull { it.name == name && !it.terminated() }
 
@@ -204,16 +211,24 @@ internal class EnvHoldWorld(
 	 * this subscription is made lazily, on the first give-way hold.
 	 */
 	override fun watchOccupations(onOccupied: (train: String, boundaryNames: Set<String>) -> Unit) {
-		env.addBlockEventListener { event ->
-			if (event is BlockEvent.OccupancySet) {
-				onOccupied(
-					event.occupant.name,
-					event.block
-						.ends()
-						.mapNotNull(::separatorName)
-						.toSet()
-				)
+		val listener =
+			BlockEventListener { event ->
+				if (event is BlockEvent.OccupancySet) {
+					onOccupied(
+						event.occupant.name,
+						event.block
+							.ends()
+							.mapNotNull(::separatorName)
+							.toSet()
+					)
+				}
 			}
-		}
+		occupationListener = listener
+		env.addBlockEventListener(listener)
+	}
+
+	override fun stopWatchingOccupations() {
+		occupationListener?.let(env::removeBlockEventListener)
+		occupationListener = null
 	}
 }
