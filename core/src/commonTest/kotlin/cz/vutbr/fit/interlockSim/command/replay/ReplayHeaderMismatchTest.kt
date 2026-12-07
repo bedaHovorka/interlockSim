@@ -1,0 +1,128 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B (#1482): test (d), a header mismatch refuses the replay.
+ */
+package cz.vutbr.fit.interlockSim.command.replay
+
+import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
+import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
+import cz.vutbr.fit.interlockSim.command.LowLevelDrain
+import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
+import cz.vutbr.fit.interlockSim.sim.Generator
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
+import cz.vutbr.fit.interlockSim.testutil.LaggedReplayRuns
+import cz.vutbr.fit.interlockSim.testutil.NetworkResources
+import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
+import org.koin.core.component.get
+import kotlin.test.Test
+
+/**
+ * Test (d) of Issue #1482: before a replay starts it checks every header field against the running build; a
+ * mismatch refuses the replay with an English message that names the field, and nothing is compared.
+ */
+class ReplayHeaderMismatchTest : CommonKoinTestBase() {
+	private var contextsCreated = 0
+
+	private val runs =
+		LaggedReplayRuns(
+			newContext = {
+				contextsCreated++
+				CommonTestFixtures.parseSimulationContext(NetworkResources.VYHYBNA_XML, get()).tracked()
+			},
+			networkXml = NetworkResources.VYHYBNA_XML
+		)
+
+	private val running = runs.runningHeader()
+
+	@Test
+	fun `the running header carries the build's values`() {
+		assertThat(running.dtMax).isEqualTo(Generator.DT_MAX)
+		assertThat(running.schemaVersion).isEqualTo(RunRecordJsonWriter.SCHEMA_VERSION)
+		assertThat(running.stalenessBound).isEqualTo(LowLevelDrain.STALENESS_BOUND_STEPS)
+		assertThat(running.kdiscoVersion).isEqualTo(KDISCO_VERSION)
+		assertThat(running.networkFileHash).isEqualTo(ReplayHeader.networkFileHash(NetworkResources.VYHYBNA_XML))
+		assertThat(running.firstMismatch(running)).isNull()
+	}
+
+	@Test
+	fun `a recording made with another DT_MAX is refused naming Generator DT_MAX`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val created = contextsCreated
+		val tampered = recording.copy(header = recording.header.copy(dtMax = Generator.DT_MAX * 2))
+
+		val verdict = runs.replay(tampered)
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		val mismatch = (verdict as ReplayVerdict.Refused).mismatch
+		assertThat(mismatch.field).isEqualTo("Generator.DT_MAX")
+		assertThat(verdict.message).contains("Replay refused: the recording's Generator.DT_MAX is 0.002")
+		assertThat(verdict.message).contains("nothing was compared")
+		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
+	}
+
+	@Test
+	fun `a recording of another network file is refused naming the network file hash`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val otherNetwork = ReplayHeader.networkFileHash(NetworkResources.VYHYBNA_XML + " ")
+
+		val verdict = runs.replay(recording.copy(header = recording.header.copy(networkFileHash = otherNetwork)))
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		assertThat((verdict as ReplayVerdict.Refused).mismatch.field).isEqualTo("networkFileHash")
+		assertThat(verdict.message.startsWith("Replay refused: the recording's networkFileHash is $otherNetwork")).isTrue()
+	}
+
+	@Test
+	fun `every header field is checked`() {
+		val mismatches =
+			listOf(
+				running.copy(schemaVersion = running.schemaVersion - 1),
+				running.copy(kdiscoVersion = "0.0.1"),
+				running.copy(seed = running.seed + 1),
+				running.copy(dtMax = 1.0),
+				running.copy(networkFileHash = "fnv1a64:0"),
+				running.copy(controlStepSimSeconds = 1.0),
+				running.copy(stalenessBound = running.stalenessBound + 1)
+			).map { it.firstMismatch(running)?.field }
+
+		assertThat(mismatches).isEqualTo(
+			listOf("schemaVersion", "kdiscoVersion", "seed", "Generator.DT_MAX", "networkFileHash", "controlStepSimSeconds", "K")
+		)
+	}
+
+	@Test
+	fun `the control step of the header is the one a shuntingLoop run takes`() {
+		val stamps = mutableListOf<Pair<Long, Double>>()
+		val recording =
+			runs.record(
+				HighLevelCommandSource { observation ->
+					stamps += observation.tick to observation.snapshot.simTime
+					emptyList()
+				},
+				lag = 0
+			)
+
+		val steps = stamps.zipWithNext { (_, earlier), (_, later) -> later - earlier }.distinct()
+
+		assertThat(steps, name = "simulated seconds between published ticks")
+			.isEqualTo(listOf(ReplayHeader.CONTROL_STEP_SIM_SECONDS))
+		assertThat(recording.header.controlStepSimSeconds).isEqualTo(ReplayHeader.CONTROL_STEP_SIM_SECONDS)
+	}
+
+	@Test
+	fun `the network file hash is FNV-1a 64 of the UTF-8 text`() {
+		assertThat(ReplayHeader.networkFileHash("")).isEqualTo("fnv1a64:cbf29ce484222325")
+		assertThat(ReplayHeader.networkFileHash("a")).isEqualTo("fnv1a64:af63dc4c8601ec8c")
+	}
+}

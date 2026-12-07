@@ -1,0 +1,193 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.command.replay
+
+import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
+
+/**
+ * The railway outcome a replay must reproduce byte for byte (Issue #1482):
+ *
+ * - [events], the canonical event list ([RailwayEvent]);
+ * - [figures], the run record's railway figures, its end cause (`classification`) and end time included, by
+ *   name in a fixed order, every train named by its generation ordinal;
+ * - [exits], each train's exit InOut and time;
+ * - [authorCounters], the drained commands per author.
+ *
+ * Wall times (the run record's performance row), latencies, tokens, run id, jar and host are not part of it.
+ *
+ * @since Issue #1482 (Goal 9B SP5.9)
+ */
+data class ReplayOutcome(
+	val events: List<RailwayEvent>,
+	val figures: Map<String, String>,
+	val exits: List<TrainExit>,
+	val authorCounters: Map<String, Long>
+) {
+	companion object {
+		/** The outcome [log] recorded, with the figures of [record] (`null` when the run delivered no run end). */
+		fun of(
+			log: RailwayEventLog,
+			record: RunRecord?
+		): ReplayOutcome =
+			ReplayOutcome(
+				events = log.events(),
+				figures = record?.let { figuresOf(it, log::ordinalName) } ?: mapOf(NO_RUN_RECORD to "true"),
+				exits = log.exits(),
+				authorCounters = log.commitsByAuthor()
+			)
+
+		/** The figure name of a run that delivered no run record. */
+		const val NO_RUN_RECORD: String = "noRunRecord"
+
+		/** The railway figures of [record], every train name passed through [train]; no wall time. */
+		fun figuresOf(
+			record: RunRecord,
+			train: (String) -> String
+		): Map<String, String> =
+			linkedMapOf(
+				"journeysCompleted" to record.journeysCompleted.toString(),
+				"trainsEntered" to record.trainsEntered.toString(),
+				"trainsExited" to record.trainsExited.toString(),
+				"wrongExits" to record.wrongExits.toString(),
+				"maxConcurrentTrains" to record.maxConcurrentTrains.toString(),
+				"blockTransitions" to record.blockTransitions.toString(),
+				"conflicts" to record.conflicts.toString(),
+				"failedReservations" to record.failedReservations.toString(),
+				"failedReservationsByKind" to record.failedReservationsByKind.entries.joinToString { "${it.key}=${it.value}" },
+				"unresolvedAtRunEnd" to record.unresolvedAtRunEnd.toString(),
+				"entryFailures" to record.entryFailures.toString(),
+				"entryFailuresByKind" to record.entryFailuresByKind.entries.joinToString { "${it.key}=${it.value}" },
+				"stall" to (
+					record.stall?.let { stall ->
+						"cycle=${stall.cycle.map(train)} knot=${stall.knot.map(train).sorted()} " +
+							"ticks=${stall.persistedTicks} at=${stall.simTime}"
+					} ?: ""
+				),
+				"expiredHoldingCount" to record.expiredHoldingCount.toString(),
+				"expiredTailCount" to record.expiredTailCount.toString(),
+				"staleReleaseCount" to record.staleReleaseCount.toString(),
+				"partialReleaseCount" to record.partialReleaseCount.toString(),
+				"capacityShownToDispatcher" to record.capacityShownToDispatcher.toString(),
+				"topologyCapacity" to record.topologyCapacity.toString(),
+				"unfinishedJourneys" to record.unfinishedJourneys.toString(),
+				"refusedEntriesAtRunEnd" to
+					record.refusedEntriesAtRunEnd.joinToString { "${train(it.trainId)}@${it.inOutName}:${it.kind}:${it.since}" },
+				"wholeHoldingExpiryActs" to record.wholeHoldingExpiryActs.toString(),
+				"tailExpiryActs" to record.tailExpiryActs.toString(),
+				"requestExpiryActs" to record.requestExpiryActs.toString(),
+				"classification" to record.classification.name,
+				"endTime" to record.endTime.toString(),
+				"endTimeReached" to record.endTimeReached.toString()
+			)
+	}
+}
+
+/**
+ * The first place two railway outcomes differ (Issue #1482): the part ([section]), the index in it, the field and
+ * the two values.
+ *
+ * @since Issue #1482 (Goal 9B SP5.9)
+ */
+data class ReplayDifference(
+	val section: String,
+	val index: Int,
+	val field: String,
+	val recorded: String,
+	val replayed: String
+) {
+	/** The difference as one English sentence. */
+	fun describe(): String =
+		"First difference in $section at index $index, field $field: recorded $recorded, replayed $replayed"
+}
+
+/**
+ * Compares a recorded and a replayed [ReplayOutcome] (Issue #1482): events by index and field, then the exits,
+ * the figures and the author counters. `simTime` is compared exactly.
+ *
+ * @since Issue #1482 (Goal 9B SP5.9)
+ */
+object ReplayComparator {
+	/** The section name of [ReplayOutcome.events]. */
+	const val EVENTS: String = "events"
+
+	/** The section name of [ReplayOutcome.exits]. */
+	const val EXITS: String = "exits"
+
+	/** The section name of [ReplayOutcome.figures]. */
+	const val FIGURES: String = "figures"
+
+	/** The section name of [ReplayOutcome.authorCounters]. */
+	const val AUTHORS: String = "authorCounters"
+
+	/** The field name of a list that is longer on one side. */
+	const val MISSING: String = "presence"
+
+	/** The first difference between [recorded] and [replayed], or `null` when they are equal. */
+	fun firstDifference(
+		recorded: ReplayOutcome,
+		replayed: ReplayOutcome
+	): ReplayDifference? =
+		listDifference(EVENTS, recorded.events, replayed.events, ::eventFields)
+			?: listDifference(EXITS, recorded.exits, replayed.exits, ::exitFields)
+			?: mapDifference(FIGURES, recorded.figures, replayed.figures)
+			?: mapDifference(AUTHORS, recorded.authorCounters, replayed.authorCounters)
+
+	private fun eventFields(event: RailwayEvent): List<Pair<String, String>> =
+		listOf(
+			"simTime" to event.simTime.toString(),
+			"kind" to event.kind.name,
+			"train" to event.train,
+			"element" to event.element,
+			"result" to event.result
+		)
+
+	private fun exitFields(exit: TrainExit): List<Pair<String, String>> =
+		listOf("train" to exit.train, "inOut" to exit.inOut, "simTime" to exit.simTime.toString())
+
+	private fun <T> listDifference(
+		section: String,
+		recorded: List<T>,
+		replayed: List<T>,
+		fields: (T) -> List<Pair<String, String>>
+	): ReplayDifference? {
+		for (index in 0 until maxOf(recorded.size, replayed.size)) {
+			val left = recorded.getOrNull(index)
+			val right = replayed.getOrNull(index)
+			if (left == null || right == null) {
+				return ReplayDifference(section, index, MISSING, describe(left, fields), describe(right, fields))
+			}
+			val difference =
+				fields(left).zip(fields(right)).firstOrNull { (a, b) -> a.second != b.second }
+			if (difference != null) {
+				return ReplayDifference(section, index, difference.first.first, difference.first.second, difference.second.second)
+			}
+		}
+		return null
+	}
+
+	private fun <T> describe(
+		item: T?,
+		fields: (T) -> List<Pair<String, String>>
+	): String = item?.let { fields(it).joinToString(prefix = "(", postfix = ")") { (_, value) -> value } } ?: "nothing"
+
+	private fun <V> mapDifference(
+		section: String,
+		recorded: Map<String, V>,
+		replayed: Map<String, V>
+	): ReplayDifference? {
+		val keys = (recorded.keys + replayed.keys).toList()
+		keys.forEachIndexed { index, key ->
+			val left = recorded[key]
+			val right = replayed[key]
+			if (left != right) return ReplayDifference(section, index, key, left.toString(), right.toString())
+		}
+		return null
+	}
+}

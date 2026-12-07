@@ -10,6 +10,8 @@
 package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
@@ -52,7 +54,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.assertPlannerPacingCompatible
 import cz.vutbr.fit.interlockSim.dispatcher.publish
+import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedReplayFeeder
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.routing.closeRunsAtRunEnd
 import cz.vutbr.fit.interlockSim.dispatcher.routing.withRoutingThread
@@ -62,6 +66,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
@@ -728,7 +733,8 @@ class ExampleRegistry {
 				loop,
 				pacingController,
 				plannerOverride = aiPlanner,
-				plannerTickSource = koogAdapter
+				plannerTickSource = koogAdapter,
+				stream = StreamSetup(ReplayHeader.running(traffic.seed, readExampleXml(xmlPath)), endTime.toDouble())
 			)
 			// Issue #847 cleanup pass: declare under the SimulationController supertype so
 			// Main.runExample() can retrieve and pass the SAME instance to context.run().
@@ -842,7 +848,8 @@ class ExampleRegistry {
 				loop,
 				scope.get<DelegatingSimulationController>(),
 				plannerOverride = aiPlanner,
-				plannerTickSource = koogAdapter
+				plannerTickSource = koogAdapter,
+				stream = StreamSetup(ReplayHeader.running(traffic.seed, readExampleXml(xmlPath)), endTime.toDouble())
 			)
 			setMainProcess(loop)
 		}
@@ -982,7 +989,10 @@ class ExampleRegistry {
 		// 1x mode), roughly halving GUI animation smoothness. The GUI is interactive and has no
 		// reproducibility requirement; #907 targets the 600 s headless measurement runs. Enabled
 		// only for the console/headless rule-based arm (NoOpSimulationController call site).
-		barrierControlStep: Boolean = false
+		barrierControlStep: Boolean = false,
+		// Issue #1482: the LLM arm's command stream (the replay header of the run) and, for a replay, the recording
+		// to re-simulate with no dispatcher thread. null for every other arm.
+		stream: StreamSetup? = null
 	) {
 		// Goal 10 dispatcher-cannot-approve-trains fix: resolve the SAME NetworkPerceptionPort /
 		// NetworkActuatorPort instances the Koin-scoped KoogAgentFactory uses for its tools,
@@ -1035,10 +1045,14 @@ class ExampleRegistry {
 		val runRecorder = context.scope.getOrNull<DispatcherRunRecorder>()
 		val actionOutcomeSink =
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
-		val idleWatchdog = plannerOverride?.let { idleWorkWatchdogOf(context) }
+		val replay = stream?.replay
+		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context) else null
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the ActuatorCommandQueue. Its cycles go
-		// through the routing thread and the low-level queue; every other arm keeps the inline translator.
-		val routed = plannerTickSource?.let { routedPipelineOf(context, loop) }
+		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
+		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
+		val routed = if (plannerTickSource != null || replay != null) routedPipelineOf(context, loop) else null
+		val capture = commandStreamCaptureOf(context, routed, stream)
+		val replayFeeder = replayFeederOf(context, routed, capture, replay)
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
 		// cannot honour the 2x real-time limit there. The AI console run passes
@@ -1079,6 +1093,8 @@ class ExampleRegistry {
 				snapshotSource = loop::latestDispatchLoopSnapshot,
 				// Issue #1480: the switch reading the executor refuses a produced SetSwitch on.
 				switchConditions = EnvironmentSwitchConditions(context),
+				// Issue #1482: every drained command of the routed path is a railway event of the recording.
+				commitObserver = capture?.let { it::onCommit } ?: {},
 				routed = routed
 			)
 		evictReservationsOnRelease(context, applier)
@@ -1161,6 +1177,8 @@ class ExampleRegistry {
 				// decisions for this tick before draining the queue. This is the same lock-step
 				// ordering the determinism-test runner uses (RuleBasedDispatcherDeterminismRunner:206-211).
 				barrierSemaphore?.acquireUninterruptibly()
+				// Issue #1482: a replay posts the recording's batches of this tick before the drain.
+				replayFeeder?.feed(loop.latestDispatchLoopSnapshot())
 				applier.onControlStep()
 				// After the applier, so a route requested this tick is not judged stale before it
 				// has had a single tick to be travelled.
@@ -1219,7 +1237,106 @@ class ExampleRegistry {
 					}
 			)
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
-		loop.agentDriverAction = withRoutingThread(routed) { driverLoop.run() }
+		// Issue #1482: a replay runs no dispatcher thread and no routing thread.
+		if (replay == null) loop.agentDriverAction = withRoutingThread(routed) { driverLoop.run() }
+	}
+
+	/**
+	 * The command stream of the run (Issue #1482): what an LLM run or its replay needs to record ([stream] given and
+	 * the routed path wired), declared in scope so the run end can persist it and a replay can compare it; `null`
+	 * for every other arm.
+	 */
+	private fun commandStreamCaptureOf(
+		context: DefaultSimulationContext,
+		routed: RoutedPipeline?,
+		stream: StreamSetup?
+	): CommandStreamCapture? {
+		if (routed == null || stream == null) return null
+		return CommandStreamCapture(context, routed, stream.header, stream.endTime).also { context.scope.publish(it) }
+	}
+
+	/**
+	 * The feeder of a replay (Issue #1482): posts [replay]'s recorded batches to [routed] at each control step,
+	 * declared in scope so the replay can read its failure; `null` when the run is not a replay.
+	 */
+	private fun replayFeederOf(
+		context: DefaultSimulationContext,
+		routed: RoutedPipeline?,
+		capture: CommandStreamCapture?,
+		replay: CommandStreamRecording?
+	): RoutedReplayFeeder? {
+		if (replay == null || routed == null || capture == null) return null
+		return RoutedReplayFeeder(replay, routed, RouteTable.EMPTY, capture.log::nameOf).also { context.scope.publish(it) }
+	}
+
+	/**
+	 * The command stream setup of an LLM run (Issue #1482): its replay [header] and [endTime] and, for a replay, the
+	 * [replay] recording.
+	 */
+	internal class StreamSetup(
+		val header: ReplayHeader,
+		val endTime: Double,
+		val replay: CommandStreamRecording? = null
+	)
+
+	/**
+	 * The network XML path and traffic of the LLM example [example] with generator seed [seed] (Issue #1482): what a
+	 * replay of a run of that example re-simulates; `null` for an example that is not an LLM example.
+	 */
+	internal fun replayTargetOf(
+		example: String,
+		seed: Long
+	): Pair<String, LoopTraffic>? =
+		when (example) {
+			ExampleNames.SHUNTING_LOOP_AI -> BuiltinNetworks.VYHYBNA_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			ExampleNames.CERVENY_UJEZD_AI -> BuiltinNetworks.CERVENY_UJEZD_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI ->
+				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to
+					prahaTraffic(arrayOf("example", example, "0", seed.toString()))
+			else -> null
+		}
+
+	/** The replay header the running build has for a run of the LLM example [example] with generator [seed]. */
+	internal fun runningReplayHeaderOf(
+		example: String,
+		seed: Long
+	): ReplayHeader? =
+		replayTargetOf(example, seed)?.let { (xmlPath, _) -> ReplayHeader.running(seed, readExampleXml(xmlPath)) }
+
+	/**
+	 * A replay of [recording], a run of the LLM example [example] (Issue #1482): the example's network and traffic,
+	 * wired as the LLM arm is, but with no dispatcher thread and no routing thread. At every control step the
+	 * [RoutedReplayFeeder] posts the recorded batches of that tick before the applier drains. The caller checks the
+	 * header first ([runningReplayHeaderOf]).
+	 *
+	 * @throws ContextCreationException when [example] is not an LLM example
+	 */
+	internal fun replayContext(
+		factory: SimulationContextFactory,
+		example: String,
+		recording: CommandStreamRecording
+	): SimulationContext {
+		val (xmlPath, traffic) =
+			replayTargetOf(example, recording.header.seed)
+				?: throw ContextCreationException("Replay needs a run of an LLM example; the run JSON names '$example'")
+		return withExampleContext(factory, xmlPath) {
+			val loop =
+				ShuntingLoop(
+					this,
+					recording.requestedEndTime.toLong(),
+					maxConcurrentTrains = traffic.maxConcurrentTrains,
+					seed = traffic.seed,
+					maxTrains = traffic.maxTrains,
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+				)
+			wireDispatcherAgent(
+				this,
+				loop,
+				NoOpSimulationController,
+				stream = StreamSetup(recording.header, recording.requestedEndTime, replay = recording)
+			)
+			setMainProcess(loop)
+		}
 	}
 
 	/**

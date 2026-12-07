@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+
 /**
  * Lifecycle recorder for a single dispatcher run.
  *
@@ -111,6 +113,18 @@ interface DispatcherRunRecorder {
 	 * the scripted source of #1479 calls it. Call it before [finish].
 	 */
 	fun recordCommandSource(source: CommandSource)
+
+	/**
+	 * Records the run's command stream (Issue #1482): [recording] of the routing thread's drained commands and the
+	 * [undrainedCycles] the run ended with. The snapshot then carries it with its D − N and D − O distributions and
+	 * cycle counters. Only the LLM arm's routed path calls it; call it before [finish]. The default records nothing.
+	 */
+	fun recordCommandStream(
+		recording: CommandStreamRecording,
+		undrainedCycles: Long
+	) {
+		// No stream by default: a recorder without the field keeps every schema-22 key null.
+	}
 
 	/**
 	 * Returns an immutable snapshot of the current accumulated metrics.

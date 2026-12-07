@@ -27,7 +27,7 @@ import kotlinx.serialization.Serializable
  *
  * [schemaVersion] is incremented whenever fields are added or removed, or when an enum
  * vocabulary used by a stored field changes, so that the SP2c.23 aggregator can detect and
- * handle old JSON files without crashing. Current version: **20** (version 2 added
+ * handle old JSON files without crashing. Current version: **22** (version 2 added
  * [railwayOutcome], Issue #834/SP2c.11; version 3 added [loggedFatalSimExceptionCount] and
  * [loggedFatalSimExceptionFirstMessage] under the now-superseded names; version 5 renamed those
  * fields to their current names, Issue #913; version 6 added [actionableTickRate], Issue #927;
@@ -46,7 +46,9 @@ import kotlinx.serialization.Serializable
  * added [processFailure] and the end causes [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND],
  * Issue #1112; version 19 added the typed denial keys from [denialsByCode] to [denials] and deleted
  * `CONDITION_FAILED`, Issue #1464; version 20 added the run watchdog's end causes [RunEndCause.ENGINE_STALLED]
- * and [RunEndCause.DISPATCHER_IDLE], Issue #1485 — see [SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES]).
+ * and [RunEndCause.DISPATCHER_IDLE], Issue #1485 — see [SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES]; version 21
+ * added [staleRefusalsByAuthor], Issue #1481; version 22 added the command stream [commandStream], its D−N and D−O
+ * distributions and the cycle counters, Issue #1482).
  *
  * ### Compatibility with version 1 and 2 files — decided, not discovered
  *
@@ -266,6 +268,22 @@ import kotlinx.serialization.Serializable
  *   batch (ADR part 1 §3.2). An unattributed command has no key: the values sum to [staleRefusals] less the stale
  *   refusals of unattributed commands. `null` in files before schema 21 and exactly when [denialsByCode] is.
  * @property denials One [DenialEvent] per refusal, in the recorded order; `null` exactly when [denialsByCode] is.
+ * @property drainLagDnDistribution D − N of every drained routed command, in control steps: the step count (as a
+ *   decimal string, ascending) to the number of commands (Issue #1482, ADR part 1 §3.2). Undrained commands have
+ *   no D and are left out. `null` for a run without the routing thread (every inline arm, whose D − N is 0 by
+ *   construction) and in files before schema 22.
+ * @property drainLagDoDistribution D − O of the same commands, keyed alike; `null` exactly when
+ *   [drainLagDnDistribution] is.
+ * @property cyclesPartial Cycles with at least one command carried out and one refused at commit, not as
+ *   `STALE_SNAPSHOT`; `null` exactly when [drainLagDnDistribution] is.
+ * @property cyclesRefused Cycles whose every command was refused, none as `STALE_SNAPSHOT`; `null` alike.
+ * @property cyclesStale Cycles refused whole as `STALE_SNAPSHOT`; `null` alike.
+ * @property cyclesUndrained Cycles the run ended with still handed over or queued, never drained; `null` alike.
+ * @property cyclesTimedOut Cycles whose deadline hit before they completed (`timeoutNoOpByCause[DEADLINE_MISS]`);
+ *   `null` alike.
+ * @property commandStream The recorded command stream (Issue #1482): per drained command seq, cycle id, O, N, D,
+ *   author and the command, with the replay header and the canonical railway outcome a replay must reproduce
+ *   ([CommandStreamRecord]). `null` exactly when [drainLagDnDistribution] is.
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -339,7 +357,15 @@ data class DispatcherRunSnapshot(
 	val commitRefusalsByCode: Map<String, Long>? = null,
 	val staleRefusals: Long? = null,
 	val staleRefusalsByAuthor: Map<String, Long>? = null,
-	val denials: List<DenialEvent>? = null
+	val denials: List<DenialEvent>? = null,
+	val drainLagDnDistribution: Map<String, Long>? = null,
+	val drainLagDoDistribution: Map<String, Long>? = null,
+	val cyclesPartial: Long? = null,
+	val cyclesRefused: Long? = null,
+	val cyclesStale: Long? = null,
+	val cyclesUndrained: Long? = null,
+	val cyclesTimedOut: Long? = null,
+	val commandStream: CommandStreamRecord? = null
 ) {
 	companion object {
 		/**
@@ -479,9 +505,20 @@ data class DispatcherRunSnapshot(
 		 *   the first producer of `STALE_SNAPSHOT` refusals being the off-thread command path. It defaults to `null`,
 		 *   so every version 1-20 file still decodes, with it absent; no older run could be refused as stale.
 		 *
+		 * - Version 22 (Issue #1482), record and replay of the high-level command stream: the snapshot gained
+		 *   [drainLagDnDistribution], [drainLagDoDistribution], the cycle counters [cyclesPartial], [cyclesRefused],
+		 *   [cyclesStale], [cyclesUndrained] and [cyclesTimedOut], and [commandStream]. All default to `null`, so every
+		 *   version 1-21 file still decodes, with them absent; a run without the routing thread writes them `null` too.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 21
+		const val CURRENT_SCHEMA_VERSION: Int = 22
+
+		/**
+		 * Schema version that introduced the command stream and its figures (Issue #1482). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM: Int = 22
 
 		/**
 		 * Schema version that introduced [staleRefusalsByAuthor] (Issue #1481). Pinned, in the style of

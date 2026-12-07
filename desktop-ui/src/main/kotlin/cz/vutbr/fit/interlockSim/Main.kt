@@ -49,6 +49,7 @@ import org.koin.core.context.stopKoin
 import org.koin.mp.KoinPlatform.getKoin
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.nio.file.Path
 import kotlin.system.exitProcess
 
 private val logger = KotlinLogging.logger {}
@@ -398,6 +399,23 @@ class Main {
 	}
 
 	/**
+	 * The `replay <run.json>` mode (Issue #1482): replays the command stream of a recorded LLM run with no dispatcher
+	 * thread and compares its railway outcome ([ReplayCommand]). Returns the process exit code: 0 byte-equal,
+	 * 1 different (or the replay could not go on), 2 refused (usage, unreadable file, no stream, header mismatch).
+	 */
+	fun runReplay(args: Array<String>): Int {
+		val path =
+			args.getOrNull(1) ?: run {
+				logger.error { "usage: ${ReplayCommand.USAGE}" }
+				return ReplayCommand.EXIT_REFUSED
+			}
+		val result = ReplayCommand(exampleRegistry, getKoin().get<SimulationContextFactory>()).run(Path.of(path))
+		logger.info { result.message }
+		println(result.message)
+		return result.exitCode
+	}
+
+	/**
 	 * Runs an unattended parameter sweep over the headless examples (SP2c.24, Issue #847).
 	 *
 	 * The mode itself is thin on purpose: it parses flags, loads the grid and hands both to
@@ -704,14 +722,14 @@ internal val PROCESS_EXIT: (Int) -> Unit = { code -> exitProcess(code) }
  * can be tested without triggering any DI, context creation, or GUI code.
  *
  * @param args Command line arguments
- * @return One of "sim", "simgui", "edit", "example", "exampleGui", or `null`
+ * @return One of "sim", "simgui", "edit", "example", "exampleGui", "aiSweep", "replay", or `null`
  */
 internal fun parseMode(args: Array<String>): String? {
 	if (args.isEmpty()) return null
 	return args[0].takeIf { it in VALID_MODES }
 }
 
-private val VALID_MODES = setOf("sim", "simgui", "edit", "example", "exampleGui", "aiSweep")
+private val VALID_MODES = setOf("sim", "simgui", "edit", "example", "exampleGui", "aiSweep", "replay")
 
 /**
  * Silences Koog's own internal error-level logging of a timed-out/cancelled LLM run (Issue #1058).
@@ -798,6 +816,8 @@ fun main(args: Array<String>) {
 			if (!main.runAiSweep(args)) {
 				exitProcess(SWEEP_USAGE_EXIT_CODE)
 			}
+		// Issue #1482: replay the command stream of a recorded LLM run; 0 byte-equal, 1 different, 2 refused.
+		"replay" -> exitProcess(main.runReplay(args))
 		"edit" -> main.loadGui(args)
 		else ->
 			logger.error {
@@ -807,7 +827,8 @@ fun main(args: Array<String>) {
 					"\tedit [file]       - Launch graphical editor\n" +
 					"\texample <name> <endTime> - Run console-based example\n" +
 					"\t    (with -D${DispatcherRunConfig.PROP_RUNS_ROOT}=<dir> it writes its run JSON under <dir>)\n" +
-					"\texampleGui <name> <endTime> - Run GUI-based animated example"
+					"\texampleGui <name> <endTime> - Run GUI-based animated example\n" +
+					"\t${ReplayCommand.USAGE}"
 			}
 	}
 }

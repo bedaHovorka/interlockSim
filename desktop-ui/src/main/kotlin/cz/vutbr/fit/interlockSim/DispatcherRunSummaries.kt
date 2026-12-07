@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.progress
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toUnfinishedRunOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -208,6 +209,12 @@ object DispatcherRunSummaries {
 							scope.publishedOrNull<OrphanReservationSweeper>()
 						)
 					)
+					// Issue #1482: the LLM arm's command stream, its replay header and its railway outcome, recorded
+					// once with the rest of the run-end accounting.
+					scope.publishedOrNull<CommandStreamCapture>()?.let { capture ->
+						val record = scope.getOrNull<MetricsCollectionService>()?.runRecord()
+						recorder.recordCommandStream(capture.recording(record), capture.undrainedCycles())
+					}
 					runEnd.accounted = true
 				}
 				recorder.finish(effectiveCause)
