@@ -128,42 +128,70 @@ class CommandStreamReplayer(
 		return batches
 	}
 
+	/**
+	 * The batch [group] drained at [drainTick]: posted as recorded when stale ([staleBatch]), else translated again
+	 * against its kept snapshot N ([retranslatedBatch]). `null`, with [failure] set, when N is not kept.
+	 */
 	private fun replay(
 		group: List<RecordedCommand>,
 		drainTick: Long
 	): ReplayBatch? {
 		val first = group.first()
-		if (drainTick - first.snapshotTick > stalenessBound) {
-			val commands = group.map { it.command.renamed(::rename) }
-			return ReplayBatch(
-				LowLevelBatch(first.cycleId, first.observedTick, first.snapshotTick, commands),
-				group.map { it.parent.renamed(::rename) }
-			)
-		}
+		if (drainTick - first.snapshotTick > stalenessBound) return staleBatch(group)
 		val snapshot = ring.at(first.snapshotTick)
 		if (snapshot == null) {
 			failure = ReplayFailure.MissingSnapshot(first.cycleId, first.snapshotTick, drainTick, ring.ticks())
 			return null
 		}
+		return retranslatedBatch(group, snapshot)
+	}
+
+	/** A stale batch needs no snapshot: its recorded commands, renamed, for the drain to refuse `STALE_SNAPSHOT`. */
+	private fun staleBatch(group: List<RecordedCommand>): ReplayBatch {
+		val first = group.first()
+		return ReplayBatch(
+			LowLevelBatch(first.cycleId, first.observedTick, first.snapshotTick, group.map { it.command.renamed(::rename) }),
+			group.map { it.parent.renamed(::rename) }
+		)
+	}
+
+	/** A non-stale batch translated again against [snapshot], parent by parent, as the routing thread translated it. */
+	private fun retranslatedBatch(
+		group: List<RecordedCommand>,
+		snapshot: DispatchLoopSnapshot
+	): ReplayBatch {
+		val first = group.first()
 		val commands = mutableListOf<LowLevelCommand>()
 		val parents = mutableListOf<HighLevelCommand>()
 		for (parent in group.distinctBy { it.parentSeq }) {
-			val command = parent.parent.renamed(::rename)
-			val translated =
-				CommandTranslator
-					.translate(
-						snapshot,
-						routeTable,
-						listOf(command),
-						parent.author,
-						parent.cycleId,
-						observedTick = parent.observedTick,
-						firstParentSeq = parent.parentSeq
-					).batch.commands
+			val (command, translated) = translateParent(snapshot, parent)
 			commands += translated
 			repeat(translated.size) { parents += command }
 		}
 		return ReplayBatch(LowLevelBatch(first.cycleId, first.observedTick, first.snapshotTick, commands), parents)
+	}
+
+	/**
+	 * The renamed high-level parent of [parent] and the low-level commands it translates to against [snapshot], with
+	 * the recorded author, cycle id, O and parent position.
+	 */
+	private fun translateParent(
+		snapshot: DispatchLoopSnapshot,
+		parent: RecordedCommand
+	): Pair<HighLevelCommand, List<LowLevelCommand>> {
+		val command = parent.parent.renamed(::rename)
+		val translated =
+			CommandTranslator
+				.translate(
+					snapshot,
+					routeTable,
+					listOf(command),
+					parent.author,
+					parent.cycleId,
+					observedTick = parent.observedTick,
+					firstParentSeq = parent.parentSeq
+				).batch.commands
+		return command to translated
 	}
 
 	/** [due] split into its batches: consecutive commands of one cycle, O and N, in seq order. */

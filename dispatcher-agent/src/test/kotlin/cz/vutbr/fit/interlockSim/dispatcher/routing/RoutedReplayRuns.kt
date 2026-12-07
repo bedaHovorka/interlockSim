@@ -63,26 +63,72 @@ class RoutedReplayRuns(
 		lockStep: RoutedLockStep = RoutedLockStep(),
 		recorder: DispatcherRunRecorder? = null
 	): CommandStreamRecording {
-		val context = newContext()
-		context.getInOuts()
-		val loop = ShuntingLoop(context, endTime)
+		val (context, loop) = newLoop(endTime)
 		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, hooks = lockStep.hooks)
 		val capture = CommandStreamCapture(context, pipeline, runningHeader(), endTime.toDouble())
 		val oldQueue = ActuatorCommandQueue()
 		val applier = applier(context, loop, oldQueue, pipeline, capture, recorder)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		val signal = DefaultSnapshotSignal()
-		val driver =
-			AgentLoopDriver(
-				perceptionPort = perception,
-				planner = lockStep.planner(RuleBasedPlanAdapter(RuleBasedDispatcher(loop.stationCapacity))),
-				commandQueue = oldQueue,
-				controller = NoOpSimulationController,
-				dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
-				snapshotSignal = signal,
-				isSimActive = loop::isSimActive,
-				cycleHandOff = pipeline.handOff
-			)
+		val driver = recordingDriver(loop, pipeline, oldQueue, lockStep, perception, signal)
+		wireRecordingSteps(loop, perception, lockStep, applier, signal)
+		loop.agentDriverAction = recordingDriverAction(loop, pipeline, driver, lockStep)
+		return finishRecording(context, loop, capture, lockStep, recorder)
+	}
+
+	/** Replays [recording]: refused on a header mismatch, else re-simulated and compared. */
+	fun replay(
+		recording: CommandStreamRecording,
+		running: ReplayHeader = runningHeader()
+	): ReplayVerdict {
+		recording.header.firstMismatch(running)?.let { return ReplayVerdict.Refused(it) }
+		val (context, loop) = newLoop(recording.requestedEndTime.toLong())
+		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot)
+		val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
+		val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, capture)
+		val feeder = RoutedReplayFeeder(recording, pipeline, RouteTable.EMPTY, capture.log::nameOf)
+		wireReplaySteps(context, loop, feeder, applier)
+		context.setMainProcess(loop)
+		context.run()
+		val replayed = capture.recording(context.getMetricsServices().getMetricsCollectionService().runRecord())
+		return ReplayVerdict.of(recording.outcome, replayed.outcome, feeder.failure)
+	}
+
+	/** A fresh context with its InOuts read, and a `shuntingLoop` on it that ends at [end]. */
+	private fun newLoop(end: Long): Pair<DefaultSimulationContext, ShuntingLoop> {
+		val context = newContext()
+		context.getInOuts()
+		return context to ShuntingLoop(context, end)
+	}
+
+	/** The dispatcher of a recorded run: the rule-based planner, paced by [lockStep], handing over to [pipeline]. */
+	private fun recordingDriver(
+		loop: ShuntingLoop,
+		pipeline: RoutedPipeline,
+		oldQueue: ActuatorCommandQueue,
+		lockStep: RoutedLockStep,
+		perception: DefaultNetworkPerceptionPort,
+		signal: DefaultSnapshotSignal
+	): AgentLoopDriver =
+		AgentLoopDriver(
+			perceptionPort = perception,
+			planner = lockStep.planner(RuleBasedPlanAdapter(RuleBasedDispatcher(loop.stationCapacity))),
+			commandQueue = oldQueue,
+			controller = NoOpSimulationController,
+			dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
+			snapshotSignal = signal,
+			isSimActive = loop::isSimActive,
+			cycleHandOff = pipeline.handOff
+		)
+
+	/** The control step of a recorded run: publish the tick to [lockStep], drain, then release one dispatcher cycle. */
+	private fun wireRecordingSteps(
+		loop: ShuntingLoop,
+		perception: DefaultNetworkPerceptionPort,
+		lockStep: RoutedLockStep,
+		applier: DispatchDecisionApplier,
+		signal: DefaultSnapshotSignal
+	) {
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =
 			ControlStepListener {
@@ -90,7 +136,16 @@ class RoutedReplayRuns(
 				applier.onControlStep()
 				lockStep.step(signal)
 			}
-		loop.agentDriverAction = {
+	}
+
+	/** The driver thread of a recorded run: one routing run around the dispatcher's cycles. */
+	private fun recordingDriverAction(
+		loop: ShuntingLoop,
+		pipeline: RoutedPipeline,
+		driver: AgentLoopDriver,
+		lockStep: RoutedLockStep
+	): suspend () -> Unit =
+		{
 			pipeline.start()
 			try {
 				while (loop.isSimActive()) {
@@ -100,6 +155,18 @@ class RoutedReplayRuns(
 				pipeline.close()
 			}
 		}
+
+	/**
+	 * Runs the recorded run to its end, then releases [lockStep] (a batch held for a later tick is let go) before the
+	 * recording, frozen at the run end, is read; with [recorder] the stream is recorded into it.
+	 */
+	private fun finishRecording(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		capture: CommandStreamCapture,
+		lockStep: RoutedLockStep,
+		recorder: DispatcherRunRecorder?
+	): CommandStreamRecording {
 		context.setMainProcess(loop)
 		context.run()
 		lockStep.end()
@@ -107,19 +174,13 @@ class RoutedReplayRuns(
 		return capture.recording(record).also { recorder?.recordCommandStream(it, capture.undrainedCycles()) }
 	}
 
-	/** Replays [recording]: refused on a header mismatch, else re-simulated and compared. */
-	fun replay(
-		recording: CommandStreamRecording,
-		running: ReplayHeader = runningHeader()
-	): ReplayVerdict {
-		recording.header.firstMismatch(running)?.let { return ReplayVerdict.Refused(it) }
-		val context = newContext()
-		context.getInOuts()
-		val loop = ShuntingLoop(context, recording.requestedEndTime.toLong())
-		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot)
-		val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
-		val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, capture)
-		val feeder = RoutedReplayFeeder(recording, pipeline, RouteTable.EMPTY, capture.log::nameOf)
+	/** The control step of a replay: the recorded batches of the tick are posted, then the drain takes them. */
+	private fun wireReplaySteps(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		feeder: RoutedReplayFeeder,
+		applier: DispatchDecisionApplier
+	) {
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =
@@ -127,10 +188,6 @@ class RoutedReplayRuns(
 				feeder.feed(loop.latestDispatchLoopSnapshot())
 				applier.onControlStep()
 			}
-		context.setMainProcess(loop)
-		context.run()
-		val replayed = capture.recording(context.getMetricsServices().getMetricsCollectionService().runRecord())
-		return ReplayVerdict.of(recording.outcome, replayed.outcome, feeder.failure)
 	}
 
 	private fun applier(
