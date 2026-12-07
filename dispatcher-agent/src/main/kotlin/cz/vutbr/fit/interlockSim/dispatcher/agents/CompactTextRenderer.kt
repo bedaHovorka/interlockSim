@@ -257,6 +257,10 @@ class CompactTextRenderer : ObservationRenderer {
 
 			is AppliedOutcome.DroppedInvalid ->
 				"${outcome.commandType} ${outcome.trainId} : DROPPED (${outcome.message})"
+
+			// Issue #1481: refused at the drain as too old; N, D and K are not shown.
+			is AppliedOutcome.Stale ->
+				"${outcome.commandType} ${outcome.trainId} : ${outcome.denial.code.name} (${outcome.denial.denialClass.name})"
 		}
 
 	// ── Section 8: CURRENT STATE ──────────────────────────────────────────────────────────

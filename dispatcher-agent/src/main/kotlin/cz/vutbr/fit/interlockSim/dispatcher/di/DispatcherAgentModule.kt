@@ -43,6 +43,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
@@ -271,6 +272,15 @@ val dispatcherAgentModule: Module =
 			// outcome correlation.
 			scoped<ActuatorCommandQueue> { ActuatorCommandQueue(correlationMap = get()) }
 
+			// RoutingHandOff (Issue #1481): the LLM arm's high-level hand-off, one per context. KoogAgentFactory's
+			// actuator tools post to it and AgentLoopDriver hands each cycle over from it to the routing thread, so
+			// no LLM decision reaches the ActuatorCommandQueue. Its tick index is the queue's correlation cycle, which
+			// KoogAgentPlanAdapter advances before each LLM cycle, as the old path stamped it.
+			scoped<RoutingHandOff> {
+				val commandQueue = get<ActuatorCommandQueue>()
+				RoutingHandOff { commandQueue.currentCorrelationCycle() ?: 0L }
+			}
+
 			// AppliedOutcomeChannel (scoped per context).
 			// Bounded ring buffer that receives outcomes published by DispatchDecisionApplier (sim
 			// thread). Drained from two places: DispatcherObservationProjector on the next
@@ -396,6 +406,8 @@ val dispatcherAgentModule: Module =
 					commandQueue = get(), // Scoped to this context
 					dispatchLoopSensorPort = get(), // Scoped to this context
 					sinkHolder = get(), // Scoped to this context (shared with KoogAgentPlanAdapter)
+					// Issue #1481: the tools' decisions go to the routing hand-off, never to the ActuatorCommandQueue.
+					emissionPoster = get<RoutingHandOff>(),
 					// Resolved lazily per rejection, not captured here: ExampleRegistry declares the
 					// correctly-armed recorder AFTER resolving this factory, so an eagerly-captured
 					// instance would be the default rule-based one.

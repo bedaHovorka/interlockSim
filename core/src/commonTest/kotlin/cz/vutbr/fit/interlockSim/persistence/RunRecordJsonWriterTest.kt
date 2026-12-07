@@ -466,7 +466,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(20)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(21)
 	}
 
 	@Test
@@ -494,6 +494,19 @@ class RunRecordJsonWriterTest {
 		}
 		assertThat(commitRefusals.size, name = "commit refusal codes").isEqualTo(COMMIT_REFUSAL_CODES)
 		assertThat(json.getValue("staleRefusals").jsonPrimitive.long, name = "staleRefusals").isEqualTo(0L)
+		// Schema 21 (Issue #1481): every author key, zero, in the order of the authors.
+		val staleByAuthor = json.getValue("staleRefusalsByAuthor").jsonObject
+		assertThat(
+			staleByAuthor.keys.toList(),
+			name = "staleRefusalsByAuthor keys"
+		).isEqualTo(RunRecordJsonWriter.AUTHOR_KEYS)
+		assertThat(
+			staleByAuthor.values
+				.map {
+					it.jsonPrimitive.long
+				}.toSet(),
+			name = "staleRefusalsByAuthor"
+		).isEqualTo(setOf(0L))
 		assertThat(json.getValue("denials").jsonArray.size, name = "denials").isEqualTo(0)
 	}
 

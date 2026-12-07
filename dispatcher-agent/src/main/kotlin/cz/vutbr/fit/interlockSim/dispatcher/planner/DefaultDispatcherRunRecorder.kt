@@ -677,6 +677,13 @@ class DefaultDispatcherRunRecorder(
 					.filterKeys { it.stage == DenialStage.COMMIT && it !in NOT_COMMIT_REFUSALS }
 					.mapKeys { it.key.name },
 			staleRefusals = byCode.getValue(DenialCode.STALE_SNAPSHOT),
+			staleRefusalsByAuthor =
+				ActionAuthor.entries.associate { author ->
+					author.name to
+						events
+							.count { event -> event.code == DenialCode.STALE_SNAPSHOT.name && event.author == author.name }
+							.toLong()
+				},
 			denials = events
 		)
 	}

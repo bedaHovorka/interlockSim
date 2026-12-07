@@ -52,6 +52,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.assertPlannerPacingCompatible
 import cz.vutbr.fit.interlockSim.dispatcher.publish
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
@@ -1032,6 +1034,9 @@ class ExampleRegistry {
 		val actionOutcomeSink =
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
 		val idleWatchdog = plannerOverride?.let { idleWorkWatchdogOf(context) }
+		// Issue #1481: the LLM arm (the arm with a tick source) leaves the ActuatorCommandQueue. Its cycles go
+		// through the routing thread and the low-level queue; every other arm keeps the inline translator.
+		val routed = plannerTickSource?.let { routedPipelineOf(context, loop) }
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
 		// cannot honour the 2x real-time limit there. The AI console run passes
@@ -1071,7 +1076,8 @@ class ExampleRegistry {
 				// Issue #1480: commands are translated against the tick's snapshot and drained in this step.
 				snapshotSource = loop::latestDispatchLoopSnapshot,
 				// Issue #1480: the switch reading the executor refuses a produced SetSwitch on.
-				switchConditions = EnvironmentSwitchConditions(context)
+				switchConditions = EnvironmentSwitchConditions(context),
+				routed = routed
 			)
 		evictReservationsOnRelease(context, applier)
 
@@ -1113,7 +1119,8 @@ class ExampleRegistry {
 				// Issue #1032: same liveness predicate passed to AgentDriverLoop below — lets a
 				// cycle whose plan() call outlived the simulation discard its stale decision
 				// instead of posting it and pacing against a controller for a dead run.
-				isSimActive = loop::isSimActive
+				isSimActive = loop::isSimActive,
+				cycleHandOff = routed?.handOff
 			)
 		// Issue #1032: declared in scope so ExampleRegistryDriverLoopWiringTest can pin the
 		// wiring above — drop `isSimActive = loop::isSimActive` and the driver reverts to its
@@ -1210,7 +1217,44 @@ class ExampleRegistry {
 					}
 			)
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
-		loop.agentDriverAction = { driverLoop.run() }
+		loop.agentDriverAction = withRoutingThread(routed) { driverLoop.run() }
+	}
+
+	/**
+	 * The off-thread command path of the LLM arm on [loop] (Issue #1481): the context's scoped [RoutingHandOff],
+	 * which the actuator tools post to, a routing thread that translates against the loop's latest published
+	 * snapshot, and the low-level queue the applier drains. Declared in scope so wiring tests can reach it.
+	 *
+	 * The route table is [RouteTable.EMPTY][cz.vutbr.fit.interlockSim.ports.RouteTable.EMPTY]: no production
+	 * producer builds the #1471 table yet (`RouteTableBuilder` is internal to `:core` and has no caller), and the
+	 * LLM arm's V1 commands never read it.
+	 */
+	private fun routedPipelineOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop
+	): RoutedPipeline =
+		RoutedPipeline(
+			snapshotSource = loop::latestDispatchLoopSnapshot,
+			handOff = context.scope.get<RoutingHandOff>()
+		).also { context.scope.publish(it) }
+
+	/**
+	 * [driverAction] bracketed by the routing thread of [routed] (Issue #1481): started before the dispatcher's
+	 * first cycle and stopped after its last, on the driver thread; [driverAction] itself without [routed].
+	 */
+	private fun withRoutingThread(
+		routed: RoutedPipeline?,
+		driverAction: suspend () -> Unit
+	): suspend () -> Unit {
+		if (routed == null) return driverAction
+		return {
+			routed.start()
+			try {
+				driverAction()
+			} finally {
+				routed.close()
+			}
+		}
 	}
 
 	/**

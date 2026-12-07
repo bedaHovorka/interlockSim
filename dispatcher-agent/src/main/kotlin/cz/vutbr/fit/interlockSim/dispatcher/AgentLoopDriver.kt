@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toDispatchObservation
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -61,6 +62,12 @@ import kotlin.time.TimeSource
  * on it (A6-safe from the SP0.5 design spec). The driver thread reads
  * [dispatchLoopSensorPort] (read-only, safe for off-thread access) and posts to
  * [commandQueue] (thread-safe). It never touches live simulation state.
+ *
+ * With a [cycleHandOff] (the LLM arm since Issue #1481) ACT hands the whole cycle — the actuator-tool emissions
+ * collected in the hand-off during `plan()` and the returned batch — to the routing thread as one batch observed
+ * at the cycle's tick O, and nothing is posted to [commandQueue]. The routing thread translates it against the
+ * latest published snapshot N and the simulation commits it at its first drain D after it arrives; neither
+ * the simulation thread nor this thread waits for the other. The pacing of this thread (PACE below) is unchanged.
  *
  * ## SimulationController invariant
  *
@@ -215,7 +222,12 @@ class AgentLoopDriver(
 	 * tool-calling path, decisions the LLM emitted via actuator tools inside `plan()` are not
 	 * retracted — see the guard comment in [runCycle] for why that is safe.
 	 */
-	private val isSimActive: () -> Boolean = { true }
+	private val isSimActive: () -> Boolean = { true },
+	/**
+	 * The high-level hand-off to the routing thread (Issue #1481), or `null` to post to [commandQueue] as before.
+	 * The LLM arm passes the hand-off its actuator tools post to, so every decision of a cycle goes over together.
+	 */
+	private val cycleHandOff: RoutingHandOff? = null
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -477,6 +489,7 @@ class AgentLoopDriver(
 		// never drained again (its only drain site runs from the dead sim thread) and the queue is
 		// scoped to the run's Koin context, so a stale emission is inert and cannot reach a later run.
 		if (!isSimActive()) {
+			cycleHandOff?.discardCycle()
 			logger.info {
 				"AgentLoopDriver: simulation already stopped while this cycle was in flight " +
 					"(simTime=${snapshot.simTime}) — discarding ${decisions.size} decision(s), " +
@@ -497,14 +510,21 @@ class AgentLoopDriver(
 			if (plannerTickSource == null) {
 				ActionAuthor.RULE_BASED
 			} else {
-				lastTickOutcome?.toActionAuthor ?: failUnreportedCycle(decisions)
+				lastTickOutcome?.toActionAuthor ?: failUnreportedCycle(decisions, record.tick)
 			}
 		val reason = lastTickOutcome?.name ?: ""
 
 		// 3. ACT — post decisions to the thread-safe handoff queue.
 		// The sim-thread DispatchDecisionApplier drains and applies them; this
 		// call never mutates simulation state on the driver thread.
-		val posted = commandQueue.postAll(decisions, author, reason)
+		// Issue #1481: on the LLM arm the cycle goes over to the routing thread as one batch, never to commandQueue.
+		val posted =
+			if (cycleHandOff != null) {
+				cycleHandOff.handOverCycle(record.tick, decisions, author, reason)
+				true
+			} else {
+				commandQueue.postAll(decisions, author, reason)
+			}
 		if (!posted) {
 			logger.warn {
 				"AgentLoopDriver: commandQueue rejected ${decisions.size} decision(s) " +
@@ -563,7 +583,12 @@ class AgentLoopDriver(
 	 *
 	 * @throws IllegalStateException always
 	 */
-	private fun failUnreportedCycle(decisions: List<DispatchDecision>): Nothing {
+	private fun failUnreportedCycle(
+		decisions: List<DispatchDecision>,
+		observedTick: Long
+	): Nothing {
+		// Issue #1481: the actuator-tool emissions of the cycle stay handed over, as they stayed posted before.
+		cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
 		droppedActionSink?.let { sink ->
 			for (decision in decisions) {
 				if (decision is DispatchDecision.NoAction) continue

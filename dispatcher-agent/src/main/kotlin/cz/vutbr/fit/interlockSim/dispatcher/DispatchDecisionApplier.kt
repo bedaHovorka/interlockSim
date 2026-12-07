@@ -14,6 +14,8 @@ import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.command.SwitchConditionReader
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
@@ -22,6 +24,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
@@ -78,6 +82,17 @@ import java.util.concurrent.atomic.AtomicLong
  * The table above names the port each command reaches. [DispatchDecision.SetSignalAspect] and
  * [DispatchDecision.SetSwitchPosition] have no command form and keep today's direct port call. A CI twin
  * hands its [HighLevelCommand]s in directly through [applyCommands], with no `ActuatorCommandQueue`.
+ *
+ * ## The routed path of the LLM arm (Issue #1481)
+ *
+ * With [routed] set, the arm's commands arrive translated: the dispatcher thread hands each cycle to the
+ * routing thread, which translates it against one snapshot N and posts it to [RoutedPipeline.queue]. Each
+ * control step, after the `ActuatorCommandQueue` drain (empty on this arm), drains that queue at D = the tick's
+ * published snapshot: a batch with D − N above K is refused whole with `STALE_SNAPSHOT` (an
+ * [AppliedOutcome.Stale] for the next observation), and every other command goes through the same per-decision
+ * path as the inline one (mode gate, apply-time cap, duplicate guard, outcomes), whose port call carries out
+ * the routed low-level command instead of translating again. Every drained command is stamped (seq, cycle id,
+ * O, N, D) into [RoutedPipeline.stamps]. The drain never waits for the routing thread.
  *
  * ## Mode gating
  *
@@ -271,7 +286,12 @@ class DispatchDecisionApplier(
 	 */
 	private val snapshotSource: () -> DispatchLoopSnapshot = { DispatchLoopSnapshot.EMPTY },
 	/** Sees every drained low-level command with its O, N and D stamps (Issue #1480); tests pin O = N = D. */
-	commitObserver: (CommandCommit) -> Unit = {}
+	private val commitObserver: (CommandCommit) -> Unit = {},
+	/**
+	 * The off-thread command path of the LLM arm (Issue #1481), drained at every control step; `null` for every
+	 * other arm, whose commands keep the inline translator.
+	 */
+	private val routed: RoutedPipeline? = null
 ) : ControlStepListener {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -297,19 +317,34 @@ class DispatchDecisionApplier(
 		}
 	}
 
+	/** The port calls of every low-level command, inline or routed. */
+	private val commandExecutor =
+		NetworkCommandExecutor(networkActuator, onApproveTrain, trainLifecyclePort, switchConditions)
+
 	/** The inline pipeline every command goes through (Issue #1480): translator, low-level queue, drain. */
 	private val pipeline =
 		InlineCommandPipeline(
 			routeTable = routeTable,
-			executor =
-				NetworkCommandExecutor(
-					networkActuator,
-					onApproveTrain,
-					trainLifecyclePort,
-					switchConditions
-				),
+			executor = commandExecutor,
 			commitObserver = commitObserver
 		)
+
+	/** The drain of the routed low-level queue (Issue #1481); `null` without [routed]. */
+	private val routedDrain: LowLevelDrain? = routed?.let { LowLevelDrain(it.queue, ::executeRouted) }
+
+	/**
+	 * The routed command being carried out right now, with its N and D (Issue #1481): [commit] carries it out in
+	 * place of a fresh translation. Simulation thread only.
+	 */
+	private var routedInFlight: RoutedInFlight? = null
+
+	private class RoutedInFlight(
+		val command: LowLevelCommand,
+		val snapshotTick: Long,
+		val drainTick: Long
+	) {
+		var result: CommitResult? = null
+	}
 
 	/** Ids of the commands a CI twin hands in through [applyCommands] (they have no queue correlation). */
 	private val inlineCommandIds = AtomicLong(0L)
@@ -444,25 +479,98 @@ class DispatchDecisionApplier(
 	 */
 	override fun onControlStep() {
 		val decisions = queue.drain()
-		if (decisions.isEmpty()) return
-		logger.debug { "onControlStep: applying ${decisions.size} pending decision(s)" }
-		for (decision in decisions) {
-			// Look up the CommandId and tick index assigned at post time. Evicts the
-			// entry so the map doesn't grow unboundedly.
-			val correlation = correlationMap?.correlate(decision)
-			if (shouldApply(decision)) {
-				applyIsolated(decision, correlation)
+		if (decisions.isNotEmpty()) {
+			logger.debug { "onControlStep: applying ${decisions.size} pending decision(s)" }
+			for (decision in decisions) {
+				// Look up the CommandId and tick index assigned at post time. Evicts the
+				// entry so the map doesn't grow unboundedly.
+				val correlation = correlationMap?.correlate(decision)
+				if (shouldApply(decision)) applyOne(decision, correlation)
+			}
+		}
+		val drain = routedDrain ?: return
+		drainRouted(checkNotNull(routed), drain)
+	}
+
+	/**
+	 * The routed drain of the LLM arm (Issue #1481) at D, the tick of the published snapshot: first the decisions
+	 * the translator refused at N, then every queued batch through [LowLevelDrain]. Each drained command is
+	 * stamped; a command the drain refused without carrying it out (`STALE_SNAPSHOT`) is reported here, every
+	 * other one by [executeRouted].
+	 */
+	private fun drainRouted(
+		pipeline: RoutedPipeline,
+		drain: LowLevelDrain
+	) {
+		for (refusal in pipeline.ledger.drainRefusals()) reportRoutedRefusal(refusal.parent, refusal.denial)
+		drain.drainAt(snapshotSource().tick) { commit ->
+			pipeline.stamps.record(commit)
+			commitObserver(commit)
+			val unexecuted = pipeline.ledger.take(commit.command)
+			if (unexecuted != null) {
+				val refused = commit.result
+				check(refused is CommitResult.Refused) { "A routed command was neither carried out nor refused" }
+				reportRoutedRefusal(unexecuted, refused.denial)
 			}
 		}
 	}
 
 	/**
-	 * Applies one drained [decision] inside the per-decision exception guard described on
-	 * [onControlStep]: an [IllegalArgumentException] drops only this decision (see [dropInvalid]).
-	 *
-	 * (Extracted from [onControlStep] to keep that method within the cognitive-complexity budget.)
+	 * Carries out the routed [command] (Issue #1481) through the per-decision path of its parent decision, which
+	 * reaches [commit] at most once; returns what that commit gave, or [CommitResult.Done] when the path stopped
+	 * before the port (mode gate, apply-time cap, duplicate guard, a hold with no lifecycle port).
 	 */
-	private fun applyIsolated(
+	private fun executeRouted(
+		command: LowLevelCommand,
+		snapshotTick: Long,
+		drainTick: Long
+	): CommitResult {
+		val parent: RoutedDecision =
+			checkNotNull(checkNotNull(routed).ledger.take(command)) { "A routed command has no parent decision" }
+		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
+		routedInFlight = inFlight
+		try {
+			if (shouldApply(parent.decision)) applyOne(parent.decision, parent.correlation)
+		} finally {
+			routedInFlight = null
+		}
+		return inFlight.result ?: CommitResult.Done
+	}
+
+	/**
+	 * Reports a routed decision that was refused before it reached a port (Issue #1481): to the action outcome
+	 * sink with [denial], and to the next observation, as [AppliedOutcome.Stale] for `STALE_SNAPSHOT` and as
+	 * [AppliedOutcome.DroppedInvalid] otherwise.
+	 */
+	private fun reportRoutedRefusal(
+		parent: RoutedDecision,
+		denial: Denial
+	) {
+		val decision = parent.decision
+		val correlation = parent.correlation
+		publishOutcome(correlation) {
+			if (denial is Denial.Stale) {
+				AppliedOutcome.Stale(decision.commandTypeName(), decision.extractTrainId(), denial, it.id, it.tickIndex)
+			} else {
+				AppliedOutcome.DroppedInvalid(
+					decision.commandTypeName(),
+					decision.extractTrainId(),
+					denial.detail,
+					it.id,
+					it.tickIndex
+				)
+			}
+		}
+		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial)
+	}
+
+	/**
+	 * Applies one gated [decision] with its [correlation] and reports it: the per-decision body of
+	 * [onControlStep], shared by the routed drain (Issue #1481). Runs inside the per-decision exception
+	 * guard described on [onControlStep]: an [IllegalArgumentException] drops only this decision (see
+	 * [dropInvalid]).
+	 */
+	private fun applyOne(
 		decision: DispatchDecision,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	) {
@@ -704,6 +812,13 @@ class DispatchDecisionApplier(
 		command: HighLevelCommand,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): CommitResult {
+		val inFlight = routedInFlight
+		if (inFlight != null) {
+			check(inFlight.result == null) { "A routed command reached its port twice" }
+			return commandExecutor.execute(inFlight.command, inFlight.snapshotTick, inFlight.drainTick).also {
+				inFlight.result = it
+			}
+		}
 		val planning = snapshotSource()
 		val cycle = pipeline.run(planning, listOf(command), correlation?.author, cycleId = correlation?.tickIndex ?: 0L)
 		cycle.refusals.firstOrNull()?.let { return CommitResult.Refused(it.denial) }

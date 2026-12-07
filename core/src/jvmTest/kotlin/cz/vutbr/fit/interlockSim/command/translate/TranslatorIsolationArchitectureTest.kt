@@ -32,8 +32,9 @@ import java.lang.reflect.Type
  *   translator's own value types and Kotlin and stdlib value types;
  * - **(b) source scan** of the translator package directory for the six forbidden simple names;
  * - **(c) package rule**: the translator package is not `context` or `context.navigation`;
- * - **(d)** the routing-thread class of #1481 holds none of those types. That class does not exist yet: #1481
- *   adds the `:dispatcher-agent` half with the same allowlist rule ([allowed]) when it creates the class.
+ * - **(d)** the routing-thread class of #1481 holds none of those types. It lives in `:dispatcher-agent`, so
+ *   part (d) is `RoutingThreadIsolationArchitectureTest` there: a reflection check of `RoutingThread` and the
+ *   classes of its package that it holds.
  */
 class TranslatorIsolationArchitectureTest {
 	private companion object {
