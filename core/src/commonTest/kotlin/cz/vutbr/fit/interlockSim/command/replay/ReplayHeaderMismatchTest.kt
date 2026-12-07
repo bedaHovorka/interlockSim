@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.command.replay
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
@@ -170,6 +171,15 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		assertThat(steps, name = "simulated seconds between published ticks")
 			.isEqualTo(listOf(ReplayHeader.CONTROL_STEP_SIM_SECONDS))
 		assertThat(recording.header.controlStepSimSeconds).isEqualTo(ReplayHeader.CONTROL_STEP_SIM_SECONDS)
+	}
+
+	@Test
+	fun `only a build with a clean commit identity is pinned`() {
+		assertThat(ReplayHeader.isPinnedBuild("1.0+54fcbc3eaa217fb076a9c2bf2edd7594287e1c54")).isTrue()
+		assertThat(ReplayHeader.isPinnedBuild("development")).isFalse()
+		assertThat(ReplayHeader.isPinnedBuild("1.0+unknown")).isFalse()
+		assertThat(ReplayHeader.isPinnedBuild("1.0+?")).isFalse()
+		assertThat(ReplayHeader.isPinnedBuild("1.0+54fcbc3e+dirty")).isFalse()
 	}
 
 	@Test

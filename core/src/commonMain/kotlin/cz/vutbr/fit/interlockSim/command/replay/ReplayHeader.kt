@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.Generator
 import cz.vutbr.fit.interlockSim.util.BuildIdentity
+import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
 
 /**
  * What a recording must share with the running build before it can be replayed (Issue #1482, R8): a replay
@@ -31,7 +32,8 @@ import cz.vutbr.fit.interlockSim.util.BuildIdentity
  * @property controlStepSimSeconds the control step, in simulated seconds (the tick period of the drain)
  * @property stalenessBound K, the staleness bound in control steps (`LowLevelDrain.STALENESS_BOUND_STEPS`)
  * @property build the build that made the recording ([BuildIdentity.build]): the packaged jar's version and git
- *   commit, or `development` for a run from the build tree (Issue #1482, fix round 1)
+ *   commit, or `development` for a run from the build tree (Issue #1482, fix round 1). The pin is exact only for a
+ *   pinned build ([isPinnedBuild]); an unpinned one is not refused, but its "different" verdict is caveated.
  * @property platform the platform that made the recording ([BuildIdentity.platform]): JVM or native, operating system
  *   and architecture (Issue #1482, fix round 1)
  * @since Issue #1482 (Goal 9B SP5.9)
@@ -92,6 +94,20 @@ data class ReplayHeader(
 
 		/** The field name of [stalenessBound]. */
 		const val FIELD_STALENESS_BOUND: String = "K"
+
+		/**
+		 * Whether [build] names one exact code base (Issue #1482, fix round 2): a jar built from a clean git checkout
+		 * or with `-PbuildCommit`. [DEVELOPMENT_BUILD] (the build tree), a commit that is `unknown` or `?` (no git, no
+		 * manifest attribute) and a `dirty` tree are unpinned: equal identities may then stand for different code.
+		 */
+		fun isPinnedBuild(build: String): Boolean =
+			build != DEVELOPMENT_BUILD && UNPINNED_BUILD_SUFFIXES.none { build.endsWith(it) }
+
+		private val UNPINNED_BUILD_SUFFIXES = listOf("+unknown", "+?", "+dirty")
+
+		/** The English line a "different" verdict of an unpinned build ([isPinnedBuild]) adds. */
+		const val UNPINNED_BUILD_CAVEAT: String =
+			"The build identity is not pinned, so a difference may come from different code, not from the command stream"
 
 		/**
 		 * The control step of `ShuntingLoop.iteration`, in simulated seconds: two `hold(1.0)` per iteration

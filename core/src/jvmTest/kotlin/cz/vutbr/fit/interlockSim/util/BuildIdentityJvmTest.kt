@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.util
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNull
 import assertk.assertions.startsWith
 import org.junit.jupiter.api.Test
 
@@ -33,5 +34,13 @@ class BuildIdentityJvmTest {
 
 		assertThat(BuildIdentity.platform).startsWith("jvm/")
 		assertThat(BuildIdentity.platform).isEqualTo(expected)
+	}
+
+	@Test
+	fun `the build of a manifest joins its version and its commit`() {
+		assertThat(BuildIdentity.buildOf("1.0", "54fcbc3e")).isEqualTo("1.0+54fcbc3e")
+		assertThat(BuildIdentity.buildOf("1.0", "54fcbc3e+dirty")).isEqualTo("1.0+54fcbc3e+dirty")
+		assertThat(BuildIdentity.buildOf("1.0", null)).isEqualTo("1.0+?")
+		assertThat(BuildIdentity.buildOf(null, null)).isNull()
 	}
 }

@@ -261,23 +261,35 @@ val heavyTest by tasks.registering(Test::class) {
     classpath = sourceSets.test.get().runtimeClasspath
 }
 
-// Issue #1482 (fix round 1): the git commit the jar is built from, read back by the replay header
-// (`BuildIdentity.build` in :core jvmMain) so a recording replays only on the build that made it.
-// "unknown" when the tree is not a git checkout (a Docker build context without .git, say).
-val buildCommit: String =
+// Issue #1482: the build identity the replay header pins (`BuildIdentity.build` in :core jvmMain), so a
+// recording replays only on the build that made it. `-PbuildCommit=<sha>` sets it (CI or a Docker build, which
+// has no .git); otherwise the git HEAD commit, with "+dirty" when the working tree has changes, and "unknown"
+// when git is not available. A dirty or unknown commit is an unpinned build (see the replay text in CLAUDE.md).
+fun gitOutput(vararg args: String): String? =
     try {
-        providers
-            .exec {
-                commandLine("git", "rev-parse", "HEAD")
+        val output =
+            providers.exec {
+                commandLine("git", *args)
                 isIgnoreExitValue = true
-            }.standardOutput.asText
-            .get()
-            .trim()
-            .ifEmpty { "unknown" }
+            }
+        if (output.result.get().exitValue == 0) {
+            output.standardOutput.asText
+                .get()
+                .trim()
+        } else {
+            null
+        }
     } catch (e: Exception) {
-        logger.info("No git commit for the jar manifest: ${e.message}")
-        "unknown"
+        logger.info("git ${args.joinToString(" ")} failed for the jar manifest: ${e.message}")
+        null
     }
+
+val buildCommit: String =
+    (findProperty("buildCommit") as String?)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: gitOutput("rev-parse", "HEAD")?.takeIf { it.isNotEmpty() }?.let { head ->
+            if (gitOutput("status", "--porcelain")?.isEmpty() == true) head else "$head+dirty"
+        }
+        ?: "unknown"
 
 tasks.jar {
     archiveFileName.set("interlockSim.jar")

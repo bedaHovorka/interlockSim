@@ -20,13 +20,21 @@ and never runs in CI.
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`) recorded in its schema-22
 run JSON, with no dispatcher thread and no routing thread, and compares the railway outcome
-byte for byte (`ReplayCommand`). It checks the replay header against the running build first;
-the header pins the build (the jar's `Implementation-Version` and `Build-Commit`, `development`
-from the build tree) and the platform. Exit code 0 means byte-equal, 1 means different (or a
-recorded snapshot was not kept), 2 means refused: bad arguments, an unreadable file, no stream, a
-stream that does not convert, a header mismatch, or a run stopped from outside before its end time
-(manual stop, wall-clock kill, crash, engine stall). A recording replays only on the build and
-platform that made it:
+byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
+the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The build pin is
+exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>` (for CI or a
+Docker build, whose context has no `.git`; for example
+`./gradlew :desktop-ui:shadowJar -PbuildCommit=$(git rev-parse HEAD)`). A build-tree run
+(`development`), a jar with an `unknown` commit or one built from a dirty tree (`+dirty`) is
+unpinned: equal identities may stand for different code, so such a replay is not refused, but a
+"different" verdict adds a line saying the difference may come from different code. Exit code 0
+means byte-equal, 1 means different (or a recorded snapshot was not kept), 2 means refused: bad
+arguments, an unreadable file, no stream, a stream that does not convert or has a parent with no
+decision form, a header mismatch, a run stopped from outside before its end time (manual stop,
+wall-clock kill, crash, engine stall), a run whose dispatcher mode left AUTO (the replay runs in
+AUTO with no approver; a recording that does not say is refused too), or a replay that delivered
+no run end. Not in the header: a non-default `idleBoundSimSeconds`, so a recording made with
+another idle bound replays "different". Example:
 `java -jar desktop-ui/build/libs/interlockSim.jar replay build/reports/dispatcher-runs/llm_tool_calling/<file>.json`.
 
 **Run JSON of an `example` run (Issue #1327):** with

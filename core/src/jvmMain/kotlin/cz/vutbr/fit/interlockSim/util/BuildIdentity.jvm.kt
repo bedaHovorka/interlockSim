@@ -29,6 +29,15 @@ actual object BuildIdentity {
 		listOf("jvm", System.getProperty("os.name"), System.getProperty("os.arch"))
 			.joinToString("/") { it.orEmpty().lowercase(Locale.ROOT).replace(' ', '_') }
 
+	/**
+	 * The build of a jar whose manifest has [version] and [commit] (`Build-Commit`, which can end in `+dirty`):
+	 * `<version>+<commit>`, `?` for a missing one; `null` when both are missing.
+	 */
+	fun buildOf(
+		version: String?,
+		commit: String?
+	): String? = if (version == null && commit == null) null else "${version ?: "?"}+${commit ?: "?"}"
+
 	private fun manifestBuild(): String? =
 		runCatching {
 			val location =
@@ -41,9 +50,7 @@ actual object BuildIdentity {
 			} else {
 				JarFile(path.toFile()).use { jar ->
 					val attributes = jar.manifest?.mainAttributes
-					val version = attributes?.getValue("Implementation-Version")
-					val commit = attributes?.getValue(BUILD_COMMIT_ATTRIBUTE)
-					if (version == null && commit == null) null else "${version ?: "?"}+${commit ?: "?"}"
+					buildOf(attributes?.getValue("Implementation-Version"), attributes?.getValue(BUILD_COMMIT_ATTRIBUTE))
 				}
 			}
 		}.getOrNull()

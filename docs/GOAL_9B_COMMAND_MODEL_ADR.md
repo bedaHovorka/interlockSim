@@ -675,7 +675,11 @@ changes and are not listed here.
     `gradle.properties` by `KdiscoVersionTripwireTest`), generator seed, `Generator.DT_MAX`, the network file hash
     (64-bit FNV-1a of the XML text), the control step (2.0 simulated s) and K. `firstMismatch` checks every field
     before a replay starts; a mismatch refuses with an English message that names the field and both values, and
-    nothing is compared.
+    nothing is compared. The build pin is exact only for a build made with a commit identity (a jar built from a
+    clean git checkout, or with `-PbuildCommit`). A build-tree run (`development`), an `unknown` commit and a
+    `+dirty` tree are unpinned (`ReplayHeader.isPinnedBuild`): they are not refused, and a "different" verdict of
+    such a build carries a caveat that the difference may come from different code. Not in the header: a non-default
+    `idleBoundSimSeconds` (a recording made with another idle bound replays "different").
   - **Replay.** `CommandStreamReplayer` keeps the last K + 1 published snapshots (`SnapshotRingBuffer`). At D it
     translates each recorded parent again, one by one as the routing thread does, against snapshot N. A stale
     batch is posted from its recorded low-level commands and refused from N and D. Train names are mapped by
@@ -685,7 +689,9 @@ changes and are not listed here.
     `java -jar interlockSim.jar replay <run.json>`: exit code 0 byte-equal, 1 different, 2 refused. Refused also
     covers a stream that does not convert (an unknown token, author or event kind, a truncated or overlong token
     list) and a run stopped from outside before its end time (a manual stop, a wall-clock kill, a crash, the
-    engine-liveness watchdog), which a replay to the requested end time can never reproduce.
+    engine-liveness watchdog), which a replay to the requested end time can never reproduce. A recording whose
+    dispatcher mode left AUTO (sampled at every control step and commit: an operator switch to MANUAL or SEMI_AUTO)
+    is refused too, since the replay runs in AUTO with no approver; so is a recording that does not say.
   - **Byte-equal.** Equal `RailwayEventLog` lists `(simTime, kind, train, element, result)`. The kinds are enter,
     exit, reserve, release, expiry, track-section enter and clear, signal aspect, switch move, and each drained
     command as commit or deny with its typed reason. Also equal: the run record's railway figures (the end cause and
