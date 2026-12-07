@@ -151,7 +151,11 @@ internal sealed interface Outcome {
 		val commands: List<LowLevelCommand>
 	) : Outcome
 
-	/** A restricting command for the emergency channel, outside the routing batch. */
+	/**
+	 * A restricting command for the emergency channel, outside the routing batch. Kept for #1484: until the
+	 * emergency channel exists, nothing produces it — the translation of `cancel_route` with `emergency`
+	 * refuses `DROPPED_INVALID` instead ([RouteIdTranslation]).
+	 */
 	data class Emergency(
 		val command: LowLevelCommand.Restricting
 	) : Outcome

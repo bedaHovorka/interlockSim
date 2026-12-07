@@ -12,11 +12,12 @@ package cz.vutbr.fit.interlockSim.sim
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
-import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainActuatorPort
@@ -83,7 +84,8 @@ private val logger = KotlinLogging.logger {}
  * context.run()
  * ```
  *
- * @param env The simulation environment backing the ports
+ * @param env The simulation context backing the ports and the switch reading the executor refuses a
+ *   `SetSwitch` on
  * @param loop The loop to wire; its [ShuntingLoop.snapshotCaptureHook] and
  *   [ShuntingLoop.controlStepListener] are overwritten
  * @param maxConcurrentTrains Admission cap, defaults to the loop's station capacity
@@ -107,7 +109,7 @@ private val logger = KotlinLogging.logger {}
  *   Q3). No Koin lookup is made here.
  */
 fun wireSynchronousDispatcher(
-	env: SimulationEnvironment,
+	env: SimulationContext,
 	loop: ShuntingLoop,
 	maxConcurrentTrains: Int = loop.stationCapacity,
 	trainDecisionPolicy: TrainDecisionPolicy = AlgorithmicTrainDecisionPolicy(),
@@ -120,7 +122,7 @@ fun wireSynchronousDispatcher(
 			activeTrains = loop::getApprovedTrains
 		)
 	val actuatorPort = DefaultNetworkActuatorPort(env = env)
-	val pipeline = inlinePipeline(loop, actuatorPort, routeTable, commitObserver)
+	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
 	val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = maxConcurrentTrains)
 	// Issue #1304: the cap this dispatcher decides with, next to the station's topology capacity.
 	env
@@ -174,7 +176,7 @@ fun wireSynchronousDispatcher(
  * @param commitObserver sees every drained command with its O, N and D stamps
  */
 fun wireInlineCommandSource(
-	env: SimulationEnvironment,
+	env: SimulationContext,
 	loop: ShuntingLoop,
 	source: HighLevelCommandSource,
 	author: ActionAuthor = ActionAuthor.LLM,
@@ -182,7 +184,7 @@ fun wireInlineCommandSource(
 	commitObserver: (CommandCommit) -> Unit = {}
 ) {
 	val perceptionPort = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)
-	val pipeline = inlinePipeline(loop, DefaultNetworkActuatorPort(env = env), routeTable, commitObserver)
+	val pipeline = inlinePipeline(loop, env, DefaultNetworkActuatorPort(env = env), routeTable, commitObserver)
 	loop.snapshotCaptureHook = perceptionPort::captureSnapshot
 	loop.controlStepListener =
 		ControlStepListener {
@@ -195,16 +197,23 @@ fun wireInlineCommandSource(
 		}
 }
 
-/** The inline pipeline of [loop]: the agent stack's executor on [actuatorPort], admitting through the loop. */
+/** The inline pipeline of [loop]: the agent stack's executor on [actuatorPort], admitting through the loop,
+ * with the switch reading of [env] wired so a `SetSwitch` is refused unless it is free (Issue #1480). */
 internal fun inlinePipeline(
 	loop: ShuntingLoop,
+	env: SimulationContext,
 	actuatorPort: DefaultNetworkActuatorPort,
 	routeTable: RouteTable,
 	commitObserver: (CommandCommit) -> Unit
 ): InlineCommandPipeline =
 	InlineCommandPipeline(
 		routeTable = routeTable,
-		executor = NetworkCommandExecutor(actuatorPort, loop::approveQueuedTrain),
+		executor =
+			NetworkCommandExecutor(
+				actuatorPort,
+				loop::approveQueuedTrain,
+				switchConditions = EnvironmentSwitchConditions(env)
+			),
 		commitObserver = commitObserver
 	)
 
@@ -318,6 +327,8 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 				}
 			}
 		is CommitResult.Refused -> logger.debug { "$SYNC_LOG_PREFIX: $command refused: ${result.denial.detail}" }
+		is CommitResult.NotCarried ->
+			logger.debug { "$SYNC_LOG_PREFIX: $command not carried: ${result.denial.detail}" }
 		CommitResult.Admitted, CommitResult.Done, is CommitResult.HoldRequested -> Unit
 	}
 }

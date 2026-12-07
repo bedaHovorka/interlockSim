@@ -57,6 +57,12 @@ internal class SetRouteTranslation(
 		return planFrom(origins, train, target, via)
 	}
 
+	/**
+	 * `reroute(train, target, via?)` (ADR part 2 §2.3): cancel the train's live, unentered route, then set
+	 * one to the new target. The set half is the replacement of the cancel: it carries
+	 * [LowLevelCommand.SetRoute.afterReleaseOf], so the drain carries it out only when the cancellation
+	 * completed at the same drain (deferred or refused, the replacement is not carried out).
+	 */
 	fun reroute(command: HighLevelCommand.Reroute): Outcome {
 		val train = command.train
 		if (!view.isKnown(train)) return refused(DenialCode.UNKNOWN_TRAIN, "Unknown train '$train'")
@@ -76,7 +82,14 @@ internal class SetRouteTranslation(
 		}
 		val set = planFrom(listOf(unentered.fromName), train, command.target, command.via)
 		if (set !is Outcome.Commands) return set
-		return Outcome.Commands(listOf(LowLevelCommand.ReleaseRoute(unentered.routeId, author, parentSeq)) + set.commands)
+		val replacement =
+			set.commands.map { command ->
+				when (command) {
+					is LowLevelCommand.SetRoute -> command.copy(afterReleaseOf = unentered.routeId)
+					else -> command
+				}
+			}
+		return Outcome.Commands(listOf(LowLevelCommand.ReleaseRoute(unentered.routeId, author, parentSeq)) + replacement)
 	}
 
 	private fun planFrom(

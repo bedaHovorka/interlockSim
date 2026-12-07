@@ -19,7 +19,10 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.ports.RouteLookup
+import cz.vutbr.fit.interlockSim.ports.RoutePair
 import cz.vutbr.fit.interlockSim.ports.RoutePrecondition
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import kotlin.test.Test
 
@@ -190,6 +193,34 @@ class CommandTranslatorTest {
 	}
 
 	@Test
+	fun `a target whose search ran over its budget is refused ROUTE_SEARCH_INCONCLUSIVE and never unknown`() {
+		// `X` is found by no search, but the pair (S1, X) is tabled and its search ran over its budget, so
+		// the endpoint exists as far as the table can say and the truthful refusal is the exhausted search,
+		// not UNKNOWN_ENDPOINT (whose advice is to name an existing separator).
+		val table =
+			RouteTable(
+				mapOf(
+					RoutePair("S1", "X") to RouteLookup.BudgetExceeded(3),
+					RoutePair("A", "S1") to RouteLookup.Found(listOf(TranslatorFixtures.aToS1))
+				),
+				emptyMap()
+			)
+		val refusal =
+			CommandTranslator
+				.translate(
+					TranslatorFixtures.snapshot(),
+					table,
+					listOf(HighLevelCommand.SetRoute("T1", "X")),
+					author,
+					cycleId = 9L
+				).refusals
+				.single()
+
+		assertThat(refusal.denial.code).isEqualTo(DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
+		assertThat(refusal.denial.detail).isEqualTo("The route search from S1 to X ran over its budget")
+	}
+
+	@Test
 	fun `set_route to a known target no route from the origin reaches is refused TARGET_NOT_NEXT_SECTION`() {
 		val refusal = translate(HighLevelCommand.SetRoute("T1", "B")).refusals.single()
 
@@ -216,6 +247,30 @@ class CommandTranslatorTest {
 		assertThat(translation.batch.commands.map { it::class.simpleName }).containsExactly("ReleaseRoute", "SetRoute")
 		assertThat(translation.batch.commands.first()).isEqualTo(LowLevelCommand.ReleaseRoute("R1", author, 0L))
 		assertThat((translation.batch.commands.last() as LowLevelCommand.SetRoute).routeKey).isEqualTo("S1-S3")
+	}
+
+	@Test
+	fun `the reroute replacement waits for the cancellation it was translated with`() {
+		val snapshot =
+			TranslatorFixtures.snapshot(
+				routes = listOf(TranslatorFixtures.r1.copy(trainId = "T1", fromName = "S1", toName = "S2"))
+			)
+		val commands =
+			CommandTranslator
+				.translate(snapshot, TranslatorFixtures.routeTable, listOf(HighLevelCommand.Reroute("T1", "S3")), author, 1L)
+				.batch
+				.commands
+
+		assertThat((commands.last() as LowLevelCommand.SetRoute).afterReleaseOf).isEqualTo("R1")
+	}
+
+	@Test
+	fun `a plain set_route and the inline hop wait on no cancellation`() {
+		val commands = translate(HighLevelCommand.SetRoute("T1", "S3"), HighLevelCommand.ReservePath("T1", "S1", "S3"))
+
+		val waitedOn = commands.batch.commands.map { (it as LowLevelCommand.SetRoute).afterReleaseOf }
+
+		assertThat(waitedOn).containsExactly(null, null)
 	}
 
 	@Test
@@ -272,11 +327,20 @@ class CommandTranslatorTest {
 	}
 
 	@Test
-	fun `an emergency cancel_route is kept out of the routing batch`() {
+	fun `a produced emergency cancel_route is refused DROPPED_INVALID until the emergency channel exists`() {
 		val translation = translate(HighLevelCommand.CancelRoute("R1", emergency = true))
 
+		// No commit and no queued emergency command: the refusal is the command's recorded outcome, so the
+		// run carries on and nothing is silently lost (the channel itself is #1484).
 		assertThat(translation.batch.commands).isEmpty()
-		assertThat(translation.emergency).containsExactly(LowLevelCommand.EmergencyCancel("R1", author, 0L))
+		assertThat(translation.emergency).isEmpty()
+		val refusal = translation.refusals.single()
+		assertThat(refusal.parentSeq).isEqualTo(0L)
+		assertThat(refusal.tick).isEqualTo(TranslatorFixtures.TICK)
+		assertThat(refusal.denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		assertThat(refusal.denial.detail).isEqualTo(
+			"The emergency cancel of route R1 is dropped: the emergency channel is not wired yet (#1484)"
+		)
 	}
 
 	@Test

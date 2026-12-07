@@ -13,6 +13,11 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import kotlin.test.Test
 
 class LowLevelDrainTest {
@@ -28,6 +33,40 @@ class LowLevelDrainTest {
 		train: String,
 		parentSeq: Long
 	) = LowLevelCommand.AdmitTrain(train, ActionAuthor.LLM, parentSeq)
+
+	/** Drains one batch of [ReleaseRoute, SetRoute(replacement)] where the executor answers the release [release]. */
+	private fun drainReplacementAfter(
+		release: CommitResult,
+		afterReleaseOf: String? = "R1"
+	): List<CommandCommit> {
+		executed.clear()
+		val queue = LowLevelCommandQueue()
+		val commands =
+			listOf(
+				LowLevelCommand.ReleaseRoute("R1", ActionAuthor.LLM, 0L),
+				LowLevelCommand.SetRoute(
+					"T1",
+					"S1",
+					"S2",
+					"S1-S2a",
+					null,
+					false,
+					afterReleaseOf,
+					ActionAuthor.LLM,
+					1L
+				)
+			)
+		queue.post(LowLevelBatch(1L, 3L, 3L, commands))
+		val drain =
+			LowLevelDrain(
+				queue,
+				LowLevelCommandExecutor { command, _, drainTick ->
+					executed += command to drainTick
+					if (command is LowLevelCommand.ReleaseRoute) release else CommitResult.Done
+				}
+			)
+		return drain.drainAt(3L)
+	}
 
 	@Test
 	fun `every command of every queued batch is carried out in posting order at drain D`() {
@@ -73,5 +112,92 @@ class LowLevelDrainTest {
 	@Test
 	fun `the staleness bound is two control steps`() {
 		assertThat(LowLevelDrain.STALENESS_BOUND_STEPS).isEqualTo(2)
+	}
+
+	@Test
+	fun `a reroute replacement follows a completed cancellation to the executor`() {
+		val commits =
+			drainReplacementAfter(CommitResult.RouteReleased(RouteRelease(anyReleased = true, deferredBlockIds = emptyList())))
+
+		assertThat(executed.map { it.first::class.simpleName }).containsExactly("ReleaseRoute", "SetRoute")
+		assertThat((commits[1].command as LowLevelCommand.SetRoute).afterReleaseOf).isEqualTo("R1")
+		assertThat(commits[1].result).isEqualTo(CommitResult.Done)
+	}
+
+	@Test
+	fun `a reroute replacement is not carried out when its cancellation is refused at the drain`() {
+		val commits =
+			drainReplacementAfter(
+				CommitResult.RouteReleased(
+					RouteRelease(
+						anyReleased = false,
+						deferredBlockIds = emptyList(),
+						refused = Denial.Plain(DenialCode.RELEASE_REFUSED, "an untrimmable block keeps the chain whole")
+					)
+				)
+			)
+
+		assertThat(executed.map { it.first::class.simpleName }).containsExactly("ReleaseRoute")
+		val notCarried = commits[1].result as CommitResult.NotCarried
+		assertThat(notCarried.denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
+		assertThat(notCarried.denial.detail)
+			.isEqualTo(
+				"The replacement route for train 'T1' was not carried out: " +
+					"the cancellation of R1 was refused: RELEASE_REFUSED"
+			)
+	}
+
+	@Test
+	fun `a reroute replacement is not carried out when its cancellation is deferred`() {
+		val commits =
+			drainReplacementAfter(
+				CommitResult.RouteReleased(RouteRelease(anyReleased = false, deferredBlockIds = listOf("a1")))
+			)
+
+		assertThat(executed.map { it.first::class.simpleName }).containsExactly("ReleaseRoute")
+		val denial = (commits[1].result as CommitResult.NotCarried).denial
+		assertThat(denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
+		assertThat(denial.detail)
+			.isEqualTo(
+				"The replacement route for train 'T1' was not carried out: " +
+					"the cancellation of R1 is deferred in the approach lock and nothing was freed"
+			)
+	}
+
+	@Test
+	fun `a reroute replacement is not carried out when its cancellation is refused because the route went`() {
+		val commits =
+			drainReplacementAfter(
+				CommitResult.Refused(
+					Denial.PreconditionChanged(
+						DenialCode.PRECONDITION_CHANGED,
+						"Route R1 is no longer live since the snapshot of tick 3; nothing changed",
+						conflictAt = ConflictElement(ConflictKind.ROUTE, "R1"),
+						n = 3L,
+						d = 3L
+					)
+				)
+			)
+
+		assertThat(executed.map { it.first::class.simpleName }).containsExactly("ReleaseRoute")
+		val notCarried = commits[1].result as CommitResult.NotCarried
+		assertThat(notCarried.denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
+		assertThat(notCarried.denial.detail)
+			.isEqualTo(
+				"The replacement route for train 'T1' was not carried out: " +
+					"the cancellation of R1 was refused: PRECONDITION_CHANGED"
+			)
+	}
+
+	@Test
+	fun `a plain route request after a refused release is still carried out`() {
+		val commits =
+			drainReplacementAfter(
+				CommitResult.RouteReleased(RouteRelease(anyReleased = false, deferredBlockIds = listOf("a1"))),
+				afterReleaseOf = null
+			)
+
+		assertThat(executed.map { it.first::class.simpleName }).containsExactly("ReleaseRoute", "SetRoute")
+		assertThat(commits[1].result).isEqualTo(CommitResult.Done)
 	}
 }

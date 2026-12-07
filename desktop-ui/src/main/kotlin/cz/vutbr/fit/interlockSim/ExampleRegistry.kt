@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
@@ -1068,7 +1069,9 @@ class ExampleRegistry {
 				actionOutcomeSink =
 					idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink,
 				// Issue #1480: commands are translated against the tick's snapshot and drained in this step.
-				snapshotSource = loop::latestDispatchLoopSnapshot
+				snapshotSource = loop::latestDispatchLoopSnapshot,
+				// Issue #1480: the switch reading the executor refuses a produced SetSwitch on.
+				switchConditions = EnvironmentSwitchConditions(context)
 			)
 		evictReservationsOnRelease(context, applier)
 

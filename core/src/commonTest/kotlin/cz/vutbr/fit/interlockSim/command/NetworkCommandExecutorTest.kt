@@ -106,7 +106,12 @@ class NetworkCommandExecutorTest {
 	@Test
 	fun `a SetRoute without precondition calls today's three-argument request`() {
 		val result =
-			executor().execute(LowLevelCommand.SetRoute("T1", "zB", "doA1", null, null, true, author, 0L), 4L, 4L)
+			executor()
+				.execute(
+					LowLevelCommand.SetRoute("T1", "zB", "doA1", null, null, true, afterReleaseOf = null, author, 0L),
+					4L,
+					4L
+				)
 
 		assertThat(port.calls).containsExactly("requestRoute(T1, zB, doA1)")
 		assertThat(result).isEqualTo(CommitResult.RouteRequested(RouteRequestResult.Reserved("T1", blocksCount = 2)))
@@ -116,7 +121,12 @@ class NetworkCommandExecutorTest {
 	fun `a SetRoute with a precondition is re-checked at the drain tick`() {
 		val precondition = RoutePrecondition(4L, "S1-S3", "S1", listOf("k3s"), emptyList())
 
-		executor().execute(LowLevelCommand.SetRoute("T1", "S1", "S3", "S1-S3", precondition, false, author, 0L), 4L, 5L)
+		executor()
+			.execute(
+				LowLevelCommand.SetRoute("T1", "S1", "S3", "S1-S3", precondition, false, afterReleaseOf = null, author, 0L),
+				4L,
+				5L
+			)
 
 		assertThat(port.calls).containsExactly("requestRoute(T1, S1, S3, ${RouteRecheck(precondition, 5L)})")
 	}

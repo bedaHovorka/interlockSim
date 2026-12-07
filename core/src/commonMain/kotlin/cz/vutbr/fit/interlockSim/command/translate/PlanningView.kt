@@ -68,10 +68,19 @@ internal class PlanningView(
 			.flatMap { listOf(it.fromName, it.toName) }
 			.toCollection(LinkedHashSet())
 
-	/** Whether [name] is a separator or station track the route table knows. */
+	/**
+	 * Whether the route table knows [name]: an InOut (the through pair keys, tabled even when the pair's
+	 * lookup is [RouteLookup.NoRoute] or [RouteLookup.BudgetExceeded]), a signal or InOut an elementary
+	 * pair starts or ends at (the pair keys even when that search ran over its budget), or a station track
+	 * or switch of a found elementary route. `hold_train`'s `clear_of` names a signal, switch or InOut
+	 * (ADR part 2 §2.3), and a target whose search is inconclusive is not an unknown name.
+	 */
 	fun isKnownName(name: String): Boolean =
 		name in inOutNames() ||
-			elementaryEntries().any { it.fromName == name || it.toName == name || it.stationTrackName == name }
+			routeTable.routes.keys.any { it.fromName == name || it.toName == name } ||
+			elementaryEntries().any {
+				it.stationTrackName == name || it.switchSettings.any { setting -> setting.switchName == name }
+			}
 
 	/** Every elementary route of the table, in table order. */
 	fun elementaryEntries(): List<RouteTableEntry> =

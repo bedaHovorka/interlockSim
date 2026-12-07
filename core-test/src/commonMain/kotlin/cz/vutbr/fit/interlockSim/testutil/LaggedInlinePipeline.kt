@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
@@ -20,7 +21,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.command.translate.TranslationRefusal
-import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -55,7 +56,7 @@ class LaggedInlinePipeline(
 	private val held = ArrayDeque<Pair<Long, LowLevelBatch>>()
 
 	/**
-	 * One control step at tick [snapshot]`.tick`: translates [commands] against [snapshot] (N) and holds
+	 * One control step at tick [snapshot.tick]: translates [commands] against [snapshot] (N) and holds
 	 * the batch for drain N + [lag]; then posts every held batch that is due and drains, so the drain of
 	 * this tick takes the batches translated [lag] steps earlier. [onCommit] sees each command right after
 	 * it is carried out.
@@ -93,7 +94,7 @@ data class LaggedStep(
  * @return the pipeline, so a test can read its stamps through [commitObserver]
  */
 fun wireLaggedCommandSource(
-	env: SimulationEnvironment,
+	env: SimulationContext,
 	loop: ShuntingLoop,
 	source: HighLevelCommandSource,
 	lag: Int,
@@ -106,7 +107,11 @@ fun wireLaggedCommandSource(
 		LaggedInlinePipeline(
 			lag,
 			routeTable,
-			NetworkCommandExecutor(DefaultNetworkActuatorPort(env = env), loop::approveQueuedTrain)
+			NetworkCommandExecutor(
+				DefaultNetworkActuatorPort(env = env),
+				loop::approveQueuedTrain,
+				switchConditions = EnvironmentSwitchConditions(env)
+			)
 		)
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener =

@@ -31,7 +31,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * | `ReleaseRoute` | [NetworkActuatorPort.releaseRouteById]; a route that went or was entered between N and D is `PRECONDITION_CHANGED` |
  * | `AdmitTrain` | [admitTrain] |
  * | `Hold` for a duration (today's `HoldTrain`) | [TrainLifecyclePort.holdTrain], unchanged |
- * | `SetSwitch` | refused `CONFLICT` when [switchConditions] reads it locked, occupied or flank-protected; else [NetworkActuatorPort.setSwitchPosition] |
+ * | `SetSwitch` | refused `CONFLICT` when [switchConditions] reads it locked, occupied or flank-protected; else [NetworkActuatorPort.setSwitchPosition]. Without a reader it is refused `CONFLICT`: a move that cannot be checked against the ADR's conditions is not made |
  *
  * Refused until their leaf lands, changing nothing: the give-way and emergency holds and `ReleaseHold` (the
  * hold table, #1483), `RenewRoute` (no kernel renew yet) and a restricting command in the routing queue
@@ -39,7 +39,9 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  *
  * @param admitTrain admits a queued train (`ShuntingLoop.approveQueuedTrain`)
  * @param trainLifecyclePort the hold port; `null` for an arm without one, as today
- * @param switchConditions the live switch reading `SetSwitch` is refused on; `null` leaves it to the port
+ * @param switchConditions the live switch reading `SetSwitch` is refused on. Every arm wiring builds
+ *   [EnvironmentSwitchConditions]; without a reader `SetSwitch` is refused (the port alone checks only the
+ *   lock, so an occupied, unlocked switch could otherwise be thrown)
  * @since Issue #1480 (Goal 9B SP5.7)
  */
 class NetworkCommandExecutor(
@@ -126,8 +128,15 @@ class NetworkCommandExecutor(
 	}
 
 	private fun setSwitch(command: LowLevelCommand.SetSwitch): CommitResult {
+		val reader =
+			switchConditions
+				?: return refusedSwitch(
+					command,
+					"The state of switch '${command.switchName}' cannot be checked: no switch-condition reader is wired," +
+						" so it was not moved"
+				)
 		val reason =
-			when (switchConditions?.conditionOf(command.switchName) ?: SwitchCondition.FREE) {
+			when (reader.conditionOf(command.switchName)) {
 				SwitchCondition.FREE -> null
 				SwitchCondition.UNKNOWN ->
 					return refused(DenialCode.UNRESOLVED_ENDPOINT, "Unknown switch '${command.switchName}'")
@@ -136,19 +145,35 @@ class NetworkCommandExecutor(
 				SwitchCondition.FLANK_PROTECTED -> "is held as flank protection"
 			}
 		if (reason == null && actuator.setSwitchPosition(command.switchName, command.conf)) return CommitResult.Done
-		return CommitResult.Refused(
-			Denial.Contention(
-				code = DenialCode.CONFLICT,
-				detail = "Switch '${command.switchName}' ${reason ?: "does not exist or is locked"}; it was not moved",
-				conflictAt = ConflictElement(ConflictKind.SWITCH, command.switchName, required = command.conf)
-			)
-		)
+		// Two truthful refusals, not one: the reader names the live condition that held the switch, and the
+		// port's `false` to a free move means the switch does not exist there or cannot change its own
+		// configuration (DefaultNetworkActuatorPort.setSwitchPosition). A locked switch keeps the reader's line.
+		val detail =
+			if (reason != null) {
+				"Switch '${command.switchName}' $reason"
+			} else {
+				"Switch '${command.switchName}' does not exist or cannot change its configuration"
+			}
+		return refusedSwitch(command, "$detail; it was not moved")
 	}
 
 	private fun refused(
 		code: DenialCode,
 		detail: String
 	): CommitResult = CommitResult.Refused(Denial.Plain(code, detail))
+
+	/** The `CONFLICT` switch denial (class WAIT, `conflictAt` = the switch): the switch was not moved. */
+	private fun refusedSwitch(
+		command: LowLevelCommand.SetSwitch,
+		detail: String
+	): CommitResult =
+		CommitResult.Refused(
+			Denial.Contention(
+				code = DenialCode.CONFLICT,
+				detail = detail,
+				conflictAt = ConflictElement(ConflictKind.SWITCH, command.switchName, required = command.conf)
+			)
+		)
 }
 
 /**

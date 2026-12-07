@@ -23,7 +23,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  *   pre-check (`DenialStage.PRE_CHECK`) recorded with `tick` = N (ADR part 1 §1, "How requirement 2 is
  *   read"); the rest of the batch is still translated.
  * @property emergency the restricting commands of the batch (`cancel_route` with `emergency`). They are
- *   not part of the routing batch (ADR part 2 §2.6): they go to the emergency queue of #1484.
+ *   not part of the routing batch (ADR part 2 §2.6); they go to the emergency queue of #1484, and until
+ *   that channel exists the translation refuses a produced emergency command instead, so no arm holds one.
  * @since Issue #1480 (Goal 9B SP5.7)
  */
 data class Translation(

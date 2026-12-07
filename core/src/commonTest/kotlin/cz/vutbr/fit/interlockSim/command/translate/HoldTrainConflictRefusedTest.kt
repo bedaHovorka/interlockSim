@@ -15,6 +15,8 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
@@ -81,6 +83,53 @@ class HoldTrainConflictRefusedTest {
 			)
 
 		assertThat(translation.refusals).isEmpty()
+	}
+
+	@Test
+	fun `a hold whose clear_of names a switch is accepted like any point`() {
+		// ADR part 2 §2.3: clear_of names a signal, switch or InOut. The switch v1 of the route table is a
+		// known name; the conflict rule, not the name gate, decides whether the hold stands.
+		val translation =
+			translate(
+				listOf(TranslatorFixtures.r1, TranslatorFixtures.r3),
+				HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "v1")
+			)
+
+		assertThat(translation.refusals).isEmpty()
+		assertThat(translation.batch.commands).containsExactly(
+			LowLevelCommand.Hold("T1", HoldRelease.AfterTrainClears("T2", "v1"), ActionAuthor.LLM, 0L)
+		)
+	}
+
+	@Test
+	fun `a table route of the other train through a switch clear_of refuses the hold`() {
+		// T5 stands at S1, so its route-table routes from S1 that pass the switch v1 (the S1 -> S2 routes)
+		// share b1 with T1's set route, and the conflict names it over clear_of = v1.
+		val heldTrainRoute = RouteReading("R6", "T1", "S1", "S2", listOf("b1"), entered = false)
+		val denyCommand = HighLevelCommand.HoldTrain("T1", forTrain = "T5", clearOf = "v1")
+		val snapshot =
+			TranslatorFixtures.snapshot(
+				routes = listOf(heldTrainRoute),
+				perceptions =
+					listOf(
+						TranslatorFixtures.perception("T1", "S1"),
+						TranslatorFixtures.perception("T5", "S1")
+					)
+			)
+
+		val denial =
+			CommandTranslator
+				.translate(snapshot, TranslatorFixtures.routeTable, listOf(denyCommand), ActionAuthor.LLM, 1L)
+				.refusals
+				.single()
+				.denial
+
+		assertThat(denial.code).isEqualTo(DenialCode.HOLD_CONFLICTS_WITH_ROUTE)
+		assertThat(denial.detail).isEqualTo(
+			"Train 'T1' holds route R6, which conflicts with the way of train 'T5' past v1; cancel the route first"
+		)
+		assertThat(denial.conflictAt).isEqualTo(ConflictElement(ConflictKind.ROUTE, "R6", holder = "T1"))
+		assertThat(denial.alternatives).containsExactly("cancel_route R6")
 	}
 
 	@Test

@@ -46,12 +46,13 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 	private fun applyDecision(
 		decision: DispatchDecision,
 		loop: ShuntingLoop,
+		context: DefaultSimulationContext,
 		actuatorPort: DefaultNetworkActuatorPort
 	) = applyDecision(
 		decision,
 		loop,
 		actuatorPort,
-		inlinePipeline(loop, actuatorPort, RouteTable.EMPTY) {},
+		inlinePipeline(loop, context, actuatorPort, RouteTable.EMPTY) {},
 		loop.latestDispatchLoopSnapshot(),
 		parentSeq = 0L
 	)
@@ -78,7 +79,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.SetSignalAspect("zA", Signal.S40), loop, actuatorPort)
+				applyDecision(DispatchDecision.SetSignalAspect("zA", Signal.S40), loop, context, actuatorPort)
 			}
 		context.run()
 
@@ -96,7 +97,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.SetSignalAspect("doesNotExist", Signal.FREE), loop, actuatorPort)
+				applyDecision(DispatchDecision.SetSignalAspect("doesNotExist", Signal.FREE), loop, context, actuatorPort)
 			}
 		context.run()
 	}
@@ -114,7 +115,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 			if (switchConf(context, "vA") == RailSwitch.Conf.MAIN) RailSwitch.Conf.BRANCH else RailSwitch.Conf.MAIN
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.SetSwitchPosition("vA", target), loop, actuatorPort)
+				applyDecision(DispatchDecision.SetSwitchPosition("vA", target), loop, context, actuatorPort)
 			}
 		context.run()
 
@@ -135,6 +136,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 				applyDecision(
 					DispatchDecision.SetSwitchPosition("doesNotExist", RailSwitch.Conf.BRANCH),
 					loop,
+					context,
 					actuatorPort
 				)
 			}
@@ -152,7 +154,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.ReleaseRoute("ghostTrain"), loop, actuatorPort)
+				applyDecision(DispatchDecision.ReleaseRoute("ghostTrain"), loop, context, actuatorPort)
 			}
 		context.run()
 	}
@@ -194,10 +196,10 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 		val released = AtomicBoolean(false)
 		val trains =
 			withTwoQueuedTrains(loop) { first, second ->
-				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, actuatorPort)
+				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, context, actuatorPort)
 				// The second train competes for the same route while the first still holds it ->
 				// the Conflict branch must be logged, not thrown.
-				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, actuatorPort)
+				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, context, actuatorPort)
 				released.set(actuatorPort.releaseRoute(first))
 			}
 		context.run()
@@ -221,8 +223,8 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 		val trains =
 			withTwoQueuedTrains(loop) { first, second ->
-				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, actuatorPort)
-				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, actuatorPort)
+				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, context, actuatorPort)
+				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, context, actuatorPort)
 				actuatorPort.releaseRoute(first)
 			}
 		context.run()
@@ -257,7 +259,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 		val released = AtomicBoolean(true)
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.RequestRoute("phantom", "A", "zA"), loop, actuatorPort)
+				applyDecision(DispatchDecision.RequestRoute("phantom", "A", "zA"), loop, context, actuatorPort)
 				released.set(actuatorPort.releaseRoute("phantom"))
 			}
 		context.run()
@@ -281,7 +283,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.HoldTrain("ghostTrain", 30.0), loop, actuatorPort)
+				applyDecision(DispatchDecision.HoldTrain("ghostTrain", 30.0), loop, context, actuatorPort)
 			}
 		context.run() // must complete without throwing
 	}

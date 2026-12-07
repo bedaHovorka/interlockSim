@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
+import cz.vutbr.fit.interlockSim.command.SwitchConditionReader
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
@@ -167,6 +168,13 @@ class DispatchDecisionApplier(
 	 */
 	private val trainLifecyclePort: TrainLifecyclePort? = null,
 	/**
+	 * The live switch reading the [NetworkCommandExecutor] refuses a `SetSwitch` on (Issue #1480):
+	 * `EnvironmentSwitchConditions(context)` in production. `null` (the default) leaves the
+	 * executor failing closed — a produced `SetSwitch` is refused `CONFLICT` — and the direct port
+	 * call of today's `SetSwitchPosition` decisions is unaffected either way.
+	 */
+	private val switchConditions: SwitchConditionReader? = null,
+	/**
 	 * Dispatcher operating-mode state that gates decision application.
 	 *
 	 * When `null` (the default), the applier behaves as if the mode gate did not exist —
@@ -293,7 +301,13 @@ class DispatchDecisionApplier(
 	private val pipeline =
 		InlineCommandPipeline(
 			routeTable = routeTable,
-			executor = NetworkCommandExecutor(networkActuator, onApproveTrain, trainLifecyclePort),
+			executor =
+				NetworkCommandExecutor(
+					networkActuator,
+					onApproveTrain,
+					trainLifecyclePort,
+					switchConditions
+				),
 			commitObserver = commitObserver
 		)
 
@@ -681,7 +695,10 @@ class DispatchDecisionApplier(
 
 	/**
 	 * Translates [command] against the tick's published snapshot, posts it and drains it (Issue #1480): the
-	 * result of its one low-level command, or the translator's refusal.
+	 * result of its one low-level command, or the translator's refusal. A translation that produced neither
+	 * a refusal nor a command (a produced emergency command is refused from the #1480 fix round, so this
+	 * cannot come from it) is refused rather than left without a result: the applier never crashes on empty
+	 * commits.
 	 */
 	private fun commit(
 		command: HighLevelCommand,
@@ -690,7 +707,10 @@ class DispatchDecisionApplier(
 		val planning = snapshotSource()
 		val cycle = pipeline.run(planning, listOf(command), correlation?.author, cycleId = correlation?.tickIndex ?: 0L)
 		cycle.refusals.firstOrNull()?.let { return CommitResult.Refused(it.denial) }
-		return cycle.commits.last().result
+		return cycle.commits.lastOrNull()?.result
+			?: CommitResult.Refused(
+				Denial.Plain(DenialCode.DROPPED_INVALID, "${command::class.simpleName} translated to no command")
+			)
 	}
 
 	/** The route-request result a V1 route command committed to; nothing else can come of it. */
@@ -1129,6 +1149,7 @@ internal fun DispatchDecision.recordedKind(): String = this::class.simpleName ?:
 internal fun denialOf(result: CommitResult): Denial? =
 	when (result) {
 		is CommitResult.Refused -> result.denial
+		is CommitResult.NotCarried -> result.denial
 		is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Denied)?.denial
 		is CommitResult.RouteReleased -> result.release.refused
 		CommitResult.Admitted, CommitResult.Done, is CommitResult.HoldRequested, CommitResult.NoTrainLifecyclePort -> null

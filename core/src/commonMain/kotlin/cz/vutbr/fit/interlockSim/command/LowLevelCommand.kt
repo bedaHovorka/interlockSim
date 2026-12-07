@@ -33,6 +33,12 @@ sealed interface LowLevelCommand {
 	 * re-checks at the drain (#1465); `null` for the inline translation of a `ReservePath`, which also has no
 	 * [routeKey]: as today, the kernel picks the route between the two endpoints.
 	 * [countsBlockTransition] is true only for that translation (ADR part 2 §2.4).
+	 *
+	 * [afterReleaseOf] is the reroute link: the id of the route whose cancellation, carried out earlier at
+	 * the *same* drain, must have completed (granted, neither deferred nor refused) for this route request
+	 * to be carried out; a replacement whose cancellation did not complete is not carried out
+	 * ([LowLevelDrain], command-model ADR part 2 §2.3, the reroute row). Only the translation of a
+	 * `reroute` sets it; `null` otherwise.
 	 */
 	data class SetRoute(
 		val train: String,
@@ -41,6 +47,7 @@ sealed interface LowLevelCommand {
 		val routeKey: String?,
 		val precondition: RoutePrecondition?,
 		val countsBlockTransition: Boolean = false,
+		val afterReleaseOf: String? = null,
 		override val author: ActionAuthor?,
 		override val parentSeq: Long
 	) : LowLevelCommand

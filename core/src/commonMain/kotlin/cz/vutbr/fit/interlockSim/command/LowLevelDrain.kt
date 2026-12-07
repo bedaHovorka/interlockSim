@@ -11,6 +11,8 @@ package cz.vutbr.fit.interlockSim.command
 
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 
@@ -66,6 +68,15 @@ sealed interface CommitResult {
 	data class Refused(
 		val denial: Denial
 	) : CommitResult
+
+	/**
+	 * The command was not carried out and the executor was never called for it: a command it waits on at
+	 * the same drain ([LowLevelCommand.SetRoute.afterReleaseOf], a reroute's replacement) did not complete.
+	 * [denial] names what it waited on; the waited-on command's own commit keeps its own result beside it.
+	 */
+	data class NotCarried(
+		val denial: Denial
+	) : CommitResult
 }
 
 /**
@@ -98,6 +109,11 @@ data class CommandCommit(
  * - A batch whose D − N exceeds [stalenessBound] (K) is refused whole: one `STALE_SNAPSHOT` denial
  *   ([Denial.Stale], class REPLAN, stage COMMIT) per command, nothing carried out. An inline arm never
  *   meets it, because its O = N = D.
+ * - A `SetRoute` that is the replacement of a `reroute` ([LowLevelCommand.SetRoute.afterReleaseOf]) is
+ *   carried out only when the release of that route, at this same drain, completed: deferred or refused,
+ *   the replacement is recorded `NOT CARRIED` with its own typed denial naming the cancellation, and
+ *   [LowLevelCommandExecutor] is never called for it (ADR part 2 §2.3, the reroute row: the cancel half
+ *   is the precondition of the set half).
  * - Every other command goes to [executor], whose port calls re-check it against live state (#1465).
  * - [drainAt]'s `onCommit` sees each command right after it is carried out, before the next one, so an arm
  *   keeps its per-command bookkeeping in the order it had before the translator.
@@ -127,7 +143,8 @@ class LowLevelDrain(
 					if (stale) {
 						CommitResult.Refused(staleDenial(batch.snapshotTick, drainTick))
 					} else {
-						executor.execute(command, batch.snapshotTick, drainTick)
+						heldReplacement(command, batch.snapshotTick, drainTick, commits)
+							?: executor.execute(command, batch.snapshotTick, drainTick)
 					}
 				val commit =
 					CommandCommit(batch.cycleId, batch.observedTick, batch.snapshotTick, drainTick, command, result)
@@ -137,6 +154,66 @@ class LowLevelDrain(
 		}
 		return commits
 	}
+
+	/**
+	 * The `NOT CARRIED` result for a `SetRoute` that is a reroute's replacement
+	 * ([LowLevelCommand.SetRoute.afterReleaseOf]) whose cancellation did not complete at this drain; the
+	 * executor is never called for it. `null` when the command waits on nothing or its wait completed: the
+	 * immediately preceding command of the batch is the release of that route and its release finished,
+	 * neither deferred nor refused.
+	 */
+	private fun heldReplacement(
+		command: LowLevelCommand,
+		snapshotTick: Long,
+		drainTick: Long,
+		commits: List<CommandCommit>
+	): CommitResult.NotCarried? {
+		val setRoute = command as? LowLevelCommand.SetRoute ?: return null
+		val routeId = setRoute.afterReleaseOf ?: return null
+		val previous = commits.lastOrNull()
+		val priorReleaseRouteId = (previous?.command as? LowLevelCommand.ReleaseRoute)?.routeId
+		val cause =
+			when {
+				priorReleaseRouteId != routeId -> "no completed cancellation of $routeId preceded it at this drain"
+				else ->
+					when (val priorResult = previous.result) {
+						is CommitResult.Refused -> "the cancellation of $routeId was refused: ${priorResult.denial.code.name}"
+						is CommitResult.RouteReleased ->
+							when {
+								priorResult.release.deferred ->
+									"the cancellation of $routeId is deferred in the approach lock and nothing was freed"
+								priorResult.release.refused != null ->
+									"the cancellation of $routeId was refused: ${priorResult.release.refused.code.name}"
+								else -> return null
+							}
+						else -> "the cancellation of $routeId did not complete at this drain"
+					}
+			}
+		return notCarried(setRoute, routeId, snapshotTick, drainTick, cause)
+	}
+
+	/**
+	 * The typed denial of a replacement that was not carried out, naming what its cancellation came to
+	 * ([cause]) on top of its own result; the cancellation's refusal or deferral stays visible as that
+	 * command's own commit, so both outcomes reach the agent. The class is REPLAN at COMMIT: the set half is
+	 * re-requested once the cancellation has gone through.
+	 */
+	private fun notCarried(
+		setRoute: LowLevelCommand.SetRoute,
+		routeId: String,
+		snapshotTick: Long,
+		drainTick: Long,
+		cause: String
+	): CommitResult.NotCarried =
+		CommitResult.NotCarried(
+			Denial.PreconditionChanged(
+				code = DenialCode.PRECONDITION_CHANGED,
+				detail = "The replacement route for train '${setRoute.train}' was not carried out: $cause",
+				conflictAt = ConflictElement(ConflictKind.ROUTE, routeId),
+				n = snapshotTick,
+				d = drainTick
+			)
+		)
 
 	private fun staleDenial(
 		snapshotTick: Long,

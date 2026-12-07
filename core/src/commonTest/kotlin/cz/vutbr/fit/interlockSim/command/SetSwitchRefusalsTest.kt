@@ -28,11 +28,15 @@ import kotlin.test.Test
 /**
  * ADR part 2 §2.4: `SetSwitch` (*jednotlivé přestavení výhybky*, OPERATOR in MANUAL only) is refused with
  * `CONFLICT` (class WAIT, `conflictAt` = the switch) when the switch is locked in a route, occupied, or held as
- * flank protection, and moves nothing. A free switch is moved through the port. The live reading of the
- * three conditions on a real station is pinned by `EnvironmentSwitchConditionsTest`.
+ * flank protection, and moves nothing. A free switch is moved through the port; a `false` port answer to a free
+ * move is its own refusal (the switch does not exist there or cannot change its configuration — the reader,
+ * not the port, reports a lock). A `SetSwitch` without a wired reader is refused fail-closed: a move that
+ * cannot be checked against the conditions is not made. The live reading of the three conditions on a real
+ * station is pinned by `EnvironmentSwitchConditionsTest`.
  */
 class SetSwitchRefusalsTest {
 	private val moves = mutableListOf<String>()
+	private var switchMoves = true
 	private val port =
 		object : NetworkActuatorPort {
 			override fun requestRoute(
@@ -49,7 +53,7 @@ class SetSwitchRefusalsTest {
 				position: RailSwitch.Conf
 			): Boolean {
 				moves += "$switchName -> $position"
-				return true
+				return switchMoves
 			}
 
 			override fun setSignalAspect(
@@ -63,9 +67,11 @@ class SetSwitchRefusalsTest {
 		NetworkCommandExecutor(port, {}, null) { condition }
 			.execute(LowLevelCommand.SetSwitch("v1", RailSwitch.Conf.BRANCH, ActionAuthor.OPERATOR, 0L), 1L, 1L)
 
-	private fun assertConflict(condition: SwitchCondition) {
-		val result = setSwitch(condition)
+	private fun setSwitchWithoutReader(): CommitResult =
+		NetworkCommandExecutor(port, {}, null)
+			.execute(LowLevelCommand.SetSwitch("v1", RailSwitch.Conf.BRANCH, ActionAuthor.OPERATOR, 0L), 1L, 1L)
 
+	private fun assertContention(result: CommitResult) {
 		assertThat(result).isInstanceOf<CommitResult.Refused>()
 		val denial = (result as CommitResult.Refused).denial
 		assertThat(denial).isInstanceOf<Denial.Contention>()
@@ -73,6 +79,12 @@ class SetSwitchRefusalsTest {
 		assertThat(denial.conflictAt).isEqualTo(
 			ConflictElement(ConflictKind.SWITCH, "v1", required = RailSwitch.Conf.BRANCH)
 		)
+	}
+
+	private fun assertConflict(condition: SwitchCondition) {
+		val result = setSwitch(condition)
+
+		assertContention(result)
 		assertThat(moves).isEmpty()
 	}
 
@@ -96,6 +108,30 @@ class SetSwitchRefusalsTest {
 	@Test
 	fun `a free switch is moved through the port`() {
 		assertThat(setSwitch(SwitchCondition.FREE)).isEqualTo(CommitResult.Done)
+		assertThat(moves).containsExactly("v1 -> BRANCH")
+	}
+
+	@Test
+	fun `a SetSwitch with no switch-condition reader is refused fail-closed`() {
+		val result = setSwitchWithoutReader()
+
+		assertContention(result)
+		assertThat((result as CommitResult.Refused).denial.detail)
+			.isEqualTo(
+				"The state of switch 'v1' cannot be checked: no switch-condition reader is wired, so it was not moved"
+			)
+		assertThat(moves).isEmpty()
+	}
+
+	@Test
+	fun `a free switch the actuator refuses is reported unknown or unchangeable and not locked`() {
+		switchMoves = false
+		val result = setSwitch(SwitchCondition.FREE)
+		switchMoves = true
+
+		assertContention(result)
+		assertThat((result as CommitResult.Refused).denial.detail)
+			.isEqualTo("Switch 'v1' does not exist or cannot change its configuration; it was not moved")
 		assertThat(moves).containsExactly("v1 -> BRANCH")
 	}
 }
