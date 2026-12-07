@@ -52,8 +52,13 @@ data class HighLevelCycleBatch(
  * - **Hand over.** At the end of the cycle the dispatcher thread calls [handOverCycle] with the cycle's returned
  *   decisions and its observed tick O. The collected and the returned decisions go over as one
  *   [HighLevelCycleBatch]. The call never blocks: the queue is unbounded.
- * - **Take.** The routing thread blocks in [take] until a batch arrives. Only the routing thread blocks, never
- *   the dispatcher thread and never the simulation thread.
+ * - **Take.** The routing thread blocks in [RoutingInbox.take] until a batch arrives. Only the routing thread
+ *   blocks, never the dispatcher thread and never the simulation thread.
+ * - **Per run.** The hand-off itself lives as long as its context (the actuator tools captured it), but its
+ *   state is per run: [openRun], called when a run's routing thread is created, drops whatever an earlier run
+ *   left behind (collected emissions, batches nobody took), restarts the cycle and command counters and gives
+ *   the new routing thread an inbox of its own. A routing thread of an earlier run still blocked on its old
+ *   inbox never takes a batch of the new run.
  *
  * A [DispatchDecision.NoAction] is not an action and is not handed over; a cycle with nothing else hands nothing
  * over. Every decision gets a fresh [CommandId] and the tick index [tickIndexSource] gives at post time, so its
@@ -67,9 +72,23 @@ class RoutingHandOff(
 ) : DecisionPoster {
 	private val lock = Any()
 	private val collected = mutableListOf<RoutedDecision>()
-	private val batches = LinkedBlockingQueue<HighLevelCycleBatch>()
+	private var batches = LinkedBlockingQueue<HighLevelCycleBatch>()
 	private val commandIds = AtomicLong(0L)
 	private val cycleIds = AtomicLong(0L)
+
+	/**
+	 * Opens a new run (Issue #1481, fix round 1): drops the collected decisions and the batches handed over and
+	 * not taken, restarts the cycle and command counters at 0, and returns the inbox the run's routing thread
+	 * takes from. Every later hand-over goes to that inbox, until the next [openRun].
+	 */
+	fun openRun(): RoutingInbox =
+		synchronized(lock) {
+			collected.clear()
+			commandIds.set(0L)
+			cycleIds.set(0L)
+			batches = LinkedBlockingQueue()
+			RoutingInbox(batches)
+		}
 
 	/** Collects [decisions] for the cycle in progress; always accepted (the hand-off is unbounded). */
 	override fun postAll(
@@ -81,8 +100,8 @@ class RoutingHandOff(
 		val tickIndex = tickIndexSource()
 		synchronized(lock) {
 			for (decision in decisions) {
-				val correlation =
-					CommandCorrelationMap.CommandAndTick(CommandId(commandIds.incrementAndGet()), tickIndex, author, reason)
+				val id = CommandId(commandIds.incrementAndGet())
+				val correlation = CommandCorrelationMap.CommandAndTick(id, tickIndex, author, reason)
 				collected += RoutedDecision(decision, correlation)
 			}
 		}
@@ -105,9 +124,9 @@ class RoutingHandOff(
 				collected.toList().also { collected.clear() }
 			}.filterNot { it.decision is DispatchDecision.NoAction }
 		if (entries.isEmpty()) return null
-		val batch = HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries)
-		batches.put(batch)
-		return batch
+		return synchronized(lock) {
+			HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { batches.put(it) }
+		}
 	}
 
 	/** Drops the collected decisions of a cycle that is discarded (the run stopped while it was in flight). */
@@ -115,9 +134,18 @@ class RoutingHandOff(
 		synchronized(lock) { collected.clear() }
 	}
 
+	/** The number of batches of the current run handed over and not yet taken; a hint only. */
+	fun pendingBatches(): Int = synchronized(lock) { batches.size }
+}
+
+/**
+ * The batches of one run of a [RoutingHandOff] ([RoutingHandOff.openRun]): what that run's routing thread takes.
+ *
+ * @since Issue #1481 (Goal 9B SP5.8)
+ */
+class RoutingInbox internal constructor(
+	private val batches: LinkedBlockingQueue<HighLevelCycleBatch>
+) {
 	/** Routing thread only: the next batch, waiting until one arrives. */
 	fun take(): HighLevelCycleBatch = batches.take()
-
-	/** The number of batches handed over and not yet taken; a hint only. */
-	fun pendingBatches(): Int = batches.size
 }

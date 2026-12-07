@@ -61,15 +61,15 @@ interface RoutingThreadHooks {
 
 /**
  * The routing thread of the LLM arm (command-model ADR part 1 §1-§2): it takes one [HighLevelCycleBatch] at a
- * time from the [RoutingHandOff], translates it against ONE snapshot N, the latest published one when it takes
- * the batch, and posts the translator output to the [LowLevelCommandQueue] as one [LowLevelBatch]. The
+ * time from its run's [RoutingInbox], translates it against ONE snapshot N, the latest published one when it
+ * takes the batch, and posts the translator output to the [LowLevelCommandQueue] as one [LowLevelBatch]. The
  * simulation thread commits it at the first control-step drain D after it arrives.
  *
  * - **Thread rule (R4).** Its inputs are the planning snapshot, the #1471 [RouteTable] and the commands. It calls
  *   [CommandTranslator.translate] and [LowLevelCommandQueue.post], never a reservation, navigator or route-finder
  *   method, and it holds none of those types (`RoutingThreadIsolationArchitectureTest`, part (d) of
  *   `TranslatorIsolationArchitectureTest`).
- * - **Never blocks the simulation (R8).** It blocks only in [RoutingHandOff.take]. It reads the published
+ * - **Never blocks the simulation (R8).** It blocks only in [RoutingInbox.take]. It reads the published
  *   snapshot without waiting for a capture (C3), and the simulation never waits for it: a late batch commits at
  *   the next drain, or is refused `STALE_SNAPSHOT` there when D − N exceeds K.
  * - **No retry (§3.3).** Each batch is translated once. A refused command is not re-posted; the LLM sees the
@@ -77,80 +77,187 @@ interface RoutingThreadHooks {
  * - **Authors.** A cycle can hold decisions of more than one author (an LLM cycle cut by its deadline: the tool
  *   emissions are `LLM`, the fallback's are `RULE_FALLBACK`). Each decision is translated with its own author and
  *   its position in the batch as `parentSeq`; all of them go into the one batch.
+ * - **Supervised (mirroring `AgentDriverLoop`, Issue #847 R4-2).** A batch whose routing throws anything but an
+ *   interrupt is not lost silently: the failure is logged at ERROR with its cause and counted ([failureCount],
+ *   [lastFailure]); every decision of the batch is refused `DROPPED_INVALID` ("Routing failed: …") through the
+ *   ledger, so the next drain reports it to the agent and the run record; a command already registered for the
+ *   batch is taken back unposted; and the loop goes on with the next batch. Unlike `AgentDriverLoop` it never
+ *   gives up after consecutive failures: that loop stops because a failing cycle spins at full speed producing
+ *   nothing, while this one blocks in [RoutingInbox.take] between batches and cannot spin, and each of its
+ *   failures already reaches the agent as a refusal. Stopping would bring back the very failure #847 R4-2
+ *   removed: a dispatcher whose cycles go into a queue nobody takes.
  *
- * Lifecycle: [start] once, [close] once. [close] interrupts the thread and joins it; a batch in flight is dropped.
+ * Lifecycle: one routing thread per run. `RoutedPipeline` creates a fresh one for every run, and creating it
+ * opens a new run on the [RoutingHandOff] ([RoutingHandOff.openRun]). [start] once, [close] once. [close]
+ * interrupts the thread and waits for it at most [CLOSE_WAIT_MILLIS]; a batch in flight is dropped.
  *
+ * @param handOff the context's hand-off; this routing thread takes from the inbox of the run it opens on it
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 class RoutingThread(
-	private val handOff: RoutingHandOff,
+	handOff: RoutingHandOff,
 	private val snapshotSource: PlanningSnapshotSource,
 	private val routeTable: RouteTable,
 	private val queue: LowLevelCommandQueue,
 	private val ledger: RoutedCommandLedger,
 	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE
 ) {
-	private companion object {
+	companion object {
 		private val logger = KotlinLogging.logger {}
 		private const val THREAD_NAME = "dispatcher-routing"
+
+		/** How long [close] waits for the thread to end after interrupting it. */
+		const val CLOSE_WAIT_MILLIS: Long = 5_000L
 	}
 
+	private val inbox: RoutingInbox = handOff.openRun()
 	private val translated = AtomicLong(0L)
-	private val worker = Thread(::runLoop, THREAD_NAME).apply { isDaemon = true }
+	private val failures = AtomicLong(0L)
+	private val lock = Any()
+	private var worker: Thread? = null
+
+	/** The last exception a batch's routing threw, or `null`. */
+	@Volatile
+	var lastFailure: Throwable? = null
+		private set
 
 	/** The number of batches translated so far. */
 	val translatedBatches: Long get() = translated.get()
 
-	/** Starts the thread. */
-	fun start() = worker.start()
+	/** The number of batches whose routing threw; each was refused whole (see the class KDoc). */
+	val failureCount: Long get() = failures.get()
 
-	/** Stops the thread and waits for it to end. A no-op on a thread that never started. */
+	/** Whether the thread was started and has not ended yet. */
+	val isAlive: Boolean get() = synchronized(lock) { worker?.isAlive == true }
+
+	/** Starts the thread. A routing thread starts once: a new run gets a new routing thread. */
+	fun start() {
+		synchronized(lock) {
+			check(worker == null) { "A routing thread starts once; a new run gets a new routing thread" }
+			worker = Thread(::runLoop, THREAD_NAME).apply { isDaemon = true }
+			checkNotNull(worker).start()
+		}
+	}
+
+	/**
+	 * Stops the thread: interrupts it and waits at most [CLOSE_WAIT_MILLIS] for it to end. A thread still alive
+	 * then (a hook blocked uninterruptibly) is logged and left behind as a daemon. A no-op on a thread that never
+	 * started or has ended.
+	 */
 	fun close() {
-		if (!worker.isAlive) return
-		worker.interrupt()
-		worker.join()
+		val thread = synchronized(lock) { worker } ?: return
+		if (!thread.isAlive) return
+		thread.interrupt()
+		thread.join(CLOSE_WAIT_MILLIS)
+		if (thread.isAlive) {
+			logger.warn { "Routing thread did not stop within $CLOSE_WAIT_MILLIS ms of its interrupt; left behind" }
+		}
 	}
 
 	private fun runLoop() {
 		try {
 			while (!Thread.currentThread().isInterrupted) {
-				route(handOff.take())
+				routeSupervised(inbox.take())
 			}
 		} catch (_: InterruptedException) {
 			logger.debug { "Routing thread stopped" }
 		}
 	}
 
+	/** What the routing of one batch did so far: for the refusal of a batch whose routing failed. */
+	private class BatchProgress {
+		val registered = mutableListOf<LowLevelCommand>()
+		val refusedEntries = mutableSetOf<Int>()
+		var posted = false
+	}
+
+	/** [route]s [batch]; a failure other than an interrupt refuses the batch and the loop goes on. */
+	private fun routeSupervised(batch: HighLevelCycleBatch) {
+		val progress = BatchProgress()
+		try {
+			route(batch, progress)
+		} catch (e: InterruptedException) {
+			throw e
+		} catch (e: Exception) {
+			failures.incrementAndGet()
+			lastFailure = e
+			logger.error(e) {
+				"Routing thread: routing cycle ${batch.cycleId} (observed at tick ${batch.observedTick}) failed " +
+					"(${failures.get()} failed batches so far); its decisions are refused and the thread goes on"
+			}
+			if (!progress.posted) refuseUnposted(batch, progress, e)
+		}
+	}
+
+	/**
+	 * The refusal of a batch whose routing failed before it was posted: its registered commands are taken back
+	 * and every decision not refused already is refused `DROPPED_INVALID`. A batch that failed after its post
+	 * (in a hook) is drained and reported as usual.
+	 */
+	private fun refuseUnposted(
+		batch: HighLevelCycleBatch,
+		progress: BatchProgress,
+		failure: Exception
+	) {
+		progress.registered.forEach { ledger.take(it) }
+		val denial = refusal("Routing failed: ${failure::class.simpleName}: ${failure.message}")
+		batch.entries.forEachIndexed { index, entry ->
+			if (index !in progress.refusedEntries) ledger.refuse(entry, denial)
+		}
+	}
+
 	/** Translates [batch] against the latest published snapshot and posts it as one low-level batch. */
-	private fun route(batch: HighLevelCycleBatch) {
+	private fun route(
+		batch: HighLevelCycleBatch,
+		progress: BatchProgress
+	) {
 		hooks.beforeTranslate(batch)
 		val snapshot = snapshotSource.latest()
 		val commands = mutableListOf<LowLevelCommand>()
 		batch.entries.forEachIndexed { index, entry ->
-			commands += translateOne(snapshot, batch, index.toLong(), entry)
+			val translation = translateOne(snapshot, batch, index.toLong(), entry)
+			if (translation.refused) progress.refusedEntries += index
+			progress.registered += translation.commands
+			commands += translation.commands
 		}
 		val lowLevel = LowLevelBatch(batch.cycleId, batch.observedTick, snapshot.tick, commands)
 		translated.incrementAndGet()
 		hooks.beforePost(lowLevel)
-		if (commands.isNotEmpty()) queue.post(lowLevel)
+		if (commands.isNotEmpty()) {
+			queue.post(lowLevel)
+			progress.posted = true
+		}
 		hooks.afterPost(lowLevel)
 	}
+
+	/** The commands one decision translated to, registered with the ledger, and whether it was refused. */
+	private class EntryTranslation(
+		val commands: List<LowLevelCommand>,
+		val refused: Boolean
+	)
 
 	/**
 	 * The low-level commands of [entry], each registered with its parent before the batch is posted. A decision
 	 * with no command form, a translator refusal or a restricting command (whose emergency channel is #1484's) is
 	 * recorded as a refusal for the next drain and translates to nothing.
+	 *
+	 * The decisions with no command form are `SetSignalAspect` and `SetSwitchPosition`. On the inline path they
+	 * keep today's direct port call; here they are refused, deliberately: no production producer emits either
+	 * (the LLM tools are `approve_train`, `request_route`, `cancel_route` and `no_op`, and their only producer,
+	 * `PathCommandTranslator`, was deleted in #1480; docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md §3), so the
+	 * LLM arm loses no capability, and a routed parent of either type never reaches the applier's direct port
+	 * branch, which would bypass the fail-closed executor.
 	 */
 	private fun translateOne(
 		snapshot: DispatchLoopSnapshot,
 		batch: HighLevelCycleBatch,
 		parentSeq: Long,
 		entry: RoutedDecision
-	): List<LowLevelCommand> {
+	): EntryTranslation {
 		val command = entry.decision.toHighLevelCommand()
 		if (command == null) {
 			ledger.refuse(entry, refusal("${entry.decision::class.simpleName} has no command form"))
-			return emptyList()
+			return EntryTranslation(emptyList(), refused = true)
 		}
 		val translation =
 			CommandTranslator.translate(
@@ -167,7 +274,8 @@ class RoutingThread(
 			ledger.refuse(entry, refusal("The emergency channel is not wired yet"))
 		}
 		translation.batch.commands.forEach { ledger.register(it, entry) }
-		return translation.batch.commands
+		val refused = translation.refusals.isNotEmpty() || translation.emergency.isNotEmpty()
+		return EntryTranslation(translation.batch.commands, refused)
 	}
 
 	private fun refusal(detail: String): Denial = Denial.Plain(DenialCode.DROPPED_INVALID, detail)

@@ -54,6 +54,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.assertPlannerPacingCompatibl
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
+import cz.vutbr.fit.interlockSim.dispatcher.routing.withRoutingThread
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
@@ -1237,25 +1238,6 @@ class ExampleRegistry {
 			snapshotSource = loop::latestDispatchLoopSnapshot,
 			handOff = context.scope.get<RoutingHandOff>()
 		).also { context.scope.publish(it) }
-
-	/**
-	 * [driverAction] bracketed by the routing thread of [routed] (Issue #1481): started before the dispatcher's
-	 * first cycle and stopped after its last, on the driver thread; [driverAction] itself without [routed].
-	 */
-	private fun withRoutingThread(
-		routed: RoutedPipeline?,
-		driverAction: suspend () -> Unit
-	): suspend () -> Unit {
-		if (routed == null) return driverAction
-		return {
-			routed.start()
-			try {
-				driverAction()
-			} finally {
-				routed.close()
-			}
-		}
-	}
 
 	/**
 	 * Evict the duplicate-suppression guard's entries for a train once any of its blocks releases — see

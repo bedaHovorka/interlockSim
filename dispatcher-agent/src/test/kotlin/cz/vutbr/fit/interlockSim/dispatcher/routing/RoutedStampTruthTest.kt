@@ -1,0 +1,158 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B (#1481): a routed command's stamp says what its action outcome says.
+ */
+package cz.vutbr.fit.interlockSim.dispatcher.routing
+
+import assertk.assertThat
+import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
+import assertk.assertions.prop
+import assertk.assertions.single
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.sim.DispatcherMode
+import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import io.mockk.every
+import io.mockk.mockk
+import org.junit.jupiter.api.Test
+
+/**
+ * A routed command the per-decision path did not carry out is never stamped `Done` (Issue #1481, fix round 1):
+ * the stamp is the refusal the action outcome carries, `NotCarried` for a gate drop or a duplicate, and the
+ * executor's own answer for a hold with no lifecycle port.
+ */
+class RoutedStampTruthTest {
+	private val fixture = RoutedDrainFixture()
+	private val admitted = mutableListOf<String>()
+
+	private fun applier(
+		actuator: NetworkActuatorPort = mockk(relaxed = true),
+		onApproveTrain: (String) -> Unit = { admitted += it },
+		activeTrains: (() -> Int)? = null,
+		maxConcurrentTrains: Int = 1,
+		modeState: DispatcherModeState? = null,
+		approver: ((DispatchDecision) -> Boolean)? = null
+	) = DispatchDecisionApplier(
+		queue = ActuatorCommandQueue(),
+		networkActuator = actuator,
+		onApproveTrain = onApproveTrain,
+		activeTrainCountProvider = activeTrains,
+		maxConcurrentTrains = maxConcurrentTrains,
+		modeState = modeState,
+		semiAutoApprover = approver,
+		actionOutcomeSink = { fixture.actionOutcomes += it },
+		snapshotSource = fixture::published,
+		routed = fixture.pipeline
+	)
+
+	private fun admit(train: String): Pair<LowLevelCommand, RoutedDecision> =
+		LowLevelCommand.AdmitTrain(train, ActionAuthor.LLM, 0L) to fixture.parent(DispatchDecision.ApproveTrain(train))
+
+	@Test
+	fun `with one free slot the second of two routed approvals is refused CAP_EXCEEDED_APPLY and not stamped Done`() {
+		val applier = applier(activeTrains = { admitted.size }, maxConcurrentTrains = 1)
+		fixture.post(admit("T1"), admit("T2"))
+
+		fixture.drain(applier)
+
+		assertThat(admitted).containsExactly("T1")
+		val results = fixture.results()
+		assertThat(results.first(), name = "first stamp").isEqualTo(CommitResult.Admitted)
+		assertThat(results.last(), name = "second stamp")
+			.isInstanceOf(CommitResult.Refused::class)
+			.prop(CommitResult.Refused::denial)
+			.prop("code") { it.code }
+			.isEqualTo(DenialCode.CAP_EXCEEDED_APPLY)
+		assertThat(fixture.actionOutcomes.map { it.denial?.code }, name = "action outcomes")
+			.containsExactly(null, DenialCode.CAP_EXCEEDED_APPLY)
+	}
+
+	@Test
+	fun `a routed command dropped for a bad argument is stamped with the same DROPPED_INVALID refusal`() {
+		val applier = applier(onApproveTrain = { throw IllegalArgumentException("blank train") })
+		fixture.post(admit("T1"))
+
+		fixture.drain(applier)
+
+		assertThat(fixture.results())
+			.single()
+			.isInstanceOf(CommitResult.Refused::class)
+			.prop(CommitResult.Refused::denial)
+			.prop("code") { it.code }
+			.isEqualTo(DenialCode.DROPPED_INVALID)
+		assertThat(fixture.actionOutcomes.map { it.denial?.code }).containsExactly(DenialCode.DROPPED_INVALID)
+	}
+
+	@Test
+	fun `a routed command the MANUAL mode drops is stamped NotCarried and reports no outcome`() {
+		val applier = applier(modeState = DispatcherModeState(DispatcherMode.MANUAL))
+		fixture.post(admit("T1"))
+
+		fixture.drain(applier)
+
+		assertThat(admitted, name = "admitted").isEmpty()
+		assertThat(fixture.results()).single().isInstanceOf(CommitResult.NotCarried::class)
+		assertThat(fixture.actionOutcomes, name = "action outcomes").isEmpty()
+	}
+
+	@Test
+	fun `a routed command the SEMI_AUTO approver rejects is stamped NotCarried`() {
+		val applier = applier(modeState = DispatcherModeState(DispatcherMode.SEMI_AUTO), approver = { false })
+		fixture.post(admit("T1"))
+
+		fixture.drain(applier)
+
+		assertThat(admitted, name = "admitted").isEmpty()
+		assertThat(fixture.results()).single().isInstanceOf(CommitResult.NotCarried::class)
+	}
+
+	@Test
+	fun `a routed duplicate of a route already applied is stamped NotCarried, not Done`() {
+		val actuator =
+			mockk<NetworkActuatorPort>(relaxed = true) {
+				every { requestRoute("T1", "A", "B") } returns RouteRequestResult.Reserved("T1", 2)
+			}
+		val applier = applier(actuator = actuator)
+		val decision = DispatchDecision.RequestRoute("T1", "A", "B")
+		val first = LowLevelCommand.RequestTrainRoute("T1", "A", "B", ActionAuthor.LLM, 0L)
+		val duplicate = first.copy(parentSeq = 1L)
+		fixture.post(first to fixture.parent(decision), duplicate to fixture.parent(decision))
+
+		fixture.drain(applier)
+
+		val results = fixture.results()
+		assertThat(results.first(), name = "first stamp").isInstanceOf(CommitResult.RouteRequested::class)
+		assertThat(results.last(), name = "duplicate stamp")
+			.isInstanceOf(CommitResult.NotCarried::class)
+			.prop(CommitResult.NotCarried::denial)
+			.prop("code") { it.code }
+			.isEqualTo(DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET)
+	}
+
+	@Test
+	fun `a routed hold on an applier with no train-lifecycle port is stamped NoTrainLifecyclePort`() {
+		val applier = applier()
+		val hold = LowLevelCommand.Hold("T1", HoldRelease.ForDuration(30.0), ActionAuthor.LLM, 0L)
+		fixture.post(hold to fixture.parent(DispatchDecision.HoldTrain("T1", 30.0)))
+
+		fixture.drain(applier)
+
+		assertThat(fixture.results()).containsExactly(CommitResult.NoTrainLifecyclePort)
+	}
+}

@@ -33,6 +33,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.time.DurationUnit
@@ -476,7 +477,7 @@ class AgentLoopDriver(
 		// Issue #1477: forget the previous cycle's outcome, so a cycle that reports none is never
 		// credited to the author of the cycle before. The listener fires synchronously inside plan().
 		lastTickOutcome = null
-		val decisions = planner.plan(observation)
+		val decisions = planHandingOverOnFailure(observation, record.tick)
 		logger.debug { "AgentLoopDriver: decided ${decisions.size} decision(s)" }
 
 		// #1032: plan() may have blocked (up to the LLM inference timeout) long enough for the
@@ -571,6 +572,27 @@ class AgentLoopDriver(
 		hasProcessedSnapshot = true
 		return true
 	}
+
+	/**
+	 * [planner]`.plan(observation)`. On the LLM arm (a [cycleHandOff]) a `plan()` that throws after its actuator
+	 * tools emitted hands those emissions over at the failing cycle's own observed tick [observedTick], so their
+	 * O and cycle-id stamps stay truthful and the next cycle's batch carries only its own decisions (Issue #1481);
+	 * the old queue applied such emissions too. A cancellation discards them instead: the run is stopping. The
+	 * failure is rethrown either way, for [AgentDriverLoop] to log and count.
+	 */
+	private suspend fun planHandingOverOnFailure(
+		observation: DispatchObservation,
+		observedTick: Long
+	): List<DispatchDecision> =
+		try {
+			planner.plan(observation)
+		} catch (e: CancellationException) {
+			cycleHandOff?.discardCycle()
+			throw e
+		} catch (e: Throwable) {
+			cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
+			throw e
+		}
 
 	/**
 	 * The loud failure of an LLM-backed cycle that reported no tick outcome (Issue #1477).

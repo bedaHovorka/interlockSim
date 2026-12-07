@@ -10,9 +10,12 @@
 package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
+import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
+import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
@@ -97,9 +100,41 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		assertThat(checkNotNull(pipeline).handOff, name = "pipeline hand-off").isSameInstanceAs(handOff)
 		assertThat(scope.get<KoogAgentFactory>().field("emissionPoster"), name = "actuator tools' poster")
 			.isSameInstanceAs(handOff)
-		assertThat(checkNotNull(scope.publishedOrNull<AgentLoopDriver>()).field("cycleHandOff"), name = "driver hand-off")
+		val driver = checkNotNull(scope.publishedOrNull<AgentLoopDriver>())
+		assertThat(driver.field("cycleHandOff"), name = "driver hand-off")
 			.isSameInstanceAs(handOff)
-		assertThat(wiredApplier(context).field("routed"), name = "applier routed path").isSameInstanceAs(pipeline)
+		val applier = wiredApplier(context)
+		assertThat(applier.field("routed"), name = "applier routed path").isSameInstanceAs(pipeline)
+		// The rebase seam of #1481 on #1480: the one executor the routed drain uses carries the switch reader.
+		assertThat(checkNotNull(applier.field("commandExecutor")).field("switchConditions"), name = "switch reader")
+			.isNotNull()
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(
+		strings = [
+			"createShuntingLoopAIGuiExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createCervenyUjezdAIGuiExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}"
+		]
+	)
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a GUI LLM example started twice on the same context gets a fresh routing run each time`(example: String) {
+		val (factoryMethod, exampleName) = example.split(":")
+		val pipeline = checkNotNull(build(factoryMethod, exampleName).scope.publishedOrNull<RoutedPipeline>())
+
+		val first = pipeline.start()
+		assertThat(first.routingThread.isAlive, name = "first run's routing thread").isTrue()
+		pipeline.close()
+		val second = pipeline.start()
+		try {
+			assertThat(second.routingThread.isAlive, name = "second run's routing thread").isTrue()
+			assertThat(second, name = "second run's state").isNotSameInstanceAs(first)
+			assertThat(second.queue, name = "second run's queue").isNotSameInstanceAs(first.queue)
+			assertThat(first.routingThread.isAlive, name = "first run's routing thread after the restart").isFalse()
+		} finally {
+			pipeline.close()
+		}
 	}
 
 	@Test
@@ -108,7 +143,8 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		val context = build("createShuntingLoopExample", ExampleNames.SHUNTING_LOOP)
 
 		assertThat(context.scope.publishedOrNull<RoutedPipeline>(), name = "routed pipeline").isNull()
-		assertThat(checkNotNull(context.scope.publishedOrNull<AgentLoopDriver>()).field("cycleHandOff"), name = "driver")
+		val driver = checkNotNull(context.scope.publishedOrNull<AgentLoopDriver>())
+		assertThat(driver.field("cycleHandOff"), name = "driver")
 			.isNull()
 		assertThat(wiredApplier(context).field("routed"), name = "applier routed path").isNull()
 	}
