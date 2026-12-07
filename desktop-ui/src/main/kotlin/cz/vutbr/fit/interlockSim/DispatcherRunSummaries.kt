@@ -41,7 +41,6 @@ import java.nio.file.Path
 import java.util.IdentityHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 
 /**
  * End-of-run dispatcher reporting for headless (`example` mode) runs.
@@ -91,7 +90,7 @@ object DispatcherRunSummaries {
 	 *   the run was already persisted — or when the write was handed off ([pending]).
 	 * @property endCause The cause recorded on the snapshot.
 	 * @property railwayOutcome What the railway achieved, as read at run end.
-	 * @property pending The write handed off to a background thread (Issue #1482, fix round 1): a
+	 * @property pending The write handed off to a background (non-daemon) thread (Issue #1482, fix round 1): a
 	 *   manual stop of an LLM run that reported STOPPED before its simulation thread delivered
 	 *   `RunEnded` waits there for the run's command stream; it completes with the file written, or
 	 *   `null`. `null` when the run was persisted in the call.
@@ -215,11 +214,10 @@ object DispatcherRunSummaries {
 		// its write is handed off to a background thread that waits for the run end, never the EDT.
 		val stream = capture.tryClaim()
 		if (stream != null || cause != RunEndCause.MANUAL_STOP) return complete(end, stream)
-		val pending =
-			CompletableFuture.supplyAsync(
-				{ complete(end, capture.awaitClaim(runEndWait.attempts, runEndWait.intervalMillis)).file },
-				runEndPersistence
-			)
+		val pending = CompletableFuture<Path?>()
+		// Not a daemon (fix round 2, N1): an application closed right after the stop still writes the run JSON; the
+		// thread ends by itself after the bounded wait and the write. A failure is logged, as nobody else reads it.
+		Thread({ persistAfterRunEnd(end, capture, runEndWait, pending) }, "run-end-persistence").start()
 		return Persisted(null, effectiveCause, outcome, pending)
 	}
 
@@ -252,9 +250,23 @@ object DispatcherRunSummaries {
 		val wiresDispatcher: Boolean
 	)
 
-	/** The background thread of a handed-off run-end write; a daemon, so it never holds the JVM open. */
-	private val runEndPersistence =
-		Executors.newCachedThreadPool { task -> Thread(task, "run-end-persistence").apply { isDaemon = true } }
+	/**
+	 * The handed-off write of a manual stop: waits for the run end, then [complete]s it and completes [pending] with
+	 * the file. A failure is logged at ERROR with its cause before [pending] completes with it.
+	 */
+	private fun persistAfterRunEnd(
+		end: RunEnd,
+		capture: CommandStreamCapture,
+		runEndWait: RunEndWait,
+		pending: CompletableFuture<Path?>
+	) {
+		try {
+			pending.complete(complete(end, capture.awaitClaim(runEndWait.attempts, runEndWait.intervalMillis)).file)
+		} catch (e: Exception) {
+			logger.error(e) { "Persisting run ${end.recorder.runId} after its manual stop failed; its run JSON is lost" }
+			pending.completeExceptionally(e)
+		}
+	}
 
 	private fun isAccounted(recorder: DispatcherRunRecorder): Boolean {
 		val runEnd = runEndAccountingFor(recorder)

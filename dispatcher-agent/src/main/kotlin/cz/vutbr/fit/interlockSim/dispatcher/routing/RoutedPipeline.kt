@@ -58,6 +58,8 @@ class RoutingRun internal constructor(
 	 * The cycles of the run not drained (ADR part 1 §3.2; Issue #1482, fix round 1): handed over and not yet
 	 * posted, the batch in the routing thread's hands included, plus the batches posted and not drained. Read it on
 	 * the simulation thread; at the run's `RunEnded` it is the run's figure ([CommandStreamCapture] freezes it there).
+	 * A cycle refused whole at translation is settled and never queued, so it is not counted. The figure is not part
+	 * of the compared railway outcome.
 	 */
 	fun undrainedCycles(): Long = routingThread.undrainedCycles().toLong()
 
