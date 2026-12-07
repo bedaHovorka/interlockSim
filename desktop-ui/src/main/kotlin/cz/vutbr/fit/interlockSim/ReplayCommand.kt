@@ -10,14 +10,17 @@
 package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
+import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedReplayFeeder
+import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.Path
@@ -55,7 +58,7 @@ internal class ReplayCommand(
 			registry.runningReplayHeaderOf(input.example, recording.header.seed)
 				?: return refused("'${input.example}' is not an LLM example")
 		recording.header.firstMismatch(running)?.let { return Result(it.message, EXIT_REFUSED, ReplayVerdict.Refused(it)) }
-		earlyEndRefusal(input.endCause, recording)?.let { return refused(it) }
+		(earlyEndRefusal(input.endCause, recording) ?: dispatcherModeRefusal(recording))?.let { return refused(it) }
 
 		val context =
 			try {
@@ -63,21 +66,31 @@ internal class ReplayCommand(
 			} catch (e: ContextCreationException) {
 				return refused("cannot build the replay of '${input.example}': ${e.message}")
 			}
-		val verdict =
-			context.use {
-				try {
-					it.run()
-				} catch (e: Exception) {
-					// A replayable run may have ended the same way (a process failure, the engine's retry bound,
-					// the idle watchdog); the run record still tells, and the comparison judges it.
-					logger.warn(e) { "The replayed run ended with ${e::class.simpleName}: ${e.message}" }
-				}
-				val capture = checkNotNull(it.scope.publishedOrNull<CommandStreamCapture>()) { "The replay has no capture" }
-				val feeder = checkNotNull(it.scope.publishedOrNull<RoutedReplayFeeder>()) { "The replay has no feeder" }
-				val record = it.getMetricsServices().getMetricsCollectionService().runRecord()
-				ReplayVerdict.of(recording.outcome, capture.recording(record).outcome, feeder.failure)
-			}
-		return Result(verdict.message, if (verdict is ReplayVerdict.Equal) EXIT_EQUAL else EXIT_DIFFERENT, verdict)
+		return context.use { replayed(it, recording) }
+	}
+
+	/** Runs the replay [context] of [recording] and compares what it gave. */
+	private fun replayed(
+		context: SimulationContext,
+		recording: CommandStreamRecording
+	): Result {
+		try {
+			context.run()
+		} catch (e: Exception) {
+			// A replayable run may have ended the same way (a process failure, the engine's retry bound,
+			// the idle watchdog); the run record still tells, and the comparison judges it.
+			logger.warn(e) { "The replayed run ended with ${e::class.simpleName}: ${e.message}" }
+		}
+		val scope = context.scope
+		val capture = checkNotNull(scope.publishedOrNull<CommandStreamCapture>()) { "The replay has no capture" }
+		val feeder = checkNotNull(scope.publishedOrNull<RoutedReplayFeeder>()) { "The replay has no feeder" }
+		// Fix round 2 (N3): a replay that delivered no run end has nothing to compare.
+		val replayedRun =
+			capture.latestRun() ?: return refused("the replayed run delivered no run end; nothing was compared")
+		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
+		val verdict = ReplayVerdict.of(recording.outcome, replayedRun.recording(record).outcome, feeder.failure)
+		if (verdict is ReplayVerdict.Equal) return Result(verdict.message, EXIT_EQUAL, verdict)
+		return Result(differentMessage(verdict.message, recording.header.build), EXIT_DIFFERENT, verdict)
 	}
 
 	/** What reading a run JSON for a replay came to. */
@@ -123,6 +136,12 @@ internal class ReplayCommand(
 			} catch (e: IllegalArgumentException) {
 				return Read.Refused(refused("the command stream of $runJson is corrupt: ${e.message}"))
 			}
+		// Fix round 2 (M4): the replay feeds the arm's applier decisions; a parent with no decision form cannot be fed.
+		recording.commands.firstOrNull { it.parent.toDispatchDecision() == null }?.let {
+			return Read.Refused(
+				refused("the recorded command ${it.seq} has the parent ${it.parent}, which has no decision form")
+			)
+		}
 		return Read.Accepted(example, snapshot.endCause, recording)
 	}
 
@@ -137,7 +156,8 @@ internal class ReplayCommand(
 
 		/**
 		 * Nothing was replayed: bad arguments, an unreadable file, no stream, a corrupt stream, a header mismatch
-		 * (build, platform, schema, kDisco, seed, `DT_MAX`, network file, control step, K), or a run that ended early.
+		 * (build, platform, schema, kDisco, seed, `DT_MAX`, network file, control step, K), a run that ended early, a
+		 * run whose dispatcher mode left AUTO, or a replay that delivered no run end.
 		 */
 		const val EXIT_REFUSED: Int = 2
 
@@ -181,6 +201,32 @@ internal class ReplayCommand(
 			return "the run ended early (${endCause ?: "no end cause recorded"}) at $at; replay is defined only for " +
 				"a run that reached its end time or ended by the simulation's own rules"
 		}
+
+		/**
+		 * Why [recording] cannot be replayed for its dispatcher mode, or `null` when it can (Issue #1482, fix round 2): a
+		 * replay runs in AUTO with no approver, so a run in which the mode left AUTO (an operator switched to MANUAL or
+		 * SEMI_AUTO, where a prompt can be rejected) would replay "different"; a recording that does not say is
+		 * refused as unrecorded.
+		 */
+		fun dispatcherModeRefusal(recording: CommandStreamRecording): String? =
+			when (recording.dispatcherModeAlwaysAuto) {
+				true -> null
+				false ->
+					"the dispatcher mode left AUTO during the run (an operator switched to MANUAL or SEMI_AUTO); " +
+						"a replay runs in AUTO with no approver"
+				null -> "the recording does not say whether the dispatcher mode stayed AUTO (unrecorded)"
+			}
+
+		/**
+		 * The message of a "different" verdict: [verdictMessage], plus [ReplayHeader.UNPINNED_BUILD_CAVEAT] on a line of
+		 * its own when [build] is not pinned ([ReplayHeader.isPinnedBuild]), as then the difference may come from
+		 * different code (Issue #1482, fix round 2).
+		 */
+		fun differentMessage(
+			verdictMessage: String,
+			build: String
+		): String =
+			if (ReplayHeader.isPinnedBuild(build)) verdictMessage else "$verdictMessage\n${ReplayHeader.UNPINNED_BUILD_CAVEAT}"
 
 		private fun refused(reason: String): Result = Result("Replay refused: $reason", EXIT_REFUSED)
 	}

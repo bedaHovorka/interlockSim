@@ -77,6 +77,37 @@ class CommandStreamCaptureRunEndTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `a run whose dispatcher mode left AUTO is recorded so and the next run starts AUTO again`() {
+		RoutingHarness().use { harness ->
+			var auto = true
+			val capture =
+				CommandStreamCapture(
+					TestFixtures.newShuntingSimulationContext().tracked(),
+					harness.pipeline,
+					header,
+					60.0,
+					dispatcherModeIsAuto = { auto }
+				)
+			capture.noteDispatcherMode()
+			capture.runEnded()
+			val allAuto = checkNotNull(capture.latestRun())
+			auto = false
+			capture.noteDispatcherMode()
+			auto = true
+			capture.noteDispatcherMode()
+			capture.runEnded()
+			val leftAuto = checkNotNull(capture.latestRun())
+			capture.runEnded()
+			val nextRun = checkNotNull(capture.latestRun())
+
+			assertThat(allAuto.dispatcherModeAlwaysAuto, name = "all-AUTO run").isTrue()
+			assertThat(leftAuto.dispatcherModeAlwaysAuto, name = "run that left AUTO").isFalse()
+			assertThat(leftAuto.recording(null).dispatcherModeAlwaysAuto, name = "its recording").isEqualTo(false)
+			assertThat(nextRun.dispatcherModeAlwaysAuto, name = "next run").isTrue()
+		}
+	}
+
+	@Test
 	fun `a run end that comes after the finalizer gave up is never claimed for the next run`() {
 		RoutingHarness().use { harness ->
 			val capture = capture(harness)

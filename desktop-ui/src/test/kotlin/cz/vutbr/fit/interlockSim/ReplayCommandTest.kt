@@ -13,8 +13,10 @@ import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -210,6 +212,54 @@ class ReplayCommandTest : KoinTestBase() {
 		assertThat(result.message).contains("the recording's build is ${ReplayHeaderRecord.UNRECORDED}")
 	}
 
+	@Test
+	fun `a recorded parent with no decision form is refused with exit code 2`(
+		@TempDir dir: Path
+	) {
+		val stream = validStream().withCommand { it.copy(command = listOf("SetRoute", "T1", "B", null)) }
+
+		val result = command().run(runJsonWithStream(dir, stream))
+
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message).contains("has no decision form")
+	}
+
+	@Test
+	fun `a recording whose dispatcher mode left AUTO is refused with exit code 2`(
+		@TempDir dir: Path
+	) {
+		val result = command().run(runJsonWithStream(dir, validStream().copy(dispatcherModeAlwaysAuto = false)))
+
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message).startsWith("Replay refused: the dispatcher mode left AUTO during the run")
+	}
+
+	@Test
+	fun `a recording that does not say its dispatcher mode is refused as unrecorded`(
+		@TempDir dir: Path
+	) {
+		val result = command().run(runJsonWithStream(dir, validStream().copy(dispatcherModeAlwaysAuto = null)))
+
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message).contains("stayed AUTO (unrecorded)")
+	}
+
+	@Test
+	fun `an all AUTO recording passes the dispatcher mode check`() {
+		assertThat(ReplayCommand.dispatcherModeRefusal(recordingOf(emptyOutcome))).isNull()
+	}
+
+	@Test
+	fun `a difference of an unpinned build carries the caveat and a pinned one does not`() {
+		val verdict = "Replay differs: First difference in events"
+
+		assertThat(ReplayCommand.differentMessage(verdict, "development"))
+			.isEqualTo("$verdict\n${ReplayHeader.UNPINNED_BUILD_CAVEAT}")
+		assertThat(ReplayCommand.differentMessage(verdict, "1.0+unknown"))
+			.isEqualTo("$verdict\n${ReplayHeader.UNPINNED_BUILD_CAVEAT}")
+		assertThat(ReplayCommand.differentMessage(verdict, "1.0+54fcbc3e")).isEqualTo(verdict)
+	}
+
 	/**
 	 * Fix round 1 (review finding I4): a replay runs to the requested end time, so a recording of a run stopped from
 	 * outside before it is refused; every end cause the simulation decides itself in simulated time replays.
@@ -278,6 +328,8 @@ class ReplayCommandTest : KoinTestBase() {
 		assertThat(checkNotNull(second.verdict), name = second.message).isInstanceOf(ReplayVerdict.Equal::class)
 		assertThat(second.exitCode).isEqualTo(ReplayCommand.EXIT_EQUAL)
 		assertThat(first.exitCode).isEqualTo(ReplayCommand.EXIT_DIFFERENT)
+		// The build tree is an unpinned build: the difference is caveated (fix round 2).
+		assertThat(first.message).contains(ReplayHeader.UNPINNED_BUILD_CAVEAT)
 	}
 
 	@Test

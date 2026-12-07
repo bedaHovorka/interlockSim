@@ -70,6 +70,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
+import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
@@ -1051,7 +1052,7 @@ class ExampleRegistry {
 		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
 		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
 		val routed = if (plannerTickSource != null || replay != null) routedPipelineOf(context, loop) else null
-		val capture = commandStreamCaptureOf(context, routed, stream)
+		val capture = commandStreamCaptureOf(context, routed, stream, modeState)
 		val replayFeeder = replayFeederOf(context, routed, capture, replay)
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
@@ -1179,7 +1180,7 @@ class ExampleRegistry {
 				barrierSemaphore?.acquireUninterruptibly()
 				// Issue #1482: a replay posts the recording's batches of this tick before the drain.
 				replayFeeder?.feed(loop.latestDispatchLoopSnapshot())
-				applier.onControlStep()
+				withDispatcherModeSampled(capture) { applier.onControlStep() }
 				// After the applier, so a route requested this tick is not judged stale before it
 				// has had a single tick to be travelled.
 				orphanSweeper.sweep()
@@ -1249,10 +1250,26 @@ class ExampleRegistry {
 	private fun commandStreamCaptureOf(
 		context: DefaultSimulationContext,
 		routed: RoutedPipeline?,
-		stream: StreamSetup?
+		stream: StreamSetup?,
+		modeState: DispatcherModeState?
 	): CommandStreamCapture? {
 		if (routed == null || stream == null) return null
-		return CommandStreamCapture(context, routed, stream.header, stream.endTime).also { context.scope.publish(it) }
+		val modeIsAuto = { (modeState?.getEffectiveMode() ?: DispatcherMode.AUTO) == DispatcherMode.AUTO }
+		return CommandStreamCapture(context, routed, stream.header, stream.endTime, modeIsAuto)
+			.also { context.scope.publish(it) }
+	}
+
+	/**
+	 * [drain] with the dispatcher mode sampled before and after it (Issue #1482, fix round 2): the recording says
+	 * whether the mode ever left AUTO, as a replay runs in AUTO with no approver.
+	 */
+	private inline fun withDispatcherModeSampled(
+		capture: CommandStreamCapture?,
+		drain: () -> Unit
+	) {
+		capture?.noteDispatcherMode()
+		drain()
+		capture?.noteDispatcherMode()
 	}
 
 	/**
@@ -1266,6 +1283,7 @@ class ExampleRegistry {
 		replay: CommandStreamRecording?
 	): RoutedReplayFeeder? {
 		if (replay == null || routed == null || capture == null) return null
+		// The live pipeline translates with RouteTable.EMPTY too (routedPipelineOf passes none): change both together.
 		return RoutedReplayFeeder(replay, routed, RouteTable.EMPTY, capture.log::nameOf).also { context.scope.publish(it) }
 	}
 

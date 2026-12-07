@@ -82,6 +82,9 @@ data class RecordedCommand(
  *   commands' train names to its own trains by this order
  * @property commands the drained commands, in seq order
  * @property outcome the railway outcome of the recorded run
+ * @property dispatcherModeAlwaysAuto whether the dispatcher mode stayed AUTO for the whole run (Issue #1482, fix round
+ *   2): a replay runs in AUTO with no approver, so a run in which an operator switched to MANUAL or SEMI_AUTO cannot
+ *   be replayed; `null` when the recording does not say. A run with no dispatcher mode (the scripted runs) is AUTO.
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 data class CommandStreamRecording(
@@ -89,7 +92,8 @@ data class CommandStreamRecording(
 	val requestedEndTime: Double,
 	val trains: List<String>,
 	val commands: List<RecordedCommand>,
-	val outcome: ReplayOutcome
+	val outcome: ReplayOutcome,
+	val dispatcherModeAlwaysAuto: Boolean? = true
 )
 
 /**

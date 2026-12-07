@@ -30,6 +30,8 @@ import kotlinx.serialization.Serializable
  * @property trains the run's process-wide train names in generation order
  * @property commands the drained commands, in seq order
  * @property outcome the canonical railway outcome
+ * @property dispatcherModeAlwaysAuto whether the dispatcher mode stayed AUTO for the whole run (fix round 2); a record
+ *   without it reads back as `null`, and its replay is refused
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 @Serializable
@@ -38,7 +40,8 @@ data class CommandStreamRecord(
 	val requestedEndTime: Double,
 	val trains: List<String>,
 	val commands: List<RecordedCommandRecord>,
-	val outcome: ReplayOutcomeRecord
+	val outcome: ReplayOutcomeRecord,
+	val dispatcherModeAlwaysAuto: Boolean? = null
 ) {
 	/**
 	 * The recording this record stores. Fails with an [IllegalArgumentException] when a stored value does not
@@ -71,7 +74,8 @@ data class CommandStreamRecord(
 					figures = outcome.figures,
 					exits = outcome.exits.map { TrainExit(it.train, it.inOut, it.simTime) },
 					authorCounters = outcome.authorCounters
-				)
+				),
+			dispatcherModeAlwaysAuto = dispatcherModeAlwaysAuto
 		)
 
 	companion object {
@@ -103,7 +107,8 @@ data class CommandStreamRecord(
 						figures = recording.outcome.figures,
 						exits = recording.outcome.exits.map { TrainExitRecord(it.train, it.inOut, it.simTime) },
 						authorCounters = recording.outcome.authorCounters
-					)
+					),
+				dispatcherModeAlwaysAuto = recording.dispatcherModeAlwaysAuto
 			)
 		}
 	}

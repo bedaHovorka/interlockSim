@@ -32,7 +32,12 @@ import kotlin.concurrent.withLock
  * @property requestedEndTime the run's end time, in simulated seconds
  * @property log the run's canonical railway event log, frozen
  * @property commands the run's drained commands that have a parent, in seq order
- * @property undrainedCycles the cycles the run ended with still handed over, in the routing thread's hands or queued
+ * @property undrainedCycles the cycles the run ended with still handed over, in the routing thread's hands or queued.
+ *   A cycle refused whole at translation is settled, never queued, so it is not counted (its refusals are drained at
+ *   the next drain, or counted in the routing run's close warning). The figure is diagnostic: it is not part of the
+ *   compared railway outcome.
+ * @property dispatcherModeAlwaysAuto whether the dispatcher mode was AUTO at every sample of the run
+ *   ([CommandStreamCapture.noteDispatcherMode])
  * @property generation the number of the run among the runs of its context, from 1
  * @since Issue #1482 (Goal 9B SP5.9)
  */
@@ -42,6 +47,7 @@ class CapturedRun(
 	val log: RailwayLogSnapshot,
 	val commands: List<RecordedCommand>,
 	val undrainedCycles: Long,
+	val dispatcherModeAlwaysAuto: Boolean,
 	val generation: Long
 ) {
 	/** The run's recording, with the railway figures of [record] (`null` when the run delivered no run record). */
@@ -51,7 +57,8 @@ class CapturedRun(
 			requestedEndTime = requestedEndTime,
 			trains = log.trains,
 			commands = commands,
-			outcome = ReplayOutcome.of(log, record)
+			outcome = ReplayOutcome.of(log, record),
+			dispatcherModeAlwaysAuto = dispatcherModeAlwaysAuto
 		)
 }
 
@@ -74,14 +81,21 @@ class CapturedRun(
  * @param env the run's environment
  * @param pipeline the routed pipeline, whose current run's stamps are the stream
  * @param header the replay header of the run (its generator seed and network file)
+ * **Dispatcher mode (fix round 2).** A replay runs in AUTO with no approver, so a run in which the effective mode
+ * left AUTO (an operator switched to MANUAL or SEMI_AUTO, where a prompt can be rejected) cannot be replayed
+ * faithfully. [noteDispatcherMode] samples [dispatcherModeIsAuto] on the simulation thread at every control step and
+ * at every commit; the frozen run says whether every sample was AUTO.
+ *
  * @param requestedEndTime the run's end time, in simulated seconds
+ * @param dispatcherModeIsAuto whether the effective dispatcher mode is AUTO now; a run with no mode state is AUTO
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 class CommandStreamCapture(
 	env: SimulationEnvironment,
 	val pipeline: RoutedPipeline,
 	val header: ReplayHeader,
-	val requestedEndTime: Double
+	val requestedEndTime: Double,
+	private val dispatcherModeIsAuto: () -> Boolean = { true }
 ) {
 	/** The canonical railway event log of the run in progress; cleared at every run end. */
 	val log: RailwayEventLog = RailwayEventLog(env).also { it.attach() }
@@ -102,12 +116,23 @@ class CommandStreamCapture(
 	/** The routing run frozen at the last run end; simulation thread only. */
 	private var lastFrozen: RoutingRun? = null
 
+	/** Whether a sample of the run in progress found the dispatcher mode other than AUTO; simulation thread only. */
+	private var modeLeftAuto = false
+
 	init {
 		env.onRunEnded { runEnded() }
 	}
 
 	/** The drain's commit observer: every drained command becomes a railway event. */
-	fun onCommit(commit: CommandCommit) = log.onCommit(commit)
+	fun onCommit(commit: CommandCommit) {
+		noteDispatcherMode()
+		log.onCommit(commit)
+	}
+
+	/** Simulation thread, at every control step and commit: samples whether the dispatcher mode is AUTO. */
+	fun noteDispatcherMode() {
+		if (!dispatcherModeIsAuto()) modeLeftAuto = true
+	}
 
 	/**
 	 * Simulation thread, at a run's `RunEnded` (the capture subscribes itself): freezes the run and clears the log
@@ -121,10 +146,13 @@ class CommandStreamCapture(
 		val frozenLog = log.freeze()
 		val commands = run?.let { commandsOf(it.stamps.stamps()) }.orEmpty()
 		val undrained = run?.undrainedCycles() ?: 0L
+		noteDispatcherMode()
+		val alwaysAuto = !modeLeftAuto
 		log.clear()
+		modeLeftAuto = false
 		lock.withLock {
 			runsEnded++
-			latest = CapturedRun(header, requestedEndTime, frozenLog, commands, undrained, runsEnded)
+			latest = CapturedRun(header, requestedEndTime, frozenLog, commands, undrained, alwaysAuto, runsEnded)
 			published.signalAll()
 		}
 	}
@@ -150,6 +178,10 @@ class CommandStreamCapture(
 	 * one-shot re-read of a manual stop, which reports STOPPED before `RunEnded`). `null` when it did not end in
 	 * time; that run is then skipped, so a late end of it is never claimed for the next run. Never call it on the
 	 * EDT.
+	 *
+	 * A run that never delivers `RunEnded` while its context runs again would make the next run's recording skipped.
+	 * The only such path is an engine stall: it is persisted by `persistEngineStall`, which never touches the claims,
+	 * and its run thread keeps spinning, so the context does not run again.
 	 */
 	fun awaitClaim(
 		attempts: Int = RUN_END_WAIT_ATTEMPTS,
