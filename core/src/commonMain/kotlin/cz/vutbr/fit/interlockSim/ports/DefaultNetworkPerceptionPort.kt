@@ -422,8 +422,18 @@ class DefaultNetworkPerceptionPort(
 								"${blockId(block)}, which is not in this network's graph and has no section id"
 						}
 					},
-				entered = route.entered
+				entered = route.entered,
+				innerPointNames = innerPointNames(route.blocks)
 			)
+		}
+
+	/**
+	 * The names of the points between consecutive [blocks] of a route, in path order (Issue #1483): the shared
+	 * end of each pair, by [separatorName]; unnamed points are left out.
+	 */
+	private fun innerPointNames(blocks: List<DynamicTrackBlock>): List<String> =
+		blocks.zipWithNext().mapNotNull { (current, next) ->
+			current.ends().firstOrNull { it in next.ends() }?.let(::separatorName)
 		}
 
 	/**

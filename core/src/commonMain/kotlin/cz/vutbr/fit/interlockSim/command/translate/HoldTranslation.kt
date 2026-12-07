@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.command.translate
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
@@ -94,8 +95,13 @@ internal fun forTrainWillPass(
 
 /**
  * Whether [point] lies ahead of [forTrain] (ADR part 2 §2.5): on one of its live routes that it has not passed
- * (the end of any route, the start of a route it has not entered), at one of its next origins, or on some
- * route-table chain from such an origin to its exit. A point behind the train's tail is on none of them.
+ * (the end of any route, a point between two blocks the route still holds, the start of a route it has not
+ * entered), at one of its next origins, or on some route-table chain from such an origin to its exit. A point
+ * behind the train's tail is on none of them.
+ *
+ * A route holds its blocks from X's rearmost block on it, so its inner points ([RouteReading.innerPointNames]:
+ * an intermediate switch or a signal of either facing) are still ahead of X's tail. The start of an entered
+ * route that X straddles is ahead too: X's tail then still holds a block of the route before, whose end it is.
  */
 internal fun clearOfAhead(
 	view: PlanningView,
@@ -103,37 +109,40 @@ internal fun clearOfAhead(
 	point: String
 ): Boolean {
 	val routes = view.routesOf(forTrain)
-	if (routes.any { it.toName == point || (!it.entered && it.fromName == point) }) return true
+	if (routes.any { it.toName == point || point in it.innerPointNames || (!it.entered && it.fromName == point) }) {
+		return true
+	}
 	val origins = view.originsOf(forTrain)
 	if (point in origins) return true
 	val exit = view.exitOf(forTrain) ?: return false
-	return origins.any { reachesExitPassing(view.elementaryEntries(), it, exit, point) }
+	return reachesExitPassing(view.elementaryEntries(), origins, exit, point)
 }
 
 /**
- * Whether a chain of [entries] runs from [origin] to [exit] and passes [point]: a depth-first search that never
- * visits a node twice on one chain and remembers the (node, passed) states that found nothing.
+ * Whether a chain of [entries] runs from one of [origins] to [exit] and passes [point]: a breadth-first search
+ * over the states (node, passed so far). It accepts when (exit, passed) is reachable. Every state is visited
+ * once, so the verdict does not depend on the order of the table; a chain may run through a node twice, which is
+ * harmless because the hold also ends when the train exits.
  */
 private fun reachesExitPassing(
 	entries: List<RouteTableEntry>,
-	origin: String,
+	origins: List<String>,
 	exit: String,
 	point: String
 ): Boolean {
 	val byStart = entries.groupBy { it.fromName }
-	val failed = mutableSetOf<Pair<String, Boolean>>()
-	val onChain = mutableSetOf<String>()
-
-	fun search(
-		node: String,
-		passed: Boolean
-	): Boolean {
-		if (node == exit) return passed
-		if ((node to passed) in failed || !onChain.add(node)) return false
-		val found = byStart[node].orEmpty().any { search(it.toName, passed || passes(it, point)) }
-		onChain.remove(node)
-		if (!found) failed += node to passed
-		return found
+	val seen = origins.map { it to false }.toMutableSet()
+	val frontier = ArrayDeque(seen)
+	while (frontier.isNotEmpty()) {
+		val (node, passed) = frontier.removeFirst()
+		if (node == exit) {
+			if (passed) return true
+			continue
+		}
+		for (entry in byStart[node].orEmpty()) {
+			val next = entry.toName to (passed || passes(entry, point))
+			if (seen.add(next)) frontier.addLast(next)
+		}
 	}
-	return search(origin, passed = false)
+	return false
 }
