@@ -17,6 +17,9 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * The production [TrainLifecyclePort] (command-model ADR part 2 §2.5): it keeps the hold table, puts each held
@@ -42,8 +45,9 @@ import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
  * [HoldWorld.reclearForRoute] to clear it from the route set now: only a reserved path of the train that
  * starts at the signal gives it an aspect, the one the route-setting rule gives that path, recorded as cleared
  * for the train. With no such path (the continuation was cancelled, even with approach blocks still reserved)
- * the signal stays at STOP and nothing is recorded; a route set later clears it the normal way. A signal that
- * showed STOP at install is left at STOP: the hold took no proceed aspect away.
+ * the signal stays at STOP and nothing is recorded (logged at WARN); a route set later clears it the normal way.
+ * A signal that showed STOP at install is left at STOP: the hold took no proceed aspect away, and so is a signal
+ * the train has passed during the hold.
  *
  * No new kDisco process, wait or scheduled event is added, and with an empty table [evaluateHolds]
  * reads and writes nothing, so a run with no hold is unchanged (#895). Not in this class yet: the check that
@@ -175,10 +179,24 @@ class DefaultTrainLifecyclePort internal constructor(
 	 * Ends the hold of [trainId]. The aspect is derived from the route set now ([HoldWorld.reclearForRoute]),
 	 * never restored from install: a cancelled continuation leaves the signal at STOP, a replacement route
 	 * gets its own aspect.
+	 *
+	 * Only while the signal is still the train's hold signal ([HoldWorld.holdSignalOf], the same read that chose
+	 * it at install: the last signal of the train's path to its next semaphore). A train that has passed it is
+	 * bound to a signal beyond it, and its own path from the signal can still be reserved (it occupies the blocks
+	 * beyond), so re-clearing would put a proceed aspect behind its head, which an opposing movement could read.
+	 * Such a signal is left as it is and nothing is recorded. A signal the train is still bound to that cannot be
+	 * cleared again is logged at WARN: it stays at STOP until the route expires or the #1485 trigger ends the run.
 	 */
 	private fun end(trainId: String) {
 		val hold = holds.remove(trainId) ?: return
-		if (hold.proceedAtInstall && world.isActive(trainId)) world.reclearForRoute(trainId, hold.signal)
+		if (!hold.proceedAtInstall || !world.isActive(trainId)) return
+		if (world.holdSignalOf(trainId) != hold.signal) return
+		if (!world.reclearForRoute(trainId, hold.signal)) {
+			logger.warn {
+				"The hold of train '$trainId' ended, but signal '${hold.signal}' stays at STOP: no reserved route of " +
+					"the train starts at it any more"
+			}
+		}
 	}
 
 	/** Subscribes the latch to the block-entry events, once, on the first give-way hold. */

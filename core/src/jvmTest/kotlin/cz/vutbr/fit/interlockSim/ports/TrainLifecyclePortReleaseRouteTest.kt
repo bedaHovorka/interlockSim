@@ -10,11 +10,16 @@
 package cz.vutbr.fit.interlockSim.ports
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.translate.TranslatorFixtures
 import cz.vutbr.fit.interlockSim.context.DefaultEditingContext
@@ -28,12 +33,15 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.cells.forSpeed
 import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.tracks.SimpleTrackBlock
+import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import cz.vutbr.fit.interlockSim.testutil.toSimulationContext
 import cz.vutbr.fit.interlockSim.util.Point
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 
 /**
  * The end of a hold on a live context (Issue #1483, review finding C1): the hold signal S gets the aspect of
@@ -42,8 +50,8 @@ import org.junit.jupiter.api.Test
  * The network: `A —130 m— S —120 m— W`, where the switch `W` leads on to `B` (main, 250 m) and `C` (branch,
  * 180 m). The block `S — W` has a speed limit of [S_TO_SWITCH_MPS], so the route-setting rule clears `S` to
  * [ROUTE_ASPECT]. The held train `T1` holds the approach route `A → S` and the continuation `S → B`. Only two
- * reads are stubbed (`T1` is active, and `S` is its hold signal); the blocks, the reserved paths, the signal
- * writes and the cleared-signal ledger are the context's.
+ * reads are stubbed (`T1` is active, and the signal it is bound to: `S`, or `B` once it has passed `S`); the
+ * blocks, the reserved paths, the signal writes and the cleared-signal ledger are the context's.
  */
 @DisplayName("Issue #1483 — a hold's end clears the signal from the route set now")
 class TrainLifecyclePortReleaseRouteTest : PathReservationServiceTestBase() {
@@ -52,6 +60,26 @@ class TrainLifecyclePortReleaseRouteTest : PathReservationServiceTestBase() {
 	private lateinit var port: DefaultTrainLifecyclePort
 	private lateinit var signal: DynamicRailSemaphore
 	private var continuationRouteId: Long = 0L
+
+	/** The signal the held train is bound to now (its hold signal); a train that passed S is bound to B. */
+	private var boundTo: String = SIGNAL
+	private lateinit var appender: ListAppender<ILoggingEvent>
+
+	@BeforeEach
+	fun captureLogs() {
+		appender = ListAppender<ILoggingEvent>().also { it.start() }
+		(LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger).addAppender(appender)
+	}
+
+	@AfterEach
+	fun detachAppender() {
+		(LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger).detachAppender(appender)
+	}
+
+	private fun warnings(): List<String> =
+		appender.list.filter { it.level == Level.WARN && it.loggerName.endsWith("DefaultTrainLifecyclePort") }.map {
+			it.formattedMessage
+		}
 
 	override fun loadTestContext(): DefaultSimulationContext {
 		val editing = DefaultEditingContext(60, 50)
@@ -82,7 +110,7 @@ class TrainLifecyclePortReleaseRouteTest : PathReservationServiceTestBase() {
 			object : HoldWorld by envWorld {
 				override fun isActive(train: String): Boolean = train == HELD_TRAIN
 
-				override fun holdSignalOf(train: String): String? = SIGNAL.takeIf { train == HELD_TRAIN }
+				override fun holdSignalOf(train: String): String? = boundTo.takeIf { train == HELD_TRAIN }
 			}
 		port = DefaultTrainLifecyclePort(world, { TranslatorFixtures.snapshot() }, { TranslatorFixtures.routeTable })
 		signal = findSemaphoreByName(SIGNAL)
@@ -119,6 +147,27 @@ class TrainLifecyclePortReleaseRouteTest : PathReservationServiceTestBase() {
 
 		assertThat(signal.signal).isEqualTo(Signal.STOP)
 		assertThat(service.signalClearedFor(signal), name = "not recorded as cleared for the train").isNull()
+		assertThat(warnings()).containsExactly(
+			"The hold of train '$HELD_TRAIN' ended, but signal '$SIGNAL' stays at STOP: no reserved route of the " +
+				"train starts at it any more"
+		)
+	}
+
+	@Test
+	fun `a hold that ends after the train passed the signal leaves it at STOP and records nothing`() {
+		port.hold(HELD_TRAIN, HoldRelease.OnRelease)
+		// The train runs past S during the hold (as after a re-clear by route-setting, the #1484 gap): its front is
+		// on S - W, its tail still on A - S, and it is bound to the next signal, B. S went back to STOP behind it.
+		val occupant = FakeTrackOccupant(HELD_TRAIN)
+		blockBetween("A", SIGNAL).enter(occupant)
+		blockBetween(SIGNAL, "W").enter(occupant)
+		boundTo = "B"
+
+		port.releaseHold(HELD_TRAIN)
+
+		assertThat(signal.signal, name = "no proceed aspect behind the train's head").isEqualTo(Signal.STOP)
+		assertThat(service.signalClearedFor(signal), name = "not recorded as cleared for the train").isNull()
+		assertThat(warnings(), name = "a passed signal is not stranded").isEmpty()
 	}
 
 	@Test

@@ -71,7 +71,14 @@ internal interface HoldWorld {
 	 * signal faces that path's first block, it gets the aspect the route-setting code gives a route start
 	 * (`RouteSignalConfigurator`: `configureSemaphoreSignal` for that block) and is recorded as cleared for
 	 * [train]. Otherwise it is left as it is (STOP) and nothing is recorded: an approach block still reserved
-	 * is not a route through [signal].
+	 * is not a route through [signal]. Such a signal stays at STOP until the route expires or the #1485 idle-work
+	 * trigger ends the run; the caller logs it.
+	 *
+	 * A train that has passed [signal] can still hold such a path (it occupies the blocks beyond), so this must
+	 * be asked only while [signal] is still ahead of the train: the caller checks [holdSignalOf] first.
+	 *
+	 * The aspect rule is composed from the same pieces as the route-start code of `RouteSignalConfigurator`, not
+	 * called from it: keep the two in step.
 	 *
 	 * @return whether [signal] shows a proceed aspect for [train] afterwards
 	 */
