@@ -59,7 +59,9 @@ class RoutingThreadIsolationArchitectureTest {
 				.flatMap { field -> rawClasses(field.genericType).map { "${cls.simpleName}.${field.name}" to it } }
 		val parameters =
 			cls.declaredConstructors.flatMap { constructor ->
-				constructor.genericParameterTypes.flatMap { type -> rawClasses(type).map { "${cls.simpleName}()" to it } }
+				constructor.genericParameterTypes.flatMap { type ->
+					rawClasses(type).map { "${cls.simpleName}()" to it }
+				}
 			}
 		return fields + parameters
 	}

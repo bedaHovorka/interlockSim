@@ -39,8 +39,8 @@ import kotlinx.coroutines.coroutineScope
  *
  * [createAgent] builds a [SinkHolder] initialized with a queue-posting wrapper that converts
  * every [DispatchAction] emitted by the four actuator tools into a [cz.vutbr.fit.interlockSim.sim.DispatchDecision]
- * and posts it to [emissionPoster] (the routing hand-off on the LLM arm, Issue #1481). The agent receives exactly four tools from
- * [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
+ * and posts it to [emissionPoster] (the routing hand-off on the LLM arm, Issue #1481). The agent receives exactly
+ * four tools from [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
  * No perception tools and no dispatch-loop sensor tools are bundled in for the LLM; they are
  * assembled separately for other uses if needed.
  *

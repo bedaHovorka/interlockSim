@@ -101,7 +101,8 @@ class RoutingThreadTimingTest {
 			val stale = harness.actionOutcomes.map { it.denial }
 			assertThat(stale).hasSize(2)
 			stale.forEach { assertThat(it).isNotNull().isInstanceOf(Denial.Stale::class) }
-			assertThat(harness.actionOutcomes.map { it.authored.author }).containsExactly(ActionAuthor.LLM, ActionAuthor.LLM)
+			assertThat(harness.actionOutcomes.map { it.authored.author })
+				.containsExactly(ActionAuthor.LLM, ActionAuthor.LLM)
 			val seen = harness.outcomes.drainSince(0L)
 			assertThat(seen).hasSize(2)
 			seen.forEach { assertThat(it).isInstanceOf(AppliedOutcome.Stale::class) }

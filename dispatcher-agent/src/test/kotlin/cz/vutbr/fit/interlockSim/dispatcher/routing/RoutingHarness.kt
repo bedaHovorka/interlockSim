@@ -99,7 +99,10 @@ class RoutingHarness(
 		return tick
 	}
 
-	/** The dispatcher thread's hand-off of one cycle observed at the current tick: `approve_train` for each of [trains]. */
+	/**
+	 * The dispatcher thread's hand-off of one cycle observed at the current tick: `approve_train` for each of
+	 * [trains].
+	 */
 	fun handOver(vararg trains: String): HighLevelCycleBatch? =
 		pipeline.handOff.handOverCycle(
 			observedTick = tick,

@@ -679,10 +679,8 @@ class DefaultDispatcherRunRecorder(
 			staleRefusals = byCode.getValue(DenialCode.STALE_SNAPSHOT),
 			staleRefusalsByAuthor =
 				ActionAuthor.entries.associate { author ->
-					author.name to
-						events
-							.count { event -> event.code == DenialCode.STALE_SNAPSHOT.name && event.author == author.name }
-							.toLong()
+					val stale = DenialCode.STALE_SNAPSHOT.name
+					author.name to events.count { it.code == stale && it.author == author.name }.toLong()
 				},
 			denials = events
 		)
