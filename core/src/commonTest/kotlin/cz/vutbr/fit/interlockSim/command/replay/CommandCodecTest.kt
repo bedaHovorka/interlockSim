@@ -9,9 +9,13 @@
  */
 package cz.vutbr.fit.interlockSim.command.replay
 
+import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.hasMessage
 import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
+import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
@@ -75,6 +79,18 @@ class CommandCodecTest {
 				author = ActionAuthor.LLM,
 				parentSeq = 1L
 			),
+			// Fix round 1 (seam 3): afterReleaseOf right before the single null token of an absent precondition.
+			LowLevelCommand.SetRoute(
+				"Train_1",
+				"S1",
+				"S3",
+				"S1-S3",
+				precondition = null,
+				countsBlockTransition = true,
+				afterReleaseOf = "R7",
+				author = ActionAuthor.LLM,
+				parentSeq = 2L
+			),
 			LowLevelCommand.ReleaseRoute("R2", ActionAuthor.RULE_FALLBACK, 2L),
 			LowLevelCommand.ReleaseTrainRoutes("Train_1", null, 3L),
 			LowLevelCommand.RequestTrainRoute("Train_1", "zB", "A", ActionAuthor.LLM, 0L),
@@ -100,6 +116,64 @@ class CommandCodecTest {
 		lowLevel.forEach {
 			assertThat(CommandCodec.decodeLowLevel(CommandCodec.encode(it), it.author, it.parentSeq)).isEqualTo(it)
 		}
+	}
+
+	@Test
+	fun `a reroute replacement with no precondition keeps afterReleaseOf and its null precondition token`() {
+		val replacement =
+			LowLevelCommand.SetRoute(
+				"Train_1",
+				"S1",
+				"S3",
+				"S1-S3",
+				precondition = null,
+				afterReleaseOf = "R7",
+				author = ActionAuthor.LLM,
+				parentSeq = 0L
+			)
+
+		val tokens = CommandCodec.encode(replacement)
+
+		assertThat(tokens).isEqualTo(listOf("SetRoute", "Train_1", "S1", "S3", "S1-S3", "false", "R7", null))
+		assertThat(CommandCodec.decodeLowLevel(tokens, ActionAuthor.LLM, 0L)).isEqualTo(replacement)
+	}
+
+	@Test
+	fun `an unknown command kind is refused with an IllegalArgumentException`() {
+		assertFailure { CommandCodec.decodeHighLevel(listOf("Teleport", "Train_1")) }
+			.isInstanceOf(IllegalArgumentException::class)
+			.hasMessage("Unknown high-level command kind 'Teleport'")
+		assertFailure { CommandCodec.decodeLowLevel(listOf("Teleport", "Train_1"), null, 0L) }
+			.isInstanceOf(IllegalArgumentException::class)
+			.hasMessage("Unknown low-level command kind 'Teleport'")
+	}
+
+	@Test
+	fun `a truncated token list is refused with an IllegalArgumentException`() {
+		assertFailure { CommandCodec.decodeLowLevel(listOf("SetRoute", "Train_1", "S1"), null, 0L) }
+			.isInstanceOf(IllegalArgumentException::class)
+			.messageContains("end too early")
+		assertFailure { CommandCodec.decodeHighLevel(listOf("HoldTrain", "Train_1")) }
+			.isInstanceOf(IllegalArgumentException::class)
+			.messageContains("end too early")
+	}
+
+	@Test
+	fun `a token left over is refused with an IllegalArgumentException`() {
+		assertFailure { CommandCodec.decodeLowLevel(listOf("AdmitTrain", "Train_1", "extra"), null, 0L) }
+			.isInstanceOf(IllegalArgumentException::class)
+			.messageContains("1 left over")
+		assertFailure { CommandCodec.decodeHighLevel(listOf("ApproveTrain", "Train_1", "extra")) }
+			.isInstanceOf(IllegalArgumentException::class)
+			.messageContains("1 left over")
+	}
+
+	@Test
+	fun `a value that does not parse is refused with an IllegalArgumentException`() {
+		assertFailure { CommandCodec.decodeHighLevel(listOf("HoldFor", "Train_1", "soon")) }
+			.isInstanceOf(IllegalArgumentException::class)
+		assertFailure { CommandCodec.decodeLowLevel(listOf("SetSwitch", "v1", "SIDEWAYS"), null, 0L) }
+			.isInstanceOf(IllegalArgumentException::class)
 	}
 
 	@Test

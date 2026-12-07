@@ -261,6 +261,24 @@ val heavyTest by tasks.registering(Test::class) {
     classpath = sourceSets.test.get().runtimeClasspath
 }
 
+// Issue #1482 (fix round 1): the git commit the jar is built from, read back by the replay header
+// (`BuildIdentity.build` in :core jvmMain) so a recording replays only on the build that made it.
+// "unknown" when the tree is not a git checkout (a Docker build context without .git, say).
+val buildCommit: String =
+    try {
+        providers
+            .exec {
+                commandLine("git", "rev-parse", "HEAD")
+                isIgnoreExitValue = true
+            }.standardOutput.asText
+            .get()
+            .trim()
+            .ifEmpty { "unknown" }
+    } catch (e: Exception) {
+        logger.info("No git commit for the jar manifest: ${e.message}")
+        "unknown"
+    }
+
 tasks.jar {
     archiveFileName.set("interlockSim.jar")
     manifest {
@@ -272,6 +290,7 @@ tasks.jar {
             "Built-By" to System.getProperty("user.name"),
             "Built-JDK" to System.getProperty("java.version"),
             "Built-Gradle" to gradle.gradleVersion,
+            "Build-Commit" to buildCommit,
         )
     }
 }
@@ -287,6 +306,7 @@ tasks.shadowJar {
             "Built-By" to System.getProperty("user.name"),
             "Built-JDK" to System.getProperty("java.version"),
             "Built-Gradle" to gradle.gradleVersion,
+            "Build-Commit" to buildCommit,
         )
     }
     mergeServiceFiles()

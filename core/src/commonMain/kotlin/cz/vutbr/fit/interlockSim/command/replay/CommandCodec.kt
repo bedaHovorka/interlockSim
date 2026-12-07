@@ -46,10 +46,17 @@ object CommandCodec {
 			is HighLevelCommand.HoldFor -> listOf("HoldFor", command.train, command.holdDurationSeconds.toString())
 		}
 
-	/** The high-level command [tokens] spell; fails on tokens no [encode] call writes. */
+	/**
+	 * The high-level command [tokens] spell; fails with an [IllegalArgumentException] on tokens no [encode] call
+	 * writes: an unknown kind, too few tokens, a token left over, or a value that does not parse.
+	 */
 	fun decodeHighLevel(tokens: List<String?>): HighLevelCommand {
 		val t = Tokens(tokens)
-		return when (val kind = t.text()) {
+		return highLevelOf(t).also { t.end() }
+	}
+
+	private fun highLevelOf(t: Tokens): HighLevelCommand =
+		when (val kind = t.text()) {
 			"ApproveTrain" -> HighLevelCommand.ApproveTrain(t.text())
 			"SetRoute" -> HighLevelCommand.SetRoute(t.text(), t.text(), t.optional())
 			"Reroute" -> HighLevelCommand.Reroute(t.text(), t.text(), t.optional())
@@ -64,7 +71,6 @@ object CommandCodec {
 			"HoldFor" -> HighLevelCommand.HoldFor(t.text(), t.text().toDouble())
 			else -> throw IllegalArgumentException("Unknown high-level command kind '$kind'")
 		}
-	}
 
 	/** The tokens of [command], without its author and parent position. */
 	fun encode(command: LowLevelCommand): List<String?> =
@@ -92,33 +98,27 @@ object CommandCodec {
 			is LowLevelCommand.EmergencyHold -> listOf("EmergencyHold", command.train)
 		}
 
-	/** The low-level command [tokens] spell, with [author] and [parentSeq]; fails on tokens [encode] never writes. */
+	/**
+	 * The low-level command [tokens] spell, with [author] and [parentSeq]; fails with an [IllegalArgumentException]
+	 * on tokens [encode] never writes: an unknown kind, too few tokens, a token left over, or a value that does not
+	 * parse.
+	 */
 	fun decodeLowLevel(
 		tokens: List<String?>,
 		author: ActionAuthor?,
 		parentSeq: Long
 	): LowLevelCommand {
 		val t = Tokens(tokens)
-		return when (val kind = t.text()) {
-			"SetRoute" -> {
-				val train = t.text()
-				val from = t.text()
-				val to = t.text()
-				val routeKey = t.optional()
-				val counts = t.text().toBooleanStrict()
-				val afterReleaseOf = t.optional()
-				LowLevelCommand.SetRoute(
-					train,
-					from,
-					to,
-					routeKey,
-					decodePrecondition(t),
-					counts,
-					afterReleaseOf,
-					author,
-					parentSeq
-				)
-			}
+		return lowLevelOf(t, author, parentSeq).also { t.end() }
+	}
+
+	private fun lowLevelOf(
+		t: Tokens,
+		author: ActionAuthor?,
+		parentSeq: Long
+	): LowLevelCommand =
+		when (val kind = t.text()) {
+			"SetRoute" -> decodeSetRoute(t, author, parentSeq)
 			"ReleaseRoute" -> LowLevelCommand.ReleaseRoute(t.text(), author, parentSeq)
 			"ReleaseTrainRoutes" -> LowLevelCommand.ReleaseTrainRoutes(t.text(), author, parentSeq)
 			"RequestTrainRoute" -> LowLevelCommand.RequestTrainRoute(t.text(), t.text(), t.text(), author, parentSeq)
@@ -131,6 +131,30 @@ object CommandCodec {
 			"EmergencyHold" -> LowLevelCommand.EmergencyHold(t.text(), author, parentSeq)
 			else -> throw IllegalArgumentException("Unknown low-level command kind '$kind'")
 		}
+
+	/** The `SetRoute` after its kind token; every field by name, so a field added later cannot shift the others. */
+	private fun decodeSetRoute(
+		t: Tokens,
+		author: ActionAuthor?,
+		parentSeq: Long
+	): LowLevelCommand.SetRoute {
+		val train = t.text()
+		val from = t.text()
+		val to = t.text()
+		val routeKey = t.optional()
+		val counts = t.text().toBooleanStrict()
+		val afterReleaseOf = t.optional()
+		return LowLevelCommand.SetRoute(
+			train = train,
+			fromName = from,
+			toName = to,
+			routeKey = routeKey,
+			precondition = decodePrecondition(t),
+			countsBlockTransition = counts,
+			afterReleaseOf = afterReleaseOf,
+			author = author,
+			parentSeq = parentSeq
+		)
 	}
 
 	private fun encode(precondition: RoutePrecondition?): List<String?> =
@@ -185,5 +209,8 @@ object CommandCodec {
 		}
 
 		fun text(): String = requireNotNull(optional()) { "Token ${next - 1} of $tokens must not be null" }
+
+		/** Fails when a token is left over: [encode] writes none. */
+		fun end() = require(next == tokens.size) { "The command tokens $tokens have ${tokens.size - next} left over" }
 	}
 }

@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.LaggedReplayRuns
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
+import cz.vutbr.fit.interlockSim.util.BuildIdentity
 import org.koin.core.component.get
 import kotlin.test.Test
 
@@ -52,6 +53,8 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		assertThat(running.stalenessBound).isEqualTo(LowLevelDrain.STALENESS_BOUND_STEPS)
 		assertThat(running.kdiscoVersion).isEqualTo(KDISCO_VERSION)
 		assertThat(running.networkFileHash).isEqualTo(ReplayHeader.networkFileHash(NetworkResources.VYHYBNA_XML))
+		assertThat(running.build).isEqualTo(BuildIdentity.build)
+		assertThat(running.platform).isEqualTo(BuildIdentity.platform)
 		assertThat(running.firstMismatch(running)).isNull()
 	}
 
@@ -72,6 +75,43 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 	}
 
 	@Test
+	fun `a recording made by another build is refused naming both builds`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val created = contextsCreated
+
+		val verdict = runs.replay(recording.copy(header = recording.header.copy(build = "0.9+0000000")))
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		assertThat((verdict as ReplayVerdict.Refused).mismatch.field).isEqualTo(ReplayHeader.FIELD_BUILD)
+		assertThat(verdict.message)
+			.isEqualTo(
+				"Replay refused: the recording's build is 0.9+0000000 but the running build has ${BuildIdentity.build}; " +
+					"nothing was compared"
+			)
+		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
+	}
+
+	@Test
+	fun `a recording made on another platform is refused naming both platforms`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val other = if (BuildIdentity.platform.startsWith("jvm")) "native/linux/x64" else "jvm/linux/amd64"
+
+		val verdict = runs.replay(recording.copy(header = recording.header.copy(platform = other)))
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		assertThat((verdict as ReplayVerdict.Refused).mismatch.field).isEqualTo(ReplayHeader.FIELD_PLATFORM)
+		assertThat(verdict.message).contains("the recording's platform is $other")
+		assertThat(verdict.message).contains("the running build has ${BuildIdentity.platform}")
+	}
+
+	@Test
+	fun `a recording with the running build and platform is replayed`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+
+		assertThat(runs.replay(recording)).isInstanceOf(ReplayVerdict.Equal::class)
+	}
+
+	@Test
 	fun `a recording of another network file is refused naming the network file hash`() {
 		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
 		val otherNetwork = ReplayHeader.networkFileHash(NetworkResources.VYHYBNA_XML + " ")
@@ -88,6 +128,8 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		val mismatches =
 			listOf(
 				running.copy(schemaVersion = running.schemaVersion - 1),
+				running.copy(build = "0.9+0000000"),
+				running.copy(platform = "other/os/arch"),
 				running.copy(kdiscoVersion = "0.0.1"),
 				running.copy(seed = running.seed + 1),
 				running.copy(dtMax = 1.0),
@@ -97,7 +139,17 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 			).map { it.firstMismatch(running)?.field }
 
 		assertThat(mismatches).isEqualTo(
-			listOf("schemaVersion", "kdiscoVersion", "seed", "Generator.DT_MAX", "networkFileHash", "controlStepSimSeconds", "K")
+			listOf(
+				"schemaVersion",
+				"build",
+				"platform",
+				"kdiscoVersion",
+				"seed",
+				"Generator.DT_MAX",
+				"networkFileHash",
+				"controlStepSimSeconds",
+				"K"
+			)
 		)
 	}
 

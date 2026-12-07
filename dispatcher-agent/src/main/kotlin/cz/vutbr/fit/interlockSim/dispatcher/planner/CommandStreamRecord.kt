@@ -40,18 +40,24 @@ data class CommandStreamRecord(
 	val commands: List<RecordedCommandRecord>,
 	val outcome: ReplayOutcomeRecord
 ) {
-	/** The recording this record stores. */
+	/**
+	 * The recording this record stores. Fails with an [IllegalArgumentException] when a stored value does not
+	 * convert: an unknown command token, author or event kind, a truncated or overlong token list, a number that
+	 * does not parse.
+	 */
 	fun toRecording(): CommandStreamRecording =
 		CommandStreamRecording(
 			header =
 				ReplayHeader(
-					header.schemaVersion,
-					header.kdiscoVersion,
-					header.seed,
-					header.dtMax,
-					header.networkFileHash,
-					header.controlStepSimSeconds,
-					header.stalenessBound
+					schemaVersion = header.schemaVersion,
+					kdiscoVersion = header.kdiscoVersion,
+					seed = header.seed,
+					dtMax = header.dtMax,
+					networkFileHash = header.networkFileHash,
+					controlStepSimSeconds = header.controlStepSimSeconds,
+					stalenessBound = header.stalenessBound,
+					build = header.build ?: ReplayHeaderRecord.UNRECORDED,
+					platform = header.platform ?: ReplayHeaderRecord.UNRECORDED
 				),
 			requestedEndTime = requestedEndTime,
 			trains = trains,
@@ -75,13 +81,15 @@ data class CommandStreamRecord(
 			return CommandStreamRecord(
 				header =
 					ReplayHeaderRecord(
-						header.schemaVersion,
-						header.kdiscoVersion,
-						header.seed,
-						header.dtMax,
-						header.networkFileHash,
-						header.controlStepSimSeconds,
-						header.stalenessBound
+						schemaVersion = header.schemaVersion,
+						kdiscoVersion = header.kdiscoVersion,
+						seed = header.seed,
+						dtMax = header.dtMax,
+						networkFileHash = header.networkFileHash,
+						controlStepSimSeconds = header.controlStepSimSeconds,
+						stalenessBound = header.stalenessBound,
+						build = header.build,
+						platform = header.platform
 					),
 				requestedEndTime = recording.requestedEndTime,
 				trains = recording.trains,
@@ -102,7 +110,9 @@ data class CommandStreamRecord(
 }
 
 /**
- * The run JSON form of a [ReplayHeader] (Issue #1482); the same fields, the same names.
+ * The run JSON form of a [ReplayHeader] (Issue #1482); the same fields, the same names. [build] and [platform] came
+ * with fix round 1: a record without them reads back as [UNRECORDED], which no running build has, so its replay is
+ * refused.
  *
  * @since Issue #1482 (Goal 9B SP5.9)
  */
@@ -114,8 +124,15 @@ data class ReplayHeaderRecord(
 	val dtMax: Double,
 	val networkFileHash: String,
 	val controlStepSimSeconds: Double,
-	val stalenessBound: Int
-)
+	val stalenessBound: Int,
+	val build: String? = null,
+	val platform: String? = null
+) {
+	companion object {
+		/** The build or platform of a record that did not store one. */
+		const val UNRECORDED: String = "unrecorded"
+	}
+}
 
 /**
  * One drained command of the stream (Issue #1482): `seq`, `cycleId`, O (`observedAt`), N (`snapshotAt`), D

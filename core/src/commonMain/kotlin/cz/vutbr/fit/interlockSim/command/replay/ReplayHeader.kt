@@ -12,12 +12,16 @@ package cz.vutbr.fit.interlockSim.command.replay
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.Generator
+import cz.vutbr.fit.interlockSim.util.BuildIdentity
 
 /**
  * What a recording must share with the running build before it can be replayed (Issue #1482, R8): a replay
  * runs the same build on the same platform, so `simTime` is compared exactly. [firstMismatch] checks every
  * field against the running build before the replay starts; a mismatch refuses the replay and nothing is
- * compared.
+ * compared. The [build] and [platform] fields pin the build and the platform themselves.
+ *
+ * [schemaVersion] is the run JSON schema, not a version of the stream format: a run JSON schema after 22 refuses
+ * every schema-22 recording, deliberately.
  *
  * @property schemaVersion the run JSON schema the recording was written with
  * @property kdiscoVersion the kDisco engine version ([KDISCO_VERSION])
@@ -26,6 +30,10 @@ import cz.vutbr.fit.interlockSim.sim.Generator
  * @property networkFileHash the hash of the network XML text ([networkFileHash])
  * @property controlStepSimSeconds the control step, in simulated seconds (the tick period of the drain)
  * @property stalenessBound K, the staleness bound in control steps (`LowLevelDrain.STALENESS_BOUND_STEPS`)
+ * @property build the build that made the recording ([BuildIdentity.build]): the packaged jar's version and git
+ *   commit, or `development` for a run from the build tree (Issue #1482, fix round 1)
+ * @property platform the platform that made the recording ([BuildIdentity.platform]): JVM or native, operating system
+ *   and architecture (Issue #1482, fix round 1)
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 data class ReplayHeader(
@@ -35,7 +43,9 @@ data class ReplayHeader(
 	val dtMax: Double,
 	val networkFileHash: String,
 	val controlStepSimSeconds: Double,
-	val stalenessBound: Int
+	val stalenessBound: Int,
+	val build: String,
+	val platform: String
 ) {
 	/**
 	 * The first field in which this recorded header differs from [running], the header of the running build,
@@ -44,6 +54,8 @@ data class ReplayHeader(
 	fun firstMismatch(running: ReplayHeader): HeaderMismatch? =
 		listOf(
 			Triple(FIELD_SCHEMA_VERSION, schemaVersion, running.schemaVersion),
+			Triple(FIELD_BUILD, build, running.build),
+			Triple(FIELD_PLATFORM, platform, running.platform),
 			Triple(FIELD_KDISCO_VERSION, kdiscoVersion, running.kdiscoVersion),
 			Triple(FIELD_SEED, seed, running.seed),
 			Triple(FIELD_DT_MAX, dtMax, running.dtMax),
@@ -56,6 +68,12 @@ data class ReplayHeader(
 	companion object {
 		/** The field name of [schemaVersion] in a [HeaderMismatch]. */
 		const val FIELD_SCHEMA_VERSION: String = "schemaVersion"
+
+		/** The field name of [build]. */
+		const val FIELD_BUILD: String = "build"
+
+		/** The field name of [platform]. */
+		const val FIELD_PLATFORM: String = "platform"
 
 		/** The field name of [kdiscoVersion]. */
 		const val FIELD_KDISCO_VERSION: String = "kdiscoVersion"
@@ -93,7 +111,9 @@ data class ReplayHeader(
 				dtMax = Generator.DT_MAX,
 				networkFileHash = networkFileHash(networkXml),
 				controlStepSimSeconds = CONTROL_STEP_SIM_SECONDS,
-				stalenessBound = LowLevelDrain.STALENESS_BOUND_STEPS
+				stalenessBound = LowLevelDrain.STALENESS_BOUND_STEPS,
+				build = BuildIdentity.build,
+				platform = BuildIdentity.platform
 			)
 
 		private const val FNV_OFFSET_BASIS: ULong = 0xcbf29ce484222325UL

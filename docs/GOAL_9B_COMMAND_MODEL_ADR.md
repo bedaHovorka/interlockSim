@@ -661,23 +661,31 @@ changes and are not listed here.
   - **Record.** The replay package is `cz.vutbr.fit.interlockSim.command.replay` (`:core` commonMain). Per drained
     command a `RecordedCommand` holds seq, cycle id, O, N, D, author, parent position, the high-level parent, the
     low-level command and the result word. The routed path stamps the parent with the command
-    (`CommandStamp.parent`), and `CommandStreamCapture` builds the `CommandStreamRecording` at run end. Run JSON
+    (`CommandStamp.parent`), and `CommandStreamCapture` freezes each run on the simulation thread at its `RunEnded`
+    (the event log, the stamps and the undrained cycles, then the log is cleared for the next run of the context); a
+    run-end finalizer only takes the frozen run, and a GUI manual stop waits for it off the EDT. Run JSON
     schema 22 adds `commandStream` (keys `seq`, `cycleId`, `observedAt`, `snapshotAt`, `drainedAt`, the commands as
     `CommandCodec` tokens, the header and the outcome), `drainLagDnDistribution`, `drainLagDoDistribution` and the
     cycle counters `cyclesPartial`, `cyclesRefused`, `cyclesStale`, `cyclesUndrained`, `cyclesTimedOut`. All are
     `null` for a run without the routing thread. `emergencyPostedTick` has no producer before #1484 and is not
     written; #1484 adds it to the stream.
-  - **Header.** `ReplayHeader`: schema version, `KDISCO_VERSION` (held equal to `gradle.properties` by
-    `KdiscoVersionTripwireTest`), generator seed, `Generator.DT_MAX`, the network file hash (64-bit FNV-1a of the
-    XML text), the control step (2.0 simulated s) and K. `firstMismatch` checks every field before a replay
-    starts; a mismatch refuses with an English message that names the field, and nothing is compared.
+  - **Header.** `ReplayHeader`: schema version, the build (`BuildIdentity.build`: the application jar's
+    `Implementation-Version` and `Build-Commit`, or `development` from the build tree), the platform
+    (`BuildIdentity.platform`: JVM or native, operating system, architecture), `KDISCO_VERSION` (held equal to
+    `gradle.properties` by `KdiscoVersionTripwireTest`), generator seed, `Generator.DT_MAX`, the network file hash
+    (64-bit FNV-1a of the XML text), the control step (2.0 simulated s) and K. `firstMismatch` checks every field
+    before a replay starts; a mismatch refuses with an English message that names the field and both values, and
+    nothing is compared.
   - **Replay.** `CommandStreamReplayer` keeps the last K + 1 published snapshots (`SnapshotRingBuffer`). At D it
     translates each recorded parent again, one by one as the routing thread does, against snapshot N. A stale
     batch is posted from its recorded low-level commands and refused from N and D. Train names are mapped by
     generation ordinal. A snapshot N missing from the buffer stops the replay with `ReplayFailure.MissingSnapshot`;
     the replay never falls back to live state. `RoutedReplayFeeder` feeds the LLM arm's own applier, so
     the routed drain, the sweeper and the idle-work trigger run as in the live run. The CLI mode is
-    `java -jar interlockSim.jar replay <run.json>`: exit code 0 byte-equal, 1 different, 2 refused.
+    `java -jar interlockSim.jar replay <run.json>`: exit code 0 byte-equal, 1 different, 2 refused. Refused also
+    covers a stream that does not convert (an unknown token, author or event kind, a truncated or overlong token
+    list) and a run stopped from outside before its end time (a manual stop, a wall-clock kill, a crash, the
+    engine-liveness watchdog), which a replay to the requested end time can never reproduce.
   - **Byte-equal.** Equal `RailwayEventLog` lists `(simTime, kind, train, element, result)`. The kinds are enter,
     exit, reserve, release, expiry, track-section enter and clear, signal aspect, switch move, and each drained
     command as commit or deny with its typed reason. Also equal: the run record's railway figures (the end cause and
