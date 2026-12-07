@@ -10,8 +10,11 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The routing state of one run of the LLM arm (Issue #1481): the parent ledger, the low-level queue, the stamps
@@ -48,6 +51,9 @@ class RoutingRun internal constructor(
 	var closed: Boolean = false
 		private set
 
+	/** Whether a [close] has counted and logged the abandoned work already; only the first one does. */
+	private val counted = AtomicBoolean(false)
+
 	/** Marks the run closed; its routing thread is not touched. */
 	internal fun markClosed() {
 		closed = true
@@ -56,13 +62,16 @@ class RoutingRun internal constructor(
 	/**
 	 * Ends the run: marks it [closed], then stops its routing thread (a bounded wait, [RoutingThread.close]).
 	 * Work posted before the close but not drained (low-level commands in [queue], refusals in [ledger]) is
-	 * abandoned, never drained into a later run, and logged once at WARN. It matters when the driver loop gives
-	 * up before the simulation ends. A natural end or a Stop is unaffected: its last drain has taken everything
-	 * the run could still act on; a batch routed after that drain is inert, and is only counted in the WARN.
+	 * abandoned, never drained into a later run, and logged at WARN by the first close only (a run replaced by
+	 * the next [RoutedPipeline.start] and then closed again by its own driver's bracket is counted once). It
+	 * matters when the driver loop gives up before the simulation ends. A natural end or a Stop is unaffected:
+	 * its last drain has taken everything the run could still act on; a batch routed after that drain is inert,
+	 * and is only counted in the WARN.
 	 */
 	fun close() {
 		markClosed()
 		routingThread.close()
+		if (!counted.compareAndSet(false, true)) return
 		val commands = queue.approximateSize()
 		val refusals = ledger.pendingRefusals()
 		if (commands > 0 || refusals > 0) {
@@ -95,9 +104,13 @@ class RoutingRun internal constructor(
  * stamp log.
  *
  * What that guarantees: nothing of one run commits in, is reported in, or is stamped into the next. A run is
- * [RoutingRun.closed] before its routing thread stops (at the end of its driver loop, or when the next [start]
- * replaces it), and the applier skips a closed run at the control step. So the control steps of a new run that
- * come before its driver thread has called [start] drain nothing at all; they do not fall back to the run before.
+ * [RoutingRun.closed] on the simulation side when its simulation run ends ([endRun], wired by
+ * [closeRunsAtRunEnd] to the context's `RunEnded`, which is delivered before `run()` returns and so before the
+ * next run can start), and again, idempotently, when its driver loop ends or the next [start] replaces it. The
+ * applier skips a closed run at the control step, so the control steps of a new run that come before its driver
+ * thread has called [start] drain nothing at all, however late the earlier run's driver thread notices its end;
+ * they never fall back to the run before. Closing at `RunEnded` is what makes this hold: the driver thread alone
+ * can notice the end only after the next run has already begun.
  * What it does not guarantee: a cycle of the earlier run's driver that is still inside `plan()` when the new run
  * opens its hand-off can hand its batch into the new run (issue #1571, the driver run token). [current] is the
  * run in progress or the last one; before the first [start] it is the first run's, not started yet and drainable.
@@ -151,7 +164,8 @@ class RoutedPipeline(
 		var previous: RoutingRun? = null
 		val run =
 			synchronized(lock) {
-				if (started) {
+				// A run closed at its RunEnded before its driver started it is replaced too: it is over.
+				if (started || current.closed) {
 					previous = current.also { it.markClosed() }
 					current = newRun()
 				}
@@ -164,9 +178,26 @@ class RoutedPipeline(
 
 	/** Ends the current run ([RoutingRun.close]). */
 	fun close() = current.close()
+
+	/**
+	 * Simulation side, at the end of a simulation run: marks the current run [RoutingRun.closed], so no later
+	 * control step drains it. It does not wait: the run's routing thread is stopped by its driver's bracket
+	 * ([withRoutingThread]) or by the next [start]. See [closeRunsAtRunEnd].
+	 */
+	fun endRun() = current.markClosed()
 }
 
 private val logger = KotlinLogging.logger {}
+
+/**
+ * Closes the routing run of this pipeline at the end of every simulation run of [env] ([RoutedPipeline.endRun] on
+ * `RunEnded`). Register it before the first run (the context ignores listeners registered later); the
+ * registration serves every later run of the context too. Without it, the first control steps of a second run on
+ * the same context could drain the first run's leftovers while its driver thread had not yet noticed the end.
+ *
+ * @since Issue #1481 (Goal 9B SP5.8)
+ */
+fun RoutedPipeline.closeRunsAtRunEnd(env: SimulationEnvironment) = env.onRunEnded { endRun() }
 
 /**
  * [driverAction] bracketed by a run of the routing thread of [routed] (Issue #1481): [RoutedPipeline.start] before

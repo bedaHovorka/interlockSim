@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.isEmpty
+import assertk.assertions.isTrue
 import assertk.assertions.single
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -64,6 +65,21 @@ class RoutingRunCloseWarningTest {
 		fixture.pipeline.close()
 
 		assertThat(closeWarnings()).single().contains("1 posted command(s) and 1 refusal(s) not drained")
+	}
+
+	@Test
+	fun `a run closed twice counts and warns once`() {
+		val fixture = RoutedDrainFixture()
+		val admit = LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L)
+		fixture.post(admit to fixture.parent(DispatchDecision.ApproveTrain("T1")))
+		val run = fixture.pipeline.current
+
+		// Replaced by the next start, then closed again by its own driver's bracket.
+		run.close()
+		run.close()
+
+		assertThat(closeWarnings()).single().contains("1 posted command(s) and 0 refusal(s) not drained")
+		assertThat(run.closed, name = "closed").isTrue()
 	}
 
 	@Test

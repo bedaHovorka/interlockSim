@@ -79,6 +79,8 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 	fun `a second run on the same context routes and drains with no carry-over from the first`() {
 		context = TestFixtures.newShuntingSimulationContext().tracked()
 		context.getInOuts()
+		// As production wires it (ExampleRegistry.routedPipelineOf): a run's routing state closes at its RunEnded.
+		pipeline.closeRunsAtRunEnd(context)
 
 		runOnce()
 		val firstRun = pipeline.current
