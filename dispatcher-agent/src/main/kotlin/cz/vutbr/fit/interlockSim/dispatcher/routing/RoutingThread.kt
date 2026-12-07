@@ -79,7 +79,7 @@ interface RoutingThreadHooks {
  *   its position in the batch as `parentSeq`; all of them go into the one batch.
  * - **Supervised (mirroring `AgentDriverLoop`, Issue #847 R4-2).** A batch whose routing throws anything but an
  *   interrupt, an `Error` included, is not lost silently (only a JVM-level failure is rethrown after this, see
- *   `routeSupervised`):the failure is logged at ERROR with its cause and counted ([failureCount],
+ *   `routeSupervised`): the failure is logged at ERROR with its cause and counted ([failureCount],
  *   [lastFailure]); every decision of the batch is refused `DROPPED_INVALID` ("Routing failed: …") through the
  *   ledger, so the next drain reports it to the agent and the run record; a command already registered for the
  *   batch is taken back unposted; and the loop goes on with the next batch. Unlike `AgentDriverLoop` it never

@@ -64,6 +64,9 @@ class RoutedCommandLedger {
 
 	/** The number of commands posted and not drained yet; a hint only. */
 	fun pendingCommands(): Int = parents.size
+
+	/** The number of refusals recorded and not drained yet; a hint only. */
+	fun pendingRefusals(): Int = refusals.size
 }
 
 /**

@@ -53,10 +53,28 @@ class RoutingRun internal constructor(
 		closed = true
 	}
 
-	/** Ends the run: marks it [closed], then stops its routing thread (a bounded wait, [RoutingThread.close]). */
+	/**
+	 * Ends the run: marks it [closed], then stops its routing thread (a bounded wait, [RoutingThread.close]).
+	 * Work posted before the close but not drained (low-level commands in [queue], refusals in [ledger]) is
+	 * abandoned, never drained into a later run, and logged once at WARN. It matters when the driver loop gives
+	 * up before the simulation ends. A natural end or a Stop is unaffected: its last drain has taken everything
+	 * the run could still act on; a batch routed after that drain is inert, and is only counted in the WARN.
+	 */
 	fun close() {
 		markClosed()
 		routingThread.close()
+		val commands = queue.approximateSize()
+		val refusals = ledger.pendingRefusals()
+		if (commands > 0 || refusals > 0) {
+			runLogger.warn {
+				"Routing run closed with $commands posted command(s) and $refusals refusal(s) not drained; " +
+					"they are abandoned"
+			}
+		}
+	}
+
+	private companion object {
+		private val runLogger = KotlinLogging.logger {}
 	}
 }
 
