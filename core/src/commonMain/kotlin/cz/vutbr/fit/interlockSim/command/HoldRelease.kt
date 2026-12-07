@@ -29,4 +29,12 @@ sealed interface HoldRelease {
 
 	/** The emergency form: no automatic release; only a `release_hold` outside the emergency channel ends it. */
 	data object OnRelease : HoldRelease
+
+	/**
+	 * Transitional (#1480): a hold for [seconds] simulated seconds from the drain, today's
+	 * `TrainLifecyclePort.holdTrain(train, seconds)`. #1483 converts it to [AtSimTime] and removes it.
+	 */
+	data class ForDuration(
+		val seconds: Double
+	) : HoldRelease
 }

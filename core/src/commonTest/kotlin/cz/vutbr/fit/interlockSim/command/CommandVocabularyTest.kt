@@ -34,6 +34,7 @@ class CommandVocabularyTest {
 			is HighLevelCommand.RequestRoute -> "V1 request_route"
 			is HighLevelCommand.CancelTrainRoutes -> "V1 cancel_route"
 			is HighLevelCommand.ReservePath -> "inline reserve_path"
+			is HighLevelCommand.HoldFor -> "transitional timed hold"
 		}
 
 	/** Exhaustive over [LowLevelCommand]. */
@@ -149,12 +150,13 @@ class CommandVocabularyTest {
 	}
 
 	@Test
-	fun `a hold is released after a train clears a point or at a simulated time or only on release`() {
+	fun `a hold is released after a train clears a point or at a simulated time or only on release or after a duration`() {
 		val releases: List<HoldRelease> =
 			listOf(
 				HoldRelease.AfterTrainClears(trainId = "T3", clearOfName = "S12"),
 				HoldRelease.AtSimTime(simTime = 120.0),
-				HoldRelease.OnRelease
+				HoldRelease.OnRelease,
+				HoldRelease.ForDuration(seconds = 30.0)
 			)
 
 		assertThat(
@@ -163,9 +165,10 @@ class CommandVocabularyTest {
 					is HoldRelease.AfterTrainClears -> "after ${it.trainId} clears ${it.clearOfName}"
 					is HoldRelease.AtSimTime -> "at ${it.simTime}"
 					HoldRelease.OnRelease -> "on release"
+					is HoldRelease.ForDuration -> "for ${it.seconds} s"
 				}
 			}
-		).containsExactly("after T3 clears S12", "at 120.0", "on release")
+		).containsExactly("after T3 clears S12", "at 120.0", "on release", "for 30.0 s")
 	}
 
 	@Test

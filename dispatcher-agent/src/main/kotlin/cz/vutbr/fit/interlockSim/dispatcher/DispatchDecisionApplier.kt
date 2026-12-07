@@ -9,15 +9,23 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
+import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -30,8 +38,12 @@ import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ToolDrivenOutcome
 import cz.vutbr.fit.interlockSim.sim.applyToolDrivenToActuator
+import cz.vutbr.fit.interlockSim.sim.logRequestRouteResult
+import cz.vutbr.fit.interlockSim.sim.logRouteRelease
+import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import cz.vutbr.fit.interlockSim.sim.toRationaleLogSuffix
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Sim-thread applier that drains [ActuatorCommandQueue] at each simulation control
@@ -54,6 +66,17 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * | [DispatchDecision.NoAction] | no-op |
  *
  * Decisions are applied in FIFO order matching the posting order on the driver thread.
+ *
+ * ## Through the translator (Issue #1480)
+ *
+ * Every decision with a command form ([toHighLevelCommand]) is carried out the way of every arm: the
+ * translator against the tick's published snapshot ([snapshotSource]), the low-level queue and its drain,
+ * all inside this control step ([InlineCommandPipeline]), so O = N = D; the port calls are the
+ * [NetworkCommandExecutor]'s. Each drained decision is its own one-command batch, so the mode gate, the
+ * SEMI_AUTO approval and the apply-time cap check still run per decision, in drain order, as before.
+ * The table above names the port each command reaches. [DispatchDecision.SetSignalAspect] and
+ * [DispatchDecision.SetSwitchPosition] have no command form and keep today's direct port call. A CI twin
+ * hands its [HighLevelCommand]s in directly through [applyCommands], with no `ActuatorCommandQueue`.
  *
  * ## Mode gating
  *
@@ -226,13 +249,30 @@ class DispatchDecisionApplier(
 	 * When `null` (the default) no action outcomes are published — existing callers that
 	 * do not need attribution at apply granularity are unaffected.
 	 */
-	private val actionOutcomeSink: ActionOutcomeSink? = null
+	private val actionOutcomeSink: ActionOutcomeSink? = null,
+	/**
+	 * The #1471 route table the translator reads (Issue #1480). Only V2 commands read it; no producer of
+	 * this applier writes one yet, so the empty table is the default.
+	 */
+	routeTable: RouteTable = RouteTable.EMPTY,
+	/**
+	 * The tick's published planning snapshot, read on the simulation thread at the drain (Issue #1480):
+	 * `ShuntingLoop.latestDispatchLoopSnapshot` in production. Its tick is N = D of every command. The empty
+	 * snapshot (tick 0) of the default suits only an applier without a loop (a unit test), whose commands
+	 * read no snapshot.
+	 */
+	private val snapshotSource: () -> DispatchLoopSnapshot = { DispatchLoopSnapshot.EMPTY },
+	/** Sees every drained low-level command with its O, N and D stamps (Issue #1480); tests pin O = N = D. */
+	commitObserver: (CommandCommit) -> Unit = {}
 ) : ControlStepListener {
 	companion object {
 		private val logger = KotlinLogging.logger {}
 
 		/** Log prefix this applier passes to the shared [applyToolDrivenToActuator] helper. */
 		private const val TOOL_DRIVEN_LOG_PREFIX = "DispatchDecisionApplier"
+
+		/** Fallback drop message when an [IllegalArgumentException] carries no message of its own. */
+		private const val INVALID_ARGUMENT_MESSAGE = "invalid argument"
 	}
 
 	/**
@@ -248,6 +288,17 @@ class DispatchDecisionApplier(
 			}
 		}
 	}
+
+	/** The inline pipeline every command goes through (Issue #1480): translator, low-level queue, drain. */
+	private val pipeline =
+		InlineCommandPipeline(
+			routeTable = routeTable,
+			executor = NetworkCommandExecutor(networkActuator, onApproveTrain, trainLifecyclePort),
+			commitObserver = commitObserver
+		)
+
+	/** Ids of the commands a CI twin hands in through [applyCommands] (they have no queue correlation). */
+	private val inlineCommandIds = AtomicLong(0L)
 
 	/**
 	 * Key for one train's hop/endpoint-pair reservation, used by [appliedReservations] and
@@ -386,55 +437,86 @@ class DispatchDecisionApplier(
 			// entry so the map doesn't grow unboundedly.
 			val correlation = correlationMap?.correlate(decision)
 			if (shouldApply(decision)) {
-				try {
-					val result = applyDecision(decision, correlation)
-					// Surface applied decisions to a GUI observer so the "Why this route?"
-					// panel can display the rationale. NoAction carries no rationale, and
-					// dropped/refused decisions (under MANUAL, or an apply-time
-					// CAP_EXCEEDED_APPLY refusal — see applyApproveTrain) are not "applied",
-					// so applyDecision returns decisionApplied=false and the listener is not
-					// invoked.
-					if (result.decisionApplied) {
-						onDecisionApplied?.onDecisionApplied(decision)
-					}
-					// Notify the action outcome sink with author attribution. No logging
-					// here — this runs on the sim thread and log calls inject latency.
-					reportActionOutcome(decision, correlation, result.denial)
-				} catch (e: IllegalArgumentException) {
-					logger.warn(e) {
-						"onControlStep: dropping decision ${decision::class.simpleName} — invalid " +
-							"argument(s): ${e.message}"
-					}
-					// Publish DroppedInvalid so the agent learns that its command was
-					// dropped — a silently lost outcome is how this class of bug hides.
-					publishOutcome(correlation) {
-						AppliedOutcome.DroppedInvalid(
-							commandType = decision.commandTypeName(),
-							trainId = decision.extractTrainId(),
-							message = e.message ?: "invalid argument",
-							id = it.id,
-							tickIndex = it.tickIndex
-						)
-					}
-					// Notify the action outcome sink about the drop. No logging here —
-					// this runs on the sim thread.
-					reportActionOutcome(
-						decision,
-						correlation,
-						Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: "invalid argument")
-					)
-				}
+				applyIsolated(decision, correlation)
 			}
 		}
 	}
 
 	/**
-	 * Publishes the [ActionOutcome] for one applied/failed decision to [actionOutcomeSink].
-	 * No-logging — runs on the sim thread; a log call here would inject latency into the
-	 * physics loop (see [ActionOutcomeSink] contract).
+	 * Applies one drained [decision] inside the per-decision exception guard described on
+	 * [onControlStep]: an [IllegalArgumentException] drops only this decision (see [dropInvalid]).
 	 *
-	 * No-op when [actionOutcomeSink] is null or [decision] is [DispatchDecision.NoAction]
-	 * — NoAction carries no author attribution. The [denial] argument drives the
+	 * (Extracted from [onControlStep] to keep that method within the cognitive-complexity budget.)
+	 */
+	private fun applyIsolated(
+		decision: DispatchDecision,
+		correlation: CommandCorrelationMap.CommandAndTick?
+	) {
+		try {
+			val result = applyDecision(decision, correlation)
+			// Surface applied decisions to a GUI observer so the "Why this route?"
+			// panel can display the rationale. NoAction carries no rationale, and
+			// dropped/refused decisions (under MANUAL, or an apply-time
+			// CAP_EXCEEDED_APPLY refusal — see applyApproveTrain) are not "applied",
+			// so applyDecision returns decisionApplied=false and the listener is not
+			// invoked.
+			if (result.decisionApplied) {
+				onDecisionApplied?.onDecisionApplied(decision)
+			}
+			// Notify the action outcome sink with author attribution. No logging
+			// here — this runs on the sim thread and log calls inject latency.
+			if (decision !is DispatchDecision.NoAction) {
+				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, result.denial)
+			}
+		} catch (e: IllegalArgumentException) {
+			dropInvalid(decision, correlation, e)
+		}
+	}
+
+	/**
+	 * Drops [decision] whose arguments failed a precondition check ([e]): logs it, publishes
+	 * [AppliedOutcome.DroppedInvalid] and reports a `DROPPED_INVALID` denial to the action outcome sink.
+	 */
+	private fun dropInvalid(
+		decision: DispatchDecision,
+		correlation: CommandCorrelationMap.CommandAndTick?,
+		e: IllegalArgumentException
+	) {
+		logger.warn(e) {
+			"onControlStep: dropping decision ${decision::class.simpleName} — invalid " +
+				"argument(s): ${e.message}"
+		}
+		val message = e.message ?: INVALID_ARGUMENT_MESSAGE
+		// Publish DroppedInvalid so the agent learns that its command was
+		// dropped — a silently lost outcome is how this class of bug hides.
+		publishOutcome(correlation) {
+			AppliedOutcome.DroppedInvalid(
+				commandType = decision.commandTypeName(),
+				trainId = decision.extractTrainId(),
+				message = message,
+				id = it.id,
+				tickIndex = it.tickIndex
+			)
+		}
+		// Notify the action outcome sink about the drop. No logging here —
+		// this runs on the sim thread.
+		if (decision !is DispatchDecision.NoAction) {
+			reportActionOutcome(
+				decision.recordedKind(),
+				decision.subject(),
+				correlation,
+				Denial.Plain(DenialCode.DROPPED_INVALID, message)
+			)
+		}
+	}
+
+	/**
+	 * Publishes the [ActionOutcome] for one applied/failed command, recorded as [decisionKind] with
+	 * [subject], to [actionOutcomeSink]. No-logging — runs on the sim thread; a log call here would inject
+	 * latency into the physics loop (see [ActionOutcomeSink] contract).
+	 *
+	 * No-op when [actionOutcomeSink] is null; the callers never report a `NoAction` / `no_op`, which
+	 * carries no author attribution. The [denial] argument drives the
 	 * phase: `null` → [ActionPhase.APPLIED]; non-null → [ActionPhase.APPLIED_THEN_FAILED]
 	 * (with that denial, Issue #1464). The catch path passes a `DROPPED_INVALID` denial. The outcome names
 	 * the decision's command, train and endpoints ([ActionSubject]).
@@ -442,23 +524,24 @@ class DispatchDecisionApplier(
 	 * (Extracted from [onControlStep] to keep that method within the detekt LongMethod budget.)
 	 */
 	private fun reportActionOutcome(
-		decision: DispatchDecision,
+		decisionKind: String,
+		subject: ActionSubject,
 		correlation: CommandCorrelationMap.CommandAndTick?,
 		denial: Denial?
 	) {
-		if (actionOutcomeSink == null || decision is DispatchDecision.NoAction) return
+		if (actionOutcomeSink == null) return
 		val authored =
 			AuthoredAction(
 				// Issue #1477: no correlation means no known author. The outcome carries a null
 				// author and is counted as unattributed, never under LLM.
 				author = correlation?.author,
 				reason = correlation?.reason ?: "",
-				decisionKind = decision::class.simpleName ?: "Unknown",
+				decisionKind = decisionKind,
 				tickIndex = correlation?.tickIndex ?: AuthoredAction.UNATTRIBUTED_TICK_INDEX
 			)
 		val phase =
 			if (denial != null) ActionPhase.APPLIED_THEN_FAILED else ActionPhase.APPLIED
-		actionOutcomeSink.onActionOutcome(ActionOutcome(phase, denial, authored, decision.subject()))
+		actionOutcomeSink.onActionOutcome(ActionOutcome(phase, denial, authored, subject))
 	}
 
 	/**
@@ -505,38 +588,17 @@ class DispatchDecisionApplier(
 		}
 	}
 
-	// Expression-body `when` so the compiler enforces exhaustiveness over the sealed
-	// DispatchDecision type — adding a future subtype becomes a compile error here
-	// rather than a silently-dropped decision. Returns `true` when the decision was actually
-	// applied (so [onDecisionApplied] should fire); `false` for [DispatchDecision.NoAction]
-	// and for an [DispatchDecision.ApproveTrain] refused at apply time (CAP_EXCEEDED_APPLY) —
-	// those are not "applied" and must not surface to the GUI "Why this route?" observer.
+	// Returns `true` when the decision was actually applied (so [onDecisionApplied] should fire); `false`
+	// for [DispatchDecision.NoAction] and for an [DispatchDecision.ApproveTrain] refused at apply time
+	// (CAP_EXCEEDED_APPLY) — those are not "applied" and must not surface to the GUI "Why this route?"
+	// observer. Every decision with a command form goes through the translator (Issue #1480).
 	private fun applyDecision(
 		decision: DispatchDecision,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): ApplyResult =
 		when (decision) {
-			is DispatchDecision.ApproveTrain -> {
-				val admitted = applyApproveTrain(decision, correlation)
-				ApplyResult(admitted, if (!admitted) capExceededDenial(decision) else null)
-			}
-			is DispatchDecision.ReservePath -> {
-				// Same decisionApplied convention as the RequestRoute branch below: the actuator
-				// was reached either way, only the denial — driving the actionOutcomeSink's
-				// phase/code — varies with the reservation result (Issue #1365).
-				ApplyResult(true, applyReservePath(decision))
-			}
-			DispatchDecision.NoAction -> ApplyResult(false)
-			// ── Train-lifecycle subtypes ──────────────────────────────────────────
-			is DispatchDecision.HoldTrain -> {
-				applyHoldTrain(decision)
-				ApplyResult(true)
-			}
-			// ── Tool-driven actuator subtypes ─────────────────────────────────────
-			// All four go through the shared helper in :core. SetSignalAspect and SetSwitchPosition
-			// publish no outcome (no AppliedOutcome is defined for them); ReleaseRoute and
-			// RequestRoute map the helper's reported ToolDrivenOutcome to an AppliedOutcome
-			// (Issue #960).
+			// ── Tool-driven subtypes with no command form: today's direct port call ──────
+			// SetSignalAspect and SetSwitchPosition publish no outcome (no AppliedOutcome is defined for them).
 			is DispatchDecision.SetSignalAspect -> {
 				val applied = applyThroughSharedHelper<ToolDrivenOutcome.SignalSet>(decision).applied
 				ApplyResult(true, if (applied) null else refusedSignal(decision))
@@ -545,19 +607,97 @@ class DispatchDecisionApplier(
 				val applied = applyThroughSharedHelper<ToolDrivenOutcome.SwitchSet>(decision).applied
 				ApplyResult(true, if (applied) null else refusedSwitch(decision))
 			}
-			is DispatchDecision.ReleaseRoute -> {
-				// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
-				ApplyResult(true, applyReleaseRoute(decision, correlation))
-			}
-			is DispatchDecision.RequestRoute -> {
-				val denial = applyRequestRoute(decision, correlation)
-				// decisionApplied stays true regardless of RouteRequestResult: the actuator was
-				// reached and the attempt is surfaced to the GUI "Why this route?" observer either
-				// way. Only the denial — which drives actionOutcomeSink's phase/code — varies
-				// with the actual result.
-				ApplyResult(true, denial)
-			}
+			else -> applyCommand(checkNotNull(decision.toHighLevelCommand()), correlation, decision.rationale)
 		}
+
+	/**
+	 * Carries out one [command] through the translator and the drain, with today's bookkeeping and outcomes
+	 * per command type (Issue #1480). [rationale] is the decision's, for the log lines; empty for a command a
+	 * CI twin hands in.
+	 */
+	private fun applyCommand(
+		command: HighLevelCommand,
+		correlation: CommandCorrelationMap.CommandAndTick?,
+		rationale: List<String>
+	): ApplyResult =
+		when (command) {
+			is HighLevelCommand.ApproveTrain -> {
+				val admitted = applyApproveTrain(command.train, rationale, correlation)
+				ApplyResult(admitted, if (!admitted) capExceededDenial(command.train) else null)
+			}
+			// Same decisionApplied convention as the RequestRoute branch below: the actuator was reached
+			// either way, only the denial — driving the actionOutcomeSink's phase/code — varies with the
+			// reservation result (Issue #1365).
+			is HighLevelCommand.ReservePath -> ApplyResult(true, applyReservePath(command, correlation))
+			is HighLevelCommand.NoOp -> ApplyResult(false)
+			is HighLevelCommand.HoldFor -> {
+				applyHoldTrain(command, rationale, correlation)
+				ApplyResult(true)
+			}
+			// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
+			is HighLevelCommand.CancelTrainRoutes -> ApplyResult(true, applyReleaseRoute(command, correlation, rationale))
+			// decisionApplied stays true regardless of RouteRequestResult: the actuator was reached and the
+			// attempt is surfaced to the GUI "Why this route?" observer either way. Only the denial — which
+			// drives actionOutcomeSink's phase/code — varies with the actual result.
+			is HighLevelCommand.RequestRoute -> ApplyResult(true, applyRequestRoute(command, correlation, rationale))
+			// V2 commands: no producer reaches this applier yet (SP11); carried out with their typed denial.
+			is HighLevelCommand.SetRoute,
+			is HighLevelCommand.Reroute,
+			is HighLevelCommand.CancelRoute,
+			is HighLevelCommand.RenewRoute,
+			is HighLevelCommand.HoldTrain,
+			is HighLevelCommand.ReleaseHold -> ApplyResult(true, denialOf(commit(command, correlation)))
+		}
+
+	/**
+	 * Carries out the high-level [commands] a CI twin hands in directly, inline and in order, each with
+	 * author [author] (Issue #1480; ADR part 1 §3.4: an inline arm has no high-level queue, so the commands go
+	 * to the translator with no `ActuatorCommandQueue` and no correlation map). Each command is recorded like
+	 * the same decision posted through the queue ([recordedAs]), with [reason] and [tickIndex]. A bad
+	 * argument drops only that command, as in [onControlStep]. A `no_op` is applied and never recorded.
+	 *
+	 * Called on the simulation thread, inside the control step.
+	 */
+	fun applyCommands(
+		commands: List<HighLevelCommand>,
+		author: ActionAuthor,
+		reason: String,
+		tickIndex: Long
+	) {
+		for (command in commands) {
+			val correlation =
+				CommandCorrelationMap.CommandAndTick(CommandId(inlineCommandIds.incrementAndGet()), tickIndex, author, reason)
+			val recorded = command.recordedAs()
+			val denial =
+				try {
+					applyCommand(command, correlation, emptyList()).denial
+				} catch (e: IllegalArgumentException) {
+					logger.warn(e) { "applyCommands: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
+					Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE)
+				}
+			if (recorded != null) reportActionOutcome(recorded.first, recorded.second, correlation, denial)
+		}
+	}
+
+	/**
+	 * Translates [command] against the tick's published snapshot, posts it and drains it (Issue #1480): the
+	 * result of its one low-level command, or the translator's refusal.
+	 */
+	private fun commit(
+		command: HighLevelCommand,
+		correlation: CommandCorrelationMap.CommandAndTick?
+	): CommitResult {
+		val planning = snapshotSource()
+		val cycle = pipeline.run(planning, listOf(command), correlation?.author, cycleId = correlation?.tickIndex ?: 0L)
+		cycle.refusals.firstOrNull()?.let { return CommitResult.Refused(it.denial) }
+		return cycle.commits.last().result
+	}
+
+	/** The route-request result a V1 route command committed to; nothing else can come of it. */
+	private fun routeResultOf(result: CommitResult): RouteRequestResult {
+		check(result is CommitResult.RouteRequested) { "A route request committed to $result" }
+		return result.result
+	}
 
 	/**
 	 * The denial of a refused [DispatchDecision.SetSignalAspect]: the port answered `false` (Issue #1485), so
@@ -595,7 +735,7 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * Applies [decision] by checking the live active-train count (if
+	 * Admits [train] (through the translator and the drain, Issue #1480) after checking the live active-train count (if
 	 * [activeTrainCountProvider] is wired) and either admitting the train or refusing
 	 * with [ApplyFailureCode.CAP_EXCEEDED_APPLY].
 	 *
@@ -619,7 +759,8 @@ class DispatchDecisionApplier(
 	 *   admission was not "applied" and must not surface to the GUI "Why this route?" observer.
 	 */
 	private fun applyApproveTrain(
-		decision: DispatchDecision.ApproveTrain,
+		train: String,
+		rationale: List<String>,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): Boolean {
 		val provider = activeTrainCountProvider
@@ -627,12 +768,12 @@ class DispatchDecisionApplier(
 			val liveCount = provider()
 			if (liveCount >= maxConcurrentTrains) {
 				logger.debug {
-					"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=${decision.trainId} " +
+					"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=$train " +
 						"live=$liveCount max=$maxConcurrentTrains — admission refused"
 				}
 				publishOutcome(correlation) {
 					AppliedOutcome.Approved(
-						trainId = decision.trainId,
+						trainId = train,
 						admitted = false,
 						reason = ApplyFailureCode.CAP_EXCEEDED_APPLY,
 						id = it.id,
@@ -643,13 +784,13 @@ class DispatchDecisionApplier(
 			}
 		}
 		logger.debug {
-			"Applying ApproveTrain: trainId=${decision.trainId}" +
-				decision.rationale.toRationaleLogSuffix()
+			"Applying ApproveTrain: trainId=$train" +
+				rationale.toRationaleLogSuffix()
 		}
-		onApproveTrain(decision.trainId)
+		commit(HighLevelCommand.ApproveTrain(train), correlation)
 		publishOutcome(correlation) {
 			AppliedOutcome.Approved(
-				trainId = decision.trainId,
+				trainId = train,
 				admitted = true,
 				id = it.id,
 				tickIndex = it.tickIndex
@@ -659,7 +800,8 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * Applies [decision] via [NetworkActuatorPort.requestRoute], guarding against
+	 * Applies [command] through the translator and the drain (Issue #1480), whose port call is
+	 * [NetworkActuatorPort.requestRoute], guarding against
 	 * duplicate application of an already-successfully-reserved hop.
 	 *
 	 * ## Duplicate-decision race
@@ -685,26 +827,24 @@ class DispatchDecisionApplier(
 	 *   mirroring the mapping in [applyRequestRoute] (Issue #1365 — a refused `ReservePath` must
 	 *   reach the run recorder under its code, like a refused `RequestRoute` does).
 	 */
-	private fun applyReservePath(decision: DispatchDecision.ReservePath): Denial? {
-		val reservationKey = ReservationKey(decision.trainId, decision.fromSemaphoreName, decision.toTargetName)
+	private fun applyReservePath(
+		command: HighLevelCommand.ReservePath,
+		correlation: CommandCorrelationMap.CommandAndTick?
+	): Denial? {
+		val reservationKey = ReservationKey(command.train, command.fromSemaphoreName, command.toTargetName)
 		if (reservationKey in appliedReservations) {
 			logger.debug {
-				"Skipping duplicate ReservePath: trainId=${decision.trainId} " +
-					"${decision.fromSemaphoreName} → ${decision.toTargetName} (already applied)"
+				"Skipping duplicate ReservePath: trainId=${command.train} " +
+					"${command.fromSemaphoreName} → ${command.toTargetName} (already applied)"
 			}
 			return null
 		}
 
 		logger.debug {
-			"Applying ReservePath: trainId=${decision.trainId} " +
-				"${decision.fromSemaphoreName} → ${decision.toTargetName}"
+			"Applying ReservePath: trainId=${command.train} " +
+				"${command.fromSemaphoreName} → ${command.toTargetName}"
 		}
-		val result =
-			networkActuator.requestRoute(
-				decision.trainId,
-				decision.fromSemaphoreName,
-				decision.toTargetName
-			)
+		val result = routeResultOf(commit(command, correlation))
 		// Exhaustive `when` *expression* over the sealed RouteRequestResult type —
 		// returning the `when` forces the compiler to enforce coverage, so a future
 		// subtype addition fails to compile here instead of being silently ignored
@@ -712,27 +852,27 @@ class DispatchDecisionApplier(
 		return when (result) {
 			is RouteRequestResult.Reserved -> {
 				logger.debug {
-					"ReservePath: reserved ${result.blocksCount} block(s) for ${decision.trainId}"
+					"ReservePath: reserved ${result.blocksCount} block(s) for ${command.train}"
 				}
 				appliedReservations.add(reservationKey)
-				onBlockTransition(decision.trainId)
+				onBlockTransition(command.train)
 				null
 			}
 			is RouteRequestResult.AllPathsBlocked -> {
 				logger.warn {
-					"ReservePath: all paths blocked for ${decision.trainId} " +
-						"(${decision.fromSemaphoreName} → ${decision.toTargetName}); " +
+					"ReservePath: all paths blocked for ${command.train} " +
+						"(${command.fromSemaphoreName} → ${command.toTargetName}); " +
 						"attempted: ${result.attemptedPaths}"
 				}
-				onFailedReservation(decision.trainId, result)
+				onFailedReservation(command.train, result)
 				result.denial
 			}
 			is RouteRequestResult.Conflict -> {
 				logger.warn {
-					"ReservePath: conflict for ${decision.trainId} — " +
+					"ReservePath: conflict for ${command.train} — " +
 						"block '${result.blockName ?: "unnamed"}' owned by '${result.existingOwner}'"
 				}
-				onFailedReservation(decision.trainId, result)
+				onFailedReservation(command.train, result)
 				result.denial
 			}
 			// Issue #1464: an over-budget search logs like no route but reports its own denial
@@ -741,50 +881,50 @@ class DispatchDecisionApplier(
 			is RouteRequestResult.RouteSearchInconclusive -> {
 				logger.warn {
 					"ReservePath: no route exists " +
-						"${decision.fromSemaphoreName} → ${decision.toTargetName} " +
-						"for ${decision.trainId}"
+						"${command.fromSemaphoreName} → ${command.toTargetName} " +
+						"for ${command.train}"
 				}
-				onFailedReservation(decision.trainId, result)
+				onFailedReservation(command.train, result)
 				result.denial
 			}
 			is RouteRequestResult.UnresolvedEndpoint -> {
 				logger.warn {
-					"ReservePath: unresolved endpoint '${result.endpointName}' for ${decision.trainId} " +
-						"(${decision.fromSemaphoreName} → ${decision.toTargetName})"
+					"ReservePath: unresolved endpoint '${result.endpointName}' for ${command.train} " +
+						"(${command.fromSemaphoreName} → ${command.toTargetName})"
 				}
-				onFailedReservation(decision.trainId, result)
+				onFailedReservation(command.train, result)
 				result.denial
 			}
 			is RouteRequestResult.OriginNotContiguous -> {
 				logger.warn {
-					"ReservePath: origin '${decision.fromSemaphoreName}' is not contiguous " +
-						"with ${decision.trainId}: ${result.reason}"
+					"ReservePath: origin '${command.fromSemaphoreName}' is not contiguous " +
+						"with ${command.train}: ${result.reason}"
 				}
-				onFailedReservation(decision.trainId, result)
+				onFailedReservation(command.train, result)
 				result.denial
 			}
 			is RouteRequestResult.GeometricallyImpossible -> {
 				logger.warn {
-					"ReservePath: geometrically impossible for ${decision.trainId} " +
-						"(${decision.fromSemaphoreName} → ${decision.toTargetName}): ${result.reason}"
+					"ReservePath: geometrically impossible for ${command.train} " +
+						"(${command.fromSemaphoreName} → ${command.toTargetName}): ${result.reason}"
 				}
-				onFailedReservation(decision.trainId, result)
+				onFailedReservation(command.train, result)
 				result.denial
 			}
 			is RouteRequestResult.DivergesFromHeldRoute -> {
 				logger.warn {
-					"ReservePath: route diverges from the held route for ${decision.trainId} " +
-						"(${decision.fromSemaphoreName} → ${decision.toTargetName}, " +
+					"ReservePath: route diverges from the held route for ${command.train} " +
+						"(${command.fromSemaphoreName} → ${command.toTargetName}, " +
 						"held target ${result.heldTarget}): ${result.reason}"
 				}
-				onFailedReservation(decision.trainId, result)
+				onFailedReservation(command.train, result)
 				result.denial
 			}
-			is RouteRequestResult.UnknownTrain -> reservePathForUnknownTrain(decision, result)
+			is RouteRequestResult.UnknownTrain -> reservePathForUnknownTrain(command, result)
 			// Issue #1465: unreachable, ReservePath passes no precondition.
 			is RouteRequestResult.PreconditionChanged -> {
-				logger.warn { "ReservePath: precondition changed for ${decision.trainId}: ${result.denial.detail}" }
-				onFailedReservation(decision.trainId, result)
+				logger.warn { "ReservePath: precondition changed for ${command.train}: ${result.denial.detail}" }
+				onFailedReservation(command.train, result)
 				result.denial
 			}
 		}
@@ -797,32 +937,39 @@ class DispatchDecisionApplier(
 	 * the validator should have refused.
 	 */
 	private fun reservePathForUnknownTrain(
-		decision: DispatchDecision.ReservePath,
+		command: HighLevelCommand.ReservePath,
 		result: RouteRequestResult.UnknownTrain
 	): Denial {
 		logger.warn {
 			"ReservePath: unknown train '${result.trainName}' " +
-				"(${decision.fromSemaphoreName} → ${decision.toTargetName}): neither approved nor queued"
+				"(${command.fromSemaphoreName} → ${command.toTargetName}): neither approved nor queued"
 		}
-		onFailedReservation(decision.trainId, result)
+		onFailedReservation(command.train, result)
 		return result.denial
 	}
 
 	/**
-	 * Applies [decision] through the shared [applyToolDrivenToActuator] helper (which calls
-	 * [NetworkActuatorPort.releaseRouteDetailed] and logs) and publishes an
-	 * [AppliedOutcome.Released] built from the reported [RouteRelease] when a [correlation] is
-	 * available. Returns [RouteRelease.refused], the `RELEASE_REFUSED` denial of a refused release
-	 * (Issue #1258), or `null`.
+	 * Applies the V1 by-train release [command] through the translator and the drain (Issue #1480), whose
+	 * port call is [NetworkActuatorPort.releaseRouteDetailed], logs it as before, and publishes an
+	 * [AppliedOutcome.Released] built from the reported [RouteRelease] when a [correlation] is available.
+	 * Returns [RouteRelease.refused], the `RELEASE_REFUSED` denial of a refused release (Issue #1258), or
+	 * `null`.
 	 */
 	private fun applyReleaseRoute(
-		decision: DispatchDecision.ReleaseRoute,
-		correlation: CommandCorrelationMap.CommandAndTick?
+		command: HighLevelCommand.CancelTrainRoutes,
+		correlation: CommandCorrelationMap.CommandAndTick?,
+		rationale: List<String>
 	): Denial? {
-		val release = applyThroughSharedHelper<ToolDrivenOutcome.RouteReleased>(decision).release
+		logger.debug {
+			"$TOOL_DRIVEN_LOG_PREFIX: applying ReleaseRoute trainName=${command.train}" + rationale.toRationaleLogSuffix()
+		}
+		val result = commit(command, correlation)
+		check(result is CommitResult.RouteReleased) { "A by-train release committed to $result" }
+		val release = result.release
+		logRouteRelease(TOOL_DRIVEN_LOG_PREFIX, command.train, release)
 		publishOutcome(correlation) {
 			AppliedOutcome.Released(
-				trainId = decision.trainName,
+				trainId = command.train,
 				anyReleased = release.anyReleased,
 				deferredBlockIds = release.deferredBlockIds,
 				id = it.id,
@@ -849,10 +996,10 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * Applies [decision] through the shared [applyToolDrivenToActuator] helper (which calls
-	 * [NetworkActuatorPort.requestRoute] once and logs the result) and publishes an
-	 * [AppliedOutcome] subtype matching the reported [RouteRequestResult] when a [correlation] is
-	 * available.
+	 * Applies the V1 route request [command] through the translator and the drain (Issue #1480), whose port
+	 * call is [NetworkActuatorPort.requestRoute] (once), logs the result as before, and publishes the
+	 * [AppliedOutcome] matching the reported [RouteRequestResult] ([requestRouteOutcome]) when a [correlation]
+	 * is available.
 	 *
 	 * ## Duplicate-suppression guard
 	 *
@@ -865,320 +1012,77 @@ class DispatchDecisionApplier(
 	 * legitimately re-emit the *same* `RequestRoute` while its first application is still in
 	 * flight, and re-applying it would corrupt the `PathReservationRegistry` merge exactly as
 	 * `applyReservePath`'s guard prevents for `ReservePath`. Recording the triple only on
-	 * `Reserved` keeps the guard aligned with actual successful application.
+	 * `Reserved` keeps the guard aligned with actual successful application. A grant also counts a block
+	 * transition, restoring that count for the [DispatchTickLoop]-emitted `RequestRoute` path.
 	 */
 	private fun applyRequestRoute(
-		decision: DispatchDecision.RequestRoute,
-		correlation: CommandCorrelationMap.CommandAndTick?
+		command: HighLevelCommand.RequestRoute,
+		correlation: CommandCorrelationMap.CommandAndTick?,
+		rationale: List<String>
 	): Denial? {
-		val reservationKey = ReservationKey(decision.trainName, decision.fromEndpointName, decision.toEndpointName)
+		val reservationKey = ReservationKey(command.train, command.fromName, command.toName)
 		if (reservationKey in appliedRequestRoutes) {
 			logger.debug {
 				"DispatchDecisionApplier: skipping duplicate RequestRoute: " +
-					"trainName=${decision.trainName} ${decision.fromEndpointName} → ${decision.toEndpointName} (already applied)"
+					"trainName=${command.train} ${command.fromName} → ${command.toName} (already applied)"
 			}
 			return null
 		}
-		val routeResult = applyThroughSharedHelper<ToolDrivenOutcome.RouteRequested>(decision).result
-		// Issue #1304: a refusal of an LLM request_route counts like a refused ReservePath, once.
-		if (routeResult !is RouteRequestResult.Reserved) onFailedReservation(decision.trainName, routeResult)
-		return when (val result = routeResult) {
-			is RouteRequestResult.Reserved -> {
-				handleRequestRouteReserved(decision, result, reservationKey, correlation)
-				null
-			}
-			is RouteRequestResult.AllPathsBlocked -> {
-				publishOutcome(correlation) {
-					AppliedOutcome.Blocked(
-						trainId = decision.trainName,
-						fromEndpointName = decision.fromEndpointName,
-						toEndpointName = decision.toEndpointName,
-						attemptedPaths = result.attemptedPaths,
-						id = it.id,
-						tickIndex = it.tickIndex
-					)
-				}
-				result.denial
-			}
-			is RouteRequestResult.Conflict -> {
-				publishOutcome(correlation) {
-					AppliedOutcome.Conflicted(
-						trainId = decision.trainName,
-						fromEndpointName = decision.fromEndpointName,
-						toEndpointName = decision.toEndpointName,
-						blockName = result.blockName,
-						existingOwner = result.existingOwner,
-						id = it.id,
-						tickIndex = it.tickIndex
-					)
-				}
-				result.denial
-			}
-			// Issue #1464: an over-budget search publishes the outcome of no route (text unchanged) and
-			// reports its own ROUTE_SEARCH_INCONCLUSIVE denial.
-			is RouteRequestResult.NoRouteExists,
-			is RouteRequestResult.RouteSearchInconclusive -> {
-				publishOutcome(correlation) {
-					AppliedOutcome.NoRoute(
-						trainId = decision.trainName,
-						fromEndpointName = decision.fromEndpointName,
-						toEndpointName = decision.toEndpointName,
-						id = it.id,
-						tickIndex = it.tickIndex
-					)
-				}
-				result.denial
-			}
-			is RouteRequestResult.UnresolvedEndpoint -> {
-				handleRequestRouteUnresolvedEndpoint(decision, result, correlation)
-				result.denial
-			}
-			is RouteRequestResult.OriginNotContiguous -> {
-				handleRequestRouteOriginNotContiguous(decision, result, correlation)
-				result.denial
-			}
-			is RouteRequestResult.GeometricallyImpossible -> {
-				handleRequestRouteGeometricallyImpossible(decision, result, correlation)
-				result.denial
-			}
-			is RouteRequestResult.DivergesFromHeldRoute -> {
-				handleRequestRouteDivergesFromHeldRoute(decision, result, correlation)
-				result.denial
-			}
-			is RouteRequestResult.UnknownTrain -> {
-				handleRequestRouteUnknownTrain(decision, result, correlation)
-				result.denial
-			}
-			is RouteRequestResult.PreconditionChanged -> {
-				handleRequestRoutePreconditionChanged(decision, result, correlation)
-				result.denial
-			}
+		logger.debug {
+			"$TOOL_DRIVEN_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +
+				"to=${command.toName}" + rationale.toRationaleLogSuffix()
 		}
+		val result = routeResultOf(commit(command, correlation))
+		logRequestRouteResult(TOOL_DRIVEN_LOG_PREFIX, command.train, command.fromName, command.toName, result)
+		if (result is RouteRequestResult.Reserved) {
+			appliedRequestRoutes.add(reservationKey)
+			onBlockTransition(command.train)
+		} else {
+			// Issue #1304: a refusal of an LLM request_route counts like a refused ReservePath, once.
+			onFailedReservation(command.train, result)
+		}
+		publishOutcome(correlation) { requestRouteOutcome(command, result, it.id, it.tickIndex) }
+		return (result as? RouteRequestResult.Denied)?.denial
 	}
 
 	/**
-	 * Handles the [RouteRequestResult.PreconditionChanged] branch of [applyRequestRoute] (Issue #1465),
-	 * extracted for the detekt LongMethod budget. `PRECONDITION_CHANGED` is a new code, so it has no legacy
-	 * apply failure; the attached denial counts in the typed run JSON keys. The agent reads the denial's
-	 * detail verbatim.
+	 * Applies the timed hold [command] (today's `DispatchDecision.HoldTrain`) through the translator and the
+	 * drain (Issue #1480), whose port call is [TrainLifecyclePort.holdTrain] with the same duration. If no
+	 * [trainLifecyclePort] was supplied at construction time, this logs a warning and drops the command
+	 * (backward-compatible no-op for callers that do not need train-lifecycle commands).
 	 */
-	private fun handleRequestRoutePreconditionChanged(
-		decision: DispatchDecision.RequestRoute,
-		result: RouteRequestResult.PreconditionChanged,
+	private fun applyHoldTrain(
+		command: HighLevelCommand.HoldFor,
+		rationale: List<String>,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	) {
-		publishOutcome(correlation) {
-			AppliedOutcome.PreconditionChanged(
-				trainId = decision.trainName,
-				fromEndpointName = decision.fromEndpointName,
-				toEndpointName = decision.toEndpointName,
-				// The leaf's init guarantees the typed subtype.
-				denial = result.denial as Denial.PreconditionChanged,
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-	}
-
-	/**
-	 * Handles the [RouteRequestResult.UnknownTrain] branch of [applyRequestRoute] (Issue #1459) —
-	 * extracted for the same reason as [handleRequestRouteOriginNotContiguous] (detekt LongMethod
-	 * budget).
-	 *
-	 * The port refused a route for a train that is neither approved nor queued (ADR part 1b open
-	 * point O2). Since Issue #1464 (ruling R2.1) the refusal carries the port's commit code
-	 * `UNRESOLVED_TRAIN`, counted only in the typed run JSON keys (no legacy apply failure); the
-	 * command is one the validator should have refused, so the agent still reads the matching
-	 * [AppliedOutcome.DroppedInvalid], whose message names the train (text unchanged).
-	 */
-	private fun handleRequestRouteUnknownTrain(
-		decision: DispatchDecision.RequestRoute,
-		result: RouteRequestResult.UnknownTrain,
-		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
-		publishOutcome(correlation) {
-			AppliedOutcome.DroppedInvalid(
-				commandType = decision.commandTypeName(),
-				trainId = decision.trainName,
-				message = "Unknown train '${result.trainName}': it is neither queued nor active, so no route was set",
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-	}
-
-	/**
-	 * Handles the [RouteRequestResult.UnresolvedEndpoint] branch of [applyRequestRoute] —
-	 * extracted for the same reason as [handleRequestRouteOriginNotContiguous] (detekt LongMethod
-	 * budget).
-	 *
-	 * Publishes [AppliedOutcome.UnresolvedEndpoint] so the agent learns which endpoint name it has
-	 * to correct, instead of being told that no route exists between the endpoints.
-	 *
-	 * @since Issue #973
-	 */
-	private fun handleRequestRouteUnresolvedEndpoint(
-		decision: DispatchDecision.RequestRoute,
-		result: RouteRequestResult.UnresolvedEndpoint,
-		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
-		publishOutcome(correlation) {
-			AppliedOutcome.UnresolvedEndpoint(
-				trainId = decision.trainName,
-				fromEndpointName = decision.fromEndpointName,
-				toEndpointName = decision.toEndpointName,
-				endpointName = result.endpointName,
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-	}
-
-	/**
-	 * Handles the [RouteRequestResult.OriginNotContiguous] branch of [applyRequestRoute] —
-	 * extracted for the same reason as [handleRequestRouteReserved] (detekt LongMethod budget).
-	 *
-	 * Publishes [AppliedOutcome.OriginNotContiguous] so the agent learns *why* its route was
-	 * refused. Symmetric with the `Blocked`/`Conflicted`/`NoRoute` branches: leaving this one
-	 * silent would tell the model less about the worst error class it can produce than about
-	 * routine contention.
-	 */
-	private fun handleRequestRouteOriginNotContiguous(
-		decision: DispatchDecision.RequestRoute,
-		result: RouteRequestResult.OriginNotContiguous,
-		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
-		publishOutcome(correlation) {
-			AppliedOutcome.OriginNotContiguous(
-				trainId = decision.trainName,
-				fromEndpointName = decision.fromEndpointName,
-				toEndpointName = decision.toEndpointName,
-				reason = result.reason,
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-	}
-
-	/**
-	 * Handles the [RouteRequestResult.GeometricallyImpossible] branch of [applyRequestRoute] —
-	 * extracted for the same reason as [handleRequestRouteOriginNotContiguous] (detekt
-	 * LongMethod budget).
-	 *
-	 * Publishes [AppliedOutcome.GeometricallyImpossible] so the agent learns the requested route
-	 * is permanently impossible, not merely busy (classes:
-	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.GeometricallyImpossible]).
-	 *
-	 * @since Issue #903
-	 */
-	private fun handleRequestRouteGeometricallyImpossible(
-		decision: DispatchDecision.RequestRoute,
-		result: RouteRequestResult.GeometricallyImpossible,
-		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
-		publishOutcome(correlation) {
-			AppliedOutcome.GeometricallyImpossible(
-				trainId = decision.trainName,
-				fromEndpointName = decision.fromEndpointName,
-				toEndpointName = decision.toEndpointName,
-				reason = result.reason,
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-	}
-
-	/**
-	 * Handles the [RouteRequestResult.DivergesFromHeldRoute] branch of [applyRequestRoute] —
-	 * extracted for the same reason as [handleRequestRouteGeometricallyImpossible] (detekt
-	 * LongMethod budget).
-	 *
-	 * Publishes [AppliedOutcome.DivergesFromHeldRoute] so the agent learns the route cannot be
-	 * granted while its held route ends at the same target, instead of being told to retry.
-	 *
-	 * @since Issue #1066
-	 */
-	private fun handleRequestRouteDivergesFromHeldRoute(
-		decision: DispatchDecision.RequestRoute,
-		result: RouteRequestResult.DivergesFromHeldRoute,
-		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
-		publishOutcome(correlation) {
-			AppliedOutcome.DivergesFromHeldRoute(
-				trainId = decision.trainName,
-				fromEndpointName = decision.fromEndpointName,
-				toEndpointName = decision.toEndpointName,
-				heldTarget = result.heldTarget,
-				reason = result.reason,
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-	}
-
-	/**
-	 * Handles the [RouteRequestResult.Reserved] branch of [applyRequestRoute] — extracted to
-	 * keep that method within the detekt LongMethod budget. [onBlockTransition] is called here
-	 * to restore block-transition counting for the [DispatchTickLoop]-emitted `RequestRoute`
-	 * path, mirroring [applyReservePath].
-	 */
-	private fun handleRequestRouteReserved(
-		decision: DispatchDecision.RequestRoute,
-		result: RouteRequestResult.Reserved,
-		reservationKey: ReservationKey,
-		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
-		appliedRequestRoutes.add(reservationKey)
-		onBlockTransition(decision.trainName)
-		publishOutcome(correlation) {
-			AppliedOutcome.Reserved(
-				trainId = decision.trainName,
-				fromEndpointName = decision.fromEndpointName,
-				toEndpointName = decision.toEndpointName,
-				blocksCount = result.blocksCount,
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-	}
-
-	/**
-	 * Applies [decision] via [trainLifecyclePort].
-	 *
-	 * Instructs the named train to hold in place for [DispatchDecision.HoldTrain.holdDurationSeconds]
-	 * simulation seconds.  If no [trainLifecyclePort] was supplied at construction time, this
-	 * logs a warning and drops the decision (backward-compatible no-op for callers that do not
-	 * need train-lifecycle commands).
-	 */
-	private fun applyHoldTrain(decision: DispatchDecision.HoldTrain) {
-		val port = trainLifecyclePort
-		if (port == null) {
+		if (trainLifecyclePort == null) {
 			logger.warn {
-				"HoldTrain decision received (trainId=${decision.trainId}, " +
-					"duration=${decision.holdDurationSeconds}s) but no TrainLifecyclePort is wired — " +
+				"HoldTrain decision received (trainId=${command.train}, " +
+					"duration=${command.holdDurationSeconds}s) but no TrainLifecyclePort is wired — " +
 					"decision dropped. Supply a TrainLifecyclePort to DispatchDecisionApplier to enable " +
 					"hold-train support."
 			}
 			return
 		}
 		logger.debug {
-			"Applying HoldTrain: trainId=${decision.trainId}, " +
-				"duration=${decision.holdDurationSeconds}s" +
-				decision.rationale.toRationaleLogSuffix()
+			"Applying HoldTrain: trainId=${command.train}, " +
+				"duration=${command.holdDurationSeconds}s" +
+				rationale.toRationaleLogSuffix()
 		}
-		val accepted = port.holdTrain(decision.trainId, decision.holdDurationSeconds)
+		val accepted = (commit(command, correlation) as? CommitResult.HoldRequested)?.accepted ?: false
 		if (!accepted) {
 			logger.warn {
-				"HoldTrain: no active train found with id='${decision.trainId}' — decision dropped"
+				"HoldTrain: no active train found with id='${command.train}' — decision dropped"
 			}
 		}
 	}
 
 	/** The `CAP_EXCEEDED_APPLY` denial of an admission refused at apply time (Issue #1464). */
-	private fun capExceededDenial(decision: DispatchDecision.ApproveTrain): Denial =
+	private fun capExceededDenial(train: String): Denial =
 		Denial.Plain(
 			DenialCode.CAP_EXCEEDED_APPLY,
-			"Admission of train ${decision.trainId} refused at apply time: the station already holds " +
+			"Admission of train $train refused at apply time: the station already holds " +
 				"$maxConcurrentTrains concurrent trains"
 		)
 }
@@ -1217,3 +1121,15 @@ internal fun DispatchDecision.extractTrainId(): String =
 	// trainName on SetSignalAspect is attribution for the reservation tracker, not the
 	// command's subject. Changing it would change what the agent is told.
 	if (kind == DispatchDecisionKind.SET_SIGNAL_ASPECT) "" else trainName ?: ""
+
+/** The decision kind an [ActionOutcome] records for this decision: its simple name, as always. */
+internal fun DispatchDecision.recordedKind(): String = this::class.simpleName ?: "Unknown"
+
+/** The typed denial a commit carries, or `null` for one that succeeded (Issue #1480). */
+internal fun denialOf(result: CommitResult): Denial? =
+	when (result) {
+		is CommitResult.Refused -> result.denial
+		is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Denied)?.denial
+		is CommitResult.RouteReleased -> result.release.refused
+		CommitResult.Admitted, CommitResult.Done, is CommitResult.HoldRequested, CommitResult.NoTrainLifecyclePort -> null
+	}

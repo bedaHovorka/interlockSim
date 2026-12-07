@@ -1,0 +1,107 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B (#1480, ADR part 2 named test): a hold whose own set route conflicts is refused.
+ */
+package cz.vutbr.fit.interlockSim.command.translate
+
+import assertk.assertThat
+import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.ports.RouteReading
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import kotlin.test.Test
+
+/**
+ * ADR part 2 §2.3, `hold_train` row: a held train whose route is already set can lock what the other
+ * train needs, a mutual block. So a hold is refused when a set route of `train` shares a section with a
+ * live route of `for_train`, or with a route-table route of `for_train` that passes `clear_of`. The
+ * code is `HOLD_CONFLICTS_WITH_ROUTE` (the pre-check code of #1464 for this row); the conflict names the
+ * route and the alternative is to cancel it first.
+ */
+class HoldTrainConflictRefusedTest {
+	private fun translate(
+		routes: List<RouteReading>,
+		command: HighLevelCommand
+	): Translation =
+		CommandTranslator.translate(
+			TranslatorFixtures.snapshot(routes = routes),
+			TranslatorFixtures.routeTable,
+			listOf(command),
+			ActionAuthor.LLM,
+			cycleId = 1L
+		)
+
+	@Test
+	fun `a set route of the held train over a section of the other train's live route refuses the hold`() {
+		val heldTrainRoute = RouteReading("R5", "T1", "S1", "S3", listOf("y1"), entered = false)
+
+		val translation =
+			translate(
+				listOf(TranslatorFixtures.r3, heldTrainRoute),
+				HighLevelCommand.HoldTrain("T1", forTrain = "T3", clearOf = "B")
+			)
+
+		assertThat(translation.batch.commands).isEmpty()
+		val denial = translation.refusals.single().denial
+		assertThat(denial.code).isEqualTo(DenialCode.HOLD_CONFLICTS_WITH_ROUTE)
+		assertThat(denial.conflictAt).isEqualTo(ConflictElement(ConflictKind.ROUTE, "R5", holder = "T1"))
+		assertThat(denial.alternatives).containsExactly("cancel_route R5")
+	}
+
+	@Test
+	fun `a set route of the held train over a table route of the other train through clear_of refuses the hold`() {
+		// T2 stands at S2; its route-table route S2 -> B passes B over section x1, which T1's route holds.
+		val heldTrainRoute = RouteReading("R6", "T1", "S1", "S3", listOf("x1"), entered = false)
+
+		val denial =
+			translate(listOf(heldTrainRoute), HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "B"))
+				.refusals
+				.single()
+				.denial
+
+		assertThat(denial.code).isEqualTo(DenialCode.HOLD_CONFLICTS_WITH_ROUTE)
+	}
+
+	@Test
+	fun `a held train with no conflicting route is held`() {
+		val translation =
+			translate(
+				listOf(TranslatorFixtures.r3),
+				HighLevelCommand.HoldTrain("T1", forTrain = "T3", clearOf = "B")
+			)
+
+		assertThat(translation.refusals).isEmpty()
+	}
+
+	@Test
+	fun `a hold for the train itself is refused BLANK_ARGUMENT and a hold of an unknown train UNKNOWN_TRAIN`() {
+		assertThat(
+			translate(emptyList(), HighLevelCommand.HoldTrain("T1", "T1", "S3"))
+				.refusals
+				.single()
+				.denial.code
+		).isEqualTo(DenialCode.BLANK_ARGUMENT)
+		assertThat(
+			translate(emptyList(), HighLevelCommand.HoldTrain("T9", "T1", "S3"))
+				.refusals
+				.single()
+				.denial.code
+		).isEqualTo(DenialCode.UNKNOWN_TRAIN)
+		assertThat(
+			translate(emptyList(), HighLevelCommand.HoldTrain("T4", "T1", "S3"))
+				.refusals
+				.single()
+				.denial.code
+		).isEqualTo(DenialCode.TRAIN_NOT_ADMITTED)
+	}
+}

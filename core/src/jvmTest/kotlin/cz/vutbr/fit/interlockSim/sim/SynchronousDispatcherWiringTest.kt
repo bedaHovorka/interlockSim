@@ -12,6 +12,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.util.cellsOfType
 import org.junit.jupiter.api.DisplayName
@@ -29,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * [RuleBasedDispatcher.decide] never emits these four subtypes today, so a full
  * [wireSynchronousDispatcher] run cannot reach them — each test instead drives a real
- * [ShuntingLoop.controlStepListener] that calls [applyDecision] directly with a fabricated
+ * [ShuntingLoop.controlStepListener] that calls the wiring's `applyDecision` directly with a fabricated
  * decision, keeping every actuator-port call on the kDisco simulation thread as required by
  * [DefaultNetworkActuatorPort]'s thread-safety contract.
  *
@@ -38,6 +39,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 @DisplayName("SynchronousDispatcherWiring SP1.7 tool-driven decisions (#774)")
 @Tag("integration-test")
 class SynchronousDispatcherWiringTest : KoinTestBase() {
+	/**
+	 * One decision through the synchronous wiring's path since Issue #1480: its own inline pipeline (the
+	 * translator, the low-level queue and the drain) against the tick's published snapshot.
+	 */
+	private fun applyDecision(
+		decision: DispatchDecision,
+		loop: ShuntingLoop,
+		actuatorPort: DefaultNetworkActuatorPort
+	) = applyDecision(
+		decision,
+		loop,
+		actuatorPort,
+		inlinePipeline(loop, actuatorPort, RouteTable.EMPTY) {},
+		loop.latestDispatchLoopSnapshot(),
+		parentSeq = 0L
+	)
+
 	private fun switchConf(
 		context: DefaultSimulationContext,
 		switchName: String
