@@ -34,6 +34,10 @@ import cz.vutbr.fit.interlockSim.sim.Generator
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.util.BuildIdentity
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.spyk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -222,6 +226,27 @@ class ReplayCommandTest : KoinTestBase() {
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).contains("has no decision form")
+	}
+
+	/**
+	 * Fix round 3 (re-review N3): a replay whose run never delivers `RunEnded` has nothing to compare. The registry
+	 * builds the real replay context, whose `run()` is stubbed out, so the capture and the feeder are published but
+	 * no run end arrives; the replay is refused, never an uncaught exception.
+	 */
+	@Test
+	fun `a replay that delivers no run end is refused with exit code 2`(
+		@TempDir dir: Path
+	) {
+		val registry = spyk(get<ExampleRegistry>())
+		every { registry.replayContext(any(), any(), any()) } answers {
+			spyk(callOriginal()).also { every { it.run() } just Runs }
+		}
+
+		val result = ReplayCommand(registry, get<SimulationContextFactory>()).run(runJson(dir, recordingOf(emptyOutcome)))
+
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message)
+			.isEqualTo("Replay refused: the replayed run delivered no run end; nothing was compared")
 	}
 
 	@Test

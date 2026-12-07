@@ -676,7 +676,9 @@ changes and are not listed here.
     (64-bit FNV-1a of the XML text), the control step (2.0 simulated s) and K. `firstMismatch` checks every field
     before a replay starts; a mismatch refuses with an English message that names the field and both values, and
     nothing is compared. The build pin is exact only for a build made with a commit identity (a jar built from a
-    clean git checkout, or with `-PbuildCommit`). A build-tree run (`development`), an `unknown` commit and a
+    clean git checkout, or with `-PbuildCommit=<sha>`, which pins a build made without a git checkout, for example
+    in an image; the repository's Dockerfile does not pass it yet, so its images stay unpinned, `1.0+unknown`, and
+    carry the caveat). A build-tree run (`development`), an `unknown` commit and a
     `+dirty` tree are unpinned (`ReplayHeader.isPinnedBuild`): they are not refused, and a "different" verdict of
     such a build carries a caveat that the difference may come from different code. Not in the header: a non-default
     `idleBoundSimSeconds` (a recording made with another idle bound replays "different").

@@ -22,9 +22,10 @@ example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`) recorded in
 run JSON, with no dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The build pin is
-exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>` (for CI or a
-Docker build, whose context has no `.git`; for example
-`./gradlew :desktop-ui:shadowJar -PbuildCommit=$(git rev-parse HEAD)`). A build-tree run
+exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>`, which pins a
+build made without a git checkout (for example a build in an image:
+`./gradlew :desktop-ui:shadowJar -PbuildCommit=<sha>`). The repository's Dockerfile does not pass it
+yet, so its images stay unpinned (`1.0+unknown`) and carry the caveat below. A build-tree run
 (`development`), a jar with an `unknown` commit or one built from a dirty tree (`+dirty`) is
 unpinned: equal identities may stand for different code, so such a replay is not refused, but a
 "different" verdict adds a line saying the difference may come from different code. Exit code 0

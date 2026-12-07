@@ -262,9 +262,10 @@ val heavyTest by tasks.registering(Test::class) {
 }
 
 // Issue #1482: the build identity the replay header pins (`BuildIdentity.build` in :core jvmMain), so a
-// recording replays only on the build that made it. `-PbuildCommit=<sha>` sets it (CI or a Docker build, which
-// has no .git); otherwise the git HEAD commit, with "+dirty" when the working tree has changes, and "unknown"
-// when git is not available. A dirty or unknown commit is an unpinned build (see the replay text in CLAUDE.md).
+// recording replays only on the build that made it. `-PbuildCommit=<sha>` sets it for a build made without a
+// git checkout (the Dockerfile does not pass it yet, so its images stay unpinned); otherwise the git HEAD commit,
+// with "+dirty" when the working tree has changes, and "unknown" when git is not available. A dirty or unknown
+// commit is an unpinned build (see the replay text in CLAUDE.md).
 fun gitOutput(vararg args: String): String? =
     try {
         val output =
