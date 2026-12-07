@@ -191,9 +191,13 @@ private val logger = KotlinLogging.logger {}
 
 /**
  * Closes the routing run of this pipeline at the end of every simulation run of [env] ([RoutedPipeline.endRun] on
- * `RunEnded`). Register it before the first run (the context ignores listeners registered later); the
- * registration serves every later run of the context too. Without it, the first control steps of a second run on
- * the same context could drain the first run's leftovers while its driver thread had not yet noticed the end.
+ * `RunEnded`).
+ *
+ * **Every host of a [RoutedPipeline] must call this, once, before the context's first run** (the context ignores
+ * listeners registered later); the registration serves every later run of the context too. Today the hosts are
+ * `ExampleRegistry.routedPipelineOf` (pinned per LLM example by `LlmExamplesLeaveActuatorCommandQueueTest`) and
+ * `RoutedShuntingLoopRestartTest`. A host that skips it is not protected: the first control steps of a second run
+ * on the same context could drain the first run's leftovers while its driver thread had not yet noticed the end.
  *
  * @since Issue #1481 (Goal 9B SP5.8)
  */

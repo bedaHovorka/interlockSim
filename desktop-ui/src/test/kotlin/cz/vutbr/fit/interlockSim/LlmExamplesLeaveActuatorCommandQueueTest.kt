@@ -110,6 +110,44 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 			.isNotNull()
 	}
 
+	/**
+	 * The wiring closes the routing run at the context's run end (`closeRunsAtRunEnd`, Issue #1481 fix round 4):
+	 * without it, the first control steps of a quick second run on the context could drain the first run's queue
+	 * before the first run's driver thread noticed its end. The example runs for a few simulated seconds with its
+	 * driver action removed, so no model is needed and nothing but the run end can close the routing run.
+	 */
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(
+		strings = [
+			"createShuntingLoopAIExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createShuntingLoopAIGuiExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createCervenyUjezdAIExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createCervenyUjezdAIGuiExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createPrahaHlavniNadraziAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
+			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}"
+		]
+	)
+	@Timeout(value = 120, unit = TimeUnit.SECONDS)
+	fun `an LLM example closes its routing run at the end of its simulation run`(example: String) {
+		val (factoryMethod, exampleName) = example.split(":")
+		val context =
+			createExampleContext(
+				get<ExampleRegistry>(),
+				get<SimulationContextFactory>(),
+				factoryMethod,
+				exampleName,
+				endTime = SHORT_END_TIME
+			)
+		val pipeline = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>())
+		val run = pipeline.current
+		(context.mainProcess as ShuntingLoop).agentDriverAction = null
+
+		assertThat(run.closed, name = "routing run closed before the run").isFalse()
+		context.run()
+
+		assertThat(run.closed, name = "routing run closed at the run end").isTrue()
+	}
+
 	@ParameterizedTest(name = "{0}")
 	@ValueSource(
 		strings = [
@@ -147,5 +185,10 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		assertThat(driver.field("cycleHandOff"), name = "driver")
 			.isNull()
 		assertThat(wiredApplier(context).field("routed"), name = "applier routed path").isNull()
+	}
+
+	private companion object {
+		/** A few simulated seconds: enough for a run end. */
+		const val SHORT_END_TIME = "4"
 	}
 }
