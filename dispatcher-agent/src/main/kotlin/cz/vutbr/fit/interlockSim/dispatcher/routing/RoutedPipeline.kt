@@ -54,6 +54,13 @@ class RoutingRun internal constructor(
 	/** Whether a [close] has counted and logged the abandoned work already; only the first one does. */
 	private val counted = AtomicBoolean(false)
 
+	/**
+	 * The cycles of the run not drained (ADR part 1 §3.2; Issue #1482, fix round 1): handed over and not yet
+	 * posted, the batch in the routing thread's hands included, plus the batches posted and not drained. Read it on
+	 * the simulation thread; at the run's `RunEnded` it is the run's figure ([CommandStreamCapture] freezes it there).
+	 */
+	fun undrainedCycles(): Long = routingThread.undrainedCycles().toLong()
+
 	/** Marks the run closed; its routing thread is not touched. */
 	internal fun markClosed() {
 		closed = true

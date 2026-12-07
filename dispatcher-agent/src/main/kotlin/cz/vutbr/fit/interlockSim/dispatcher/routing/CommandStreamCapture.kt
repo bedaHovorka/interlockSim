@@ -12,22 +12,67 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RailwayEventLog
+import cz.vutbr.fit.interlockSim.command.replay.RailwayLogSnapshot
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
+import cz.vutbr.fit.interlockSim.sim.onRunEnded
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
- * The recording side of Issue #1482 for one run of the LLM arm's routed path: the canonical railway event log of
- * the run ([log], attached at construction, so build it before `run()`) and, at run end, the
- * [CommandStreamRecording] of [pipeline]'s stamps ([recording]).
+ * The command stream of one ended run (Issue #1482, fix round 1), frozen on the simulation thread at the run's
+ * `RunEnded`: immutable, so any thread may read it. [recording] adds the railway figures of the run record, itself
+ * an immutable value.
+ *
+ * @property header the replay header of the run
+ * @property requestedEndTime the run's end time, in simulated seconds
+ * @property log the run's canonical railway event log, frozen
+ * @property commands the run's drained commands that have a parent, in seq order
+ * @property undrainedCycles the cycles the run ended with still handed over, in the routing thread's hands or queued
+ * @property generation the number of the run among the runs of its context, from 1
+ * @since Issue #1482 (Goal 9B SP5.9)
+ */
+class CapturedRun(
+	val header: ReplayHeader,
+	val requestedEndTime: Double,
+	val log: RailwayLogSnapshot,
+	val commands: List<RecordedCommand>,
+	val undrainedCycles: Long,
+	val generation: Long
+) {
+	/** The run's recording, with the railway figures of [record] (`null` when the run delivered no run record). */
+	fun recording(record: RunRecord?): CommandStreamRecording =
+		CommandStreamRecording(
+			header = header,
+			requestedEndTime = requestedEndTime,
+			trains = log.trains,
+			commands = commands,
+			outcome = ReplayOutcome.of(log, record)
+		)
+}
+
+/**
+ * The recording side of Issue #1482 for the runs of the LLM arm's routed path on one context: the canonical railway
+ * event log ([log], attached at construction, so build the capture before the context's first `run()`) and, at the
+ * end of every run, the [CapturedRun] of that run.
  *
  * The arm's drain feeds [onCommit] (the applier's `commitObserver`), so every drained command is a railway event
  * too. The same capture serves a replay ([RoutedReplayFeeder]), whose drain is the same applier's.
  *
+ * **Per run, frozen at `RunEnded` (fix round 1).** The capture subscribes itself to the context's `RunEnded`, which
+ * the simulation thread delivers when the kernel has stopped. There [runEnded] freezes the run: the event log, the
+ * stamps of the run's [RoutingRun] and its undrained cycles, as one [CapturedRun]; then it clears the log, so a
+ * second run of the same context (a GUI Stop and Start) records nothing of the first. Nothing else reads the log,
+ * the stamps or the low-level queue from another thread: a run-end finalizer only takes the published
+ * [CapturedRun] ([tryClaim], [awaitClaim]). A GUI manual stop reports STOPPED before the simulation thread
+ * delivers `RunEnded`; its finalizer waits for the run off the EDT ([awaitClaim]).
+ *
  * @param env the run's environment
- * @param pipeline the run's routed pipeline, whose stamps are the stream
+ * @param pipeline the routed pipeline, whose current run's stamps are the stream
  * @param header the replay header of the run (its generator seed and network file)
  * @param requestedEndTime the run's end time, in simulated seconds
  * @since Issue #1482 (Goal 9B SP5.9)
@@ -38,44 +83,117 @@ class CommandStreamCapture(
 	val header: ReplayHeader,
 	val requestedEndTime: Double
 ) {
-	/** The canonical railway event log of the run. */
+	/** The canonical railway event log of the run in progress; cleared at every run end. */
 	val log: RailwayEventLog = RailwayEventLog(env).also { it.attach() }
+
+	private val lock = ReentrantLock()
+	private val published = lock.newCondition()
+
+	/** The last run frozen, or `null` before the first run end. */
+	@Volatile
+	private var latest: CapturedRun? = null
+
+	/** How many runs ended; guarded by [lock]. */
+	private var runsEnded = 0L
+
+	/** The generation of the last run a finalizer claimed, or skipped; guarded by [lock]. */
+	private var claimed = 0L
+
+	/** The routing run frozen at the last run end; simulation thread only. */
+	private var lastFrozen: RoutingRun? = null
+
+	init {
+		env.onRunEnded { runEnded() }
+	}
 
 	/** The drain's commit observer: every drained command becomes a railway event. */
 	fun onCommit(commit: CommandCommit) = log.onCommit(commit)
 
 	/**
-	 * The run's recording, with the railway figures of [record] (`null` when the run delivered no run end). A
-	 * stamp without a parent (a decision with no command form) has nothing to replay and is left out.
+	 * Simulation thread, at a run's `RunEnded` (the capture subscribes itself): freezes the run and clears the log
+	 * for the next one. A routing run frozen already (the next run's driver never started one) gives no stamps
+	 * and no undrained cycles: they belong to the earlier run.
 	 */
+	fun runEnded() {
+		val current = pipeline.current
+		val run = current.takeUnless { it === lastFrozen }
+		lastFrozen = current
+		val frozenLog = log.freeze()
+		val commands = run?.let { commandsOf(it.stamps.stamps()) }.orEmpty()
+		val undrained = run?.undrainedCycles() ?: 0L
+		log.clear()
+		lock.withLock {
+			runsEnded++
+			latest = CapturedRun(header, requestedEndTime, frozenLog, commands, undrained, runsEnded)
+			published.signalAll()
+		}
+	}
+
+	/** The last run frozen, or `null` before the first run end. Any thread. */
+	fun latestRun(): CapturedRun? = latest
+
+	/** The last run's recording, with the figures of [record]; read it after the run. */
 	fun recording(record: RunRecord?): CommandStreamRecording =
-		CommandStreamRecording(
-			header = header,
-			requestedEndTime = requestedEndTime,
-			trains = log.generatedTrains(),
-			commands =
-				pipeline.stamps.stamps().mapNotNull { stamp ->
-					stamp.parent?.let { parent ->
-						RecordedCommand.of(
-							stamp.seq,
-							CommandCommit(
-								stamp.cycleId,
-								stamp.observedTick,
-								stamp.snapshotTick,
-								stamp.drainTick,
-								stamp.command,
-								stamp.result
-							),
-							parent
-						)
-					}
-				},
-			outcome = ReplayOutcome.of(log, record)
-		)
+		checkNotNull(latest) { "No run of this context has ended yet" }.recording(record)
+
+	/** The cycles the last run ended with undrained (ADR part 1 §3.2), frozen at its run end; 0 before one. */
+	fun undrainedCycles(): Long = latest?.undrainedCycles ?: 0L
 
 	/**
-	 * The cycles the run ended with still handed over or queued (ADR part 1 §3.2, undrained). Call it after the
-	 * run: it empties the low-level queue, which no drain reads any more.
+	 * Claims the run that ended and that no finalizer claimed before, or returns `null` when there is none yet. It
+	 * never waits. Any thread.
 	 */
-	fun undrainedCycles(): Long = (pipeline.queue.drain().size + pipeline.handOff.pendingBatches()).toLong()
+	fun tryClaim(): CapturedRun? = lock.withLock { claimLocked() }
+
+	/**
+	 * Waits for the run in progress to end and claims it: up to [attempts] waits of [intervalMillis] each (the
+	 * one-shot re-read of a manual stop, which reports STOPPED before `RunEnded`). `null` when it did not end in
+	 * time; that run is then skipped, so a late end of it is never claimed for the next run. Never call it on the
+	 * EDT.
+	 */
+	fun awaitClaim(
+		attempts: Int = RUN_END_WAIT_ATTEMPTS,
+		intervalMillis: Long = RUN_END_WAIT_INTERVAL_MILLIS
+	): CapturedRun? =
+		lock.withLock {
+			repeat(attempts) {
+				claimLocked()?.let { return it }
+				published.await(intervalMillis, TimeUnit.MILLISECONDS)
+			}
+			claimLocked() ?: null.also { claimed = runsEnded + 1 }
+		}
+
+	private fun claimLocked(): CapturedRun? {
+		val run = latest
+		if (run == null || run.generation <= claimed) return null
+		claimed = run.generation
+		return run
+	}
+
+	/** The stamps with a parent, as recorded commands: a stamp without one (no command form) has nothing to replay. */
+	private fun commandsOf(stamps: List<CommandStamp>): List<RecordedCommand> =
+		stamps.mapNotNull { stamp ->
+			stamp.parent?.let { parent ->
+				RecordedCommand.of(
+					stamp.seq,
+					CommandCommit(
+						stamp.cycleId,
+						stamp.observedTick,
+						stamp.snapshotTick,
+						stamp.drainTick,
+						stamp.command,
+						stamp.result
+					),
+					parent
+				)
+			}
+		}
+
+	companion object {
+		/** How often [awaitClaim] re-reads by default: 10 times. */
+		const val RUN_END_WAIT_ATTEMPTS: Int = 10
+
+		/** How long each wait of [awaitClaim] lasts by default, in milliseconds. */
+		const val RUN_END_WAIT_INTERVAL_MILLIS: Long = 100L
+	}
 }

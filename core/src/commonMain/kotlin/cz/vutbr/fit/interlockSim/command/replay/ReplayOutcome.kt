@@ -35,12 +35,18 @@ data class ReplayOutcome(
 		fun of(
 			log: RailwayEventLog,
 			record: RunRecord?
+		): ReplayOutcome = of(log.freeze(), record)
+
+		/** The outcome of the frozen [log], with the figures of [record] (`null` when the run delivered no run end). */
+		fun of(
+			log: RailwayLogSnapshot,
+			record: RunRecord?
 		): ReplayOutcome =
 			ReplayOutcome(
-				events = log.events(),
+				events = log.events,
 				figures = record?.let { figuresOf(it, log::ordinalName) } ?: mapOf(NO_RUN_RECORD to "true"),
 				exits = log.exits(),
-				authorCounters = log.commitsByAuthor()
+				authorCounters = log.authorCounters
 			)
 
 		/** The figure name of a run that delivered no run record. */

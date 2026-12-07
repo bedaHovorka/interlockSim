@@ -28,16 +28,20 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.progress
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toUnfinishedRunOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.routing.CapturedRun
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
+import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.scope.Scope
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
 import java.util.IdentityHashMap
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * End-of-run dispatcher reporting for headless (`example` mode) runs.
@@ -84,14 +88,19 @@ object DispatcherRunSummaries {
 	 *
 	 * @property file The JSON written for this run, or `null` when nothing was written — no
 	 *   dispatcher recorder, neither a dispatcher agent nor a sweep-configured store, no store, or
-	 *   the run was already persisted.
+	 *   the run was already persisted — or when the write was handed off ([pending]).
 	 * @property endCause The cause recorded on the snapshot.
 	 * @property railwayOutcome What the railway achieved, as read at run end.
+	 * @property pending The write handed off to a background thread (Issue #1482, fix round 1): a
+	 *   manual stop of an LLM run that reported STOPPED before its simulation thread delivered
+	 *   `RunEnded` waits there for the run's command stream; it completes with the file written, or
+	 *   `null`. `null` when the run was persisted in the call.
 	 */
 	data class Persisted(
 		val file: Path?,
 		val endCause: RunEndCause,
-		val railwayOutcome: RailwayOutcome
+		val railwayOutcome: RailwayOutcome,
+		val pending: CompletableFuture<Path?>? = null
 	)
 
 	/**
@@ -156,30 +165,131 @@ object DispatcherRunSummaries {
 	 * Issue #930 also decides here whether the run is recorded as [RunEndCause.STARVED] — see
 	 * [starvationAdjusted].
 	 *
+	 * Issue #1482 (fix round 1): the LLM arm's command stream is never read from the simulation's state
+	 * here. The simulation thread freezes it at the run's `RunEnded` ([CommandStreamCapture]); this
+	 * call only takes the frozen run. A [RunEndCause.MANUAL_STOP] that comes before the run end (the GUI
+	 * reports STOPPED first, #1326) hands the accounting, the finish and the write off to a background
+	 * thread, which waits for the run end as the KPI dashboard does ([runEndWait], 10 × 100 ms) and
+	 * writes the run without a stream if it does not come; the call returns at once with
+	 * [Persisted.pending]. Every other cause has its run end delivered already.
+	 *
 	 * @param example The registered example the run ran, persisted as [DispatcherRunSnapshot.example]
 	 *   so the report never pools wall time across networks (Issue #1306). A GUI run passes its
 	 *   example name, or [fileRunName] of the XML file it ran (Issue #1328); `null` when the caller
 	 *   does not know it.
 	 * @param processFailure The process failure that ended the run (Issue #1112), persisted as
 	 *   [DispatcherRunSnapshot.processFailure]; `null` when no process failed.
+	 * @param runEndWait How long a handed-off manual stop waits for the run end.
 	 * @return what was recorded, including the file written (`null` if this context has no
-	 *   dispatcher recorder or store, or the run was already persisted).
+	 *   dispatcher recorder or store, the run was already persisted, or the write was handed off).
 	 */
 	fun finishAndPersist(
 		scope: Scope,
 		cause: RunEndCause,
 		example: String? = null,
-		processFailure: ProcessFailure? = null
+		processFailure: ProcessFailure? = null,
+		runEndWait: RunEndWait = RunEndWait.DEFAULT
 	): Persisted {
 		val outcome = railwayOutcomeFrom(scope)
 		val effectiveCause = starvationAdjusted(cause, outcome)
 		val recorder =
 			scope.getOrNull<DispatcherRunRecorder>()
 				?: return Persisted(null, effectiveCause, outcome)
+		// Everything the run end needs is read from the scope here: a handed-off write runs after the scope closed.
+		val end =
+			RunEnd(
+				recorder = recorder,
+				cause = effectiveCause,
+				outcome = outcome,
+				labelled = { it.copy(example = example, processFailure = processFailure) },
+				metrics = scope.getOrNull<MetricsCollectionService>(),
+				sweeper = scope.publishedOrNull<OrphanReservationSweeper>(),
+				capture = scope.publishedOrNull<CommandStreamCapture>(),
+				store = persistingStore(scope),
+				wiresDispatcher = wiresDispatcher(scope)
+			)
+		val capture = end.capture
+		if (capture == null || isAccounted(recorder)) return complete(end, stream = null)
+		// Issue #1482 (fix round 1, Copilot thread Asm1y): the command stream is frozen on the simulation thread at
+		// RunEnded; this thread only takes the frozen run. A manual stop reports STOPPED before RunEnded (#1326):
+		// its write is handed off to a background thread that waits for the run end, never the EDT.
+		val stream = capture.tryClaim()
+		if (stream != null || cause != RunEndCause.MANUAL_STOP) return complete(end, stream)
+		val pending =
+			CompletableFuture.supplyAsync(
+				{ complete(end, capture.awaitClaim(runEndWait.attempts, runEndWait.intervalMillis)).file },
+				runEndPersistence
+			)
+		return Persisted(null, effectiveCause, outcome, pending)
+	}
+
+	/**
+	 * How long a manual stop's handed-off write waits for the simulation thread's `RunEnded` (Issue #1482, fix
+	 * round 1): [attempts] re-reads [intervalMillis] apart, the KPI dashboard's one-shot re-read (10 × 100 ms).
+	 */
+	data class RunEndWait(
+		val attempts: Int,
+		val intervalMillis: Long
+	) {
+		companion object {
+			/** The dashboard's 10 × 100 ms. */
+			val DEFAULT: RunEndWait =
+				RunEndWait(CommandStreamCapture.RUN_END_WAIT_ATTEMPTS, CommandStreamCapture.RUN_END_WAIT_INTERVAL_MILLIS)
+		}
+	}
+
+	/** What the run end of [finishAndPersist] needs, read from the scope before a hand-off. */
+	private class RunEnd(
+		val recorder: DispatcherRunRecorder,
+		val cause: RunEndCause,
+		val outcome: RailwayOutcome,
+		/** The snapshot with the run's example and process failure. */
+		val labelled: (DispatcherRunSnapshot) -> DispatcherRunSnapshot,
+		val metrics: MetricsCollectionService?,
+		val sweeper: OrphanReservationSweeper?,
+		val capture: CommandStreamCapture?,
+		val store: RunSnapshotStore?,
+		val wiresDispatcher: Boolean
+	)
+
+	/** The background thread of a handed-off run-end write; a daemon, so it never holds the JVM open. */
+	private val runEndPersistence =
+		Executors.newCachedThreadPool { task -> Thread(task, "run-end-persistence").apply { isDaemon = true } }
+
+	private fun isAccounted(recorder: DispatcherRunRecorder): Boolean {
+		val runEnd = runEndAccountingFor(recorder)
+		return synchronized(runEnd.lock) { runEnd.accounted }
+	}
+
+	/**
+	 * The store a run of [scope] is written to, or `null` when it is not written.
+	 *
+	 * The recorder and store are bound `scoped` on DefaultSimulationContext, so EVERY context can resolve them —
+	 * including ones that never wired a dispatcher at all (`shuntingLoopSync` uses wireSynchronousDispatcher;
+	 * `multiTrainLoop` wires nothing). Resolving them is therefore not evidence that a dispatcher ran, and writing on
+	 * that basis would drop zero-tick files into the sweep directory that are indistinguishable from a real run whose
+	 * dispatcher did nothing — while counting towards #846's `runCount >= 10` gate.
+	 *
+	 * AgentDriverLoop is installed only by wireDispatcherAgent, into this context's own holder (Issue #1317), so its
+	 * presence is the precise signal that this context ran a dispatcher. Issue #676: a run a sweep launched is
+	 * written too, whatever its wiring — the sweep set DispatcherRunConfig.runsRoot for it and waits for its JSON;
+	 * without one it records the run as CRASH (the #1276 cervenyUjezd control arm).
+	 */
+	private fun persistingStore(scope: Scope): RunSnapshotStore? =
+		if (scope.agentDriverLoopOrNull() == null && !sweepConfiguredStore(scope)) {
+			null
+		} else {
+			scope.getOrNull<RunSnapshotStore>()
+		}
+
+	/** The run-end accounting, the finish and the write of [finishAndPersist], with the run's [stream]. */
+	private fun complete(
+		end: RunEnd,
+		stream: CapturedRun?
+	): Persisted {
+		val recorder = end.recorder
 		// Issue #834 (SP2c.11): hand the recorder what the railway achieved BEFORE finishing it.
-		// finish() freezes the snapshot, so an outcome recorded afterwards would be dropped — and
-		// this is the last moment at which the scope still holds both the simulation context and
-		// its main process.
+		// finish() freezes the snapshot, so an outcome recorded afterwards would be dropped.
 		//
 		// PR #1518 review (first finding): the run-end accounting below — the railway outcome and
 		// the Issue #1476 counted automatics — must happen ONCE per recorder and MUST freeze with
@@ -199,63 +309,57 @@ object DispatcherRunSummaries {
 		val snapshot =
 			synchronized(runEnd.lock) {
 				if (!runEnd.accounted) {
-					recorder.recordRailwayOutcome(outcome)
+					recorder.recordRailwayOutcome(end.outcome)
+					val record = end.metrics?.runRecord()
 					// Issue #1476: the counted automatics without an action path -- the kernel's expiry
 					// acts from the run record, the sweeper's acts from the sweeper -- added once,
 					// before finish() freezes them.
-					recorder.onCountedAutomatics(
-						countedAutomaticsFrom(
-							scope.getOrNull<MetricsCollectionService>()?.runRecord(),
-							scope.publishedOrNull<OrphanReservationSweeper>()
-						)
-					)
-					// Issue #1482: the LLM arm's command stream, its replay header and its railway outcome, recorded
-					// once with the rest of the run-end accounting.
-					scope.publishedOrNull<CommandStreamCapture>()?.let { capture ->
-						val record = scope.getOrNull<MetricsCollectionService>()?.runRecord()
-						recorder.recordCommandStream(capture.recording(record), capture.undrainedCycles())
-					}
+					recorder.onCountedAutomatics(countedAutomaticsFrom(record, end.sweeper))
+					recordCommandStream(end, stream, record)
 					runEnd.accounted = true
 				}
-				recorder.finish(effectiveCause)
+				recorder.finish(end.cause)
 			}
 		recorder.logFinalSummary()
-
-		// The recorder and store are bound `scoped` on DefaultSimulationContext, so EVERY context can
-		// resolve them — including ones that never wired a dispatcher at all (`shuntingLoopSync`
-		// uses wireSynchronousDispatcher; `multiTrainLoop` wires nothing). Resolving them is
-		// therefore not evidence that a dispatcher ran, and writing on that basis would drop
-		// zero-tick files into the sweep directory that are indistinguishable from a real run whose
-		// dispatcher did nothing — while counting towards #846's `runCount >= 10` gate.
-		//
-		// AgentDriverLoop is installed only by wireDispatcherAgent, into this context's own holder
-		// (Issue #1317), so its presence is the precise signal that this context ran a dispatcher.
-		// Issue #676: a run a sweep launched is written too, whatever its wiring — the sweep set
-		// DispatcherRunConfig.runsRoot for it and waits for its JSON; without one it records the run
-		// as CRASH (the #1276 cervenyUjezd control arm).
-		if (scope.agentDriverLoopOrNull() == null && !sweepConfiguredStore(scope)) {
-			return Persisted(null, effectiveCause, outcome)
-		}
-		val store =
-			scope.getOrNull<RunSnapshotStore>()
-				?: return Persisted(null, effectiveCause, outcome)
+		val store = end.store ?: return Persisted(null, end.cause, end.outcome)
 		if (!writtenRecorders.add(recorder)) {
 			logger.debug { "Run ${recorder.runId} already written; not writing it a second time" }
-			return Persisted(null, effectiveCause, outcome)
+			return Persisted(null, end.cause, end.outcome)
 		}
 		return try {
+			val armed = if (end.wiresDispatcher) snapshot else withoutDispatcher(snapshot)
 			Persisted(
-				store.write(withDispatcherArm(scope, snapshot).copy(example = example, processFailure = processFailure)),
-				effectiveCause,
-				outcome
+				store.write(end.labelled(armed)),
+				end.cause,
+				end.outcome
 			)
 		} catch (e: IOException) {
 			// A run whose measurement file cannot be written is a lost data point, not a failed
 			// simulation: the run itself completed and its console summary is already logged. #847's
 			// sweep detects the gap from the missing file rather than from a crashed process.
 			logger.error(e) { "Failed to persist dispatcher run ${recorder.runId}" }
-			Persisted(null, effectiveCause, outcome)
+			Persisted(null, end.cause, end.outcome)
 		}
+	}
+
+	/**
+	 * Issue #1482: the LLM arm's command stream, its replay header and its railway outcome, recorded once with the
+	 * rest of the run-end accounting, from the run frozen at its RunEnded ([stream]) and the immutable run [record].
+	 */
+	private fun recordCommandStream(
+		end: RunEnd,
+		stream: CapturedRun?,
+		record: RunRecord?
+	) {
+		if (end.capture == null) return
+		if (stream == null) {
+			logger.warn {
+				"Run ${end.recorder.runId} ended (${end.cause}) before its simulation thread delivered its run end; " +
+					"its run JSON has no command stream"
+			}
+			return
+		}
+		end.recorder.recordCommandStream(stream.recording(record), stream.undrainedCycles)
 	}
 
 	/**
@@ -407,15 +511,14 @@ object DispatcherRunSummaries {
 	private fun withDispatcherArm(
 		scope: Scope,
 		snapshot: DispatcherRunSnapshot
-	): DispatcherRunSnapshot =
-		if (wiresDispatcher(scope)) {
-			snapshot
-		} else {
-			snapshot.copy(
-				arm = DispatcherArm.NO_DISPATCHER,
-				commandSource = CommandSource.forArm(DispatcherArm.NO_DISPATCHER, snapshot.params.model)
-			)
-		}
+	): DispatcherRunSnapshot = if (wiresDispatcher(scope)) snapshot else withoutDispatcher(snapshot)
+
+	/** [snapshot] under [DispatcherArm.NO_DISPATCHER] (see [withDispatcherArm]). */
+	private fun withoutDispatcher(snapshot: DispatcherRunSnapshot): DispatcherRunSnapshot =
+		snapshot.copy(
+			arm = DispatcherArm.NO_DISPATCHER,
+			commandSource = CommandSource.forArm(DispatcherArm.NO_DISPATCHER, snapshot.params.model)
+		)
 
 	/**
 	 * Whether the run owned by [scope] wired a dispatcher: a dispatcher agent, or a capacity

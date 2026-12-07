@@ -14,9 +14,13 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotSameInstanceAs
+import cz.vutbr.fit.interlockSim.BuiltinNetworks
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.replay.RailwayEventKind
+import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
@@ -63,6 +67,9 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 	private val pipeline = RoutedPipeline(snapshotSource = { loop.latestDispatchLoopSnapshot() }, hooks = hooks)
 	private val oldQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
 
+	/** The drain's commit observer: the capture's, in the capture test (Issue #1482, fix round 1). */
+	private var commitObserver: (CommandCommit) -> Unit = {}
+
 	private val applier by lazy {
 		DispatchDecisionApplier(
 			queue = oldQueue,
@@ -71,6 +78,7 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 			activeTrainCountProvider = { loop.getApprovedTrains().size },
 			maxConcurrentTrains = loop.stationCapacity,
 			snapshotSource = { loop.latestDispatchLoopSnapshot() },
+			commitObserver = { commitObserver(it) },
 			routed = pipeline
 		)
 	}
@@ -98,6 +106,52 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 		assertThat(pipeline.current, name = "run 2's state").isNotSameInstanceAs(firstRun)
 		assertThat(leftovers(firstRun.stamps.stamps()), name = "leftovers in run 1's log").isEmpty()
 		assertThat(leftovers(secondRunStamps), name = "leftovers in run 2's log").isEmpty()
+	}
+
+	/**
+	 * Issue #1482, fix round 1 (review finding I6): the capture is per run. Each run's recording is frozen at its own
+	 * run end and holds only that run: its trains, its events, its author counters and its stamps from seq 0; the
+	 * second run's trains are numbered from T1 again.
+	 */
+	@Test
+	fun `each run on the same context is captured on its own with no carry-over`() {
+		context = TestFixtures.newShuntingSimulationContext().tracked()
+		context.getInOuts()
+		pipeline.closeRunsAtRunEnd(context)
+		val capture =
+			CommandStreamCapture(
+				context,
+				pipeline,
+				ReplayHeader.running(seed = 0L, networkXml = BuiltinNetworks.VYHYBNA_XML),
+				END_TIME.toDouble()
+			)
+		commitObserver = capture::onCommit
+
+		runOnce()
+		val first = checkNotNull(capture.latestRun())
+		runOnce()
+		val second = checkNotNull(capture.latestRun())
+
+		assertThat(first.generation, name = "run 1 generation").isEqualTo(1L)
+		assertThat(second.generation, name = "run 2 generation").isEqualTo(2L)
+		assertThat(first.commands.size, name = "run 1 commands").isGreaterThan(0)
+		assertThat(second.commands.size, name = "run 2 commands").isGreaterThan(0)
+		assertThat(second.commands.first().seq, name = "run 2 first seq").isEqualTo(0L)
+		assertThat(second.log.trains.intersect(first.log.trains.toSet()), name = "run 1 trains in run 2").isEmpty()
+		assertThat(second.log.trains.size, name = "run 2 trains").isGreaterThan(0)
+		assertThat(second.log.ordinalName(second.log.trains.first()), name = "run 2 first train").isEqualTo("T1")
+		assertThat(
+			first.log.authorCounters.values
+				.sum(),
+			name = "run 1 commits"
+		).isEqualTo(first.commands.size.toLong())
+		assertThat(
+			second.log.authorCounters.values
+				.sum(),
+			name = "run 2 commits"
+		).isEqualTo(second.commands.size.toLong())
+		val secondCommits = second.log.events.count { it.kind == RailwayEventKind.COMMIT || it.kind == RailwayEventKind.DENY }
+		assertThat(secondCommits, name = "run 2 commit events").isEqualTo(second.commands.size)
 	}
 
 	private fun leftovers(stamps: List<CommandStamp>): List<CommandStamp> =

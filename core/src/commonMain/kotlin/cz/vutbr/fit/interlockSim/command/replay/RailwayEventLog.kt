@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.TrainJourneyEvent
 import cz.vutbr.fit.interlockSim.sim.onTrainJourneyEvent
 import cz.vutbr.fit.interlockSim.util.cellsOfType
@@ -93,6 +94,30 @@ data class TrainExit(
 )
 
 /**
+ * An immutable copy of a [RailwayEventLog] (Issue #1482, fix round 1): what the log held when it was frozen, safe
+ * to read on any thread.
+ *
+ * @property events the canonical events, in recording order
+ * @property trains the process-wide names of the trains generated, in generation order
+ * @property authorCounters the commits per author name, in first-commit order
+ * @since Issue #1482 (Goal 9B SP5.9)
+ */
+data class RailwayLogSnapshot(
+	val events: List<RailwayEvent>,
+	val trains: List<String>,
+	val authorCounters: Map<String, Long>
+) {
+	private val ordinals: Map<String, Int> = trains.withIndex().associate { (index, name) -> name to index + 1 }
+
+	/** The ordinal name (`T<n>`) of the train [name], or `?<name>` for a train never queued. */
+	fun ordinalName(name: String): String = ordinals[name]?.let { "${RailwayEventLog.TRAIN_PREFIX}$it" } ?: "?$name"
+
+	/** The trains that left the network, in exit order. */
+	fun exits(): List<TrainExit> =
+		events.filter { it.kind == RailwayEventKind.EXIT }.map { TrainExit(it.train, it.element, it.simTime) }
+}
+
+/**
  * The canonical railway event list of one run (Issue #1482), recorded on the simulation thread: entries and exits
  * ([TrainJourneyEvent]), block reservations, releases and track-section transitions ([BlockEvent]), expiries,
  * signal aspects, switch moves, and every commit or refusal at a drain ([onCommit], which the arm's drain
@@ -110,6 +135,7 @@ class RailwayEventLog(
 ) {
 	private val recorded = mutableListOf<RailwayEvent>()
 	private val ordinals = LinkedHashMap<String, Int>()
+	private val namesByOrdinal = mutableListOf<String>()
 	private val commitsByAuthor = LinkedHashMap<String, Long>()
 	private val sectionIds: Map<DynamicTrackBlock, String> by lazy { sectionIdsOf(env) }
 
@@ -156,7 +182,7 @@ class RailwayEventLog(
 	fun events(): List<RailwayEvent> = recorded.toList()
 
 	/** The process-wide name of the train generated as number [ordinal] (1-based), or `null` before it was. */
-	fun nameOf(ordinal: Int): String? = ordinals.entries.firstOrNull { it.value == ordinal }?.key
+	fun nameOf(ordinal: Int): String? = namesByOrdinal.getOrNull(ordinal - 1)
 
 	/** The names of the trains generated so far, in generation order. */
 	fun generatedTrains(): List<String> = ordinals.keys.toList()
@@ -171,9 +197,31 @@ class RailwayEventLog(
 	/** The commits per author name (`UNATTRIBUTED` for a command without one), in first-commit order. */
 	fun commitsByAuthor(): Map<String, Long> = LinkedHashMap(commitsByAuthor)
 
+	/**
+	 * An immutable copy of what the log recorded so far (Issue #1482, fix round 1): read it on the thread that
+	 * writes the log, at the run end, and hand the copy to any other thread.
+	 */
+	fun freeze(): RailwayLogSnapshot = RailwayLogSnapshot(events(), generatedTrains(), commitsByAuthor())
+
+	/**
+	 * Forgets everything recorded, the train numbering included, so the next run of the same environment starts a
+	 * log of its own (Issue #1482, fix round 1). The subscriptions of [attach] stay. Call it on the thread that
+	 * writes the log, between two runs.
+	 */
+	fun clear() {
+		recorded.clear()
+		ordinals.clear()
+		namesByOrdinal.clear()
+		commitsByAuthor.clear()
+	}
+
 	private fun onJourney(event: TrainJourneyEvent) {
 		when (event) {
-			is TrainJourneyEvent.Queued -> ordinals.getOrPut(event.trainId) { ordinals.size + 1 }
+			is TrainJourneyEvent.Queued ->
+				ordinals.getOrPut(event.trainId) {
+					namesByOrdinal += event.trainId
+					namesByOrdinal.size
+				}
 			is TrainJourneyEvent.Admitted -> add(event.time, RailwayEventKind.ENTER, train(event.trainId), "", "")
 			is TrainJourneyEvent.Exited ->
 				add(event.time, RailwayEventKind.EXIT, train(event.trainId), event.actualExitInOut, "")
@@ -221,10 +269,21 @@ class RailwayEventLog(
 		private const val SWITCH_PROPERTY = "conf"
 		private const val NO_TIME = -1.0
 
-		/** The typed reason of a refused [result], or `null` when it was carried out. */
+		/**
+		 * The typed reason of a refused [result], or `null` when it was carried out.
+		 *
+		 * A [CommitResult.NotCarried] is a refusal only when the drain held a reroute's replacement back because its
+		 * cancellation did not complete (`PRECONDITION_CHANGED`): the arm reports that one as a denial, so the
+		 * stream's refused and partial cycles count it as the run's denials do (Issue #1482, fix round 1). A mode
+		 * gate drop or a duplicate skip is not a denial (ADR part 1 §3.2) and keeps its result word.
+		 */
 		fun refusalCode(result: CommitResult): String? =
 			when (result) {
 				is CommitResult.Refused -> result.denial.code.name
+				is CommitResult.NotCarried ->
+					result.denial.code
+						.takeIf { it == DenialCode.PRECONDITION_CHANGED }
+						?.name
 				is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Denied)?.denial?.code?.name
 				is CommitResult.RouteReleased ->
 					result.release.refused
