@@ -103,7 +103,7 @@ class RerouteReplacementGatedTest {
 		assertThat(denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
 		assertThat(denial.detail).isEqualTo(
 			"The replacement route for train 'T1' was not carried out: " +
-				"the cancellation of R1 is deferred in the approach lock and nothing was freed"
+				"the cancellation of R1 is deferred in the approach lock"
 		)
 		verify(exactly = 0) { actuator.requestRoute(any(), any(), any()) }
 		verify(exactly = 0) { actuator.requestRoute(any(), any(), any(), any<RouteRecheck>()) }

@@ -180,8 +180,12 @@ class LowLevelDrain(
 						is CommitResult.Refused -> "the cancellation of $routeId was refused: ${priorResult.denial.code.name}"
 						is CommitResult.RouteReleased ->
 							when {
+								// A deferral keeps the chain's blocks in the approach-lock window as their
+								// reservations are; the release can still have freed part of the chain
+								// (DefaultNetworkActuatorPort.releaseRouteById reports anyReleased when
+								// blocks or signals changed), so the detail claims only the deferral.
 								priorResult.release.deferred ->
-									"the cancellation of $routeId is deferred in the approach lock and nothing was freed"
+									"the cancellation of $routeId is deferred in the approach lock"
 								priorResult.release.refused != null ->
 									"the cancellation of $routeId was refused: ${priorResult.release.refused.code.name}"
 								else -> return null
