@@ -171,6 +171,23 @@ class TrainLifecyclePortHoldReleaseTest {
 	}
 
 	@Test
+	fun `the refusal of releaseHold says the train is not held and not that it has no route`() {
+		val denial = (port.releaseHold("T1") as HoldOutcome.Refused).denial
+
+		assertThat(denial.detail).isEqualTo("Train 'T1' is not held; there is no hold to release")
+	}
+
+	@Test
+	fun `a low-level hold of a train until it clears a point itself is refused DROPPED_INVALID`() {
+		val outcome = port.hold("T1", HoldRelease.AfterTrainClears("T1", "B"))
+
+		assertThat((outcome as HoldOutcome.Refused).denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		assertThat(outcome.denial.detail).isEqualTo("Train 'T1' cannot be held until it clears 'B' itself")
+		assertThat(world.aspectWrites, name = "no STOP for a refused hold").isEmpty()
+		assertThat(port.isHeld("T1")).isFalse()
+	}
+
+	@Test
 	fun `a released hold gives the signal the aspect of the route set now`() {
 		world.continuationAspects["S1"] = Signal.S40
 		port.hold("T1", HoldRelease.OnRelease)

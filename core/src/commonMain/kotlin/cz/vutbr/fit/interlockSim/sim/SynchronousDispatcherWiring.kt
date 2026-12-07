@@ -176,9 +176,10 @@ fun wireSynchronousDispatcher(
  * the source's commands go to the translator directly, with no high-level hand-off, then through the
  * low-level queue and its drain in the same step, so O = N = D. This is the CI twin of an LLM arm: the
  * scripted source of Issue #1479 runs through it, with author [author] (`LLM`, ruling Q2 of #1474).
- * The loop's counters and the run-end accounting are kept as in [wireSynchronousDispatcher].
+ * The loop's counters and the run-end accounting are kept as in [wireSynchronousDispatcher], and so is the
+ * hold port ([DefaultTrainLifecyclePort], the loop's hold evaluator, on the same actuator, Issue #1483).
  *
- * @param routeTable the route table the translator reads
+ * @param routeTable the route table the translator and the hold port read
  * @param commitObserver sees every drained command with its O, N and D stamps
  */
 fun wireInlineCommandSource(
@@ -190,8 +191,12 @@ fun wireInlineCommandSource(
 	commitObserver: (CommandCommit) -> Unit = {}
 ) {
 	val perceptionPort = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)
-	val pipeline =
-		inlinePipeline(loop, env, DefaultNetworkActuatorPort(env = env), routeTable, commitObserver = commitObserver)
+	val actuatorPort = DefaultNetworkActuatorPort(env = env)
+	// Issue #1483: the hold port on the same actuator, evaluated by the loop at every control step, as in
+	// wireSynchronousDispatcher, so a scripted hold_train holds and a release_hold ends it.
+	val lifecyclePort = DefaultTrainLifecyclePort(env, loop, { routeTable }, actuatorPort)
+	loop.holdEvaluator = lifecyclePort
+	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, lifecyclePort, commitObserver)
 	loop.snapshotCaptureHook = perceptionPort::captureSnapshot
 	loop.controlStepListener =
 		ControlStepListener {

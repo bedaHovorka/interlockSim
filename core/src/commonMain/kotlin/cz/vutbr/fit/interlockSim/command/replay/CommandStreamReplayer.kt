@@ -67,6 +67,22 @@ sealed interface ReplayFailure {
 				"Replay failed: cycle $cycleId needs snapshot N=$snapshotTick at drain D=$drainTick, " +
 					"but the ring buffer keeps only ticks $keptTicks"
 	}
+
+	/**
+	 * A batch of cycle [cycleId] drained at [drainTick] holds [command], which the routed path cannot carry out: no
+	 * decision maps to it (a hold or a V2 command; Issue #1483). A routed run cannot record one, so the recording
+	 * was not made by it.
+	 */
+	data class NoRoutedForm(
+		val cycleId: Long,
+		val drainTick: Long,
+		val command: String
+	) : ReplayFailure {
+		override val message: String
+			get() =
+				"Replay failed: cycle $cycleId drained at D=$drainTick holds $command, which has no decision form on " +
+					"the routed path; a routed run cannot have recorded it"
+	}
 }
 
 /**

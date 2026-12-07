@@ -100,6 +100,8 @@ class DefaultTrainLifecyclePort internal constructor(
 		val refusal =
 			when {
 				trainId in holds -> "Train '$trainId' is already held"
+				release is HoldRelease.AfterTrainClears && release.trainId == trainId ->
+					"Train '$trainId' cannot be held until it clears '${release.clearOfName}' itself"
 				!world.isActive(trainId) -> "Train '$trainId' is not an active train; nothing to hold"
 				release is HoldRelease.AfterTrainClears && !forTrainWillPass(snapshotSource(), routeTable(), release) ->
 					"Train '${release.trainId}' can no longer pass '${release.clearOfName}'; the hold would never end"
@@ -121,7 +123,10 @@ class DefaultTrainLifecyclePort internal constructor(
 
 	override fun releaseHold(trainId: String): HoldOutcome {
 		if (trainId !in holds) {
-			return HoldOutcome.Refused(Denial.Plain(DenialCode.NO_ROUTE_HELD, "Train '$trainId' is not held"))
+			// No dedicated code (the run JSON schema stays 22): NO_ROUTE_HELD, with a message that says what is missing.
+			return HoldOutcome.Refused(
+				Denial.Plain(DenialCode.NO_ROUTE_HELD, "Train '$trainId' is not held; there is no hold to release")
+			)
 		}
 		end(trainId)
 		return HoldOutcome.Accepted

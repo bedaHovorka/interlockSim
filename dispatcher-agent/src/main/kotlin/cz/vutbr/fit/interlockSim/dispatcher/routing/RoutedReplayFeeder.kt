@@ -42,17 +42,27 @@ class RoutedReplayFeeder(
 ) {
 	private val replayer = CommandStreamReplayer(recording, routeTable, replayTrainName)
 	private var commandIds = 0L
+	private var noRoutedForm: ReplayFailure? = null
 
 	/** Why the replay stopped, or `null` while it runs. */
-	val failure: ReplayFailure? get() = replayer.failure
+	val failure: ReplayFailure? get() = noRoutedForm ?: replayer.failure
 
-	/** Posts the batches the recording drained at [snapshot]'s tick; call it before the applier's drain. */
+	/**
+	 * Posts the batches the recording drained at [snapshot]'s tick; call it before the applier's drain. A batch with
+	 * a command no decision maps to (a hold or a V2 command, Issue #1483) stops the replay with
+	 * [ReplayFailure.NoRoutedForm] before anything of it is posted, never with an exception on the simulation thread.
+	 */
 	fun feed(snapshot: DispatchLoopSnapshot) {
+		if (noRoutedForm != null) return
 		for (due in replayer.dueAt(snapshot)) {
+			val decisions = due.parents.map { it.toDispatchDecision() }
+			val missing = decisions.indexOfFirst { it == null }
+			if (missing >= 0) {
+				noRoutedForm = ReplayFailure.NoRoutedForm(due.batch.cycleId, snapshot.tick, due.parents[missing].toString())
+				return
+			}
 			due.batch.commands.forEachIndexed { index, command ->
-				val parent = due.parents[index]
-				val decision =
-					checkNotNull(parent.toDispatchDecision()) { "The recorded command $parent has no decision form" }
+				val decision = checkNotNull(decisions[index])
 				val author = command.author ?: ActionAuthor.LLM
 				val correlation =
 					CommandCorrelationMap.CommandAndTick(CommandId(++commandIds), due.batch.cycleId, author, REPLAY_REASON)
