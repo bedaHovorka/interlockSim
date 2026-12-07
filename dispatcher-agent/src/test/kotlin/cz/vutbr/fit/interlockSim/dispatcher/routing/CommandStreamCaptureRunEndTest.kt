@@ -108,6 +108,36 @@ class CommandStreamCaptureRunEndTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `a signalled run end is claimed without waiting out the attempts`() {
+		RoutingHarness().use { harness ->
+			val capture = capture(harness)
+			// One wait far longer than the future's bound below: only the signal can end it in time.
+			val finalizer = CompletableFuture.supplyAsync { capture.awaitClaim(attempts = 1, intervalMillis = LONG_WAIT) }
+
+			capture.runEnded()
+			val claimed = finalizer.get(RoutingHarness.AWAIT_SECONDS, TimeUnit.SECONDS)
+
+			assertThat(claimed?.generation, name = "claimed run").isEqualTo(1L)
+		}
+	}
+
+	@Test
+	fun `the end of a skipped run does not use up the wait for the next one`() {
+		RoutingHarness().use { harness ->
+			val capture = capture(harness)
+			assertThat(capture.awaitClaim(attempts = 1, intervalMillis = 1), name = "claim before any run end").isNull()
+			val finalizer = CompletableFuture.supplyAsync { capture.awaitClaim(attempts = 1, intervalMillis = LONG_WAIT) }
+
+			// The late end of the run given up above signals the waiter but has nothing to claim; the next one does.
+			capture.runEnded()
+			capture.runEnded()
+			val claimed = finalizer.get(RoutingHarness.AWAIT_SECONDS, TimeUnit.SECONDS)
+
+			assertThat(claimed?.generation, name = "claimed run").isEqualTo(2L)
+		}
+	}
+
+	@Test
 	fun `a run end that comes after the finalizer gave up is never claimed for the next run`() {
 		RoutingHarness().use { harness ->
 			val capture = capture(harness)
@@ -200,5 +230,10 @@ class CommandStreamCaptureRunEndTest : DispatcherKoinTestBase() {
 		assertThat(run.routingThread.isAlive, name = "routing thread alive after the close").isFalse()
 		assertThat(run.undrainedCycles(), name = "undrained after the close").isEqualTo(1L)
 		assertThat(run.queue.pendingBatches(), name = "batches queued").isEqualTo(0)
+	}
+
+	private companion object {
+		/** A wait no passing run reaches: longer than every bound the tests wait with. */
+		const val LONG_WAIT: Long = 120_000L
 	}
 }

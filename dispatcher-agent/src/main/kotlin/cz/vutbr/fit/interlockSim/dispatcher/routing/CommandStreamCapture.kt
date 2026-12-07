@@ -174,10 +174,12 @@ class CommandStreamCapture(
 	fun tryClaim(): CapturedRun? = lock.withLock { claimLocked() }
 
 	/**
-	 * Waits for the run in progress to end and claims it: up to [attempts] waits of [intervalMillis] each (the
-	 * one-shot re-read of a manual stop, which reports STOPPED before `RunEnded`). `null` when it did not end in
-	 * time; that run is then skipped, so a late end of it is never claimed for the next run. Never call it on the
-	 * EDT.
+	 * Waits for the run in progress to end and claims it: up to [attempts] waits of [intervalMillis] each that time
+	 * out (the one-shot re-read of a manual stop, which reports STOPPED before `RunEnded`). A wait woken by a run end
+	 * looks for a claimable run at once and spends no attempt, so the end of a run skipped before (one that gave
+	 * nothing to claim) does not use up the wait; only a run end wakes it, so the waits stay bounded. `null` when the
+	 * run did not end in time; that run is then skipped, so a late end of it is never claimed for the next run. Never
+	 * call it on the EDT.
 	 *
 	 * A run that never delivers `RunEnded` while its context runs again would make the next run's recording skipped.
 	 * The only such path is an engine stall: it is persisted by `persistEngineStall`, which never touches the claims,
@@ -188,11 +190,15 @@ class CommandStreamCapture(
 		intervalMillis: Long = RUN_END_WAIT_INTERVAL_MILLIS
 	): CapturedRun? =
 		lock.withLock {
-			repeat(attempts) {
-				claimLocked()?.let { return it }
-				published.await(intervalMillis, TimeUnit.MILLISECONDS)
+			var timedOutWaits = 0
+			var run = claimLocked()
+			while (run == null && timedOutWaits < attempts) {
+				// Woken by a run end: look for a claimable run at once; only a wait that timed out spends an attempt.
+				val signalled = published.await(intervalMillis, TimeUnit.MILLISECONDS)
+				if (!signalled) timedOutWaits++
+				run = claimLocked()
 			}
-			claimLocked() ?: null.also { claimed = runsEnded + 1 }
+			run ?: null.also { claimed = runsEnded + 1 }
 		}
 
 	private fun claimLocked(): CapturedRun? {
