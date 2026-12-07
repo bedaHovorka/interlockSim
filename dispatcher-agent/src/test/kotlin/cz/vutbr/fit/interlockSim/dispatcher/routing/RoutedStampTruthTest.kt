@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
@@ -107,7 +108,15 @@ class RoutedStampTruthTest {
 		fixture.drain(applier)
 
 		assertThat(admitted, name = "admitted").isEmpty()
-		assertThat(fixture.results()).single().isInstanceOf(CommitResult.NotCarried::class)
+		// The interim gate-drop stamp, pinned exactly: #1482 must not count it as a denial (see gateDenial's KDoc).
+		assertThat(fixture.results()).containsExactly(
+			CommitResult.NotCarried(
+				Denial.Plain(
+					DenialCode.DROPPED_INVALID,
+					"ApproveTrain was dropped by the dispatcher mode gate and not carried out"
+				)
+			)
+		)
 		assertThat(fixture.actionOutcomes, name = "action outcomes").isEmpty()
 	}
 

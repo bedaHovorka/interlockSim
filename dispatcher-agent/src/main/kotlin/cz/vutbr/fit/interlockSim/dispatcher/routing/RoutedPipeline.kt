@@ -15,8 +15,10 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
  * The routing state of one run of the LLM arm (Issue #1481): the parent ledger, the low-level queue, the stamps
- * and the routing thread, which opened its own run on the hand-off. Nothing of it outlives its run: a batch
- * handed over or posted after the run's last drain is never reported, and its ledger entry stays with the run.
+ * and the routing thread, which opened its own run on the hand-off. Nothing of it outlives its run: once the run
+ * is [closed], the applier's control step skips it entirely (no refusal reported, no batch drained, nothing
+ * stamped), so a batch handed over or posted after the run's last drain is never reported, and its ledger entry
+ * stays with the run.
  *
  * @since Issue #1481 (Goal 9B SP5.8)
  */
@@ -37,6 +39,25 @@ class RoutingRun internal constructor(
 
 	/** The routing thread. */
 	val routingThread = RoutingThread(handOff, snapshotSource, routeTable, queue, ledger, hooks)
+
+	/**
+	 * Whether the run is over: set before its routing thread is stopped, never cleared. The simulation thread
+	 * reads it at every control step and skips a closed run's drain. A run never started is not closed.
+	 */
+	@Volatile
+	var closed: Boolean = false
+		private set
+
+	/** Marks the run closed; its routing thread is not touched. */
+	internal fun markClosed() {
+		closed = true
+	}
+
+	/** Ends the run: marks it [closed], then stops its routing thread (a bounded wait, [RoutingThread.close]). */
+	fun close() {
+		markClosed()
+		routingThread.close()
+	}
 }
 
 /**
@@ -53,8 +74,15 @@ class RoutingRun internal constructor(
  * because the applier, the driver and the actuator tools captured it or its hand-off, but every run gets fresh
  * routing state ([RoutingRun]): a new routing thread, a new run on the hand-off (collected emissions, pending
  * batches and the cycle and command counters of the run before are dropped), a new low-level queue, ledger and
- * stamp log. So nothing of one run can commit in, or be stamped into, the next. [current] is the run in progress
- * or the last one; before the first [start] it is the first run's, not started yet.
+ * stamp log.
+ *
+ * What that guarantees: nothing of one run commits in, is reported in, or is stamped into the next. A run is
+ * [RoutingRun.closed] before its routing thread stops (at the end of its driver loop, or when the next [start]
+ * replaces it), and the applier skips a closed run at the control step. So the control steps of a new run that
+ * come before its driver thread has called [start] drain nothing at all; they do not fall back to the run before.
+ * What it does not guarantee: a cycle of the earlier run's driver that is still inside `plan()` when the new run
+ * opens its hand-off can hand its batch into the new run (issue #1571, the driver run token). [current] is the
+ * run in progress or the last one; before the first [start] it is the first run's, not started yet and drainable.
  *
  * Lifecycle: [start] before the dispatcher's first cycle and [close] after its last, once per run
  * ([withRoutingThread] brackets the driver loop with them).
@@ -96,22 +124,28 @@ class RoutedPipeline(
 
 	/**
 	 * Starts a run and returns its state: its routing thread starts. The first run uses the state built with the
-	 * pipeline; every later run first replaces it with fresh state, after closing the run before if it is still
-	 * running. Close the returned run, not [current], when the run ends: a driver thread of an earlier run that
-	 * ends late must not close the routing thread of the run that replaced it.
+	 * pipeline; every later run first replaces it with fresh state and closes the run before. The replacement is
+	 * made under the lock (one writer of [current]); the wait for the old routing thread to stop is outside it.
+	 * Close the returned run, not [current], when the run ends: a driver thread of an earlier run that ends late
+	 * must not close the run that replaced it.
 	 */
-	fun start(): RoutingRun =
-		synchronized(lock) {
-			if (started) {
-				current.routingThread.close()
-				current = newRun()
+	fun start(): RoutingRun {
+		var previous: RoutingRun? = null
+		val run =
+			synchronized(lock) {
+				if (started) {
+					previous = current.also { it.markClosed() }
+					current = newRun()
+				}
+				started = true
+				current.also { it.routingThread.start() }
 			}
-			started = true
-			current.also { it.routingThread.start() }
-		}
+		previous?.close()
+		return run
+	}
 
-	/** Stops the current run's routing thread. */
-	fun close() = current.routingThread.close()
+	/** Ends the current run ([RoutingRun.close]). */
+	fun close() = current.close()
 }
 
 private val logger = KotlinLogging.logger {}
@@ -143,7 +177,7 @@ fun withRoutingThread(
 		try {
 			driverAction()
 		} finally {
-			run.routingThread.close()
+			run.close()
 		}
 	}
 }

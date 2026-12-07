@@ -78,7 +78,8 @@ interface RoutingThreadHooks {
  *   emissions are `LLM`, the fallback's are `RULE_FALLBACK`). Each decision is translated with its own author and
  *   its position in the batch as `parentSeq`; all of them go into the one batch.
  * - **Supervised (mirroring `AgentDriverLoop`, Issue #847 R4-2).** A batch whose routing throws anything but an
- *   interrupt is not lost silently: the failure is logged at ERROR with its cause and counted ([failureCount],
+ *   interrupt, an `Error` included, is not lost silently (only a JVM-level failure is rethrown after this, see
+ *   `routeSupervised`):the failure is logged at ERROR with its cause and counted ([failureCount],
  *   [lastFailure]); every decision of the batch is refused `DROPPED_INVALID` ("Routing failed: …") through the
  *   ledger, so the next drain reports it to the agent and the run record; a command already registered for the
  *   batch is taken back unposted; and the loop goes on with the next batch. Unlike `AgentDriverLoop` it never
@@ -171,21 +172,43 @@ class RoutingThread(
 		var posted = false
 	}
 
-	/** [route]s [batch]; a failure other than an interrupt refuses the batch and the loop goes on. */
+	/**
+	 * [route]s [batch]. Any failure but an interrupt, an `Error` included (an `AssertionError` under `-ea`, a
+	 * `StackOverflowError`), is logged at ERROR, counted and refuses the batch, and the loop goes on. The one
+	 * exception is a [VirtualMachineError] other than a [StackOverflowError] (an `OutOfMemoryError`, an
+	 * `InternalError`): it is logged, counted and refused the same way, then rethrown, because the JVM itself can
+	 * no longer be trusted and carrying on would hide that; the thread then ends, loudly, with the cause logged.
+	 */
 	private fun routeSupervised(batch: HighLevelCycleBatch) {
 		val progress = BatchProgress()
 		try {
 			route(batch, progress)
 		} catch (e: InterruptedException) {
 			throw e
-		} catch (e: Exception) {
+		} catch (e: Throwable) {
 			failures.incrementAndGet()
 			lastFailure = e
 			logger.error(e) {
 				"Routing thread: routing cycle ${batch.cycleId} (observed at tick ${batch.observedTick}) failed " +
 					"(${failures.get()} failed batches so far); its decisions are refused and the thread goes on"
 			}
-			if (!progress.posted) refuseUnposted(batch, progress, e)
+			if (!progress.posted) refuseGuarded(batch, progress, e)
+			if (e is VirtualMachineError && e !is StackOverflowError) throw e
+		}
+	}
+
+	/** [refuseUnposted], whose own failure is logged and never ends the loop. */
+	private fun refuseGuarded(
+		batch: HighLevelCycleBatch,
+		progress: BatchProgress,
+		failure: Throwable
+	) {
+		try {
+			refuseUnposted(batch, progress, failure)
+		} catch (e: InterruptedException) {
+			throw e
+		} catch (e: Throwable) {
+			logger.error(e) { "Routing thread: refusing the failed cycle ${batch.cycleId} failed too; it is lost" }
 		}
 	}
 
@@ -197,7 +220,7 @@ class RoutingThread(
 	private fun refuseUnposted(
 		batch: HighLevelCycleBatch,
 		progress: BatchProgress,
-		failure: Exception
+		failure: Throwable
 	) {
 		progress.registered.forEach { ledger.take(it) }
 		val denial = refusal("Routing failed: ${failure::class.simpleName}: ${failure.message}")

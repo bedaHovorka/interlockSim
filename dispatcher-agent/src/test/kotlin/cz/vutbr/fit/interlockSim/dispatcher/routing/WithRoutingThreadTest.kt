@@ -20,6 +20,10 @@ import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.CommandId
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -61,6 +65,38 @@ class WithRoutingThreadTest {
 			assertThat(secondRunStamps.map { it.cycleId }, name = "run 2 cycle ids, counted afresh").containsExactly(1L)
 			assertThat(secondRunStamps.map { it.seq }, name = "run 2 seq, counted afresh").containsExactly(0L)
 			assertThat(pipeline.routingThread.isAlive, name = "routing thread after run 2").isFalse()
+		}
+	}
+
+	@Test
+	fun `a control step between the end of a run and the next start drains reports and stamps nothing`() {
+		RoutingHarness().use { harness ->
+			val pipeline = harness.pipeline
+			val action =
+				withRoutingThread(pipeline) {
+					harness.handOver("T1")
+					check(harness.awaitPosted()) { "nothing posted" }
+					harness.step()
+					harness.handOver("LEFTOVER")
+					check(harness.awaitPosted()) { "leftover not posted" }
+				}
+			runBlocking { action() }
+			val ended = pipeline.current
+			val refused =
+				RoutedDecision(
+					DispatchDecision.ApproveTrain("REFUSED"),
+					CommandCorrelationMap.CommandAndTick(CommandId(Long.MAX_VALUE), 0L, ActionAuthor.LLM, "")
+				)
+			ended.ledger.refuse(refused, Denial.Plain(DenialCode.DROPPED_INVALID, "pending refusal of the ended run"))
+			val stampsAtEnd = ended.stamps.stamps()
+			val outcomesAtEnd = harness.actionOutcomes.toList()
+
+			harness.step()
+
+			assertThat(ended.closed, name = "ended run closed").isTrue()
+			assertThat(harness.admitted, name = "admitted").containsExactly("T1")
+			assertThat(ended.stamps.stamps(), name = "ended run's stamps").isEqualTo(stampsAtEnd)
+			assertThat(harness.actionOutcomes.toList(), name = "outcomes reported").isEqualTo(outcomesAtEnd)
 		}
 	}
 

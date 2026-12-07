@@ -61,6 +61,32 @@ class RoutingThreadSupervisionTest {
 	}
 
 	@Test
+	fun `an Error thrown while routing a batch is refused and logged and the thread goes on`() {
+		val thrown = AtomicBoolean(false)
+		val hooks =
+			object : RoutingThreadHooks {
+				override fun beforePost(batch: LowLevelBatch) {
+					if (thrown.compareAndSet(false, true)) throw AssertionError("broken invariant")
+				}
+			}
+		RoutingHarness(hooks).use { harness ->
+			harness.step()
+			harness.handOver("T1")
+			harness.handOver("T2")
+			assertThat(harness.awaitPosted(), name = "second batch posted").isTrue()
+
+			harness.step()
+
+			assertThat(harness.admitted, name = "admitted").containsExactly("T2")
+			val refused = harness.actionOutcomes.single { it.denial != null }
+			assertThat(refused.denial?.detail.orEmpty(), name = "refusal detail").startsWith("Routing failed")
+			val thread = harness.pipeline.routingThread
+			assertThat(thread.lastFailure).isNotNull().isInstanceOf(AssertionError::class)
+			assertThat(thread.isAlive, name = "routing thread alive").isTrue()
+		}
+	}
+
+	@Test
 	fun `a routing thread starts once`() {
 		val thread =
 			RoutingThread(

@@ -515,12 +515,15 @@ class DispatchDecisionApplier(
 			}
 		}
 		val pipeline = routed ?: return
-		drainRouted(routedDrainOf(pipeline))
+		// A closed run is skipped whole: between the end of one run and its driver thread's start of the next,
+		// no refusal is reported, no batch is drained and nothing is stamped (RoutedPipeline, "Per run").
+		val run = pipeline.current
+		if (run.closed) return
+		drainRouted(routedDrainOf(run))
 	}
 
-	/** The drain of [pipeline]'s current run, built once per run (Issue #1481). */
-	private fun routedDrainOf(pipeline: RoutedPipeline): RoutedDrain {
-		val run = pipeline.current
+	/** The drain of [run], built once per run (Issue #1481). */
+	private fun routedDrainOf(run: RoutingRun): RoutedDrain {
 		val cached = routedDrain
 		if (cached != null && cached.run === run) return cached
 		return RoutedDrain(run, LowLevelDrain(run.queue, ::executeRouted)).also { routedDrain = it }
@@ -595,8 +598,13 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * The record of a routed command the mode gate dropped (Issue #1481): the stamp's only, never reported (a gate
-	 * drop is not a denial; ADR part 1 §3.2).
+	 * The record of a routed command the mode gate dropped (Issue #1481): the stamp's only, never reported.
+	 *
+	 * Interim value: `NotCarried` with a `DROPPED_INVALID` detail, because the vocabulary has no gate code and a
+	 * new code would reshape the per-code rows (schema bump). A gate drop is NOT a denial (ADR part 1 §3.2): when
+	 * #1482 persists the stamps it must not count this stamp as a denial or a `DROPPED_INVALID` refusal; it is
+	 * recognised by its `NotCarried` result with this detail. `RoutedStampTruthTest` pins the exact value, so a
+	 * change here is deliberate.
 	 */
 	private fun gateDenial(decision: DispatchDecision): Denial =
 		Denial.Plain(

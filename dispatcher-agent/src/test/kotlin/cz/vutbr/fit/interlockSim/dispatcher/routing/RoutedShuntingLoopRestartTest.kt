@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
+import assertk.assertions.isNotSameInstanceAs
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
@@ -80,8 +81,9 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 		context.getInOuts()
 
 		runOnce()
-		val firstRunStamps = pipeline.stamps.stamps()
+		val firstRun = pipeline.current
 		leaveRunOneLeftovers()
+		val firstRunStamps = firstRun.stamps.stamps()
 		runOnce()
 		val secondRunStamps = pipeline.stamps.stamps()
 
@@ -89,11 +91,15 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 		assertThat(secondRunStamps.size, name = "run 2 commands drained").isGreaterThan(0)
 		assertThat(secondRunStamps.first().seq, name = "run 2 first seq").isEqualTo(0L)
 		assertThat(secondRunStamps.first().cycleId, name = "run 2 first cycle id").isEqualTo(1L)
-		assertThat(
-			secondRunStamps.filter { (it.command as? LowLevelCommand.AdmitTrain)?.train?.startsWith(LEFTOVER) == true },
-			name = "run 1 leftovers drained in run 2"
-		).isEmpty()
+		// Run 2's control steps before its driver thread starts must not drain run 1's state into either log.
+		assertThat(firstRun.stamps.stamps(), name = "run 1's log after run 2").isEqualTo(firstRunStamps)
+		assertThat(pipeline.current, name = "run 2's state").isNotSameInstanceAs(firstRun)
+		assertThat(leftovers(firstRun.stamps.stamps()), name = "leftovers in run 1's log").isEmpty()
+		assertThat(leftovers(secondRunStamps), name = "leftovers in run 2's log").isEmpty()
 	}
+
+	private fun leftovers(stamps: List<CommandStamp>): List<CommandStamp> =
+		stamps.filter { (it.command as? LowLevelCommand.AdmitTrain)?.train?.startsWith(LEFTOVER) == true }
 
 	/** Wires a fresh loop on the context, as the LLM arm is wired, and runs it to its end. */
 	private fun runOnce() {
