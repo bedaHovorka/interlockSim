@@ -83,8 +83,7 @@ data class ReplayOutcome(
 				"capacityShownToDispatcher" to record.capacityShownToDispatcher.toString(),
 				"topologyCapacity" to record.topologyCapacity.toString(),
 				"unfinishedJourneys" to record.unfinishedJourneys.toString(),
-				"refusedEntriesAtRunEnd" to
-					record.refusedEntriesAtRunEnd.joinToString { "${train(it.trainId)}@${it.inOutName}:${it.kind}:${it.since}" },
+				"refusedEntriesAtRunEnd" to refusedEntries(record, train),
 				"wholeHoldingExpiryActs" to record.wholeHoldingExpiryActs.toString(),
 				"tailExpiryActs" to record.tailExpiryActs.toString(),
 				"requestExpiryActs" to record.requestExpiryActs.toString(),
@@ -92,6 +91,26 @@ data class ReplayOutcome(
 				"endTime" to record.endTime.toString(),
 				"endTimeReached" to record.endTimeReached.toString()
 			)
+
+		/**
+		 * The refused entries of [record], each named through [train], in the order of their canonical train names
+		 * (Issue #1482, fix round 1, Copilot thread Asm24). The record lists them by process-wide name, and that
+		 * order is not canonical: `Train #10` sorts before `Train #9` but `Train #11` before `Train #12`, so the
+		 * same trains of a run and its replay in another process came out in different orders. The canonical names
+		 * sort by their generation number (`T2` before `T10`), then as text.
+		 */
+		private fun refusedEntries(
+			record: RunRecord,
+			train: (String) -> String
+		): String =
+			record.refusedEntriesAtRunEnd
+				.map { train(it.trainId) to "${train(it.trainId)}@${it.inOutName}:${it.kind}:${it.since}" }
+				.sortedWith(compareBy({ ordinalOf(it.first) }, { it.first }, { it.second }))
+				.joinToString { it.second }
+
+		/** The generation number of the canonical train name [name] (`T<n>`), or [Int.MAX_VALUE] for another name. */
+		private fun ordinalOf(name: String): Int =
+			name.takeIf { it.startsWith(RailwayEventLog.TRAIN_PREFIX) }?.drop(1)?.toIntOrNull() ?: Int.MAX_VALUE
 	}
 }
 
