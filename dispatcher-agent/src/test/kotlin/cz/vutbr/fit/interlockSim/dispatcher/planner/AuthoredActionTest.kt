@@ -12,7 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 import assertk.assertThat
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 

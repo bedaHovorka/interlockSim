@@ -630,6 +630,11 @@ changes and are not listed here.
   - the schema number.
 - **#1478:** the package of the queue types and of `ActionAuthor`. The batch-atomic post and drain use atomicfu in
   commonMain. The emergency queue's lock uses the same atomicfu idiom, and `post` stamps P under it.
+  *Decided in #1478:* the package is `cz.vutbr.fit.interlockSim.command` (`:core` commonMain). It holds
+  `HighLevelCommand`, `LowLevelCommand`, `HoldRelease`, `ActionAuthor`, `LowLevelBatch`, `LowLevelCommandQueue`
+  and `HighLevelCommandSource`, which moved there from `ports`. Same-named subtypes of the two vocabularies are
+  nested (`HighLevelCommand.SetRoute`, `LowLevelCommand.SetRoute`). `LowLevelCommand.parentSeq` is the 0-based
+  position of the parent in its cycle's high-level batch; the run-wide seq is still assigned at drain (#1482).
 - **#1482:** the command-stream fields (seq, cycle id, O, N, D), the `emergencyPostedTick` stream field and the
   definition of byte-equal.
 - **#1483:** the removal of `ActuatorCommandQueue` and the `Goal9C7ArchitectureTest` rename.

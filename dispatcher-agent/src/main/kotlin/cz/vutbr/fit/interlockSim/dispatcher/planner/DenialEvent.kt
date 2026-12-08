@@ -26,7 +26,7 @@ import kotlinx.serialization.Serializable
  * @property cycleId A pre-check event's cycle; `null` for a commit one. It mirrors [tick] until #1480 supplies a
  *   cycle id of its own.
  * @property actionIndex A pre-check event's place in the run's pre-check refusals; `null` for a commit one.
- * @property author The [cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor] name; `null` when unattributed.
+ * @property author The [cz.vutbr.fit.interlockSim.command.ActionAuthor] name; `null` when unattributed.
  * @property trainId The command's train; empty when it named none.
  * @property command The command (`request_route`, `approve_train`, `cancel_route`, ...).
  * @property from The command's origin; empty when it has none.

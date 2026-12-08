@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.abortedSnapshot
 
 /**

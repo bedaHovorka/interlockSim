@@ -11,7 +11,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
@@ -19,7 +20,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRailwayOutcome
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import org.junit.jupiter.api.Test
@@ -30,15 +30,14 @@ import org.junit.jupiter.api.Test
  */
 class ScriptedQueueRunTest {
 	@Test
-	fun `scriptedTickOutcome counts a tick of only NoAction as an LLM no_op`() {
-		val approve = DispatchDecision.ApproveTrain("x")
+	fun `scriptedTickOutcome counts a tick of only NoOp as an LLM no_op`() {
+		val approve = HighLevelCommand.ApproveTrain("x")
+		val noOp = HighLevelCommand.NoOp()
 
 		assertThat(scriptedTickOutcome(emptyList()), name = "nothing written").isEqualTo(TickOutcome.LLM_NO_OP)
-		assertThat(scriptedTickOutcome(listOf(DispatchDecision.NoAction)), name = "one NoAction")
-			.isEqualTo(TickOutcome.LLM_NO_OP)
-		assertThat(scriptedTickOutcome(listOf(DispatchDecision.NoAction, DispatchDecision.NoAction)), name = "two NoAction")
-			.isEqualTo(TickOutcome.LLM_NO_OP)
-		assertThat(scriptedTickOutcome(listOf(DispatchDecision.NoAction, approve)), name = "NoAction and a command")
+		assertThat(scriptedTickOutcome(listOf(noOp)), name = "one NoOp").isEqualTo(TickOutcome.LLM_NO_OP)
+		assertThat(scriptedTickOutcome(listOf(noOp, noOp)), name = "two NoOp").isEqualTo(TickOutcome.LLM_NO_OP)
+		assertThat(scriptedTickOutcome(listOf(noOp, approve)), name = "NoOp and a command")
 			.isEqualTo(TickOutcome.LLM_ACTIONS)
 	}
 

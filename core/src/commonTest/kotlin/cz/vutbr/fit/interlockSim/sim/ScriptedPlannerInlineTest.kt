@@ -16,10 +16,11 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.ports.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
@@ -28,6 +29,7 @@ import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
 import cz.vutbr.fit.interlockSim.testutil.scriptedRailwayOutcome
+import cz.vutbr.fit.interlockSim.testutil.toDispatchDecision
 import org.koin.core.component.get
 import kotlin.test.Test
 
@@ -38,7 +40,8 @@ import kotlin.test.Test
  * The run uses the inline path of ADR part 1 §3.4 of #1474: the source is called once per control
  * tick on the simulation thread, after the observation is published, and its commands are applied
  * in the same control step, so O = N = D. This class applies them with the synchronous wiring's
- * `applyDecision`; the `:dispatcher-agent` test adapter feeds the same source into
+ * `applyDecision`, through the test-only bridge `toDispatchDecision` until the translator of #1480
+ * runs; the `:dispatcher-agent` test adapter feeds the same source into
  * `ActuatorCommandQueue` (`ScriptedPlannerQueueRunTest`).
  *
  * @since Issue #1479 (Goal 9B SP5.6)
@@ -66,7 +69,9 @@ class ScriptedPlannerInlineTest : CommonKoinTestBase() {
 		loop.controlStepListener =
 			ControlStepListener {
 				onCall(loop)
-				source.commandsAt(loop.latestDispatchLoopSnapshot()).forEach { applyDecision(it, loop, actuator) }
+				source.commandsAt(loop.latestDispatchLoopSnapshot()).forEach {
+					applyDecision(it.toDispatchDecision(), loop, actuator)
+				}
 			}
 		context.setMainProcess(loop)
 		context.run()
@@ -92,7 +97,7 @@ class ScriptedPlannerInlineTest : CommonKoinTestBase() {
 	@Test
 	fun `the fixed list writes exactly its commands at their ticks for the generated trains`() {
 		val planner = ScriptedPlannerScripts.shuntingLoopTwoTrains()
-		val written = mutableMapOf<Long, List<DispatchDecision>>()
+		val written = mutableMapOf<Long, List<HighLevelCommand>>()
 		val recording =
 			HighLevelCommandSource { observation ->
 				planner.commandsAt(observation).also { if (it.isNotEmpty()) written[observation.tick] = it }
@@ -104,12 +109,12 @@ class ScriptedPlannerInlineTest : CommonKoinTestBase() {
 		val second = planner.generatedTrains.nameOf(2)
 		assertThat(written).isEqualTo(
 			mapOf(
-				2L to listOf(DispatchDecision.ApproveTrain(first)),
-				3L to listOf(DispatchDecision.ReservePath(first, "zB", "doA1")),
-				7L to listOf(DispatchDecision.ReservePath(first, "doA1", "A")),
-				27L to listOf(DispatchDecision.ApproveTrain(second)),
-				28L to listOf(DispatchDecision.ReservePath(second, "zA", "doB1")),
-				32L to listOf(DispatchDecision.ReservePath(second, "doB1", "B"))
+				2L to listOf(HighLevelCommand.ApproveTrain(first)),
+				3L to listOf(HighLevelCommand.ReservePath(first, "zB", "doA1")),
+				7L to listOf(HighLevelCommand.ReservePath(first, "doA1", "A")),
+				27L to listOf(HighLevelCommand.ApproveTrain(second)),
+				28L to listOf(HighLevelCommand.ReservePath(second, "zA", "doB1")),
+				32L to listOf(HighLevelCommand.ReservePath(second, "doB1", "B"))
 			)
 		)
 	}
@@ -153,7 +158,7 @@ class ScriptedPlannerInlineTest : CommonKoinTestBase() {
 				val live = checkNotNull(loopRef)
 				seen += observation.tick to live.getLatestObservation().tick
 				queueMatches += observation.queuedTrains == live.getQueuedTrains()
-				observation.queuedTrains.map { DispatchDecision.ApproveTrain(it.trainId) }
+				observation.queuedTrains.map { HighLevelCommand.ApproveTrain(it.trainId) }
 			}
 
 		runInline(planner) { loopRef = it }

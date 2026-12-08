@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 
 /**
  * Attribution metadata attached to every dispatching action (SP2c.20, Issue #843, Principle P7).

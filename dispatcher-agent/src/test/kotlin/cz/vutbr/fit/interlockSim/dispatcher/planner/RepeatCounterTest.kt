@@ -11,7 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import assertk.assertThat
 import assertk.assertions.containsExactly
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode

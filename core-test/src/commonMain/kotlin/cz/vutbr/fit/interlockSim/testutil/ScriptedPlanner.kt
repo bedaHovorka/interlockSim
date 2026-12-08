@@ -9,9 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.testutil
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
-import cz.vutbr.fit.interlockSim.ports.HighLevelCommandSource
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 
 /**
  * The CI stand-in for the LLM dispatcher (Issue #1479, Goal 9B SP5.6): a [HighLevelCommandSource]
@@ -42,7 +42,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 class ScriptedPlanner private constructor(
 	val name: String,
 	val mode: Mode,
-	private val script: (DispatchLoopSnapshot, GeneratedTrains) -> List<DispatchDecision>
+	private val script: (DispatchLoopSnapshot, GeneratedTrains) -> List<HighLevelCommand>
 ) : HighLevelCommandSource {
 	init {
 		require(name.isNotBlank()) { "A script needs a name: it is the run's command-source name" }
@@ -68,7 +68,7 @@ class ScriptedPlanner private constructor(
 	/** The tick stamps of the observations this planner was called with, in call order. */
 	val calledTicks: List<Long> get() = ticks.toList()
 
-	override fun commandsAt(observation: DispatchLoopSnapshot): List<DispatchDecision> {
+	override fun commandsAt(observation: DispatchLoopSnapshot): List<HighLevelCommand> {
 		generatedTrains.observe(observation)
 		ticks += observation.tick
 		return script(observation, generatedTrains)
@@ -95,7 +95,7 @@ class ScriptedPlanner private constructor(
 		/** The rule-driven mode: [rule] gets each tick's observation and the trains generated so far. */
 		fun ruleDriven(
 			name: String,
-			rule: (observation: DispatchLoopSnapshot, trains: GeneratedTrains) -> List<DispatchDecision>
+			rule: (observation: DispatchLoopSnapshot, trains: GeneratedTrains) -> List<HighLevelCommand>
 		): ScriptedPlanner = ScriptedPlanner(name, Mode.RULE_DRIVEN, rule)
 
 		/** The silent mode: no command on any tick; every call is a silent cycle. */
@@ -114,34 +114,34 @@ sealed interface ScriptedCommand {
 	val ordinal: Int
 
 	/** The command for the train [trains] numbers [ordinal]. */
-	fun resolve(trains: GeneratedTrains): DispatchDecision
+	fun resolve(trains: GeneratedTrains): HighLevelCommand
 
-	/** Admits the train: [DispatchDecision.ApproveTrain]. */
+	/** Admits the train: [HighLevelCommand.ApproveTrain]. */
 	data class ApproveTrain(
 		override val ordinal: Int
 	) : ScriptedCommand {
-		override fun resolve(trains: GeneratedTrains): DispatchDecision =
-			DispatchDecision.ApproveTrain(trains.nameOf(ordinal))
+		override fun resolve(trains: GeneratedTrains): HighLevelCommand =
+			HighLevelCommand.ApproveTrain(trains.nameOf(ordinal))
 	}
 
-	/** Reserves the train's path from a semaphore to a target: [DispatchDecision.ReservePath]. */
+	/** Reserves the train's path from a semaphore to a target: the inline hop [HighLevelCommand.ReservePath]. */
 	data class ReservePath(
 		override val ordinal: Int,
 		val fromSemaphoreName: String,
 		val toTargetName: String
 	) : ScriptedCommand {
-		override fun resolve(trains: GeneratedTrains): DispatchDecision =
-			DispatchDecision.ReservePath(trains.nameOf(ordinal), fromSemaphoreName, toTargetName)
+		override fun resolve(trains: GeneratedTrains): HighLevelCommand =
+			HighLevelCommand.ReservePath(trains.nameOf(ordinal), fromSemaphoreName, toTargetName)
 	}
 
-	/** Requests a route for the train: [DispatchDecision.RequestRoute]. */
+	/** Requests a route for the train: the V1 endpoint request [HighLevelCommand.RequestRoute]. */
 	data class RequestRoute(
 		override val ordinal: Int,
 		val fromEndpointName: String,
 		val toEndpointName: String
 	) : ScriptedCommand {
-		override fun resolve(trains: GeneratedTrains): DispatchDecision =
-			DispatchDecision.RequestRoute(trains.nameOf(ordinal), fromEndpointName, toEndpointName)
+		override fun resolve(trains: GeneratedTrains): HighLevelCommand =
+			HighLevelCommand.RequestRoute(trains.nameOf(ordinal), fromEndpointName, toEndpointName)
 	}
 }
 

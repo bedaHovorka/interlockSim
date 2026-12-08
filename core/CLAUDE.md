@@ -127,6 +127,8 @@ Intentional interlocking simplifications:
 ```
 core/src/
 ├── commonMain/kotlin/cz/vutbr/fit/interlockSim/
+│   ├── command/       - Goal 9B command model: `HighLevelCommand`, `LowLevelCommand`, `HoldRelease`,
+│   │                    `ActionAuthor`, `HighLevelCommandSource`, the low-level queue (Issue #1478)
 │   ├── context/       - Context management and factories (+ context/navigation)
 │   ├── di/            - Koin modules
 │   ├── domain/        - Domain value types
