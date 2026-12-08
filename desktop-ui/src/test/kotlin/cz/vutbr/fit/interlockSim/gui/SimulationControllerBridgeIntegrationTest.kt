@@ -18,6 +18,8 @@ import assertk.assertThat
 import assertk.assertions.isCloseTo
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isGreaterThan
+import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
@@ -34,9 +36,27 @@ import org.koin.test.get
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/**
+ * Timing (Issue #1533): the condition decides, wall time does not. [GUARD_SECONDS] is one deadlock
+ * guard for every test of the class (`@Timeout` and the throttled run's completion wait); no
+ * assertion bounds the simulated time a run reaches in a wall interval, so a loaded runner can
+ * only make a test slower, never red.
+ */
 @Tag("integration-test")
 @DisplayName("SimulationController -> ShuntingLoop bridge (real types)")
+@Timeout(value = SimulationControllerBridgeIntegrationTest.GUARD_SECONDS, unit = TimeUnit.SECONDS)
 class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
+	internal companion object {
+		/** Deadlock guard only: under a 25 % CPU quota the cold throttled run took 7.2 s (#1533). */
+		const val GUARD_SECONDS = 60L
+
+		/** Poll interval of the mid-run read; not a bound, only the polling cadence. */
+		private const val POLL_MS = 100L
+
+		/** Simulated end time of the throttled run, in seconds. */
+		private const val PACED_END_TIME = 20L
+	}
+
 	@Test
 	@DisplayName("Real ShuntingLoop is recognised as SpeedControllable via mainProcess")
 	fun realShuntingLoopIsRecognizedAsSpeedControllable() {
@@ -61,7 +81,6 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("controller.setSpeed propagates to live ShuntingLoop while simulation runs")
 	fun controllerSetSpeedPropagatesToLiveShuntingLoop() {
 		val factory = get<SimulationContextFactory>()
@@ -102,7 +121,6 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setSpeed before start applies on start() to the real ShuntingLoop")
 	fun preStartSpeedAppliedToRealShuntingLoopOnStart() {
 		val factory = get<SimulationContextFactory>()
@@ -132,7 +150,6 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName(
 		"a throttled run publishes paced gaps from the simulation thread and the clock ends at the end time"
 	)
@@ -142,7 +159,7 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 
 		ctx.use { context ->
 			context.getInOuts()
-			val loop = ShuntingLoop(context, endTime = 20L, enableRealTimeSync = false)
+			val loop = ShuntingLoop(context, endTime = PACED_END_TIME, enableRealTimeSync = false)
 			context.setMainProcess(loop)
 
 			// 20 simulated seconds at 10x pace ~2 wall seconds. `setSpeed` before `start`
@@ -153,34 +170,44 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 			controller.start(context)
 			val runner = requireNotNull(controller.runner) { "start() must keep the runner" }
 			try {
-				// Mid-run the simulation thread publishes its own authoritative gaps, so two
-				// reads a wall-second apart must advance (PR #1430 review: the unit tests only
-				// drove the throttle off the run's thread).
-				assertMidRunAdvances(runner)
+				// Mid-run the simulation thread publishes its own authoritative gaps, so a later
+				// read must advance (PR #1430 review: the unit tests only drove the throttle off
+				// the run's thread).
+				assertMidRunAdvances(runner, completion)
 
 				// Natural completion: the last gap the simulation thread published ends at the
 				// run's end time, and the runner object keeps it after the controller has
 				// dropped its own reference. The controller's own completion notification
 				// replaces a polling loop (the same event shape the controller tests use).
-				assertThat(completion.await(15, TimeUnit.SECONDS)).isTrue()
+				assertThat(completion.await(GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 				assertThat(controller.isRunning()).isFalse()
-				assertThat(runner.pacedSimulationTime()).isCloseTo(20.0, 1.0)
+				assertThat(runner.pacedSimulationTime()).isCloseTo(PACED_END_TIME.toDouble(), 1.0)
 			} finally {
 				controller.stop()
 			}
 		}
 	}
 
-	/** Advances the injected runner's paced time by polling until it moved, bounded to 2 s. */
-	private fun assertMidRunAdvances(runner: SimulationRunner) {
+	/**
+	 * Polls the runner's paced time until it moved past its first read or the run completed, then
+	 * asserts order only: `first < next <= end time`. How far the clock moved in a wall interval
+	 * depends on the runner's load and is not asserted (Issue #1533); the class `@Timeout` is the
+	 * only wall bound.
+	 */
+	private fun assertMidRunAdvances(
+		runner: SimulationRunner,
+		completion: CountDownLatch
+	) {
 		val first = runner.pacedSimulationTime()
-		val deadline = System.nanoTime() + TimeUnit.NANOSECONDS.convert(2, TimeUnit.SECONDS)
 		var next = first
-		while (next <= first && System.nanoTime() < deadline) {
-			Thread.sleep(100)
+		while (next <= first && completion.count > 0L) {
+			Thread.sleep(POLL_MS)
 			next = runner.pacedSimulationTime()
 		}
-		assertThat(next).isCloseTo(first, 1.0)
-		assertThat(next > first).isTrue()
+		// One read after the loop: a run that completed between the last read and the check
+		// still shows its final position.
+		next = runner.pacedSimulationTime()
+		assertThat(next).isGreaterThan(first)
+		assertThat(next).isLessThanOrEqualTo(PACED_END_TIME.toDouble())
 	}
 }
