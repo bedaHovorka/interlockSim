@@ -739,7 +739,7 @@ class ExampleRegistry {
 				pacingController,
 				plannerOverride = aiPlanner,
 				plannerTickSource = koogAdapter,
-				stream = StreamSetup(ReplayHeader.running(traffic.seed, readExampleXml(xmlPath)), endTime.toDouble())
+				stream = StreamSetup(runningReplayHeaderOf(this, traffic.seed, xmlPath), endTime.toDouble())
 			)
 			// Issue #847 cleanup pass: declare under the SimulationController supertype so
 			// Main.runExample() can retrieve and pass the SAME instance to context.run().
@@ -854,7 +854,7 @@ class ExampleRegistry {
 				scope.get<DelegatingSimulationController>(),
 				plannerOverride = aiPlanner,
 				plannerTickSource = koogAdapter,
-				stream = StreamSetup(ReplayHeader.running(traffic.seed, readExampleXml(xmlPath)), endTime.toDouble())
+				stream = StreamSetup(runningReplayHeaderOf(this, traffic.seed, xmlPath), endTime.toDouble())
 			)
 			setMainProcess(loop)
 		}
@@ -1384,12 +1384,30 @@ class ExampleRegistry {
 			else -> null
 		}
 
-	/** The replay header the running build has for a run of the LLM example [example] with generator [seed]. */
+	/**
+	 * The replay header the running build has for a run of the LLM example [example] with generator [seed] under the
+	 * dispatcher configuration [runConfig], whose effective idle bound it records (Issue #1575).
+	 */
 	internal fun runningReplayHeaderOf(
 		example: String,
-		seed: Long
+		seed: Long,
+		runConfig: DispatcherRunConfig
 	): ReplayHeader? =
-		replayTargetOf(example, seed)?.let { (xmlPath, _) -> ReplayHeader.running(seed, readExampleXml(xmlPath)) }
+		replayTargetOf(example, seed)?.let { (xmlPath, _) ->
+			ReplayHeader.running(seed, readExampleXml(xmlPath), effectiveIdleBoundSimSeconds(runConfig))
+		}
+
+	/** The replay header of a run of [context] on the network [xmlPath] with generator [seed] (Issue #1575). */
+	private fun runningReplayHeaderOf(
+		context: DefaultSimulationContext,
+		seed: Long,
+		xmlPath: String
+	): ReplayHeader =
+		ReplayHeader.running(
+			seed,
+			readExampleXml(xmlPath),
+			effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>())
+		)
 
 	/**
 	 * A replay of [recording], a run of the LLM example [example] (Issue #1482): the example's network and traffic,
@@ -1485,20 +1503,11 @@ class ExampleRegistry {
 	/**
 	 * The idle clock of the run watchdog's idle-work trigger for an LLM example's [context] (Issue #1485, ruling
 	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
-	 * rule-based control arm. Its bound comes from the dispatcher configuration
-	 * ([DispatcherRunConfig.idleBoundSimSeconds]); the dwell term is 0 until a timetable is wired (#1447).
-	 *
-	 * `longestPlannedDwellSeconds = 0.0` stays until the timetable-driven arrivals leaf of #1447 feeds the dwell
-	 * into [IdleWorkWatchdog.boundFor]: the Praha peak timetable plans a dwell of up to 1500 s, which the default
-	 * bound does not cover. `IdleBoundPrahaDwellTripwireTest` fails when the wired traffic changes that.
+	 * rule-based control arm. Its bound is [effectiveIdleBoundSimSeconds] of the dispatcher configuration, the one
+	 * the replay header records (Issue #1575).
 	 */
 	private fun idleWorkWatchdogOf(context: DefaultSimulationContext): IdleWorkWatchdog =
-		IdleWorkWatchdog(
-			IdleWorkWatchdog.boundFor(
-				context.scope.get<DispatcherRunConfig>().idleBoundSimSeconds,
-				longestPlannedDwellSeconds = 0.0
-			)
-		)
+		IdleWorkWatchdog(effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>()))
 
 	/**
 	 * Train specs shared by the console and GUI multi-train examples:

@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
@@ -28,8 +29,8 @@ import java.nio.file.Path
 /**
  * The `replay <run.json>` mode (Issue #1482): replays the command stream a run of an LLM example recorded in its run
  * JSON (schema 22, `commandStream`) with no dispatcher thread and no routing thread, and compares the railway outcome
- * byte for byte. The header is checked against the running build first (the build and the platform included); a
- * mismatch refuses the replay and nothing is compared. A recording replays only on the platform and build that made
+ * byte for byte. The header is checked against the running build first (the build, the platform and the effective
+ * idle bound of [runConfig] included, Issue #1575); a mismatch refuses the replay and nothing is compared. A recording replays only on the platform and build that made
  * it, and only of a run that reached its end time or ended by the simulation's own rules ([REPLAYABLE_END_CAUSES]).
  * Exit codes: [EXIT_EQUAL], [EXIT_DIFFERENT], [EXIT_REFUSED].
  *
@@ -37,7 +38,8 @@ import java.nio.file.Path
  */
 internal class ReplayCommand(
 	private val registry: ExampleRegistry,
-	private val contextFactory: SimulationContextFactory
+	private val contextFactory: SimulationContextFactory,
+	private val runConfig: DispatcherRunConfig
 ) {
 	/** What a replay came to, with the process exit code of the `replay` mode. */
 	data class Result(
@@ -55,7 +57,7 @@ internal class ReplayCommand(
 			}
 		val recording = input.recording
 		val running =
-			registry.runningReplayHeaderOf(input.example, recording.header.seed)
+			registry.runningReplayHeaderOf(input.example, recording.header.seed, runConfig)
 				?: return refused("'${input.example}' is not an LLM example")
 		recording.header.firstMismatch(running)?.let { return Result(it.message, EXIT_REFUSED, ReplayVerdict.Refused(it)) }
 		(earlyEndRefusal(input.endCause, recording) ?: dispatcherModeRefusal(recording))?.let { return refused(it) }

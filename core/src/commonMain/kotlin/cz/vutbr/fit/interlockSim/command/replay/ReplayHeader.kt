@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.command.replay
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.Generator
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.util.BuildIdentity
 import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
 
@@ -36,6 +37,10 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  *   pinned build ([isPinnedBuild]); an unpinned one is not refused, but its "different" verdict is caveated.
  * @property platform the platform that made the recording ([BuildIdentity.platform]): JVM or native, operating system
  *   and architecture (Issue #1482, fix round 1)
+ * @property idleBoundSimSeconds the effective idle bound of the run watchdog's idle-work trigger, in simulated
+ *   seconds: the result of [IdleWorkWatchdog.boundFor], which the replay arms again (Issue #1575). `null` for a
+ *   recording that did not store one: it compares as [UNRECORDED], which no running build has, so its replay is
+ *   refused.
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 data class ReplayHeader(
@@ -47,7 +52,8 @@ data class ReplayHeader(
 	val controlStepSimSeconds: Double,
 	val stalenessBound: Int,
 	val build: String,
-	val platform: String
+	val platform: String,
+	val idleBoundSimSeconds: Double?
 ) {
 	/**
 	 * The first field in which this recorded header differs from [running], the header of the running build,
@@ -63,9 +69,12 @@ data class ReplayHeader(
 			Triple(FIELD_DT_MAX, dtMax, running.dtMax),
 			Triple(FIELD_NETWORK_FILE_HASH, networkFileHash, running.networkFileHash),
 			Triple(FIELD_CONTROL_STEP, controlStepSimSeconds, running.controlStepSimSeconds),
-			Triple(FIELD_STALENESS_BOUND, stalenessBound, running.stalenessBound)
+			Triple(FIELD_STALENESS_BOUND, stalenessBound, running.stalenessBound),
+			Triple(FIELD_IDLE_BOUND, idleBoundText(), running.idleBoundText())
 		).firstOrNull { (_, recorded, current) -> recorded != current }
 			?.let { (field, recorded, current) -> HeaderMismatch(field, recorded.toString(), current.toString()) }
+
+	private fun idleBoundText(): String = if (idleBoundSimSeconds == null) UNRECORDED else idleBoundSimSeconds.toString()
 
 	companion object {
 		/** The field name of [schemaVersion] in a [HeaderMismatch]. */
@@ -95,6 +104,12 @@ data class ReplayHeader(
 		/** The field name of [stalenessBound]. */
 		const val FIELD_STALENESS_BOUND: String = "K"
 
+		/** The field name of [idleBoundSimSeconds]. */
+		const val FIELD_IDLE_BOUND: String = "idleBoundSimSeconds"
+
+		/** The value of a pin that a recording did not store; no running build has it. */
+		const val UNRECORDED: String = "unrecorded"
+
 		/**
 		 * Whether [build] names one exact code base (Issue #1482, fix round 2): a jar built from a clean git checkout
 		 * or with `-PbuildCommit`. [DEVELOPMENT_BUILD] (the build tree), a commit that is `unknown` or `?` (no git, no
@@ -115,10 +130,14 @@ data class ReplayHeader(
 		 */
 		const val CONTROL_STEP_SIM_SECONDS: Double = 2.0
 
-		/** The header of the running build for a run with generator [seed] on the network [networkXml]. */
+		/**
+		 * The header of the running build for a run with generator [seed] on the network [networkXml] whose idle-work
+		 * trigger is armed with the effective bound [idleBoundSimSeconds] ([IdleWorkWatchdog.boundFor]).
+		 */
 		fun running(
 			seed: Long,
-			networkXml: String
+			networkXml: String,
+			idleBoundSimSeconds: Double
 		): ReplayHeader =
 			ReplayHeader(
 				schemaVersion = RunRecordJsonWriter.SCHEMA_VERSION,
@@ -129,7 +148,8 @@ data class ReplayHeader(
 				controlStepSimSeconds = CONTROL_STEP_SIM_SECONDS,
 				stalenessBound = LowLevelDrain.STALENESS_BOUND_STEPS,
 				build = BuildIdentity.build,
-				platform = BuildIdentity.platform
+				platform = BuildIdentity.platform,
+				idleBoundSimSeconds = idleBoundSimSeconds
 			)
 
 		private const val FNV_OFFSET_BASIS: ULong = 0xcbf29ce484222325UL
