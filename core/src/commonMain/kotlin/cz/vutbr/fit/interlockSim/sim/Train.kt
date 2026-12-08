@@ -426,23 +426,30 @@ class Train :
 		 * `InOut` (`current == null`, holds no track) from one under way (holds a block that every
 		 * train behind it needs).
 		 *
+		 * Hold-aware (Issue #1580, owner ruling R31; ADR part 2 §2.5): while a hold is live on this
+		 * train neither horizon runs, and after the hold ends both are measured from the later of the
+		 * wait start and the hold end, with the WARN of the earlier wait forgotten
+		 * ([resetOwnershipConflictWait]). Only the held train is exempt: a train that waits behind it
+		 * keeps both horizons. The same single wait serves: the hold terms only enter its condition,
+		 * which kDisco re-tests after every event, so the hold's end at a control step is seen there.
+		 *
 		 * @return `true` when the caller must return (the simulation has been stopped).
 		 */
 		private suspend fun waitForPathOrReportStall(where: DynamicPathSeparator): Boolean {
-			val since = ownershipConflictWaitSince ?: time().also { ownershipConflictWaitSince = it }
+			val start = ownershipConflictWaitSince ?: time().also { ownershipConflictWaitSince = it }
 			val available = env.createPathAvailableCondition(name, where)
-			val horizon =
-				if (ownershipConflictWarned) {
-					OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS
-				} else {
-					OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS
-				}
-			val deadline = since + horizon
-			waitUntil(Condition { available.test() || time() >= deadline })
+			waitUntil(Condition { available.test() || stallHorizonReached(start) })
 			if (available.test()) {
 				resetOwnershipConflictWait()
 				return false
 			}
+			val holdEnd = holdEndAfter(start)
+			if (holdEnd != null) {
+				// A hold ended during this wait: the wait counts from its end, the earlier WARN included.
+				resetOwnershipConflictWait()
+				ownershipConflictWaitSince = holdEnd
+			}
+			val since = checkNotNull(ownershipConflictWaitSince)
 			val waited = (time() - since).toInt() // truncates to whole seconds; the log reads "N s" intentionally
 			val atOrigin = current == null
 			if (!ownershipConflictWarned) {
@@ -471,6 +478,31 @@ class Train :
 				)
 			)
 			return true
+		}
+
+		/**
+		 * The end of this train's latest hold when it ended after [start], else `null` (Issue #1580).
+		 */
+		private fun holdEndAfter(start: Double): Double? = holdEvaluatorSource()?.holdEndedAt(name)?.takeIf { it > start }
+
+		/**
+		 * Whether the stall horizon of the wait that began at [start] has been reached (Issue #1580): never
+		 * while a hold is live on this train; after a hold that ended during the wait, measured from the hold end
+		 * with the WARN horizon first, else from [start] with the horizon of [ownershipConflictWarned].
+		 * Reads only; called from the wait's condition.
+		 */
+		private fun stallHorizonReached(start: Double): Boolean {
+			val holds = holdEvaluatorSource()
+			if (holds?.isHeld(name) == true) return false
+			val holdEnd = holdEndAfter(start)
+			val from = holdEnd ?: start
+			val horizon =
+				if (ownershipConflictWarned && holdEnd == null) {
+					OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS
+				} else {
+					OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS
+				}
+			return time() >= from + horizon
 		}
 
 		/**
@@ -2029,6 +2061,13 @@ class Train :
 	 */
 	var exitName: String? = null
 		private set
+
+	/**
+	 * The hold table of the loop that runs this train (Issue #1580): `ShuntingLoop` sets it when it queues the
+	 * train. The stall horizon of [Site.waitForPathOrReportStall] reads it; it answers `null` (no hold table, so
+	 * the horizon is not hold-aware) for a train of any other harness.
+	 */
+	internal var holdEvaluatorSource: () -> TrainHoldEvaluator? = { null }
 
 	/** @see timetableOriginName */
 	val scheduledDepartureTime: Double

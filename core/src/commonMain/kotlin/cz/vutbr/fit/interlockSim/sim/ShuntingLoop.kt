@@ -440,6 +440,8 @@ class ShuntingLoop(
 		): Boolean = !switchLegalPairsOnly || legalPairs.accepts(from, to)
 
 		override fun placeTrain(train: Train) {
+			// Issue #1580: the train reads this loop's hold table for the hold-aware stall horizon.
+			train.holdEvaluatorSource = { holdEvaluator }
 			unapprowedTrains.addLast(train)
 			trainsEnteredCount++
 			blockTransitionsByTrain[train.name] = 0

@@ -52,9 +52,10 @@ private val logger = KotlinLogging.logger {}
  * the train has passed during the hold.
  *
  * No new kDisco process, wait or scheduled event is added, and with an empty table [evaluateHolds]
- * reads and writes nothing, so a run with no hold is unchanged (#895). Not in this class yet: the check that
- * keeps a held signal from being cleared by another path (`ClearedSignalLedger`, #1484) and the hold-aware
- * path-wait horizon of the train (R24).
+ * reads and writes nothing, so a run with no hold is unchanged (#895). The path-wait horizon of a held train is
+ * hold-aware ([isHeld], [holdEndedAt], read by `Train.waitForPathOrReportStall`; Issue #1580, ruling R31). Not in
+ * this class yet: the check that keeps a held signal from being cleared by another path (`ClearedSignalLedger`,
+ * #1484).
  *
  * **Bounds and limits.**
  * - Stranding: an `AfterTrainClears(X, P)` hold whose X never clears P ends only when X exits; an X that was
@@ -128,8 +129,13 @@ class DefaultTrainLifecyclePort internal constructor(
 	var holdClock: IdleWorkWatchdog? = null
 		internal set
 
+	/** The simulated time each train's latest hold of this run ended at (Issue #1580). */
+	private val holdEnds = HashMap<String, Double>()
+
 	/** Whether [trainId] is held now. */
-	fun isHeld(trainId: String): Boolean = trainId in holds
+	override fun isHeld(trainId: String): Boolean = trainId in holds
+
+	override fun holdEndedAt(trainId: String): Double? = holdEnds[trainId]
 
 	override fun hold(
 		trainId: String,
@@ -230,6 +236,7 @@ class DefaultTrainLifecyclePort internal constructor(
 	 */
 	private fun end(trainId: String) {
 		val hold = holds.remove(trainId) ?: return
+		holdEnds[trainId] = world.simTime()
 		if (!hold.proceedAtInstall || !world.isActive(trainId)) return
 		if (world.holdSignalOf(trainId) != hold.signal) return
 		if (!world.reclearForRoute(trainId, hold.signal)) {
@@ -247,6 +254,7 @@ class DefaultTrainLifecyclePort internal constructor(
 	 */
 	internal fun forgetRun() {
 		holds.clear()
+		holdEnds.clear()
 		holdClock?.reset()
 		if (watching) {
 			world.stopWatchingOccupations()
