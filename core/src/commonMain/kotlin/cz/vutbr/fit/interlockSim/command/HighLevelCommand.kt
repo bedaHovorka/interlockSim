@@ -15,7 +15,7 @@ package cz.vutbr.fit.interlockSim.command
  * replaces `DispatchAction` by this type).
  *
  * The subtypes mirror the eight tools of surface V2, plus the two V1-only commands that keep today's V1
- * behaviour and the inline rule-based hop [ReservePath]. A high-level command names no author and carries
+ * behaviour, the inline rule-based hop [ReservePath] and the transitional timed hold [HoldFor]. A high-level command names no author and carries
  * no tick: the author is given with the batch to the translator, and every low-level command inherits it
  * ([LowLevelCommand.author]); the ticks O and N travel with the low-level batch ([LowLevelBatch]).
  *
@@ -109,5 +109,17 @@ sealed interface HighLevelCommand {
 		val train: String,
 		val fromSemaphoreName: String,
 		val toTargetName: String
+	) : HighLevelCommand
+
+	/**
+	 * Transitional (#1480): today's `DispatchDecision.HoldTrain`, a hold of [train] for
+	 * [holdDurationSeconds] simulated seconds, carried through the translator into
+	 * [LowLevelCommand.Hold] with [HoldRelease.ForDuration] and on to today's
+	 * `TrainLifecyclePort.holdTrain`, with no change of meaning. No tool writes it; #1483 removes it
+	 * together with `DispatchDecision.HoldTrain` (ADR part 2 §2.5).
+	 */
+	data class HoldFor(
+		val train: String,
+		val holdDurationSeconds: Double
 	) : HighLevelCommand
 }

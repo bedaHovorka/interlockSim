@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
@@ -43,7 +44,6 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
 import cz.vutbr.fit.interlockSim.testutil.scriptedRailwayOutcome
-import cz.vutbr.fit.interlockSim.testutil.toDispatchDecision
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -60,23 +60,23 @@ class ScriptedQueueRun(
 )
 
 /**
- * The small adapter of Issue #1479 that feeds a [ScriptedPlanner] into today's [ActuatorCommandQueue],
+ * The small adapter of Issue #1479 that feeds a [ScriptedPlanner] into the agent stack's applier,
  * runs `shuntingLoop` on [context] until [endTime] and records the run. It lives in the test sources
- * of `:dispatcher-agent` because `:core-test` must not depend on this module. Since #1478 the planner
- * writes [HighLevelCommand]s; until the translator of #1480 runs, the adapter posts them as today's
- * decisions through the test-only bridge `toDispatchDecision`. #1480 wires the source into the
- * translator and the low-level queue instead.
+ * of `:dispatcher-agent` because `:core-test` must not depend on this module. The planner writes
+ * [HighLevelCommand]s, and since #1480 they go to the translator directly
+ * ([DispatchDecisionApplier.applyCommands]): no `ActuatorCommandQueue`, no high-level hand-off, then the
+ * low-level queue and its drain.
  *
  * Inline, as ADR part 1 §3.4 of #1474 rules for CI twins: in each control step, on the simulation
  * thread, after the tick's observation is published, it calls the planner once with that
- * observation, posts the commands to the queue and drains them through [DispatchDecisionApplier] in
- * the same step (O = N = D). There is no driver thread and no wait.
+ * observation and carries its commands out through the translator, the low-level queue and the drain
+ * in the same step (O = N = D). There is no driver thread and no wait.
  *
  * Recording, so the run is judged like an LLM run (ruling Q2 of #1474):
- * - every command is posted with author [ActionAuthor.LLM], explicitly, and registered in a
- *   [CommandCorrelationMap], so the applier never falls back to a default author and an applied
- *   command is never unattributed; a script that returns one command reference twice in a tick
- *   fails the run ([requireDistinctCommandReferences]), since the map keys commands by reference;
+ * - every command is handed in with author [ActionAuthor.LLM], explicitly, so the applier never falls
+ *   back to a default author and an applied command is never unattributed; a script that returns one
+ *   command reference twice in a tick still fails the run ([requireDistinctCommandReferences]), the rule
+ *   of #1479 for scripts;
  * - each control step is one tick ([scriptedTickOutcome]): [TickOutcome.LLM_ACTIONS] when the
  *   planner wrote at least one command other than `NoOp`, [TickOutcome.LLM_NO_OP] when it wrote
  *   nothing or only `NoOp` (a scripted silence is an explicit decision to do nothing, counted
@@ -100,8 +100,10 @@ fun runScriptedThroughQueue(
 	context: DefaultSimulationContext,
 	planner: ScriptedPlanner,
 	endTime: Long,
-	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS
-): ScriptedQueueRun = wireScriptedThroughQueue(context, planner, endTime, idleBoundSimSeconds).run()
+	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
+	commitObserver: (CommandCommit) -> Unit = {}
+): ScriptedQueueRun =
+	wireScriptedThroughQueue(context, planner, endTime, idleBoundSimSeconds, commitObserver = commitObserver).run()
 
 /**
  * The wiring half of [runScriptedThroughQueue]: builds the loop, the applier, the recorder and the idle-work
@@ -114,23 +116,21 @@ fun wireScriptedThroughQueue(
 	endTime: Long,
 	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
 	watchdog: IdleWorkWatchdog =
-		IdleWorkWatchdog(IdleWorkWatchdog.boundFor(idleBoundSimSeconds, longestPlannedDwellSeconds = 0.0))
+		IdleWorkWatchdog(IdleWorkWatchdog.boundFor(idleBoundSimSeconds, longestPlannedDwellSeconds = 0.0)),
+	commitObserver: (CommandCommit) -> Unit = {}
 ): ScriptedWiring {
 	context.getInOuts()
 	val loop = ShuntingLoop(context, endTime)
 	val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
-	val correlationMap = CommandCorrelationMap()
-	val queue = ActuatorCommandQueue(correlationMap = correlationMap)
 	val recorder = scriptedRecorder(planner)
 	val applier =
 		scriptedApplier(
 			context,
 			loop,
-			queue,
-			correlationMap,
-			IdleWorkWatchdogStep.commandSink(watchdog, recorder::onActionOutcome)
+			IdleWorkWatchdogStep.commandSink(watchdog, recorder::onActionOutcome),
+			commitObserver
 		)
-	val step = ScriptedControlStep(planner, loop, queue, recorder, applier)
+	val step = ScriptedControlStep(planner, loop, recorder, applier)
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener = IdleWorkWatchdogStep(step, loop::hasActionableWork, context, watchdog)
 	context.setMainProcess(loop)
@@ -176,35 +176,37 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 		params = scriptedRunParameters(planner)
 	).also { it.recordCommandSource(CommandSource(CommandSourceKind.SCRIPTED, planner.name)) }
 
-/** The applier that drains [queue] on [loop], correlating through [correlationMap] and reporting to [actionOutcomeSink]. */
+/**
+ * The applier on [loop], reporting to [actionOutcomeSink]. Its own `ActuatorCommandQueue` stays empty: the
+ * script's commands are handed in through [DispatchDecisionApplier.applyCommands].
+ */
 private fun scriptedApplier(
 	context: DefaultSimulationContext,
 	loop: ShuntingLoop,
-	queue: ActuatorCommandQueue,
-	correlationMap: CommandCorrelationMap,
-	actionOutcomeSink: ActionOutcomeSink
+	actionOutcomeSink: ActionOutcomeSink,
+	commitObserver: (CommandCommit) -> Unit
 ): DispatchDecisionApplier =
 	DispatchDecisionApplier(
-		queue = queue,
+		queue = ActuatorCommandQueue(),
 		networkActuator = DefaultNetworkActuatorPort(env = context),
 		onApproveTrain = loop::approveQueuedTrain,
 		activeTrainCountProvider = { loop.getApprovedTrains().size },
 		maxConcurrentTrains = loop.stationCapacity,
 		onBlockTransition = loop::incrementBlockTransition,
 		onFailedReservation = loop::incrementFailedReservation,
-		correlationMap = correlationMap,
-		actionOutcomeSink = actionOutcomeSink
+		actionOutcomeSink = actionOutcomeSink,
+		snapshotSource = loop::latestDispatchLoopSnapshot,
+		commitObserver = commitObserver
 	)
 
 /**
  * One control step of a scripted run, on the simulation thread: calls [planner] once with the tick's
- * observation, posts its commands with author `LLM`, records the tick and drains the queue through
- * [applier] in the same step (O = N = D).
+ * observation, records the tick, and hands its commands with author `LLM` to [applier], which translates,
+ * posts and drains them in the same step (O = N = D).
  */
 internal class ScriptedControlStep(
 	private val planner: ScriptedPlanner,
 	private val loop: ShuntingLoop,
-	private val queue: ActuatorCommandQueue,
 	private val recorder: DispatcherRunRecorder,
 	private val applier: DispatchDecisionApplier
 ) : ControlStepListener {
@@ -214,15 +216,12 @@ internal class ScriptedControlStep(
 
 	override fun onControlStep() {
 		val observation = loop.latestDispatchLoopSnapshot()
-		queue.advanceCorrelationCycle()
 		val commands = planner.commandsAt(observation)
 		requireDistinctCommandReferences(commands, planner.name, observation.tick)
-		check(queue.postAll(commands.map { it.toDispatchDecision() }, ActionAuthor.LLM, "script ${planner.name}")) {
-			"The command queue refused the scripted commands of tick ${observation.tick}"
-		}
 		recorder.onTick(TickRecord(scriptedTickOutcome(commands), simTime = observation.snapshot.simTime))
 		controlTicks++
-		applier.onControlStep()
+		// The tick index the queue's correlation cycle gave before #1480: one cycle per control step.
+		applier.applyCommands(commands, ActionAuthor.LLM, "script ${planner.name}", tickIndex = controlTicks)
 	}
 }
 
@@ -238,10 +237,10 @@ internal fun scriptedTickOutcome(commands: List<HighLevelCommand>): TickOutcome 
 
 /**
  * Fails the run when [commands] hold one command reference more than once ([HighLevelCommand.NoOp]
- * exempt). The rule of #1479 for scripts stays: [CommandCorrelationMap] keys commands by reference and
- * drops an entry when the command is applied, so a repeated reference posted as is would be applied
- * without an author and counted as unattributed although the script posted it as `LLM`. A `NoOp` is
- * never recorded as an action.
+ * exempt). The rule of #1479 for scripts stays although the commands no longer pass the queue: a script
+ * that runs through `ActuatorCommandQueue`, whose [CommandCorrelationMap] keys commands by reference, would
+ * lose the author of a repeated reference, so a script returns a new instance for each command. A `NoOp`
+ * is never recorded as an action.
  */
 internal fun requireDistinctCommandReferences(
 	commands: List<HighLevelCommand>,

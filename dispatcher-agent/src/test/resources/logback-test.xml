@@ -42,7 +42,7 @@
 		that a partial release was deferred rather than refused. Enabling INFO for these two
 		classes makes the lambda bodies evaluate during tests, so a broken string interpolation in
 		them fails the build instead of hiding behind a disabled log level (same rationale as
-		PathCommandTranslator in :core's logback-test.xml). The appenders filter at WARN, so
+		DefaultPathReservationService in :core's logback-test.xml). The appenders filter at WARN, so
 		nothing extra prints.
 	-->
 	<logger name="cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper" level="INFO"/>

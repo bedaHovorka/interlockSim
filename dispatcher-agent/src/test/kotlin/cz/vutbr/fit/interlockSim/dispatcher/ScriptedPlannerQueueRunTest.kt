@@ -44,6 +44,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.wireScriptedThroughQueue
 import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
@@ -333,6 +334,52 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 			name = "recorded actions"
 		).isZero()
 		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isZero()
+	}
+
+	// ── A produced emergency command is refused, the run carries on (Issue #1480) ──
+
+	@Test
+	fun `an emergency cancel_route on a live route is refused DROPPED_INVALID and the run carries on`() {
+		// The script admits its train, sets the entry route, and as soon as a route is live writes
+		// cancel_route(emergency = true) against its id. Until #1484 the translation refuses it
+		// DROPPED_INVALID: the scripted run must carry on with the typed refusal recorded, never die on
+		// a missing commit (the pre-fix crash path).
+		var approved = false
+		var emergencyWritten = false
+		val planner =
+			ScriptedPlanner.ruleDriven("emergency-cancel") { observation, trains ->
+				val commands = mutableListOf<HighLevelCommand>()
+				when {
+					emergencyWritten -> Unit
+					!approved ->
+						if (trains.count >= 1) {
+							approved = true
+							commands += HighLevelCommand.ApproveTrain(trains.nameOf(1))
+						}
+					observation.snapshot.routes.isEmpty() ->
+						commands += HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1")
+					else -> {
+						emergencyWritten = true
+						val liveRouteId =
+							observation.snapshot.routes
+								.first()
+								.routeId
+						commands += HighLevelCommand.CancelRoute(liveRouteId, emergency = true)
+					}
+				}
+				commands
+			}
+
+		val run = run(planner)
+
+		val droppedRefusals =
+			run.snapshot.denials
+				.orEmpty()
+				.count { it.code == DenialCode.DROPPED_INVALID.name }
+
+		assertThat(droppedRefusals, name = "emergency cancel_route refusals recorded").isGreaterThan(0)
+		assertThat(run.snapshot.endCause, name = "the run ended, no crash").isNotNull()
+		assertThat(run.controlTicks, name = "control ticks ran").isGreaterThan(0)
 	}
 
 	private companion object {

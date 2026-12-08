@@ -19,8 +19,6 @@ import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
-import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
@@ -29,7 +27,6 @@ import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
 import cz.vutbr.fit.interlockSim.testutil.scriptedRailwayOutcome
-import cz.vutbr.fit.interlockSim.testutil.toDispatchDecision
 import org.koin.core.component.get
 import kotlin.test.Test
 
@@ -39,10 +36,10 @@ import kotlin.test.Test
  *
  * The run uses the inline path of ADR part 1 §3.4 of #1474: the source is called once per control
  * tick on the simulation thread, after the observation is published, and its commands are applied
- * in the same control step, so O = N = D. This class applies them with the synchronous wiring's
- * `applyDecision`, through the test-only bridge `toDispatchDecision` until the translator of #1480
- * runs; the `:dispatcher-agent` test adapter feeds the same source into
- * `ActuatorCommandQueue` (`ScriptedPlannerQueueRunTest`).
+ * in the same control step, so O = N = D. Since #1480 the run goes through [wireInlineCommandSource]:
+ * the source's commands go to the translator directly, then through the low-level queue and its drain;
+ * the `:dispatcher-agent` test adapter runs the same source through the agent stack's applier
+ * (`ScriptedPlannerQueueRunTest`).
  *
  * @since Issue #1479 (Goal 9B SP5.6)
  */
@@ -63,16 +60,14 @@ class ScriptedPlannerInlineTest : CommonKoinTestBase() {
 		val context = shuntingLoopContext()
 		context.getInOuts()
 		val loop = ShuntingLoop(context, endTime)
-		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
-		val actuator = DefaultNetworkActuatorPort(env = context)
-		loop.snapshotCaptureHook = perception::captureSnapshot
-		loop.controlStepListener =
-			ControlStepListener {
+		wireInlineCommandSource(
+			context,
+			loop,
+			HighLevelCommandSource { observation ->
 				onCall(loop)
-				source.commandsAt(loop.latestDispatchLoopSnapshot()).forEach {
-					applyDecision(it.toDispatchDecision(), loop, actuator)
-				}
+				source.commandsAt(observation)
 			}
+		)
 		context.setMainProcess(loop)
 		context.run()
 		return loop to context.scriptedRailwayOutcome()

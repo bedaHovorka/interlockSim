@@ -22,7 +22,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * rule-based multi-route selection in [RuleBasedDispatcher] — SP2b.5 (Issue #560) shipped
  * only the rationale API ([selectWithRationale], [DispatchDecision.rationale]), and wiring
  * this engine into [RuleBasedDispatcher]'s per-tick multi-route selection never landed.
- * Downstream, [PathCommandTranslator] is likewise unwired: none of
+ * Downstream, `PathCommandTranslator` was likewise unwired and is deleted (Issue #1480): none of
  * `DispatchDecision.HoldTrain`, `SetSignalAspect`, or `SetSwitchPosition` has a live producer
  * in production (`docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md`), and the production
  * ESA-11 switch-before-signal ordering is enforced instead by

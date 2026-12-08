@@ -635,6 +635,15 @@ changes and are not listed here.
   and `HighLevelCommandSource`, which moved there from `ports`. Same-named subtypes of the two vocabularies are
   nested (`HighLevelCommand.SetRoute`, `LowLevelCommand.SetRoute`). `LowLevelCommand.parentSeq` is the 0-based
   position of the parent in its cycle's high-level batch; the run-wide seq is still assigned at drain (#1482).
+- **#1480 (as built):** the translator is `CommandTranslator` in `cz.vutbr.fit.interlockSim.command.translate`
+  (`translate` and `preCheck`, both pure over `DispatchLoopSnapshot`, `RouteTable` and the commands); the drain is
+  `LowLevelDrain` in `command`, which raises `STALE_SNAPSHOT` at D − N > `LowLevelDrain.STALENESS_BOUND_STEPS` (2),
+  and `NetworkCommandExecutor` makes each command's port call at D. Inline arms run `InlineCommandPipeline`
+  (`wireSynchronousDispatcher`, `wireInlineCommandSource`, `DispatchDecisionApplier`); the test-only lagged
+  translator is `LaggedInlinePipeline` in `:core-test`. Two transitional types carry today's timed hold through
+  the translator until #1483: `HighLevelCommand.HoldFor` and `HoldRelease.ForDuration`. `LowLevelCommand.author`
+  is nullable, for an unattributed command (#1477), and `SetRoute.routeKey` is `null` for a `ReservePath`.
+  `staleRefusalsByAuthor` is not written in #1480: no arm can be stale before #1481.
 - **#1482:** the command-stream fields (seq, cycle id, O, N, D), the `emergencyPostedTick` stream field and the
   definition of byte-equal.
 - **#1483:** the removal of `ActuatorCommandQueue` and the `Goal9C7ArchitectureTest` rename.
