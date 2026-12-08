@@ -401,8 +401,9 @@ class Main {
 	/**
 	 * The `replay <run.json>` mode (Issue #1482): replays the command stream of a recorded LLM run with no dispatcher
 	 * thread and compares its railway outcome ([ReplayCommand]). Returns the process exit code: 0 byte-equal,
-	 * 1 different (or the replay could not go on), 2 refused (usage, unreadable file, no stream, a corrupt stream, a
-	 * header mismatch of build, platform or another field, a run that ended early).
+	 * 1 different, 2 refused (usage, unreadable file, no stream, a corrupt stream, a header mismatch of build, platform
+	 * or another field, a run that ended early), 3 stalled ([ENGINE_STALLED_EXIT_CODE]), 4 failed: the replay could
+	 * not go on (Issue #1576).
 	 */
 	fun runReplay(args: Array<String>): Int {
 		val path =
@@ -822,7 +823,8 @@ fun main(args: Array<String>) {
 			if (!main.runAiSweep(args)) {
 				exitProcess(SWEEP_USAGE_EXIT_CODE)
 			}
-		// Issue #1482: replay the command stream of a recorded LLM run; 0 byte-equal, 1 different, 2 refused.
+		// Issue #1482: replay the command stream of a recorded LLM run; 0 byte-equal, 1 different, 2 refused,
+		// 3 stalled, 4 failed (Issue #1576).
 		"replay" -> exitProcess(main.runReplay(args))
 		"edit" -> main.loadGui(args)
 		else ->

@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
@@ -31,6 +32,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RecordedCommandRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ReplayHeaderRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.sim.Generator
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -272,6 +274,63 @@ class ReplayCommandTest : KoinTestBase() {
 			.isEqualTo("Replay refused: the replayed run delivered no run end; nothing was compared")
 	}
 
+	/**
+	 * Issue #1576: a replay that cannot go on ([ReplayVerdict.Failed]) has its own exit code, 4, apart from a real
+	 * difference (1). The recorded batch names a snapshot N after its drain D, which the replay never keeps at D: the
+	 * same missing snapshot a replay whose tick schedule diverged from the recording meets.
+	 */
+	@Test
+	fun `a replay that fails on a missing snapshot exits with code 4`(
+		@TempDir dir: Path
+	) {
+		val stream = validStream().withCommand { it.copy(observedAt = 0L, snapshotAt = 3L, drainedAt = 1L) }
+
+		val result = command().run(runJsonWithStream(dir, stream))
+
+		assertThat(checkNotNull(result.verdict), name = result.message).isInstanceOf(ReplayVerdict.Failed::class)
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_FAILED)
+		assertThat(ReplayCommand.EXIT_FAILED).isEqualTo(4)
+		assertThat(result.message).startsWith("Replay failed: cycle 1 needs snapshot N=3 at drain D=1")
+	}
+
+	/**
+	 * Issue #1576: a replay the run watchdog's engine-liveness trigger ended exits with [ENGINE_STALLED_EXIT_CODE]
+	 * (3), as every other run the trigger ends, and nothing is compared.
+	 */
+	@Test
+	fun `a stalled replay exits with the engine stalled exit code 3`(
+		@TempDir dir: Path
+	) {
+		val registry = spyk(get<ExampleRegistry>())
+		every { registry.replayContext(any(), any(), any()) } answers {
+			spyk(callOriginal()).also { every { it.run() } throws EngineStalledException(STALL_AT) }
+		}
+
+		val result =
+			ReplayCommand(
+				registry,
+				get<SimulationContextFactory>(),
+				get<DispatcherRunConfig>()
+			).run(runJson(dir, recordingOf(emptyOutcome)))
+
+		assertThat(result.exitCode).isEqualTo(ENGINE_STALLED_EXIT_CODE)
+		assertThat(ENGINE_STALLED_EXIT_CODE).isEqualTo(3)
+		assertThat(result.verdict).isNull()
+		assertThat(result.message).startsWith("Replay stalled: The run watchdog ended the run at t=$STALL_AT")
+	}
+
+	@Test
+	fun `the replay exit codes are 0 equal, 1 different, 2 refused and 4 failed`() {
+		assertThat(
+			listOf(
+				ReplayCommand.EXIT_EQUAL,
+				ReplayCommand.EXIT_DIFFERENT,
+				ReplayCommand.EXIT_REFUSED,
+				ReplayCommand.EXIT_FAILED
+			)
+		).isEqualTo(listOf(0, 1, 2, 4))
+	}
+
 	@Test
 	fun `a recording whose dispatcher mode left AUTO is refused with exit code 2`(
 		@TempDir dir: Path
@@ -411,5 +470,6 @@ class ReplayCommandTest : KoinTestBase() {
 
 	private companion object {
 		const val END_TIME = 60.0
+		const val STALL_AT = 5.0
 	}
 }
