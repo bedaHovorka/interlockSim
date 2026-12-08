@@ -142,6 +142,9 @@ Key facts (full detail: [docs/KOTLIN_STYLE_GUIDE.md](docs/KOTLIN_STYLE_GUIDE.md)
   the container can read the host's 0600 X11 cookie. Set
   `export RUNTIME_UID=$(id -u) RUNTIME_GID=$(id -g)` (or put them in `.env`) before
   building; details in the comments in `docker-compose.yml` and `Dockerfile`.
+- The build context has no `.git`, so the image's jar reports `Build-Commit: unknown` unless
+  the `BUILD_COMMIT` build arg is set: `BUILD_COMMIT=$(git rev-parse HEAD) docker compose build app`
+  pins it for the replay header (#1577; see [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md)).
 - `app` stays on host networking (the X11 setup depends on it) and reads `OLLAMA_BASE_URL`
   (default `http://localhost:11434`; Docker Desktop: `http://host.docker.internal:11434`).
   Keep `-ea` in an explicit `java -jar …` command — the image's default `CMD` has it.

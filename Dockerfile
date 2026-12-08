@@ -107,6 +107,15 @@ COPY --chown=builder:builder dispatcher-agent/src/ /build/interlockSim/dispatche
 # `test-runner` stage below. This means `docker compose build app` always
 # produces the image even when a test suite is temporarily broken, which
 # mirrors how CI works (compile/assemble and test are separate steps).
+#
+# BUILD_COMMIT (Issue #1577): the build context has no .git, so the jar's
+# Build-Commit manifest attribute (which the replay header pins) would read
+# "unknown". Pass the commit to pin the image's jar:
+#   BUILD_COMMIT=$(git rev-parse HEAD) docker compose build app
+# When it is empty (the default), -PbuildCommit is not passed and the jar keeps
+# "unknown", as before. It is not a secret; it is declared just before this
+# layer so a new commit only rebuilds the jar, not the dependency layers.
+ARG BUILD_COMMIT=
 RUN --mount=type=cache,target=/home/builder/.gradle/caches,id=app-gradle-v2,uid=1001,gid=1001 \
     --mount=type=cache,target=/home/builder/.gradle/wrapper,id=app-wrapper-v2,uid=1001,gid=1001 \
     --mount=type=cache,target=/home/builder/.m2/repository,id=app-m2-v2,uid=1001,gid=1001 \
@@ -115,7 +124,7 @@ RUN --mount=type=cache,target=/home/builder/.gradle/caches,id=app-gradle-v2,uid=
     --mount=type=secret,id=github_token,uid=1001,gid=1001,mode=0400 \
     GITHUB_ACTOR="$(cat /run/secrets/github_actor)" \
     GITHUB_TOKEN="$(cat /run/secrets/github_token)" \
-    ./gradlew clean shadowJar --no-daemon --warning-mode=summary
+    ./gradlew clean shadowJar --no-daemon --warning-mode=summary ${BUILD_COMMIT:+"-PbuildCommit=$BUILD_COMMIT"}
 
 # Verify JAR was created
 RUN ls -lh /build/interlockSim/desktop-ui/build/libs/interlockSim.jar && \

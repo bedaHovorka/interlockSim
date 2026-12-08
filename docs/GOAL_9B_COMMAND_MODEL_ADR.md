@@ -684,8 +684,9 @@ changes and are not listed here.
     before a replay starts; a mismatch refuses with an English message that names the field and both values, and
     nothing is compared. The build pin is exact only for a build made with a commit identity (a jar built from a
     clean git checkout, or with `-PbuildCommit=<sha>`, which pins a build made without a git checkout, for example
-    in an image; the repository's Dockerfile does not pass it yet, so its images stay unpinned, `1.0+unknown`, and
-    carry the caveat). A build-tree run (`development`), an `unknown` commit and a
+    in an image; the repository's Dockerfile passes it from the `BUILD_COMMIT` build argument, Issue #1577:
+    `BUILD_COMMIT=$(git rev-parse HEAD) docker compose build app`; an image built without it stays unpinned,
+    `1.0+unknown`, and carries the caveat). A build-tree run (`development`), an `unknown` commit and a
     `+dirty` tree are unpinned (`ReplayHeader.isPinnedBuild`): they are not refused, and a "different" verdict of
     such a build carries a caveat that the difference may come from different code.
   - **Replay.** `CommandStreamReplayer` keeps the last K + 1 published snapshots (`SnapshotRingBuffer`). At D it

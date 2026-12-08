@@ -66,6 +66,10 @@ services:
         #   export RUNTIME_UID=$(id -u) RUNTIME_GID=$(id -g)
         RUNTIME_UID: ${RUNTIME_UID:-1000}
         RUNTIME_GID: ${RUNTIME_GID:-1000}
+        # Pins the jar's Build-Commit (Issue #1577); the build context has no .git.
+        # Empty by default, which keeps "unknown" as before. Pin a build with:
+        #   BUILD_COMMIT=$(git rev-parse HEAD) docker compose build app
+        BUILD_COMMIT: ${BUILD_COMMIT:-}
       secrets:
         # GitHub Packages credentials for kDisco dependency.
         # Values are read from host environment variables and mounted as BuildKit
@@ -130,6 +134,9 @@ services:
       context: .
       dockerfile: Dockerfile
       target: test-runner
+      args:
+        # Same value as the app service, so both share the builder stage's cached layers.
+        BUILD_COMMIT: ${BUILD_COMMIT:-}
       secrets:
         - github_actor
         - github_token

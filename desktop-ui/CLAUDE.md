@@ -26,8 +26,10 @@ idle bound `idleBoundSimSeconds` of the idle-work trigger (the result of `IdleWo
 for the run's `-Dinterlocksim.dispatcher.idleBoundSimSeconds`, Issue #1575). The build pin is
 exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>`, which pins a
 build made without a git checkout (for example a build in an image:
-`./gradlew :desktop-ui:shadowJar -PbuildCommit=<sha>`). The repository's Dockerfile does not pass it
-yet, so its images stay unpinned (`1.0+unknown`) and carry the caveat below. A build-tree run
+`./gradlew :desktop-ui:shadowJar -PbuildCommit=<sha>`). The repository's Dockerfile passes it from the
+`BUILD_COMMIT` build argument (Issue #1577): `BUILD_COMMIT=$(git rev-parse HEAD) docker compose build app`
+pins the image's jar; an image built without it stays unpinned (`1.0+unknown`) and carries the caveat
+below. A build-tree run
 (`development`), a jar with an `unknown` commit or one built from a dirty tree (`+dirty`) is
 unpinned: equal identities may stand for different code, so such a replay is not refused, but a
 "different" verdict adds a line saying the difference may come from different code. Exit code 0
