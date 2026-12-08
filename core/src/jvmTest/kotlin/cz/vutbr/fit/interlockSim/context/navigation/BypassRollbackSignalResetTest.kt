@@ -10,12 +10,14 @@
 package cz.vutbr.fit.interlockSim.context.navigation
 
 import assertk.assertThat
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotInstanceOf
+import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
@@ -219,6 +221,55 @@ class BypassRollbackSignalResetTest : PathReservationServiceTestBase() {
 			assertThat(registry.getOwner(block)).withMessage("owner of rolled-back block $block").isNull()
 		}
 		assertThat(registry.getSwitches("train1")).withMessage("switch ownership after the rollback").isEmpty()
+	}
+
+	/**
+	 * Issue #1546: the bypass rollback frees each block through the internal
+	 * [DefaultPathReservationService.blockRollbackStep], and announces a release only when that step
+	 * really removed the block from the train. A block the train no longer owns when its turn comes
+	 * (here freed by a listener of the first release, after the route was withdrawn) is refused by the
+	 * step, so no second release is announced for it; every other block is released exactly once.
+	 */
+	@Test
+	@DisplayName("a bypass rollback announces no release for a block the train no longer owns")
+	fun bypassRollbackAnnouncesNoReleaseForABlockTheTrainNoLongerOwns() {
+		val registry: PathReservationRegistry = simulationContext.scope.get()
+		val sem1 = semaphoreNamed("sem1")
+		val requiredNext = blockBetweenRefs("RailSemaphore:sem1", "RailSwitch:swB")
+		requiredNext.setUpPath(sem1, "other-train")
+		val events = mutableListOf<BlockOccupancyEvent>()
+		var freedEarly: DynamicTrackBlock? = null
+		service.addBlockOccupancyListener { event ->
+			if (event.trainId != "train1") return@addBlockOccupancyListener
+			events += event
+			if (event.type == BlockOccupancyEventType.BLOCK_RELEASED && freedEarly == null) {
+				// The first release: free one more block of this candidate behind the rollback's back.
+				val other = registry.getBlocks("train1").firstOrNull { it != event.block }
+				if (other != null) {
+					other.reservedFrom?.let { other.cancelPathSetup(it) }
+					assertThat(registry.unregisterBlock("train1", other)).withMessage("freeing $other early").isTrue()
+					freedEarly = other
+				}
+			}
+		}
+
+		service.reservePathToAnyNextSemaphore("train1", sem1, requiredNext)
+
+		val reserved = events.filter { it.type == BlockOccupancyEventType.BLOCK_RESERVED }.map { it.block }
+		val released = events.filter { it.type == BlockOccupancyEventType.BLOCK_RELEASED }.map { it.block }
+		val early = freedEarly
+		assertThat(early)
+			.withMessage("a second block must have been freed early, or this test is vacuous")
+			.isNotNull()
+		assertThat(released)
+			.withMessage("the rollback must announce no release for the block it no longer owned")
+			.doesNotContain(early)
+		assertThat(released.sortedBy { it.hashCode() })
+			.withMessage("every other block announced as reserved is announced as released exactly once")
+			.isEqualTo((reserved - setOfNotNull(early)).sortedBy { it.hashCode() })
+		reserved.forEach { block ->
+			assertThat(registry.getOwner(block)).withMessage("owner of rolled-back block $block").isNull()
+		}
 	}
 
 	/**
