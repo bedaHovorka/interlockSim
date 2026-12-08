@@ -262,6 +262,12 @@ class CompactTextRenderer : ObservationRenderer {
 			is AppliedOutcome.Stale ->
 				"${outcome.commandType} ${outcome.trainId} : ${outcome.denial.code.name} " +
 					"(${outcome.denial.denialClass.name})"
+
+			// Issue #1572: one line per parent of several low-level commands; no V1 command produces it.
+			is AppliedOutcome.ParentOutcome ->
+				"${outcome.commandType} ${outcome.trainId} : " +
+					(outcome.denial?.let { "${it.code.name} (${it.denialClass.name})" } ?: "APPLIED") +
+					outcome.stillChanged.takeIf { it.isNotEmpty() }?.joinToString("; ", prefix = " — changed: ").orEmpty()
 		}
 
 	// ── Section 8: CURRENT STATE ──────────────────────────────────────────────────────────

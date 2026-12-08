@@ -232,7 +232,7 @@ class RoutingThread(
 		progress: BatchProgress,
 		failure: Throwable
 	) {
-		progress.registered.forEach { ledger.take(it) }
+		progress.registered.forEach { command -> ledger.take(command)?.let(ledger::forgetParts) }
 		val denial = refusal("Routing failed: ${failure::class.simpleName}: ${failure.message}")
 		batch.entries.forEachIndexed { index, entry ->
 			if (index !in progress.refusedEntries) ledger.refuse(entry, denial)

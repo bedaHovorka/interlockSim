@@ -37,9 +37,12 @@ class RoutedDrainFixture {
 
 	private var ids = 0L
 
-	/** A routed parent of [decision] by the LLM. */
-	fun parent(decision: DispatchDecision): RoutedDecision =
-		RoutedDecision(decision, CommandCorrelationMap.CommandAndTick(CommandId(++ids), 0L, ActionAuthor.LLM, ""))
+	/** A routed parent of [decision] by the LLM, with [reason] (its action outcomes carry it). */
+	fun parent(
+		decision: DispatchDecision,
+		reason: String = ""
+	): RoutedDecision =
+		RoutedDecision(decision, CommandCorrelationMap.CommandAndTick(CommandId(++ids), 0L, ActionAuthor.LLM, reason))
 
 	/** Posts one batch of [commands], each with its parent, translated at the current tick. */
 	fun post(vararg commands: Pair<LowLevelCommand, RoutedDecision>) {
@@ -48,9 +51,12 @@ class RoutedDrainFixture {
 		pipeline.queue.post(batch)
 	}
 
-	/** Advances one tick and drains at it through [applier]'s control step. */
-	fun drain(applier: DispatchDecisionApplier) {
-		tick++
+	/** Advances [steps] ticks (one by default) and drains at the last through [applier]'s control step. */
+	fun drain(
+		applier: DispatchDecisionApplier,
+		steps: Int = 1
+	) {
+		tick += steps
 		applier.onControlStep()
 	}
 

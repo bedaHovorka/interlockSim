@@ -357,6 +357,9 @@ class DispatchDecisionApplier(
 	 */
 	private var lastRoutedParent: RoutedDecision? = null
 
+	/** The routed parents of several parts in the drain (Issue #1572), each reported once. Simulation thread only. */
+	private val parentTally = ParentOutcomeTally()
+
 	/**
 	 * One routed command on its way through the per-decision path, and what came of it: [result] when its port
 	 * was reached, [denial] when the path refused it before the port (apply-time cap, bad argument), [notCarried]
@@ -559,16 +562,53 @@ class DispatchDecisionApplier(
 			lastRoutedParent = null
 			run.stamps.record(commit, parent?.decision?.toHighLevelCommand())
 			commitObserver(commit)
-			if (unexecuted != null) {
-				val denial =
-					when (val result = commit.result) {
-						is CommitResult.Refused -> result.denial
-						is CommitResult.NotCarried -> result.denial
-						else -> error("A routed command was neither carried out nor refused: $result")
-					}
-				reportRoutedRefusal(unexecuted, denial)
+			val parts = parent?.let(run.ledger::partsOf) ?: 0
+			if (parent != null && parts > 1) {
+				parentTally.note(parent, parts, commit)?.let { report -> reportParent(run, report) }
+			} else {
+				parent?.let(run.ledger::forgetParts)
+				if (unexecuted != null) reportRoutedRefusal(unexecuted, refusalOf(commit.result))
 			}
 		}
+		parentTally.unfinished().forEach { report -> reportParent(run, report) }
+	}
+
+	/** The refusal of a routed command the drain did not hand to [executeRouted] (stale, or a held replacement). */
+	private fun refusalOf(result: CommitResult): Denial =
+		when (result) {
+			is CommitResult.Refused -> result.denial
+			is CommitResult.NotCarried -> result.denial
+			else -> error("A routed command was neither carried out nor refused: $result")
+		}
+
+	/**
+	 * Reports a routed parent of several parts once (Issue #1572, ruling R37 Q1), unless the mode gate dropped it:
+	 * one action outcome with its first refusal in drain order (or none when every part was carried out) and one
+	 * [AppliedOutcome.ParentOutcome] naming what its carried-out parts still changed. A partly applied parent is
+	 * not `APPLIED`, so it does not restart the idle-work clock (R3).
+	 */
+	private fun reportParent(
+		run: RoutingRun,
+		report: ParentReport
+	) {
+		run.ledger.forgetParts(report.parent)
+		if (report.gateDropped) return
+		val decision = report.parent.decision
+		val correlation = report.parent.correlation
+		val denial = report.denial
+		publishOutcome(correlation) {
+			AppliedOutcome.ParentOutcome(
+				commandType = decision.commandTypeName(),
+				trainId = decision.extractTrainId(),
+				applied = denial == null,
+				denial = denial,
+				stillChanged = report.stillChanged.toList(),
+				id = it.id,
+				tickIndex = it.tickIndex
+			)
+		}
+		if (denial == null) onDecisionApplied?.onDecisionApplied(decision)
+		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial)
 	}
 
 	/**
@@ -584,11 +624,10 @@ class DispatchDecisionApplier(
 	 *   guard of a route already applied;
 	 * - [CommitResult.NoTrainLifecyclePort] for a hold on an applier without a lifecycle port.
 	 *
-	 * Limitation (1:N): the per-decision path runs once per low-level command, keyed on the command, not on its
-	 * parent. Every V1 decision translates to one command, so this is exact today. A parent that translates to
-	 * several commands (a V2 `reroute` is `ReleaseRoute` + `SetRoute`) would run the gate, the cap, the guards
-	 * and the outcome reporting once per command; `RoutedDrainSeamTest` pins that behaviour, and keying the path
-	 * on the parent is owed before SP11 routes V2 commands.
+	 * A parent of several commands (Issue #1572; a V2 `reroute` is `ReleaseRoute` + `SetRoute`; every V1 decision
+	 * translates to one) does not run the per-decision path, which is the V1 decision's: [executePart] asks the
+	 * mode gate once for the parent and carries out each part through the one fail-closed executor, and
+	 * [drainRouted] reports the parent once ([reportParent]). `OutcomePerParentTest` pins it.
 	 */
 	private fun executeRouted(
 		command: LowLevelCommand,
@@ -598,8 +637,10 @@ class DispatchDecisionApplier(
 		val run = checkNotNull(routedDrain).run
 		val parent: RoutedDecision =
 			checkNotNull(run.ledger.take(command)) { "A routed command has no parent decision" }
-		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
 		lastRoutedParent = parent
+		val parts = run.ledger.partsOf(parent)
+		if (parts > 1) return executePart(parent, parts, command, snapshotTick, drainTick)
+		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
 		routedInFlight = inFlight
 		try {
 			if (shouldApply(parent.decision)) {
@@ -611,6 +652,29 @@ class DispatchDecisionApplier(
 			routedInFlight = null
 		}
 		return inFlight.outcome()
+	}
+
+	/**
+	 * Carries out one part of a routed [parent] of [parts] commands (Issue #1572): the mode gate is asked once for
+	 * the parent; a gate drop stamps every part `NotCarried`, as for a single command. A bad argument refuses only
+	 * this part (`DROPPED_INVALID`), as the per-decision path drops only its decision.
+	 */
+	private fun executePart(
+		parent: RoutedDecision,
+		parts: Int,
+		command: LowLevelCommand,
+		snapshotTick: Long,
+		drainTick: Long
+	): CommitResult {
+		if (!parentTally.gateOpen(parent, parts) { shouldApply(parent.decision) }) {
+			return CommitResult.NotCarried(gateDenial(parent.decision))
+		}
+		return try {
+			commandExecutor.execute(command, snapshotTick, drainTick)
+		} catch (e: IllegalArgumentException) {
+			logger.warn(e) { "executePart: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
+			CommitResult.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
+		}
 	}
 
 	/**
