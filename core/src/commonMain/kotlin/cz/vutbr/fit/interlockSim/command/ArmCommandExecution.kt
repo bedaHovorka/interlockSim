@@ -16,6 +16,7 @@ import cz.vutbr.fit.interlockSim.ports.EnvHoldWorld
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.Train
 import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
 
@@ -32,58 +33,84 @@ class ArmCommandExecution internal constructor(
 )
 
 /**
+ * The loop callbacks one arm's command execution is built on ([armCommandExecution]); on a `ShuntingLoop` they are
+ * its own members. Grouped in one value (Issue #1580) so the factory keeps a short parameter list.
+ *
+ * @property admitTrain admits a queued train (`ShuntingLoop.approveQueuedTrain`)
+ * @property approvedTrains the loop's active trains (`ShuntingLoop.getApprovedTrains`)
+ * @property snapshotSource the loop's published snapshot (`ShuntingLoop.latestDispatchLoopSnapshot`)
+ * @property installHoldEvaluator makes the hold port the loop's hold evaluator (`loop.holdEvaluator = it`)
+ */
+class ArmLoopHooks(
+	val admitTrain: (String) -> Unit,
+	val approvedTrains: () -> List<Train>,
+	val snapshotSource: () -> DispatchLoopSnapshot,
+	val installHoldEvaluator: (TrainHoldEvaluator) -> Unit
+)
+
+/**
  * Builds the [NetworkCommandExecutor] and the hold port ([DefaultTrainLifecyclePort]) of one arm, the one place
  * every arm wiring gets them from (Issue #1582). Before it the two were assembled by hand at each wiring, and one
  * copy had drifted: the scripted twin and the lagged seam had no hold port (PR #1568).
  *
  * What every arm gets:
- * - the hold port on [actuator], reading [routeTable] for the far-side rule and [snapshotSource] for the live
- *   state at D, with its hold table per run of [env];
- * - the hold port installed as the loop's hold evaluator through [installHoldEvaluator], so the loop evaluates
- *   it at every control step;
- * - the executor on the same [actuator], admitting through [admitTrain], holding through that port, and with the
+ * - the hold port on [actuator], reading [routeTable] for the far-side rule and the [loop]'s snapshot source for
+ *   the live state at D, with its hold table per run of [env];
+ * - the hold port installed as the loop's hold evaluator through the [loop]'s hook, so the loop evaluates it at
+ *   every control step;
+ * - the executor on the same [actuator], admitting through the [loop], holding through that port, and with the
  *   fail-closed switch reader [EnvironmentSwitchConditions] of [env]: a `SetSwitch` is refused unless the switch
- *   is free.
+ *   is free;
+ * - the bound of a hold (Issue #1580): a run has one idle clock. Unless [idleWatchdogStepArmed] says that the
+ *   arm wraps its control step in the #1485 idle-work step (which then bounds the run, clause (c) of
+ *   `ShuntingLoop.hasActionableWork` counting a held train with no route), the hold port gets a hold clock
+ *   ([DefaultTrainLifecyclePort.holdClock], an [IdleWorkWatchdog] with
+ *   [IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS]): a hold table that stays non-empty for longer than the bound
+ *   ends the run with `DISPATCHER_IDLE`.
  *
  * It takes function references, not a `ShuntingLoop`, so a wiring that holds only the loop's callbacks (the
  * agent stack's `DispatchDecisionApplier` wiring) builds it the same way. On a `ShuntingLoop`:
  * ```kotlin
  * armCommandExecution(
  *     env, routeTable, actuator,
- *     admitTrain = loop::approveQueuedTrain,
- *     approvedTrains = loop::getApprovedTrains,
- *     snapshotSource = loop::latestDispatchLoopSnapshot,
- *     installHoldEvaluator = { loop.holdEvaluator = it }
+ *     ArmLoopHooks(
+ *         admitTrain = loop::approveQueuedTrain,
+ *         approvedTrains = loop::getApprovedTrains,
+ *         snapshotSource = loop::latestDispatchLoopSnapshot,
+ *         installHoldEvaluator = { loop.holdEvaluator = it }
+ *     ),
+ *     idleWatchdogStepArmed = false
  * )
  * ```
- *
- * Seam for the hold clock (#1580): a hold's bound is installed here, for every arm at once; the arm will say
- * through a new parameter whether it already wraps its control step in the idle-work watchdog step.
  *
  * Simulation thread only, like the executor and the port it builds; call it at wiring, before the first run.
  *
  * @param env the simulation context: the hold port's environment and run-end hook, and the switch reading
  * @param routeTable the #1471 route table the hold port reads (empty until a producer builds one)
  * @param actuator the network actuator the executor and the hold port share
- * @param admitTrain admits a queued train (`ShuntingLoop.approveQueuedTrain`)
- * @param approvedTrains the loop's active trains (`ShuntingLoop.getApprovedTrains`)
- * @param snapshotSource the loop's published snapshot (`ShuntingLoop.latestDispatchLoopSnapshot`)
- * @param installHoldEvaluator makes the hold port the loop's hold evaluator (`loop.holdEvaluator = it`)
+ * @param loop the loop callbacks: admission, the active trains, the published snapshot and the hold-evaluator hook
+ * @param idleWatchdogStepArmed whether the arm wraps its control step in the idle-work step
+ *   (`IdleWorkWatchdogStep`: the LLM arm, its replay and the scripted twin); `false` (the default, so an arm
+ *   that says nothing is bounded) gives the hold port its hold clock. Every arm wiring passes it explicitly.
  */
 fun armCommandExecution(
 	env: SimulationContext,
 	routeTable: RouteTable,
 	actuator: NetworkActuatorPort,
-	admitTrain: (String) -> Unit,
-	approvedTrains: () -> List<Train>,
-	snapshotSource: () -> DispatchLoopSnapshot,
-	installHoldEvaluator: (TrainHoldEvaluator) -> Unit
+	loop: ArmLoopHooks,
+	idleWatchdogStepArmed: Boolean = false
 ): ArmCommandExecution {
 	val holdPort =
-		DefaultTrainLifecyclePort(EnvHoldWorld(env, approvedTrains, actuator), snapshotSource, { routeTable }, env)
-	installHoldEvaluator(holdPort)
+		DefaultTrainLifecyclePort(
+			EnvHoldWorld(env, loop.approvedTrains, actuator),
+			loop.snapshotSource,
+			{ routeTable },
+			env
+		)
+	if (!idleWatchdogStepArmed) holdPort.holdClock = IdleWorkWatchdog(IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS)
+	loop.installHoldEvaluator(holdPort)
 	val executor =
-		NetworkCommandExecutor(actuator, admitTrain, holdPort, switchConditions = EnvironmentSwitchConditions(env))
+		NetworkCommandExecutor(actuator, loop.admitTrain, holdPort, switchConditions = EnvironmentSwitchConditions(env))
 	return ArmCommandExecution(executor, holdPort)
 }
 

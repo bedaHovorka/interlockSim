@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
@@ -196,10 +197,15 @@ private fun scriptedApplier(
 			env = context,
 			routeTable = RouteTable.EMPTY,
 			actuator = actuator,
-			admitTrain = loop::approveQueuedTrain,
-			approvedTrains = loop::getApprovedTrains,
-			snapshotSource = loop::latestDispatchLoopSnapshot,
-			installHoldEvaluator = { loop.holdEvaluator = it }
+			loop =
+				ArmLoopHooks(
+					admitTrain = loop::approveQueuedTrain,
+					approvedTrains = loop::getApprovedTrains,
+					snapshotSource = loop::latestDispatchLoopSnapshot,
+					installHoldEvaluator = { loop.holdEvaluator = it }
+				),
+			// Issue #1580: the twin's step is the idle-work step, which bounds a hold; no hold clock beside it.
+			idleWatchdogStepArmed = true
 		)
 	return DispatchDecisionApplier(
 		queue = ActuatorCommandQueue(),

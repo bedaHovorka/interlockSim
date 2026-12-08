@@ -54,10 +54,14 @@ class ArmCommandExecutionTest : KoinTestBase() {
 			env = context,
 			routeTable = RouteTable.EMPTY,
 			actuator = DefaultNetworkActuatorPort(env = context),
-			admitTrain = loop::approveQueuedTrain,
-			approvedTrains = loop::getApprovedTrains,
-			snapshotSource = loop::latestDispatchLoopSnapshot,
-			installHoldEvaluator = { loop.holdEvaluator = it }
+			loop =
+				ArmLoopHooks(
+					admitTrain = loop::approveQueuedTrain,
+					approvedTrains = loop::getApprovedTrains,
+					snapshotSource = loop::latestDispatchLoopSnapshot,
+					installHoldEvaluator = { loop.holdEvaluator = it }
+				),
+			idleWatchdogStepArmed = false
 		)
 
 	@Test

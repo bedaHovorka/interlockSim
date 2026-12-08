@@ -11,9 +11,11 @@ package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
@@ -56,9 +58,12 @@ private val logger = KotlinLogging.logger {}
  *
  * **Bounds and limits.**
  * - Stranding: an `AfterTrainClears(X, P)` hold whose X never clears P ends only when X exits; an X that was
- *   queued at install and is never admitted never ends it. The #1485 idle-work trigger catches such a run
- *   only where it is wired: the optional run watchdog of the desktop `ExampleRegistry`; neither
- *   `wireSynchronousDispatcher` nor fast-sim has one.
+ *   queued at install and is never admitted never ends it, and an `OnRelease` hold ends only by [releaseHold].
+ *   The run is bounded all the same, by one idle clock per run (Issue #1580): an arm that wraps its control step
+ *   in the #1485 idle-work step is bounded by that step (clause (c) of `ShuntingLoop.hasActionableWork` counts a
+ *   held train with no route); every other arm has a [holdClock], fed at the end of [evaluateHolds], which ends
+ *   the run with `DISPATCHER_IDLE` when the hold table stays non-empty for longer than its bound. No clock ends a
+ *   hold or gives a proceed aspect: the bound ends the run and the train stays held.
  * - No ideal-stop check (ADR §2.5, B1): a moving train under a proceed aspect is held with no check that it
  *   can still stop before the signal; the STOP is set at once and `Train.boundaryGuard` stops the train
  *   where it is.
@@ -76,7 +81,7 @@ class DefaultTrainLifecyclePort internal constructor(
 	private val world: HoldWorld,
 	private val snapshotSource: () -> DispatchLoopSnapshot,
 	private val routeTable: () -> RouteTable,
-	runs: SimulationEnvironment? = null
+	private val runs: SimulationEnvironment? = null
 ) : TrainLifecyclePort,
 	TrainHoldEvaluator {
 	/**
@@ -111,6 +116,17 @@ class DefaultTrainLifecyclePort internal constructor(
 	private val holds = LinkedHashMap<String, Hold>()
 
 	private var watching = false
+
+	/**
+	 * The hold clock of this arm (Issue #1580): an [IdleWorkWatchdog] fed at the end of every [evaluateHolds]
+	 * with `actionable` = the hold table is not empty, and no command noted into it. A table that stays non-empty
+	 * for longer than its bound ends the run through [SimulationEnvironment.endRunByWatchdog] with
+	 * [WatchdogStopCause.DISPATCHER_IDLE]; a step with an empty table clears it. `null` on an arm whose control
+	 * step is wrapped in the idle-work step, which bounds the run instead (one idle clock per run). Installed by
+	 * the arm's factory (`armCommandExecution`) before the first run. The feed reads and writes no kernel state.
+	 */
+	var holdClock: IdleWorkWatchdog? = null
+		internal set
 
 	/** Whether [trainId] is held now. */
 	fun isHeld(trainId: String): Boolean = trainId in holds
@@ -155,13 +171,31 @@ class DefaultTrainLifecyclePort internal constructor(
 	}
 
 	override fun evaluateHolds() {
-		if (holds.isEmpty()) return
-		// A plain loop: isDue updates the hold's latch and its forTrainSeen flag, so the side effect stays visible.
-		val due = mutableListOf<String>()
-		for ((train, hold) in holds) {
-			if (!world.isActive(train) || isDue(hold)) due += train
+		if (holds.isNotEmpty()) {
+			// A plain loop: isDue updates the hold's latch and its forTrainSeen flag, so the side effect stays
+			// visible.
+			val due = mutableListOf<String>()
+			for ((train, hold) in holds) {
+				if (!world.isActive(train) || isDue(hold)) due += train
+			}
+			due.forEach(::end)
 		}
-		due.forEach(::end)
+		feedHoldClock()
+	}
+
+	/**
+	 * Feeds the [holdClock] after the holds of this step are evaluated (Issue #1580). With no clock, nothing; with
+	 * an empty table, the clock is cleared and nothing else happens.
+	 */
+	private fun feedHoldClock() {
+		val clock = holdClock ?: return
+		if (clock.atControlStep(world.simTime(), actionable = holds.isNotEmpty(), manualMode = false)) {
+			logger.warn {
+				"The hold clock ends the run at t=${world.simTime()}: the hold table stayed non-empty for longer than " +
+					"${clock.boundSimSeconds} s of simulated time; held: ${holds.keys.joinToString()}"
+			}
+			runs?.endRunByWatchdog(WatchdogStopCause.DISPATCHER_IDLE)
+		}
 	}
 
 	override fun hasHeldTrainWithoutRoute(): Boolean =
@@ -213,6 +247,7 @@ class DefaultTrainLifecyclePort internal constructor(
 	 */
 	internal fun forgetRun() {
 		holds.clear()
+		holdClock?.reset()
 		if (watching) {
 			world.stopWatchingOccupations()
 			watching = false
