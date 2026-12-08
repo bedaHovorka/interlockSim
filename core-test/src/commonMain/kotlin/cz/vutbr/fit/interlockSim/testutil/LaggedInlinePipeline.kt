@@ -11,14 +11,13 @@ package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
-import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandExecutor
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
-import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.command.translate.TranslationRefusal
 import cz.vutbr.fit.interlockSim.context.SimulationContext
@@ -106,20 +105,19 @@ fun wireLaggedCommandSource(
 ): LaggedInlinePipeline {
 	val perception = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)
 	val actuator = DefaultNetworkActuatorPort(env = env)
-	// Issue #1483: the hold port on the same actuator, evaluated by the loop, as the inline wiring has it.
-	val lifecyclePort = DefaultTrainLifecyclePort(env, loop, { routeTable }, actuator)
-	loop.holdEvaluator = lifecyclePort
-	val pipeline =
-		LaggedInlinePipeline(
-			lag,
-			routeTable,
-			NetworkCommandExecutor(
-				actuator,
-				loop::approveQueuedTrain,
-				lifecyclePort,
-				switchConditions = EnvironmentSwitchConditions(env)
-			)
+	// Issue #1483: the hold port on the same actuator, evaluated by the loop, as the inline wiring has it; built
+	// with the executor by the shared factory (Issue #1582).
+	val execution =
+		armCommandExecution(
+			env = env,
+			routeTable = routeTable,
+			actuator = actuator,
+			admitTrain = loop::approveQueuedTrain,
+			approvedTrains = loop::getApprovedTrains,
+			snapshotSource = loop::latestDispatchLoopSnapshot,
+			installHoldEvaluator = { loop.holdEvaluator = it }
 		)
+	val pipeline = LaggedInlinePipeline(lag, routeTable, execution.executor)
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener =
 		ControlStepListener {
