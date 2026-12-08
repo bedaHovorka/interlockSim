@@ -9,13 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
@@ -36,13 +37,13 @@ import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
 import cz.vutbr.fit.interlockSim.testutil.scriptedRailwayOutcome
+import cz.vutbr.fit.interlockSim.testutil.toDispatchDecision
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -61,8 +62,10 @@ class ScriptedQueueRun(
 /**
  * The small adapter of Issue #1479 that feeds a [ScriptedPlanner] into today's [ActuatorCommandQueue],
  * runs `shuntingLoop` on [context] until [endTime] and records the run. It lives in the test sources
- * of `:dispatcher-agent` because `:core-test` must not depend on this module; #1478 re-points it to
- * the high-level queue.
+ * of `:dispatcher-agent` because `:core-test` must not depend on this module. Since #1478 the planner
+ * writes [HighLevelCommand]s; until the translator of #1480 runs, the adapter posts them as today's
+ * decisions through the test-only bridge `toDispatchDecision`. #1480 wires the source into the
+ * translator and the low-level queue instead.
  *
  * Inline, as ADR part 1 §3.4 of #1474 rules for CI twins: in each control step, on the simulation
  * thread, after the tick's observation is published, it calls the planner once with that
@@ -75,10 +78,13 @@ class ScriptedQueueRun(
  *   command is never unattributed; a script that returns one command reference twice in a tick
  *   fails the run ([requireDistinctCommandReferences]), since the map keys commands by reference;
  * - each control step is one tick ([scriptedTickOutcome]): [TickOutcome.LLM_ACTIONS] when the
- *   planner wrote at least one command other than `NoAction`, [TickOutcome.LLM_NO_OP] when it wrote
- *   nothing or only `NoAction` (a scripted silence is an explicit decision to do nothing, counted
- *   under the `NO_OP` silent-cycle cause). After #1478 the two become distinct:
- *   an explicit `NoOp` command maps to `NO_OP` and an empty list maps to `EMPTY_PLAN`;
+ *   planner wrote at least one command other than `NoOp`, [TickOutcome.LLM_NO_OP] when it wrote
+ *   nothing or only `NoOp` (a scripted silence is an explicit decision to do nothing, counted
+ *   under the `NO_OP` silent-cycle cause). The two are not distinct yet: an empty list and a
+ *   `NoOp`-only list both record as `LLM_NO_OP` today, and `EMPTY_PLAN` is fed only by unparseable
+ *   or unrepairable LLM outputs and the `LLM_SILENT_*` outcomes, never by a scripted tick. The
+ *   `NO_OP`/`EMPTY_PLAN` split is owned by #1480, when the translator wires the planner to the
+ *   low-level queue;
  * - the run-level command source is [CommandSourceKind.SCRIPTED] with the script name;
  * - the run end ([finishScriptedRun]) mirrors production: the measured railway outcome and the
  *   counted automatics are recorded before the snapshot freezes, and the end cause follows the run
@@ -211,7 +217,7 @@ internal class ScriptedControlStep(
 		queue.advanceCorrelationCycle()
 		val commands = planner.commandsAt(observation)
 		requireDistinctCommandReferences(commands, planner.name, observation.tick)
-		check(queue.postAll(commands, ActionAuthor.LLM, "script ${planner.name}")) {
+		check(queue.postAll(commands.map { it.toDispatchDecision() }, ActionAuthor.LLM, "script ${planner.name}")) {
 			"The command queue refused the scripted commands of tick ${observation.tick}"
 		}
 		recorder.onTick(TickRecord(scriptedTickOutcome(commands), simTime = observation.snapshot.simTime))
@@ -222,26 +228,28 @@ internal class ScriptedControlStep(
 
 /**
  * The tick outcome the adapter records for the [commands] of one control step:
- * [TickOutcome.LLM_ACTIONS] when at least one of them is not [DispatchDecision.NoAction], and
- * [TickOutcome.LLM_NO_OP] when there is none or only `NoAction`. The applier applies and records
- * nothing for a `NoAction`, so a tick of only `NoAction` is the explicit no_op of ADR part 1b.1.
+ * [TickOutcome.LLM_ACTIONS] when at least one of them is not a [HighLevelCommand.NoOp], and
+ * [TickOutcome.LLM_NO_OP] when there is none or only `NoOp`. A `NoOp` becomes today's `NoAction`, which
+ * the applier applies and records nothing for, so a tick of only `NoOp` is the explicit no_op of ADR
+ * part 1b.1.
  */
-internal fun scriptedTickOutcome(commands: List<DispatchDecision>): TickOutcome =
-	if (commands.any { it !is DispatchDecision.NoAction }) TickOutcome.LLM_ACTIONS else TickOutcome.LLM_NO_OP
+internal fun scriptedTickOutcome(commands: List<HighLevelCommand>): TickOutcome =
+	if (commands.any { it !is HighLevelCommand.NoOp }) TickOutcome.LLM_ACTIONS else TickOutcome.LLM_NO_OP
 
 /**
- * Fails the run when [commands] hold one command reference more than once ([DispatchDecision.NoAction]
- * exempt). [CommandCorrelationMap] keys commands by reference and drops an entry when the command is
- * applied, so the repeat would be applied without an author and counted as unattributed although
- * the script posted it as `LLM`. `NoAction` is a single object and is never recorded as an action.
+ * Fails the run when [commands] hold one command reference more than once ([HighLevelCommand.NoOp]
+ * exempt). The rule of #1479 for scripts stays: [CommandCorrelationMap] keys commands by reference and
+ * drops an entry when the command is applied, so a repeated reference posted as is would be applied
+ * without an author and counted as unattributed although the script posted it as `LLM`. A `NoOp` is
+ * never recorded as an action.
  */
 internal fun requireDistinctCommandReferences(
-	commands: List<DispatchDecision>,
+	commands: List<HighLevelCommand>,
 	scriptName: String,
 	tick: Long
 ) {
-	val seen: MutableSet<DispatchDecision> = Collections.newSetFromMap(IdentityHashMap())
-	val repeated = commands.filter { it !is DispatchDecision.NoAction && !seen.add(it) }
+	val seen: MutableSet<HighLevelCommand> = Collections.newSetFromMap(IdentityHashMap())
+	val repeated = commands.filter { it !is HighLevelCommand.NoOp && !seen.add(it) }
 	check(repeated.isEmpty()) {
 		"Script '$scriptName' returned the same ${repeated.first()::class.simpleName} instance more than once at " +
 			"tick $tick: the command queue correlates commands by reference, so the repeat would be applied " +

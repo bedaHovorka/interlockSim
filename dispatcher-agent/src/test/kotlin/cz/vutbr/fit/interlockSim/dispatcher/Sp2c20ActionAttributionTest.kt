@@ -23,7 +23,7 @@ import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import ch.qos.logback.classic.Level
 import ch.qos.logback.core.read.ListAppender
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AttributedAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore
 import cz.vutbr.fit.interlockSim.dispatcher.agents.TickRecord

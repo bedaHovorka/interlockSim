@@ -5,9 +5,9 @@
  *
  * Railway Interlocking Simulator
  */
-package cz.vutbr.fit.interlockSim.ports
+package cz.vutbr.fit.interlockSim.command
 
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 
 /**
  * A source of a run's high-level commands that is called inline, once per control tick
@@ -24,16 +24,16 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
  * - The source names no author. Whoever feeds its commands to a queue writes author `LLM` for
  *   them, never a default (ruling Q2 of #1474), and records the run-level `commandSource`.
  *
- * ## Command type until #1478
+ * ## Command type and package
  *
- * The returned type is today's [DispatchDecision], because the high-level vocabulary
- * (`HighLevelCommand`, ADR part 2 §2.7 of #1486) and its translator do not exist yet and the
- * commands are fed into today's `ActuatorCommandQueue`. #1478 re-points this interface to
- * `HighLevelCommand` and decides its final package, next to `ActionAuthor`; the name stays.
+ * The commands are [HighLevelCommand]s (ADR part 2 §2.7). #1478 moved this interface from `ports` to
+ * the `command` package, next to [ActionAuthor] and the command types, and re-typed it from
+ * `DispatchDecision`. Its list goes to the translator directly, with no high-level hand-off (#1480
+ * wires that).
  *
  * @since Issue #1479 (Goal 9B SP5.6)
  */
 fun interface HighLevelCommandSource {
 	/** The commands of the control tick [observation] was published on, in the order to apply them. */
-	fun commandsAt(observation: DispatchLoopSnapshot): List<DispatchDecision>
+	fun commandsAt(observation: DispatchLoopSnapshot): List<HighLevelCommand>
 }

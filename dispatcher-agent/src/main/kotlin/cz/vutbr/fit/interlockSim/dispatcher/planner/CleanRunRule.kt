@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 
 /**
  * The clean-run rule of Goal 9B (Issue #1476; rulings Q1 and Q2 of #1475), word for word:
@@ -47,7 +47,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
  * ## Decided here: open point O3 of #1475
  *
  * - The counter key names of C1-C15: [CountedAutomatic] for the rows without an action path, the
- *   [cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor] names for the rest.
+ *   [cz.vutbr.fit.interlockSim.command.ActionAuthor] names for the rest.
  * - Whether `LLM_EXCEPTION` and the open-breaker skip become silent-cycle causes after #1413: **decided in
  *   #1413.** Until #1413 both run the rule fallback, so their cycles are counted under `RULE_FALLBACK`
  *   (C8) and are not silent. #1413 adds the causes to [SilentCycleCause] if its cycles become silent.

@@ -16,8 +16,8 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionCandidateEnumerator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AffordanceAnnotator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AttributedAction

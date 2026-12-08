@@ -14,9 +14,9 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isZero
 import ch.qos.logback.classic.Level
 import ch.qos.logback.core.read.ListAppender
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import org.junit.jupiter.api.DisplayName

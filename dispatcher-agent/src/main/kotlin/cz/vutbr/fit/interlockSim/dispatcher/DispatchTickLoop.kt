@@ -9,8 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AffordanceAnnotator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AttributedAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore
@@ -111,7 +111,7 @@ import java.util.concurrent.atomic.AtomicLong
  *   [RunOutcome.Failed] after [threshold][TerminalFallbackGuard.threshold] consecutive
  *   [ActionAuthor.TIMEOUT_NOOP] ticks. Defaults to a fresh guard.
  * @param fallbackEmission Optional emission strategy to activate after [fallbackGuard] engages.
- *   Typically [RuleBasedEmissionStrategy] with [cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor.RULE_FALLBACK]
+ *   Typically [RuleBasedEmissionStrategy] with [cz.vutbr.fit.interlockSim.command.ActionAuthor.RULE_FALLBACK]
  *   so that post-engagement actions are distinguishable and the simulation can reach a terminating
  *   state for inspection. When `null`, the original [emission] continues after engagement.
  * @param controller Pacing controller for pause/step and wall-clock throttling.

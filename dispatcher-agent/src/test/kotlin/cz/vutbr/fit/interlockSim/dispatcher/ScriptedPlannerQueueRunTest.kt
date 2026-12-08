@@ -23,9 +23,10 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isZero
 import assertk.assertions.messageContains
 import assertk.assertions.prop
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
@@ -43,7 +44,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.wireScriptedThroughQueue
 import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
@@ -259,7 +259,7 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		val planner =
 			ScriptedPlanner.ruleDriven("repeated-reference") { observation, trains ->
 				if (observation.tick == ADMISSION_TICK) {
-					DispatchDecision.ApproveTrain(trains.nameOf(1)).let { listOf(it, it) }
+					HighLevelCommand.ApproveTrain(trains.nameOf(1)).let { listOf(it, it) }
 				} else {
 					emptyList()
 				}
@@ -273,9 +273,10 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
-	fun `a repeated NoAction is not a repeated command`() {
-		val noActionTwice = listOf(DispatchDecision.NoAction, DispatchDecision.NoAction)
-		val run = run(ScriptedPlanner.ruleDriven("no-action-twice") { _, _ -> noActionTwice })
+	fun `a repeated NoOp is not a repeated command`() {
+		val noOp = HighLevelCommand.NoOp()
+		val noOpTwice = listOf(noOp, noOp)
+		val run = run(ScriptedPlanner.ruleDriven("no-op-twice") { _, _ -> noOpTwice })
 
 		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isZero()
 		assertThat(run.snapshot.silentCyclesByCause?.get(SilentCycleCause.NO_OP.name), name = "no_op cycles")
@@ -288,7 +289,7 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 			ScriptedPlanner.ruleDriven("equal-distinct") { observation, trains ->
 				if (observation.tick == ADMISSION_TICK) {
 					// Two instances with equal values: the second is refused or a no-op, but attributed.
-					listOf(DispatchDecision.ApproveTrain(trains.nameOf(1)), DispatchDecision.ApproveTrain(trains.nameOf(1)))
+					listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)), HighLevelCommand.ApproveTrain(trains.nameOf(1)))
 				} else {
 					emptyList()
 				}
@@ -317,11 +318,11 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 			.messageContains("Train number $LATE_ORDINAL has not been generated yet")
 	}
 
-	// ── A tick of only NoAction is an explicit no_op (PR #1522 review) ─────────────
+	// ── A tick of only NoOp is an explicit no_op (PR #1522 review) ─────────────────
 
 	@Test
-	fun `a rule-driven script of only NoAction is counted as no_op silent cycles`() {
-		val run = run(ScriptedPlanner.ruleDriven("explicit-no-op") { _, _ -> listOf(DispatchDecision.NoAction) })
+	fun `a rule-driven script of only NoOp is counted as no_op silent cycles`() {
+		val run = run(ScriptedPlanner.ruleDriven("explicit-no-op") { _, _ -> listOf(HighLevelCommand.NoOp()) })
 
 		assertThat(run.snapshot.silentCyclesByCause?.get(SilentCycleCause.NO_OP.name), name = "no_op cycles")
 			.isEqualTo(run.controlTicks)

@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AttributedAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EmissionStrategy
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig

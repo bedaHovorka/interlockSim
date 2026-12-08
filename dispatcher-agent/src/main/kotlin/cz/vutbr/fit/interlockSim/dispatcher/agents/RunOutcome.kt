@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+
 /**
  * Machine-readable reason for a [RunOutcome.Failed] outcome (SP2c.5, Issue #828).
  *
