@@ -1,0 +1,76 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B (#1482): test (a), the scripted record and replay on shuntingLoop.
+ */
+package cz.vutbr.fit.interlockSim.command.replay
+
+import assertk.assertThat
+import assertk.assertions.isEqualTo
+import assertk.assertions.isGreaterThan
+import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotEqualTo
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
+import cz.vutbr.fit.interlockSim.testutil.LaggedReplayRuns
+import cz.vutbr.fit.interlockSim.testutil.NetworkResources
+import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
+import org.koin.core.component.get
+import kotlin.test.Test
+
+/**
+ * Test (a) of Issue #1482: the scripted source of #1479 drives `shuntingLoop` inline (O = N = D), the run is
+ * recorded, and a replay with no dispatcher thread gives a byte-equal railway outcome, 50 times (the repeat cap of
+ * a non-heavy test). commonTest, so linuxX64 runs it too; every record and replay runs on the test thread, one
+ * after the other (kDisco F7).
+ */
+class ScriptedRecordReplayByteEqualTest : CommonKoinTestBase() {
+	private val runs =
+		LaggedReplayRuns(
+			newContext = { CommonTestFixtures.parseSimulationContext(NetworkResources.VYHYBNA_XML, get()).tracked() },
+			networkXml = NetworkResources.VYHYBNA_XML
+		)
+
+	@Test
+	fun `a scripted shuntingLoop run replays byte-equal 50 times`() {
+		repeat(REPEATS) { attempt ->
+			val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+
+			val verdict = runs.replay(recording)
+
+			assertThat(verdict, name = "verdict of attempt $attempt").isInstanceOf(ReplayVerdict.Equal::class)
+			assertThat(recording.commands.size, name = "recorded commands").isEqualTo(SCRIPTED_COMMANDS)
+			assertThat(recording.outcome.exits.size, name = "recorded exits").isEqualTo(2)
+			assertThat(recording.outcome.events.size, name = "recorded events").isGreaterThan(SCRIPTED_COMMANDS)
+		}
+	}
+
+	@Test
+	fun `every recorded command of an inline run has O equal N equal D`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+
+		recording.commands.forEach {
+			assertThat(it.drainLagFromObservation, name = "D - O of seq ${it.seq}").isEqualTo(0L)
+			assertThat(it.drainLagFromSnapshot, name = "D - N of seq ${it.seq}").isEqualTo(0L)
+		}
+		assertThat(recording.commands.map { it.seq }).isEqualTo(recording.commands.indices.map { it.toLong() })
+	}
+
+	@Test
+	fun `two recordings in one process name their trains differently and still compare equal`() {
+		val first = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val second = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+
+		assertThat(second.trains.first(), name = "process-wide names").isNotEqualTo(first.trains.first())
+		assertThat(ReplayComparator.firstDifference(first.outcome, second.outcome), name = "difference").isEqualTo(null)
+	}
+
+	private companion object {
+		const val REPEATS = 50
+		const val SCRIPTED_COMMANDS = 6
+	}
+}

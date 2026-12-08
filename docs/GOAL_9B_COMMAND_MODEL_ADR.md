@@ -657,6 +657,51 @@ changes and are not listed here.
   `ActuatorCommandQueue` (`LlmExamplesLeaveActuatorCommandQueueTest`).
 - **#1482:** the command-stream fields (seq, cycle id, O, N, D), the `emergencyPostedTick` stream field and the
   definition of byte-equal.
+  *As built (#1482):*
+  - **Record.** The replay package is `cz.vutbr.fit.interlockSim.command.replay` (`:core` commonMain). Per drained
+    command a `RecordedCommand` holds seq, cycle id, O, N, D, author, parent position, the high-level parent, the
+    low-level command and the result word. The routed path stamps the parent with the command
+    (`CommandStamp.parent`), and `CommandStreamCapture` freezes each run on the simulation thread at its `RunEnded`
+    (the event log, the stamps and the undrained cycles, then the log is cleared for the next run of the context); a
+    run-end finalizer only takes the frozen run, and a GUI manual stop waits for it off the EDT. Run JSON
+    schema 22 adds `commandStream` (keys `seq`, `cycleId`, `observedAt`, `snapshotAt`, `drainedAt`, the commands as
+    `CommandCodec` tokens, the header and the outcome), `drainLagDnDistribution`, `drainLagDoDistribution` and the
+    cycle counters `cyclesPartial`, `cyclesRefused`, `cyclesStale`, `cyclesUndrained`, `cyclesTimedOut`. All are
+    `null` for a run without the routing thread. `emergencyPostedTick` has no producer before #1484 and is not
+    written; #1484 adds it to the stream.
+  - **Header.** `ReplayHeader`: schema version, the build (`BuildIdentity.build`: the application jar's
+    `Implementation-Version` and `Build-Commit`, or `development` from the build tree), the platform
+    (`BuildIdentity.platform`: JVM or native, operating system, architecture), `KDISCO_VERSION` (held equal to
+    `gradle.properties` by `KdiscoVersionTripwireTest`), generator seed, `Generator.DT_MAX`, the network file hash
+    (64-bit FNV-1a of the XML text), the control step (2.0 simulated s) and K. `firstMismatch` checks every field
+    before a replay starts; a mismatch refuses with an English message that names the field and both values, and
+    nothing is compared. The build pin is exact only for a build made with a commit identity (a jar built from a
+    clean git checkout, or with `-PbuildCommit=<sha>`, which pins a build made without a git checkout, for example
+    in an image; the repository's Dockerfile does not pass it yet, so its images stay unpinned, `1.0+unknown`, and
+    carry the caveat). A build-tree run (`development`), an `unknown` commit and a
+    `+dirty` tree are unpinned (`ReplayHeader.isPinnedBuild`): they are not refused, and a "different" verdict of
+    such a build carries a caveat that the difference may come from different code. Not in the header: a non-default
+    `idleBoundSimSeconds` (a recording made with another idle bound replays "different").
+  - **Replay.** `CommandStreamReplayer` keeps the last K + 1 published snapshots (`SnapshotRingBuffer`). At D it
+    translates each recorded parent again, one by one as the routing thread does, against snapshot N. A stale
+    batch is posted from its recorded low-level commands and refused from N and D. Train names are mapped by
+    generation ordinal. A snapshot N missing from the buffer stops the replay with `ReplayFailure.MissingSnapshot`;
+    the replay never falls back to live state. `RoutedReplayFeeder` feeds the LLM arm's own applier, so
+    the routed drain, the sweeper and the idle-work trigger run as in the live run. The CLI mode is
+    `java -jar interlockSim.jar replay <run.json>`: exit code 0 byte-equal, 1 different, 2 refused. Refused also
+    covers a stream that does not convert (an unknown token, author or event kind, a truncated or overlong token
+    list) and a run stopped from outside before its end time (a manual stop, a wall-clock kill, a crash, the
+    engine-liveness watchdog), which a replay to the requested end time can never reproduce. A recording whose
+    dispatcher mode left AUTO (sampled at every control step and commit: an operator switch to MANUAL or SEMI_AUTO)
+    is refused too, since the replay runs in AUTO with no approver; so is a recording that does not say.
+  - **Byte-equal.** Equal `RailwayEventLog` lists `(simTime, kind, train, element, result)`. The kinds are enter,
+    exit, reserve, release, expiry, track-section enter and clear, signal aspect, switch move, and each drained
+    command as commit or deny with its typed reason. Also equal: the run record's railway figures (the end cause and
+    end time included, the performance row excluded), the per-train exit InOut and time, and the drained commands
+    per author. Trains are named `T<n>` by generation order. `simTime` is compared exactly, and
+    `ReplayComparator` reports the first difference by section, index and field. Author counters count drained
+    commands; a translator refusal at N (no command reaches the drain) is not replayed. No V1 command of today's
+    routed path is refused there.
 - **#1483:** the removal of `ActuatorCommandQueue` and the `Goal9C7ArchitectureTest` rename.
 - **#1484:** the drain order (emergency queue first, at every drain) and the five emergency tests of §4.
 - **#1485:** the margin, the grace period and the end-run mechanism, under the injected-seam rule (§7).

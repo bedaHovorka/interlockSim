@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 
 /**
@@ -24,6 +25,8 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
  * @property drainTick D, the tick of the drain that took the command
  * @property command the command
  * @property result what came of it; a `STALE_SNAPSHOT` refusal when D − N exceeded K
+ * @property parent the high-level command [command] was translated from (Issue #1482): what a replay translates
+ *   again at D against snapshot N; `null` only for a command whose parent decision has no command form
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 data class CommandStamp(
@@ -33,7 +36,8 @@ data class CommandStamp(
 	val snapshotTick: Long,
 	val drainTick: Long,
 	val command: LowLevelCommand,
-	val result: CommitResult
+	val result: CommitResult,
+	val parent: HighLevelCommand? = null
 )
 
 /**
@@ -46,8 +50,11 @@ class CommandStampLog {
 	private val lock = Any()
 	private val recorded = mutableListOf<CommandStamp>()
 
-	/** Simulation thread: stamps [commit] with the next seq and keeps it. */
-	fun record(commit: CommandCommit): CommandStamp =
+	/** Simulation thread: stamps [commit], translated from [parent], with the next seq and keeps it. */
+	fun record(
+		commit: CommandCommit,
+		parent: HighLevelCommand? = null
+	): CommandStamp =
 		synchronized(lock) {
 			val stamp =
 				CommandStamp(
@@ -57,7 +64,8 @@ class CommandStampLog {
 					snapshotTick = commit.snapshotTick,
 					drainTick = commit.drainTick,
 					command = commit.command,
-					result = commit.result
+					result = commit.result,
+					parent = parent
 				)
 			recorded += stamp
 			stamp

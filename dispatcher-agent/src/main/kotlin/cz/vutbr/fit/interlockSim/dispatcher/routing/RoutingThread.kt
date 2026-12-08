@@ -128,6 +128,13 @@ class RoutingThread(
 	/** The number of batches whose routing threw; each was refused whole (see the class KDoc). */
 	val failureCount: Long get() = failures.get()
 
+	/**
+	 * The cycles of this run not drained (Issue #1482, fix round 1): handed over and not yet posted (the batch in
+	 * this thread's hands included), plus the batches posted to the low-level queue and not yet drained. Read it
+	 * on the simulation thread, which drains the queue.
+	 */
+	fun undrainedCycles(): Int = inbox.undrained(queue::pendingBatches)
+
 	/** Whether the thread was started and has not ended yet. */
 	val isAlive: Boolean get() = synchronized(lock) { worker?.isAlive == true }
 
@@ -170,6 +177,7 @@ class RoutingThread(
 		val registered = mutableListOf<LowLevelCommand>()
 		val refusedEntries = mutableSetOf<Int>()
 		var posted = false
+		var settled = false
 	}
 
 	/**
@@ -184,8 +192,10 @@ class RoutingThread(
 		try {
 			route(batch, progress)
 		} catch (e: InterruptedException) {
+			// Interrupted by close(): the batch in hand is dropped and stays outstanding, counted as undrained.
 			throw e
 		} catch (e: Throwable) {
+			if (!progress.settled) inbox.settle()
 			failures.incrementAndGet()
 			lastFailure = e
 			logger.error(e) {
@@ -246,10 +256,13 @@ class RoutingThread(
 		val lowLevel = LowLevelBatch(batch.cycleId, batch.observedTick, snapshot.tick, commands)
 		translated.incrementAndGet()
 		hooks.beforePost(lowLevel)
-		if (commands.isNotEmpty()) {
-			queue.post(lowLevel)
-			progress.posted = true
+		inbox.settle {
+			if (commands.isNotEmpty()) {
+				queue.post(lowLevel)
+				progress.posted = true
+			}
 		}
+		progress.settled = true
 		hooks.afterPost(lowLevel)
 	}
 

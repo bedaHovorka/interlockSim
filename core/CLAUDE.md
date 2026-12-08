@@ -130,7 +130,9 @@ core/src/
 │   ├── command/       - Goal 9B command model: `HighLevelCommand`, `LowLevelCommand`, `HoldRelease`,
 │   │                    `ActionAuthor`, `HighLevelCommandSource`, the low-level queue (Issue #1478), its
 │   │                    drain and executor, the inline pipeline (#1480); command/translate - the translator
-│   │                    (#1480; reads only the snapshot, the route table and the commands)
+│   │                    (#1480; reads only the snapshot, the route table and the commands);
+│   │                    command/replay - record and replay of the command stream (#1482: header,
+│   │                    canonical railway event log, ring buffer, replayer, comparator)
 │   ├── context/       - Context management and factories (+ context/navigation)
 │   ├── di/            - Koin modules
 │   ├── domain/        - Domain value types

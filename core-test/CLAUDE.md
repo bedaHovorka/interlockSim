@@ -37,7 +37,8 @@ tripwire of Issue #1011 (see Contents).
   `HighLevelCommandSource` CI twin of Issue #1479: fixed-list, rule-driven and silent modes;
   trains addressed by generation ordinal; it writes `HighLevelCommand`s, which go to the translator
   directly since #1480, through `wireInlineCommandSource` in `:core`), `LaggedInlinePipeline` (the
-  test-only lagged inline translator of ADR part 1 §6, #1480: translate at N, drain at D = N + m), and others.
+  test-only lagged inline translator of ADR part 1 §6, #1480: translate at N, drain at D = N + m),
+  `LaggedReplayRuns` (record a lagged run and replay it with no dispatcher thread, Issue #1482), and others.
 - `src/jvmMain/kotlin/.../testutil/` — JVM-only helpers (`TestFixtures`,
   `NavigationDecoratingContext`, `FirstTrainOwnershipConflict` (holds one train in an
   ownership-conflict wait, Issues #943/#1244), `TrainErrorStopMessages` (the `Train`

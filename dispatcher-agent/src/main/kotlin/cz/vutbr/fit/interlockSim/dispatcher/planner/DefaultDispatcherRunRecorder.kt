@@ -10,6 +10,8 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamFigures
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
@@ -233,6 +235,9 @@ class DefaultDispatcherRunRecorder(
 	// Issue #1476: null until recorded; the snapshot then derives the source from the arm and model.
 	private val commandSource = AtomicReference<CommandSource?>(null)
 
+	// Issue #1482: the routed path's command stream and the cycles it left undrained, recorded once at run end.
+	private val recordedCommandStream = AtomicReference<Pair<CommandStreamRecording, Long>?>(null)
+
 	// Correlation tick indices of the silent non-idle cycles (Issue #1365): written on the driver
 	// thread by onTick, read on the sim thread by onActionOutcome. One entry per such cycle.
 	private val silentNonIdleCycleIndices: MutableSet<Long> = ConcurrentHashMap.newKeySet()
@@ -411,6 +416,13 @@ class DefaultDispatcherRunRecorder(
 
 	override fun recordCommandSource(source: CommandSource) {
 		commandSource.set(source)
+	}
+
+	override fun recordCommandStream(
+		recording: CommandStreamRecording,
+		undrainedCycles: Long
+	) {
+		recordedCommandStream.set(recording to undrainedCycles)
 	}
 
 	override fun snapshot(): DispatcherRunSnapshot {
@@ -641,7 +653,26 @@ class DefaultDispatcherRunRecorder(
 			commandSource = commandSource.get() ?: CommandSource.forArm(arm, params.model),
 			countedAutomatics = counted,
 			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause)
-		).withDenialFigures()
+		).withDenialFigures().withCommandStream()
+	}
+
+	/**
+	 * [this] with the recorded command stream (Issue #1482) and its figures: the D − N and D − O distributions and
+	 * the cycle counters. Unchanged (every key `null`) for a run that recorded no stream.
+	 */
+	private fun DispatcherRunSnapshot.withCommandStream(): DispatcherRunSnapshot {
+		val (recording, undrained) = recordedCommandStream.get() ?: return this
+		val figures = CommandStreamFigures.of(recording.commands)
+		return copy(
+			drainLagDnDistribution = figures.drainLagDn.mapKeys { it.key.toString() },
+			drainLagDoDistribution = figures.drainLagDo.mapKeys { it.key.toString() },
+			cyclesPartial = figures.cyclesPartial,
+			cyclesRefused = figures.cyclesRefused,
+			cyclesStale = figures.cyclesStale,
+			cyclesUndrained = undrained,
+			cyclesTimedOut = timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L,
+			commandStream = CommandStreamRecord.of(recording)
+		)
 	}
 
 	/**
