@@ -11,8 +11,9 @@ package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
+import cz.vutbr.fit.interlockSim.context.navigation.clearSemaphoreForRoute
 import cz.vutbr.fit.interlockSim.context.navigation.extractUniqueBlocks
-import cz.vutbr.fit.interlockSim.context.navigation.semaphoreFacesNextBlockOrOpen
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
@@ -23,6 +24,9 @@ import cz.vutbr.fit.interlockSim.sim.events.BlockEvent
 import cz.vutbr.fit.interlockSim.sim.events.BlockEventListener
 import cz.vutbr.fit.interlockSim.sim.separatorName
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * What [DefaultTrainLifecyclePort] reads and writes of the live railway, on the simulation thread. A point is
@@ -78,8 +82,10 @@ internal interface HoldWorld {
 	 * A train that has passed [signal] can still hold such a path (it occupies the blocks beyond), so this must
 	 * be asked only while [signal] is still ahead of the train: the caller checks [holdSignalOf] first.
 	 *
-	 * The aspect rule is composed from the same pieces as the route-start code of `RouteSignalConfigurator`, not
-	 * called from it: keep the two in step.
+	 * The aspect is a new clearing of the signal by the one rule route setting uses (`clearSemaphoreForRoute`,
+	 * Issue #1578), never the aspect it showed before the hold. That rule's strict facing lookup can fail (a first
+	 * block that does not bound [signal]); this runs on the simulation thread, so it then fails closed: [signal]
+	 * stays at STOP, a WARN is logged and the result is `false`, the run goes on.
 	 *
 	 * @return whether [signal] shows a proceed aspect for [train] afterwards
 	 */
@@ -177,10 +183,9 @@ internal class EnvHoldWorld(
 		allBlocks.any { it.getState() == TrackFacility.State.RESERVED && it.trainName == train }
 
 	/**
-	 * The route-start rule of `RouteSignalConfigurator.configureStartSignal`, composed from the same shared
-	 * pieces: the facing test [semaphoreFacesNextBlockOrOpen], the aspect of
-	 * [SimulationEnvironment.configureSemaphoreSignal] for the path's first block (its speed limit from the
-	 * signal) and the cleared-signal ledger entry (the actuator's attributed `setSignalAspect`, which records
+	 * The route clearing rule of `RouteSignalConfigurator`, called, not composed: [clearSemaphoreForRoute] for the
+	 * path's first block (the facing check and the aspect of [SimulationEnvironment.configureSemaphoreSignal], its
+	 * speed limit from the block; Issue #1578), then the cleared-signal ledger entry (the actuator's attributed `setSignalAspect`, which records
 	 * through `PathReservationService.recordExternalClearedSemaphore` into the same ledger the configurator
 	 * writes). The path is the one the train itself would follow from the signal
 	 * (`TrainNavigationService.findReservedPathForTrain`): every block of it reserved for the train, up to the
@@ -194,12 +199,43 @@ internal class EnvHoldWorld(
 		val navigation = env.getRoutingServices().getTrainNavigationService()
 		val path = (navigation.findReservedPathForTrain(train, semaphore) as? PathResult.Available)?.path ?: return false
 		val firstBlock = extractUniqueBlocks(path.filterIsInstance<TrackSection>()).firstOrNull() ?: return false
-		if (!semaphoreFacesNextBlockOrOpen(env, semaphore, firstBlock)) return false
-		env.configureSemaphoreSignal(semaphore, firstBlock)
+		if (!clearFailClosed(train, semaphore, firstBlock)) return false
 		val aspect = semaphore.signal
 		// The attributed write of the aspect just set changes nothing on the signal (its direction stays) and
 		// records it as cleared for the train in the ledger.
 		return aspect.isAllowing() && actuator.setSignalAspect(signal, aspect, train)
+	}
+
+	/**
+	 * [clearSemaphoreForRoute], failing closed when its strict facing lookup cannot resolve: `false` and a WARN,
+	 * [semaphore] left as it is (STOP), instead of an exception on the simulation thread (Issue #1578).
+	 */
+	private fun clearFailClosed(
+		train: String,
+		semaphore: DynamicRailSemaphore,
+		firstBlock: DynamicTrackBlock
+	): Boolean {
+		try {
+			return clearSemaphoreForRoute(env, semaphore, firstBlock)
+		} catch (e: SimulationException) {
+			warnFailClosed(train, semaphore, e)
+		} catch (e: IllegalStateException) {
+			warnFailClosed(train, semaphore, e)
+		} catch (e: IllegalArgumentException) {
+			warnFailClosed(train, semaphore, e)
+		}
+		return false
+	}
+
+	private fun warnFailClosed(
+		train: String,
+		semaphore: DynamicRailSemaphore,
+		failure: Exception
+	) {
+		logger.warn(failure) {
+			"End of the hold of $train: signal ${semaphore.name} stays at STOP, the facing check of its " +
+				"route-setting rule failed: ${failure.message}"
+		}
 	}
 
 	/**
