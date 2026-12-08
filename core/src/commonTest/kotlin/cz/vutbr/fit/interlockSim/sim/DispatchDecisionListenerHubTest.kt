@@ -53,9 +53,11 @@ class DispatchDecisionListenerHubTest {
 		hub.setSink { received.add(it) }
 
 		hub.onDecisionApplied(DispatchDecision.ApproveTrain("T1"))
-		hub.onDecisionApplied(DispatchDecision.HoldTrain("T2", 5.0))
+		// Issue #1483: the second decision was a HoldTrain; a hold is no longer a decision (it is the low-level
+		// hold), so a second non-admission decision stands in for it.
+		hub.onDecisionApplied(DispatchDecision.ReleaseRoute("T2"))
 
-		assertThat(received.map { it::class.simpleName }).containsExactly("ApproveTrain", "HoldTrain")
+		assertThat(received.map { it::class.simpleName }).containsExactly("ApproveTrain", "ReleaseRoute")
 	}
 
 	@Test

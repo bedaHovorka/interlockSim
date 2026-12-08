@@ -19,15 +19,20 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
@@ -914,80 +919,72 @@ class DispatchDecisionApplierTest {
 		}
 	}
 
-	// ── SP2b.1 HoldTrain (Issue #556) ─────────────────────────────────────────
+	// ── SP2b.1 hold, now the low-level Hold (Issues #556, #1483) ─────────────────
 
 	/**
-	 * Tests for [DispatchDecision.HoldTrain] routing through [TrainLifecyclePort]
-	 * introduced in SP2b.1 (Issue #556 — Goal 10).
+	 * The hold through [TrainLifecyclePort] (SP2b.1, Issue #556). Since Issue #1483 the hold is no decision: it
+	 * is the `hold_train` command, which the applier's translator turns into the low-level
+	 * `Hold(train, AfterTrainClears(...))` and its executor carries to [TrainLifecyclePort.hold] — the port is
+	 * reached through the low-level hold command ([HoldCommandFixture]).
 	 */
 	@Nested
-	@DisplayName("SP2b.1 HoldTrain decisions (Issue #556)")
+	@DisplayName("SP2b.1 hold through the low-level Hold (Issues #556, #1483)")
 	inner class HoldTrainDecisions {
 		private lateinit var trainLifecyclePort: TrainLifecyclePort
 
 		@BeforeEach
 		fun setUpLifecyclePort() {
 			trainLifecyclePort = mockk(relaxed = true)
+			every { trainLifecyclePort.hold(any(), any()) } returns HoldOutcome.Accepted
 		}
 
 		private fun makeApplierWithLifecyclePort(
-			capacity: Int = ActuatorCommandQueue.DEFAULT_CAPACITY
-		): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-			val queue = ActuatorCommandQueue(capacity)
-			val applier =
-				DispatchDecisionApplier(
-					queue = queue,
-					networkActuator = networkActuator,
-					onApproveTrain = onApproveTrain,
-					trainLifecyclePort = trainLifecyclePort
-				)
-			return queue to applier
-		}
+			heldTrain: String = "T1",
+			port: TrainLifecyclePort? = trainLifecyclePort
+		): DispatchDecisionApplier =
+			DispatchDecisionApplier(
+				queue = ActuatorCommandQueue(),
+				networkActuator = networkActuator,
+				onApproveTrain = onApproveTrain,
+				trainLifecyclePort = port,
+				routeTable = HoldCommandFixture.routeTable(),
+				snapshotSource = { HoldCommandFixture.snapshot(heldTrain) }
+			)
+
+		private fun DispatchDecisionApplier.hold(train: String) =
+			applyCommands(listOf(HoldCommandFixture.command(train)), ActionAuthor.LLM, "", 1L)
 
 		@Test
-		@DisplayName("HoldTrain is routed to TrainLifecyclePort.holdTrain")
+		@DisplayName("A hold is routed to TrainLifecyclePort.hold")
 		fun holdTrain_routedToLifecyclePort() {
-			every { trainLifecyclePort.holdTrain(any(), any()) } returns true
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 30.0)), ActionAuthor.LLM)
+			makeApplierWithLifecyclePort().hold("T1")
 
-			applier.onControlStep()
-
-			verify(exactly = 1) { trainLifecyclePort.holdTrain("T1", 30.0) }
+			verify(exactly = 1) { trainLifecyclePort.hold("T1", HoldCommandFixture.release) }
 			assertThat(approvedTrains).isEmpty()
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
 		}
 
 		@Test
-		@DisplayName("HoldTrain passes correct trainId and holdDurationSeconds to the port")
+		@DisplayName("A hold passes the train and its release to the port")
 		fun holdTrain_passesCorrectArguments() {
-			every { trainLifecyclePort.holdTrain(any(), any()) } returns true
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("Train-7", 60.0)), ActionAuthor.LLM)
+			makeApplierWithLifecyclePort(heldTrain = "Train-7").hold("Train-7")
 
-			applier.onControlStep()
-
-			verify { trainLifecyclePort.holdTrain("Train-7", 60.0) }
+			verify { trainLifecyclePort.hold("Train-7", HoldRelease.AfterTrainClears("T3", "B")) }
 		}
 
 		@Test
-		@DisplayName("HoldTrain false result (train not found) does not throw")
+		@DisplayName("A hold the port refuses (train not found) does not throw")
 		fun holdTrain_falseResult_doesNotThrow() {
-			every { trainLifecyclePort.holdTrain(any(), any()) } returns false
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("ghostTrain", 10.0)), ActionAuthor.LLM)
+			every { trainLifecyclePort.hold(any(), any()) } returns
+				HoldOutcome.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, "Train 'ghostTrain' is not an active train"))
 
-			applier.onControlStep() // must not throw
+			makeApplierWithLifecyclePort(heldTrain = "ghostTrain").hold("ghostTrain") // must not throw
 		}
 
 		@Test
-		@DisplayName("HoldTrain without TrainLifecyclePort logs warning and does not throw")
+		@DisplayName("A hold without TrainLifecyclePort does not throw")
 		fun holdTrain_withoutLifecyclePort_doesNotThrow() {
-			// makeApplier() creates an applier WITHOUT a TrainLifecyclePort
-			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 30.0)), ActionAuthor.LLM)
-
-			applier.onControlStep() // must not throw; logs a warning
+			makeApplierWithLifecyclePort(port = null).hold("T1") // must not throw
 
 			// No network actuator calls should have been made
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
@@ -995,60 +992,58 @@ class DispatchDecisionApplierTest {
 		}
 
 		@Test
-		@DisplayName("HoldTrain is applied on the thread invoking onControlStep")
+		@DisplayName("A hold is applied on the thread invoking the applier")
 		fun holdTrain_appliedOnControlStepThread() {
 			val holdCallThread = AtomicReference<Thread>()
-			every { trainLifecyclePort.holdTrain(any(), any()) } answers {
+			every { trainLifecyclePort.hold(any(), any()) } answers {
 				holdCallThread.set(Thread.currentThread())
-				true
+				HoldOutcome.Accepted
 			}
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 30.0)), ActionAuthor.LLM)
 
 			val callerThread = Thread.currentThread()
-			applier.onControlStep()
+			makeApplierWithLifecyclePort().hold("T1")
 
 			assertThat(holdCallThread.get()).isNotNull()
 			assertThat(holdCallThread.get()).isEqualTo(callerThread)
 		}
 
 		@Test
-		@DisplayName("HoldTrain with rationale carries the rationale list")
+		@DisplayName("The hold command names its train and the train it gives way to")
 		fun holdTrain_withRationale_rationaleAccessible() {
-			val decision = DispatchDecision.HoldTrain("T1", 30.0, rationale = listOf("Train-2 is approaching; create spacing"))
-			assertThat(decision.rationale).isEqualTo(listOf("Train-2 is approaching; create spacing"))
-			assertThat(decision.trainId).isEqualTo("T1")
-			assertThat(decision.holdDurationSeconds).isEqualTo(30.0)
+			// The decision's rationale has no command twin; the command carries what the hold waits for.
+			val command = HoldCommandFixture.command("T1") as HighLevelCommand.HoldTrain
+			assertThat(command.train).isEqualTo("T1")
+			assertThat(command.forTrain).isEqualTo("T3")
+			assertThat(command.clearOf).isEqualTo("B")
 		}
 
 		@Test
-		@DisplayName("HoldTrain without rationale has empty rationale list")
+		@DisplayName("A low-level hold without an author is unattributed")
 		fun holdTrain_withoutRationale_rationaleIsEmpty() {
-			val decision = DispatchDecision.HoldTrain("T1", 30.0)
-			assertThat(decision.rationale).isEmpty()
+			assertThat(LowLevelCommand.Hold("T1", HoldRelease.AtSimTime(30.0), null, 0L).author).isNull()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: blank trainId throws IllegalArgumentException")
+		@DisplayName("Hold validation: blank train throws IllegalArgumentException")
 		fun holdTrain_blankTrainId_throwsIllegalArgumentException() {
 			assertFailure {
-				DispatchDecision.HoldTrain("", 30.0)
+				LowLevelCommand.Hold("", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: zero holdDurationSeconds throws IllegalArgumentException")
+		@DisplayName("AtSimTime validation: a time that is not a number throws IllegalArgumentException")
 		fun holdTrain_zeroDuration_throwsIllegalArgumentException() {
 			assertFailure {
-				DispatchDecision.HoldTrain("T1", 0.0)
+				HoldRelease.AtSimTime(Double.NaN)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: negative holdDurationSeconds throws IllegalArgumentException")
+		@DisplayName("AtSimTime validation: a negative time throws IllegalArgumentException")
 		fun holdTrain_negativeDuration_throwsIllegalArgumentException() {
 			assertFailure {
-				DispatchDecision.HoldTrain("T1", -5.0)
+				HoldRelease.AtSimTime(-5.0)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 	}

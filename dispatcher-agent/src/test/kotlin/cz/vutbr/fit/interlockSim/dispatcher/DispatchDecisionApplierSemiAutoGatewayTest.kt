@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
@@ -60,7 +61,7 @@ class DispatchDecisionApplierSemiAutoGatewayTest {
 		networkActuator = mockk(relaxed = true)
 		trainLifecyclePort = mockk(relaxed = true)
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
-		every { trainLifecyclePort.holdTrain(any(), any()) } returns true
+		every { trainLifecyclePort.hold(any(), any()) } returns HoldOutcome.Accepted
 		approvedTrains.clear()
 	}
 

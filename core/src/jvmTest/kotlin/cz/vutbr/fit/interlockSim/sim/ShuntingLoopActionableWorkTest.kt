@@ -14,8 +14,11 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -85,6 +88,41 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 		assertThat(requireNotNull(distance) > 1.0, name = "halted away from the signal ($distance m)").isTrue()
 		assertThat(probe.velocityWhenHalted, name = "velocity after the halt").isEqualTo(0.0)
 		assertThat(probe.whileHalted, name = "a train standing on its route, short of the signal").isNotNull().isFalse()
+	}
+
+	@Test
+	fun `a held train with no route ahead is actionable work`() {
+		// ADR part 1b O4, clause (c): the train stands at the home signal with no route ahead and dwells there,
+		// so clause (b) does not count it; once the train-lifecycle port holds it, the hold table does.
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
+		val loop = singleTrackLoop(context)
+		val port = DefaultTrainLifecyclePort(context, loop)
+		loop.holdEvaluator = port
+		val reservations = context.getRoutingServices().getPathReservationService()
+		var train: Train? = null
+		var wasRunning = false
+		var dwellingUnheld: Boolean? = null
+		var holdOutcome: HoldOutcome? = null
+		var dwellingHeld: Boolean? = null
+		loop.controlStepListener =
+			ControlStepListener {
+				val admitted = train ?: return@ControlStepListener admitFirstQueuedTrain(loop, context, reservations) { train = it }
+				if (admitted.getVelocity() > 0.0) {
+					wasRunning = true
+				} else if (wasRunning && admitted.frontSection != null) {
+					admitted.holdAtStation(DWELL_SECONDS)
+					dwellingUnheld = loop.hasActionableWork()
+					holdOutcome = port.hold(admitted.name, HoldRelease.OnRelease)
+					dwellingHeld = loop.hasActionableWork()
+					context.stop()
+				}
+			}
+
+		context.run()
+
+		assertThat(dwellingUnheld, name = "dwelling at the home signal, not held").isNotNull().isFalse()
+		assertThat(holdOutcome, name = "the hold").isEqualTo(HoldOutcome.Accepted)
+		assertThat(dwellingHeld, name = "dwelling at the home signal, held, no route ahead").isNotNull().isTrue()
 	}
 
 	/**

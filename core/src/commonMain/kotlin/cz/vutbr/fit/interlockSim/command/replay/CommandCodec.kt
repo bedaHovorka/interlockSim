@@ -43,7 +43,6 @@ object CommandCodec {
 			is HighLevelCommand.CancelTrainRoutes -> listOf("CancelTrainRoutes", command.train)
 			is HighLevelCommand.ReservePath ->
 				listOf("ReservePath", command.train, command.fromSemaphoreName, command.toTargetName)
-			is HighLevelCommand.HoldFor -> listOf("HoldFor", command.train, command.holdDurationSeconds.toString())
 		}
 
 	/**
@@ -68,7 +67,6 @@ object CommandCodec {
 			"RequestRoute" -> HighLevelCommand.RequestRoute(t.text(), t.text(), t.text())
 			"CancelTrainRoutes" -> HighLevelCommand.CancelTrainRoutes(t.text())
 			"ReservePath" -> HighLevelCommand.ReservePath(t.text(), t.text(), t.text())
-			"HoldFor" -> HighLevelCommand.HoldFor(t.text(), t.text().toDouble())
 			else -> throw IllegalArgumentException("Unknown high-level command kind '$kind'")
 		}
 
@@ -185,7 +183,6 @@ object CommandCodec {
 			is HoldRelease.AfterTrainClears -> listOf("AfterTrainClears", release.trainId, release.clearOfName)
 			is HoldRelease.AtSimTime -> listOf("AtSimTime", release.simTime.toString())
 			HoldRelease.OnRelease -> listOf("OnRelease")
-			is HoldRelease.ForDuration -> listOf("ForDuration", release.seconds.toString())
 		}
 
 	private fun decodeRelease(t: Tokens): HoldRelease =
@@ -193,7 +190,6 @@ object CommandCodec {
 			"AfterTrainClears" -> HoldRelease.AfterTrainClears(t.text(), t.text())
 			"AtSimTime" -> HoldRelease.AtSimTime(t.text().toDouble())
 			"OnRelease" -> HoldRelease.OnRelease
-			"ForDuration" -> HoldRelease.ForDuration(t.text().toDouble())
 			else -> throw IllegalArgumentException("Unknown hold release kind '$kind'")
 		}
 

@@ -95,7 +95,11 @@ sealed interface LowLevelCommand {
 		val release: HoldRelease,
 		override val author: ActionAuthor?,
 		override val parentSeq: Long
-	) : LowLevelCommand
+	) : LowLevelCommand {
+		init {
+			require(train.isNotBlank()) { "train must be non-blank" }
+		}
+	}
 
 	/** End the hold of [train]. */
 	data class ReleaseHold(

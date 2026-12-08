@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.ReleasedRouteState
 import cz.vutbr.fit.interlockSim.ports.RoutePrecondition
@@ -91,12 +92,28 @@ class NetworkCommandExecutorTest {
 
 	private val port = RecordingPort()
 	private val admitted = mutableListOf<String>()
-	private val holds = mutableListOf<Pair<String, Double>>()
-	private val lifecycle =
-		TrainLifecyclePort { train, seconds ->
-			holds += train to seconds
-			true
+	private val holds = mutableListOf<Pair<String, HoldRelease>>()
+	private val releases = mutableListOf<String>()
+
+	/** Records every hold and release; [answer] is its answer to both. */
+	private inner class RecordingLifecycle(
+		var answer: HoldOutcome = HoldOutcome.Accepted
+	) : TrainLifecyclePort {
+		override fun hold(
+			trainId: String,
+			release: HoldRelease
+		): HoldOutcome {
+			holds += trainId to release
+			return answer
 		}
+
+		override fun releaseHold(trainId: String): HoldOutcome {
+			releases += trainId
+			return answer
+		}
+	}
+
+	private val lifecycle = RecordingLifecycle()
 
 	private fun executor(
 		trainLifecyclePort: TrainLifecyclePort? = lifecycle,
@@ -180,34 +197,66 @@ class NetworkCommandExecutorTest {
 	}
 
 	@Test
-	fun `a timed hold is today's holdTrain with the same duration`() {
-		val result =
-			executor().execute(LowLevelCommand.Hold("T1", HoldRelease.ForDuration(12.5), author, 0L), 1L, 1L)
+	fun `a Hold reaches TrainLifecyclePort hold with its release`() {
+		val release = HoldRelease.AtSimTime(112.5)
 
-		assertThat(holds).containsExactly("T1" to 12.5)
-		assertThat(result).isEqualTo(CommitResult.HoldRequested(accepted = true))
+		val result = executor().execute(LowLevelCommand.Hold("T1", release, author, 0L), 1L, 1L)
+
+		assertThat(holds).containsExactly("T1" to release)
+		assertThat(result).isEqualTo(CommitResult.Held)
 	}
 
 	@Test
-	fun `a timed hold without a train-lifecycle port changes nothing`() {
+	fun `a give-way Hold reaches the port with its AfterTrainClears release`() {
+		val release = HoldRelease.AfterTrainClears("T3", "S3")
+
+		executor().execute(LowLevelCommand.Hold("T1", release, author, 0L), 1L, 1L)
+
+		assertThat(holds).containsExactly("T1" to release)
+	}
+
+	@Test
+	fun `a Hold the port refuses is refused with the port's denial`() {
+		val denial = Denial.Plain(DenialCode.DROPPED_INVALID, "no signal left ahead")
+		lifecycle.answer = HoldOutcome.Refused(denial)
+
+		val result = executor().execute(LowLevelCommand.Hold("T1", HoldRelease.OnRelease, author, 0L), 1L, 1L)
+
+		assertThat(result).isEqualTo(CommitResult.Refused(denial))
+	}
+
+	@Test
+	fun `a Hold without a train-lifecycle port changes nothing`() {
 		val result =
 			executor(trainLifecyclePort = null)
-				.execute(LowLevelCommand.Hold("T1", HoldRelease.ForDuration(12.5), author, 0L), 1L, 1L)
+				.execute(LowLevelCommand.Hold("T1", HoldRelease.AtSimTime(12.5), author, 0L), 1L, 1L)
 
 		assertThat(result).isEqualTo(CommitResult.NoTrainLifecyclePort)
 	}
 
 	@Test
-	fun `the holds of the hold table and release_hold are refused until the hold table exists`() {
-		val giveWay =
-			executor().execute(
-				LowLevelCommand.Hold("T1", HoldRelease.AfterTrainClears("T3", "S3"), author, 0L),
-				1L,
-				1L
-			)
-		val release = executor().execute(LowLevelCommand.ReleaseHold("T1", author, 0L), 1L, 1L)
+	fun `ReleaseHold reaches TrainLifecyclePort releaseHold`() {
+		val result = executor().execute(LowLevelCommand.ReleaseHold("T1", author, 0L), 1L, 1L)
 
-		assertThat((giveWay as CommitResult.Refused).denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		assertThat(releases).containsExactly("T1")
+		assertThat(result).isEqualTo(CommitResult.Done)
+	}
+
+	@Test
+	fun `a ReleaseHold the port refuses is refused with the port's denial`() {
+		val denial = Denial.Plain(DenialCode.NO_ROUTE_HELD, "Train 'T1' is not held")
+		lifecycle.answer = HoldOutcome.Refused(denial)
+
+		val result = executor().execute(LowLevelCommand.ReleaseHold("T1", author, 0L), 1L, 1L)
+
+		assertThat(releases).containsExactly("T1")
+		assertThat(result).isEqualTo(CommitResult.Refused(denial))
+	}
+
+	@Test
+	fun `ReleaseHold without a train-lifecycle port is refused NO_ROUTE_HELD`() {
+		val release = executor(trainLifecyclePort = null).execute(LowLevelCommand.ReleaseHold("T1", author, 0L), 1L, 1L)
+
 		assertThat((release as CommitResult.Refused).denial.code).isEqualTo(DenialCode.NO_ROUTE_HELD)
 		assertThat(holds).isEmpty()
 	}

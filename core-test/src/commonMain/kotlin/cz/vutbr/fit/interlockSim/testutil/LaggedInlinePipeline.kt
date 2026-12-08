@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.command.translate.TranslationRefusal
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
@@ -88,8 +89,9 @@ data class LaggedStep(
 
 /**
  * Wires [source] as [loop]'s only dispatcher through a [LaggedInlinePipeline] with lag [lag], keeping the
- * loop's counters as the inline wiring does (`applyInlineCommit`). With `lag` 0 it is the inline CI twin
- * (`wireInlineCommandSource`).
+ * loop's counters as the inline wiring does (`applyInlineCommit`), and its hold port too (a
+ * [DefaultTrainLifecyclePort] on the same actuator, the loop's hold evaluator, Issue #1483). With `lag` 0 it is
+ * the inline CI twin (`wireInlineCommandSource`).
  *
  * @return the pipeline, so a test can read its stamps through [commitObserver]
  */
@@ -103,13 +105,18 @@ fun wireLaggedCommandSource(
 	commitObserver: (CommandCommit) -> Unit = {}
 ): LaggedInlinePipeline {
 	val perception = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)
+	val actuator = DefaultNetworkActuatorPort(env = env)
+	// Issue #1483: the hold port on the same actuator, evaluated by the loop, as the inline wiring has it.
+	val lifecyclePort = DefaultTrainLifecyclePort(env, loop, { routeTable }, actuator)
+	loop.holdEvaluator = lifecyclePort
 	val pipeline =
 		LaggedInlinePipeline(
 			lag,
 			routeTable,
 			NetworkCommandExecutor(
-				DefaultNetworkActuatorPort(env = env),
+				actuator,
 				loop::approveQueuedTrain,
+				lifecyclePort,
 				switchConditions = EnvironmentSwitchConditions(env)
 			)
 		)

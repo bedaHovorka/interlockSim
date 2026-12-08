@@ -6,13 +6,21 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.util.cellsOfType
 import org.junit.jupiter.api.DisplayName
@@ -272,20 +280,30 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	fun `HoldTrain is a no-op in the synchronous path and does not throw`() {
-		// HoldTrain is not supported in the synchronous wiring (TrainLifecyclePort is not
-		// available here); it should log a warning and drop the decision without throwing.
+	fun `a low-level hold of an unknown train is refused in the synchronous path and does not throw`() {
+		// Issue #1483: the decision HoldTrain is gone; its timed form is the low-level Hold(train, AtSimTime).
+		// The synchronous wiring now carries a train-lifecycle port, which refuses a hold of a train it does not
+		// know at commit (DROPPED_INVALID) instead of the old warn-and-drop; nothing throws.
 		val context = loadVyhybnaContext()
 		context.getInOuts()
 		val loop = ShuntingLoop(context, endTime = 0L)
 		context.setMainProcess(loop)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
+		val lifecycle = DefaultTrainLifecyclePort(context, loop, actuator = actuatorPort)
+		val executor = NetworkCommandExecutor(actuatorPort, loop::approveQueuedTrain, lifecycle)
+		val results = mutableListOf<CommitResult>()
 
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.HoldTrain("ghostTrain", 30.0), loop, context, actuatorPort)
+				val hold = LowLevelCommand.Hold("ghostTrain", HoldRelease.AtSimTime(30.0), ActionAuthor.RULE_BASED, 0L)
+				val result = executor.execute(hold, 1L, 1L)
+				results += result
+				loop.applyInlineCommit(CommandCommit(1L, 1L, 1L, 1L, hold, result))
 			}
 		context.run() // must complete without throwing
+
+		assertThat((results.single() as CommitResult.Refused).denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		assertThat(lifecycle.isHeld("ghostTrain")).isFalse()
 	}
 
 	private companion object {

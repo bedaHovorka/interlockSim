@@ -14,11 +14,12 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
 import assertk.assertions.prop
 import assertk.assertions.single
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
-import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
@@ -154,14 +155,15 @@ class RoutedStampTruthTest {
 			.isEqualTo(DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET)
 	}
 
+	/**
+	 * Issue #1483 retired the hold decision, so no routed parent can carry a `Hold` or a `ReleaseHold` any more: a
+	 * hold reaches the one executor only inline, where `NetworkCommandExecutorTest` pins its
+	 * `NoTrainLifecyclePort` stamp. This pins that the routed path has no hold form left to stamp.
+	 */
 	@Test
-	fun `a routed hold on an applier with no train-lifecycle port is stamped NoTrainLifecyclePort`() {
-		val applier = applier()
-		val hold = LowLevelCommand.Hold("T1", HoldRelease.ForDuration(30.0), ActionAuthor.LLM, 0L)
-		fixture.post(hold to fixture.parent(DispatchDecision.HoldTrain("T1", 30.0)))
-
-		fixture.drain(applier)
-
-		assertThat(fixture.results()).containsExactly(CommitResult.NoTrainLifecyclePort)
+	fun `a hold has no routed decision form, so no routed hold reaches the applier`() {
+		assertThat(HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "S1").toDispatchDecision(), name = "hold")
+			.isNull()
+		assertThat(HighLevelCommand.ReleaseHold("T1").toDispatchDecision(), name = "release").isNull()
 	}
 }

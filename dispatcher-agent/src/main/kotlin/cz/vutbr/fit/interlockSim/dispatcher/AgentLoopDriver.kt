@@ -95,8 +95,8 @@ import kotlin.time.TimeSource
  * @param planner        Pluggable planning function; must not retain the
  *   observation beyond the call or mutate simulation state. Readable so wiring tests can pin
  *   which planner a context was given (Issue #1303)
- * @param commandQueue   Thread-safe queue to which decisions are posted;
- *   drained and applied by the sim-thread applier
+ * @param commandQueue   Thread-safe poster to which decisions are posted, drained and applied by the
+ *   sim-thread applier: a rule-based arm's [DirectDecisionHandOff] (Issue #1483) or the [ActuatorCommandQueue]
  * @param controller     Pacing controller; injected into the driver **only** —
  *   never exposed to [cz.vutbr.fit.interlockSim.context.SimulationEnvironment] or
  *   policy implementations
@@ -121,7 +121,7 @@ import kotlin.time.TimeSource
 class AgentLoopDriver(
 	perceptionPort: NetworkPerceptionPort,
 	val planner: DispatcherPlanner,
-	private val commandQueue: ActuatorCommandQueue,
+	private val commandQueue: DecisionPoster,
 	private val controller: SimulationController,
 	/**
 	 * Sensor port for the current per-tick dispatch-loop observation bundle

@@ -196,12 +196,15 @@ class DispatchDecisionSp2b5Test {
 		}
 
 		@Test
-		@DisplayName("HoldTrain.rationale accepts a multi-entry list")
+		@DisplayName("A request decision's rationale accepts a multi-entry list (was HoldTrain, Issue #1483)")
 		fun holdTrainAcceptsMultiEntryRationale() {
+			// Issue #1483: the hold is no longer a decision (it is the low-level hold, which has no rationale),
+			// so the other train-lifecycle-free subtype with a free-text rationale carries this case.
 			val decision =
-				DispatchDecision.HoldTrain(
-					trainId = "T2",
-					holdDurationSeconds = 60.0,
+				DispatchDecision.RequestRoute(
+					trainName = "T2",
+					fromEndpointName = "zA",
+					toEndpointName = "doA1",
 					rationale =
 						listOf(
 							"Conflict detected on block 'k1'",

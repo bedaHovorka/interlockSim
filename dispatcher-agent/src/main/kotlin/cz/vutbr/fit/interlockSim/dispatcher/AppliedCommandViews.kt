@@ -37,7 +37,6 @@ internal fun HighLevelCommand.recordedAs(): Pair<String, ActionSubject>? =
 			"RequestRoute" to ActionSubject(DispatchDecisionKind.REQUEST_ROUTE.commandType, train, fromName, toName)
 		is HighLevelCommand.CancelTrainRoutes ->
 			"ReleaseRoute" to ActionSubject(DispatchDecisionKind.RELEASE_ROUTE.commandType, train)
-		is HighLevelCommand.HoldFor -> "HoldTrain" to ActionSubject(DispatchDecisionKind.HOLD_TRAIN.commandType, train)
 		is HighLevelCommand.SetRoute -> "SetRoute" to ActionSubject("set_route", train, to = target)
 		is HighLevelCommand.Reroute -> "Reroute" to ActionSubject("reroute", train, to = target)
 		is HighLevelCommand.CancelRoute -> "CancelRoute" to ActionSubject("cancel_route", "")

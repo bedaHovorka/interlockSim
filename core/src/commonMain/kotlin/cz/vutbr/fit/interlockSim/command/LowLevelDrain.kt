@@ -56,12 +56,10 @@ sealed interface CommitResult {
 		val release: RouteRelease
 	) : CommitResult
 
-	/** A hold reached the train-lifecycle port; [accepted] is its answer. */
-	data class HoldRequested(
-		val accepted: Boolean
-	) : CommitResult
+	/** The train-lifecycle port installed the hold (Issue #1483); a refused hold is [Refused]. */
+	data object Held : CommitResult
 
-	/** A hold for an arm that has no train-lifecycle port: nothing happened (today's behaviour). */
+	/** A hold for an arm that has no train-lifecycle port: nothing happened. */
 	data object NoTrainLifecyclePort : CommitResult
 
 	/** The command was refused at commit with [denial]; nothing changed. */
