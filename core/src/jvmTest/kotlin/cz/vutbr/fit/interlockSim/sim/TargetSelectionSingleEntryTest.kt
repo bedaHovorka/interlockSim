@@ -48,10 +48,11 @@ import java.util.concurrent.TimeUnit
  *    second opinion about which route to set; it must go through `ReservationTargetPolicy.pick` —
  *    in practice through `chosenTargetName`.
  * 4. **Who calls `NetworkActuatorPort.requestRoute`** (SP3.1 #1456 Q9, Issue #1459).
- *    [ALLOWED_REQUEST_ROUTE_CALLERS] — the three appliers, each running at the control-step drain on
- *    the simulation thread: `DispatchDecisionApplier` (`:dispatcher-agent`), `applyDecision`
- *    (`SynchronousDispatcherWiring`) and `applyToolDrivenToActuator` (`ToolDrivenDecisions`). The
- *    routing and dispatcher threads post commands and never call it.
+ *    [ALLOWED_REQUEST_ROUTE_CALLERS] — since Issue #1480 the one executor of the low-level drain,
+ *    `NetworkCommandExecutor`, which every arm's commands reach (`DispatchDecisionApplier`, the
+ *    synchronous wiring and the CI twins), plus `applyToolDrivenToActuator` (`ToolDrivenDecisions`), the
+ *    shared helper of the decision subtypes with no command form. Both run at the control-step drain
+ *    on the simulation thread; the routing and dispatcher threads post commands and never call it.
  *
  * The point is not that any list is short but that none of them can grow silently: every new
  * entry is a second opinion about which route to set, which is exactly what this sub-project
@@ -139,12 +140,14 @@ class TargetSelectionSingleEntryTest {
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/Train.kt"
 			)
 
-		/** The production callers of `requestRoute` (#1456 Q9): all run at the drain on the simulation thread. */
+		/**
+		 * The production callers of `requestRoute` (#1456 Q9): all run at the drain on the simulation thread.
+		 * Since Issue #1480 the appliers reach it through the drain's executor.
+		 */
 		val ALLOWED_REQUEST_ROUTE_CALLERS =
 			setOf(
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/SynchronousDispatcherWiring.kt",
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ToolDrivenDecisions.kt",
-				"dispatcher-agent/src/main/kotlin/cz/vutbr/fit/interlockSim/dispatcher/DispatchDecisionApplier.kt"
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/command/NetworkCommandExecutor.kt",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ToolDrivenDecisions.kt"
 			)
 
 		val ALLOWED_CANDIDATE_TARGET_FILES =
@@ -222,8 +225,8 @@ class TargetSelectionSingleEntryTest {
 
 	@Test
 	@Timeout(value = 30, unit = TimeUnit.SECONDS)
-	@DisplayName("only the three appliers call requestRoute")
-	fun onlyTheThreeAppliersCallRequestRoute() {
+	@DisplayName("only the drain's executor and the shared tool helper call requestRoute")
+	fun onlyTheDrainExecutorAndTheToolHelperCallRequestRoute() {
 		assertThat(matchingFiles(REQUEST_ROUTE_CALL), "callers of NetworkActuatorPort.requestRoute")
 			.isEqualTo(ALLOWED_REQUEST_ROUTE_CALLERS)
 	}

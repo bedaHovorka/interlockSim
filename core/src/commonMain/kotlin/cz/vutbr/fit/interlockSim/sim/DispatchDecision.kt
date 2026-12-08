@@ -240,15 +240,15 @@ sealed class DispatchDecision {
 	 * @property semaphoreName Name of the semaphore (must exist in the network; case-sensitive).
 	 * @property signal Target signal aspect.
 	 * @property trainName Identifier of the train this write is made on behalf of, or `null`
-	 *   when the command carries no train attribution. Populated by [PathCommandTranslator]
-	 *   (which always has a `trainId` in scope) so
+	 *   when the command carries no train attribution. It was populated by `PathCommandTranslator`
+	 *   (deleted in Issue #1480, command-model ADR part 2 §2.4) so
 	 *   [cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort]'s attributed
 	 *   `setSignalAspect` overload can record the write with
 	 *   [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.recordExternalClearedSemaphore] --
 	 *   closing the tracking-contract hole an untracked signal write would otherwise leave (G5,
 	 *   Issue #893 task A6). Attribution-only: no production code currently constructs a
-	 *   [SetSignalAspect] decision that reaches an applier (`PathCommandTranslator.translate` has
-	 *   no production caller), so this property changes no live behavior. The semi-auto approval
+	 *   [SetSignalAspect] decision that reaches an applier (its only constructor, `PathCommandTranslator`,
+	 *   is gone since Issue #1480), so this property changes no live behavior. The semi-auto approval
 	 *   dialog shows this value as the "Train:" row, but `extractTrainId` (`:dispatcher-agent`)
 	 *   deliberately reports an empty identifier for this subtype, so the model is told nothing
 	 *   about it in `AppliedOutcome.DroppedInvalid`.
