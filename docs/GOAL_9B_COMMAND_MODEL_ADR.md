@@ -644,6 +644,17 @@ changes and are not listed here.
   the translator until #1483: `HighLevelCommand.HoldFor` and `HoldRelease.ForDuration`. `LowLevelCommand.author`
   is nullable, for an unattributed command (#1477), and `SetRoute.routeKey` is `null` for a `ReservePath`.
   `staleRefusalsByAuthor` is not written in #1480: no arm can be stale before #1481.
+- **#1481 (as built):** the routing thread is `RoutingThread` in `cz.vutbr.fit.interlockSim.dispatcher.routing`
+  (`:dispatcher-agent`), with the high-level hand-off `RoutingHandOff`, the parent ledger `RoutedCommandLedger` and
+  the in-memory per-command stamps `CommandStampLog` (seq, cycle id, O, N, D), bundled per run in `RoutedPipeline`.
+  The actuator tools post to the hand-off (`KoogAgentFactory.emissionPoster`), `AgentLoopDriver` hands each cycle
+  over as one batch, and `DispatchDecisionApplier` drains the routed low-level queue at every control step, with no
+  wait. A cycle can carry two authors (a timed-out cycle's tool emissions are `LLM`, its fallback's
+  `RULE_FALLBACK`); each command is translated with its own author into the one batch. The route table is
+  `RouteTable.EMPTY`: no production producer builds the #1471 table yet, and the V1 commands do not read it. The
+  run JSON gains `staleRefusalsByAuthor` (schema 21); `AppliedOutcome.Stale` carries the refusal to the next
+  observation, with the code and class only. Every LLM example served by `wireDispatcherAgent` has left
+  `ActuatorCommandQueue` (`LlmExamplesLeaveActuatorCommandQueueTest`).
 - **#1482:** the command-stream fields (seq, cycle id, O, N, D), the `emergencyPostedTick` stream field and the
   definition of byte-equal.
 - **#1483:** the removal of `ActuatorCommandQueue` and the `Goal9C7ArchitectureTest` rename.

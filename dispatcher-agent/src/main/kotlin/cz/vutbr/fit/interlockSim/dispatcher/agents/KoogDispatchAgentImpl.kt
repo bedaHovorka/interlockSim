@@ -431,6 +431,12 @@ class KoogDispatchAgentImpl(
 
 			is AppliedOutcome.DroppedInvalid ->
 				"${outcome.commandType} for \"${outcome.trainId}\": REFUSED — ${outcome.message}"
+
+			// Issue #1481: refused at the drain as too old (ADR part 1 §3.2: code and class, never N, D or K).
+			is AppliedOutcome.Stale ->
+				"${outcome.commandType} for \"${outcome.trainId}\": REFUSED (${outcome.denial.code.name}, " +
+					"${outcome.denial.denialClass.name}) — planned on an older state of the station than the one " +
+					"it reached; plan it again on this observation."
 		}
 
 	/**
