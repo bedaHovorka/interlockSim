@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RefusalPoint
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingRun
@@ -388,6 +389,12 @@ class DispatchDecisionApplier(
 				)
 	}
 
+	/**
+	 * Whether the last inline [commit] was refused by the translator (Issue #1572); read and cleared by the V2 branch
+	 * of [applyCommand], the only caller whose command can be refused there. Simulation thread only.
+	 */
+	private var refusedAtTranslation = false
+
 	/** Ids of the commands a CI twin hands in through [applyCommands] (they have no queue correlation). */
 	private val inlineCommandIds = AtomicLong(0L)
 
@@ -487,10 +494,12 @@ class DispatchDecisionApplier(
 	 *   refused at apply time ([ApplyFailureCode.CAP_EXCEEDED_APPLY]).
 	 * @property denial The typed refusal to report to [actionOutcomeSink] (Issue #1464), or `null`
 	 *   on success.
+	 * @property refusedAt [RefusalPoint.TRANSLATION] when the inline translator refused the command (Issue #1572).
 	 */
 	private data class ApplyResult(
 		val decisionApplied: Boolean,
-		val denial: Denial? = null
+		val denial: Denial? = null,
+		val refusedAt: RefusalPoint? = null
 	)
 
 	/**
@@ -555,7 +564,10 @@ class DispatchDecisionApplier(
 	 */
 	private fun drainRouted(routedDrain: RoutedDrain) {
 		val run = routedDrain.run
-		for (refusal in run.ledger.drainRefusals()) reportRoutedRefusal(refusal.parent, refusal.denial)
+		// Every ledger refusal was decided by the routing thread at N (Issue #1572: counted apart in the run JSON).
+		for (refusal in run.ledger.drainRefusals()) {
+			reportRoutedRefusal(refusal.parent, refusal.denial, RefusalPoint.TRANSLATION)
+		}
 		routedDrain.drain.drainAt(snapshotSource().tick) { commit ->
 			val unexecuted = run.ledger.take(commit.command)
 			val parent = unexecuted ?: lastRoutedParent
@@ -712,7 +724,8 @@ class DispatchDecisionApplier(
 	 */
 	private fun reportRoutedRefusal(
 		parent: RoutedDecision,
-		denial: Denial
+		denial: Denial,
+		refusedAt: RefusalPoint? = null
 	) {
 		val decision = parent.decision
 		val correlation = parent.correlation
@@ -729,7 +742,7 @@ class DispatchDecisionApplier(
 				)
 			}
 		}
-		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial)
+		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial, refusedAt)
 	}
 
 	/**
@@ -757,7 +770,7 @@ class DispatchDecisionApplier(
 			// Notify the action outcome sink with author attribution. No logging
 			// here — this runs on the sim thread and log calls inject latency.
 			if (decision !is DispatchDecision.NoAction) {
-				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, result.denial)
+				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, result.denial, result.refusedAt)
 			}
 		} catch (e: IllegalArgumentException) {
 			dropInvalid(decision, correlation, e)
@@ -821,7 +834,8 @@ class DispatchDecisionApplier(
 		decisionKind: String,
 		subject: ActionSubject,
 		correlation: CommandCorrelationMap.CommandAndTick?,
-		denial: Denial?
+		denial: Denial?,
+		refusedAt: RefusalPoint? = null
 	) {
 		if (actionOutcomeSink == null) return
 		val authored =
@@ -839,7 +853,9 @@ class DispatchDecisionApplier(
 				denial.stage == DenialStage.PRE_CHECK -> ActionPhase.REJECTED_BY_VALIDATOR
 				else -> ActionPhase.APPLIED_THEN_FAILED
 			}
-		actionOutcomeSink.onActionOutcome(ActionOutcome(phase, denial, authored, subject))
+		actionOutcomeSink.onActionOutcome(
+			ActionOutcome(phase, denial, authored, subject, refusedAt = refusedAt?.takeIf { denial != null })
+		)
 	}
 
 	/**
@@ -944,7 +960,12 @@ class DispatchDecisionApplier(
 			is HighLevelCommand.CancelRoute,
 			is HighLevelCommand.RenewRoute,
 			is HighLevelCommand.HoldTrain,
-			is HighLevelCommand.ReleaseHold -> ApplyResult(true, denialOf(commit(command, correlation)))
+			is HighLevelCommand.ReleaseHold -> {
+				val result = commit(command, correlation)
+				val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
+				refusedAtTranslation = false
+				ApplyResult(true, denialOf(result), refusedAt)
+			}
 		}
 
 	/**
@@ -968,14 +989,16 @@ class DispatchDecisionApplier(
 			val correlation =
 				CommandCorrelationMap.CommandAndTick(CommandId(inlineCommandIds.incrementAndGet()), tickIndex, author, reason)
 			val recorded = command.recordedAs()
-			val denial =
+			val result =
 				try {
-					applyCommand(command, correlation, emptyList()).denial
+					applyCommand(command, correlation, emptyList())
 				} catch (e: IllegalArgumentException) {
 					logger.warn(e) { "applyCommands: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
-					Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE)
+					ApplyResult(true, Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
 				}
-			if (recorded != null) reportActionOutcome(recorded.first, recorded.second, correlation, denial)
+			if (recorded != null) {
+				reportActionOutcome(recorded.first, recorded.second, correlation, result.denial, result.refusedAt)
+			}
 		}
 	}
 
@@ -1000,7 +1023,10 @@ class DispatchDecisionApplier(
 		routedInFlight?.let { return executeInFlight(it) }
 		val planning = snapshotSource()
 		val cycle = pipeline.run(planning, listOf(command), correlation?.author, cycleId = correlation?.tickIndex ?: 0L)
-		cycle.refusals.firstOrNull()?.let { return CommitResult.Refused(it.denial) }
+		cycle.refusals.firstOrNull()?.let {
+			refusedAtTranslation = true
+			return CommitResult.Refused(it.denial)
+		}
 		return cycle.commits.lastOrNull()?.result
 			?: CommitResult.Refused(
 				Denial.Plain(DenialCode.DROPPED_INVALID, "${command::class.simpleName} translated to no command")

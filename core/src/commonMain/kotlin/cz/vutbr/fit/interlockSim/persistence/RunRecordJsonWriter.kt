@@ -144,7 +144,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 22
+	const val SCHEMA_VERSION: Int = 23
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -573,6 +573,10 @@ object RunRecordJsonWriter {
 		put("staleRefusals", 0L)
 		// Schema 21 (Issue #1481): the stale refusals by author, every author key, zero without a dispatcher agent.
 		putZeros("staleRefusalsByAuthor", AUTHOR_KEYS)
+		// Schema 23 (Issue #1572): the refusals at translation (a subset view of denialsByCode), by code and by
+		// author, every key, zero without a dispatcher agent.
+		putZeros("translationRefusalsByCode", DENIAL_CODE_KEYS)
+		putZeros("translationRefusalsByAuthor", AUTHOR_KEYS)
 		putJsonArray("denials") {}
 		// Schema 22 (Issue #1482): a run without the routing thread records no command stream, so its D - N and D - O
 		// distributions, cycle counters and stream are absent, as the JVM recorder writes them.

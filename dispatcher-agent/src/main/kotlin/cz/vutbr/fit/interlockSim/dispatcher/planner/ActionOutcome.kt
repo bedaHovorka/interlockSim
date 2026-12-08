@@ -55,6 +55,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
  *   rejection goes from `KoogAgentFactory` straight to the run recorder and keeps `0`, so this live value counts
  *   the commit refusals of a train only. The run JSON's `denials[].repeat` is the two-stage count: the recorder
  *   recounts it over its recorded order (Issue #1464).
+ * @property refusedAt [RefusalPoint.TRANSLATION] for a refusal the translator decided at N (Issue #1572), counted
+ *   apart in the run JSON's `translationRefusalsByCode` and `translationRefusalsByAuthor`; `null` otherwise.
  *
  * @since Issue #843 (SP2c.20 — Goal 10 action attribution + C7 violation gate)
  */
@@ -63,7 +65,8 @@ data class ActionOutcome(
 	val denial: Denial?,
 	val authored: AuthoredAction,
 	val subject: ActionSubject? = null,
-	val repeat: Int = 0
+	val repeat: Int = 0,
+	val refusedAt: RefusalPoint? = null
 ) {
 	/**
 	 * The SP2c.20 shape: an outcome known only by its legacy code, carried as the code's [bareDenial].

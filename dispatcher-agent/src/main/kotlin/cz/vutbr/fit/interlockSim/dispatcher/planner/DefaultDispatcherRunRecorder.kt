@@ -686,7 +686,9 @@ class DefaultDispatcherRunRecorder(
 	 * counts, not the events' own class field — same group, same key order as the `:core` writer's.
 	 */
 	private fun DispatcherRunSnapshot.withDenialFigures(): DispatcherRunSnapshot {
-		val events = denialEvents()
+		val recorded = recordedDenials.toList()
+		val events = denialEvents(recorded)
+		val atTranslation = recorded.filter { it.outcome.refusedAt == RefusalPoint.TRANSLATION }
 		val byCode: Map<DenialCode, Long> =
 			DenialCode.entries.associate { code -> code to events.count { event -> event.code == code.name }.toLong() }
 		return copy(
@@ -713,6 +715,13 @@ class DefaultDispatcherRunRecorder(
 					val stale = DenialCode.STALE_SNAPSHOT.name
 					author.name to events.count { it.code == stale && it.author == author.name }.toLong()
 				},
+			// Issue #1572: the refusals the translator decided at N, a subset view of denialsByCode.
+			translationRefusalsByCode =
+				DenialCode.entries.associate { code -> code.name to atTranslation.count { it.denial.code == code }.toLong() },
+			translationRefusalsByAuthor =
+				ActionAuthor.entries.associate { author ->
+					author.name to atTranslation.count { it.outcome.authored.author == author }.toLong()
+				},
 			denials = events
 		)
 	}
@@ -722,9 +731,9 @@ class DefaultDispatcherRunRecorder(
 	 * refusals by seq (drain order), then the pre-check ones by cycle and action index, with `repeat` counted
 	 * over that order.
 	 */
-	private fun denialEvents(): List<DenialEvent> {
+	private fun denialEvents(recorded: List<RecordedDenial>): List<DenialEvent> {
 		val ordered =
-			recordedDenials.toList().sortedWith(
+			recorded.sortedWith(
 				compareBy<RecordedDenial>(
 					{ it.outcome.authored.tickIndex },
 					{ if (it.seq != null) 0 else 1 },
