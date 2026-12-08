@@ -35,6 +35,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionKind
@@ -370,11 +371,14 @@ class DispatchDecisionApplier(
 		var denial: Denial? = null
 		var notCarried: CommitResult? = null
 
-		/** The stamp: what really came of the command. */
+		/**
+		 * The stamp: what really came of the command. A duplicate skip sets both [notCarried] and [denial] (Issue
+		 * #1572); it was not carried out, so its stamp is the [notCarried] one.
+		 */
 		fun outcome(): CommitResult =
 			result
-				?: denial?.let { CommitResult.Refused(it) }
 				?: notCarried
+				?: denial?.let { CommitResult.Refused(it) }
 				// Unreachable: every branch of the per-decision path either reaches the port or says why not.
 				?: CommitResult.NotCarried(
 					Denial.Plain(DenialCode.DROPPED_INVALID, "${command::class.simpleName} reached no port")
@@ -624,16 +628,18 @@ class DispatchDecisionApplier(
 			"${decision::class.simpleName} was dropped by the dispatcher mode gate and not carried out"
 		)
 
-	/** Records on the routed command in flight, if any, that the duplicate guard skipped it (Issue #1481). */
-	private fun noteRoutedDuplicate(train: String) {
-		routedInFlight?.notCarried =
-			CommitResult.NotCarried(
-				Denial.Plain(
-					DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
-					"The same route of train '$train' was applied already; not carried out again"
-				)
-			)
-	}
+	/**
+	 * The denial of a route request the duplicate guard skipped, after recording it on the routed command in flight,
+	 * if any, as not carried out (Issue #1481). Ruling R37 of #1572 (B1): a skipped duplicate is not a command
+	 * carried out, so the action outcome carries the same denial as the stamp and never reads `APPLIED` (it does not
+	 * restart the idle-work clock). It counts no failed reservation and publishes no [AppliedOutcome].
+	 */
+	private fun skippedDuplicate(train: String): Denial =
+		Denial
+			.Plain(
+				DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
+				"The same route of train '$train' was applied already; not carried out again"
+			).also { routedInFlight?.notCarried = CommitResult.NotCarried(it) }
 
 	/**
 	 * Reports a routed decision that was refused before it reached a port (Issue #1481): to the action outcome
@@ -739,8 +745,10 @@ class DispatchDecisionApplier(
 	 *
 	 * No-op when [actionOutcomeSink] is null; the callers never report a `NoAction` / `no_op`, which
 	 * carries no author attribution. The [denial] argument drives the
-	 * phase: `null` → [ActionPhase.APPLIED]; non-null → [ActionPhase.APPLIED_THEN_FAILED]
-	 * (with that denial, Issue #1464). The catch path passes a `DROPPED_INVALID` denial. The outcome names
+	 * phase: `null` → [ActionPhase.APPLIED]; a COMMIT denial → [ActionPhase.APPLIED_THEN_FAILED] (Issue #1464); a
+	 * PRE_CHECK denial (a skipped duplicate, a refusal at translation) → [ActionPhase.REJECTED_BY_VALIDATOR], the
+	 * phase the [ActionOutcome] stage invariant requires for it (Issue #1572). Neither refusal phase is `APPLIED`,
+	 * so neither restarts the idle-work clock. The catch path passes a `DROPPED_INVALID` denial. The outcome names
 	 * the decision's command, train and endpoints ([ActionSubject]).
 	 *
 	 * (Extracted from [onControlStep] to keep that method within the detekt LongMethod budget.)
@@ -762,7 +770,11 @@ class DispatchDecisionApplier(
 				tickIndex = correlation?.tickIndex ?: AuthoredAction.UNATTRIBUTED_TICK_INDEX
 			)
 		val phase =
-			if (denial != null) ActionPhase.APPLIED_THEN_FAILED else ActionPhase.APPLIED
+			when {
+				denial == null -> ActionPhase.APPLIED
+				denial.stage == DenialStage.PRE_CHECK -> ActionPhase.REJECTED_BY_VALIDATOR
+				else -> ActionPhase.APPLIED_THEN_FAILED
+			}
 		actionOutcomeSink.onActionOutcome(ActionOutcome(phase, denial, authored, subject))
 	}
 
@@ -1068,8 +1080,9 @@ class DispatchDecisionApplier(
 	 * real application per reservation need", without touching the shared
 	 * navigation/registry code that other callers (e.g. `InOutWorker`) also depend on.
 	 *
-	 * @return The typed denial of the reservation result (Issue #1464) — `null` for a success or a
-	 *   duplicate skipped before the actuator was consulted; the port's own denial otherwise,
+	 * @return The typed denial of the reservation result (Issue #1464) — `null` for a success; the
+	 *   `ROUTE_ALREADY_HELD_TO_SAME_TARGET` denial of a duplicate skipped before the actuator was consulted (Issue
+	 *   #1572, [skippedDuplicate]); the port's own denial otherwise,
 	 *   mirroring the mapping in [applyRequestRoute] (Issue #1365 — a refused `ReservePath` must
 	 *   reach the run recorder under its code, like a refused `RequestRoute` does).
 	 */
@@ -1079,12 +1092,11 @@ class DispatchDecisionApplier(
 	): Denial? {
 		val reservationKey = ReservationKey(command.train, command.fromSemaphoreName, command.toTargetName)
 		if (reservationKey in appliedReservations) {
-			noteRoutedDuplicate(command.train)
 			logger.debug {
 				"Skipping duplicate ReservePath: trainId=${command.train} " +
 					"${command.fromSemaphoreName} → ${command.toTargetName} (already applied)"
 			}
-			return null
+			return skippedDuplicate(command.train)
 		}
 
 		logger.debug {
@@ -1269,12 +1281,11 @@ class DispatchDecisionApplier(
 	): Denial? {
 		val reservationKey = ReservationKey(command.train, command.fromName, command.toName)
 		if (reservationKey in appliedRequestRoutes) {
-			noteRoutedDuplicate(command.train)
 			logger.debug {
 				"DispatchDecisionApplier: skipping duplicate RequestRoute: " +
 					"trainName=${command.train} ${command.fromName} → ${command.toName} (already applied)"
 			}
-			return null
+			return skippedDuplicate(command.train)
 		}
 		logger.debug {
 			"$TOOL_DRIVEN_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +

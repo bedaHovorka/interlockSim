@@ -26,8 +26,8 @@ import kotlin.test.Test
 /**
  * A reroute's replacement that the drain held back because its cancellation did not complete is `NotCarried` with a
  * `PRECONDITION_CHANGED` denial, and the arm reports it as a denial. The recorded stream must count it the same way
- * in its refused and partial cycles. A mode gate drop or a duplicate skip, also `NotCarried`, is no denial
- * (ADR part 1 §3.2) and keeps its result word.
+ * in its refused and partial cycles. A duplicate skipped at the drain counts the same way (Issue #1572). A mode gate
+ * drop, also `NotCarried`, is no denial (ADR part 1 §3.2) and keeps its result word.
  */
 class NotCarriedRerouteCountingTest {
 	private val reroute = HighLevelCommand.Reroute("Train_1", "A", via = "S1-S3")
@@ -69,13 +69,26 @@ class NotCarriedRerouteCountingTest {
 	}
 
 	@Test
-	fun `a gate drop and a duplicate skip are not refusals`() {
+	fun `a gate drop is not a refusal`() {
 		val gateDrop = CommitResult.NotCarried(Denial.Plain(DenialCode.DROPPED_INVALID, "dropped by the mode gate"))
-		val duplicate =
-			CommitResult.NotCarried(Denial.Plain(DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET, "applied already"))
 
 		assertThat(RailwayEventLog.refusalCode(gateDrop)).isNull()
-		assertThat(RailwayEventLog.refusalCode(duplicate)).isNull()
+	}
+
+	/**
+	 * Issue #1572 (ruling R37, B1): a duplicate skipped at the drain is not a command carried out. The arm reports it
+	 * as a `ROUTE_ALREADY_HELD_TO_SAME_TARGET` denial, so the stream records it under that code and counts it in its
+	 * refused and partial cycles (ADR part 1 §3.2, amendment of 2026-12-08), though the code is PRE_CHECK.
+	 */
+	@Test
+	fun `a duplicate skip is recorded as its denial code and refuses its cycle`() {
+		val duplicate =
+			CommitResult.NotCarried(Denial.Plain(DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET, "applied already"))
+		val skipped = recorded(0L, 1L, replacement, duplicate)
+
+		assertThat(RailwayEventLog.refusalCode(duplicate)).isEqualTo("ROUTE_ALREADY_HELD_TO_SAME_TARGET")
+		assertThat(skipped.result).isEqualTo("ROUTE_ALREADY_HELD_TO_SAME_TARGET")
+		assertThat(CommandStreamFigures.of(listOf(skipped)).cyclesRefused, name = "refused cycles").isEqualTo(1L)
 	}
 
 	@Test
