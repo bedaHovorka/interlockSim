@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.persistence
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
+import assertk.assertions.isTrue
 import assertk.assertions.matches
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.ExampleNames
@@ -466,7 +467,17 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(21)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(22)
+	}
+
+	@Test
+	fun `a run without the routing thread writes every command stream key as null - Issue 1482`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		RunRecordJsonWriter.COMMAND_STREAM_KEYS.forEach { key ->
+			assertThat(json.containsKey(key), name = "key $key").isTrue()
+			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
+		}
 	}
 
 	@Test

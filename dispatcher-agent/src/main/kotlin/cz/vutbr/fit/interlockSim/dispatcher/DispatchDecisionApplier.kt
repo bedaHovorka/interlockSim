@@ -348,6 +348,12 @@ class DispatchDecisionApplier(
 	private var routedInFlight: RoutedInFlight? = null
 
 	/**
+	 * The parent decision of the routed command [executeRouted] carried out last (Issue #1482): the drain stamps
+	 * it as the command's parent, which the replay translates again. Simulation thread only.
+	 */
+	private var lastRoutedParent: RoutedDecision? = null
+
+	/**
 	 * One routed command on its way through the per-decision path, and what came of it: [result] when its port
 	 * was reached, [denial] when the path refused it before the port (apply-time cap, bad argument), [notCarried]
 	 * when the path stopped before the port without a refusal (mode gate, duplicate guard).
@@ -541,9 +547,11 @@ class DispatchDecisionApplier(
 		val run = routedDrain.run
 		for (refusal in run.ledger.drainRefusals()) reportRoutedRefusal(refusal.parent, refusal.denial)
 		routedDrain.drain.drainAt(snapshotSource().tick) { commit ->
-			run.stamps.record(commit)
-			commitObserver(commit)
 			val unexecuted = run.ledger.take(commit.command)
+			val parent = unexecuted ?: lastRoutedParent
+			lastRoutedParent = null
+			run.stamps.record(commit, parent?.decision?.toHighLevelCommand())
+			commitObserver(commit)
 			if (unexecuted != null) {
 				val denial =
 					when (val result = commit.result) {
@@ -584,6 +592,7 @@ class DispatchDecisionApplier(
 		val parent: RoutedDecision =
 			checkNotNull(run.ledger.take(command)) { "A routed command has no parent decision" }
 		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
+		lastRoutedParent = parent
 		routedInFlight = inFlight
 		try {
 			if (shouldApply(parent.decision)) {

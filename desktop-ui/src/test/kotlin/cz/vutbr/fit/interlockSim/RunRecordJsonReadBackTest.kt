@@ -287,6 +287,24 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		assertThat(Path.of(nativePath).fileName.toString(), name = "file name").endsWith("-$NATIVE_RUN_ID.json")
 		assertOlderSchemasStillDecode(native, dir.resolve("older"))
 		assertStaleRefusalsByAuthor(native, dir.resolve("schema20"))
+		assertCommandStreamAbsent(native, jvm)
+	}
+
+	/**
+	 * Issue #1482 (schema 22): a run without the routing thread records no command stream, so the writer and the
+	 * JVM recorder both leave the stream, its distributions and its cycle counters absent.
+	 */
+	private fun assertCommandStreamAbsent(
+		native: DispatcherRunSnapshot,
+		jvm: DispatcherRunSnapshot
+	) {
+		for ((side, snapshot) in listOf("native" to native, "JVM" to jvm)) {
+			assertThat(snapshot.commandStream, name = "$side commandStream").isNull()
+			assertThat(snapshot.drainLagDnDistribution, name = "$side drainLagDnDistribution").isNull()
+			assertThat(snapshot.drainLagDoDistribution, name = "$side drainLagDoDistribution").isNull()
+			assertThat(snapshot.cyclesStale, name = "$side cyclesStale").isNull()
+			assertThat(snapshot.cyclesUndrained, name = "$side cyclesUndrained").isNull()
+		}
 	}
 
 	/**

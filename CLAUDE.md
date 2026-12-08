@@ -65,7 +65,7 @@ and rules. Claude Code loads them automatically when working with files in that 
   (fixtures in `commonMain`/`jvmMain`; 28 XML fixture files)
 - [dispatcher-agent/CLAUDE.md](dispatcher-agent/CLAUDE.md) — Goal 10 LLM dispatcher,
   Ollama setup, **manual-only `aiSweep`**
-- [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md) — Swing GUI, entry point and its six
+- [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md) — Swing GUI, entry point and its seven
   modes, Goal 7 speed control, `shadowJar`
 - [fast-sim/CLAUDE.md](fast-sim/CLAUDE.md) — native linuxX64 CLI binary;
   glibc-only runtime; the one `detekt-strict.yml` module

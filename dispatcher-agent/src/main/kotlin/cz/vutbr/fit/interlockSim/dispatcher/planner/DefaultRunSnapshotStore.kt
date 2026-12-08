@@ -68,6 +68,9 @@ class DefaultRunSnapshotStore(
 				encodeDefaults = true
 				ignoreUnknownKeys = true
 			}
+
+		/** Decodes one run JSON [text] as [readAll] does (Issue #1482: the `replay` mode reads one file). */
+		fun decode(text: String): DispatcherRunSnapshot = json.decodeFromString(DispatcherRunSnapshot.serializer(), text)
 	}
 
 	override fun write(snapshot: DispatcherRunSnapshot): Path {

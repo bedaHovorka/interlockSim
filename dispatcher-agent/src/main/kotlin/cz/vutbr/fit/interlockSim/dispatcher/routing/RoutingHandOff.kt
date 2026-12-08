@@ -72,7 +72,7 @@ class RoutingHandOff(
 ) : DecisionPoster {
 	private val lock = Any()
 	private val collected = mutableListOf<RoutedDecision>()
-	private var batches = LinkedBlockingQueue<HighLevelCycleBatch>()
+	private var inbox = RoutingInbox()
 	private val commandIds = AtomicLong(0L)
 	private val cycleIds = AtomicLong(0L)
 
@@ -86,8 +86,7 @@ class RoutingHandOff(
 			collected.clear()
 			commandIds.set(0L)
 			cycleIds.set(0L)
-			batches = LinkedBlockingQueue()
-			RoutingInbox(batches)
+			RoutingInbox().also { inbox = it }
 		}
 
 	/** Collects [decisions] for the cycle in progress; always accepted (the hand-off is unbounded). */
@@ -125,7 +124,7 @@ class RoutingHandOff(
 			}.filterNot { it.decision is DispatchDecision.NoAction }
 		if (entries.isEmpty()) return null
 		return synchronized(lock) {
-			HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { batches.put(it) }
+			HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { inbox.put(it) }
 		}
 	}
 
@@ -135,17 +134,53 @@ class RoutingHandOff(
 	}
 
 	/** The number of batches of the current run handed over and not yet taken; a hint only. */
-	fun pendingBatches(): Int = synchronized(lock) { batches.size }
+	fun pendingBatches(): Int = synchronized(lock) { inbox.pending() }
 }
 
 /**
  * The batches of one run of a [RoutingHandOff] ([RoutingHandOff.openRun]): what that run's routing thread takes.
  *
+ * It also keeps the run's count of outstanding cycles (Issue #1482, fix round 1, Copilot thread Asm6A): a batch is
+ * outstanding from its hand-over ([put]) until the routing thread [settle]s it (posted to the low-level queue,
+ * found empty, or refused), so a batch the routing thread has taken and not yet posted is still counted. [undrained]
+ * reads that count together with the queued batches under the same lock as [settle] posts, so a batch moving from
+ * the routing thread to the queue is counted exactly once.
+ *
  * @since Issue #1481 (Goal 9B SP5.8)
  */
-class RoutingInbox internal constructor(
-	private val batches: LinkedBlockingQueue<HighLevelCycleBatch>
-) {
+class RoutingInbox internal constructor() {
+	private val batches = LinkedBlockingQueue<HighLevelCycleBatch>()
+	private val lock = Any()
+	private var outstanding = 0
+
+	/** Dispatcher thread: hands [batch] over; it is outstanding until settled. */
+	internal fun put(batch: HighLevelCycleBatch) {
+		synchronized(lock) {
+			outstanding++
+			batches.put(batch)
+		}
+	}
+
 	/** Routing thread only: the next batch, waiting until one arrives. */
 	fun take(): HighLevelCycleBatch = batches.take()
+
+	/** The batches handed over and not yet taken. */
+	internal fun pending(): Int = batches.size
+
+	/**
+	 * Routing thread: [post]s the batch it took (or does nothing for one it does not post) and marks it settled,
+	 * both under one lock with [undrained].
+	 */
+	internal fun settle(post: () -> Unit = {}) {
+		synchronized(lock) {
+			post()
+			outstanding--
+		}
+	}
+
+	/**
+	 * The cycles of the run not drained: the outstanding batches (handed over, taken or not, and not settled) plus
+	 * [queuedBatches], the batches posted and not drained, read under the lock [settle] posts under.
+	 */
+	internal fun undrained(queuedBatches: () -> Int): Int = synchronized(lock) { outstanding + queuedBatches() }
 }

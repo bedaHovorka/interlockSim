@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
+import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isNotSameInstanceAs
@@ -23,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -108,6 +110,11 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		// The rebase seam of #1481 on #1480: the one executor the routed drain uses carries the switch reader.
 		assertThat(checkNotNull(applier.field("commandExecutor")).field("switchConditions"), name = "switch reader")
 			.isNotNull()
+		// Issue #1482: the run records its command stream from the same pipeline, with the build's replay header.
+		val capture = checkNotNull(scope.publishedOrNull<CommandStreamCapture>()) { "no command stream capture" }
+		assertThat(capture.pipeline, name = "capture pipeline").isSameInstanceAs(pipeline)
+		assertThat(capture.header, name = "replay header")
+			.isEqualTo(get<ExampleRegistry>().runningReplayHeaderOf(exampleName, capture.header.seed))
 	}
 
 	/**
@@ -185,6 +192,7 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		assertThat(driver.field("cycleHandOff"), name = "driver")
 			.isNull()
 		assertThat(wiredApplier(context).field("routed"), name = "applier routed path").isNull()
+		assertThat(context.scope.publishedOrNull<CommandStreamCapture>(), name = "command stream capture").isNull()
 	}
 
 	private companion object {
