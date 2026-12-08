@@ -127,8 +127,24 @@ data class StalledRun(
  * @since Issue #1327 (Goal 6)
  */
 object RunRecordJsonWriter {
+	/**
+	 * The schema-22 keys of the command stream (Issue #1482), absent in a run without the routing thread; the JVM
+	 * `DispatcherRunSnapshot` spells them alike.
+	 */
+	val COMMAND_STREAM_KEYS: List<String> =
+		listOf(
+			"drainLagDnDistribution",
+			"drainLagDoDistribution",
+			"cyclesPartial",
+			"cyclesRefused",
+			"cyclesStale",
+			"cyclesUndrained",
+			"cyclesTimedOut",
+			"commandStream"
+		)
+
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 21
+	const val SCHEMA_VERSION: Int = 22
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -558,6 +574,9 @@ object RunRecordJsonWriter {
 		// Schema 21 (Issue #1481): the stale refusals by author, every author key, zero without a dispatcher agent.
 		putZeros("staleRefusalsByAuthor", AUTHOR_KEYS)
 		putJsonArray("denials") {}
+		// Schema 22 (Issue #1482): a run without the routing thread records no command stream, so its D - N and D - O
+		// distributions, cycle counters and stream are absent, as the JVM recorder writes them.
+		putAbsent(*COMMAND_STREAM_KEYS.toTypedArray())
 	}
 
 	private fun ruleBasedParameters(): JsonObject =

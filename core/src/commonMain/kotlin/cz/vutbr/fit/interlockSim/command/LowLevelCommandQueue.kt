@@ -84,4 +84,10 @@ class LowLevelCommandQueue {
 
 	/** The number of queued commands (not batches); a hint only, it may change at once. */
 	fun approximateSize(): Int = synchronized(lock) { commandCount }
+
+	/**
+	 * The number of queued batches, read without taking them (Issue #1482, fix round 1): the undrained cycles of a
+	 * run end. Exact on the thread that drains, between two drains.
+	 */
+	fun pendingBatches(): Int = synchronized(lock) { pending.size }
 }
