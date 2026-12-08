@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -38,8 +39,8 @@ import kotlinx.coroutines.coroutineScope
  *
  * [createAgent] builds a [SinkHolder] initialized with a queue-posting wrapper that converts
  * every [DispatchAction] emitted by the four actuator tools into a [cz.vutbr.fit.interlockSim.sim.DispatchDecision]
- * and posts it to the [commandQueue]. The agent receives exactly four tools from
- * [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
+ * and posts it to [emissionPoster] (the routing hand-off on the LLM arm, Issue #1481). The agent receives exactly
+ * four tools from [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
  * No perception tools and no dispatch-loop sensor tools are bundled in for the LLM; they are
  * assembled separately for other uses if needed.
  *
@@ -70,6 +71,13 @@ class KoogAgentFactory(
 	private val commandQueue: ActuatorCommandQueue,
 	private val dispatchLoopSensorPort: DispatchLoopSensorPort,
 	private val sinkHolder: SinkHolder,
+	/**
+	 * Where the queue-posting wrapper puts the actuator tools' decisions (Issue #1481). The LLM arm passes the
+	 * high-level hand-off ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]), which collects the
+	 * cycle's emissions and hands them to the routing thread with the cycle's returned batch, so no LLM decision
+	 * reaches [commandQueue]. Defaults to [commandQueue] for factories built outside a run.
+	 */
+	private val emissionPoster: DecisionPoster = commandQueue,
 	/**
 	 * Optional per-run recorder receiving every coded in-turn tool rejection.
 	 *
@@ -614,7 +622,7 @@ class KoogAgentFactory(
 					// Issue #1477: every command an actuator tool emits is the LLM's (a scripted
 					// test planner calling the tools is LLM too; the run's command source tells
 					// the two apart).
-					commandQueue.postAll(decisions, ActionAuthor.LLM)
+					emissionPoster.postAll(decisions, ActionAuthor.LLM)
 				}
 
 			// Assemble the four-tool actuator surface for this context. Both ports are passed through so

@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the watchdog end causes`() {
+	fun `the current schema version is the one introducing the stale refusals by author`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR)
+		// Issue #1481: the stale refusals by author follow #1485's watchdog end causes.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES + 1)
 		// Issue #1485: later than #1464's typed denials, which followed #1112's process failure.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
 			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS + 1)
@@ -258,13 +261,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1485 made the last bump (the watchdog end
-	 * causes); its pinned constant holds the number (renumbering recipe of the #1485 ruling).
+	 * stored shape, with its KDoc history entry. Issue #1481 made the last bump (the stale refusals by
+	 * author); its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the watchdog end causes`() {
+	fun `the run JSON schema stays at the version of the stale refusals by author`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR)
 	}
 
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */

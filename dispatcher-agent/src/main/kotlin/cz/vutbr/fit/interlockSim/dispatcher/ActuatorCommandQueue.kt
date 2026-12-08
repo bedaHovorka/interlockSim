@@ -37,13 +37,17 @@ import java.util.concurrent.atomic.AtomicInteger
  *   every successful [postAll] call also registers each decision by reference identity so
  *   [DispatchDecisionApplier] can correlate applied outcomes back to the originating agent cycle.
  *
+ * Since Issue #1481 no LLM example posts here: the LLM arm hands its cycles to the routing thread
+ * ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]). The rule-based arm and the
+ * `DispatchTickLoop` family still do, until #1483 and #1440 remove the queue.
+ *
  * @since Issue #730 (SP0.8 — Goal 10); [correlationMap] added in Issue #840 (SP2c.17);
  *   [resetCycleActuatorCount]/[actedViaToolsThisCycle] removed in SP2c.6 (#829)
  */
 class ActuatorCommandQueue(
 	private val capacity: Int = DEFAULT_CAPACITY,
 	private val correlationMap: CommandCorrelationMap? = null
-) {
+) : DecisionPoster {
 	companion object {
 		/** Default maximum queue capacity. */
 		const val DEFAULT_CAPACITY: Int = 10_000
@@ -83,10 +87,10 @@ class ActuatorCommandQueue(
 	 *   Defaults to an empty string.
 	 * @return `true` if all decisions were accepted; `false` if backpressure rejected them.
 	 */
-	fun postAll(
+	override fun postAll(
 		decisions: List<DispatchDecision>,
 		author: ActionAuthor,
-		reason: String = ""
+		reason: String
 	): Boolean {
 		if (decisions.isEmpty()) {
 			return true
