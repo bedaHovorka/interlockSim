@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
@@ -894,6 +895,31 @@ class ExampleRegistry {
 	}
 
 	/**
+	 * The orphan-reservation sweeper of [wireDispatcherAgent] (extracted for the detekt LongMethod budget,
+	 * Issue #1480).
+	 */
+	private fun orphanSweeperOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		perceptionPort: NetworkPerceptionPort,
+		actuatorPort: NetworkActuatorPort
+	): OrphanReservationSweeper =
+		OrphanReservationSweeper(
+			perceptionPort = perceptionPort,
+			dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
+			actuatorPort = actuatorPort,
+			// Issue #847 round 4 (R4-3): reclaim the case round 3 measured most often and could
+			// never release — a train stopped ON a block while holding the next one RESERVED and
+			// empty ahead of it. releaseRoute cannot do it (its finally drops the occupied block
+			// too), so the tail is released block by block from the public reservation API.
+			partialReleaser =
+				RegistryPartialRouteReleaser(
+					registry = context.scope.get<PathReservationRegistry>(),
+					pathReservationService = context.getRoutingServices().getPathReservationService()
+				)
+		)
+
+	/**
 	 * Wires the SP0.11 dispatcher-agent stack onto [loop]:
 	 * - resolves the Koin-scoped [NetworkPerceptionPort] and [NetworkActuatorPort] for [context]
 	 *   (Goal 10 dispatcher-cannot-approve-trains fix: must be the same instances
@@ -1041,7 +1067,11 @@ class ExampleRegistry {
 				outcomeSink = outcomeSink,
 				// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.
 				actionOutcomeSink =
-					idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink
+					idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink,
+				// Issue #1480: commands are translated against the tick's snapshot and drained in this step.
+				snapshotSource = loop::latestDispatchLoopSnapshot,
+				// Issue #1480: the switch reading the executor refuses a produced SetSwitch on.
+				switchConditions = EnvironmentSwitchConditions(context)
 			)
 		evictReservationsOnRelease(context, applier)
 
@@ -1106,21 +1136,7 @@ class ExampleRegistry {
 		// safety net; ShuntingLoop has no equivalent, which is why one round-2 run deadlocked with
 		// Train #1 holding k1 and kA reserved and unoccupied for the rest of the run.
 		// Declared in scope so the end-of-run summary can report its counters.
-		val orphanSweeper =
-			OrphanReservationSweeper(
-				perceptionPort = perceptionPort,
-				dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
-				actuatorPort = actuatorPort,
-				// Issue #847 round 4 (R4-3): reclaim the case round 3 measured most often and could
-				// never release — a train stopped ON a block while holding the next one RESERVED and
-				// empty ahead of it. releaseRoute cannot do it (its finally drops the occupied block
-				// too), so the tail is released block by block from the public reservation API.
-				partialReleaser =
-					RegistryPartialRouteReleaser(
-						registry = context.scope.get<PathReservationRegistry>(),
-						pathReservationService = context.getRoutingServices().getPathReservationService()
-					)
-			)
+		val orphanSweeper = orphanSweeperOf(context, loop, perceptionPort, actuatorPort)
 		context.scope.publish(orphanSweeper)
 
 		// Issue #907: per-tick semaphore used when barrierControlStep = true to lock-step the

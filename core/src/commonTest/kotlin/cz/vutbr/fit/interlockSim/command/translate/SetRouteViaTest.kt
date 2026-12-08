@@ -1,0 +1,97 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B (#1480, ADR part 2 named test): set_route with and without `via`.
+ */
+package cz.vutbr.fit.interlockSim.command.translate
+
+import assertk.assertThat
+import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
+import assertk.assertions.isNotNull
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
+import cz.vutbr.fit.interlockSim.ports.SwitchSetting
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
+import kotlin.test.Test
+
+/**
+ * `S1 -> S2` has four routes in search order `d, b, a, c`. Without `via` the target is ambiguous: the
+ * refusal is `AMBIGUOUS_TARGET`, a pre-check, with at most three route keys in key order, raised at O
+ * (the tool's pre-check) and again at N (the translation), each stamped with its own snapshot tick.
+ * With `via` the named route is planned, never another one, and never by cost.
+ */
+class SetRouteViaTest {
+	private val ambiguous = HighLevelCommand.SetRoute("T1", "S2")
+
+	@Test
+	fun `a target two routes reach is refused AMBIGUOUS_TARGET with three keys in key order at O`() {
+		val refusal =
+			CommandTranslator.preCheck(TranslatorFixtures.snapshot(tick = 4L), TranslatorFixtures.routeTable, ambiguous)
+
+		assertThat(refusal).isNotNull()
+		assertThat(refusal!!.tick).isEqualTo(4L)
+		assertThat(refusal.denial.code).isEqualTo(DenialCode.AMBIGUOUS_TARGET)
+		assertThat(refusal.denial.stage).isEqualTo(DenialStage.PRE_CHECK)
+		assertThat(refusal.denial.alternatives).containsExactly("S1-S2a", "S1-S2b", "S1-S2c")
+	}
+
+	@Test
+	fun `the same target is refused again at N and recorded with tick N`() {
+		val translation =
+			CommandTranslator.translate(
+				TranslatorFixtures.snapshot(tick = 6L),
+				TranslatorFixtures.routeTable,
+				listOf(ambiguous),
+				ActionAuthor.LLM,
+				cycleId = 2L,
+				observedTick = 4L
+			)
+
+		assertThat(translation.batch.commands).isEmpty()
+		val refusal = translation.refusals.single()
+		assertThat(refusal.tick).isEqualTo(6L)
+		assertThat(refusal.denial.code).isEqualTo(DenialCode.AMBIGUOUS_TARGET)
+		assertThat(refusal.denial.alternatives).containsExactly("S1-S2a", "S1-S2b", "S1-S2c")
+	}
+
+	@Test
+	fun `via selects its route and its switch positions`() {
+		val command =
+			CommandTranslator
+				.translate(
+					TranslatorFixtures.snapshot(),
+					TranslatorFixtures.routeTable,
+					listOf(HighLevelCommand.SetRoute("T1", "S2", via = "S1-S2b")),
+					ActionAuthor.LLM,
+					cycleId = 1L
+				).batch.commands
+				.single() as LowLevelCommand.SetRoute
+
+		assertThat(command.routeKey).isEqualTo("S1-S2b")
+		assertThat(command.precondition!!.sectionIds).containsExactly("b1", "b2")
+		assertThat(command.precondition.switchSettings)
+			.containsExactly(SwitchSetting("v1", RailSwitch.Conf.BRANCH))
+	}
+
+	@Test
+	fun `a via that names no route to the target is refused UNKNOWN_ENDPOINT listing the keys`() {
+		val refusal =
+			CommandTranslator.preCheck(
+				TranslatorFixtures.snapshot(),
+				TranslatorFixtures.routeTable,
+				HighLevelCommand.SetRoute("T1", "S2", via = "S1-S3")
+			)
+
+		assertThat(refusal!!.denial.code).isEqualTo(DenialCode.UNKNOWN_ENDPOINT)
+		assertThat(refusal.denial.alternatives).containsExactly("S1-S2a", "S1-S2b", "S1-S2c")
+	}
+}

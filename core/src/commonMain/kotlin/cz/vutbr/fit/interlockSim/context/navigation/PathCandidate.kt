@@ -15,7 +15,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  * A candidate path with a pre-computed cost breakdown.
  *
  * Dormant (Issue #978): no production code builds one. The candidate pipeline it feeds
- * (`CandidatePathRuleEngine`, `PathCommandTranslator`) runs only in its tests, which build candidates
+ * (`CandidatePathRuleEngine`; `PathCommandTranslator` was deleted in Issue #1480) runs only in its tests, which build candidates
  * from the routes of [TopologyNavigator.findAllSwitchConstrainedPaths]. The navigator's switch-blind
  * `findCandidatePaths` that built it was removed in Issue #1466.
  *

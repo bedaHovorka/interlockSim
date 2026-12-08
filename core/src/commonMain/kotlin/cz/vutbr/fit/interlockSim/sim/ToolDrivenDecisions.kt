@@ -134,25 +134,7 @@ fun DispatchDecision.applyToolDrivenToActuator(
 					rationale.toRationaleLogSuffix()
 			}
 			val release = actuator.releaseRouteDetailed(trainName)
-			val released = release.anyReleased
-			val refused = release.refused
-			if (refused != null) {
-				// Issue #1258: a refusal changed nothing and a repeat changes nothing until the train moves,
-				// so it is not reported as a partial release.
-				toolDrivenLogger.info {
-					"$logPrefix: ReleaseRoute train '$trainName' refused (${refused.code}): ${refused.detail}"
-				}
-			} else if (release.deferred) {
-				toolDrivenLogger.info {
-					"$logPrefix: ReleaseRoute train '$trainName' only partly released -- approach locking kept " +
-						"${release.deferredBlockIds.joinToString(", ")} reserved (Issue #1050)"
-				}
-			}
-			if (!released) {
-				toolDrivenLogger.debug {
-					"$logPrefix: ReleaseRoute train '$trainName' held no reservation (no-op)"
-				}
-			}
+			logRouteRelease(logPrefix, trainName, release)
 			onOutcome(ToolDrivenOutcome.RouteReleased(release))
 		}
 		is DispatchDecision.RequestRoute -> {
@@ -183,6 +165,23 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 	logPrefix: String
 ): RouteRequestResult {
 	val result = actuator.requestRoute(trainName, fromEndpointName, toEndpointName)
+	logRequestRouteResult(logPrefix, trainName, fromEndpointName, toEndpointName, result)
+	return result
+}
+
+/**
+ * Logs what a V1 route request ([DispatchDecision.RequestRoute], or the low-level `RequestTrainRoute` it
+ * translates to since Issue #1480) for [trainName] from [fromEndpointName] to [toEndpointName] got: debug for
+ * a grant, warn for each refusal. The single source of these lines for both the decision helper and the
+ * appliers that commit through the translator.
+ */
+fun logRequestRouteResult(
+	logPrefix: String,
+	trainName: String,
+	fromEndpointName: String,
+	toEndpointName: String,
+	result: RouteRequestResult
+) {
 	// Exhaustive `when` over the sealed RouteRequestResult — the compiler enforces coverage,
 	// so a future subtype fails to compile here until it is handled.
 	//
@@ -250,5 +249,35 @@ private fun DispatchDecision.RequestRoute.requestRouteAndLog(
 				"$logPrefix: RequestRoute precondition changed for $trainName — ${result.denial.detail}"
 			}
 	}
-	return result
+}
+
+/**
+ * Logs what a by-train release of [trainName] ([DispatchDecision.ReleaseRoute], or the low-level
+ * `ReleaseTrainRoutes` it translates to since Issue #1480) got: a refusal, a partial (deferred) release, or
+ * a no-op. The single source of these lines for both the decision helper and the translator path.
+ */
+fun logRouteRelease(
+	logPrefix: String,
+	trainName: String,
+	release: RouteRelease
+) {
+	val released = release.anyReleased
+	val refused = release.refused
+	if (refused != null) {
+		// Issue #1258: a refusal changed nothing and a repeat changes nothing until the train moves,
+		// so it is not reported as a partial release.
+		toolDrivenLogger.info {
+			"$logPrefix: ReleaseRoute train '$trainName' refused (${refused.code}): ${refused.detail}"
+		}
+	} else if (release.deferred) {
+		toolDrivenLogger.info {
+			"$logPrefix: ReleaseRoute train '$trainName' only partly released -- approach locking kept " +
+				"${release.deferredBlockIds.joinToString(", ")} reserved (Issue #1050)"
+		}
+	}
+	if (!released) {
+		toolDrivenLogger.debug {
+			"$logPrefix: ReleaseRoute train '$trainName' held no reservation (no-op)"
+		}
+	}
 }
