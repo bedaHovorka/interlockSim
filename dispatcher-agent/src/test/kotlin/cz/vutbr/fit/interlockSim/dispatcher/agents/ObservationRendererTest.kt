@@ -620,6 +620,30 @@ class ObservationRendererTest {
 		}
 
 		@Test
+		@DisplayName("a parent outcome shows its first refusal and what still changed (Issue #1572)")
+		fun parentOutcomeRendered() {
+			val obs =
+				RendererFixtures.observationTick41.copy(
+					appliedOutcomes =
+						listOf(
+							AppliedOutcome.ParentOutcome(
+								commandType = "reroute",
+								trainId = "T-3",
+								applied = false,
+								denial = Denial.Plain(DenialCode.RELEASE_REFUSED, "Train T-2 stands on the route"),
+								stillChanged = listOf("route R1 released"),
+								id = CommandId(40L),
+								tickIndex = 40L
+							),
+							AppliedOutcome.ParentOutcome("reroute", "T-4", true, null, emptyList(), CommandId(41L), 40L)
+						)
+				)
+			val output = CompactTextRenderer().render(ctx.copy(observation = obs))
+			assertThat(output).contains("reroute T-3 : RELEASE_REFUSED (WAIT) — changed: route R1 released")
+			assertThat(output).contains("reroute T-4 : APPLIED")
+		}
+
+		@Test
 		@DisplayName("working memory fields are all present (SP2c.7 redesign)")
 		fun workingMemoryFieldsPresent() {
 			val output = CompactTextRenderer().render(ctx)

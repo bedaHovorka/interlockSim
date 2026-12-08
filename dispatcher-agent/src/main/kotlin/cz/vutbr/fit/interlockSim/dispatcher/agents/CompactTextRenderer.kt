@@ -267,7 +267,10 @@ class CompactTextRenderer : ObservationRenderer {
 			is AppliedOutcome.ParentOutcome ->
 				"${outcome.commandType} ${outcome.trainId} : " +
 					(outcome.denial?.let { "${it.code.name} (${it.denialClass.name})" } ?: "APPLIED") +
-					outcome.stillChanged.takeIf { it.isNotEmpty() }?.joinToString("; ", prefix = " — changed: ").orEmpty()
+					outcome.stillChanged
+						.takeIf { it.isNotEmpty() }
+						?.joinToString("; ", prefix = " — changed: ")
+						.orEmpty()
 		}
 
 	// ── Section 8: CURRENT STATE ──────────────────────────────────────────────────────────

@@ -364,7 +364,8 @@ class DispatchDecisionApplier(
 	/**
 	 * One routed command on its way through the per-decision path, and what came of it: [result] when its port
 	 * was reached, [denial] when the path refused it before the port (apply-time cap, bad argument), [notCarried]
-	 * when the path stopped before the port without a refusal (mode gate, duplicate guard).
+	 * when the path stopped before the port: the mode gate, with no refusal, or the duplicate guard, whose
+	 * `ROUTE_ALREADY_HELD_TO_SAME_TARGET` is in [denial] too (Issue #1572).
 	 */
 	private class RoutedInFlight(
 		val command: LowLevelCommand,
@@ -632,9 +633,10 @@ class DispatchDecisionApplier(
 	 * - [CommitResult.Refused] with the denial the action outcome carries when the path refused it before the
 	 *   port: the apply-time cap (`CAP_EXCEEDED_APPLY`) or a bad argument (`DROPPED_INVALID`, also one thrown by
 	 *   the executor itself);
-	 * - [CommitResult.NotCarried] when the path stopped before the port without a refusal: the mode gate (a
-	 *   MANUAL drop or a SEMI_AUTO rejection, which publish no outcome, as on the inline path) or the duplicate
-	 *   guard of a route already applied;
+	 * - [CommitResult.NotCarried] when the path stopped before the port: the mode gate (a MANUAL drop or a
+	 *   SEMI_AUTO rejection, no refusal, which publish no outcome, as on the inline path) or the duplicate guard of
+	 *   a route already applied (a `ROUTE_ALREADY_HELD_TO_SAME_TARGET` refusal its action outcome carries too,
+	 *   Issue #1572);
 	 * - [CommitResult.NoTrainLifecyclePort] for a hold on an applier without a lifecycle port.
 	 *
 	 * A parent of several commands (Issue #1572; a V2 `reroute` is `ReleaseRoute` + `SetRoute`; every V1 decision
