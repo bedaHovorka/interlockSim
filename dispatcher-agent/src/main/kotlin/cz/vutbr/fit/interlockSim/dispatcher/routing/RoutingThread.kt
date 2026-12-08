@@ -235,7 +235,7 @@ class RoutingThread(
 		progress.registered.forEach { command -> ledger.take(command)?.let(ledger::forgetParts) }
 		val denial = refusal("Routing failed: ${failure::class.simpleName}: ${failure.message}")
 		batch.entries.forEachIndexed { index, entry ->
-			if (index !in progress.refusedEntries) ledger.refuse(entry, denial)
+			if (index !in progress.refusedEntries) ledger.refuse(entry, denial, batch.cycleId)
 		}
 	}
 
@@ -292,7 +292,7 @@ class RoutingThread(
 	): EntryTranslation {
 		val command = entry.decision.toHighLevelCommand()
 		if (command == null) {
-			ledger.refuse(entry, refusal("${entry.decision::class.simpleName} has no command form"))
+			ledger.refuse(entry, refusal("${entry.decision::class.simpleName} has no command form"), batch.cycleId)
 			return EntryTranslation(emptyList(), refused = true)
 		}
 		val translation =
@@ -305,9 +305,9 @@ class RoutingThread(
 				observedTick = batch.observedTick,
 				firstParentSeq = parentSeq
 			)
-		translation.refusals.forEach { ledger.refuse(entry, it.denial) }
+		translation.refusals.forEach { ledger.refuse(entry, it.denial, batch.cycleId) }
 		if (translation.emergency.isNotEmpty()) {
-			ledger.refuse(entry, refusal("The emergency channel is not wired yet"))
+			ledger.refuse(entry, refusal("The emergency channel is not wired yet"), batch.cycleId)
 		}
 		translation.batch.commands.forEach { ledger.register(it, entry) }
 		val refused = translation.refusals.isNotEmpty() || translation.emergency.isNotEmpty()

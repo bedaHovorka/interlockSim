@@ -121,8 +121,10 @@ class CommandStreamRecorder {
  *
  * @property drainLagDn the D − N distribution
  * @property drainLagDo the D − O distribution
- * @property cyclesPartial cycles with at least one command carried out and one refused at commit, not stale
- * @property cyclesRefused cycles whose every command was refused
+ * @property cyclesPartial cycles with at least one command carried out and one refused at commit or a decision refused
+ *   at translation (Issue #1572), not stale
+ * @property cyclesRefused cycles whose every command was refused, a cycle refused whole at translation included (Issue
+ *   #1572)
  * @property cyclesStale cycles refused whole as `STALE_SNAPSHOT`
  * @since Issue #1482 (Goal 9B SP5.9)
  */
@@ -136,19 +138,28 @@ data class CommandStreamFigures(
 	companion object {
 		private const val STALE = "STALE_SNAPSHOT"
 
-		/** The figures of [commands]. */
-		fun of(commands: List<RecordedCommand>): CommandStreamFigures {
-			val cycles = commands.groupBy { it.cycleId }.values
-			val stale = cycles.count { cycle -> cycle.all { it.result == STALE } }
+		/** The figures of [commands], with the cycles that had a decision refused at translation ([refusedAtTranslation]). */
+		fun of(
+			commands: List<RecordedCommand>,
+			refusedAtTranslation: Set<Long> = emptySet()
+		): CommandStreamFigures {
+			val drained = commands.groupBy { it.cycleId }
+			val stale = drained.values.count { cycle -> cycle.all { it.result == STALE } }
+			// Issue #1572 (R37 Q4): a refusal at translation counts like a refusal of the cycle; a cycle refused whole
+			// at translation has no drained command and is a refused cycle.
+			val refusedWhole = (refusedAtTranslation - drained.keys).size
 			val refused =
-				cycles.count { cycle -> cycle.none { it.result == STALE } && cycle.all { it.isRefusal() } }
+				drained.values.count { cycle -> cycle.none { it.result == STALE } && cycle.all { it.isRefusal() } }
 			val partial =
-				cycles.count { cycle -> cycle.any { !it.isRefusal() } && cycle.any { it.isRefusal() && it.result != STALE } }
+				drained.count { (cycleId, cycle) ->
+					cycle.any { !it.isRefusal() } &&
+						(cycleId in refusedAtTranslation || cycle.any { it.isRefusal() && it.result != STALE })
+				}
 			return CommandStreamFigures(
 				drainLagDn = histogram(commands.map { it.drainLagFromSnapshot }),
 				drainLagDo = histogram(commands.map { it.drainLagFromObservation }),
 				cyclesPartial = partial.toLong(),
-				cyclesRefused = refused.toLong(),
+				cyclesRefused = (refused + refusedWhole).toLong(),
 				cyclesStale = stale.toLong()
 			)
 		}

@@ -235,8 +235,15 @@ class DefaultDispatcherRunRecorder(
 	// Issue #1476: null until recorded; the snapshot then derives the source from the arm and model.
 	private val commandSource = AtomicReference<CommandSource?>(null)
 
-	// Issue #1482: the routed path's command stream and the cycles it left undrained, recorded once at run end.
-	private val recordedCommandStream = AtomicReference<Pair<CommandStreamRecording, Long>?>(null)
+	// Issue #1482: the routed path's command stream and the cycles it left undrained, recorded once at run end; Issue
+	// #1572: with the cycles that had a decision refused at translation.
+	private val recordedCommandStream = AtomicReference<RecordedStream?>(null)
+
+	private data class RecordedStream(
+		val recording: CommandStreamRecording,
+		val undrainedCycles: Long,
+		val refusedAtTranslation: Set<Long>
+	)
 
 	// Correlation tick indices of the silent non-idle cycles (Issue #1365): written on the driver
 	// thread by onTick, read on the sim thread by onActionOutcome. One entry per such cycle.
@@ -420,9 +427,10 @@ class DefaultDispatcherRunRecorder(
 
 	override fun recordCommandStream(
 		recording: CommandStreamRecording,
-		undrainedCycles: Long
+		undrainedCycles: Long,
+		refusedAtTranslation: Set<Long>
 	) {
-		recordedCommandStream.set(recording to undrainedCycles)
+		recordedCommandStream.set(RecordedStream(recording, undrainedCycles, refusedAtTranslation))
 	}
 
 	override fun snapshot(): DispatcherRunSnapshot {
@@ -661,8 +669,8 @@ class DefaultDispatcherRunRecorder(
 	 * the cycle counters. Unchanged (every key `null`) for a run that recorded no stream.
 	 */
 	private fun DispatcherRunSnapshot.withCommandStream(): DispatcherRunSnapshot {
-		val (recording, undrained) = recordedCommandStream.get() ?: return this
-		val figures = CommandStreamFigures.of(recording.commands)
+		val (recording, undrained, refusedAtTranslation) = recordedCommandStream.get() ?: return this
+		val figures = CommandStreamFigures.of(recording.commands, refusedAtTranslation)
 		return copy(
 			drainLagDnDistribution = figures.drainLagDn.mapKeys { it.key.toString() },
 			drainLagDoDistribution = figures.drainLagDo.mapKeys { it.key.toString() },

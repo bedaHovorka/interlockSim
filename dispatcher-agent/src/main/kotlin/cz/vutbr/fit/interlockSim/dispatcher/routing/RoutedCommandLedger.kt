@@ -55,12 +55,16 @@ class RoutedCommandLedger {
 	/** Simulation thread: the parent of [command], removed; `null` when it was taken already. */
 	fun take(command: LowLevelCommand): RoutedDecision? = parents.remove(command)
 
-	/** Routing thread: [parent] was refused at N with [denial] and translated to nothing. */
+	/**
+	 * Routing thread: [parent], a decision of cycle [cycleId], was refused at N with [denial] and
+	 * translated to nothing.
+	 */
 	fun refuse(
 		parent: RoutedDecision,
-		denial: Denial
+		denial: Denial,
+		cycleId: Long
 	) {
-		refusals.add(RoutedRefusal(parent, denial))
+		refusals.add(RoutedRefusal(parent, denial, cycleId))
 	}
 
 	/** Simulation thread: every refusal recorded since the last call, in recording order. */
@@ -82,11 +86,13 @@ class RoutedCommandLedger {
 }
 
 /**
- * A decision the translator refused at N: [parent] and its [denial].
+ * A decision the translator refused at N: [parent] and its [denial], with the [cycleId] of its batch (Issue #1572: the
+ * cycle counters count the cycle).
  *
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 data class RoutedRefusal(
 	val parent: RoutedDecision,
-	val denial: Denial
+	val denial: Denial,
+	val cycleId: Long
 )

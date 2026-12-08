@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import assertk.assertThat
 import assertk.assertions.containsExactly
+import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
@@ -48,9 +49,11 @@ class TranslationRefusalMarkTest {
 			)
 		fixture.pipeline.ledger.refuse(
 			fixture.parent(DispatchDecision.ApproveTrain("T1")),
-			Denial.Plain(DenialCode.DROPPED_INVALID, "ApproveTrain has no command form")
+			Denial.Plain(DenialCode.DROPPED_INVALID, "ApproveTrain has no command form"),
+			cycleId = 7L
 		)
-		fixture.post(LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L) to fixture.parent(DispatchDecision.ApproveTrain("T2")))
+		val admit = LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L)
+		fixture.post(admit to fixture.parent(DispatchDecision.ApproveTrain("T2")))
 
 		fixture.drain(applier, steps = 3)
 
@@ -59,6 +62,9 @@ class TranslationRefusalMarkTest {
 				DenialCode.DROPPED_INVALID to RefusalPoint.TRANSLATION,
 				DenialCode.STALE_SNAPSHOT to null
 			)
+		// Issue #1572 (R37 Q4): the drain notes the cycle of a refusal at translation for the cycle counters.
+		assertThat(fixture.pipeline.stamps.refusedAtTranslation(), name = "cycles refused at translation")
+			.isEqualTo(setOf(7L))
 	}
 
 	@Test
@@ -66,7 +72,8 @@ class TranslationRefusalMarkTest {
 		val outcomes = mutableListOf<ActionOutcome>()
 		val published = HoldCommandFixture.snapshot("T1")
 		val heldTrainRoute = RouteReading("R5", "T1", "S1", "S3", listOf("y1"), entered = false)
-		val snapshot = published.copy(snapshot = published.snapshot.copy(routes = published.snapshot.routes + heldTrainRoute))
+		val snapshot =
+			published.copy(snapshot = published.snapshot.copy(routes = published.snapshot.routes + heldTrainRoute))
 		val applier =
 			DispatchDecisionApplier(
 				queue = ActuatorCommandQueue(),

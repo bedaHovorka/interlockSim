@@ -177,7 +177,10 @@ class RoutedReplayRuns(
 		context.run()
 		lockStep.end()
 		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
-		return capture.recording(record).also { recorder?.recordCommandStream(it, capture.undrainedCycles()) }
+		val refusedAtTranslation = capture.latestRun()?.refusedAtTranslation.orEmpty()
+		return capture.recording(record).also {
+			recorder?.recordCommandStream(it, capture.undrainedCycles(), refusedAtTranslation)
+		}
 	}
 
 	/** The control step of a replay: the recorded batches of the tick are posted, then the drain takes them. */

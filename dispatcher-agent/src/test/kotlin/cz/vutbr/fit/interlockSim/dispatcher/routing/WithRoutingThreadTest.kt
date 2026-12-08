@@ -87,7 +87,7 @@ class WithRoutingThreadTest {
 					DispatchDecision.ApproveTrain("REFUSED"),
 					CommandCorrelationMap.CommandAndTick(CommandId(Long.MAX_VALUE), 0L, ActionAuthor.LLM, "")
 				)
-			ended.ledger.refuse(refused, Denial.Plain(DenialCode.DROPPED_INVALID, "pending refusal of the ended run"))
+			ended.ledger.refuse(refused, Denial.Plain(DenialCode.DROPPED_INVALID, "pending refusal of the ended run"), 1L)
 			val stampsAtEnd = ended.stamps.stamps()
 			val outcomesAtEnd = harness.actionOutcomes.toList()
 

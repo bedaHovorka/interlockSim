@@ -59,7 +59,8 @@ class RoutingRunCloseWarningTest {
 		fixture.post(admit to fixture.parent(DispatchDecision.ApproveTrain("T1")))
 		fixture.pipeline.ledger.refuse(
 			fixture.parent(DispatchDecision.ApproveTrain("T2")),
-			Denial.Plain(DenialCode.DROPPED_INVALID, "refused at N")
+			Denial.Plain(DenialCode.DROPPED_INVALID, "refused at N"),
+			cycleId = 1L
 		)
 
 		fixture.pipeline.close()

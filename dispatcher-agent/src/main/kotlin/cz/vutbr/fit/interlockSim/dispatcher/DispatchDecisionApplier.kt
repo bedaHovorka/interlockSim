@@ -566,6 +566,7 @@ class DispatchDecisionApplier(
 		val run = routedDrain.run
 		// Every ledger refusal was decided by the routing thread at N (Issue #1572: counted apart in the run JSON).
 		for (refusal in run.ledger.drainRefusals()) {
+			run.stamps.noteRefusedAtTranslation(refusal.cycleId)
 			reportRoutedRefusal(refusal.parent, refusal.denial, RefusalPoint.TRANSLATION)
 		}
 		routedDrain.drain.drainAt(snapshotSource().tick) { commit ->
