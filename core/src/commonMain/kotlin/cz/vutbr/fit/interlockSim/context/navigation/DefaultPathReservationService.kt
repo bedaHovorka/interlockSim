@@ -85,6 +85,9 @@ private data class ExhaustedRequest(
  *   target list of [reservePathToAnyNextSemaphore], so a test can still offer a target whose only
  *   free route avoids the required `next` block and cover the bypass rollback, which real discovery
  *   no longer reaches on the swept fixtures
+ * @property expiryClocks The context's [ExpiryClocks] (Issue #1484): a held train's expiry clocks stand still and
+ *   restart from the end of the hold; [ExpiryClockReading.NONE] (nothing frozen, no floor) for a service built
+ *   outside a simulation scope
  * @since Issue #294 (Phase 2 of Issue #292)
  */
 class DefaultPathReservationService(
@@ -94,9 +97,11 @@ class DefaultPathReservationService(
 	private val pathInfoBuilder: PathInfoBuilder,
 	private val routeFinder: RouteFinder,
 	private val reservationTtlSimSeconds: Double = DEFAULT_RESERVATION_TTL_SIM_SECONDS,
-	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null
+	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null,
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
 ) : PathReservationService,
-	ReservationTargetQuery {
+	ReservationTargetQuery,
+	HeldSignalMarks {
 	companion object {
 		/**
 		 * Default reservation TTL, in simulated seconds (Issue #1174).
@@ -178,7 +183,8 @@ class DefaultPathReservationService(
 			registry = registry,
 			candidateScreen = candidateScreen,
 			ttlSimSeconds = reservationTtlSimSeconds,
-			expiryRelease = releaser::releasePathDetailed
+			expiryRelease = releaser::releasePathDetailed,
+			expiryClocks = expiryClocks
 		)
 
 	/**
@@ -881,6 +887,15 @@ class DefaultPathReservationService(
 	}
 
 	override fun signalClearedFor(semaphore: DynamicRailSemaphore): String? = signalLedger.clearedFor(semaphore)
+
+	override fun markHeldSignal(semaphore: DynamicRailSemaphore) = signalLedger.markHeld(semaphore)
+
+	override fun unmarkHeldSignal(semaphore: DynamicRailSemaphore) = signalLedger.unmarkHeld(semaphore)
+
+	override fun isHeldSignal(semaphore: DynamicRailSemaphore): Boolean = signalLedger.isHeld(semaphore)
+
+	override fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean =
+		signalLedger.proceedSuppressedDuringHold(semaphore)
 
 	/**
 	 * Check if a path is currently available.

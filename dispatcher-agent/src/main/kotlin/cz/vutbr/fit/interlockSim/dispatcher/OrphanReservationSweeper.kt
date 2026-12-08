@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClockReading
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.BlockOccupancyReading
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
@@ -164,7 +165,13 @@ class OrphanReservationSweeper(
 	 * (Issue #847 round 4, R4-3). `null` restores round 3's behaviour exactly: a train holding any
 	 * occupied block is skipped entirely.
 	 */
-	private val partialReleaser: PartialRouteReleaser? = null
+	private val partialReleaser: PartialRouteReleaser? = null,
+	/**
+	 * The context's expiry clocks seam (Issue #1484, ruling C1): while a hold is live on a train its holding clock
+	 * stands still (the holding is re-stamped at every sweep and never reclaimed), and after the hold the clock
+	 * counts from the end of the hold at the earliest. [ExpiryClockReading.NONE] restores the behaviour before it.
+	 */
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -438,6 +445,12 @@ class OrphanReservationSweeper(
 		holdings.remove(owner)
 	}
 
+	/** When [owner]'s holding clock started: its [previous] holding's time, or its clock floor if later (#1484). */
+	private fun clockStart(
+		owner: String,
+		previous: Holding
+	): Double = expiryClocks.floor(owner)?.let { maxOf(it, previous.sinceSimTime) } ?: previous.sinceSimTime
+
 	private fun evaluateKnownTrain(
 		owner: String,
 		blocks: List<BlockOccupancyReading>,
@@ -455,14 +468,14 @@ class OrphanReservationSweeper(
 
 		val blockIds = blocks.map { it.blockId }.sorted()
 		val previous = holdings[owner]
-		if (previous == null || previous.blockIds != blockIds) {
+		if (previous == null || previous.blockIds != blockIds || expiryClocks.isFrozen(owner)) {
 			// A new holding, or a changed one: a new clock and a new episode (Issue #1476 review).
 			endEpisode(SweepBranch.STALE, owner)
 			holdings[owner] = Holding(blockIds, simTime)
 			return
 		}
 
-		if (simTime - previous.sinceSimTime < staleAfterSimSeconds || isUselessRepeat(owner, blocks, simTime)) return
+		if (simTime - clockStart(owner, previous) < staleAfterSimSeconds || isUselessRepeat(owner, blocks, simTime)) return
 
 		logger.warn {
 			"OrphanReservationSweeper: cancelling stale route of '$owner' — held un-travelled for " +
@@ -526,7 +539,7 @@ class OrphanReservationSweeper(
 		}
 
 		val previous = holdings[owner]
-		if (previous == null || previous.blockIds != tailIds) {
+		if (previous == null || previous.blockIds != tailIds || expiryClocks.isFrozen(owner)) {
 			endEpisode(SweepBranch.PARTIAL, owner)
 			// First sight, or the train advanced and now holds a different tail — restart the clock
 			// so a merely slow train is never mistaken for a stalled one.
@@ -534,7 +547,7 @@ class OrphanReservationSweeper(
 			return
 		}
 
-		if (simTime - previous.sinceSimTime < staleAfterSimSeconds) return
+		if (simTime - clockStart(owner, previous) < staleAfterSimSeconds) return
 
 		logger.warn {
 			"OrphanReservationSweeper: releasing un-travelled tail of '$owner' — held unchanged for " +

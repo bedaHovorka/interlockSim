@@ -329,6 +329,8 @@ abstract class AbstractPath protected constructor(
 				element is DynamicRailSemaphore -> {
 					// Semaphore element: configure with previous track and switch speed
 					if (previousTrack == null) continue
+					// Issue #1484 (ruling H1): the signal of a live hold shows no proceed aspect again.
+					if (context.getRoutingServices().getHeldSignalMarks().isHeldSignal(element)) continue
 					if (context.isSeparatorInDirection(element, previousTrack, null)) {
 						val speed = previousSwitch?.allowedSpeed() ?: ABSOLUTE_MAX_SPEED
 						val segment = context.getSegment(element, null, previousTrack)
