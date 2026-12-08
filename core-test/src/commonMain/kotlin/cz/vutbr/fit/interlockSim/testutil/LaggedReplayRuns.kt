@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.testutil
 
+import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
@@ -25,6 +26,7 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
@@ -100,10 +102,24 @@ class LaggedReplayRuns(
 		context.getInOuts()
 		val loop = ShuntingLoop(context, recording.requestedEndTime.toLong(), seed = recording.header.seed)
 		val log = RailwayEventLog(context).also { it.attach() }
-		val replayer = CommandStreamReplayer(recording, routeTable(context), log::nameOf)
+		val table = routeTable(context)
+		val replayer = CommandStreamReplayer(recording, table, log::nameOf)
 		val queue = LowLevelCommandQueue()
+		// The executor of the recording seam (wireLaggedCommandSource): the fail-closed switch reader and the hold
+		// port on the same actuator (Issue #1483), so a recorded hold is carried out the same way on replay.
+		val actuator = DefaultNetworkActuatorPort(env = context)
+		val lifecyclePort = DefaultTrainLifecyclePort(context, loop, { table }, actuator)
+		loop.holdEvaluator = lifecyclePort
 		val drain =
-			LowLevelDrain(queue, NetworkCommandExecutor(DefaultNetworkActuatorPort(env = context), loop::approveQueuedTrain))
+			LowLevelDrain(
+				queue,
+				NetworkCommandExecutor(
+					actuator,
+					loop::approveQueuedTrain,
+					lifecyclePort,
+					switchConditions = EnvironmentSwitchConditions(context)
+				)
+			)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =

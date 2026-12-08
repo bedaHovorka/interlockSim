@@ -26,7 +26,12 @@ package cz.vutbr.fit.interlockSim.ports
  *   path order. It shrinks as the train's tail passes, on a partial release and on an expiry; it is
  *   never empty, because a route whose last block goes is gone.
  * @property entered `true` once the train has stood on a block of the route.
- * @since Issue #1469 (Goal 9B)
+ * @property innerPointNames The named points (signals of either facing, switches, InOuts) between two
+ *   consecutive blocks of [sectionIds], in path order: the points the train still runs over on this route,
+ *   since the held blocks begin at the train's rearmost block on it. Neither end of the route is listed
+ *   ([fromName] and [toName] are); an unnamed point is left out. The far-side rule of `hold_train` reads them
+ *   (Issue #1483): such a point is ahead of the train's tail.
+ * @since Issue #1469 (Goal 9B); [innerPointNames] since Issue #1483
  */
 data class RouteReading(
 	val routeId: String,
@@ -34,5 +39,6 @@ data class RouteReading(
 	val fromName: String,
 	val toName: String,
 	val sectionIds: List<String>,
-	val entered: Boolean
+	val entered: Boolean,
+	val innerPointNames: List<String> = emptyList()
 )

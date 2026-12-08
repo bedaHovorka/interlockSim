@@ -68,7 +68,6 @@ import java.util.concurrent.atomic.AtomicLong
  * |---|---|
  * | [DispatchDecision.ApproveTrain] | [onApproveTrain] callback (into [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain]) |
  * | [DispatchDecision.ReservePath] | [NetworkActuatorPort.requestRoute] |
- * | [DispatchDecision.HoldTrain] | [TrainLifecyclePort.holdTrain] (no-op + warning if port is null) |
  * | [DispatchDecision.NoAction] | no-op |
  *
  * Decisions are applied in FIFO order matching the posting order on the driver thread.
@@ -107,6 +106,9 @@ import java.util.concurrent.atomic.AtomicLong
  * - [DispatcherMode.MANUAL] — drop every actuating decision (a debug line is logged).
  *   [DispatchDecision.NoAction] is unaffected — it is a no-op regardless of mode.
  *
+ * The high-level commands a caller hands in through [applyCommands] meet the MANUAL drop too (Issue #1483: a
+ * hold arrives only as a command, never as a decision); their SEMI_AUTO row is #1440's.
+ *
  * ## Wiring (before `context.run()`)
  *
  * ```kotlin
@@ -118,20 +120,22 @@ import java.util.concurrent.atomic.AtomicLong
  * context.run()
  * ```
  *
- * To enable [DispatchDecision.HoldTrain] support, supply a [TrainLifecyclePort]:
+ * To hold trains, supply a [TrainLifecyclePort] and make it the loop's hold evaluator (Issue #1483):
  * ```kotlin
- * val trainLifecycle = DefaultTrainLifecyclePort(context)
+ * val trainLifecycle = DefaultTrainLifecyclePort(context, loop)
+ * loop.holdEvaluator = trainLifecycle
  * val applier = DispatchDecisionApplier(queue, networkActuator, loop::approveQueuedTrain,
  *     trainLifecyclePort = trainLifecycle)
  * ```
  *
- * @param queue             The command queue to drain on each control step.
+ * @param queue             Where the decisions to apply come from, drained on each control step: the
+ *   [ActuatorCommandQueue], or a rule-based arm's [DirectDecisionHandOff] (Issue #1483).
  * @param networkActuator   Network actuator port used to apply path-reservation commands.
  * @param onApproveTrain    Callback invoked (on the sim thread) to admit a queued train.
  *   Typically [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain].
  *
- *   Kept as a `(String) -> Unit` callback for backward compatibility; `HoldTrain` is routed
- *   through [trainLifecyclePort] instead, the dedicated port symmetric with [NetworkActuatorPort].
+ *   Kept as a `(String) -> Unit` callback for backward compatibility; a hold goes through
+ *   [trainLifecyclePort] instead, the dedicated port symmetric with [NetworkActuatorPort].
  * @param activeTrainCountProvider Optional callback (on the sim thread) that returns the
  *   **live** number of currently approved trains. When non-null, the applier checks
  *   `activeTrainCountProvider() >= maxConcurrentTrains` before invoking [onApproveTrain]:
@@ -147,13 +151,12 @@ import java.util.concurrent.atomic.AtomicLong
  *   [RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS], matching the constant used by
  *   [cz.vutbr.fit.interlockSim.sim.ShuntingLoop]'s own admission gate and
  *   [cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ApproveTrainTool]'s pre-queue check.
- * @param trainLifecyclePort Train lifecycle actuator port for [DispatchDecision.HoldTrain]
- *   commands. `null` by default for backward compatibility with callers that do not need
- *   train-lifecycle commands; when `null` and a [DispatchDecision.HoldTrain] is received, a
- *   warning is logged and the decision is dropped.
+ * @param trainLifecyclePort The port of the low-level `Hold` and `ReleaseHold` commands (Issue #1483).
+ *   `null` by default for callers that do not hold trains: a hold is then
+ *   `CommitResult.NoTrainLifecyclePort` and changes nothing.
  */
 class DispatchDecisionApplier(
-	private val queue: ActuatorCommandQueue,
+	private val queue: DecisionSource,
 	private val networkActuator: NetworkActuatorPort,
 	private val onApproveTrain: (trainId: String) -> Unit,
 	/**
@@ -179,8 +182,8 @@ class DispatchDecisionApplier(
 	 */
 	private val onFailedReservation: (trainId: String, result: RouteRequestResult) -> Unit = { _, _ -> },
 	/**
-	 * Train lifecycle actuator port for [DispatchDecision.HoldTrain] commands. Null by
-	 * default for backward compatibility with callers that do not supply one.
+	 * The port of the low-level hold commands (Issue #1483). Null by default for callers that do not
+	 * hold trains.
 	 */
 	private val trainLifecyclePort: TrainLifecyclePort? = null,
 	/**
@@ -853,10 +856,6 @@ class DispatchDecisionApplier(
 			// reservation result (Issue #1365).
 			is HighLevelCommand.ReservePath -> ApplyResult(true, applyReservePath(command, correlation))
 			is HighLevelCommand.NoOp -> ApplyResult(false)
-			is HighLevelCommand.HoldFor -> {
-				applyHoldTrain(command, rationale, correlation)
-				ApplyResult(true)
-			}
 			// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
 			is HighLevelCommand.CancelTrainRoutes -> ApplyResult(true, applyReleaseRoute(command, correlation, rationale))
 			// decisionApplied stays true regardless of RouteRequestResult: the actuator was reached and the
@@ -877,7 +876,8 @@ class DispatchDecisionApplier(
 	 * author [author] (Issue #1480; ADR part 1 §3.4: an inline arm has no high-level queue, so the commands go
 	 * to the translator with no `ActuatorCommandQueue` and no correlation map). Each command is recorded like
 	 * the same decision posted through the queue ([recordedAs]), with [reason] and [tickIndex]. A bad
-	 * argument drops only that command, as in [onControlStep]. A `no_op` is applied and never recorded.
+	 * argument drops only that command, as in [onControlStep]. A `no_op` is applied and never recorded. Under
+	 * [DispatcherMode.MANUAL] every other command is dropped unrecorded, as a decision is (Issue #1483).
 	 *
 	 * Called on the simulation thread, inside the control step.
 	 */
@@ -888,6 +888,7 @@ class DispatchDecisionApplier(
 		tickIndex: Long
 	) {
 		for (command in commands) {
+			if (command !is HighLevelCommand.NoOp && manualDrops(command)) continue
 			val correlation =
 				CommandCorrelationMap.CommandAndTick(CommandId(inlineCommandIds.incrementAndGet()), tickIndex, author, reason)
 			val recorded = command.recordedAs()
@@ -900,6 +901,13 @@ class DispatchDecisionApplier(
 				}
 			if (recorded != null) reportActionOutcome(recorded.first, recorded.second, correlation, denial)
 		}
+	}
+
+	/** Whether the effective mode is MANUAL, which drops [command] (a debug line is logged). */
+	private fun manualDrops(command: HighLevelCommand): Boolean {
+		if (modeState?.getEffectiveMode() != DispatcherMode.MANUAL) return false
+		logger.debug { "Dropping command under DispatcherMode.MANUAL: ${command::class.simpleName}" }
+		return true
 	}
 
 	/**
@@ -1285,40 +1293,6 @@ class DispatchDecisionApplier(
 		return (result as? RouteRequestResult.Denied)?.denial
 	}
 
-	/**
-	 * Applies the timed hold [command] (today's `DispatchDecision.HoldTrain`) through the translator and the
-	 * drain (Issue #1480), whose port call is [TrainLifecyclePort.holdTrain] with the same duration. If no
-	 * [trainLifecyclePort] was supplied at construction time, this logs a warning and drops the command
-	 * (backward-compatible no-op for callers that do not need train-lifecycle commands).
-	 */
-	private fun applyHoldTrain(
-		command: HighLevelCommand.HoldFor,
-		rationale: List<String>,
-		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
-		if (trainLifecyclePort == null) {
-			routedInFlight?.result = CommitResult.NoTrainLifecyclePort
-			logger.warn {
-				"HoldTrain decision received (trainId=${command.train}, " +
-					"duration=${command.holdDurationSeconds}s) but no TrainLifecyclePort is wired — " +
-					"decision dropped. Supply a TrainLifecyclePort to DispatchDecisionApplier to enable " +
-					"hold-train support."
-			}
-			return
-		}
-		logger.debug {
-			"Applying HoldTrain: trainId=${command.train}, " +
-				"duration=${command.holdDurationSeconds}s" +
-				rationale.toRationaleLogSuffix()
-		}
-		val accepted = (commit(command, correlation) as? CommitResult.HoldRequested)?.accepted ?: false
-		if (!accepted) {
-			logger.warn {
-				"HoldTrain: no active train found with id='${command.train}' — decision dropped"
-			}
-		}
-	}
-
 	/** The `CAP_EXCEEDED_APPLY` denial of an admission refused at apply time (Issue #1464). */
 	private fun capExceededDenial(train: String): Denial =
 		Denial.Plain(
@@ -1373,5 +1347,5 @@ internal fun denialOf(result: CommitResult): Denial? =
 		is CommitResult.NotCarried -> result.denial
 		is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Denied)?.denial
 		is CommitResult.RouteReleased -> result.release.refused
-		CommitResult.Admitted, CommitResult.Done, is CommitResult.HoldRequested, CommitResult.NoTrainLifecyclePort -> null
+		CommitResult.Admitted, CommitResult.Done, CommitResult.Held, CommitResult.NoTrainLifecyclePort -> null
 	}

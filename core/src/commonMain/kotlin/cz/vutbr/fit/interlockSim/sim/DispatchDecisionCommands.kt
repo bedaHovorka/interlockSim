@@ -22,7 +22,6 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
  * | [DispatchDecision.ReservePath] | [HighLevelCommand.ReservePath] |
  * | [DispatchDecision.RequestRoute] | [HighLevelCommand.RequestRoute] (V1) |
  * | [DispatchDecision.ReleaseRoute] | [HighLevelCommand.CancelTrainRoutes] (V1 by-train cancel) |
- * | [DispatchDecision.HoldTrain] | [HighLevelCommand.HoldFor] (transitional, until #1483) |
  * | [DispatchDecision.NoAction] | [HighLevelCommand.NoOp] |
  * | [DispatchDecision.SetSignalAspect], [DispatchDecision.SetSwitchPosition] | `null`: no command form (ADR part 2 §2.4) |
  *
@@ -37,7 +36,6 @@ fun DispatchDecision.toHighLevelCommand(): HighLevelCommand? =
 		is DispatchDecision.ReservePath -> HighLevelCommand.ReservePath(trainId, fromSemaphoreName, toTargetName)
 		is DispatchDecision.RequestRoute -> HighLevelCommand.RequestRoute(trainName, fromEndpointName, toEndpointName)
 		is DispatchDecision.ReleaseRoute -> HighLevelCommand.CancelTrainRoutes(trainName)
-		is DispatchDecision.HoldTrain -> HighLevelCommand.HoldFor(trainId, holdDurationSeconds)
 		DispatchDecision.NoAction -> HighLevelCommand.NoOp()
 		is DispatchDecision.SetSignalAspect,
 		is DispatchDecision.SetSwitchPosition -> null

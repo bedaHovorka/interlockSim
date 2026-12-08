@@ -521,6 +521,9 @@ class ShuntingLoop(
 			terminated.forEach(::classifyWrongOut)
 		}
 		env.getRoutingServices().getReservationExpiry().expireStaleReservations() // Issue #1174
+		// Issue #1483 (ADR part 2 §2.5): end the holds that are due, before the publication, so the snapshot shows
+		// the released state. A no-op with an empty hold table.
+		holdEvaluator?.evaluateHolds()
 
 		// SP0.11: Publish a fresh snapshot and per-block observation data for the off-kernel
 		// driver thread.  Published before the applier fires so the applier's callbacks and
@@ -888,10 +891,14 @@ class ShuntingLoop(
 	}
 
 	/**
-	 * Clause (c) of [hasActionableWork] (ADR part 1b O4): whether a held train has no route ahead. `false`
-	 * until the hold table exists; #1483 fills this in and adds its test.
+	 * The hold table (Issue #1483, ADR part 2 §2.5): evaluated in [iteration] after `expireStaleReservations`
+	 * and before the tick's observation is published, and read by clause (c) of [hasActionableWork]. Set it
+	 * before `context.run()`; `null` (no hold port) holds nothing. Read on the simulation thread only.
 	 */
-	internal var heldWithoutRoute: () -> Boolean = { false }
+	var holdEvaluator: TrainHoldEvaluator? = null
+
+	/** Clause (c) of [hasActionableWork] (ADR part 1b O4): whether a held train has no route ahead. */
+	private fun heldWithoutRoute(): Boolean = holdEvaluator?.hasHeldTrainWithoutRoute() == true
 
 	/**
 	 * Whether some train has work that only a dispatcher command can move on (Issue #1485, the predicate of
@@ -904,7 +911,7 @@ class ShuntingLoop(
 	 *   station dwell, with the signal ahead within [STANDING_AT_SEPARATOR_TOLERANCE]
 	 *   (`distanceToSignalAhead() <= tolerance`, the test of [isStandingAwaitingExtension]); the code reads
 	 *   neither the signal's aspect nor a route, so a train held at a signal that shows free counts too;
-	 * - (c) a held train has no route ahead ([heldWithoutRoute], a hook until #1483);
+	 * - (c) a held train has no route ahead ([heldWithoutRoute], the hold table of [holdEvaluator]);
 	 * - (d) an InOut refuses a train's entry ([hasRefusedEntry], Issue #1457).
 	 *
 	 * Reads only kernel state that the simulation thread owns, so the verdict replays. **Simulation thread

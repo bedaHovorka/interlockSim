@@ -129,15 +129,6 @@ object CommandTranslator {
 							parentSeq
 						)
 					)
-			is HighLevelCommand.HoldFor ->
-				one(
-					LowLevelCommand.Hold(
-						command.train,
-						HoldRelease.ForDuration(command.holdDurationSeconds),
-						author,
-						parentSeq
-					)
-				)
 			is HighLevelCommand.ReleaseHold -> one(LowLevelCommand.ReleaseHold(command.train, author, parentSeq))
 		}
 

@@ -41,8 +41,7 @@ class CommandCodecTest {
 			HighLevelCommand.NoOp("waiting for the crossing"),
 			HighLevelCommand.RequestRoute("Train_1", "zB", "A"),
 			HighLevelCommand.CancelTrainRoutes("Train_1"),
-			HighLevelCommand.ReservePath("Train_1", "zB", "doA1"),
-			HighLevelCommand.HoldFor("Train_1", 12.5)
+			HighLevelCommand.ReservePath("Train_1", "zB", "doA1")
 		)
 
 	private val precondition =
@@ -99,7 +98,6 @@ class CommandCodecTest {
 			LowLevelCommand.Hold("Train_1", HoldRelease.AfterTrainClears("Train_2", "k3"), ActionAuthor.LLM, 0L),
 			LowLevelCommand.Hold("Train_1", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L),
 			LowLevelCommand.Hold("Train_1", HoldRelease.OnRelease, ActionAuthor.LLM, 0L),
-			LowLevelCommand.Hold("Train_1", HoldRelease.ForDuration(5.0), ActionAuthor.LLM, 0L),
 			LowLevelCommand.ReleaseHold("Train_1", ActionAuthor.LLM, 0L),
 			LowLevelCommand.SetSwitch("v1", RailSwitch.Conf.MAIN, ActionAuthor.OPERATOR, 0L),
 			LowLevelCommand.EmergencyCancel("R2", ActionAuthor.LLM, 0L),

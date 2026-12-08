@@ -297,20 +297,27 @@ class PlanningSnapshotLiveComparator(
 			fromName = liveName(from),
 			toName = liveName(to),
 			sectionIds = blocks.map(::liveSectionId),
-			entered = entered
+			entered = entered,
+			innerPointNames =
+				blocks.zipWithNext().mapNotNull { (current, next) ->
+					current.ends().firstOrNull { it in next.ends() }?.let(::liveNameOrNull)
+				}
 		)
 
 	/**
 	 * A separator's name, or its `toString()` when it has none. A deliberate independent copy of the
 	 * kernel's internal `separatorLabel` rule, kept here as the oracle the port's naming is checked against.
 	 */
-	private fun liveName(separator: PathSeparator): String =
+	private fun liveName(separator: PathSeparator): String = liveNameOrNull(separator) ?: separator.toString()
+
+	/** A separator's name, or `null` when it has none: the inner points of a route list named points only. */
+	private fun liveNameOrNull(separator: PathSeparator): String? =
 		when (separator) {
 			is DynamicRailSemaphore -> separator.name.takeIf { it.isNotBlank() }
 			is DynamicInOut -> separator.name.takeIf { it.isNotBlank() }
 			is DynamicRailSwitch -> separator.name.takeIf { it.isNotBlank() }
 			else -> null
-		} ?: separator.toString()
+		}
 
 	private fun OpenContention.toReading(): ContentionReading =
 		ContentionReading(

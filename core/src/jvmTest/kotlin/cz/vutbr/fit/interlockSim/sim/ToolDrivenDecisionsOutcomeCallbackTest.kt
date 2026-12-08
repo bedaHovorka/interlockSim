@@ -94,14 +94,33 @@ class ToolDrivenDecisionsOutcomeCallbackTest {
 		assertThat(outcomes).isEmpty()
 	}
 
+	/**
+	 * Issue #1483: the hold row of [nonToolDecisions] was the retired HoldTrain decision. A hold is now the
+	 * low-level `Hold` on `TrainLifecyclePort`, so no path through this helper is left: the decision subtypes are
+	 * exactly the four tool-driven ones and the three non-tool rows above, and no tool-driven outcome is a hold.
+	 */
+	@Test
+	fun `no hold decision or hold outcome reaches this helper`() {
+		val toolDriven = setOf("SetSignalAspect", "SetSwitchPosition", "ReleaseRoute", "RequestRoute")
+		val nonTool = nonToolDecisions().toList().map { (it.get().single() as DispatchDecision)::class.simpleName }.toSet()
+
+		val decisionSubtypes = DispatchDecision::class.sealedSubclasses.map { it.simpleName }.toSet()
+
+		assertThat(decisionSubtypes).isEqualTo(toolDriven + nonTool)
+		assertThat(nonTool).isEqualTo(setOf("NoAction", "ApproveTrain", "ReservePath"))
+		assertThat(ToolDrivenOutcome::class.sealedSubclasses.mapNotNull { it.simpleName }.filter { "Hold" in it })
+			.isEmpty()
+	}
+
 	companion object {
 		@JvmStatic
 		fun nonToolDecisions(): Stream<Arguments> =
 			Stream.of(
 				Arguments.of(DispatchDecision.NoAction),
 				Arguments.of(DispatchDecision.ApproveTrain("T-1")),
-				Arguments.of(DispatchDecision.ReservePath("T-1", "zA", "doB1")),
-				Arguments.of(DispatchDecision.HoldTrain("T-1", 5.0))
+				// Issue #1483: the fourth row was the decision HoldTrain, now retired; the absence of any hold
+				// path through this helper is asserted by `no hold decision or hold outcome reaches this helper`.
+				Arguments.of(DispatchDecision.ReservePath("T-1", "zA", "doB1"))
 			)
 	}
 }

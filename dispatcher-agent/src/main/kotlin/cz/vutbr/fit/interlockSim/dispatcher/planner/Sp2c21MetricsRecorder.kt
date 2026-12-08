@@ -106,7 +106,6 @@ class Sp2c21MetricsRecorder(
 				is DispatchDecision.ReservePath ->
 					"ReservePath|${decision.trainId}|${decision.fromSemaphoreName}|${decision.toTargetName}"
 				is DispatchDecision.NoAction -> "NoAction|||"
-				is DispatchDecision.HoldTrain -> "HoldTrain|${decision.trainId}||"
 				is DispatchDecision.SetSignalAspect -> "SetSignalAspect||${decision.semaphoreName}|"
 				is DispatchDecision.SetSwitchPosition -> "SetSwitchPosition||${decision.switchName}|"
 				is DispatchDecision.ReleaseRoute -> "ReleaseRoute|${decision.trainName}||"

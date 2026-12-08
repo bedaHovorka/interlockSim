@@ -9,72 +9,62 @@
  */
 package cz.vutbr.fit.interlockSim.ports
 
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+
 /**
- * Actuator port for dispatcher-issued train lifecycle commands.
+ * Actuator port for the hold of a train (command-model ADR part 2 §2.5), symmetric with [NetworkActuatorPort]
+ * for railway infrastructure commands. The low-level command `Hold(train, release)` calls [hold] and
+ * `ReleaseHold(train)` calls [releaseHold]; the emergency hold of #1484 and the `hold_train` tool of SP9 (b)
+ * become those commands too.
  *
- * This port gives the dispatcher agent a stable, kernel-independent surface for
- * instructing individual trains to change their operating state — symmetric with
- * [NetworkActuatorPort] for railway infrastructure commands.  It forms the **"act"**
- * side of the dispatcher's sense → decide → act loop for the train-lifecycle class
- * of decisions (e.g. [cz.vutbr.fit.interlockSim.sim.DispatchDecision.HoldTrain]).
+ * **Railway meaning.** A held train does not pass its hold signal: the signal it stands at, or else the next
+ * signal ahead of it. While the hold lasts that signal shows STOP for this train. [HoldRelease] says when the
+ * hold ends; when it ends, the port clears the signal again if the train's route is still set.
  *
- * ## Responsibility
+ * Trains are named by string, as on [NetworkActuatorPort], so the port stays free of live domain objects.
  *
- * The dispatcher issues lifecycle commands that affect individual trains:
- * 1. **Hold** — instruct a train to stop for a given duration, creating spacing to
- *    resolve a conflict or let another train pass first.
+ * **Thread.** Simulation thread only: at the control-step drain, where `NetworkCommandExecutor` carries out the
+ * low-level commands.
  *
- * Additional commands (resume, proceed-to, etc.) may be added in future SP2b
- * iterations without changing existing implementations.
+ * Before #1483 this was a `fun interface` with a timed `holdTrain(trainId, holdDurationSeconds)`; the timed form
+ * is now `hold(trainId, HoldRelease.AtSimTime(t_D + d))`, with t_D the simulated time at the drain.
  *
- * ## String-based identifiers
- *
- * All methods identify trains by their string names rather than by live domain
- * objects — the same design choice as [NetworkActuatorPort]:
- * - Makes the interface naturally serialisable for LLM tool-call JSON payloads.
- * - Keeps `:dispatcher-agent` free of compile-time dependencies on internal wrapper
- *   types.
- * - Lets test doubles and LLM adapters be written without instantiating simulation
- *   objects.
- *
- * ## Thread-safety
- *
- * Implementations **must** be called on the kDisco simulation thread.  The
- * `:dispatcher-agent` `DispatchDecisionApplier` drains the command queue and calls
- * this port synchronously from [cz.vutbr.fit.interlockSim.sim.ControlStepListener.onControlStep],
- * which is always on the sim thread.
- *
- * @see NetworkActuatorPort
- * @see cz.vutbr.fit.interlockSim.sim.DispatchDecision.HoldTrain
- * @since Issue #556 (SP2b.1 — Goal 10)
+ * @see DefaultTrainLifecyclePort
+ * @since Issue #556 (SP2b.1 — Goal 10); shape of ADR part 2 §2.5 since Issue #1483
  */
-fun interface TrainLifecyclePort {
+interface TrainLifecyclePort {
 	/**
-	 * Instruct [trainId] to hold in place for [holdDurationSeconds] simulation
-	 * seconds.
+	 * Holds [trainId] at its hold signal until [release].
 	 *
-	 * The implementation sets the train's target speed to 0 immediately; after
-	 * [holdDurationSeconds] sim-seconds the train is released (target speed
-	 * restored to the normal operating speed).  The physics model handles the
-	 * actual deceleration and acceleration ramps.
-	 *
-	 * This call is **fire-and-forget** from the dispatcher's perspective: the
-	 * dispatcher does not need to wait for the hold to expire.  The next
-	 * [cz.vutbr.fit.interlockSim.ports.SimulationSnapshot] will reflect the
-	 * train's reduced speed.
-	 *
-	 * @param trainId The identifier of the train to hold (must be a currently
-	 *   approved/active train; non-blank).
-	 * @param holdDurationSeconds How long to hold the train, in simulation seconds.
-	 *   Must be > 0.
-	 * @return `true` if the hold command was accepted (the train exists and is
-	 *   active); `false` if no active train with [trainId] was found (the command
-	 *   is silently dropped — the dispatcher should log this).
-	 * @throws IllegalArgumentException if [trainId] is blank or
-	 *   [holdDurationSeconds] is ≤ 0.
+	 * @return [HoldOutcome.Accepted], or [HoldOutcome.Refused] with the commit denial: `DROPPED_INVALID` for a
+	 *   train that is not active, already held or has no signal left ahead, and for a give-way hold whose
+	 *   other train can no longer pass the point.
 	 */
-	fun holdTrain(
+	fun hold(
 		trainId: String,
-		holdDurationSeconds: Double
-	): Boolean
+		release: HoldRelease
+	): HoldOutcome
+
+	/**
+	 * Ends the hold of [trainId] now.
+	 *
+	 * @return [HoldOutcome.Accepted], or [HoldOutcome.Refused] with `NO_ROUTE_HELD` when the train is not held.
+	 */
+	fun releaseHold(trainId: String): HoldOutcome
+}
+
+/**
+ * The answer of [TrainLifecyclePort.hold] and [TrainLifecyclePort.releaseHold].
+ *
+ * @since Issue #1483 (Goal 9B SP5.10)
+ */
+sealed interface HoldOutcome {
+	/** The hold was installed, or ended. */
+	data object Accepted : HoldOutcome
+
+	/** Nothing changed: [denial] says why. */
+	data class Refused(
+		val denial: Denial
+	) : HoldOutcome
 }

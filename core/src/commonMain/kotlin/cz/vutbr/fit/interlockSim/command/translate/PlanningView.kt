@@ -62,6 +62,11 @@ internal class PlanningView(
 		return listOfNotNull(routesOf(train).lastOrNull()?.toName)
 	}
 
+	/** The exit InOut of [train]: its timetable destination, active or queued; `null` when the snapshot has none. */
+	fun exitOf(train: String): String? =
+		snapshot.snapshot.trainPerception(train)?.destinationInOutName
+			?: snapshot.queuedTrains.firstOrNull { it.trainId == train }?.destinationInOutName
+
 	/** The InOut names of the network: the ends of the table's through pairs, in table order. */
 	private fun inOutNames(): Set<String> =
 		routeTable.throughRoutes.keys

@@ -9,6 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import kotlin.test.Test
@@ -48,13 +51,6 @@ class DispatchDecisionKindTest {
 				"Reserve Path"
 			),
 			Row(DispatchDecision.NoAction, DispatchDecisionKind.NO_ACTION, null, "no_action", "No Action"),
-			Row(
-				DispatchDecision.HoldTrain("T-3", 1.0),
-				DispatchDecisionKind.HOLD_TRAIN,
-				"T-3",
-				"hold_train",
-				"Hold Train"
-			),
 			Row(
 				DispatchDecision.SetSignalAspect("doA1", Signal.STOP, trainName = "T-4"),
 				DispatchDecisionKind.SET_SIGNAL_ASPECT,
@@ -117,5 +113,19 @@ class DispatchDecisionKindTest {
 	fun theTableCoversEveryKindOnce() {
 		assertEquals(DispatchDecisionKind.entries.toSet(), rows.map { it.kind }.toSet())
 		assertEquals(DispatchDecisionKind.entries.size, rows.size)
+	}
+
+	/**
+	 * Issue #1483 (ADR part 2 §2.5): the hold is no longer a decision. Its row became the low-level hold
+	 * `Hold(train, AtSimTime(…))`, which still names its train; no decision kind claims `hold_train`, the
+	 * V2 tool's name.
+	 */
+	@Test
+	fun theHoldIsTheLowLevelHoldAndNoDecisionKind() {
+		val hold = LowLevelCommand.Hold("T-3", HoldRelease.AtSimTime(1.0), ActionAuthor.LLM, 0L)
+
+		assertEquals("T-3", hold.train)
+		assertEquals(HoldRelease.AtSimTime(1.0), hold.release)
+		assertEquals(emptyList(), DispatchDecisionKind.entries.filter { it.commandType == "hold_train" })
 	}
 }
