@@ -286,6 +286,32 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		).isEqualTo(jvmFile.parent.fileName.toString())
 		assertThat(Path.of(nativePath).fileName.toString(), name = "file name").endsWith("-$NATIVE_RUN_ID.json")
 		assertOlderSchemasStillDecode(native, dir.resolve("older"))
+		assertStaleRefusalsByAuthor(native, dir.resolve("schema20"))
+	}
+
+	/**
+	 * Issue #1481 (schema 21): a run without a dispatcher agent refused nothing as stale, so the writer's
+	 * `staleRefusalsByAuthor` holds every author at zero; the same run as a schema-20 file, without the key,
+	 * still decodes, with the key absent.
+	 */
+	private fun assertStaleRefusalsByAuthor(
+		native: DispatcherRunSnapshot,
+		root: Path
+	) {
+		assertThat(native.staleRefusalsByAuthor, name = "staleRefusalsByAuthor")
+			.isEqualTo(ActionAuthor.entries.associate { it.name to 0L })
+		DefaultRunSnapshotStore(root).write(
+			native.copy(
+				schemaVersion = DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR - 1,
+				staleRefusalsByAuthor = null
+			)
+		)
+
+		val loaded = DefaultRunSnapshotStore(root).readAll(root).single()
+
+		assertThat(loaded.schemaVersion, name = "schema 20").isEqualTo(20)
+		assertThat(loaded.staleRefusalsByAuthor, name = "schema 20 staleRefusalsByAuthor").isNull()
+		assertThat(loaded.staleRefusals, name = "schema 20 staleRefusals").isEqualTo(native.staleRefusals)
 	}
 
 	/**
@@ -307,6 +333,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 					denialsByCodeAndDetail = null,
 					commitRefusalsByCode = null,
 					staleRefusals = null,
+					staleRefusalsByAuthor = null,
 					denials = null
 				)
 			val root = olderRoot.resolve("v$version")

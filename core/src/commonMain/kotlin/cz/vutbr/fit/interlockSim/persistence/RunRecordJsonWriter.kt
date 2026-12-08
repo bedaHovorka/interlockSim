@@ -128,7 +128,7 @@ data class StalledRun(
  */
 object RunRecordJsonWriter {
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 20
+	const val SCHEMA_VERSION: Int = 21
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -555,6 +555,8 @@ object RunRecordJsonWriter {
 		putZeros("denialsByCodeAndDetail", GEOMETRIC_DETAIL_KEYS)
 		putZeros("commitRefusalsByCode", COMMIT_REFUSAL_KEYS)
 		put("staleRefusals", 0L)
+		// Schema 21 (Issue #1481): the stale refusals by author, every author key, zero without a dispatcher agent.
+		putZeros("staleRefusalsByAuthor", AUTHOR_KEYS)
 		putJsonArray("denials") {}
 	}
 

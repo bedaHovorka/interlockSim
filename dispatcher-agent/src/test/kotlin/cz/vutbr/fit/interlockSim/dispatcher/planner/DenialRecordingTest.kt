@@ -117,6 +117,30 @@ class DenialRecordingTest {
 		assertThat(listOf(stale.n, stale.d, stale.repeat.toLong())).containsExactly(1L, 4L, 0L)
 	}
 
+	@Test
+	fun `stale refusals are split by author with every author key present`() {
+		val recorder = recorder()
+		val stale = Denial.Stale(DenialCode.STALE_SNAPSHOT, "stale", n = 1L, d = 4L, k = 2)
+
+		recorder.onActionOutcome(commit(stale))
+		recorder.onActionOutcome(commit(stale, tick = 2L))
+		recorder.onActionOutcome(
+			ActionOutcome(
+				ActionPhase.APPLIED_THEN_FAILED,
+				stale,
+				AuthoredAction(ActionAuthor.RULE_FALLBACK, "fallback", "ApproveTrain", 3L),
+				ActionSubject("approve_train", "T3")
+			)
+		)
+		recorder.onActionOutcome(commit(DenialCode.ALL_PATHS_BLOCKED.bareDenial()))
+
+		val byAuthor = recorder.snapshot().staleRefusalsByAuthor
+		assertThat(byAuthor?.keys?.toList(), name = "keys").isEqualTo(ActionAuthor.entries.map { it.name })
+		assertThat(byAuthor?.get("LLM"), name = "LLM").isEqualTo(2L)
+		assertThat(byAuthor?.get("RULE_FALLBACK"), name = "RULE_FALLBACK").isEqualTo(1L)
+		assertThat(byAuthor?.values?.sum(), name = "total").isEqualTo(recorder.snapshot().staleRefusals)
+	}
+
 	/**
 	 * The run-JSON side of a dispatcher-authored release refusal (#1258): a `RELEASE_REFUSED` commit denial
 	 * of a `cancel_route` is one `denials[]` event that carries the command and the cut point, and stays

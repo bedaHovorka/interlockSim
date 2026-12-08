@@ -261,6 +261,10 @@ import kotlinx.serialization.Serializable
  *   is.
  * @property staleRefusals The `STALE_SNAPSHOT` refusals, kept apart so the dispatcher's own defect rates stay clean;
  *   `null` exactly when [denialsByCode] is.
+ * @property staleRefusalsByAuthor The `STALE_SNAPSHOT` refusals by the author of the refused command (Issue #1481),
+ *   every [ActionAuthor] name present, in its order, so an `OPERATOR` SEMI_AUTO row is never counted with an LLM
+ *   batch (ADR part 1 §3.2). An unattributed command has no key: the values sum to [staleRefusals] less the stale
+ *   refusals of unattributed commands. `null` in files before schema 21 and exactly when [denialsByCode] is.
  * @property denials One [DenialEvent] per refusal, in the recorded order; `null` exactly when [denialsByCode] is.
  *
  * @see DispatcherRunRecorder
@@ -334,6 +338,7 @@ data class DispatcherRunSnapshot(
 	val denialsByCodeAndDetail: Map<String, Long>? = null,
 	val commitRefusalsByCode: Map<String, Long>? = null,
 	val staleRefusals: Long? = null,
+	val staleRefusalsByAuthor: Map<String, Long>? = null,
 	val denials: List<DenialEvent>? = null
 ) {
 	companion object {
@@ -470,9 +475,19 @@ data class DispatcherRunSnapshot(
 		 *   `WATCHDOG_STOP` row of [countedAutomatics]. No field was added, so every older file still
 		 *   decodes; an older run that a silent model left idle recorded [RunEndCause.STARVED] instead.
 		 *
+		 * - Version 21 (Issue #1481), the routing thread of the LLM arm: the snapshot gained [staleRefusalsByAuthor],
+		 *   the first producer of `STALE_SNAPSHOT` refusals being the off-thread command path. It defaults to `null`,
+		 *   so every version 1-20 file still decodes, with it absent; no older run could be refused as stale.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 20
+		const val CURRENT_SCHEMA_VERSION: Int = 21
+
+		/**
+		 * Schema version that introduced [staleRefusalsByAuthor] (Issue #1481). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR: Int = 21
 
 		/**
 		 * Schema version that introduced the typed denial keys and deleted `CONDITION_FAILED` (Issue #1464). A file

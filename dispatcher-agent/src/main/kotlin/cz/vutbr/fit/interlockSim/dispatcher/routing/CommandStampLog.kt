@@ -1,0 +1,68 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher.routing
+
+import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+
+/**
+ * The record of one routed low-level command at its drain (command-model ADR part 1 §1, R8 as amended): seq,
+ * cycle id, O, N and D, all stamped on the simulation thread.
+ *
+ * @property seq the run-wide sequence number, assigned at the drain in drain order, from 0
+ * @property cycleId the [HighLevelCycleBatch.cycleId] of the command's batch
+ * @property observedTick O, the tick the dispatcher cycle observed
+ * @property snapshotTick N, the tick of the snapshot the routing thread translated against
+ * @property drainTick D, the tick of the drain that took the command
+ * @property command the command
+ * @property result what came of it; a `STALE_SNAPSHOT` refusal when D − N exceeded K
+ * @since Issue #1481 (Goal 9B SP5.8)
+ */
+data class CommandStamp(
+	val seq: Long,
+	val cycleId: Long,
+	val observedTick: Long,
+	val snapshotTick: Long,
+	val drainTick: Long,
+	val command: LowLevelCommand,
+	val result: CommitResult
+)
+
+/**
+ * The per-command stamps of a run, kept in memory (Issue #1481). The simulation thread appends at the drain;
+ * any thread may read [stamps]. #1482 writes them, and the D − N and D − O distributions, to the run JSON.
+ *
+ * @since Issue #1481 (Goal 9B SP5.8)
+ */
+class CommandStampLog {
+	private val lock = Any()
+	private val recorded = mutableListOf<CommandStamp>()
+
+	/** Simulation thread: stamps [commit] with the next seq and keeps it. */
+	fun record(commit: CommandCommit): CommandStamp =
+		synchronized(lock) {
+			val stamp =
+				CommandStamp(
+					seq = recorded.size.toLong(),
+					cycleId = commit.cycleId,
+					observedTick = commit.observedTick,
+					snapshotTick = commit.snapshotTick,
+					drainTick = commit.drainTick,
+					command = commit.command,
+					result = commit.result
+				)
+			recorded += stamp
+			stamp
+		}
+
+	/** A copy of every stamp so far, in seq order. */
+	fun stamps(): List<CommandStamp> = synchronized(lock) { recorded.toList() }
+}

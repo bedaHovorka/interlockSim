@@ -413,6 +413,23 @@ sealed interface AppliedOutcome {
 		override val id: CommandId,
 		override val tickIndex: Long
 	) : AppliedOutcome
+
+	/**
+	 * The command reached its drain too late and was refused with `STALE_SNAPSHOT` (Issue #1481; command-model
+	 * ADR part 1 §2): it was planned on a snapshot more than K control steps older than the drain. Nothing was
+	 * carried out. It is a pacing outcome, not a defect of the plan: the agent plans again on its fresh
+	 * observation. The rendered line names the code and the class only; N, D and K are never shown to the agent
+	 * (ADR part 1 §3.2).
+	 */
+	data class Stale(
+		/** Tool name that produced the command (e.g. `"request_route"`, `"approve_train"`). */
+		val commandType: String,
+		val trainId: String,
+		/** The drain's typed denial, whole, for a reader of the outcome channel. */
+		val denial: Denial.Stale,
+		override val id: CommandId,
+		override val tickIndex: Long
+	) : AppliedOutcome
 }
 
 /**

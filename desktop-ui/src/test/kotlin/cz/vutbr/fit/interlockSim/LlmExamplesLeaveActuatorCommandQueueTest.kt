@@ -1,0 +1,194 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B (#1481): every LLM example served by wireDispatcherAgent has left the ActuatorCommandQueue.
+ */
+package cz.vutbr.fit.interlockSim
+
+import assertk.assertThat
+import assertk.assertions.isFalse
+import assertk.assertions.isNotNull
+import assertk.assertions.isNotSameInstanceAs
+import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
+import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
+import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.koin.core.module.Module
+import org.koin.test.get
+import java.util.concurrent.TimeUnit
+
+/**
+ * "Nothing takes the old path" (Issue #1481; ADR part 1, "Named tests", row "R8 threaded stamps"): every LLM
+ * example that `ExampleRegistry.wireDispatcherAgent` serves, console and GUI, routes its decisions through the
+ * routing thread and never posts one to the `ActuatorCommandQueue`:
+ *
+ * - the actuator tools' poster is the context's [RoutingHandOff], not the queue;
+ * - the driver hands each cycle over to that hand-off;
+ * - the applier drains the routed low-level queue of the published [RoutedPipeline], whose hand-off it is.
+ *
+ * The rule-based control arm keeps the inline path: no hand-off, no routed pipeline. The examples are built,
+ * never run, so no model is needed.
+ */
+class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
+	override fun getTestModule(): Module = testModuleFull
+
+	private fun build(
+		factoryMethod: String,
+		exampleName: String
+	): DefaultSimulationContext =
+		createExampleContext(get<ExampleRegistry>(), get<SimulationContextFactory>(), factoryMethod, exampleName)
+
+	private fun Any.field(name: String): Any? {
+		val field = javaClass.getDeclaredField(name)
+		field.isAccessible = true
+		return field.get(this)
+	}
+
+	private fun wiredApplier(context: DefaultSimulationContext): DispatchDecisionApplier {
+		val wired = checkNotNull((context.mainProcess as ShuntingLoop).controlStepListener) { "no control step" }
+		val listener = (wired as? IdleWorkWatchdogStep)?.delegate ?: wired
+		val field =
+			checkNotNull(
+				listener.javaClass.declaredFields.firstOrNull {
+					DispatchDecisionApplier::class.java.isAssignableFrom(it.type)
+				}
+			) { "the control step captures no applier" }
+		field.isAccessible = true
+		return field.get(listener) as DispatchDecisionApplier
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(
+		strings = [
+			"createShuntingLoopAIExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createShuntingLoopAIGuiExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createCervenyUjezdAIExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createCervenyUjezdAIGuiExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createPrahaHlavniNadraziAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
+			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}"
+		]
+	)
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `an LLM example routes every decision through the routing thread`(example: String) {
+		val (factoryMethod, exampleName) = example.split(":")
+		val context = build(factoryMethod, exampleName)
+		val scope = context.scope
+
+		val pipeline = scope.publishedOrNull<RoutedPipeline>()
+		assertThat(pipeline, name = "published routed pipeline").isNotNull()
+		val handOff = scope.get<RoutingHandOff>()
+		assertThat(checkNotNull(pipeline).handOff, name = "pipeline hand-off").isSameInstanceAs(handOff)
+		assertThat(scope.get<KoogAgentFactory>().field("emissionPoster"), name = "actuator tools' poster")
+			.isSameInstanceAs(handOff)
+		val driver = checkNotNull(scope.publishedOrNull<AgentLoopDriver>())
+		assertThat(driver.field("cycleHandOff"), name = "driver hand-off")
+			.isSameInstanceAs(handOff)
+		val applier = wiredApplier(context)
+		assertThat(applier.field("routed"), name = "applier routed path").isSameInstanceAs(pipeline)
+		// The rebase seam of #1481 on #1480: the one executor the routed drain uses carries the switch reader.
+		assertThat(checkNotNull(applier.field("commandExecutor")).field("switchConditions"), name = "switch reader")
+			.isNotNull()
+	}
+
+	/**
+	 * The wiring closes the routing run at the context's run end (`closeRunsAtRunEnd`, Issue #1481 fix round 4):
+	 * without it, the first control steps of a quick second run on the context could drain the first run's queue
+	 * before the first run's driver thread noticed its end. The example runs for a few simulated seconds with its
+	 * driver action removed, so no model is needed and nothing but the run end can close the routing run.
+	 */
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(
+		strings = [
+			"createShuntingLoopAIExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createShuntingLoopAIGuiExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createCervenyUjezdAIExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createCervenyUjezdAIGuiExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createPrahaHlavniNadraziAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
+			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}"
+		]
+	)
+	@Timeout(value = 120, unit = TimeUnit.SECONDS)
+	fun `an LLM example closes its routing run at the end of its simulation run`(example: String) {
+		val (factoryMethod, exampleName) = example.split(":")
+		val context =
+			createExampleContext(
+				get<ExampleRegistry>(),
+				get<SimulationContextFactory>(),
+				factoryMethod,
+				exampleName,
+				endTime = SHORT_END_TIME
+			)
+		val pipeline = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>())
+		val run = pipeline.current
+		(context.mainProcess as ShuntingLoop).agentDriverAction = null
+
+		assertThat(run.closed, name = "routing run closed before the run").isFalse()
+		context.run()
+
+		assertThat(run.closed, name = "routing run closed at the run end").isTrue()
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(
+		strings = [
+			"createShuntingLoopAIGuiExample:${ExampleNames.SHUNTING_LOOP_AI}",
+			"createCervenyUjezdAIGuiExample:${ExampleNames.CERVENY_UJEZD_AI}",
+			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}"
+		]
+	)
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a GUI LLM example started twice on the same context gets a fresh routing run each time`(example: String) {
+		val (factoryMethod, exampleName) = example.split(":")
+		val pipeline = checkNotNull(build(factoryMethod, exampleName).scope.publishedOrNull<RoutedPipeline>())
+
+		val first = pipeline.start()
+		assertThat(first.routingThread.isAlive, name = "first run's routing thread").isTrue()
+		pipeline.close()
+		val second = pipeline.start()
+		try {
+			assertThat(second.routingThread.isAlive, name = "second run's routing thread").isTrue()
+			assertThat(second, name = "second run's state").isNotSameInstanceAs(first)
+			assertThat(second.queue, name = "second run's queue").isNotSameInstanceAs(first.queue)
+			assertThat(first.routingThread.isAlive, name = "first run's routing thread after the restart").isFalse()
+		} finally {
+			pipeline.close()
+		}
+	}
+
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `the rule-based control arm keeps the inline path`() {
+		val context = build("createShuntingLoopExample", ExampleNames.SHUNTING_LOOP)
+
+		assertThat(context.scope.publishedOrNull<RoutedPipeline>(), name = "routed pipeline").isNull()
+		val driver = checkNotNull(context.scope.publishedOrNull<AgentLoopDriver>())
+		assertThat(driver.field("cycleHandOff"), name = "driver")
+			.isNull()
+		assertThat(wiredApplier(context).field("routed"), name = "applier routed path").isNull()
+	}
+
+	private companion object {
+		/** A few simulated seconds: enough for a run end. */
+		const val SHORT_END_TIME = "4"
+	}
+}
