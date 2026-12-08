@@ -167,6 +167,6 @@ data class CommandStreamFigures(
 		private val REFUSAL_CODES: Set<String> =
 			DenialCode.entries
 				.map { it.name }
-				.toSet() + RailwayEventLog.HOLD_REFUSED
+				.toSet()
 	}
 }

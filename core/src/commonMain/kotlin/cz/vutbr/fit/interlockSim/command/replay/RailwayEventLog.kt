@@ -289,7 +289,6 @@ class RailwayEventLog(
 					result.release.refused
 						?.code
 						?.name
-				is CommitResult.HoldRequested -> if (result.accepted) null else HOLD_REFUSED
 				else -> null
 			}
 
@@ -300,9 +299,6 @@ class RailwayEventLog(
 				is CommitResult.RouteReleased -> if (result.release.anyReleased) "RELEASED" else "NOTHING_RELEASED"
 				else -> result::class.simpleName ?: "Done"
 			}
-
-		/** The result word of a hold the train-lifecycle port refused. */
-		const val HOLD_REFUSED: String = "HOLD_REFUSED"
 	}
 }
 
@@ -343,5 +339,4 @@ private fun HoldRelease.describe(train: (String) -> String): String =
 		is HoldRelease.AfterTrainClears -> "after ${train(trainId)} clears $clearOfName"
 		is HoldRelease.AtSimTime -> "at $simTime"
 		HoldRelease.OnRelease -> "on release"
-		is HoldRelease.ForDuration -> "for $seconds"
 	}

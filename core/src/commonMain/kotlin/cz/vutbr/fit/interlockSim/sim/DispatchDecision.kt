@@ -43,8 +43,8 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
  * subtypes ([SetSignalAspect], [SetSwitchPosition], [ReleaseRoute],
  * [RequestRoute]) are logged with their rationale on **both** the synchronous
  * wiring path and the asynchronous `DispatchDecisionApplier` path, via the shared
- * [applyToolDrivenToActuator] helper; [ApproveTrain] and [HoldTrain] are logged
- * with their rationale only on the asynchronous `DispatchDecisionApplier` path
+ * [applyToolDrivenToActuator] helper; [ApproveTrain] is logged
+ * with its rationale only on the asynchronous `DispatchDecisionApplier` path
  * (the synchronous wiring intentionally omits it — its decide-and-apply-in-one-tick
  * model has no separate log moment).  This asymmetry is deliberate.
  *
@@ -52,7 +52,6 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
  *
  * - [ApproveTrain] — a queued train should be admitted to the simulation.
  * - [ReservePath] — a forward path should be reserved.
- * - [HoldTrain] — a specific train should stop and wait (SP2b.1 — train lifecycle).
  * - [NoAction] — nothing to dispatch this tick.
  * - [SetSignalAspect] — set a named semaphore to a given signal aspect (SP1.7 tool-driven).
  * - [SetSwitchPosition] — set a named switch to MAIN or BRANCH (SP1.7 tool-driven).
@@ -69,7 +68,8 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
  *
  * @since Issue #540 (SP0.1 — Goal 10), moved to `:core` and reworded in Issue #729
  *   (SP0.7 — Goal 10); SP1.7 tool-driven subtypes added in Issue #774;
- *   [HoldTrain] and [rationale] added in Issue #556 (SP2b.1 — Goal 10);
+ *   [rationale] and the hold decision added in Issue #556 (SP2b.1 — Goal 10), the hold
+ *   decision retired in Issue #1483;
  *   [rationale] changed to [List] in Issue #560 (SP2b.5 — Goal 10);
  *   [kind] and [trainName] added in Issue #969
  */
@@ -86,7 +86,7 @@ sealed class DispatchDecision {
 	/**
 	 * The train this decision names, or `null` when it names none ([NoAction],
 	 * [SetSwitchPosition], and [SetSignalAspect] without train attribution).
-	 * For [ApproveTrain], [ReservePath] and [HoldTrain] this is their `trainId`.
+	 * For [ApproveTrain] and [ReservePath] this is their `trainId`.
 	 *
 	 * @since Issue #969
 	 */
@@ -166,56 +166,11 @@ sealed class DispatchDecision {
 		override val trainName: String? get() = null
 	}
 
-	// ── SP2b.1 train-lifecycle subtypes (Issue #556) ─────────────────────
+	// ── SP2b.1 train-lifecycle subtype, retired (Issue #1483) ────────────
 	//
-	// These subtypes express dispatcher intent about individual train lifecycle
-	// commands.  Applied via [cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort]
-	// on the kDisco simulation thread by the `:dispatcher-agent`
-	// `DispatchDecisionApplier` and the `:core` `SynchronousDispatcherWiring`.
-	//
-	// Design note: train lifecycle commands are routed through a dedicated
-	// `TrainLifecyclePort` — symmetric with `NetworkActuatorPort` for network
-	// commands — rather than growing the applier's constructor-arg list with
-	// additional `(String) -> Unit` callbacks (per SP0.9 review Minor #4).
-
-	/**
-	 * The dispatcher decided that a specific train should hold in place for
-	 * [holdDurationSeconds] seconds before resuming.
-	 *
-	 * Applied via [cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort.holdTrain]
-	 * on the kDisco simulation thread by the `:dispatcher-agent`
-	 * `DispatchDecisionApplier`.  The applier sets the train's target speed to 0
-	 * for [holdDurationSeconds] sim-seconds and then releases it.  If no
-	 * `TrainLifecyclePort` is wired, the applier logs a warning and ignores
-	 * this decision.
-	 *
-	 * Typical use: an LLM dispatcher instructs a trailing train to wait, to
-	 * create spacing ahead of it while the dispatcher resolves a conflict.
-	 *
-	 * @property trainId The identifier of the train that should hold (must be
-	 *   a currently approved/active train; non-blank).
-	 * @property holdDurationSeconds How long the train should hold, in simulation
-	 *   seconds.  Must be > 0.
-	 * @property rationale Rule-evaluation strings explaining why this hold was
-	 *   issued (empty for dispatchers that do not record rationale).
-	 *
-	 * @since Issue #556 (SP2b.1 — Goal 10)
-	 */
-	data class HoldTrain(
-		val trainId: String,
-		val holdDurationSeconds: Double,
-		override val rationale: List<String> = emptyList()
-	) : DispatchDecision() {
-		override val kind: DispatchDecisionKind get() = DispatchDecisionKind.HOLD_TRAIN
-		override val trainName: String get() = trainId
-
-		init {
-			require(trainId.isNotBlank()) { "trainId must not be blank" }
-			require(holdDurationSeconds > 0.0) {
-				"holdDurationSeconds must be > 0, was $holdDurationSeconds"
-			}
-		}
-	}
+	// The hold decision of Issue #556 is retired (command-model ADR part 2 §2.5): it had no production
+	// producer. The hold itself stays: it is the low-level command `Hold(train, HoldRelease)` on
+	// [cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort].
 
 	// ── SP1.7 tool-driven actuator subtypes (Issue #774) ─────────────────
 	//
@@ -381,7 +336,6 @@ enum class DispatchDecisionKind(
 	APPROVE_TRAIN("approve_train", "Approve Train"),
 	RESERVE_PATH("reserve_path", "Reserve Path"),
 	NO_ACTION("no_action", "No Action"),
-	HOLD_TRAIN("hold_train", "Hold Train"),
 	SET_SIGNAL_ASPECT("set_signal_aspect", "Set Signal Aspect"),
 	SET_SWITCH_POSITION("set_switch_position", "Set Switch Position"),
 	RELEASE_ROUTE("cancel_route", "Release Route"),

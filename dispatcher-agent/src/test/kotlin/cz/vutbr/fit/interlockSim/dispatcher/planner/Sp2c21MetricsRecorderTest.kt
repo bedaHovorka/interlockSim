@@ -18,10 +18,12 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.dispatcher.recordedAs
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
@@ -670,11 +672,10 @@ class Sp2c21MetricsRecorderTest {
 
 		@Test
 		fun `HoldTrain normalises to HoldTrain pipe trainId`() {
-			val key =
-				Sp2c21MetricsRecorder.normaliseDecision(
-					DispatchDecision.HoldTrain("T1", holdDurationSeconds = 5.0)
-				)
-			assertThat(key).isEqualTo("HoldTrain|T1||")
+			// Issue #1483: the hold decision is retired, so no decision normalises to a HoldTrain key any more.
+			// The hold is the hold_train command, which the run record still names HoldTrain with its train.
+			val recorded = HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "B").recordedAs()
+			assertThat(recorded).isEqualTo("HoldTrain" to ActionSubject("hold_train", "T1"))
 		}
 
 		@Test

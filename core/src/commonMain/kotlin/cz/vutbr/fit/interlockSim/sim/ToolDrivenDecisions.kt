@@ -146,11 +146,10 @@ fun DispatchDecision.applyToolDrivenToActuator(
 		}
 		DispatchDecision.NoAction,
 		is DispatchDecision.ApproveTrain,
-		is DispatchDecision.ReservePath,
-		is DispatchDecision.HoldTrain ->
+		is DispatchDecision.ReservePath ->
 			error(
 				"applyToolDrivenToActuator must not be called for $this — " +
-					"ApproveTrain/ReservePath/NoAction/HoldTrain are handled by the caller, not this helper."
+					"ApproveTrain/ReservePath/NoAction are handled by the caller, not this helper."
 			)
 	}
 }
