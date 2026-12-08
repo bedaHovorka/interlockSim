@@ -17,8 +17,10 @@ import cz.ksimulantenbande.kdisco.SimulationEvent as KDiscoSimulationEvent
  * The one listener-guard contract of the simulation event bus (Issue #1324), next to
  * SimulationEnvironment.onSimulationEvent, the subscription it guards: a listener's plain failure is
  * contained -- logged at WARN, the listeners after it still get the event, the emitting process carries on
- * -- while kDisco's process control passes and an Error is never caught. Every typed lane, the context's
- * delivery wrap (Issue #1361), the run-end delivery and the temporal-conflict fan-out go through it.
+ * -- while kDisco's process control passes and an Error is never swallowed. Every typed lane, the context's
+ * delivery wrap (Issue #1361), the run-end delivery and the temporal-conflict fan-out go through it. The
+ * run-end delivery ([deliverToEach], Issue #1573) holds an Error or process control back until every
+ * listener had the event, then rethrows it.
  */
 
 private val logger = KotlinLogging.logger {}
@@ -103,3 +105,34 @@ internal fun <T : Any> guardedRecipient(
 			if (payload != null) deliverContained(listener, payload)
 		}
 	}
+
+/**
+ * The run-end delivery guard (Issue #1573): hands [event] to each of [listeners] in their order, each behind
+ * its own catch, so no listener keeps the event from the ones after it. A plain failure goes to [onContained]
+ * and is contained, as in [deliverContained]. An [Error] or kDisco's process control ([isProcessControl]) is
+ * not contained: the first one is kept, later ones are added to it as suppressed (never the same instance to
+ * itself), and it is rethrown once every listener has had the event.
+ *
+ * @since Issue #1573
+ */
+internal fun <T> deliverToEach(
+	listeners: List<(T) -> Unit>,
+	event: T,
+	onContained: (Exception) -> Unit
+) {
+	var propagating: Throwable? = null
+	listeners.forEach { listener ->
+		try {
+			listener(event)
+		} catch (t: Throwable) {
+			val first = propagating
+			when {
+				t is Exception && !isProcessControl(t) -> onContained(t)
+				first == null -> propagating = t
+				// The same instance from two listeners (one shared cancellation) is not added to itself.
+				first !== t -> first.addSuppressed(t)
+			}
+		}
+	}
+	propagating?.let { throw it }
+}
