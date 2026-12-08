@@ -35,6 +35,10 @@ import java.lang.reflect.Type
  * - **(d)** the routing-thread class of #1481 holds none of those types. It lives in `:dispatcher-agent`, so
  *   part (d) is `RoutingThreadIsolationArchitectureTest` there: a reflection check of `RoutingThread` and the
  *   classes of its package that it holds.
+ *
+ * Part **(e)** (#1579) keeps the dependency one way: the translator reads `ports`, but no `ports` source imports
+ * the translator package. The far-side rule helpers that the train-lifecycle port shares with the translator
+ * (`clearOfAhead`, `forTrainWillPass`) therefore live in `ports`.
  */
 class TranslatorIsolationArchitectureTest {
 	private companion object {
@@ -44,6 +48,12 @@ class TranslatorIsolationArchitectureTest {
 			listOf(
 				"src/commonMain/kotlin/cz/vutbr/fit/interlockSim/command/translate",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/command/translate"
+			)
+
+		val PORTS_ROOT_SPELLINGS =
+			listOf(
+				"src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports"
 			)
 
 		val FORBIDDEN_NAMES =
@@ -180,5 +190,22 @@ class TranslatorIsolationArchitectureTest {
 			CommandTranslator::class.java.`package`.name
 				.startsWith("cz.vutbr.fit.interlockSim.context")
 		).isFalse()
+	}
+
+	@Test
+	fun `(e) no ports source imports the translator package`() {
+		val portsSources = SourceScan.kotlinFiles(SourceScan.directory(*PORTS_ROOT_SPELLINGS.toTypedArray()))
+		val hits =
+			portsSources.flatMap { file ->
+				val lines = file.readLines()
+				SourceScan
+					.codeLines(lines)
+					.withIndex()
+					.filter { (_, code) -> code.trimStart().startsWith("import $TRANSLATOR_PACKAGE.") }
+					.map { "${file.name}:${it.index + 1}: ${lines[it.index].trim()}" }
+			}
+
+		assertThat(portsSources.any { it.name == "DefaultTrainLifecyclePort.kt" }).isTrue()
+		assertThat(hits).isEmpty()
 	}
 }

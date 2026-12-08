@@ -14,7 +14,13 @@ import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
+import cz.vutbr.fit.interlockSim.ports.elementaryEntriesOf
+import cz.vutbr.fit.interlockSim.ports.inOutNamesOf
+import cz.vutbr.fit.interlockSim.ports.liveRoutesOf
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
+import cz.vutbr.fit.interlockSim.ports.exitOf as exitOfTrain
+import cz.vutbr.fit.interlockSim.ports.originsOf as originsOfTrain
+import cz.vutbr.fit.interlockSim.ports.routeNumber as portsRouteNumber
 
 /**
  * The facts the translator reads, from the planning snapshot and the route table only (the thread rule of
@@ -42,10 +48,7 @@ internal class PlanningView(
 	fun isKnown(train: String): Boolean = isActive(train) || isQueued(train)
 
 	/** The live routes of [train], in route-id order. */
-	fun routesOf(train: String): List<RouteReading> =
-		snapshot.snapshot.routes
-			.filter { it.trainId == train }
-			.sortedBy { routeNumber(it.routeId) }
+	fun routesOf(train: String): List<RouteReading> = liveRoutesOf(snapshot, train)
 
 	/** The live route with [routeId], or `null`. */
 	fun route(routeId: String): RouteReading? = snapshot.snapshot.routes.firstOrNull { it.routeId == routeId }
@@ -55,23 +58,13 @@ internal class PlanningView(
 	 * ([RouteRequestAdmission.legalOriginsOf], sorted), or, for a train that rule leaves open (a moving
 	 * train), the end of its newest live route. Empty when neither applies.
 	 */
-	fun originsOf(train: String): List<String> {
-		val queued = snapshot.queuedTrains.firstOrNull { it.trainId == train }
-		val legal = RouteRequestAdmission.legalOriginsOf(snapshot.snapshot, train, queued, inOutNames())
-		if (legal != null) return legal.names.sorted()
-		return listOfNotNull(routesOf(train).lastOrNull()?.toName)
-	}
+	fun originsOf(train: String): List<String> = originsOfTrain(snapshot, routeTable, train)
 
 	/** The exit InOut of [train]: its timetable destination, active or queued; `null` when the snapshot has none. */
-	fun exitOf(train: String): String? =
-		snapshot.snapshot.trainPerception(train)?.destinationInOutName
-			?: snapshot.queuedTrains.firstOrNull { it.trainId == train }?.destinationInOutName
+	fun exitOf(train: String): String? = exitOfTrain(snapshot, train)
 
 	/** The InOut names of the network: the ends of the table's through pairs, in table order. */
-	private fun inOutNames(): Set<String> =
-		routeTable.throughRoutes.keys
-			.flatMap { listOf(it.fromName, it.toName) }
-			.toCollection(LinkedHashSet())
+	private fun inOutNames(): Set<String> = inOutNamesOf(routeTable)
 
 	/**
 	 * Whether the route table knows [name]: an InOut (the through pair keys, tabled even when the pair's
@@ -88,8 +81,7 @@ internal class PlanningView(
 			}
 
 	/** Every elementary route of the table, in table order. */
-	fun elementaryEntries(): List<RouteTableEntry> =
-		routeTable.routes.values.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+	fun elementaryEntries(): List<RouteTableEntry> = elementaryEntriesOf(routeTable)
 
 	/** The elementary routes that start at one of [origins], in table order. */
 	fun routesFrom(origins: List<String>): List<RouteTableEntry> = elementaryEntries().filter { it.fromName in origins }
@@ -102,17 +94,6 @@ internal class PlanningView(
 
 	companion object {
 		/** The number of a route id `R<n>`, for ordering; ids that are not of that form sort last. */
-		fun routeNumber(routeId: String): Long = routeId.removePrefix("R").toLongOrNull() ?: Long.MAX_VALUE
+		fun routeNumber(routeId: String): Long = portsRouteNumber(routeId)
 	}
 }
-
-/** Whether [entry] ends at, starts at, crosses or switches at [name]. */
-internal fun passes(
-	entry: RouteTableEntry,
-	name: String
-): Boolean =
-	entry.toName == name ||
-		entry.fromName == name ||
-		entry.stationTrackName == name ||
-		name in entry.signalNames ||
-		entry.switchSettings.any { it.switchName == name }
