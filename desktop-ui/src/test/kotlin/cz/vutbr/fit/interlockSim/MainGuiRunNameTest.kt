@@ -29,6 +29,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import java.io.File
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 
 /**
  * `Main`'s two GUI starts hand [Frame.startSimulation] the name the run JSON records as `example`
@@ -38,21 +39,30 @@ import java.util.concurrent.TimeUnit
  * Headless on purpose: [Frame] is a relaxed mock bound over the Koin `single<Frame>`, so these run
  * on CI, where `GuiRunNamePersistenceTest` (which writes the real run JSON) is skipped for want
  * of a display. The simulation itself never starts, because the mock frame does nothing.
+ *
+ * Timing (Issue #1532): the condition decides, wall time does not. Each test waits until the frame
+ * got its run name; [GUARD_SECONDS] is one deadlock guard, used both by `@Timeout` and by the
+ * `verify` wait, and never an upper bound a loaded machine could reach. The cold start (resolving
+ * [Main] and starting the EDT) runs in [warmUp], outside the test's budget.
  */
 @DisplayName("Main hands the GUI run name to Frame (#1328)")
+@Timeout(value = MainGuiRunNameTest.GUARD_SECONDS, unit = TimeUnit.SECONDS)
 class MainGuiRunNameTest : KoinTestBase() {
-	private companion object {
-		const val WAIT_MS = 5_000L
+	internal companion object {
+		/** Deadlock guard only: under a 25 % CPU quota the cold first test took 19 s (#1532). */
+		const val GUARD_SECONDS = 60L
+		private const val GUARD_MS = GUARD_SECONDS * 1_000L
 
 		/** The fixture's file name: what a `simgui` run from that file must be named. */
-		const val XML_FILE_NAME = "vyhybna.xml"
+		private const val XML_FILE_NAME = "vyhybna.xml"
 
 		/** Below the working directory, as `Main.createContext` requires. */
-		val FIXTURE_COPY_DIR = File("build/tmp/mainGuiRunNameTest")
+		private val FIXTURE_COPY_DIR = File("build/tmp/mainGuiRunNameTest")
 	}
 
 	private val frame = mockk<Frame>(relaxed = true)
 	private val context = mockk<SimulationContext>(relaxed = true)
+	private lateinit var main: Main
 
 	override fun getTestModule(): Module = testModuleFull
 
@@ -62,13 +72,23 @@ class MainGuiRunNameTest : KoinTestBase() {
 		getKoin().loadModules(listOf(module { single<Frame> { frame } }), allowOverride = true)
 	}
 
+	/**
+	 * Cold-start work outside the test's budget: resolves [Main] (its dependencies are injected
+	 * lazily, so the per-test overrides below still win) and starts the EDT.
+	 */
+	@BeforeEach
+	@Timeout(value = GUARD_SECONDS, unit = TimeUnit.SECONDS)
+	fun warmUp() {
+		main = getKoin().get<Main>()
+		SwingUtilities.invokeAndWait {}
+	}
+
 	@AfterEach
 	fun deleteFixtureCopy() {
 		FIXTURE_COPY_DIR.deleteRecursively()
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("exampleGui cervenyUjezd starts the frame with the example name")
 	fun exampleGuiPassesExampleName() {
 		val registry = mockk<ExampleRegistry>()
@@ -76,32 +96,30 @@ class MainGuiRunNameTest : KoinTestBase() {
 		every { registry.usesLlmDispatcher(any()) } returns false
 		getKoin().loadModules(listOf(module { single<ExampleRegistry> { registry } }), allowOverride = true)
 
-		getKoin().get<Main>().runExampleGui(arrayOf("exampleGui", ExampleNames.CERVENY_UJEZD, "60"))
+		main.runExampleGui(arrayOf("exampleGui", ExampleNames.CERVENY_UJEZD, "60"))
 
-		verify(timeout = WAIT_MS) { frame.startSimulation(ExampleNames.CERVENY_UJEZD) }
+		verify(timeout = GUARD_MS) { frame.startSimulation(ExampleNames.CERVENY_UJEZD) }
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("simgui with an XML file starts the frame with the file's base name and extension")
 	fun simGuiWithFilePassesFileName() {
 		overrideSimulationContextFactory()
 		val xmlFile = fixtureCopyInWorkingDirectory()
 
-		getKoin().get<Main>().loadSimWithGui(arrayOf("simgui", xmlFile.path))
+		main.loadSimWithGui(arrayOf("simgui", xmlFile.path))
 
-		verify(timeout = WAIT_MS) { frame.startSimulation(XML_FILE_NAME) }
+		verify(timeout = GUARD_MS) { frame.startSimulation(XML_FILE_NAME) }
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("simgui without a file starts the frame with no run name")
 	fun simGuiWithoutFilePassesNoName() {
 		overrideSimulationContextFactory()
 
-		getKoin().get<Main>().loadSimWithGui(arrayOf("simgui"))
+		main.loadSimWithGui(arrayOf("simgui"))
 
-		verify(timeout = WAIT_MS) { frame.startSimulation(null) }
+		verify(timeout = GUARD_MS) { frame.startSimulation(null) }
 	}
 
 	private fun overrideSimulationContextFactory() {
