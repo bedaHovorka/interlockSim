@@ -232,6 +232,21 @@ class CleanRunRuleTest {
 	}
 
 	@Test
+	fun `a run whose only acting cycle is TIMEOUT_WITH_EMERGENCY is clean and that cycle is not silent`() {
+		// Issue #1484 (TSE ruling on TIMEOUT_WITH_EMERGENCY): the timed-out cycle posted an emergency command, its act,
+		// counted under LLM; it is never TIMEOUT_NOOP with DEADLINE_MISS and never a SilentCycleCause.
+		val recorder = llmRun()
+		recorder.onTick(TickRecord(TickOutcome.TIMEOUT_WITH_EMERGENCY, simTime = 20.0))
+		recorder.onActionOutcome(outcome(ActionAuthor.LLM, tickIndex = 20L))
+		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.ticksByOutcome[TickOutcome.TIMEOUT_WITH_EMERGENCY.name]).isEqualTo(1L)
+		assertThat(snapshot.silentCyclesByCause?.values?.sum()).isEqualTo(0L)
+		assertThat(SilentCycleCause.entries.map { it.name }.contains(TickOutcome.TIMEOUT_WITH_EMERGENCY.name)).isFalse()
+		assertThat(CleanRunRule.isClean(snapshot)).isTrue()
+	}
+
+	@Test
 	fun `a snapshot of the clean-run schema without a command source is not clean`() {
 		val snapshot = llmRun().finish(RunEndCause.NATURAL_COMPLETION).copy(commandSource = null)
 

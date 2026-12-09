@@ -148,6 +148,8 @@ internal class FakeHoldWorld(
 
 	override fun proceedSuppressed(signal: String): Boolean = signal in suppressed
 
+	override fun isEmergencyStopped(signal: String): Boolean = false
+
 	override fun freezeClocks(train: String) {
 		frozen += train
 	}

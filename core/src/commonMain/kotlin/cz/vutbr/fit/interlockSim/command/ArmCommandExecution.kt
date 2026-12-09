@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.command
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.EnvEmergencyWorld
 import cz.vutbr.fit.interlockSim.ports.EnvHoldWorld
 import cz.vutbr.fit.interlockSim.ports.LiveDrainState
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
@@ -20,6 +21,7 @@ import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.Train
 import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
+import cz.vutbr.fit.interlockSim.sim.onRunEnded
 
 /**
  * The command executor of one arm with its hold port, built together by [armCommandExecution] (Issue #1582).
@@ -27,11 +29,17 @@ import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
  * @property executor the arm's [NetworkCommandExecutor]: it holds through [holdPort] and refuses a `SetSwitch`
  *   on the live switch conditions of the context
  * @property holdPort the arm's [DefaultTrainLifecyclePort], already installed as the loop's hold evaluator
+ * @property emergencyQueue the arm's emergency queue (Issue #1484): a restricting command posted here is carried
+ *   out at the next drain of [emergencyChannel], first
+ * @property emergencyChannel the queue with its executor ([executor]), for the arm's [LowLevelDrain]
  */
 class ArmCommandExecution internal constructor(
 	val executor: NetworkCommandExecutor,
-	val holdPort: DefaultTrainLifecyclePort
-)
+	val holdPort: DefaultTrainLifecyclePort,
+	val emergencyQueue: EmergencyCommandQueue
+) {
+	val emergencyChannel: EmergencyChannel = EmergencyChannel(emergencyQueue, executor)
+}
 
 /**
  * The loop callbacks one arm's command execution is built on ([armCommandExecution]); on a `ShuntingLoop` they are
@@ -68,7 +76,10 @@ class ArmLoopHooks(
  *   `ShuntingLoop.hasActionableWork` counting a held train with no route), the hold port gets a hold clock
  *   ([DefaultTrainLifecyclePort.holdClock], an [IdleWorkWatchdog] with
  *   [IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS]): a hold table that stays non-empty for longer than the bound
- *   ends the run with `DISPATCHER_IDLE`.
+ *   ends the run with `DISPATCHER_IDLE`;
+ * - the emergency channel (Issue #1484): an [EmergencyCommandQueue] stamping P from the [loop]'s snapshot tick, and the
+ *   executor's emergency path over the live railway ([EnvEmergencyWorld]); the STOP latches of the channel are
+ *   cleared at every run end of [env].
  *
  * It takes function references, not a `ShuntingLoop`, so a wiring that holds only the loop's callbacks (the
  * agent stack's `DispatchDecisionApplier` wiring) builds it the same way. On a `ShuntingLoop`:
@@ -102,9 +113,10 @@ fun armCommandExecution(
 	loop: ArmLoopHooks,
 	idleWatchdogStepArmed: Boolean = false
 ): ArmCommandExecution {
+	val holdWorld = EnvHoldWorld(env, loop.approvedTrains, actuator)
 	val holdPort =
 		DefaultTrainLifecyclePort(
-			EnvHoldWorld(env, loop.approvedTrains, actuator),
+			holdWorld,
 			LiveDrainState(env, loop.approvedTrains, loop.snapshotSource),
 			{ routeTable },
 			env
@@ -112,8 +124,15 @@ fun armCommandExecution(
 	if (!idleWatchdogStepArmed) holdPort.holdClock = IdleWorkWatchdog(IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS)
 	loop.installHoldEvaluator(holdPort)
 	val executor =
-		NetworkCommandExecutor(actuator, loop.admitTrain, holdPort, switchConditions = EnvironmentSwitchConditions(env))
-	return ArmCommandExecution(executor, holdPort)
+		NetworkCommandExecutor(
+			actuator,
+			loop.admitTrain,
+			holdPort,
+			switchConditions = EnvironmentSwitchConditions(env),
+			emergencyWorld = EnvEmergencyWorld(env, holdWorld)
+		)
+	env.onRunEnded { env.getRoutingServices().getHeldSignalMarks().clearEmergencyStops() }
+	return ArmCommandExecution(executor, holdPort, EmergencyCommandQueue { loop.snapshotSource().tick })
 }
 
 /**

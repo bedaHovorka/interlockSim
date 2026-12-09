@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.EmergencyChannel
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
@@ -350,7 +351,9 @@ class DispatchDecisionApplier(
 		InlineCommandPipeline(
 			routeTable = routeTable,
 			executor = commandExecutor,
-			commitObserver = commitObserver
+			commitObserver = commitObserver,
+			// Issue #1484: the arm's emergency channel; without one an emergency command is refused at translation.
+			emergency = commandExecution?.emergencyChannel
 		)
 
 	/**
@@ -548,6 +551,9 @@ class DispatchDecisionApplier(
 	 * preserving today's dev-time bug visibility.
 	 */
 	override fun onControlStep() {
+		// Issue #1484: the emergency channel is drained at every control step, first. The routed arm's drain takes it
+		// with its batches; every other arm drains it here (a no-op when nothing is posted).
+		if (routed == null) pipeline.drainEmergency(snapshotSource().tick)
 		val decisions = queue.drain()
 		if (decisions.isNotEmpty()) {
 			logger.debug { "onControlStep: applying ${decisions.size} pending decision(s)" }
@@ -570,7 +576,29 @@ class DispatchDecisionApplier(
 	private fun routedDrainOf(run: RoutingRun): RoutedDrain {
 		val cached = routedDrain
 		if (cached != null && cached.run === run) return cached
-		return RoutedDrain(run, LowLevelDrain(run.queue, ::executeRouted)).also { routedDrain = it }
+		val emergency = commandExecution?.emergencyQueue?.let { EmergencyChannel(it, ::executeRoutedEmergency) }
+		return RoutedDrain(run, LowLevelDrain(run.queue, ::executeRouted, emergency = emergency))
+			.also { routedDrain = it }
+	}
+
+	/**
+	 * A command of the emergency channel on the routed arm (Issue #1484): under MANUAL an LLM emergency command is
+	 * dropped and logged (the author table of [manualDrops]; `EMERGENCY_SYSTEM` is never mode-gated), else it goes
+	 * to the executor's emergency path.
+	 */
+	private fun executeRoutedEmergency(
+		command: LowLevelCommand,
+		drainTick: Long
+	): CommitResult {
+		if (manualDrops(command.author, command::class.simpleName, restricting = command is LowLevelCommand.Restricting)) {
+			return CommitResult.NotCarried(
+				Denial.Plain(
+					DenialCode.DROPPED_INVALID,
+					"${command::class.simpleName} was dropped by the dispatcher mode gate and not carried out"
+				)
+			)
+		}
+		return commandExecutor.executeEmergency(command, drainTick)
 	}
 
 	/**
@@ -589,6 +617,12 @@ class DispatchDecisionApplier(
 			reportRoutedRefusal(refusal.parent, refusal.denial, RefusalPoint.TRANSLATION)
 		}
 		routedDrain.drain.drainAt(snapshotSource().tick) { commit ->
+			if (commit.isEmergency) {
+				// Issue #1484: posted straight to the emergency queue, with no routed parent decision.
+				run.stamps.record(commit)
+				commitObserver(commit)
+				return@drainAt
+			}
 			val unexecuted = run.ledger.take(commit.command)
 			val parent = unexecuted ?: lastRoutedParent
 			lastRoutedParent = null
@@ -1028,7 +1062,9 @@ class DispatchDecisionApplier(
 		tickIndex: Long
 	) {
 		for (command in commands) {
-			if (command !is HighLevelCommand.NoOp && manualDrops(author, command::class.simpleName)) continue
+			if (command !is HighLevelCommand.NoOp && manualDrops(author, command::class.simpleName, command.isRestricting())) {
+				continue
+			}
 			val correlation =
 				CommandCorrelationMap.CommandAndTick(CommandId(inlineCommandIds.incrementAndGet()), tickIndex, author, reason)
 			val recorded = command.recordedAs()
@@ -1046,16 +1082,17 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * Whether the effective mode is MANUAL and drops the action [what] of [author] (a debug line is logged). Under
-	 * MANUAL the operator (*výpravčí*) holds the authority (owner ruling R36, traffic-simulation-expert ruling M1 on
-	 * #1484): an [ActionAuthor.OPERATOR] action passes, so the operator may end any hold whoever set it; every other
-	 * author's action is dropped (the caller lets `no_op` through first). A change of mode itself touches no hold.
+	 * Whether the effective mode is MANUAL and drops the action [what] of [author] (a debug line is logged): the one
+	 * author table of [ManualModeAuthority] (owner ruling R36, traffic-simulation-expert rulings M1 and M2 on #1484).
+	 * The operator may end any hold, whoever set it; `EMERGENCY_SYSTEM` passes with a [restricting] action only; every
+	 * other author is dropped (the caller lets `no_op` through first). A change of mode itself touches no hold.
 	 */
 	private fun manualDrops(
 		author: ActionAuthor?,
-		what: String?
+		what: String?,
+		restricting: Boolean = false
 	): Boolean {
-		if (modeState?.getEffectiveMode() != DispatcherMode.MANUAL || author == ActionAuthor.OPERATOR) return false
+		if (!ManualModeAuthority.drops(modeState?.getEffectiveMode(), author, restricting)) return false
 		logger.debug { "Dropping $what of $author under DispatcherMode.MANUAL" }
 		return true
 	}
@@ -1489,9 +1526,13 @@ internal fun DispatchDecision.extractTrainId(): String =
 /** The decision kind an [ActionOutcome] records for this decision: its simple name, as always. */
 internal fun DispatchDecision.recordedKind(): String = this::class.simpleName ?: "Unknown"
 
+/** Whether this high-level command travels on the emergency channel (Issue #1484): `cancel_route` with `emergency`. */
+internal fun HighLevelCommand.isRestricting(): Boolean = this is HighLevelCommand.CancelRoute && emergency
+
 /** The typed denial a commit carries, or `null` for one that succeeded (Issue #1480). */
 internal fun denialOf(result: CommitResult): Denial? =
 	when (result) {
+		is CommitResult.EmergencyStopped -> result.releaseDenial
 		is CommitResult.Refused -> result.denial
 		is CommitResult.NotCarried -> result.denial
 		is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Denied)?.denial

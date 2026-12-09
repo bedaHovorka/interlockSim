@@ -129,6 +129,7 @@ internal fun changedBy(
 		is CommitResult.RouteReleased -> released(command, result)
 		is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Reserved)?.let { routeSet(command) }
 		CommitResult.Done -> done(command)
+		is CommitResult.EmergencyStopped -> "signal ${result.signal} put to STOP"
 		CommitResult.NoTrainLifecyclePort, is CommitResult.Refused, is CommitResult.NotCarried -> null
 	}
 
