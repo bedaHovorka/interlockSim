@@ -39,8 +39,12 @@ import java.util.concurrent.TimeUnit
 /**
  * Timing (Issue #1533): the condition decides, wall time does not. [GUARD_SECONDS] is one deadlock
  * guard for every test of the class (`@Timeout` and the throttled run's completion wait); no
- * assertion bounds the simulated time a run reaches in a wall interval, so a loaded runner can
- * only make a test slower, never red.
+ * assertion bounds how fast the simulated clock moves in a wall interval, so a loaded runner can
+ * only make a test slower, never red. The two residual shapes, both covered by an assertion instead
+ * of a wall bound: the runner's configured speed is pinned right after start (the wiring the old
+ * pace assertion covered incidentally), and a run that completes before the test's first read has
+ * no mid-run order evidence, which [assertMidRunAdvances] excuses and the final-position assertion
+ * still decides.
  */
 @Tag("integration-test")
 @DisplayName("SimulationController -> ShuntingLoop bridge (real types)")
@@ -55,6 +59,15 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 
 		/** Simulated end time of the throttled run, in seconds. */
 		private const val PACED_END_TIME = 20L
+
+		/**
+		 * Machinery ceiling on a mid-run read of the throttled run: the engine publishes a paced gap
+		 * only for an event it processes, and this fixture's engine (endTime 20) processes none past
+		 * the final iteration's 1 s control hold, which completes at 21 s. A read above 21 s would
+		 * mean the bridge publishes gaps the engine never reached; any value up to 21 s is machine
+		 * truth, not pace (the seeded generator's first wake lies beyond the run for this fixture).
+		 */
+		private val PACED_CEILING = PACED_END_TIME + 1.0
 	}
 
 	@Test
@@ -170,6 +183,12 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 			controller.start(context)
 			val runner = requireNotNull(controller.runner) { "start() must keep the runner" }
 			try {
+				// Wiring detector (Issue #1533 review): start() must have installed the pre-set
+				// speed on the runner itself. The dropped pace assertion covered this only by wall
+				// accident; no other test drives the wiring through controller.start, so it is
+				// pinned here directly.
+				assertThat(runner.speedMultiplier).isEqualTo(10.0)
+
 				// Mid-run the simulation thread publishes its own authoritative gaps, so a later
 				// read must advance (PR #1430 review: the unit tests only drove the throttle off
 				// the run's thread).
@@ -190,9 +209,11 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 
 	/**
 	 * Polls the runner's paced time until it moved past its first read or the run completed, then
-	 * asserts order only: `first < next <= end time`. How far the clock moved in a wall interval
-	 * depends on the runner's load and is not asserted (Issue #1533); the class `@Timeout` is the
-	 * only wall bound.
+	 * asserts order only: `first < next`, with [PACED_CEILING] as the machinery ceiling on any
+	 * published gap, not a pace bound. How far the clock moved in a wall interval depends on the
+	 * runner's load and is not asserted (Issue #1533); the class `@Timeout` is the only wall bound.
+	 * A run that completed before the poll loop observed movement carries no mid-run order evidence
+	 * and is excused (the caller's final-position assertion decides the outcome).
 	 */
 	private fun assertMidRunAdvances(
 		runner: SimulationRunner,
@@ -207,7 +228,14 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 		// One read after the loop: a run that completed between the last read and the check
 		// still shows its final position.
 		next = runner.pacedSimulationTime()
-		assertThat(next).isGreaterThan(first)
-		assertThat(next).isLessThanOrEqualTo(PACED_END_TIME.toDouble())
+		if (next <= first) {
+			// Excused only when the run completed before the loop observed movement: the test
+			// thread slept through the whole run, so no mid-run window ever existed. The
+			// caller's final-position assertion still proves the run reached its end time.
+			assertThat(completion.count).isEqualTo(0L)
+		} else {
+			assertThat(next).isGreaterThan(first)
+		}
+		assertThat(next).isLessThanOrEqualTo(PACED_CEILING)
 	}
 }
