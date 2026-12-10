@@ -68,7 +68,7 @@ services:
         RUNTIME_GID: ${RUNTIME_GID:-1000}
         # Pins the jar's Build-Commit (Issue #1577); the build context has no .git.
         # Empty by default, which keeps "unknown" as before. Pin a build with:
-        #   BUILD_COMMIT=$(git rev-parse HEAD) docker compose build app
+        #   BUILD_COMMIT=$([ -z "$(git status --porcelain)" ] && git rev-parse HEAD) docker compose build app
         BUILD_COMMIT: ${BUILD_COMMIT:-}
       secrets:
         # GitHub Packages credentials for kDisco dependency.

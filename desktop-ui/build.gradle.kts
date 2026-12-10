@@ -134,6 +134,13 @@ tasks.test {
         excludeTags("integration-test", "heavy-test")
     }
 
+    // The DockerBuildCommitTripwireTest reads these files at test runtime; without the declared inputs a
+    // Dockerfile- or compose-only edit could leave the task UP-TO-DATE and skip the tripwire (Issue #1577).
+    // PathSensitivity.NONE keeps the path out of up-to-date checks (the content is what matters).
+    inputs.file(rootProject.file("Dockerfile")).withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(rootProject.file("docker-compose.yml")).withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(file("build.gradle.kts")).withPathSensitivity(PathSensitivity.NONE)
+
     maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
 
     testLogging {

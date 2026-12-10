@@ -111,11 +111,19 @@ COPY --chown=builder:builder dispatcher-agent/src/ /build/interlockSim/dispatche
 # BUILD_COMMIT (Issue #1577): the build context has no .git, so the jar's
 # Build-Commit manifest attribute (which the replay header pins) would read
 # "unknown". Pass the commit to pin the image's jar:
-#   BUILD_COMMIT=$(git rev-parse HEAD) docker compose build app
-# When it is empty (the default), -PbuildCommit is not passed and the jar keeps
-# "unknown", as before. It is not a secret; it is declared just before this
-# layer so a new commit only rebuilds the jar, not the dependency layers.
+#   BUILD_COMMIT=$([ -z "$(git status --porcelain)" ] && git rev-parse HEAD) docker compose build app
+# Run it from a CLEAN checkout: the value is placed in the manifest unchanged
+# (`-PbuildCommit` short-circuits the dirty check), so a dirty tree must leave
+# BUILD_COMMIT empty - the guarded recipe above does that by itself. When it is
+# empty (the default), -PbuildCommit is not passed and the jar keeps "unknown",
+# as before. It is not a secret; it is declared just before this layer so a new
+# commit only rebuilds the jar, not the dependency layers.
+#
+# The two files beside it are the tripwire's input (DockerBuildCommitTripwireTest
+# reads them in the test stage): they ride in the jar layer, so they do not bust
+# the dependency layers. '${BUILD_COMMIT:+...}' is one POSIX word for sh.
 ARG BUILD_COMMIT=
+COPY --chown=builder:builder Dockerfile docker-compose.yml /build/interlockSim/
 RUN --mount=type=cache,target=/home/builder/.gradle/caches,id=app-gradle-v2,uid=1001,gid=1001 \
     --mount=type=cache,target=/home/builder/.gradle/wrapper,id=app-wrapper-v2,uid=1001,gid=1001 \
     --mount=type=cache,target=/home/builder/.m2/repository,id=app-m2-v2,uid=1001,gid=1001 \
