@@ -113,6 +113,10 @@ internal fun <T : Any> guardedRecipient(
  * not contained: the first one is kept, later ones are added to it as suppressed (never the same instance to
  * itself), and it is rethrown once every listener has had the event.
  *
+ * Unlike [deliverContained], whose [Error] escapes at once, the held [Error] here surfaces only after the
+ * last listener: switching a many-listener delivery to [deliverContained] silently changes the
+ * process-control contract, so check the contract before reuse.
+ *
  * @since Issue #1573
  */
 internal fun <T> deliverToEach(

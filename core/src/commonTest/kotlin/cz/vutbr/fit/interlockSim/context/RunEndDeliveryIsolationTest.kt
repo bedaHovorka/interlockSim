@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 
 /**
  * The run end is delivered whatever throws before it (Issue #1573): `DefaultSimulationContext.endRun`
@@ -34,6 +35,9 @@ import kotlin.test.Test
  *
  * Since PR #1567 and PR #1569 a [RunEnded] subscriber closes the routing run and freezes the command
  * recording, so a skipped run end would leave both open.
+ *
+ * The cancellation-side twins of the shared-instance and containment pins live in
+ * `MultiTrainLoopRunEndAccountingTest`; a change to the delivery contract must update both suites.
  *
  * @since Issue #1573
  */
@@ -180,5 +184,45 @@ class RunEndDeliveryIsolationTest : CommonKoinTestBase() {
 
 		assertThat(caught.exceptionOrNull(), name = "what left run()").isNull()
 		assertThat(seen, name = "run-end listeners in order").isEqualTo(listOf("failing", "last"))
+	}
+
+	/**
+	 * The [deliverToEach] contract cell directly (Issue #1573 review): process control is held until
+	 * every listener has had the event and rethrown then, a plain exception thrown after the [Error]
+	 * stays contained instead of riding the held throwable as suppressed, and the delivery reaches the
+	 * listeners after the failing one.
+	 */
+	@Test
+	fun deliverToEachHoldsProcessControlUntilEveryListenerHasHadTheEvent() {
+		val delivered = mutableListOf<String>()
+		val heldError = InjectedError("listener error held for the listeners after it")
+		val contained = mutableListOf<Exception>()
+
+		val surfaced =
+			assertFailsWith<InjectedError> {
+				deliverToEach(
+					listeners =
+						listOf(
+							{ delivered += "first" },
+							{
+								delivered += "second"
+								throw heldError
+							},
+							{
+								delivered += "third"
+								throw IllegalStateException("plain exception injected by the test")
+							},
+							{ delivered += "fourth" }
+						),
+					event = Unit,
+					onContained = { exception -> contained += exception }
+				)
+			}
+
+		assertThat(delivered, name = "every listener had the event despite the held error")
+			.isEqualTo(listOf("first", "second", "third", "fourth"))
+		assertThat(contained.map { it.message }, name = "the later plain exception stayed contained")
+			.isEqualTo(listOf("plain exception injected by the test"))
+		assertThat(surfaced, name = "the first process control surfaced").isSameInstanceAs(heldError)
 	}
 }
