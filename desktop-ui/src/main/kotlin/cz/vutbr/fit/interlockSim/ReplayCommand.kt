@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
@@ -43,7 +44,14 @@ import java.nio.file.Path
 internal class ReplayCommand(
 	private val registry: ExampleRegistry,
 	private val contextFactory: SimulationContextFactory,
-	private val runConfig: DispatcherRunConfig
+	private val runConfig: DispatcherRunConfig,
+	/**
+	 * Ends the process when the replay kernel does not return within the engine-liveness grace (Issue #1576
+	 * review): the same convention as [Main.loadSim]'s parameter - `null` (the default, for in-process
+	 * callers such as tests) never ends the process, only `main` passes [Main.PROCESS_EXIT], so a spinning
+	 * kernel ends the CLI with [ENGINE_STALLED_EXIT_CODE] instead of hanging it.
+	 */
+	private val exitAction: ((Int) -> Unit)? = null
 ) {
 	/** What a replay came to, with the process exit code of the `replay` mode. */
 	data class Result(
@@ -72,7 +80,21 @@ internal class ReplayCommand(
 			} catch (e: ContextCreationException) {
 				return refused("cannot build the replay of '${input.example}': ${e.message}")
 			}
+		armReplayHarness(context)
 		return context.use { replayed(it, recording) }
+	}
+
+	/**
+	 * Arms the replay run's engine-liveness watchdog the way [Main.armEngineWatchdog] arms `sim` and `example`
+	 * (Issue #1576 review): the run watchdog settings of [runConfig] and [exitAction], which the guard calls with
+	 * [ENGINE_STALLED_EXIT_CODE] when the cancelled kernel does not return within the grace period. Without it a
+	 * spinning kernel hangs the CLI: the guard abandons the thread and `run()` never returns. The stall sink keeps
+	 * its default: a replay has no dispatcher run to persist a stall report into.
+	 */
+	internal fun armReplayHarness(context: SimulationContext) {
+		val harnessed = context as? DefaultSimulationContext ?: return
+		harnessed.runHarnessSettings =
+			harnessed.runHarnessSettings.copy(watchdog = runConfig.watchdogSettings(), exitAction = exitAction)
 	}
 
 	/** Runs the replay [context] of [recording] and compares what it gave. */
@@ -99,7 +121,9 @@ internal class ReplayCommand(
 		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
 		val verdict = ReplayVerdict.of(recording.outcome, replayedRun.recording(record).outcome, feeder.failure)
 		if (verdict is ReplayVerdict.Equal) return Result(verdict.message, EXIT_EQUAL, verdict)
-		if (verdict is ReplayVerdict.Failed) return Result(verdict.message, EXIT_FAILED, verdict)
+		if (verdict is ReplayVerdict.Failed) {
+			return Result(differentMessage(verdict.message, recording.header.build), EXIT_FAILED, verdict)
+		}
 		return Result(differentMessage(verdict.message, recording.header.build), EXIT_DIFFERENT, verdict)
 	}
 
@@ -173,9 +197,11 @@ internal class ReplayCommand(
 
 		/**
 		 * The replay could not go on ([ReplayVerdict.Failed], Issue #1576): a recorded snapshot was not kept, for
-		 * example once the replay's tick schedule diverged from the recording, or a drained command has no routed
-		 * form; nothing was compared. Not 3, which is [ENGINE_STALLED_EXIT_CODE]: a replay runs under the run watchdog,
-		 * and a stalled replay exits with that code.
+		 * example once the replay's tick schedule diverged from the recording; nothing was compared. (A drained
+		 * command with no routed form is refused earlier by [read], at 2, before any replay starts.)
+		 * Not 3, which is [ENGINE_STALLED_EXIT_CODE]: a replay runs under the run watchdog, and a stalled replay
+		 * exits with that code, also when the cancelled kernel never returns (the guard's exit action ends the
+		 * process).
 		 */
 		const val EXIT_FAILED: Int = 4
 

@@ -14,11 +14,13 @@ import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
@@ -35,6 +37,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.sim.Generator
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.util.BuildIdentity
 import io.mockk.Runs
@@ -291,6 +294,35 @@ class ReplayCommandTest : KoinTestBase() {
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_FAILED)
 		assertThat(ReplayCommand.EXIT_FAILED).isEqualTo(4)
 		assertThat(result.message).startsWith("Replay failed: cycle 1 needs snapshot N=3 at drain D=1")
+	}
+
+	/**
+	 * Issue #1576 review: the replay arms its run harness the way [Main.armEngineWatchdog] arms `sim` and
+	 * `example` - the run watchdog settings of the run config and the CLI exit action - so the guard can end
+	 * the process when a cancelled kernel never returns. Pinned on a real harnessed context through
+	 * [ReplayCommand.armReplayHarness]; [ReplayCommand.run] is the one-liner call site.
+	 */
+	@Test
+	fun `the replay harness carries the exit action and the run watchdog of the config`() {
+		val probe: (Int) -> Unit = { }
+		val context =
+			TestFixtures.loadShuntingXml().use { file ->
+				get<SimulationContextFactory>().createContext(file) as DefaultSimulationContext
+			}
+
+		context.use {
+			ReplayCommand(
+				get<ExampleRegistry>(),
+				get<SimulationContextFactory>(),
+				get<DispatcherRunConfig>(),
+				probe
+			).armReplayHarness(context)
+
+			assertThat(context.runHarnessSettings.exitAction, name = "the installed CLI exit action")
+				.isSameInstanceAs(probe)
+			assertThat(context.runHarnessSettings.watchdog, name = "the run watchdog settings")
+				.isEqualTo(get<DispatcherRunConfig>().watchdogSettings())
+		}
 	}
 
 	/**

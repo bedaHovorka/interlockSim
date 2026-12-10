@@ -38,10 +38,12 @@ idle bound, included), a run stopped from outside before its end time (manual st
 wall-clock kill, crash, engine stall), a run whose dispatcher mode left AUTO (the replay runs in
 AUTO with no approver; a recording that does not say is refused too), or a replay that delivered
 no run end. Exit code 4 (`ReplayCommand.EXIT_FAILED`, Issue #1576) means the replay failed and
-nothing was compared: a recorded snapshot was not kept (for example once the replay's tick
-schedule diverged from the recording) or a drained command has no routed form. Exit code 3 stays
+nothing was compared: a recorded snapshot was not kept, for example once the replay's tick
+schedule diverged from the recording. (A drained command with no routed form is an input refusal:
+it never starts a replay, so it exits 2.) Exit code 3 stays
 `ENGINE_STALLED_EXIT_CODE` (`WatchdogSettings`): a replay runs under the run watchdog, and a
-stalled replay exits 3 like every stalled run. Example:
+stalled replay exits 3 like every stalled run - also once the cancelled kernel never returns, when
+the guard's exit action (`PROCESS_EXIT`, which only `main` installs) ends the process. Example:
 `java -jar desktop-ui/build/libs/interlockSim.jar replay build/reports/dispatcher-runs/llm_tool_calling/<file>.json`.
 
 **Run JSON of an `example` run (Issue #1327):** with

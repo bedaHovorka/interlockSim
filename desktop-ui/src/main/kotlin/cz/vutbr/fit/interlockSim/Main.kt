@@ -404,8 +404,15 @@ class Main {
 	 * 1 different, 2 refused (usage, unreadable file, no stream, a corrupt stream, a header mismatch of build, platform
 	 * or another field, a run that ended early), 3 stalled ([ENGINE_STALLED_EXIT_CODE]), 4 failed: the replay could
 	 * not go on (Issue #1576).
+	 *
+	 * @param exitAction Ends the process when the replay kernel does not return within the engine-liveness grace
+	 *   (Issue #1576 review): only `main` passes [PROCESS_EXIT], as the `sim` and `example` modes do; `null` (the
+	 *   default, for in-process callers) never ends the process.
 	 */
-	fun runReplay(args: Array<String>): Int {
+	fun runReplay(
+		args: Array<String>,
+		exitAction: ((Int) -> Unit)? = null
+	): Int {
 		val path =
 			args.getOrNull(1) ?: run {
 				logger.error { "usage: ${ReplayCommand.USAGE}" }
@@ -415,7 +422,8 @@ class Main {
 			ReplayCommand(
 				exampleRegistry,
 				getKoin().get<SimulationContextFactory>(),
-				getKoin().get<DispatcherRunConfig>()
+				getKoin().get<DispatcherRunConfig>(),
+				exitAction
 			).run(Path.of(path))
 		logger.info { result.message }
 		println(result.message)
@@ -824,8 +832,9 @@ fun main(args: Array<String>) {
 				exitProcess(SWEEP_USAGE_EXIT_CODE)
 			}
 		// Issue #1482: replay the command stream of a recorded LLM run; 0 byte-equal, 1 different, 2 refused,
-		// 3 stalled, 4 failed (Issue #1576).
-		"replay" -> exitProcess(main.runReplay(args))
+		// 3 stalled (also from the guard's [PROCESS_EXIT] on a kernel that never returns, Issue #1576 review),
+		// 4 failed (Issue #1576).
+		"replay" -> exitProcess(main.runReplay(args, PROCESS_EXIT))
 		"edit" -> main.loadGui(args)
 		else ->
 			logger.error {
