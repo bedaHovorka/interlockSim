@@ -54,6 +54,8 @@ import java.util.concurrent.locks.LockSupport
  * (#1469); open contentions (#1470); the train sample (#1472); the stable names of track sections
  * (#1473; the switch names ride in the switch facet); the queued train's entry InOut (#1415); and the
  * route table (#1471), which is not part of the snapshot but is read by the same reader next to it.
+ * The underlying snapshot's raw semaphore facet and its sim time are not among the wrapped SP4
+ * facets, so nothing compares them off-thread.
  *
  * - **Simulation thread (reference):** a control-step listener, installed after
  *   [wireSynchronousDispatcher] and wrapped by [PlanningSnapshotLiveComparator], so under spec rule P3
@@ -63,9 +65,11 @@ import java.util.concurrent.locks.LockSupport
  *   per tick, the published snapshot and a deep copy of its facets: the reference of that tick. Once
  *   per run it also takes the navigator's answer for the route table, on the simulation thread.
  * - **Reader (its own thread):** reads the published snapshot in a tight loop; on every new tick or new
- *   snapshot reference it takes its own deep copy of the facets, and reads the whole route table. If the
- *   reference of that tick is already recorded, it compares at once (during the run); every read is
- *   compared again after the run.
+ *   snapshot reference it takes its own deep copy of the facets, reads the whole route table and joins
+ *   the read to the pending reads. A pending read pairs as soon as the simulation thread's record of
+ *   its tick exists - the recorded-map lookup retries on every loop iteration, so the pairing is
+ *   structural and not a matter of timing - and a paired read is compared during the run. Every read
+ *   is compared again after the run.
  * - **After the run:** every kept read must be the published snapshot of its tick (same reference) and
  *   equal the recorded copy facet by facet; every recorded snapshot must still equal its copy, so a
  *   change of live state after publication left the published snapshot unchanged; the route table read
@@ -136,6 +140,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 		private val done = AtomicBoolean(false)
 		private val failureRef = AtomicReference<Throwable?>(null)
 		private val collected = ArrayList<Read>()
+		private val pending = ArrayList<Read>()
 		private val inRun = ArrayList<String>()
 		private val thread = Thread(::pump, "planning-snapshot-reader").apply { isDaemon = true }
 
@@ -143,7 +148,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 		@Volatile var waitCounts: Pair<Long, Long>? = null
 			private set
 
-		/** Reads compared with their reference during the run (the reference was already recorded). */
+		/** Reads compared with their reference during the run (paired with an already recorded reference). */
 		@Volatile var comparedDuringRun: Int = 0
 			private set
 
@@ -178,22 +183,13 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 				while (!done.get()) {
 					val published = loop.latestDispatchLoopSnapshot()
 					if (published.tick != lastTick || published.snapshot !== lastSnapshot) {
-						val read =
-							Read(
-								published.tick,
-								published.snapshot,
-								published.queuedTrains,
-								Facets.of(published),
-								RouteTableNavigatorOracle.readAll(routeTable) == routeTable
-							)
+						val read = readOf(published)
 						collected += read
-						recorded[read.tick]?.let { reference ->
-							inRun += readProblems(read, reference)
-							comparedDuringRun++
-						}
+						pending += read
 						lastTick = published.tick
 						lastSnapshot = published.snapshot
 					}
+					pairPendingDuringRun()
 					lastTickSeen.set(published.tick)
 					Thread.onSpinWait()
 				}
@@ -204,14 +200,74 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 			}
 		}
 
+		/** Builds the read of a newly published snapshot: its own deep facet copy plus its route-table read. */
+		private fun readOf(published: DispatchLoopSnapshot): Read =
+			Read(
+				published.tick,
+				published.snapshot,
+				published.queuedTrains,
+				Facets.of(published),
+				RouteTableNavigatorOracle.readAll(routeTable) == routeTable
+			)
+
+		/**
+		 * Pairs pendings whose reference has been recorded by now, and compares each pairing during the
+		 * run: a read taken before the simulation thread recorded its tick stays pending and retries its
+		 * lookup on every loop iteration, so a pairing no longer depends on the reader racing the
+		 * recorder (Issue #1583 review). A pending never pairs twice; what is not paired here is still
+		 * compared after the run.
+		 */
+		private fun pairPendingDuringRun() {
+			val iterator = pending.iterator()
+			while (iterator.hasNext()) {
+				val read = iterator.next()
+				val reference = recorded[read.tick]
+				if (reference != null) {
+					inRun += readProblems(read, reference)
+					comparedDuringRun++
+					iterator.remove()
+				}
+			}
+		}
+
 		private fun ownWaitCounts(): Pair<Long, Long> {
 			val info = ManagementFactory.getThreadMXBean().getThreadInfo(Thread.currentThread().threadId())
 			return info.blockedCount to info.waitedCount
 		}
 	}
 
+	/** One Praha proof rig: the context under test, the run machinery, the reader and the recorder. */
+	private data class PrahaRun(
+		val ctx: DefaultSimulationContext,
+		val loop: ShuntingLoop,
+		val routeTable: RouteTable,
+		val recorded: ConcurrentHashMap<Long, Recorded>,
+		val comparator: PlanningSnapshotLiveComparator,
+		val reader: ReaderProbe,
+		val recorder: Recorder
+	)
+
 	@RepeatedTest(REPEATS)
 	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTick() {
+		val run = newPrahaRun()
+
+		run.reader.start()
+		try {
+			runSampled(run.ctx) { }
+		} finally {
+			run.reader.stopAndJoin()
+		}
+
+		assertReaderThreadHealthy(run.reader)
+		assertRunMismatches(run)
+		assertSnapshotsMatchReferences(run.reader, run.recorded)
+		assertRouteTableAgrees(run.reader, run.recorder, run.routeTable)
+
+		assertCoverage(run.reader, run.recorder, run.comparator)
+	}
+
+	/** Builds the whole Praha rig on this thread; the route table is up before the reader thread starts. */
+	private fun newPrahaRun(): PrahaRun {
 		val ctx: DefaultSimulationContext =
 			CommonTestFixtures.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get()).tracked()
 		ctx.getInOuts() // initialize dynamic wrappers
@@ -234,35 +290,52 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 		loop.controlStepListener = comparator.wrap(recorder.wrap(checkNotNull(loop.controlStepListener)))
 		ctx.setMainProcess(loop)
 		warmUp(routeTable, recorded)
+		return PrahaRun(ctx, loop, routeTable, recorded, comparator, reader, recorder)
+	}
 
-		reader.start()
-		try {
-			runSampled(ctx) { }
-		} finally {
-			reader.stopAndJoin()
-		}
-
+	/** The reader stopped cleanly, without a failure and without ever waiting on the simulation thread. */
+	private fun assertReaderThreadHealthy(reader: ReaderProbe) {
 		assertThat(reader.isAlive, name = "reader thread still running").isFalse()
 		assertThat(reader.failure, name = "reader thread failure").isNull()
 		assertThat(reader.waitCounts, name = "reader blocked and waited counts during its reads").isEqualTo(0L to 0L)
-		assertThat(comparator.mismatches, name = "published snapshot vs live mismatches").isEmpty()
-		assertThat(recorder.mismatches, name = "published sections and queue vs live mismatches").isEmpty()
-		assertThat(reader.mismatchesDuringRun, name = "off-thread reads vs reference, during the run").isEmpty()
+	}
 
+	/** No side reported a mismatch while the run was live: the live comparator, the recorder, the reader. */
+	private fun assertRunMismatches(run: PrahaRun) {
+		assertThat(run.comparator.mismatches, name = "published snapshot vs live mismatches").isEmpty()
+		assertThat(run.recorder.mismatches, name = "published sections and queue vs live mismatches").isEmpty()
+		assertThat(run.reader.mismatchesDuringRun, name = "off-thread reads vs reference, during the run").isEmpty()
+	}
+
+	/** Every read equals the reference of its tick after the run, and no published snapshot changed later. */
+	private fun assertSnapshotsMatchReferences(
+		reader: ReaderProbe,
+		recorded: Map<Long, Recorded>
+	) {
 		val afterRun = reader.reads.flatMap { read -> recorded[read.tick]?.let { readProblems(read, it) } ?: orphan(read) }
 		assertThat(afterRun, name = "off-thread reads vs reference, after the run").isEmpty()
 		assertThat(changedAfterPublication(recorded), name = "ticks whose published snapshot changed later").isEmpty()
+	}
+
+	/** The table read off-thread equals the table, and the table equals the simulation-thread answer. */
+	private fun assertRouteTableAgrees(
+		reader: ReaderProbe,
+		recorder: Recorder,
+		routeTable: RouteTable
+	) {
 		assertThat(reader.reads.count { !it.routeTableEqual }, name = "off-thread route-table reads not equal").isEqualTo(0)
 		assertThat(recorder.navigatorAnswer, name = "simulation-thread navigator answer").isNotNull()
 		assertThat(RouteTableNavigatorOracle.answerOf(routeTable), name = "route table vs simulation-thread answer")
 			.isEqualTo(recorder.navigatorAnswer)
-
-		assertCoverage(reader, recorder, comparator)
 	}
 
 	/**
-	 * Loads, on this thread before the reader starts, every class the reader's loop uses, so that no
-	 * first-use class loading can block the reader on a lock the simulation thread holds.
+	 * Loads, on this thread before the reader starts, the classes the reader's loop touches, so that no
+	 * first-use class loading can block the reader on a lock the simulation thread holds. The facet
+	 * value classes themselves are loaded by the snapshot capture on the simulation thread - the
+	 * capture materializes each facet element before its tick is published - so the reader's first read
+	 * cannot be those classes' first use; this pass exercises the reader-side machinery: the Read
+	 * construction, the Facets copy, the field-by-field diff and the recorded-map lookup.
 	 */
 	private fun warmUp(
 		routeTable: RouteTable,
@@ -278,6 +351,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 				RouteTableNavigatorOracle.readAll(routeTable) == routeTable
 			)
 		readProblems(read, Recorded(empty.snapshot, empty.queuedTrains, Facets.of(empty)))
+		// Warms the recorded-map lookup the pairing scan performs.
 		recorded[0L]
 	}
 
@@ -371,9 +445,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 		private fun compareSections(published: DispatchLoopSnapshot) {
 			val tick = published.tick
 			val byId = published.snapshot.blocks.associateBy { it.sectionId }
-			if (byId.size !=
-				liveBlocks.size
-			) {
+			if (byId.size != liveBlocks.size) {
 				collected += "tick $tick: ${byId.size} section readings for ${liveBlocks.size} blocks"
 			}
 			for (block in liveBlocks) {
@@ -446,9 +518,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 			val tick = read.tick
 			val problems = mutableListOf<String>()
 			if (read.snapshot !== reference.snapshot) problems += "tick $tick: read a snapshot that is not the published one"
-			if (read.queuedTrains !==
-				reference.queuedTrains
-			) {
+			if (read.queuedTrains !== reference.queuedTrains) {
 				problems += "tick $tick: read a queue that is not the published one"
 			}
 			val actual = read.copy
