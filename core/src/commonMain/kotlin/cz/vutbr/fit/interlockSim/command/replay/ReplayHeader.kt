@@ -74,6 +74,11 @@ data class ReplayHeader(
 		).firstOrNull { (_, recorded, current) -> recorded != current }
 			?.let { (field, recorded, current) -> HeaderMismatch(field, recorded.toString(), current.toString()) }
 
+	/**
+	 * The recorded idle bound as text, [UNRECORDED] when the recording did not store one. The text comparison
+	 * holds because [Double.toString] round-trips (Java 21 shortest representation) and the bound is validated
+	 * to be finite and positive: equal text means an equal bound, and different bounds never share text.
+	 */
 	private fun idleBoundText(): String = if (idleBoundSimSeconds == null) UNRECORDED else idleBoundSimSeconds.toString()
 
 	companion object {

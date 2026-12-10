@@ -30,8 +30,9 @@ import java.nio.file.Path
  * The `replay <run.json>` mode (Issue #1482): replays the command stream a run of an LLM example recorded in its run
  * JSON (schema 22, `commandStream`) with no dispatcher thread and no routing thread, and compares the railway outcome
  * byte for byte. The header is checked against the running build first (the build, the platform and the effective
- * idle bound of [runConfig] included, Issue #1575); a mismatch refuses the replay and nothing is compared. A recording replays only on the platform and build that made
- * it, and only of a run that reached its end time or ended by the simulation's own rules ([REPLAYABLE_END_CAUSES]).
+ * idle bound of [runConfig] included, Issue #1575); a mismatch refuses the replay and nothing is compared.
+ * A recording replays only on the platform and build that made it, and only of a run that reached its end time
+ * or ended by the simulation's own rules ([REPLAYABLE_END_CAUSES]).
  * Exit codes: [EXIT_EQUAL], [EXIT_DIFFERENT], [EXIT_REFUSED].
  *
  * @since Issue #1482 (Goal 9B SP5.9)
@@ -158,8 +159,8 @@ internal class ReplayCommand(
 
 		/**
 		 * Nothing was replayed: bad arguments, an unreadable file, no stream, a corrupt stream, a header mismatch
-		 * (build, platform, schema, kDisco, seed, `DT_MAX`, network file, control step, K), a run that ended early, a
-		 * run whose dispatcher mode left AUTO, or a replay that delivered no run end.
+		 * (build, platform, schema, kDisco, seed, `DT_MAX`, network file, control step, K, idle bound), a run that
+		 * ended early, a run whose dispatcher mode left AUTO, or a replay that delivered no run end.
 		 */
 		const val EXIT_REFUSED: Int = 2
 

@@ -135,6 +135,21 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 	}
 
 	@Test
+	fun `a recording without an idle bound is refused as unrecorded before any context is created`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val unrecorded = recording.copy(header = recording.header.copy(idleBoundSimSeconds = null))
+		val created = contextsCreated
+
+		val verdict = runs.replay(unrecorded)
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		val refused = verdict as ReplayVerdict.Refused
+		assertThat(refused.mismatch.field).isEqualTo(ReplayHeader.FIELD_IDLE_BOUND)
+		assertThat(refused.mismatch.recorded).isEqualTo(ReplayHeader.UNRECORDED)
+		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
+	}
+
+	@Test
 	fun `a recording made with a non-default idle bound replays under the same bound`() {
 		val bound = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS * 2
 		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)

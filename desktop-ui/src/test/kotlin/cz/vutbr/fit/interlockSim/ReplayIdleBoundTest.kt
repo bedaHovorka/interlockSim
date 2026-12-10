@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
@@ -28,6 +29,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -53,11 +55,21 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	override fun getTestModule(): Module =
 		module {
 			// The override is included after testModuleFull, so its configuration wins.
-			includes(testModuleFull, module { single<DispatcherRunConfig> { DispatcherRunConfig(idleBoundSimSeconds = BOUND) } })
+			includes(
+				testModuleFull,
+				module { single<DispatcherRunConfig> { DispatcherRunConfig(idleBoundSimSeconds = BOUND) } }
+			)
 		}
 
 	private val params =
-		RunParameters(tickPeriodMs = 0L, historyN = 0, temperature = 0.0, maxActionsPerTick = 3, model = "", seed = null)
+		RunParameters(
+			tickPeriodMs = 0L,
+			historyN = 0,
+			temperature = 0.0,
+			maxActionsPerTick = 3,
+			model = "",
+			seed = null
+		)
 
 	private val emptyOutcome = ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap())
 
@@ -107,6 +119,12 @@ class ReplayIdleBoundTest : KoinTestBase() {
 			)
 
 		val capture = checkNotNull(context.scope.publishedOrNull<CommandStreamCapture>()) { "no command stream capture" }
+		val step = (context.mainProcess as? ShuntingLoop)?.controlStepListener
+		assertThat(checkNotNull(step), name = "the shuntingLoopAI idle-work step").isInstanceOf(IdleWorkWatchdogStep::class)
+		assertThat(
+			(checkNotNull(step) as IdleWorkWatchdogStep).watchdog.boundSimSeconds,
+			name = "the armed idle-work bound is the recorded one"
+		).isEqualTo(capture.header.idleBoundSimSeconds)
 
 		assertThat(capture.header.idleBoundSimSeconds).isEqualTo(BOUND)
 	}
