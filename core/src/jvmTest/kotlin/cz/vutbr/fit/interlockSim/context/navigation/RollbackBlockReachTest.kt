@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import org.junit.jupiter.api.Test
+import kotlin.reflect.KClass
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.allSupertypes
 
@@ -31,6 +32,10 @@ import kotlin.reflect.full.allSupertypes
  * 2. [BlockRollbackStep] is `internal`.
  * 3. No supertype of [DefaultPathReservationService] is `internal`: implementing one would bring back
  *    the same leak for its members.
+ *
+ * It is check 3, not check 1, that catches the exact Issue #1546 regression: a re-implementation
+ * reads INTERNAL under kotlin-reflect (an override inherits the base's visibility), so only the
+ * internal supertype fails. Do not simplify check 3 away as redundant with check 1.
  */
 class RollbackBlockReachTest {
 	@Test
@@ -53,7 +58,7 @@ class RollbackBlockReachTest {
 		val internalSupertypes =
 			DefaultPathReservationService::class
 				.allSupertypes
-				.mapNotNull { it.classifier as? kotlin.reflect.KClass<*> }
+				.mapNotNull { it.classifier as? KClass<*> }
 				.filter { it.visibility != KVisibility.PUBLIC }
 
 		assertThat(internalSupertypes.map { it.simpleName }).isEmpty()
