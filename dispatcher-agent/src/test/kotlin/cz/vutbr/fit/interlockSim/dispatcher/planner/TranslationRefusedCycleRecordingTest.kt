@@ -14,6 +14,7 @@ import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
+import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import org.junit.jupiter.api.Test
 
@@ -30,7 +31,7 @@ class TranslationRefusedCycleRecordingTest {
 		CommandStreamRecording(
 			header =
 				ReplayHeader(
-					23,
+					RunRecordJsonWriter.SCHEMA_VERSION,
 					"0.7.0",
 					1L,
 					0.1,

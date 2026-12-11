@@ -669,6 +669,9 @@ class DispatchDecisionApplier(
 		return inFlight.outcome()
 	}
 
+	/** The live active-train count if a provider is wired, else `null` (no live cap is in effect). */
+	private fun liveAdmissionCount(): Int? = activeTrainCountProvider?.invoke()
+
 	/**
 	 * Carries out one part of a routed [parent] of [parts] commands (Issue #1572): the mode gate is asked once for
 	 * the parent; a gate drop stamps every part `NotCarried`, as for a single command. A bad argument refuses only
@@ -683,6 +686,25 @@ class DispatchDecisionApplier(
 	): CommitResult {
 		if (!parentTally.gateOpen(parent, parts) { shouldApply(parent.decision) }) {
 			return CommitResult.NotCarried(gateDenial(parent.decision))
+		}
+		// Issue #1572 review: an admission part consults the LIVE cap before each admission, the same
+		// guard [applyApproveTrain] applies at apply time; part one's admission counts into the cap a
+		// part two of the same parent must still respect.
+		if (command is LowLevelCommand.AdmitTrain) {
+			val liveCount = liveAdmissionCount()
+			if (liveCount != null && liveCount >= maxConcurrentTrains) {
+				logger.debug {
+					"AdmitTrain CAP_EXCEEDED_APPLY at apply time (routed parent part): " +
+						"trainId=${command.train} live=$liveCount max=$maxConcurrentTrains — admission refused"
+				}
+				return CommitResult.Refused(
+					Denial.Plain(
+						DenialCode.CAP_EXCEEDED_APPLY,
+						"train ${command.train} would exceed the concurrent-trains cap " +
+							"($liveCount >= $maxConcurrentTrains)"
+					)
+				)
+			}
 		}
 		return try {
 			commandExecutor.execute(command, snapshotTick, drainTick)
@@ -1114,25 +1136,22 @@ class DispatchDecisionApplier(
 		rationale: List<String>,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): Boolean {
-		val provider = activeTrainCountProvider
-		if (provider != null) {
-			val liveCount = provider()
-			if (liveCount >= maxConcurrentTrains) {
-				logger.debug {
-					"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=$train " +
-						"live=$liveCount max=$maxConcurrentTrains — admission refused"
-				}
-				publishOutcome(correlation) {
-					AppliedOutcome.Approved(
-						trainId = train,
-						admitted = false,
-						reason = ApplyFailureCode.CAP_EXCEEDED_APPLY,
-						id = it.id,
-						tickIndex = it.tickIndex
-					)
-				}
-				return false
+		val liveCount = liveAdmissionCount()
+		if (liveCount != null && liveCount >= maxConcurrentTrains) {
+			logger.debug {
+				"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=$train " +
+					"live=$liveCount max=$maxConcurrentTrains — admission refused"
 			}
+			publishOutcome(correlation) {
+				AppliedOutcome.Approved(
+					trainId = train,
+					admitted = false,
+					reason = ApplyFailureCode.CAP_EXCEEDED_APPLY,
+					id = it.id,
+					tickIndex = it.tickIndex
+				)
+			}
+			return false
 		}
 		logger.debug {
 			"Applying ApproveTrain: trainId=$train" +

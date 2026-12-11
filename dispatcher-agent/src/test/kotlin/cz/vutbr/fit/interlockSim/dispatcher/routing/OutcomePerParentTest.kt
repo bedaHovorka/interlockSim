@@ -15,6 +15,7 @@ import assertk.assertions.each
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.prop
 import assertk.assertions.single
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
@@ -32,6 +33,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
@@ -55,11 +57,15 @@ class OutcomePerParentTest {
 
 	private fun applier(
 		actuator: NetworkActuatorPort = mockk(relaxed = true),
-		mode: DispatcherMode? = null
+		mode: DispatcherMode? = null,
+		activeTrainCountProvider: (() -> Int)? = null,
+		maxConcurrentTrains: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
 	) = DispatchDecisionApplier(
 		queue = ActuatorCommandQueue(),
 		networkActuator = actuator,
 		onApproveTrain = { admitted += it },
+		activeTrainCountProvider = activeTrainCountProvider,
+		maxConcurrentTrains = maxConcurrentTrains,
 		modeState = mode?.let { DispatcherModeState(it) },
 		semiAutoApprover = {
 			approvals++
@@ -149,6 +155,24 @@ class OutcomePerParentTest {
 			.containsExactly(DenialCode.PRECONDITION_CHANGED)
 		assertThat(parentOutcomes().map { it.denial?.code to it.stillChanged }, name = "outcome lines")
 			.containsExactly(DenialCode.PRECONDITION_CHANGED to listOf("route R1 released, blocks b1 kept"))
+	}
+
+	@Test
+	fun `a second admission part is refused at the live cap and the parent carries the cap denial`() {
+		val applier = applier(activeTrainCountProvider = { admitted.size }, maxConcurrentTrains = 1)
+		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
+		fixture.post(admit("T1") to parent, admit("T2") to parent)
+
+		fixture.drain(applier)
+
+		assertThat(admitted, name = "admissions").containsExactly("T1")
+		assertThat(fixture.results().last(), name = "the capped part's stamp")
+			.isInstanceOf(CommitResult.Refused::class)
+			.prop(CommitResult.Refused::denial)
+			.prop("code") { it.code }
+			.isEqualTo(DenialCode.CAP_EXCEEDED_APPLY)
+		assertThat(parentOutcomes().map { Triple(it.applied, it.denial?.code, it.stillChanged) }, name = "outcome lines")
+			.containsExactly(Triple(false, DenialCode.CAP_EXCEEDED_APPLY, listOf("train T1 admitted")))
 	}
 
 	@Test

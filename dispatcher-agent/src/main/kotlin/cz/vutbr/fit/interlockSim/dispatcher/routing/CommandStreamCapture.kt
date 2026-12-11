@@ -33,10 +33,11 @@ import kotlin.concurrent.withLock
  * @property log the run's canonical railway event log, frozen
  * @property commands the run's drained commands that have a parent, in seq order
  * @property undrainedCycles the cycles the run ended with still handed over, in the routing thread's hands or queued.
- *   A cycle refused whole at translation is settled, never queued, so it is not counted: its refusals are drained at
- *   the next drain and it counts as a refused cycle ([refusedAtTranslation], Issue #1572), or, when the run ended
- *   first, only in the routing run's close warning. The figure is diagnostic: it is not part of the compared railway
- *   outcome.
+ *   A cycle refused whole at translation (no accepted commands at all) is settled, never queued, so it is not
+ *   counted: its refusals are drained at the next drain and it counts as a refused cycle ([refusedAtTranslation],
+ *   Issue #1572), or, when the run ended first, only in the routing run's close warning. A PARTIALLY refused cycle
+ *   (a decision refused at translation, its other commands accepted) can be counted here AND as a refused cycle;
+ *   both figures stay diagnostic, out of the compared railway outcome.
  * @property dispatcherModeAlwaysAuto whether the dispatcher mode was AUTO at every sample of the run
  *   ([CommandStreamCapture.noteDispatcherMode])
  * @property generation the number of the run among the runs of its context, from 1

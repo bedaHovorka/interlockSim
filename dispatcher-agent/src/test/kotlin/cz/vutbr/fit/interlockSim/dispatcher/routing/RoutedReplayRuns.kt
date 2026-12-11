@@ -177,9 +177,12 @@ class RoutedReplayRuns(
 		context.run()
 		lockStep.end()
 		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
-		val refusedAtTranslation = capture.latestRun()?.refusedAtTranslation.orEmpty()
+		// Issue #1572 review: one captured-run read for all three figures - two volatile reads of `latest`
+		// could mix two runs.
+		val run = capture.latestRun()
+		val refusedAtTranslation = run?.refusedAtTranslation.orEmpty()
 		return capture.recording(record).also {
-			recorder?.recordCommandStream(it, capture.undrainedCycles(), refusedAtTranslation)
+			recorder?.recordCommandStream(it, run?.undrainedCycles ?: 0L, refusedAtTranslation)
 		}
 	}
 

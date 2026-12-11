@@ -87,6 +87,28 @@ class ParentOutcomeTallyTest {
 	}
 
 	@Test
+	fun `a release that left the network unchanged names nothing in the parent report`() {
+		val tally = ParentOutcomeTally()
+		val parent = parent()
+		val release = LowLevelCommand.ReleaseRoute("R1", author, 0L)
+
+		assertThat(tally.gateOpen(parent, 2) { true }).isTrue()
+		val unchanged =
+			CommitResult.RouteReleased(RouteRelease(anyReleased = true, deferredBlockIds = emptyList(), changedState = false))
+
+		assertThat(tally.note(parent, 2, commit(release, unchanged))).isNull()
+		val report =
+			tally.note(
+				parent,
+				2,
+				commit(LowLevelCommand.Hold("T1", HoldRelease.OnRelease, author, 0L), CommitResult.Held)
+			)
+
+		val stillChanged = checkNotNull(report).stillChanged
+		assertThat(stillChanged, name = "the unchanged release names nothing").containsExactly("train T1 held")
+	}
+
+	@Test
 	fun `a parent the gate dropped reports no refusal and nothing changed`() {
 		val tally = ParentOutcomeTally()
 		val parent = parent()

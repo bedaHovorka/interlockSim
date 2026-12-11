@@ -14,17 +14,12 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
-import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgentImpl
-import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
-import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import io.mockk.coEvery
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -40,18 +35,11 @@ class DuplicateSkipV1CycleMessageTest {
 	fun `a skipped duplicate request_route leaves the outcomes block of the next cycle byte for byte`() {
 		val fixture = RoutedDrainFixture()
 		val channel = AppliedOutcomeChannel()
-		val actuator =
-			mockk<NetworkActuatorPort>(relaxed = true) {
-				every { requestRoute("T1", "A", "B") } returns RouteRequestResult.Reserved("T1", 2)
-			}
 		val applier =
-			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
-				networkActuator = actuator,
-				onApproveTrain = {},
+			fixture.routedApplier(
+				actuator = fixture.grantedRouteActuator(),
 				outcomeSink = channel,
-				snapshotSource = fixture::published,
-				routed = fixture.pipeline
+				actionOutcomesSink = null
 			)
 		val decision = DispatchDecision.RequestRoute("T1", "A", "B")
 		val first = LowLevelCommand.RequestTrainRoute("T1", "A", "B", ActionAuthor.LLM, 0L)

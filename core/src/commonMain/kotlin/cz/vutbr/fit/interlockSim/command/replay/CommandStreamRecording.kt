@@ -121,10 +121,13 @@ class CommandStreamRecorder {
  *
  * @property drainLagDn the D − N distribution
  * @property drainLagDo the D − O distribution
- * @property cyclesPartial cycles with at least one command carried out and one refused at commit or a decision refused
- *   at translation (Issue #1572), not stale
+ * @property cyclesPartial cycles with at least one command carried out (a mode gate drop `NotCarried` and a
+ *   run with no train lifecycle port `NoTrainLifecyclePort` are neither) and one refused at commit or a decision
+ *   refused at translation (Issue #1572), not stale
  * @property cyclesRefused cycles whose every command was refused, a cycle refused whole at translation included (Issue
- *   #1572)
+ *   #1572). A cycle whose decision was refused at translation can still have accepted commands queued at the run's
+ *   end: then it counts here and as an undrained cycle; both figures are diagnostic and stay out of the compared
+ *   railway outcome
  * @property cyclesStale cycles refused whole as `STALE_SNAPSHOT`
  * @since Issue #1482 (Goal 9B SP5.9)
  */
@@ -146,13 +149,17 @@ data class CommandStreamFigures(
 			val drained = commands.groupBy { it.cycleId }
 			val stale = drained.values.count { cycle -> cycle.all { it.result == STALE } }
 			// Issue #1572 (R37 Q4): a refusal at translation counts like a refusal of the cycle; a cycle refused whole
-			// at translation has no drained command and is a refused cycle.
+			// at translation has no drained command and is a refused cycle. A cycle partially refused at translation
+			// (its other commands accepted and possibly queued) can stay counted in a run's undrained cycles besides
+			// this figure; both are diagnostic only.
 			val refusedWhole = (refusedAtTranslation - drained.keys).size
 			val refused =
 				drained.values.count { cycle -> cycle.none { it.result == STALE } && cycle.all { it.isRefusal() } }
+			// Issue #1572 review: partial requires a command CARRIED OUT - a mode gate drop (`NotCarried`) and
+			// a run with no train lifecycle port (`NoTrainLifecyclePort`) are skips, not carried-out commands.
 			val partial =
 				drained.count { (cycleId, cycle) ->
-					cycle.any { !it.isRefusal() } &&
+					cycle.any { it.result in CARRIED_OUT_RESULTS } &&
 						(cycleId in refusedAtTranslation || cycle.any { it.isRefusal() && it.result != STALE })
 				}
 			return CommandStreamFigures(
@@ -173,6 +180,10 @@ data class CommandStreamFigures(
 				.associate { it.key to it.value.toLong() }
 
 		private fun RecordedCommand.isRefusal(): Boolean = result in REFUSAL_CODES
+
+		/** Every result word that means the command was carried out (the success words of [RailwayEventLog]). */
+		private val CARRIED_OUT_RESULTS: Set<String> =
+			setOf("Admitted", "Done", "Held", "NOTHING_RELEASED", "RELEASED", "Reserved")
 
 		/** Every denial code name: a [RecordedCommand.result] in it is a refusal. */
 		private val REFUSAL_CODES: Set<String> =

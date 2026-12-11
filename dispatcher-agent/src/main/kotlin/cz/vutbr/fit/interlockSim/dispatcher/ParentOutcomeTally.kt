@@ -137,7 +137,10 @@ private fun released(
 	result: CommitResult.RouteReleased
 ): String? {
 	val release = result.release
-	if (!release.anyReleased) return null
+	// Issue #1572 review: [RouteRelease.changedState], not [anyReleased]: a release that left the network
+	// unchanged - a refused release, or the approach-lock deferral window of a repeated reroute - names
+	// nothing, or the parent would tell the model it changed the network when it changed nothing.
+	if (!release.changedState) return null
 	val what =
 		when (command) {
 			is LowLevelCommand.ReleaseRoute -> "route ${command.routeId} released"

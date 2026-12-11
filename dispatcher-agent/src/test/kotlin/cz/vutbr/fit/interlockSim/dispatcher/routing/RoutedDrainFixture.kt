@@ -12,12 +12,18 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import io.mockk.every
+import io.mockk.mockk
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -50,6 +56,38 @@ class RoutedDrainFixture {
 		val batch = LowLevelBatch(cycleId = 1L, observedTick = tick, snapshotTick = tick, commands.map { it.first })
 		pipeline.queue.post(batch)
 	}
+
+	/** A relaxed actuator whose `requestRoute(train, from, to)` is granted ([RouteRequestResult.Reserved]). */
+	fun grantedRouteActuator(
+		train: String = "T1",
+		from: String = "A",
+		to: String = "B",
+		blocks: Int = 2
+	): NetworkActuatorPort =
+		mockk(relaxed = true) {
+			every { requestRoute(train, from, to) } returns RouteRequestResult.Reserved(train, blocks)
+		}
+
+	/**
+	 * Builds the [DispatchDecisionApplier] this fixture's pipeline and snapshot serve (Issue #1572 review: the
+	 * routed arrangement lives here once, not once per test); the sinks stay recordable.
+	 */
+	fun routedApplier(
+		actuator: NetworkActuatorPort = grantedRouteActuator(),
+		outcomeSink: AppliedOutcomeChannel = AppliedOutcomeChannel(),
+		actionOutcomesSink: MutableCollection<ActionOutcome>? = actionOutcomes,
+		onFailedReservation: ((String, RouteRequestResult) -> Unit)? = null
+	): DispatchDecisionApplier =
+		DispatchDecisionApplier(
+			queue = ActuatorCommandQueue(),
+			networkActuator = actuator,
+			onApproveTrain = {},
+			onFailedReservation = onFailedReservation ?: { _, _ -> },
+			outcomeSink = outcomeSink,
+			actionOutcomeSink = actionOutcomesSink?.let { sink -> { outcome: ActionOutcome -> sink += outcome } },
+			snapshotSource = ::published,
+			routed = pipeline
+		)
 
 	/** Advances [steps] ticks (one by default) and drains at the last through [applier]'s control step. */
 	fun drain(
