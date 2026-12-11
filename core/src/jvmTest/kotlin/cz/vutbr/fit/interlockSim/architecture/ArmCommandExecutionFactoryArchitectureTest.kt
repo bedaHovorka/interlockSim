@@ -27,6 +27,10 @@ import java.io.File
  * fifth wiring site. A unit test of the executor or the port itself may still construct it directly.
  *
  * The constructor names are spelled in pieces here, so this file does not match itself.
+ *
+ * It runs through its own task `:core:armCommandExecutionFactoryCheck` (excluded from `jvmTest`, which that task
+ * finalizes), which declares every module's `src/` trees as inputs: a construction added in another module alone
+ * cannot leave the guard up to date or cached (Issue #1582 review).
  */
 class ArmCommandExecutionFactoryArchitectureTest {
 	private val constructions =
