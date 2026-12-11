@@ -192,6 +192,14 @@ class DefaultTrainLifecyclePort internal constructor(
 	/**
 	 * Feeds the [holdClock] after the holds of this step are evaluated (Issue #1580). With no clock, nothing; with
 	 * an empty table, the clock is cleared and nothing else happens.
+	 *
+	 * Open point (the flat hold clock, ruling R31): the clock is fed only "the table is non-empty", never a carried-out
+	 * command, so it measures one continuous stretch of a non-empty table, whatever releases the holds in it: a hold
+	 * with its own release (`AtSimTime`) that outlasts the bound ends the run like a hold that never ends, and holds
+	 * on different trains that follow one another share one clock. The idle-work step of the arms that have one is
+	 * narrower (it counts only a held train with no route and restarts at every applied command). Which shape the
+	 * hold clock should have is the owner's ruling; the stall-horizon exemption of a held train covers the
+	 * ownership-conflict horizon only.
 	 */
 	private fun feedHoldClock() {
 		val clock = holdClock ?: return

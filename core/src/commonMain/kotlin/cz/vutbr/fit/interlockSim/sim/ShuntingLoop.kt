@@ -525,7 +525,17 @@ class ShuntingLoop(
 		env.getRoutingServices().getReservationExpiry().expireStaleReservations() // Issue #1174
 		// Issue #1483 (ADR part 2 §2.5): end the holds that are due, before the publication, so the snapshot shows
 		// the released state. A no-op with an empty hold table.
+		val activeBeforeHolds = simActive
 		holdEvaluator?.evaluateHolds()
+		// Issue #1580 review: the hold clock may have ended the run in the evaluation just made. The kDisco stop is
+		// only a request, so this iteration would go on into the control step, which a console barrier blocks for a
+		// permit that the stopped driver never releases. Only a stop made by THIS evaluation counts: after the natural
+		// end `simActive` is false when the iteration starts, and that last iteration's closing hold is what lets the
+		// kernel take the stop. The hold is kept here for the same reason.
+		if (activeBeforeHolds && !simActive) {
+			hold(1.0)
+			return
+		}
 
 		// SP0.11: Publish a fresh snapshot and per-block observation data for the off-kernel
 		// driver thread.  Published before the applier fires so the applier's callbacks and

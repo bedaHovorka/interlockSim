@@ -153,11 +153,23 @@ class HoldClockBoundTest : CommonKoinTestBase() {
 				holdSignal = loop.getApprovedTrains().single { it.name == command.train }.nextSemaphore() as? DynamicRailSemaphore
 			}
 		}
+		// Issue #1580 review: the hold clock fires inside the iteration, before the control step. A console barrier
+		// blocks in the control step for a permit that the stopped driver never releases, so no control step may be
+		// entered once the run was stopped. Counted here, without any barrier.
+		var controlStepsAfterStop = 0
+		val wired = checkNotNull(loop.controlStepListener) { "the inline wiring installs a control step" }
+		loop.controlStepListener =
+			ControlStepListener {
+				if (!loop.isSimActive()) controlStepsAfterStop++
+				wired.onControlStep()
+			}
 		context.setMainProcess(loop)
 
 		val ended = assertFailure { context.run() }
 
 		val holdAt = checkNotNull(heldAt) { "the hold never committed" }
+		assertThat(controlStepsAfterStop, name = "control steps entered after the hold clock stopped the run")
+			.isEqualTo(0)
 		ended
 			.isInstanceOf(DispatcherIdleException::class)
 			.prop(WatchdogStopException::simTime)
