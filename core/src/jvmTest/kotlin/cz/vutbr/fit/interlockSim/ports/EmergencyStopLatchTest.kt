@@ -9,10 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.ports
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isTrue
 import ch.qos.logback.classic.Level
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
@@ -109,6 +111,22 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 	}
 
 	@Test
+	fun `a route request that throws from the signal leaves the latch set and the signal at STOP`() {
+		stoppedAtZa()
+
+		assertFailure {
+			executor.execute(
+				LowLevelCommand.RequestTrainRoute(" ", "zA", "B", author = ActionAuthor.LLM, parentSeq = 0L),
+				snapshotTick = 1L,
+				drainTick = 1L
+			)
+		}.isInstanceOf<IllegalArgumentException>()
+
+		assertThat(marks.isEmergencyStopped(signal("zA")), name = "still latched after the failure").isTrue()
+		assertThat(signal("zA").signal).isEqualTo(Signal.STOP)
+	}
+
+	@Test
 	fun `a dispatcher route set from the signal lifts the latch before the route is configured`() {
 		stoppedAtZa()
 
@@ -133,6 +151,24 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 		simulationContext.run()
 
 		assertThat(marks.isEmergencyStopped(signal("zB"))).isFalse()
+	}
+
+	/**
+	 * Issue #1484 review: a post still queued at the run end belongs to the run that ended and is abandoned with
+	 * it, so the next run's first drain executes nothing of the earlier run.
+	 */
+	@Test
+	fun `the run end abandons the emergency posts still queued`() {
+		val loop = ShuntingLoop(simulationContext, END_TIME)
+		val arm = loop.armCommandExecution(simulationContext, RouteTable.EMPTY, actuator)
+		loop.controlStepListener = ControlStepListener {}
+		arm.emergencyQueue.post(LowLevelCommand.EmergencyHold(TRAIN, ActionAuthor.LLM, 0L))
+		assertThat(arm.emergencyQueue.pendingPosts(), name = "queued before the run").isEqualTo(1)
+		simulationContext.setMainProcess(loop)
+
+		simulationContext.run()
+
+		assertThat(arm.emergencyQueue.pendingPosts(), name = "queued after the run end").isEqualTo(0)
 	}
 
 	private companion object {

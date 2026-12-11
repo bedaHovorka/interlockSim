@@ -22,6 +22,9 @@ import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.Train
 import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * The command executor of one arm with its hold port, built together by [armCommandExecution] (Issue #1582).
@@ -131,8 +134,17 @@ fun armCommandExecution(
 			switchConditions = EnvironmentSwitchConditions(env),
 			emergencyWorld = EnvEmergencyWorld(env, holdWorld)
 		)
-	env.onRunEnded { env.getRoutingServices().getHeldSignalMarks().clearEmergencyStops() }
-	return ArmCommandExecution(executor, holdPort, EmergencyCommandQueue { loop.snapshotSource().tick })
+	val emergencyQueue = EmergencyCommandQueue { loop.snapshotSource().tick }
+	env.onRunEnded {
+		env.getRoutingServices().getHeldSignalMarks().clearEmergencyStops()
+		// Issue #1484 review: a post still queued at the run end belongs to the run that ended; the next run's first
+		// drain must not execute it against routes that run may name differently.
+		val abandoned = emergencyQueue.drain()
+		if (abandoned.isNotEmpty()) {
+			logger.warn { "Run end: ${abandoned.size} emergency post(s) still queued were abandoned: $abandoned" }
+		}
+	}
+	return ArmCommandExecution(executor, holdPort, emergencyQueue)
 }
 
 /**

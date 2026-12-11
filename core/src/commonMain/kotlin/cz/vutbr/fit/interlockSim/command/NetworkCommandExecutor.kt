@@ -137,14 +137,21 @@ class NetworkCommandExecutor(
 	 * A dispatcher route request from [fromName] (Issue #1484, ruling E7): an emergency latch of the signal is lifted
 	 * before the route is configured, so the route can clear it; when the route is not granted (any result but
 	 * [RouteRequestResult.Reserved]: a denial, a precondition that no longer holds), the latch is set again and the
-	 * signal kept at STOP. Only the commit of a granted dispatcher route lifts a latch.
+	 * signal kept at STOP; so is it when the request throws (a blank train name, a vanished route), the failure
+	 * then leaving as it came (Issue #1484 review). Only the commit of a granted dispatcher route lifts a latch.
 	 */
 	private inline fun routeFrom(
 		fromName: String,
 		request: () -> RouteRequestResult
 	): CommitResult {
 		val lifted = emergencyWorld?.liftEmergencyStop(fromName) == true
-		val result = request()
+		val result =
+			try {
+				request()
+			} catch (e: Throwable) {
+				if (lifted) emergencyWorld.relatchEmergencyStop(fromName)
+				throw e
+			}
 		if (lifted && result !is RouteRequestResult.Reserved) emergencyWorld.relatchEmergencyStop(fromName)
 		return CommitResult.RouteRequested(result)
 	}
