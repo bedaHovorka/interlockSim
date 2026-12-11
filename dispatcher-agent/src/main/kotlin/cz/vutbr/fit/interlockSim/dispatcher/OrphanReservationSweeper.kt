@@ -479,7 +479,7 @@ class OrphanReservationSweeper(
 
 		logger.warn {
 			"OrphanReservationSweeper: cancelling stale route of '$owner' — held un-travelled for " +
-				"${simTime - previous.sinceSimTime}s of simulated time (threshold " +
+				"${simTime - clockStart(owner, previous)}s of simulated time (threshold " +
 				"${staleAfterSimSeconds}s). Blocks: ${blockIds.joinToString(", ")}"
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
@@ -551,7 +551,7 @@ class OrphanReservationSweeper(
 
 		logger.warn {
 			"OrphanReservationSweeper: releasing un-travelled tail of '$owner' — held unchanged for " +
-				"${simTime - previous.sinceSimTime}s of simulated time (threshold " +
+				"${simTime - clockStart(owner, previous)}s of simulated time (threshold " +
 				"${staleAfterSimSeconds}s) while the train stands on the rest of its route. " +
 				"Tail: ${tailIds.joinToString(", ")}"
 		}
