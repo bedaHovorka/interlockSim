@@ -352,8 +352,10 @@ class DispatchDecisionApplier(
 			routeTable = routeTable,
 			executor = commandExecutor,
 			commitObserver = commitObserver,
-			// Issue #1484: the arm's emergency channel; without one an emergency command is refused at translation.
-			emergency = commandExecution?.emergencyChannel
+			// Issue #1484: the arm's emergency queue; without one an emergency command is refused at translation. The
+			// commit-time author gate of the routed arm applies here too (review): a post accepted in AUTO is dropped
+			// when the operator has switched to MANUAL before its drain.
+			emergency = commandExecution?.emergencyQueue?.let { EmergencyChannel(it, ::executeRoutedEmergency) }
 		)
 
 	/**
@@ -582,9 +584,9 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * A command of the emergency channel on the routed arm (Issue #1484): under MANUAL an LLM emergency command is
-	 * dropped and logged (the author table of [manualDrops]; `EMERGENCY_SYSTEM` is never mode-gated), else it goes
-	 * to the executor's emergency path.
+	 * A command of the emergency channel, on the routed and on the inline arm (Issue #1484): under MANUAL an LLM
+	 * emergency command is dropped and logged (the author table of [manualDrops]; `EMERGENCY_SYSTEM` is never
+	 * mode-gated), else it goes to the executor's emergency path.
 	 */
 	private fun executeRoutedEmergency(
 		command: LowLevelCommand,
