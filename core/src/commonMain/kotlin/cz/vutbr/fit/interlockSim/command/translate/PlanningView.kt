@@ -20,7 +20,6 @@ import cz.vutbr.fit.interlockSim.ports.liveRoutesOf
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 import cz.vutbr.fit.interlockSim.ports.exitOf as exitOfTrain
 import cz.vutbr.fit.interlockSim.ports.originsOf as originsOfTrain
-import cz.vutbr.fit.interlockSim.ports.routeNumber as portsRouteNumber
 
 /**
  * The facts the translator reads, from the planning snapshot and the route table only (the thread rule of
@@ -91,9 +90,4 @@ internal class PlanningView(
 		origins: List<String>,
 		target: String
 	): Boolean = origins.any { routeTable.lookup(it, target) is RouteLookup.BudgetExceeded }
-
-	companion object {
-		/** The number of a route id `R<n>`, for ordering; ids that are not of that form sort last. */
-		fun routeNumber(routeId: String): Long = portsRouteNumber(routeId)
-	}
 }

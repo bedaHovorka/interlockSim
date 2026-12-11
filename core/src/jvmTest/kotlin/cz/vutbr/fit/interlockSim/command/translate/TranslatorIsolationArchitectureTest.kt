@@ -37,12 +37,17 @@ import java.lang.reflect.Type
  *   classes of its package that it holds.
  *
  * Part **(e)** (#1579) keeps the dependency one way: the translator reads `ports`, but no `ports` source imports
- * the translator package. The far-side rule helpers that the train-lifecycle port shares with the translator
- * (`clearOfAhead`, `forTrainWillPass`) therefore live in `ports`.
+ * the translator package or names it inline (a fully-qualified reference in code). The far-side rule helpers
+ * that the train-lifecycle port shares with the translator (`clearOfAhead`, `forTrainWillPass`) therefore
+ * live in `ports`.
  */
 class TranslatorIsolationArchitectureTest {
 	private companion object {
 		const val TRANSLATOR_PACKAGE = "cz.vutbr.fit.interlockSim.command.translate"
+
+		/** An import of, or a fully-qualified inline reference to, the translator package (Issue #1579 review). */
+		fun namesTheTranslatorPackage(codeLine: String): Boolean =
+			codeLine.trimStart().startsWith("import $TRANSLATOR_PACKAGE.") || codeLine.contains("$TRANSLATOR_PACKAGE.")
 
 		val ROOT_SPELLINGS =
 			listOf(
@@ -201,10 +206,12 @@ class TranslatorIsolationArchitectureTest {
 				SourceScan
 					.codeLines(lines)
 					.withIndex()
-					.filter { (_, code) -> code.trimStart().startsWith("import $TRANSLATOR_PACKAGE.") }
+					.filter { (_, code) -> namesTheTranslatorPackage(code) }
 					.map { "${file.name}:${it.index + 1}: ${lines[it.index].trim()}" }
 			}
 
+		assertThat(portsSources.size, name = "ports sources scanned").isGreaterThan(0)
+		assertThat(portsSources.any { it.name == "ForTrainWay.kt" }).isTrue()
 		assertThat(portsSources.any { it.name == "DefaultTrainLifecyclePort.kt" }).isTrue()
 		assertThat(hits).isEmpty()
 	}
