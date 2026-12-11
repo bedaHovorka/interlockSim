@@ -91,28 +91,31 @@ class HoldFarSideDrainStateTest : CommonKoinTestBase() {
 		val trains = GeneratedTrains()
 		val seen = Seen()
 		var stage = 0
-		loop.controlStepListener =
-			ControlStepListener {
-				val planning = loop.latestDispatchLoopSnapshot()
-				trains.observe(planning)
-				val commands = crossingStep(stage, planning, trains, whenXEntered, nextTick)
-				if (commands.isNotEmpty()) {
-					stage++
-					val numbered = commands.mapIndexed { index, command -> command.withParentSeq(index.toLong()) }
-					queue.post(LowLevelBatch(planning.tick, planning.tick, planning.tick, numbered))
-				}
-				val publishedBefore = loop.latestDispatchLoopSnapshot().snapshot
-				val perceivedBefore: SimulationSnapshot = perception.snapshot()
-				drain.drainAt(planning.tick) { commit ->
-					seen.commits += commit
-					loop.applyInlineCommit(commit)
-				}
-				if (commands.isNotEmpty()) {
-					seen.publishedUnchanged +=
-						loop.latestDispatchLoopSnapshot().snapshot === publishedBefore &&
-						perception.snapshot() === perceivedBefore
-				}
+
+		// The one control step of the crossing (Issue #1581 review): extracted from the ControlStepListener
+		// closure, behavior identical by pure statement movement.
+		fun controlStep() {
+			val planning = loop.latestDispatchLoopSnapshot()
+			trains.observe(planning)
+			val commands = crossingStep(stage, planning, trains, whenXEntered, nextTick)
+			if (commands.isNotEmpty()) {
+				stage++
+				val numbered = commands.mapIndexed { index, command -> command.withParentSeq(index.toLong()) }
+				queue.post(LowLevelBatch(planning.tick, planning.tick, planning.tick, numbered))
 			}
+			val publishedBefore = loop.latestDispatchLoopSnapshot().snapshot
+			val perceivedBefore: SimulationSnapshot = perception.snapshot()
+			drain.drainAt(planning.tick) { commit ->
+				seen.commits += commit
+				loop.applyInlineCommit(commit)
+			}
+			if (commands.isNotEmpty()) {
+				seen.publishedUnchanged +=
+					loop.latestDispatchLoopSnapshot().snapshot === publishedBefore &&
+					perception.snapshot() === perceivedBefore
+			}
+		}
+		loop.controlStepListener = ControlStepListener { controlStep() }
 		context.setMainProcess(loop)
 		context.run()
 		return seen

@@ -29,6 +29,11 @@ import kotlin.test.Test
  * drain replays byte-equal (ADR part 1 §6). The hold port of the recording and of the replay reads the drain
  * state the same way, so the hold's commit and everything after it repeat.
  *
+ * A MECHANISM pin, not a verdict-flip pin: with the built table both reads accept the recorded holds, so no
+ * compared railway event changes - the flips are pinned at the port level in `HoldFarSideDrainStateTest` (with
+ * the empty table the translator refuses at N, so a flip recording is not constructible). The replay header pins
+ * no hold-semantics version, so a persisted off-tree recording of a flip case would need re-recording.
+ *
  * The crossing of `HoldFarSideDrainStateTest` on `vyhybna.xml`, as high-level commands with the #1471 route table
  * (with the empty table the translator refuses every `hold_train` at N: no `clear_of` is a known name): T (the
  * second generated train) stops at `doB2`, X (the first) is admitted at `B` and is given its way to `A` over
