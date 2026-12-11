@@ -29,7 +29,8 @@ import org.koin.core.component.get
 /**
  * Issue #1578: the aspect a hold release gives a signal ([EnvHoldWorld.reclearForRoute]) equals the aspect the
  * route-setting code (`RouteSignalConfigurator`) gives it for the same route, on every signal of the example
- * stations.
+ * stations (the signals compared are those between consecutive blocks of the route; semaphore-START boundaries
+ * carry no aspect to compare and are not compared).
  *
  * For every ordered pair of InOuts of a station, the route between them is reserved for a train of its own. Every
  * semaphore between two consecutive blocks of the route then shows the route-setting aspect (a proceed aspect when

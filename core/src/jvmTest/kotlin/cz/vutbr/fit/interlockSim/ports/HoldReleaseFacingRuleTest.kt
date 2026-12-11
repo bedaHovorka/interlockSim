@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.objects.core.Track
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Issue #1578: a hold release clears its signal by the one rule the route-setting code uses for a semaphore inside
@@ -73,6 +74,33 @@ class HoldReleaseFacingRuleTest : PathReservationServiceTestBase() {
 		val world = EnvHoldWorld(unresolved, { emptyList() }, actuator)
 		assertThat(world.reclearForRoute(TRAIN, SIGNAL), name = "a hold release fails closed").isFalse()
 		assertThat(signal.signal, name = "a hold release leaves the signal at STOP").isEqualTo(Signal.STOP)
+	}
+
+	/**
+	 * Process control propagates out of the fail-closed rule (Issue #1578 review): a cancellation is kDisco's
+	 * process control ([cz.vutbr.fit.interlockSim.context.rethrowProcessControl]), so the very instance the
+	 * facing lookup threw leaves [HoldWorld.reclearForRoute] instead of converting to `false`; the signal stays
+	 * at STOP.
+	 */
+	@Test
+	fun `a cancelling facing lookup is rethrown as process control and the signal stays at STOP`() {
+		val signal = findSemaphoreByName(SIGNAL)
+		val blocks = assertReservationSuccess(service.reservePath(TRAIN, inOutNamed("A"), inOutNamed("B"))).reservedBlocks
+		val cancellation = CancellationException("cancellation injected by the test")
+		val cancelling =
+			object : SimulationContext by simulationContext {
+				override fun getSegment(
+					separator: DynamicPathSeparator,
+					track: Track?,
+					secondEndTrack: Track?
+				): Cell.Segment? = throw cancellation
+			}
+		val actuator = DefaultNetworkActuatorPort(simulationContext)
+		actuator.setSignalAspect(SIGNAL, Signal.STOP, TRAIN)
+
+		val world = EnvHoldWorld(cancelling, { emptyList() }, actuator)
+		assertFailure { world.reclearForRoute(TRAIN, SIGNAL) }.isInstanceOf<CancellationException>()
+		assertThat(signal.signal, name = "the signal stays at STOP").isEqualTo(Signal.STOP)
 	}
 
 	private companion object {

@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
 import cz.vutbr.fit.interlockSim.context.navigation.clearSemaphoreForRoute
 import cz.vutbr.fit.interlockSim.context.navigation.extractUniqueBlocks
+import cz.vutbr.fit.interlockSim.context.rethrowProcessControl
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
@@ -73,9 +74,9 @@ internal interface HoldWorld {
 	/**
 	 * Clears [signal] again for [train] at the end of a hold, by the route-setting rule and from the route set
 	 * NOW: only when [train] holds a reserved path that starts at [signal] (`findReservedPathForTrain`) and the
-	 * signal faces that path's first block, it gets the aspect the route-setting code gives a route start
-	 * (`RouteSignalConfigurator`: `configureSemaphoreSignal` for that block) and is recorded as cleared for
-	 * [train]. Otherwise it is left as it is (STOP) and nothing is recorded: an approach block still reserved
+	 * signal faces that path's first block, it gets the aspect the one route-setting rule of
+	 * [RouteSignalConfigurator] gives that block (`clearSemaphoreForRoute`, Issue #1578: `configureSemaphoreSignal`,
+	 * failing closed) and is recorded as cleared for [train]. Otherwise it is left as it is (STOP) and nothing is recorded: an approach block still reserved
 	 * is not a route through [signal]. Such a signal stays at STOP until the route expires or the #1485 idle-work
 	 * trigger ends the run; the caller logs it.
 	 *
@@ -185,9 +186,9 @@ internal class EnvHoldWorld(
 	/**
 	 * The route clearing rule of `RouteSignalConfigurator`, called, not composed: [clearSemaphoreForRoute] for the
 	 * path's first block (the facing check and the aspect of [SimulationEnvironment.configureSemaphoreSignal], its
-	 * speed limit from the block; Issue #1578), then the cleared-signal ledger entry (the actuator's attributed `setSignalAspect`, which records
-	 * through `PathReservationService.recordExternalClearedSemaphore` into the same ledger the configurator
-	 * writes). The path is the one the train itself would follow from the signal
+	 * speed limit from the block; Issue #1578), then the cleared-signal ledger entry: the actuator's
+	 * attributed `setSignalAspect`, which records through `PathReservationService.recordExternalClearedSemaphore`
+	 * into the same ledger the configurator writes. The path is the one the train itself would follow from the signal
 	 * (`TrainNavigationService.findReservedPathForTrain`): every block of it reserved for the train, up to the
 	 * next signal.
 	 */
@@ -208,7 +209,10 @@ internal class EnvHoldWorld(
 
 	/**
 	 * [clearSemaphoreForRoute], failing closed when its strict facing lookup cannot resolve: `false` and a WARN,
-	 * [semaphore] left as it is (STOP), instead of an exception on the simulation thread (Issue #1578).
+	 * [semaphore] left as it is (STOP), instead of an exception on the simulation thread (Issue #1578). kDisco's
+	 * process control is never converted: a cancellation is [kotlin.coroutines.cancellation.CancellationException],
+	 * an [IllegalStateException], so [rethrowProcessControl] runs first in every arm and the very instance leaves
+	 * (Issue #1578 review).
 	 */
 	private fun clearFailClosed(
 		train: String,
@@ -218,10 +222,15 @@ internal class EnvHoldWorld(
 		try {
 			return clearSemaphoreForRoute(env, semaphore, firstBlock)
 		} catch (e: SimulationException) {
+			rethrowProcessControl(e)
 			warnFailClosed(train, semaphore, e)
 		} catch (e: IllegalStateException) {
+			rethrowProcessControl(e)
 			warnFailClosed(train, semaphore, e)
 		} catch (e: IllegalArgumentException) {
+			// No producer today ([requireSimulation] throws SimulationException, `check` a
+			// IllegalStateException); kept to the contract's shape; the rethrow keeps the contract uniform.
+			rethrowProcessControl(e)
 			warnFailClosed(train, semaphore, e)
 		}
 		return false
