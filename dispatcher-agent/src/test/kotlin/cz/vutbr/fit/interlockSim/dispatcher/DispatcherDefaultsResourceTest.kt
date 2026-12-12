@@ -83,25 +83,34 @@ class DispatcherDefaultsResourceTest {
 		// of them (#834; the evidence for every value is restated in
 		// docs/GOAL_10_SP2C14_RELIABILITY_REPORT.md §12.1).
 		//
-		// historyN 3 -> 0 and promptVariant BASELINE -> REVISED are therefore asserted against the
-		// SWEEP's values, not against the compiled constants they no longer equal. The other four
-		// still coincide with their constants, and are still pinned.
+		// historyN 3 -> 0 is therefore asserted against the SWEEP's value, not against the compiled
+		// constant it no longer equals. Issue #1587 moved the model-dependent keys (the sweep's
+		// promptVariant=REVISED among them) to dispatcher-model-profiles.properties: here they are
+		// unrecognized, and DispatcherModelProfilesTest pins them one by one in the default profile.
 		val shipped = DispatcherDefaultsResource.shipped
 
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_TICK_PERIOD_MS)).isEqualTo("0")
 		// Sweep: c7Clean 8/10 at historyN=0 in all four cells, 0/10 at historyN=3 in all four.
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_HISTORY_N)).isEqualTo("0")
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK)).isEqualTo("3")
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_INFERENCE_TIMEOUT_SECONDS)).isEqualTo("30")
+		// The model tag picks the declared model profile (Issue #1587).
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_MODEL)).isEqualTo("qwen2.5:7b-instruct")
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_TEMPERATURE)).isEqualTo("0.28")
-		// Sweep A/B: journeys median 8.0 vs 6.0, one-sided permutation p = 0.0215.
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_PROMPT_VARIANT)).isEqualTo("REVISED")
-		// Issue #1058: reproduces the compiled LlmCircuitBreaker defaults, not a sweep-chosen value.
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD)).isEqualTo("3")
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS)).isEqualTo("60")
-		// Issue #1485 (ruling R2): the idle-work trigger's bound, clearly above Train's 180 s conflict horizon.
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS)).isEqualTo("300")
+		// Issue #1587: the model-dependent keys are values of the profile, not of this file.
+		listOf(
+			DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK,
+			DispatcherRunConfig.PROP_INFERENCE_TIMEOUT_SECONDS,
+			DispatcherRunConfig.PROP_TEMPERATURE,
+			DispatcherRunConfig.PROP_PROMPT_VARIANT,
+			DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+			DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+			DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS
+		).forEach { key ->
+			assertThat(shipped.lookup(key), name = key).isNull()
+			assertThat(DispatcherDefaultsResource.RECOGNIZED_KEYS.contains(key), name = key).isEqualTo(false)
+			assertThat(
+				DispatcherModelProfiles.OVERRIDABLE_KEYS.contains(key.removePrefix(DispatcherRunConfig.PREFIX)),
+				name = key
+			).isEqualTo(true)
+		}
 		// Issue #1485 (ruling R1 and R4): the engine-liveness trigger's committed values.
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS)).isEqualTo("true")
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_WATCHDOG_MARGIN)).isEqualTo("1.5")

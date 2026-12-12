@@ -21,7 +21,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
@@ -116,7 +116,11 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		assertThat(capture.pipeline, name = "capture pipeline").isSameInstanceAs(pipeline)
 		assertThat(capture.header, name = "replay header")
 			.isEqualTo(
-				get<ExampleRegistry>().runningReplayHeaderOf(exampleName, capture.header.seed, get<DispatcherRunConfig>())
+				get<ExampleRegistry>().runningReplayHeaderOf(
+					exampleName,
+					capture.header.seed,
+					effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
+				)
 			)
 	}
 

@@ -19,12 +19,14 @@ and never runs in CI.
 
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`) recorded in its run JSON
-(the stream since schema 22; the running schema is 24, and a recording of another schema is refused), with no
+(the stream since schema 22; the running schema is 25, provisional (#1587); a recording of another schema is
+refused), with no
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
-the build (the jar's `Implementation-Version` and `Build-Commit`), the platform and the effective
-idle bound `idleBoundSimSeconds` of the idle-work trigger (the result of `IdleWorkWatchdog.boundFor`
-for the run's `-Dinterlocksim.dispatcher.idleBoundSimSeconds`, Issue #1575). The build pin is
+the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The effective
+idle bound `idleBoundSimSeconds` of the idle-work trigger (Issue #1575) is recorded in the header: a
+live LLM run takes it from its model profile, and a replay is armed with the recorded bound, never a
+profile's (Issue #1587); a recording that carries no bound is refused. The build pin is
 exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>`, which pins a
 build made without a git checkout (for example a build in an image:
 `./gradlew :desktop-ui:shadowJar -PbuildCommit=<sha>`). The repository's Dockerfile passes it from the
@@ -38,8 +40,7 @@ unpinned: equal identities may stand for different code, so such a replay is not
 "different" verdict adds a line saying the difference may come from different code. Exit code 0
 means byte-equal, 1 means different, 2 means refused: bad
 arguments, an unreadable file, no stream, a stream that does not convert or has a parent with no
-decision form, a header mismatch (a recording made with another idle bound, or one that does not record its
-idle bound, included), a run stopped from outside before its end time (manual stop,
+decision form, a header mismatch (a recording that does not record its idle bound included), a run stopped from outside before its end time (manual stop,
 wall-clock kill, crash, engine stall), a run whose dispatcher mode left AUTO (the replay runs in
 AUTO with no approver; a recording that does not say is refused too), or a replay that delivered
 no run end. Exit code 4 (`ReplayCommand.EXIT_FAILED`, Issue #1576) means the replay failed and

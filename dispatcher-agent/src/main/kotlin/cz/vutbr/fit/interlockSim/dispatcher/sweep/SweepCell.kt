@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.sweep
 
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -135,12 +136,11 @@ data class SweepCell(
 	 * handling (`null` means "leave [KoogAgentPlanAdapter]'s own default in place"), so the recorded
 	 * value is that default, not `null` (the field is non-nullable on [RunParameters]).
 	 *
-	 * The LLM arm resolves an **omitted** [model]/[temperature]/[promptVariant] through the same
-	 * file-tier resolution the live path uses — [DispatcherRunConfig.fromProperties] for
-	 * [promptVariant] and [inferenceTimeoutSeconds], [OllamaExecutorConfig.default] for [model] and
-	 * [temperature] — so this abort snapshot records the value the forked child actually ran with
-	 * (e.g. the committed `REVISED` prompt and `qwen2.5:7b-instruct` model), not a hardcoded
-	 * `""`/`0.0`/[PromptVariant.DEFAULT] that the file has since diverged from.
+	 * The LLM arm resolves its declared model profile exactly as the forked child does (Issue #1587):
+	 * [DispatcherModelProfiles.resolve] over this cell's own `-D` flags ([systemProperties]), so an
+	 * **omitted** [model]/[temperature]/[promptVariant]/[inferenceTimeoutSeconds] records the profile's
+	 * value the child actually ran with (e.g. the committed `REVISED` prompt and `qwen2.5:7b-instruct`
+	 * model), not a hardcoded `""`/`0.0`/[PromptVariant.DEFAULT].
 	 *
 	 * The `fromProperties` call is made with its system-property tier disabled
 	 * (`properties = { null }`). This snapshot is recorded by the **parent** sweep driver, but a
@@ -205,25 +205,30 @@ data class SweepCell(
 				circuitBreakerCooldownSeconds = runConfigDefault.circuitBreakerCooldownSeconds
 			)
 		}
-		// LLM arm: resolve omitted model/temperature/promptVariant/inferenceTimeoutSeconds through
-		// the same file-tier resolution the live path (DispatcherAgentModule's
-		// runConfig ?: OllamaExecutorConfig.default()) uses, then override with this cell's pinned
-		// values.
-		val executorDefault = OllamaExecutorConfig.default()
+		// LLM arm (Issue #1587): the forked child resolves its declared model profile from exactly this cell's -D
+		// flags (systemProperties) over the shipped profiles, so this snapshot resolves the same profile the same way.
+		// A cell whose model has no shipped profile does not start in the child; its abort snapshot then records the
+		// cell's own values over the code defaults.
+		val cellFlags = systemProperties(runId = "", runsRoot = "")
+		val profile =
+			runCatching {
+				DispatcherModelProfiles.shipped.resolve(OllamaExecutorConfig.default().modelName, cellFlags::get)
+			}.getOrNull()
 		return RunParameters(
 			tickPeriodMs = tickPeriodMs,
 			historyN = historyN,
-			temperature = (temperature ?: executorDefault.temperature).toDouble(),
-			maxActionsPerTick = maxActionsPerTick,
-			model = model ?: executorDefault.modelName,
+			temperature = profile?.temperature?.toDouble() ?: temperature ?: 0.0,
+			maxActionsPerTick = profile?.maxActionsPerTick ?: maxActionsPerTick,
+			model = profile?.derivedTag ?: model.orEmpty(),
 			seed = null,
 			inferenceTimeoutSeconds =
-				inferenceTimeoutSeconds ?: runConfigDefault.inferenceTimeoutSeconds,
-			promptVariant = (promptVariant ?: runConfigDefault.promptVariant).name,
-			// No breaker axis exists on the grid (Issue #1058): both knobs take the file-tier
-			// resolution above, exactly like an omitted-axis run of the forked child.
-			circuitBreakerFailureThreshold = runConfigDefault.circuitBreakerFailureThreshold,
-			circuitBreakerCooldownSeconds = runConfigDefault.circuitBreakerCooldownSeconds
+				profile?.inferenceTimeoutSeconds ?: inferenceTimeoutSeconds ?: runConfigDefault.inferenceTimeoutSeconds,
+			promptVariant = (profile?.promptVariant ?: promptVariant ?: runConfigDefault.promptVariant).name,
+			// No breaker axis exists on the grid (Issue #1058): both knobs come from the profile.
+			circuitBreakerFailureThreshold =
+				profile?.circuitBreakerFailureThreshold ?: runConfigDefault.circuitBreakerFailureThreshold,
+			circuitBreakerCooldownSeconds =
+				profile?.circuitBreakerCooldownSeconds ?: runConfigDefault.circuitBreakerCooldownSeconds
 		)
 	}
 

@@ -13,11 +13,15 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
+import assertk.assertions.isNotInstanceOf
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
@@ -46,18 +50,25 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Issue #1575: the replay header records the effective idle bound of the run watchdog's idle-work trigger
- * ([IdleWorkWatchdog.boundFor] of the configured bound), so a recording made with another bound is refused with
- * exit code 2 instead of replaying "different". The dispatcher configuration of this class sets a non-default
- * bound ([BOUND]), as a `-Dinterlocksim.dispatcher.idleBoundSimSeconds` run would.
+ * ([IdleWorkWatchdog.boundFor] of the configured bound). Since Issue #1587 a live LLM run takes the bound from its
+ * declared model profile, and a replay takes the bound its recording carries, never a profile's: a recording made
+ * with another bound replays with it, and only a recording without a bound is refused with exit code 2. The model
+ * profile and the dispatcher configuration of this class set a non-default bound ([BOUND]), as a
+ * `-Dinterlocksim.dispatcher.idleBoundSimSeconds` run would.
  */
-@DisplayName("The replay header pins the effective idle bound (Issue #1575)")
+@DisplayName("The replay header pins the effective idle bound (Issue #1575, #1587)")
 class ReplayIdleBoundTest : KoinTestBase() {
 	override fun getTestModule(): Module =
 		module {
 			// The override is included after testModuleFull, so its configuration wins.
 			includes(
 				testModuleFull,
-				module { single<DispatcherRunConfig> { DispatcherRunConfig(idleBoundSimSeconds = BOUND) } }
+				module {
+					single<DispatcherRunConfig> { DispatcherRunConfig(idleBoundSimSeconds = BOUND) }
+					single<DispatcherModelProfile> {
+						checkNotNull(DispatcherModelProfiles.shipped.byTag("qwen2.5:7b-instruct")).copy(idleBoundSimSeconds = BOUND)
+					}
+				}
 			)
 		}
 
@@ -78,7 +89,11 @@ class ReplayIdleBoundTest : KoinTestBase() {
 
 	private fun runningHeader(): ReplayHeader =
 		checkNotNull(
-			get<ExampleRegistry>().runningReplayHeaderOf(ExampleNames.SHUNTING_LOOP_AI, 0L, get<DispatcherRunConfig>())
+			get<ExampleRegistry>().runningReplayHeaderOf(
+				ExampleNames.SHUNTING_LOOP_AI,
+				0L,
+				effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
+			)
 		)
 
 	private fun recordingOf(header: ReplayHeader): CommandStreamRecording =
@@ -142,20 +157,19 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `a recording made with another idle bound is refused with exit code 2`(
-		@TempDir dir: Path
-	) {
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a replay of a recording made with another idle bound is armed with the recorded bound`() {
 		val other = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
 		val recording = recordingOf(runningHeader().copy(idleBoundSimSeconds = other))
 
-		val result = command().run(runJson(dir, recording))
+		val context =
+			get<ExampleRegistry>().replayContext(get<SimulationContextFactory>(), ExampleNames.SHUNTING_LOOP_AI, recording)
 
-		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
-		assertThat(result.message)
-			.isEqualTo(
-				"Replay refused: the recording's idleBoundSimSeconds is $other but the running build has $BOUND; " +
-					"nothing was compared"
-			)
+		context.use {
+			val step = ((it as DefaultSimulationContext).mainProcess as? ShuntingLoop)?.controlStepListener
+			assertThat((checkNotNull(step) as IdleWorkWatchdogStep).watchdog.boundSimSeconds, name = "armed bound")
+				.isEqualTo(other)
+		}
 	}
 
 	@Test
@@ -181,12 +195,12 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	}
 
 	/**
-	 * The `replay` mode of [Main] builds its [ReplayCommand] with the dispatcher configuration Koin holds, so the
-	 * running header carries the configured bound ([BOUND]), not the default one: a recording made with the default
-	 * bound is refused with exit code 2 and the message names [BOUND] as the running value.
+	 * The `replay` mode of [Main] takes the recorded bound (Issue #1587): a recording made with the default bound is
+	 * not refused on its header although the configured bound is [BOUND].
 	 */
 	@Test
-	fun `the replay mode of Main compares against the configured idle bound`(
+	@Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `the replay mode of Main replays a recording made with another idle bound`(
 		@TempDir dir: Path
 	) {
 		val other = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
@@ -194,12 +208,14 @@ class ReplayIdleBoundTest : KoinTestBase() {
 
 		val exitCode = Main().runReplay(arrayOf("replay", path.toString()))
 
-		assertThat(exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
-		assertThat(command().run(path).message)
-			.isEqualTo(
-				"Replay refused: the recording's idleBoundSimSeconds is $other but the running build has $BOUND; " +
-					"nothing was compared"
-			)
+		assertThat(exitCode).isNotEqualTo(ReplayCommand.EXIT_REFUSED)
+		// Ruling F3 of #1587: no header refusal on the idle bound (a -D or profile bound is ignored on replay).
+		val verdict = command().run(path).verdict
+		assertThat(
+			(verdict as? ReplayVerdict.Refused)?.mismatch?.field,
+			name = "refused field"
+		).isNotEqualTo(ReplayHeader.FIELD_IDLE_BOUND)
+		assertThat(checkNotNull(verdict), name = "verdict").isNotInstanceOf(ReplayVerdict.Refused::class)
 	}
 
 	@Test

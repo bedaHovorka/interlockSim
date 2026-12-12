@@ -31,10 +31,34 @@ import kotlinx.serialization.Serializable
  * @property numPredict The `num_predict` value of the tag's parameters; `null` when the call failed,
  *   the Modelfile sets none, or the configured value is non-positive (Ollama's `-1` means no cap —
  *   then Ollama's own default applies and no cap is configured).
+ *
+ * The declared model profile (Issue #1587, schema 25) adds the values that `RunParameters` does not already record,
+ * so every profile value is in the run JSON exactly once. Each is `null` in a file written before schema 25:
+ *
+ * @property profileId The id of the declared profile the run was wired with.
+ * @property think The `think` flag the requests carried; `null` = no `think` key (or a file before schema 25).
+ * @property numCtx The fixed context window (`num_ctx`) of the requests.
+ * @property toolMode The name of the profile's tool mode.
+ * @property maxAgentIterations Koog's node-iteration cap of one cycle.
+ * @property expectedP95CycleLatencySeconds The p95 cycle latency the profile expects, wall seconds.
+ * @property idleBoundSimSeconds The idle bound the profile gave the idle-work trigger, simulated seconds.
+ * @property warningLeadTimeSimSeconds The warning lead time of #1249, simulated seconds.
+ * @property profileMatch Whether the measured part equals the declared one; `null` when the read did not measure.
+ * @property profileOverrides The profile keys a `-D` flag changed for this run, sorted.
  */
 @Serializable
 data class ModelProfileRecord(
 	val tag: String,
 	val modelfileSha256: String?,
-	val numPredict: Int?
+	val numPredict: Int?,
+	val profileId: String? = null,
+	val think: Boolean? = null,
+	val numCtx: Long? = null,
+	val toolMode: String? = null,
+	val maxAgentIterations: Int? = null,
+	val expectedP95CycleLatencySeconds: Double? = null,
+	val idleBoundSimSeconds: Double? = null,
+	val warningLeadTimeSimSeconds: Double? = null,
+	val profileMatch: Boolean? = null,
+	val profileOverrides: List<String>? = null
 )

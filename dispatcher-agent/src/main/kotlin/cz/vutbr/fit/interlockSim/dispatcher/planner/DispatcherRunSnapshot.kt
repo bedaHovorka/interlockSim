@@ -230,6 +230,7 @@ import kotlinx.serialization.Serializable
  * @property modelProfile The derived Ollama tag the LLM run used, its Modelfile hash and its
  *   `num_predict` cap, read from `/api/show` at run start (Issue #1342). `null` for a run with no LLM
  *   (the rule-based arms), a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot, and files before version 15.
+ *   Since version 25 (Issue #1587) it also holds the declared model profile's values that [params] does not.
  * @property generationCutCycles The cycles of the run whose reply the model profile's `num_predict`
  *   cut (Ollama `done_reason == "length"`, read per cycle by `OllamaReplyObserver`), whatever their
  *   recorded outcome — the owner ruling of the #1342 review round. The no-emission cut ending shows
@@ -536,9 +537,21 @@ data class DispatcherRunSnapshot(
 		 *   (`parentSeq` and `command` `null`). The new key defaults to `null`, so every version 1-23 file still
 		 *   decodes; a replay refuses a version 23 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 25 (Issue #1587, provisional: the Order 8 join renumbers in chain order), the declared model
+		 *   profile: [modelProfile] gained the profile values `RunParameters` does not hold (`profileId`, `think`,
+		 *   `numCtx`, `toolMode`, `maxAgentIterations`, `expectedP95CycleLatencySeconds`, `idleBoundSimSeconds`,
+		 *   `warningLeadTimeSimSeconds`), `profileMatch` and `profileOverrides`. All default to `null`, so every
+		 *   version 1-24 file still decodes; a replay refuses a version 24 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 24
+		const val CURRENT_SCHEMA_VERSION: Int = 25
+
+		/**
+		 * Schema version that added the declared model profile's values to [modelProfile] (Issue #1587; provisional,
+		 * the Order 8 join renumbers in chain order). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE: Int = 25
 
 		/**
 		 * Schema version that introduced [emergencyLatencyBreaches], `TIMEOUT_WITH_EMERGENCY` and the emergency
