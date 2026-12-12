@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
@@ -126,10 +127,12 @@ fun wireScriptedThroughQueue(
 	val loop = ShuntingLoop(context, endTime)
 	val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 	val recorder = scriptedRecorder(planner)
+	// Issue #1588 (R44): the scripted twin of the LLM arm reads the table the LLM arm reads, built here at wiring.
 	val applier =
 		scriptedApplier(
 			context,
 			loop,
+			buildRouteTable(context),
 			IdleWorkWatchdogStep.commandSink(watchdog, recorder::onActionOutcome),
 			commitObserver
 		)
@@ -180,7 +183,7 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 	).also { it.recordCommandSource(CommandSource(CommandSourceKind.SCRIPTED, planner.name)) }
 
 /**
- * The applier on [loop], reporting to [actionOutcomeSink]. Its own `ActuatorCommandQueue` stays empty: the
+ * The applier on [loop], reporting to [actionOutcomeSink], its translator and hold port reading [routeTable]. Its own `ActuatorCommandQueue` stays empty: the
  * script's commands are handed in through [DispatchDecisionApplier.applyCommands]. Its executor and hold port come
  * from the shared factory [armCommandExecution] (Issue #1582), as every other arm's: the hold port is the loop's
  * hold evaluator and a produced `SetSwitch` is checked against the live switch reading.
@@ -188,6 +191,7 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 private fun scriptedApplier(
 	context: DefaultSimulationContext,
 	loop: ShuntingLoop,
+	routeTable: RouteTable,
 	actionOutcomeSink: ActionOutcomeSink,
 	commitObserver: (CommandCommit) -> Unit
 ): DispatchDecisionApplier {
@@ -195,7 +199,7 @@ private fun scriptedApplier(
 	val execution =
 		armCommandExecution(
 			env = context,
-			routeTable = RouteTable.EMPTY,
+			routeTable = routeTable,
 			actuator = actuator,
 			loop =
 				ArmLoopHooks(
@@ -218,7 +222,8 @@ private fun scriptedApplier(
 		onFailedReservation = loop::incrementFailedReservation,
 		actionOutcomeSink = actionOutcomeSink,
 		snapshotSource = loop::latestDispatchLoopSnapshot,
-		commitObserver = commitObserver
+		commitObserver = commitObserver,
+		routeTable = routeTable
 	)
 }
 

@@ -100,8 +100,6 @@ private val logger = KotlinLogging.logger {}
  *   applied once per approved train after dispatcher decisions.  Defaults to
  *   [AlgorithmicTrainDecisionPolicy].  Pass a custom implementation to spy on or
  *   replace the algorithmic acceleration logic in tests.
- * @param routeTable the #1471 route table the translator reads; only V2 commands read it, and the
- *   rule-based dispatcher writes none, so the empty table is the default (Issue #1480)
  * @param commitObserver sees every drained command with its O, N and D stamps (Issue #1480); tests pin
  *   O = N = D with it
  * @return the wired dispatcher (Issue #1162: lets a caller read the admission cap it got)
@@ -117,7 +115,6 @@ fun wireSynchronousDispatcher(
 	loop: ShuntingLoop,
 	maxConcurrentTrains: Int = loop.stationCapacity,
 	trainDecisionPolicy: TrainDecisionPolicy = AlgorithmicTrainDecisionPolicy(),
-	routeTable: RouteTable = RouteTable.EMPTY,
 	commitObserver: (CommandCommit) -> Unit = {}
 ): RuleBasedDispatcher {
 	val perceptionPort =
@@ -128,8 +125,9 @@ fun wireSynchronousDispatcher(
 	val actuatorPort = DefaultNetworkActuatorPort(env = env)
 	// Issue #1483 (ADR part 2 §2.5): the hold port of this arm, evaluated by the loop at every control step. The
 	// rule-based dispatcher never holds, so its hold table stays empty and the evaluation is a no-op. Issue #1582:
-	// built with the executor by the shared factory.
-	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
+	// built with the executor by the shared factory. Issue #1588 (owner ruling R44): a rule-based arm sends no V2
+	// command and no hold, so it takes no route table and keeps the empty one; no table is built here.
+	val pipeline = inlinePipeline(loop, env, actuatorPort, RouteTable.EMPTY, commitObserver)
 	val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = maxConcurrentTrains)
 	// Issue #1304: the cap this dispatcher decides with, next to the station's topology capacity.
 	env
@@ -182,15 +180,17 @@ fun wireSynchronousDispatcher(
  * The loop's counters and the run-end accounting are kept as in [wireSynchronousDispatcher], and so is the
  * hold port ([DefaultTrainLifecyclePort], the loop's hold evaluator, on the same actuator, Issue #1483).
  *
- * @param routeTable the route table the translator and the hold port read
+ * @param routeTable the route table the translator and the hold port read: the table built at wiring by
+ *   [cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable], before `run()` (Issue #1588, owner ruling R44:
+ *   the scripted twin of the LLM arm reads the table the LLM arm reads; it has no empty default)
  * @param commitObserver sees every drained command with its O, N and D stamps
  */
 fun wireInlineCommandSource(
 	env: SimulationContext,
 	loop: ShuntingLoop,
 	source: HighLevelCommandSource,
+	routeTable: RouteTable,
 	author: ActionAuthor = ActionAuthor.LLM,
-	routeTable: RouteTable = RouteTable.EMPTY,
 	commitObserver: (CommandCommit) -> Unit = {}
 ) {
 	val perceptionPort = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)

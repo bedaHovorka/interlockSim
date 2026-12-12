@@ -1065,9 +1065,12 @@ class ExampleRegistry {
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the ActuatorCommandQueue. Its cycles go
 		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
 		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
-		val routed = if (plannerTickSource != null || replay != null) routedPipelineOf(context, loop) else null
+		val offThreadArm = plannerTickSource != null || replay != null
+		// Issue #1588 (R44): the arm's route table, built here before run() and before the routing thread starts.
+		val routeTable = armRouteTableOf(context, offThreadArm)
+		val routed = if (offThreadArm) routedPipelineOf(context, loop, routeTable) else null
 		val capture = commandStreamCaptureOf(context, routed, stream, modeState)
-		val replayFeeder = replayFeederOf(context, routed, capture, replay)
+		val replayFeeder = replayFeederOf(context, routed, capture, replay, routeTable)
 		// Issue #1483: every other arm (the rule-based arms) leaves the ActuatorCommandQueue too. The driver hands
 		// each cycle's decisions over directly; the applier takes them at the control step (after the barrier
 		// acquire on the lock-stepped console arm) and translates them inline. The queue stays for #1440 (here it is
@@ -1093,7 +1096,7 @@ class ExampleRegistry {
 				decisions,
 				idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink,
 				capture,
-				routed,
+				ArmCommandPath(routed, routeTable),
 				idleWatchdogStepArmed = idleWatchdog != null
 			)
 		evictReservationsOnRelease(context, applier)
@@ -1241,12 +1244,13 @@ class ExampleRegistry {
 
 	/**
 	 * The [DispatchDecisionApplier] of [wireDispatcherAgent]: it drains [decisions] on [loop]'s control step through
-	 * the context's network actuator, reports each outcome to [actionOutcomeSink], and on the [routed] path shows
-	 * each drained command to [capture]. The network actuator, scoped GUI sink, mode state, approval gateway,
+	 * the context's network actuator, reports each outcome to [actionOutcomeSink], and on the routed path of [path]
+	 * shows each drained command to [capture]. The network actuator, scoped GUI sink, mode state, approval gateway,
 	 * correlation map and outcome channel are read from [context]'s scope here: the same scoped instances
 	 * [wireDispatcherAgent] reads.
 	 * [idleWatchdogStepArmed]: whether the step is wrapped in the idle-work step; if not, the hold port gets the
-	 * hold clock (Issue #1580).
+	 * hold clock (Issue #1580). [path]: the arm's routed pipeline and its table ([armRouteTableOf], Issue #1588),
+	 * which the inline translator and the hold port read.
 	 */
 	private fun applierOf(
 		context: DefaultSimulationContext,
@@ -1254,9 +1258,10 @@ class ExampleRegistry {
 		decisions: DecisionChannel,
 		actionOutcomeSink: ActionOutcomeSink?,
 		capture: CommandStreamCapture?,
-		routed: RoutedPipeline?,
+		path: ArmCommandPath,
 		idleWatchdogStepArmed: Boolean = false
 	): DispatchDecisionApplier {
+		val (routed, routeTable) = path
 		// The scoped actuator: the instance wireDispatcherAgent reads for its perception and sweeper wiring.
 		val actuatorPort = context.scope.get<NetworkActuatorPort>()
 		// SP2b.6 (Issue #561): scoped sink that forwards each applied decision to the GUI
@@ -1288,7 +1293,7 @@ class ExampleRegistry {
 			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step, and the
 			// executor with the switch reading it refuses a produced SetSwitch on (#1480), from one factory (#1582).
 			// Issue #1580: the hold clock only where the step is not wrapped in the idle-work step.
-			commandExecution = agentArmCommandExecution(context, loop, actuatorPort, idleWatchdogStepArmed),
+			commandExecution = agentArmCommandExecution(context, loop, actuatorPort, routeTable, idleWatchdogStepArmed),
 			onDecisionApplied = decisionListener,
 			modeState = context.scope.getOrNull<DispatcherModeState>(),
 			semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
@@ -1300,6 +1305,7 @@ class ExampleRegistry {
 			snapshotSource = loop::latestDispatchLoopSnapshot,
 			// Issue #1482: every drained command of the routed path is a railway event of the recording.
 			commitObserver = capture?.let { it::onCommit } ?: {},
+			routeTable = routeTable,
 			routed = routed
 		)
 	}
@@ -1364,11 +1370,12 @@ class ExampleRegistry {
 		context: DefaultSimulationContext,
 		routed: RoutedPipeline?,
 		capture: CommandStreamCapture?,
-		replay: CommandStreamRecording?
+		replay: CommandStreamRecording?,
+		routeTable: RouteTable
 	): RoutedReplayFeeder? {
 		if (replay == null || routed == null || capture == null) return null
-		// The live pipeline translates with RouteTable.EMPTY too (routedPipelineOf passes none): change both together.
-		return RoutedReplayFeeder(replay, routed, RouteTable.EMPTY, capture.log::nameOf).also { context.scope.publish(it) }
+		// Issue #1588: the one table of the arm, the one the routed pipeline translates with.
+		return RoutedReplayFeeder(replay, routed, routeTable, capture.log::nameOf).also { context.scope.publish(it) }
 	}
 
 	/**
@@ -1474,16 +1481,17 @@ class ExampleRegistry {
 	 * which the actuator tools post to, a routing thread that translates against the loop's latest published
 	 * snapshot, and the low-level queue the applier drains. Declared in scope so wiring tests can reach it.
 	 *
-	 * The route table is [RouteTable.EMPTY][cz.vutbr.fit.interlockSim.ports.RouteTable.EMPTY]: no production
-	 * producer builds the #1471 table yet (`RouteTableBuilder` is internal to `:core` and has no caller), and the
-	 * LLM arm's V1 commands never read it.
+	 * [routeTable] is the table built at wiring ([armRouteTableOf], Issue #1588); the LLM arm's V1 commands do not
+	 * read it, the V2 commands of #1588 PR 2 do.
 	 */
 	private fun routedPipelineOf(
 		context: DefaultSimulationContext,
-		loop: ShuntingLoop
+		loop: ShuntingLoop,
+		routeTable: RouteTable
 	): RoutedPipeline =
 		RoutedPipeline(
 			snapshotSource = loop::latestDispatchLoopSnapshot,
+			routeTable = routeTable,
 			handOff = context.scope.get<RoutingHandOff>()
 		).also {
 			// Issue #1481: a run's routing state is closed at its RunEnded, before a second run can begin.

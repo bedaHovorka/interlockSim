@@ -128,14 +128,16 @@ class RoutingRun internal constructor(
  * ([withRoutingThread] brackets the driver loop with them).
  *
  * @param snapshotSource the latest published planning snapshot
- * @param routeTable the #1471 route table the translator reads; only V2 commands read it
+ * @param routeTable the #1471 route table the translator reads, built at wiring before the routing thread starts
+ *   (`buildRouteTable`, Issue #1588); only V2 commands read it. No default: the LLM arm and its replay pass the
+ *   built table
  * @param handOff the high-level hand-off; in production the context's scoped one, which the actuator tools post to
  * @param hooks test seams of the routing thread
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 class RoutedPipeline(
 	private val snapshotSource: PlanningSnapshotSource,
-	private val routeTable: RouteTable = RouteTable.EMPTY,
+	private val routeTable: RouteTable,
 	/** The high-level hand-off the dispatcher thread posts to. */
 	val handOff: RoutingHandOff = RoutingHandOff(),
 	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE

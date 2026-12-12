@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
 import io.mockk.every
@@ -62,7 +63,8 @@ class AffordanceAnnotatorTest {
 	private val validEndpoints = setOf("A", "B", "doA1", "doB1")
 	private val blockIds = setOf("kA", "kB", "kC", "kG", "kH", "kJ")
 
-	private val validator = ActionValidator(validEndpointNames = validEndpoints, blockIds = blockIds)
+	private val validator =
+		ActionValidator(validEndpointNames = validEndpoints, blockIds = blockIds, routeTable = RouteTable.EMPTY)
 	private val enumerator = ActionCandidateEnumerator()
 	private val annotator = AffordanceAnnotator(validator, enumerator)
 

@@ -40,6 +40,7 @@ import cz.vutbr.fit.interlockSim.gui.SimulationRunner
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -163,7 +164,8 @@ class HeadlessPacingFeasibilityTest : IntegrationKoinTestBase() {
 				networkActuator = DefaultNetworkActuatorPort(env = context),
 				onApproveTrain = loop::approveQueuedTrain,
 				onBlockTransition = loop::incrementBlockTransition,
-				onFailedReservation = loop::incrementFailedReservation
+				onFailedReservation = loop::incrementFailedReservation,
+				routeTable = RouteTable.EMPTY
 			)
 		val projector =
 			DispatcherObservationProjector(
@@ -176,7 +178,8 @@ class HeadlessPacingFeasibilityTest : IntegrationKoinTestBase() {
 		val validator =
 			ActionValidator(
 				validEndpointNames = (topology.inOuts + topology.signals.map { it.name }).toSet(),
-				blockIds = topology.blocks.map { it.name }.toSet()
+				blockIds = topology.blocks.map { it.name }.toSet(),
+				routeTable = RouteTable.EMPTY
 			)
 		val signal = DefaultSnapshotSignal()
 		val tickLoop =

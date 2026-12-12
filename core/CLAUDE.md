@@ -23,6 +23,7 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 ./gradlew :core:navListingCallersCheck      # switch-blind listing-caller tripwire (every module's src)
 ./gradlew :core:crossThreadStopCheck        # no cross-thread Simulation.stop() tripwire (every module's src)
 ./gradlew :core:armCommandExecutionFactoryCheck  # arm executor/hold-port factory tripwire (every module's src)
+./gradlew :core:emptyRouteTableCheck        # empty route table only on the rule-based wirings (every module's src)
 ```
 
 - **Purity gate:** `checkCoreCommonMainPurity` fails the build if
@@ -47,6 +48,11 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
   construction appears only in `command/ArmCommandExecution.kt`; every module's `src/` trees are declared inputs of
   its task, so a violation added in `desktop-ui`, `dispatcher-agent` or `fast-sim` alone cannot hide in an
   up-to-date `jvmTest`.
+- **The route table in production (R44):** `emptyRouteTableCheck` (Issue #1588) runs `EmptyRouteTableTripwireTest`:
+  in the main sources of `:core`, `:dispatcher-agent`, `:desktop-ui` and `:fast-sim`, `RouteTable.EMPTY` is spelled
+  only in `wireSynchronousDispatcher` and in `desktop-ui`'s `armRouteTableOf` (the planner-less
+  `wireDispatcherAgent`), and `:fast-sim` names no route table. Every other arm gets the table of the public entry
+  `context.navigation.buildRouteTable`, built at wiring before `run()`.
 - **`linuxX64Test` JUnit XML reports are disabled** in `core/build.gradle.kts` — a
   workaround for a Gradle × Kotlin/Native race
   ([gradle/gradle#33990](https://github.com/gradle/gradle/issues/33990), KT-69896)

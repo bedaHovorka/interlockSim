@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
@@ -36,7 +37,8 @@ class RoutedDrainFixture {
 	var tick: Long = 1L
 		private set
 
-	val pipeline = RoutedPipeline(snapshotSource = { DispatchLoopSnapshot.EMPTY.copy(tick = tick) })
+	val pipeline =
+		RoutedPipeline(snapshotSource = { DispatchLoopSnapshot.EMPTY.copy(tick = tick) }, routeTable = RouteTable.EMPTY)
 
 	/** Every action outcome the applier reported. */
 	val actionOutcomes: MutableList<ActionOutcome> = CopyOnWriteArrayList()
@@ -87,7 +89,8 @@ class RoutedDrainFixture {
 			outcomeSink = outcomeSink,
 			actionOutcomeSink = actionOutcomesSink?.let { sink -> { outcome: ActionOutcome -> sink += outcome } },
 			snapshotSource = ::published,
-			routed = pipeline
+			routed = pipeline,
+			routeTable = RouteTable.EMPTY
 		)
 
 	/** Advances [steps] ticks (one by default) and drains at the last through [applier]'s control step. */
