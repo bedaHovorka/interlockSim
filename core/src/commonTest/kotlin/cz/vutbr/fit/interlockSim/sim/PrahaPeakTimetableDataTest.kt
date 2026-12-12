@@ -19,11 +19,11 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.Category
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.Kind
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.PlannedTrain
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.TimeBasis
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.Category
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.Kind
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.PlannedTrain
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.TimeBasis
 import org.koin.core.component.get
 import kotlin.test.Test
 
@@ -53,6 +53,14 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 
 		/** PID booklet 221, weekday 07:00-08:00: arrivals at Praha hl.n. from Vršovice. */
 		val PID_ARRIVALS_FROM_VRSOVICE: List<Int> = listOf(5, 25, 38, 40, 55)
+
+		/** The revision the train list below carries (Issue #1590). */
+		const val PINNED_REVISION: Int = 1
+
+		/** Polynomial fingerprint of the rendered train list of [PINNED_REVISION]. */
+		const val REVISION_FINGERPRINT: Long = 1_055_273_634L
+		const val FINGERPRINT_BASE: Long = 131L
+		const val FINGERPRINT_MODULUS: Long = 2_147_483_647L
 	}
 
 	private val trains: List<PlannedTrain> = PrahaPeakTimetable.trains
@@ -224,5 +232,19 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 		).isEqualTo(
 			trains.map { it.entry to it.exit }.sortedWith(compareBy({ it.first }, { it.second }))
 		)
+	}
+
+	/**
+	 * The revision pin of Issue #1590: [PrahaPeakTimetable.REVISION] names the content of the train list.
+	 * A change to any train changes [REVISION_FINGERPRINT]; whoever changes the list bumps the revision
+	 * and the fingerprint together, so a run record that names the revision names one train list.
+	 */
+	@Test
+	fun theRevisionConstantNamesTheTrainList() {
+		val rendered = trains.joinToString(separator = ";")
+		val fingerprint = rendered.fold(0L) { acc, c -> (acc * FINGERPRINT_BASE + c.code) % FINGERPRINT_MODULUS }
+
+		assertThat(PrahaPeakTimetable.REVISION, name = "timetable revision").isEqualTo(PINNED_REVISION)
+		assertThat(fingerprint, name = "fingerprint of revision $PINNED_REVISION").isEqualTo(REVISION_FINGERPRINT)
 	}
 }

@@ -1,0 +1,119 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Goal 9B SP13.2 (Issue #1590): the arrival disturbance of a planned timetable.
+ */
+package cz.vutbr.fit.interlockSim.timetable
+
+import cz.vutbr.fit.interlockSim.sim.PlannedEntry
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.PlannedTrain
+import kotlin.random.Random
+
+/**
+ * How late (or early) each planned train reaches its entry InOut (Issue #1590; seed ruling of #1447):
+ * the timetable is fixed, a traffic seed varies only this. `docs/PRAHA_PEAK_TIMETABLE.md`, section 6,
+ * holds the ranges.
+ */
+sealed interface ArrivalDisturbance {
+	/**
+	 * The lateness of the first [count] trains in train-number order, in whole seconds; negative is
+	 * early. Drawing fewer trains gives a prefix of drawing more.
+	 */
+	fun lateness(count: Int): List<Int>
+
+	/** No disturbance: every train enters at its planned time (section 6, condition 2). */
+	data object None : ArrivalDisturbance {
+		override fun lateness(count: Int): List<Int> = List(count) { 0 }
+	}
+
+	/**
+	 * The normal range (ruling of the railway-civil-engineer, 2026-12-08; estimates, domain practice):
+	 * one draw per train, in train-number order, from one generator seeded with [seed]:
+	 * [EARLY_SHARE] early, uniform on [[EARLY_MIN_SECONDS], 0) s; [ON_TIME_SHARE] uniform on
+	 * [0, [ON_TIME_MAX_SECONDS]] s; the rest uniform on ([ON_TIME_MAX_SECONDS], [LATE_MAX_SECONDS]] s.
+	 * About 89 % are within 5 min (ČD, section 6: 88.8-89.8 %).
+	 */
+	data class Normal(
+		val seed: Long
+	) : ArrivalDisturbance {
+		override fun lateness(count: Int): List<Int> {
+			val random = Random(seed)
+			return List(count) {
+				val band = random.nextDouble()
+				when {
+					band < EARLY_SHARE -> random.nextInt(EARLY_MIN_SECONDS, 0)
+					band < EARLY_SHARE + ON_TIME_SHARE -> random.nextInt(0, ON_TIME_MAX_SECONDS + 1)
+					else -> random.nextInt(ON_TIME_MAX_SECONDS + 1, LATE_MAX_SECONDS + 1)
+				}
+			}
+		}
+	}
+
+	companion object {
+		/** Share of early trains in the normal range. */
+		const val EARLY_SHARE: Double = 0.10
+
+		/** Share of trains 0 to [ON_TIME_MAX_SECONDS] late in the normal range. */
+		const val ON_TIME_SHARE: Double = 0.75
+
+		/** Earliest arrival of the normal range, in seconds (at most one minute early). */
+		const val EARLY_MIN_SECONDS: Int = -60
+
+		/** Upper bound of the on-time band of the normal range, in seconds. */
+		const val ON_TIME_MAX_SECONDS: Int = 180
+
+		/** Latest arrival of the normal range, in seconds. */
+		const val LATE_MAX_SECONDS: Int = 600
+	}
+}
+
+/**
+ * The planned entries of a timetable under an [ArrivalDisturbance] (Issue #1590).
+ */
+object PlannedEntries {
+	/**
+	 * Smallest time between two entries at one entry InOut, in seconds (ruling of the
+	 * railway-civil-engineer, 2026-12-08). The smallest planned spacing of the peak timetable is
+	 * 120 s, so the no-disturbance run is untouched.
+	 */
+	const val MIN_ENTRY_SPACING_SECONDS: Double = 120.0
+
+	/** The entries of [trains] under [disturbance], in entry-second order (a tie by train number). */
+	fun of(
+		trains: List<PlannedTrain>,
+		disturbance: ArrivalDisturbance
+	): List<PlannedEntry> {
+		val byNumber = trains.sortedBy { it.number }
+		return spaced(byNumber, disturbance.lateness(byNumber.size))
+	}
+
+	/**
+	 * Applies [lateness] (one value per train of [trains], in the same order) and then the rules per
+	 * entry InOut: the trains keep their planned order (no overtaking on a line track) and enter at
+	 * least [MIN_ENTRY_SPACING_SECONDS] apart; a train that breaks this moves later; no train enters
+	 * before second 0.
+	 */
+	internal fun spaced(
+		trains: List<PlannedTrain>,
+		lateness: List<Int>
+	): List<PlannedEntry> {
+		require(lateness.size == trains.size) { "One lateness per train: ${lateness.size} for ${trains.size} trains" }
+		val drawn = trains.zip(lateness).toMap()
+		return trains
+			.groupBy { it.entry }
+			.values
+			.flatMap { line ->
+				var previous: Double? = null
+				line.sortedWith(compareBy({ it.arrivalSecond }, { it.number })).map { train ->
+					val earliest = maxOf(0.0, train.arrivalSecond + drawn.getValue(train))
+					val second = previous?.let { maxOf(earliest, it + MIN_ENTRY_SPACING_SECONDS) } ?: earliest
+					previous = second
+					PlannedEntry(train.number, train.entry, train.exit, second, train.departureSecond, train.length)
+				}
+			}.sortedWith(compareBy({ it.entrySecond }, { it.number }))
+	}
+}
