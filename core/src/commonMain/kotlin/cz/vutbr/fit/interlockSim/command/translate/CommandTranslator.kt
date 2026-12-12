@@ -32,8 +32,11 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  *   drain, so O = N = D. The routing thread of #1481 calls it off the simulation thread on the latest
  *   published snapshot.
  * - **Meaning kept.** Today's commands translate with no change of meaning: `ReservePath`, V1
- *   `request_route` and V1 `cancel_route` pass their names through, read no table and raise nothing; only
- *   the translation of a `ReservePath` sets `SetRoute.countsBlockTransition` (ADR part 2 §2.4).
+ *   `request_route` and V1 `cancel_route` pass their names through and raise nothing; only the translation
+ *   of a `ReservePath` sets `SetRoute.countsBlockTransition` (ADR part 2 §2.4). The one exception is a
+ *   `ReservePath` or `request_route` for a train that has not entered (queued, or approved with no front
+ *   section and no route) whose origin is not its entry InOut: it is refused `ORIGIN_NOT_AT_TRAIN_POSITION`
+ *   ([NotEnteredOriginGuard], Issue #1657); that rule reads the table's InOut names.
  *
  * A refused command is recorded with `tick` = N and does not stop the rest of the batch; the drain
  * re-checks every translated command against live state at D (#1465).
@@ -99,20 +102,24 @@ object CommandTranslator {
 			is HighLevelCommand.ApproveTrain -> one(LowLevelCommand.AdmitTrain(command.train, author, parentSeq))
 			is HighLevelCommand.NoOp -> Outcome.Commands(emptyList())
 			is HighLevelCommand.ReservePath ->
-				one(
-					LowLevelCommand.SetRoute(
-						train = command.train,
-						fromName = command.fromSemaphoreName,
-						toName = command.toTargetName,
-						routeKey = null,
-						precondition = null,
-						countsBlockTransition = true,
-						author = author,
-						parentSeq = parentSeq
+				NotEnteredOriginGuard.refusalOf(view, command.train, command.fromSemaphoreName)
+					?: one(
+						LowLevelCommand.SetRoute(
+							train = command.train,
+							fromName = command.fromSemaphoreName,
+							toName = command.toTargetName,
+							routeKey = null,
+							precondition = null,
+							countsBlockTransition = true,
+							author = author,
+							parentSeq = parentSeq
+						)
 					)
-				)
 			is HighLevelCommand.RequestRoute ->
-				one(LowLevelCommand.RequestTrainRoute(command.train, command.fromName, command.toName, author, parentSeq))
+				NotEnteredOriginGuard.refusalOf(view, command.train, command.fromName)
+					?: one(
+						LowLevelCommand.RequestTrainRoute(command.train, command.fromName, command.toName, author, parentSeq)
+					)
 			is HighLevelCommand.CancelTrainRoutes -> one(LowLevelCommand.ReleaseTrainRoutes(command.train, author, parentSeq))
 			is HighLevelCommand.SetRoute ->
 				SetRouteTranslation(view, author, parentSeq).setRoute(command.train, command.target, command.via)

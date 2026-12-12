@@ -226,10 +226,15 @@ interface PathReservationService :
 		 * |---|---|
 		 * | Train on the network (footprint non-empty) | kernel, `RouteCandidateScreen.rejectNonContiguousStart` |
 		 * | Train queued (footprint empty) | tool, `RequestRouteTool.queuedOriginError` (self-disabling, see below) |
+		 * | Train not entered, any command source (scripts, replay too) | translator, `NotEnteredOriginGuard` (#1657) |
 		 * | Any other caller of `reservePath` | no queued-train protection |
 		 *
 		 * The kernel guard is this result. The tool guard is self-disabled with no InOut names or no
-		 * `DispatchLoopSensorPort`.
+		 * `DispatchLoopSensorPort`. The translator guard (Issue #1657) covers a queued train and an approved
+		 * one that has not entered and holds no route: it refuses `ORIGIN_NOT_AT_TRAIN_POSITION` for a
+		 * `ReservePath` or V1 `RequestRoute` whose origin is not the train's entry InOut, so a raw command
+		 * that skipped the tool cannot lock track the train cannot reach. It is inert with no InOuts in the
+		 * route table.
 		 *
 		 * Ruling D8 (2026-10-01, traffic-simulation-expert): the tool layer stays the owner of the
 		 * queued-train half. A train with **no** footprint at all (neither registered nor occupied
