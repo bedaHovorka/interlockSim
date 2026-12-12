@@ -213,4 +213,20 @@ class NextSectionTargetsTest {
 				"which is held right now (up to 120 s). Make no route request for this train this tick."
 		)
 	}
+
+	@Test
+	@DisplayName("a track away from the own exit during the wait for a track toward it gets the track text (#1655)")
+	fun trackAwayFromOwnExitDuringReachingHoldOutGetsTheTrackText() {
+		val holding = train8(s7Available = false).copy(plannedVia = setOf("S7"))
+
+		val denial = NextSectionTargets.refusalDenial(listOf(holding), emptyList(), train, "S_60_4", "S3")
+
+		assertThat(denial?.code).isEqualTo(DenialCode.HOLDING_FOR_OWN_EXIT)
+		assertThat(denial!!.alternatives).isEqualTo(listOf("S6", "S7"))
+		assertThat(denial.detail).isEqualTo(
+			"Train 'Train #2' cannot go from 'S_60_4' to 'S3': it is waiting for a station track from which its " +
+				"own exit is reachable ('S6', 'S7' are held right now), and 'S3' cannot reach it. " +
+				"Make no route request for this train this tick."
+		)
+	}
 }

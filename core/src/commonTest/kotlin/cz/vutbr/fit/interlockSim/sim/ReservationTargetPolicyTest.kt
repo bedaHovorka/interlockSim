@@ -351,8 +351,152 @@ class ReservationTargetPolicyTest {
 		assertThat(input.copy(destinationReachableVia = emptySet()).chosenTargetName()).isEqualTo("S2")
 	}
 
+	// Hold out for a station track that reaches the own exit (Issue #1655, traffic-simulation-expert ruling on #1591,
+	// section 2): a train with a planned station track waits while every candidate from which its own exit is
+	// reachable is busy, instead of the fixed-order fallback onto a track that cannot reach its exit.
+
+	/** One row of the #1655 matrix: the candidates of Praha's north home signal, the plan, and the expected pick. */
+	private data class ReachingRow(
+		val label: String,
+		val candidates: List<CandidateTarget>,
+		val reachable: Set<String>,
+		val planned: Set<String>,
+		val expected: CandidateTarget?,
+		/** Whether the input holds out ([ReservationTargetPolicy.isHoldingOutForReachingTrack]). */
+		val holdsOut: Boolean = false
+	)
+
+	private val reachingRows: List<ReachingRow> =
+		listing().let { busyReaching ->
+			listOf(
+				ReachingRow(
+					"planned empty: the fixed-order fallback as before",
+					busyReaching,
+					reachable = setOf("S12", "S13"),
+					planned = emptySet(),
+					expected = semaphoreCandidate("S11", true)
+				),
+				ReachingRow(
+					"a reaching candidate busy, none free: the train waits",
+					busyReaching,
+					reachable = setOf("S12", "S13"),
+					planned = setOf("S13"),
+					expected = null,
+					holdsOut = true
+				),
+				ReachingRow(
+					"a wrong exit listed first is not taken while the train waits",
+					listOf(inOutCandidate("N-Lib-2", true)) + busyReaching,
+					reachable = setOf("S12", "S13"),
+					planned = setOf("S13"),
+					expected = null,
+					holdsOut = true
+				),
+				ReachingRow(
+					"the planned track busy, another reaching candidate free: it is taken",
+					listing(s12 = true),
+					reachable = setOf("S12", "S13"),
+					planned = setOf("S13"),
+					expected = semaphoreCandidate("S12", true)
+				),
+				ReachingRow(
+					"the planned track free: it is taken",
+					listing(s12 = true, s13 = true),
+					reachable = setOf("S12", "S13"),
+					planned = setOf("S13"),
+					expected = semaphoreCandidate("S13", true)
+				),
+				ReachingRow(
+					"no candidate reaches the exit: the fallback as today",
+					busyReaching,
+					reachable = setOf("S99"),
+					planned = setOf("S99"),
+					expected = semaphoreCandidate("S11", true)
+				),
+				ReachingRow(
+					"the own exit available wins",
+					listOf(inOutCandidate(DESTINATION, true)) + busyReaching,
+					reachable = setOf("S12", "S13"),
+					planned = setOf("S13"),
+					expected = inOutCandidate(DESTINATION, true)
+				),
+				ReachingRow(
+					"every candidate busy: nothing is picked",
+					busyReaching.map { it.copy(available = false) },
+					reachable = setOf("S12", "S13"),
+					planned = setOf("S13"),
+					expected = null,
+					holdsOut = true
+				)
+			)
+		}
+
+	/** The north home signal's three tracks: `S11` cannot reach the own exit, `S12` and `S13` can. */
+	private fun listing(
+		s11: Boolean = true,
+		s12: Boolean = false,
+		s13: Boolean = false
+	) = listOf(semaphoreCandidate("S11", s11), semaphoreCandidate("S12", s12), semaphoreCandidate("S13", s13))
+
+	@Test
+	fun `the reaching-track matrix of Issue 1655 gives the expected pick on every row`() {
+		reachingRows.forEach { row ->
+			assertThat(
+				ReservationTargetPolicy.pick(
+					row.candidates,
+					destinationName = DESTINATION,
+					destinationReachableVia = row.reachable,
+					plannedVia = row.planned
+				),
+				name = row.label
+			).isEqualTo(row.expected)
+		}
+	}
+
+	@Test
+	fun `with no planned track the pick is byte-equal to the pick without a plan on every row`() {
+		reachingRows.forEach { row ->
+			assertThat(
+				ReservationTargetPolicy.pick(
+					row.candidates,
+					destinationName = DESTINATION,
+					destinationReachableVia = row.reachable,
+					plannedVia = emptySet()
+				),
+				name = row.label
+			).isEqualTo(ReservationTargetPolicy.pick(row.candidates, DESTINATION, null, row.reachable))
+		}
+	}
+
+	@Test
+	fun `isHoldingOutForReachingTrack holds on the rows where every reaching track is busy`() {
+		reachingRows.forEach { row ->
+			val input =
+				BlockInputObservation(
+					blockId = "kN-Lib-2",
+					towardSemaphoreName = "S_4_8",
+					state = TrackFacility.State.OCCUPIED,
+					ownerTrainId = "Train #10",
+					isApproachingThisInput = true,
+					pathSetUpTowardThisInput = false,
+					pathAlreadyExtendedBeyond = false,
+					candidateTargets = row.candidates,
+					destinationName = DESTINATION,
+					destinationReachableVia = row.reachable,
+					plannedVia = row.planned
+				)
+			assertThat(ReservationTargetPolicy.isHoldingOutForReachingTrack(input), name = row.label)
+				.isEqualTo(row.holdsOut)
+			assertThat(ReservationTargetPolicy.eligibleTarget(input), name = "eligible: ${row.label}")
+				.isEqualTo(row.expected?.name)
+		}
+	}
+
 	private companion object {
 		/** ShuntingLoop's control step: observations, and hence wait readings, arrive every 2 s of simulation time. */
 		const val CONTROL_TICK_SECONDS: Double = 2.0
+
+		/** The own exit of the #1655 matrix rows. */
+		const val DESTINATION: String = "S-Vrs-3"
 	}
 }

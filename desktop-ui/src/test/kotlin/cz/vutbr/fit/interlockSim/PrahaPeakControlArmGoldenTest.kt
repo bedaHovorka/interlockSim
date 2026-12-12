@@ -245,36 +245,32 @@ class PrahaPeakControlArmGoldenTest : KoinTestBase() {
 
 		/**
 		 * The golden values, one row per run: no disturbance and the seeds 0 to 9 of the normal range, recorded on the
-		 * PR #1652 head 559f10ee. Never re-recorded without a traffic-simulation-expert ruling in the PR that changes
-		 * them (see the class KDoc). Seeds 2 and 5 end early by the 180 s error stop: they stay pinned as they run
-		 * today, so the horizon ruling of #1591 and the leaf that may follow it show their effect here.
+		 * PR #1652 head 559f10ee and re-recorded by Issue #1655 (traffic-simulation-expert ruling on #1591, section 2:
+		 * the steering leaf flips seeds 2 and 5 to natural completion). Never re-recorded without a
+		 * traffic-simulation-expert ruling in the PR that changes them (see the class KDoc). Since #1655 seed 4 ends
+		 * early by the 180 s error stop: train 8 (S-Vin-2 > N-Lib-2) now waits at the south home signal for a track
+		 * toward its exit while both are taken by dwelling trains, instead of leaving by the wrong exit; it stays
+		 * pinned as a labelled tripwire until the owner rules on the horizon (the ruling's conditional owner stop).
 		 */
 		val GOLDEN: List<GoldenRun> =
 			listOf(
 				complete(seed = null),
 				complete(seed = 0),
 				complete(seed = 1),
-				stopped(
-					seed = 2,
-					entered = 19,
-					exited = 15,
-					blockTransitions = 33,
-					deviations = mapOf(12 to "k4"),
-					notStood = setOf(6, 7, 10, 14, 20, 23)
-				),
+				complete(seed = 2),
 				complete(
 					seed = 3,
 					deviations = mapOf(4 to "k6", 6 to "k5", 11 to "k6", 14 to "k2", 20 to "k1", 24 to "k5")
 				),
-				complete(seed = 4, ownInOutExits = 23, classAFallback = 1, deviations = mapOf(8 to "k2")),
 				stopped(
-					seed = 5,
-					entered = 24,
-					exited = 19,
-					blockTransitions = 42,
-					deviations = mapOf(14 to "k4", 20 to "k1"),
-					notStood = setOf(7, 23)
+					seed = 4,
+					entered = 10,
+					exited = 4,
+					blockTransitions = 13,
+					deviations = emptyMap(),
+					notStood = setOf(4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 19, 20, 21, 23, 24)
 				),
+				complete(seed = 5, deviations = mapOf(14 to "k2", 20 to "k1")),
 				complete(seed = 6),
 				complete(seed = 7, deviations = mapOf(2 to "k6", 3 to "k6")),
 				complete(seed = 8),

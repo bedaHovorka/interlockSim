@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.OriginFacts
@@ -446,5 +447,44 @@ class RouteRequestAdmissionTest {
 
 		assertThat(refusal!!.pick).isNull()
 		assertThat(refusal.denial.alternatives).isEqualTo(listOf("S2", "S3", "S6", "S7"))
+	}
+
+	// Issue #1655 (traffic-simulation-expert ruling on #1591, section 2): while a planned train holds out for a station
+	// track that reaches its own exit (every such track busy), a request to a track that cannot reach it is refused
+	// with the WAIT code HOLDING_FOR_OWN_EXIT, so the request guard and the pick read one predicate.
+
+	/** Train #8 at `S_60_4` with planned track `S7`; `S6` and `S7` reach its exit, both busy. */
+	private fun plannedHoldingInput(plannedVia: Set<String> = setOf("S7")) =
+		train8Input(x(s6 = false, s7 = false)).copy(plannedVia = plannedVia)
+
+	@Test
+	fun `case 7 - a track that cannot reach the own exit is refused while the planned train waits for one that can`() {
+		val input = plannedHoldingInput()
+
+		val refusal = admits(input, to = "S3")
+
+		assertThat(refusal?.denial?.code, name = "code").isEqualTo(DenialCode.HOLDING_FOR_OWN_EXIT)
+		val denial = refusal!!.denial
+		assertThat(denial.code.denialClass, name = "class").isEqualTo(DenialClass.WAIT)
+		assertThat(refusal.pick, name = "pick").isNull()
+		assertThat(refusal.heldForReachingTrack, name = "held for a reaching track").isTrue()
+		assertThat(refusal.denial.alternatives, name = "alternatives").isEqualTo(listOf("S6", "S7"))
+		assertThat(refusal.denial.detail, name = "detail").contains("N-Lib-2")
+		assertThat(ReservationTargetPolicy.eligibleTarget(input), name = "pick").isNull()
+		assertThat(admits(input, to = "S2"), name = "S2").isNotNull()
+	}
+
+	@Test
+	fun `case 7 - a busy track that reaches the own exit is admitted for the kernel to answer`() {
+		assertThat(admits(plannedHoldingInput(), to = "S6")).isNull()
+		assertThat(admits(plannedHoldingInput(), to = "S7")).isNull()
+	}
+
+	@Test
+	fun `case 7 - a train without a planned track keeps the case 2 verdict`() {
+		val input = plannedHoldingInput(plannedVia = emptySet())
+
+		assertThat(admits(input, to = "S3")).isNull()
+		assertThat(ReservationTargetPolicy.eligibleTarget(input)).isEqualTo("S3")
 	}
 }

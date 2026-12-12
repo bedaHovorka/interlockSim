@@ -216,9 +216,11 @@ data class BlockInputObservation(
 	 * How long, in simulation seconds, [ownerTrainId] has waited at this input for [destinationName]
 	 * (Issue #1299): set only while that exit is listed in [candidateTargets] but not available
 	 * ([ReservationTargetPolicy.isWaitingForOwnExit]) — `0.0` on the first such tick, then the time
-	 * since it — and `null` otherwise. The shell keeps the clock, so every dispatcher arm reads the
-	 * same wait. [ReservationTargetPolicy.pick] holds out for the own exit while the wait is below
-	 * [ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS]; `null` keeps the immediate fallback.
+	 * since it — and `null` otherwise, also while [ownerAwaitsPlannedDeparture] (Issue #1655: dwell time does not
+	 * count, so the wait starts from `0.0` at the ready second). The shell keeps the clock, so every
+	 * dispatcher arm reads the same wait. [ReservationTargetPolicy.pick] holds out for the own exit
+	 * while the wait is below [ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS]; `null` keeps the
+	 * immediate fallback.
 	 */
 	val destinationWaitSeconds: Double? = null,
 	/**
