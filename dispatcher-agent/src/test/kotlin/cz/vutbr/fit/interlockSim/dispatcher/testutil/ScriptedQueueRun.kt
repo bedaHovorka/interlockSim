@@ -46,6 +46,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
@@ -60,7 +61,8 @@ import java.util.IdentityHashMap
 /**
  * What [runScriptedThroughQueue] returns: the loop, the frozen run snapshot, the railway outcome, the
  * number of control ticks the planner was called on, the simulated time the run ended at and the run's
- * orphan-reservation sweeper (Issue #1584), whose counters the SP6 proof reads.
+ * orphan-reservation sweeper (Issue #1584), whose counters the SP6 proof reads, and [sweeperReleaseCalls], the
+ * `releaseRouteDetailed` calls that sweeper made (the spy of ruling R38: the proof asserts it never called).
  */
 class ScriptedQueueRun(
 	val loop: ShuntingLoop,
@@ -68,7 +70,8 @@ class ScriptedQueueRun(
 	val railwayOutcome: ScriptedRailwayOutcome,
 	val controlTicks: Long,
 	val runEndTime: Double?,
-	val sweeper: OrphanReservationSweeper?
+	val sweeper: OrphanReservationSweeper?,
+	val sweeperReleaseCalls: Int = 0
 )
 
 /**
@@ -106,6 +109,8 @@ class ScriptedQueueRun(
  *   sweeps after the applier's control step, inside the idle-work step, so the sweeper rows C4-C6 can act and
  *   are read at the run end like production's. [wireSweeper] `false` leaves it out, for a test that isolates a
  *   kernel automatic the sweeper would otherwise act on first;
+ * - a [ScriptedStepObserver] sees the step's phases (start, every commit, apply end, sweep, end), so the SP6 proof
+ *   can tell which command or sweep a state change belongs to (Issue #1584, PR 2);
  * - the run watchdog's idle-work trigger is armed around the step (Issue #1485, ruling R8: the CI twin of
  *   an LLM run arms it), with [idleBoundSimSeconds] as its bound; a run it ends is recorded as
  *   [RunEndCause.DISPATCHER_IDLE].
@@ -116,7 +121,8 @@ fun runScriptedThroughQueue(
 	endTime: Long,
 	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
 	commitObserver: (CommandCommit) -> Unit = {},
-	wireSweeper: Boolean = true
+	wireSweeper: Boolean = true,
+	stepObserver: ScriptedStepObserver = ScriptedStepObserver.NONE
 ): ScriptedQueueRun =
 	wireScriptedThroughQueue(
 		context,
@@ -124,7 +130,8 @@ fun runScriptedThroughQueue(
 		endTime,
 		idleBoundSimSeconds,
 		commitObserver = commitObserver,
-		wireSweeper = wireSweeper
+		wireSweeper = wireSweeper,
+		stepObserver = stepObserver
 	).run()
 
 /**
@@ -140,7 +147,8 @@ fun wireScriptedThroughQueue(
 	watchdog: IdleWorkWatchdog =
 		IdleWorkWatchdog(IdleWorkWatchdog.boundFor(idleBoundSimSeconds, longestPlannedDwellSeconds = 0.0)),
 	commitObserver: (CommandCommit) -> Unit = {},
-	wireSweeper: Boolean = true
+	wireSweeper: Boolean = true,
+	stepObserver: ScriptedStepObserver = ScriptedStepObserver.NONE
 ): ScriptedWiring {
 	context.getInOuts()
 	val loop = ShuntingLoop(context, endTime)
@@ -155,14 +163,59 @@ fun wireScriptedThroughQueue(
 			actuator,
 			buildRouteTable(context),
 			IdleWorkWatchdogStep.commandSink(watchdog, recorder::onActionOutcome),
-			commitObserver
+			{ commit ->
+				stepObserver.onCommit(commit)
+				commitObserver(commit)
+			}
 		)
-	val sweeper = if (wireSweeper) scriptedSweeper(context, loop, perception, actuator) else null
-	val step = ScriptedControlStep(planner, loop, recorder, applier, sweeper)
+	val sweeperActuator = ReleaseCountingActuator(actuator)
+	val sweeper = if (wireSweeper) scriptedSweeper(context, loop, perception, sweeperActuator) else null
+	val step = ScriptedControlStep(planner, loop, recorder, applier, sweeper, stepObserver)
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener = IdleWorkWatchdogStep(step, loop::hasActionableWork, context, watchdog)
 	context.setMainProcess(loop)
-	return ScriptedWiring(context, loop, recorder, step, watchdog, sweeper)
+	return ScriptedWiring(context, loop, recorder, step, watchdog, sweeper, sweeperActuator)
+}
+
+/**
+ * The phases of one scripted control step (Issue #1584, PR 2), all on the simulation thread: [onStepStart] before
+ * the planner, [onCommit] right after each drained command is carried out, [onApplyEnd] after the drain,
+ * [onSweepStart] and [onSweepEnd] around the sweeper (only when one is wired) and [onStepEnd] last. The SP6 proof's
+ * record of the excluded automatics reads them to tie each state change to the command or sweep it belongs to.
+ */
+interface ScriptedStepObserver {
+	fun onStepStart(tick: Long) {}
+
+	fun onCommit(commit: CommandCommit) {}
+
+	fun onApplyEnd() {}
+
+	fun onSweepStart() {}
+
+	fun onSweepEnd() {}
+
+	fun onStepEnd(tick: Long) {}
+
+	companion object {
+		/** Observes nothing. */
+		val NONE: ScriptedStepObserver = object : ScriptedStepObserver {}
+	}
+}
+
+/**
+ * The sweeper's actuator in the twin: [delegate], with its `releaseRouteDetailed` calls counted (the spy of ruling
+ * R38, Issue #1584: the proof asserts that the sweeper never called it).
+ */
+internal class ReleaseCountingActuator(
+	private val delegate: NetworkActuatorPort
+) : NetworkActuatorPort by delegate {
+	var releaseCalls: Int = 0
+		private set
+
+	override fun releaseRouteDetailed(trainName: String): RouteRelease {
+		releaseCalls++
+		return delegate.releaseRouteDetailed(trainName)
+	}
 }
 
 /**
@@ -195,7 +248,8 @@ class ScriptedWiring internal constructor(
 	private val recorder: DispatcherRunRecorder,
 	private val step: ScriptedControlStep,
 	val watchdog: IdleWorkWatchdog,
-	val sweeper: OrphanReservationSweeper?
+	val sweeper: OrphanReservationSweeper?,
+	private val sweeperActuator: ReleaseCountingActuator
 ) {
 	/** Runs the context once; a run the idle-work watchdog ends is recorded as [RunEndCause.DISPATCHER_IDLE]. */
 	fun run(): ScriptedQueueRun {
@@ -216,7 +270,8 @@ class ScriptedWiring internal constructor(
 			railwayOutcome = context.scriptedRailwayOutcome(),
 			controlTicks = step.controlTicks,
 			runEndTime = context.lastRunEndTime,
-			sweeper = sweeper
+			sweeper = sweeper,
+			sweeperReleaseCalls = sweeperActuator.releaseCalls
 		)
 	}
 }
@@ -285,7 +340,8 @@ internal class ScriptedControlStep(
 	private val loop: ShuntingLoop,
 	private val recorder: DispatcherRunRecorder,
 	private val applier: DispatchDecisionApplier,
-	private val sweeper: OrphanReservationSweeper? = null
+	private val sweeper: OrphanReservationSweeper? = null,
+	private val observer: ScriptedStepObserver = ScriptedStepObserver.NONE
 ) : ControlStepListener {
 	/** The control ticks the planner was called on. */
 	var controlTicks: Long = 0L
@@ -293,13 +349,20 @@ internal class ScriptedControlStep(
 
 	override fun onControlStep() {
 		val observation = loop.latestDispatchLoopSnapshot()
+		observer.onStepStart(observation.tick)
 		val commands = planner.commandsAt(observation)
 		requireDistinctCommandReferences(commands, planner.name, observation.tick)
 		recorder.onTick(TickRecord(scriptedTickOutcome(commands), simTime = observation.snapshot.simTime))
 		controlTicks++
 		// The tick index the queue's correlation cycle gave before #1480: one cycle per control step.
 		applier.applyCommands(commands, ActionAuthor.LLM, "script ${planner.name}", tickIndex = controlTicks)
-		sweeper?.sweep()
+		observer.onApplyEnd()
+		sweeper?.let {
+			observer.onSweepStart()
+			it.sweep()
+			observer.onSweepEnd()
+		}
+		observer.onStepEnd(observation.tick)
 	}
 }
 

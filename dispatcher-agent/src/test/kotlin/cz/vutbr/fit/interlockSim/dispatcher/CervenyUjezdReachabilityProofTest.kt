@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.containsAtLeast
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -23,6 +24,8 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.context.navigation.buildConflictingRoutesView
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
@@ -31,8 +34,16 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ExitPassBars
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.ExcludedAutomaticsRecord
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.ExcludedAutomaticsRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.ExcludedEvent
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.ExcludedRow
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.Predecessor
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.ScriptedQueueRun
-import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.wireScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.ports.ConflictingRoutesView
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.GeneratedTrains
 import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
@@ -43,53 +54,89 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
- * The R6 reachability proof on `cervenyUjezd`, PR 1 of Issue #1584 (Goal 9B SP6.1): the scripted perfect dispatcher
+ * The R6 reachability proof on `cervenyUjezd`, Issue #1584 (Goal 9B SP6.1): the scripted perfect dispatcher
  * ([ScriptedPlannerScripts.cervenyUjezdPerfect]) writes every command, with author `LLM`, on the inline scripted
- * twin ([runScriptedThroughQueue], O = N = D) with the `OrphanReservationSweeper` wired as in production. If this
+ * twin ([wireScriptedThroughQueue], O = N = D) with the `OrphanReservationSweeper` wired as in production. If this
  * run is not clean, no LLM can pass the R6 bar on this station.
  *
- * The clauses of ADR part 1b §1b.6 this PR proves:
+ * All four clauses of ADR part 1b §1b.6:
  * - the run ends by natural completion, is clean by [CleanRunRule], and every [CountedAutomatic] row (C1–C14) is 0;
- * - `phantomReleaseCount == 0` and `phantomActCount == 0` on the wired sweeper;
+ * - every excluded automatic E1–E9 is recorded with its predecessor ([ExcludedAutomaticsRecorder], PR 2), and an
+ *   event with a missing predecessor fails the proof;
+ * - `phantomReleaseCount == 0` and `phantomActCount == 0` on the wired sweeper, which never called
+ *   `releaseRouteDetailed` (R38);
  * - `EntryProbeSingleTargetTest` (`:core`) is green: it runs in the same gate.
+ *
+ * PR 2 adds the per-section E2 check and the no-residue check (ADR part 1b O2) for every exited train, and the R40
+ * (1) assertion after the drain of every control step, read through the public view of #1592: the perfect script
+ * never makes a not-enforced conflicting pair live at once, and the control arm's rule without that guard does.
  *
  * The exit floor is the ruling of 2026-12-08: the horizon is 600 simulated seconds and the bar is the
  * [ExitPassBars] entry of `cervenyUjezd`, written here before the script was tuned. That bar was measured on the
- * rule-based control arm, which may set the scissors pairs of limitation B6 (conflicting-routes rows not enforced,
- * Goal 4 issue #1540).
+ * rule-based control arm, which sets the scissors pairs of limitation B6 (conflicting-routes rows not enforced,
+ * Goal 4 issue #1540); the guarded perfect script still exits all 19 trains.
  *
- * The record of the excluded automatics E1–E9, the per-section E2 check and the R40 (1) assertion are PR 2 of
- * #1584. Deterministic: simulated time only, no wall clock, no Ollama.
+ * Deterministic: simulated time only, no wall clock, no Ollama.
  *
  * @since Issue #1584 (Goal 9B SP6.1)
  */
 @Tag("integration-test")
 @DisplayName("R6 reachability proof: the scripted perfect dispatcher runs cervenyUjezd clean (Issue #1584)")
 class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
-	/** One scripted run on a fresh `cervenyUjezd` context, with every command the drain committed. */
+	/**
+	 * One scripted run on a fresh `cervenyUjezd` context, with every command the drain committed and the record of
+	 * the excluded automatics (PR 2).
+	 */
 	private class ProofRun(
 		val run: ScriptedQueueRun,
-		val commits: List<CommandCommit>
+		val commits: List<CommandCommit>,
+		val record: ExcludedAutomaticsRecord
 	)
 
-	private fun run(planner: ScriptedPlanner): ProofRun {
+	/** The tables the perfect script reads, built at wiring on the run's own context (R40 (1)). */
+	private class Tables(
+		val routeTable: RouteTable,
+		val conflicts: ConflictingRoutesView
+	)
+
+	private fun run(planner: (Tables) -> ScriptedPlanner): ProofRun {
+		val context = TestFixtures.newCervenyUjezdSimulationContext().tracked()
+		context.getInOuts()
+		val tables = Tables(buildRouteTable(context), buildConflictingRoutesView(context))
 		val commits = mutableListOf<CommandCommit>()
-		val run =
-			runScriptedThroughQueue(
-				context = TestFixtures.newCervenyUjezdSimulationContext().tracked(),
-				planner = planner,
+		var loop: ShuntingLoop? = null
+		val recorder =
+			ExcludedAutomaticsRecorder(
+				context,
+				admitted = { checkNotNull(loop).getApprovedTrains().map { it.name } },
+				conflictingRoutes = tables.conflicts
+			).attach()
+		val wiring =
+			wireScriptedThroughQueue(
+				context = context,
+				planner = planner(tables),
 				endTime = HORIZON_SECONDS,
-				commitObserver = { commits += it }
+				commitObserver = { commits += it },
+				stepObserver = recorder
 			)
-		return ProofRun(run, commits)
+		loop = wiring.loop
+		val run = wiring.run()
+		return ProofRun(run, commits, recorder.record())
 	}
+
+	/** The perfect script on [tables]. */
+	private fun perfect(tables: Tables): ScriptedPlanner =
+		ScriptedPlannerScripts.cervenyUjezdPerfect(tables.routeTable, tables.conflicts)
 
 	/**
 	 * A planner that runs the perfect script and records each tick's commands by train ordinal into [into], so a
 	 * second run can replay them as a fixed list and two runs can be compared although their train names differ.
 	 */
-	private fun recordingPerfectScript(into: MutableMap<Long, List<ScriptedCommand>>): ScriptedPlanner {
-		val perfect = ScriptedPlannerScripts.cervenyUjezdPerfect()
+	private fun recordingPerfectScript(
+		tables: Tables,
+		into: MutableMap<Long, List<ScriptedCommand>>
+	): ScriptedPlanner {
+		val perfect = perfect(tables)
 		return ScriptedPlanner.ruleDriven(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT) { observation, trains ->
 			perfect.commandsAt(observation).also { commands ->
 				if (commands.isNotEmpty()) into[observation.tick] = commands.map { it.byOrdinal(trains) }
@@ -99,7 +146,7 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the perfect script runs cervenyUjezd to natural completion, clean, with every counted automatic at zero`() {
-		val proof = run(ScriptedPlannerScripts.cervenyUjezdPerfect())
+		val proof = run(::perfect)
 		val snapshot = proof.run.snapshot
 
 		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.NATURAL_COMPLETION)
@@ -127,7 +174,7 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 		assertThat(HORIZON_SECONDS, name = "horizon").isEqualTo(ExitPassBars.CONTROL_ARM_HORIZON_SECONDS.toLong())
 		val bar = checkNotNull(ExitPassBars.barFor(ExampleNames.CERVENY_UJEZD)) { "cervenyUjezd has an exit bar" }
 
-		val outcome = run(ScriptedPlannerScripts.cervenyUjezdPerfect()).run.snapshot.railwayOutcome
+		val outcome = run(::perfect).run.snapshot.railwayOutcome
 		val exitsByOwnInOut = checkNotNull(outcome.trainsExited) - checkNotNull(outcome.wrongExits)
 
 		assertThat(exitsByOwnInOut, name = "exits by the timetabled InOut").isGreaterThanOrEqualTo(bar)
@@ -135,19 +182,97 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the wired sweeper swept every control step and reclaimed no phantom route`() {
-		val run = run(ScriptedPlannerScripts.cervenyUjezdPerfect()).run
+		val run = run(::perfect).run
 		val sweeper = checkNotNull(run.sweeper) { "The proof runs with the sweeper wired" }
 
 		// Clause 3 of §1b.6. The sweep count shows the sweeper ran, so the zeros are not those of an unwired one.
 		assertThat(sweeper.sweepCount, name = "sweeps").isEqualTo(run.controlTicks)
 		assertThat(sweeper.phantomReleaseCount, name = "phantomReleaseCount").isZero()
 		assertThat(sweeper.phantomActCount, name = "phantomActCount").isZero()
+		// R38 (ruling of 2026-12-12): the spy on the sweeper's actuator shows it never asked for a release, so no
+		// refusal can hide behind the zeros either.
+		assertThat(run.sweeperReleaseCalls, name = "releaseRouteDetailed calls of the sweeper").isZero()
+	}
+
+	@Test
+	fun `every excluded automatic E1-E9 of the run is recorded with a chained predecessor`() {
+		val record = run(::perfect).record
+
+		// Clause 2 of §1b.6. The record is a list the test reads, never log text.
+		assertThat(record.events, name = "excluded automatics").isNotEmpty()
+		assertThat(record.chainViolations(), name = "events without a chained predecessor").isEmpty()
+		assertThat(record.unchained, name = "state changes no command and no E-row explains").isEmpty()
+		// The rows the perfect run exercises: release on passage, signal drops, switch claims with their release
+		// and every admitted train's entry probe.
+		for (row in listOf(ExcludedRow.E1, ExcludedRow.E3, ExcludedRow.E4, ExcludedRow.E9)) {
+			assertThat(record.eventsOf(row), name = "$row events").isNotEmpty()
+		}
+		assertThat(record.eventsOf(ExcludedRow.E7), name = "E7 events (the script holds no train)").isEmpty()
+	}
+
+	@Test
+	fun `an excluded automatic whose predecessor is missing fails the proof`() {
+		val record = run(::perfect).record
+		val firstProbe = record.eventsOf(ExcludedRow.E9).first()
+		val admission = firstProbe.predecessor as Predecessor.Command
+
+		// The first train's entry probe names its approve_train. Without that command in the run, the probe and
+		// every event chained to it through the grant have no predecessor, and the proof fails.
+		val violations = record.chainViolations(record.withoutCommand(admission))
+		assertThat(violations, name = "violations without the first admission").isNotEmpty()
+		assertThat(violations.first(), name = "first violation").contains("E9")
+
+		// An event recorded with no predecessor at all fails the same check.
+		val orphan =
+			ExcludedAutomaticsRecord(
+				events = listOf(ExcludedEvent(0, ExcludedRow.E1, 1.0, "Train #1", "(0,0)-(1,0)", predecessor = null)),
+				llmCommands = emptySet(),
+				unchained = emptyList(),
+				e2OutsideRoute = emptyList(),
+				residue = emptyList(),
+				tornDown = emptySet(),
+				notEnforcedLive = emptyList(),
+				steps = 1
+			)
+		assertThat(orphan.chainViolations(), name = "violations of an event without predecessor").isNotEmpty()
+	}
+
+	@Test
+	fun `every exited train frees only its travelled route at exit and leaves no residue`() {
+		val proof = run(::perfect)
+		val record = proof.record
+
+		// ADR part 1b O2 and the per-section E2 check of §1b.6.
+		assertThat(record.e2OutsideRoute, name = "E2 releases outside the travelled route").isEmpty()
+		assertThat(record.residue, name = "sections or switch claims held after the exit").isEmpty()
+		// The no-residue check ran for every train that exited, so its empty list covers them all.
+		val exited = checkNotNull(proof.run.snapshot.railwayOutcome.trainsExited)
+		assertThat(record.tornDown.size.toLong(), name = "exited trains checked after their teardown").isEqualTo(exited)
+	}
+
+	@Test
+	fun `no not-enforced conflicting pair is live after the drain of any control step`() {
+		val proof = run(::perfect)
+
+		// R40 (1), read through the public view of #1592 (ConflictingRoutePair.enforced == false).
+		assertThat(proof.record.steps, name = "control steps checked").isEqualTo(proof.run.controlTicks)
+		assertThat(proof.record.notEnforcedLive, name = "not-enforced pairs live at once").isEmpty()
+	}
+
+	@Test
+	fun `the R40 assertion fails for a script that sets a not-enforced pair`() {
+		// The control arm's rule without the guard sets the scissors pair homeW1->e32 | homeW2->e31 at once.
+		val record = run { ScriptedPlannerScripts.cervenyUjezdControlRule() }.record
+
+		assertThat(record.notEnforcedLive, name = "not-enforced pairs live at once").isNotEmpty()
+		assertThat(record.notEnforcedLive.joinToString("\n"), name = "the scissors pair")
+			.contains("homeW1→e32[vW1:BRANCH,vW4:BRANCH,vW6:MAIN]|homeW2→e31[vW2:BRANCH,vW3:BRANCH,vW5:MAIN]")
 	}
 
 	@Test
 	fun `the run holds no RenewRoute command`() {
 		val recorded = mutableMapOf<Long, List<ScriptedCommand>>()
-		val proof = run(recordingPerfectScript(recorded))
+		val proof = run { recordingPerfectScript(it, recorded) }
 
 		assertThat(recorded, name = "scripted ticks").isNotEmpty()
 		assertThat(proof.commits.filter { it.command is LowLevelCommand.RenewRoute }, name = "renewals").isEmpty()
@@ -158,8 +283,8 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 	fun `two runs are byte-equal in railway outcome and in the commands written`() {
 		val firstCommands = mutableMapOf<Long, List<ScriptedCommand>>()
 		val secondCommands = mutableMapOf<Long, List<ScriptedCommand>>()
-		val first = run(recordingPerfectScript(firstCommands)).run
-		val second = run(recordingPerfectScript(secondCommands)).run
+		val first = run { recordingPerfectScript(it, firstCommands) }.run
+		val second = run { recordingPerfectScript(it, secondCommands) }.run
 
 		assertThat(second.snapshot.railwayOutcome.withoutWallClock(), name = "railway outcome")
 			.isEqualTo(first.snapshot.railwayOutcome.withoutWallClock())
@@ -171,9 +296,9 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 	@Test
 	fun `the same script with one command removed is not clean`() {
 		val recorded = mutableMapOf<Long, List<ScriptedCommand>>()
-		run(recordingPerfectScript(recorded))
+		run { recordingPerfectScript(it, recorded) }
 		// The replay of the recorded commands is the perfect run again: the fixed list is the script, unrolled.
-		val replay = run(ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, recorded)).run
+		val replay = run { ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, recorded) }.run
 		assertThat(CleanRunRule.violations(replay.snapshot), name = "violations of the full replay").isEmpty()
 
 		// Remove the admission of the first train and keep everything else: the route set for it at its entry is
@@ -186,7 +311,7 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 				}
 		val withoutAdmission =
 			recorded.mapValues { (tick, commands) -> if (tick == admissionTick) commands - admission else commands }
-		val broken = run(ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, withoutAdmission)).run
+		val broken = run { ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, withoutAdmission) }.run
 
 		// The route set at the entry for the train that was never admitted stays un-entered: the kernel's TTL
 		// releases the whole holding (row C1), an EXPIRY act no LLM command preceded.
