@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.runSampled
+import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.junit.jupiter.api.DisplayName
@@ -83,7 +84,8 @@ class PrahaLowTrafficRunTest : KoinTestBase() {
 
 		var wrongOutReports = 0
 		val startMs = System.currentTimeMillis()
-		runSampled(ctx) { message ->
+		// Issue #1585: the lock-stepped console arm needs its dispatcher runtime started around the run.
+		runSampled(ctx, run = { it.runWithItsDispatcher() }) { message ->
 			if (message?.endsWith(WRONG_OUT_SUFFIX) == true) wrongOutReports++
 		}
 		val wallMs = System.currentTimeMillis() - startMs

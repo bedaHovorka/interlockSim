@@ -157,6 +157,41 @@ class DispatcherRuntimeTest {
 	}
 
 	@Test
+	@Timeout(value = GUARD_SECONDS, unit = TimeUnit.SECONDS)
+	fun `a lock-step control step of a runtime never started fails instead of waiting`() {
+		val runtime = DispatcherRuntime(RecordingThreads())
+		runtime.install(controlStepBarrier = Semaphore(0)) { error("must not run") }
+
+		assertFailure { runtime.awaitControlStep() }.isInstanceOf(IllegalStateException::class)
+	}
+
+	@Test
+	@Timeout(value = GUARD_SECONDS, unit = TimeUnit.SECONDS)
+	fun `a lock-step control step of a running runtime waits for the driver's cycle`() {
+		val threads = RecordingThreads()
+		val runtime = DispatcherRuntime(threads)
+		val barrier = Semaphore(0)
+		runtime.install(controlStepBarrier = barrier) {
+			barrier.release()
+			awaitCancellation()
+		}
+		runtime.start()
+
+		runtime.awaitControlStep()
+
+		runtime.stop()
+		threads.joinAll()
+	}
+
+	@Test
+	fun `a control step without a lock-step barrier never waits, started or not`() {
+		val runtime = DispatcherRuntime(RecordingThreads())
+		runtime.install {}
+
+		runtime.awaitControlStep()
+	}
+
+	@Test
 	fun `the runtime brackets the driver with a routing run and stops the routing thread when it ends`() {
 		RoutingHarness().use { harness ->
 			val threads = RecordingThreads()
