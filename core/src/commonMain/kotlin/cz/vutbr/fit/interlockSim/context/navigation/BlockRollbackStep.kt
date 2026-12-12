@@ -20,6 +20,11 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
  * rollback in [CandidateCommitter] (through [RouteReleaser.rollbackBlock]) and the bypass rollback that
  * stays in [DefaultPathReservationService].
  *
+ * [DefaultPathReservationService] does not implement it: it holds one as the internal
+ * [DefaultPathReservationService.blockRollbackStep], because an override of an internal interface member
+ * would stay public in that public class (Issue #1546, the same reason as [RunEndContentionFlush];
+ * `RollbackBlockReachTest` pins it).
+ *
  * @since Issue #961
  */
 internal fun interface BlockRollbackStep {

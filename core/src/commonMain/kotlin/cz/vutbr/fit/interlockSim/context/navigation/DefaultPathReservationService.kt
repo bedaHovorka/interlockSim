@@ -96,8 +96,7 @@ class DefaultPathReservationService(
 	private val reservationTtlSimSeconds: Double = DEFAULT_RESERVATION_TTL_SIM_SECONDS,
 	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null
 ) : PathReservationService,
-	ReservationTargetQuery,
-	BlockRollbackStep {
+	ReservationTargetQuery {
 	companion object {
 		/**
 		 * Default reservation TTL, in simulated seconds (Issue #1174).
@@ -1131,7 +1130,7 @@ class DefaultPathReservationService(
 
 	/**
 	 * Release the blocks of a bypass-rollback candidate (the wrongly reserved path that did not
-	 * use the required next block). Each block goes through [rollbackBlock], like
+	 * use the required next block). Each block goes through [BlockRollbackStep.rollbackBlock], like
 	 * [CandidateCommitter.rollbackUnconfigurableCandidate]'s: `cancelPathSetup` from the block's own
 	 * `reservedFrom` (not the caller's `start`) under a try, then the registry entry, the approach-lock
 	 * deferral and any stale switch lock. Unlike that rollback, each block that leaves the registry
@@ -1148,8 +1147,8 @@ class DefaultPathReservationService(
 	 *
 	 * [routeId] is the route the candidate's commit opened (`ReservationResult.Success.routeId`); it is
 	 * withdrawn before any block is freed, so the rolled-back try uses no route id (Issue #1469). A block
-	 * that [rollbackBlock] cannot free stays owned by the train but in no route (a pre-existing failure
-	 * mode; `PlanningSnapshotLiveComparator` reports such a block as "in no route").
+	 * that [BlockRollbackStep.rollbackBlock] cannot free stays owned by the train but in no route (a
+	 * pre-existing failure mode; `PlanningSnapshotLiveComparator` reports such a block as "in no route").
 	 */
 	private fun releaseBypassRollbackBlocks(
 		trainId: String,
@@ -1173,7 +1172,7 @@ class DefaultPathReservationService(
 			// Unlike every other rollback, this candidate's reservePath SUCCEEDED and announced each
 			// new block as reserved, so each block it rolls back is announced as released, exactly
 			// once, or the event-driven reservation counters never return to zero (Issue #961, #1081).
-			if (rollbackBlock(trainId, block)) {
+			if (blockRollbackStep.rollbackBlock(trainId, block)) {
 				emitBlockReleased(block, trainId, simTime)
 			}
 		}
@@ -1450,10 +1449,14 @@ class DefaultPathReservationService(
 		block: DynamicTrackBlock
 	): Boolean = releaser.releaseBlock(trainId, block)
 
-	override fun rollbackBlock(
-		trainId: String,
-		block: DynamicTrackBlock
-	): Boolean = releaser.rollbackBlock(trainId, block)
+	/**
+	 * The rollback-only per-block step, delegating to [RouteReleaser.rollbackBlock] (Issue #961). A held
+	 * `internal` value, not an implemented interface: an override of the internal [BlockRollbackStep]
+	 * member would stay public in this public class, and a cast would reach it from any module
+	 * (Issue #1546, the same leak #1460 closed for [runEndContentionFlush]). Its in-class reader is the
+	 * bypass rollback ([releaseBypassRollbackBlocks]); [CandidateCommitter] calls the releaser directly.
+	 */
+	internal val blockRollbackStep: BlockRollbackStep = BlockRollbackStep(releaser::rollbackBlock)
 
 	/**
 	 * See [PathReservationService.resetSemaphoresForReleasedBlocks]; delegates to
