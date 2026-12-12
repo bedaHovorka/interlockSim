@@ -870,17 +870,49 @@ internal class RouteReleaser(
 		trainId: String,
 		block: DynamicTrackBlock
 	): Boolean {
-		val released = registry.unregisterBlock(trainId, block)
-		if (released) {
-			approachLockDeferredUntil.remove(block)
-			forgetUntrimmableIfUnregistered(trainId)
-			// Issue #1065, #1103: the registry reclaimed every now-stale switch claim at the block's
-			// ends inside unregisterBlock, BEFORE this event, so a throwing release listener cannot
-			// skip it (PR #1115 review) and no release path -- this funnel, rollbackBlock, or a direct
-			// registry call -- is left out.
-			emitBlockReleased(block, trainId, currentSimulationTime())
-		}
+		val ownedBefore = registry.getOwner(block) == trainId
+		val released =
+			try {
+				registry.unregisterBlock(trainId, block)
+			} catch (e: Exception) {
+				rethrowProcessControl(e)
+				// Issue #1623: unregisterBlock drops the ownership first; only a later step can throw (the
+				// route store's bookkeeping). The block is FREE and unowned then -- never FREE and registered --
+				// so its drop is finished here: the deferral entry goes and the release is announced. The
+				// failure still reaches the caller, which contains and logs it.
+				if (ownedBefore && registry.getOwner(block) == null) finishDropAfter(e, trainId, block)
+				throw e
+			}
+		if (released) finishDrop(trainId, block)
 		return released
+	}
+
+	/** [finishDrop] after [failure] of a step that followed the ownership drop; a second failure is suppressed there. */
+	private fun finishDropAfter(
+		failure: Exception,
+		trainId: String,
+		block: DynamicTrackBlock
+	) {
+		try {
+			finishDrop(trainId, block)
+		} catch (later: Exception) {
+			rethrowProcessControl(later)
+			failure.addSuppressed(later)
+		}
+	}
+
+	/** The bookkeeping and the announcement of a block [dropFreedBlock] removed from the registry. */
+	private fun finishDrop(
+		trainId: String,
+		block: DynamicTrackBlock
+	) {
+		approachLockDeferredUntil.remove(block)
+		forgetUntrimmableIfUnregistered(trainId)
+		// Issue #1065, #1103: the registry reclaimed every now-stale switch claim at the block's
+		// ends inside unregisterBlock, BEFORE this event, so a throwing release listener cannot
+		// skip it (PR #1115 review) and no release path -- this funnel, rollbackBlock, or a direct
+		// registry call -- is left out.
+		emitBlockReleased(block, trainId, currentSimulationTime())
 	}
 
 	/**
