@@ -118,7 +118,11 @@ class ExitPassBarsTest {
 	}
 
 	private companion object {
-		/** Example names that deliberately have no exit bar. None today. */
-		val EXCLUDED_FROM_EXIT_BARS: Set<String> = emptySet()
+		/**
+		 * Example names that deliberately have no exit bar: the Praha peak pair (Issue #1590) until #1593 adds its
+		 * bar from the #1591 control-arm golden.
+		 */
+		val EXCLUDED_FROM_EXIT_BARS: Set<String> =
+			setOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK, ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI)
 	}
 }

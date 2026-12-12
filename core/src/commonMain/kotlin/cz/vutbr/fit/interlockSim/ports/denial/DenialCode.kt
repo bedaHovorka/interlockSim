@@ -222,5 +222,11 @@ enum class DenialCode(
 	 * A `hold_train` that conflicts with a route of the train itself (ADR part 2, P2; #1483). Cancel the
 	 * route first; waiting does not clear it.
 	 */
-	HOLD_CONFLICTS_WITH_ROUTE(DenialClass.REPLAN, DenialStage.PRE_CHECK, DenialSubtype.PLAIN)
+	HOLD_CONFLICTS_WITH_ROUTE(DenialClass.REPLAN, DenialStage.PRE_CHECK, DenialSubtype.PLAIN),
+
+	/**
+	 * A route beyond the departure signal of a train that still awaits its planned departure (Issue #1590): the
+	 * planned dwell is a state of the train, and no route is set ahead of it before the ready second.
+	 */
+	TRAIN_DWELLING(DenialClass.WAIT, DenialStage.PRE_CHECK, DenialSubtype.PLAIN)
 }

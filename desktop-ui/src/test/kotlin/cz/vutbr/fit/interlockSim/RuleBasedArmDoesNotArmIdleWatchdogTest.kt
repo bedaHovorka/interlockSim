@@ -59,6 +59,7 @@ class RuleBasedArmDoesNotArmIdleWatchdogTest : KoinTestBase() {
 			ExampleNames.CERVENY_UJEZD,
 			ExampleNames.CERVENY_UJEZD_SYNC,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
 			ExampleNames.MULTI_TRAIN_LOOP,
 			ExampleNames.THREE_TRAIN_LOOP
 		]
@@ -73,6 +74,7 @@ class RuleBasedArmDoesNotArmIdleWatchdogTest : KoinTestBase() {
 			ExampleNames.SHUNTING_LOOP,
 			ExampleNames.CERVENY_UJEZD,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
 			ExampleNames.MULTI_TRAIN_LOOP,
 			ExampleNames.THREE_TRAIN_LOOP
 		]

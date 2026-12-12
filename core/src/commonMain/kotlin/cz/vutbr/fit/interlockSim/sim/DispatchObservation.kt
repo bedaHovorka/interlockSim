@@ -229,7 +229,26 @@ data class BlockInputObservation(
 	 * [destinationName] is `null`, when it is itself a station-exit candidate (the #1278/#1299 rules
 	 * apply unchanged), and while [awaitingRouteExtension] (the #1244 guard sees the old pick).
 	 */
-	val destinationReachableVia: Set<String> = emptySet()
+	val destinationReachableVia: Set<String> = emptySet(),
+	/**
+	 * The signal candidates of [destinationReachableVia] that are signals of [ownerTrainId]'s planned station
+	 * track (Issue #1590; traffic-simulation-expert ruling, decision 4): [ReservationTargetPolicy.pick] takes the
+	 * first available one before any other signal toward the own exit, and never waits for one. Empty for a train
+	 * without a planned station track, and whenever [destinationReachableVia] is.
+	 */
+	val plannedVia: Set<String> = emptySet(),
+	/**
+	 * `true` when this input is a station-track input and [ownerTrainId] still awaits its planned departure
+	 * (`Train.awaitsPlannedDeparture`, Issue #1590; ruling decision 6): no route is set beyond this departure signal
+	 * before the ready second. [ReservationTargetPolicy.eligibleTarget] returns `null` while it holds, and
+	 * [RouteRequestAdmission.admits] refuses a request with `TRAIN_DWELLING`. Defaults to `false`.
+	 */
+	val ownerAwaitsPlannedDeparture: Boolean = false,
+	/**
+	 * The second [ownerTrainId] is ready to depart from its planned stop (`Train.plannedReadySecond`), once it is
+	 * known (the train stands); `null` otherwise. Read only for the `TRAIN_DWELLING` refusal text (Issue #1590).
+	 */
+	val ownerReadySecond: Double? = null
 )
 
 /**

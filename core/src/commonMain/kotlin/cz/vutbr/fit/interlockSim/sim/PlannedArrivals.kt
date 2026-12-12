@@ -9,6 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
+import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
+import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+
 /**
  * One planned train as a [ShuntingLoop] runs it (Issue #1590): it enters at [entry] at [entrySecond],
  * bound for [exit].
@@ -20,8 +23,13 @@ package cz.vutbr.fit.interlockSim.sim
  * @property entrySecond simulation second at which the train is queued at [entry], after the arrival
  *   disturbance
  * @property plannedDepartureSecond the timetable's departure from the planned station track, in
- *   simulation seconds; carried for the planned dwell, which this value does not enforce
+ *   simulation seconds: the train does not start from its station track before it (the planned dwell)
  * @property length train length in meters
+ * @property plannedTrack the planned station track, a `Station` platform-track name; `null` plans no stop
+ *   (the train runs as an unplanned train: no dwell, no steering)
+ * @property minimumDwellSeconds the shortest stand on the station track, in seconds; the train is ready to
+ *   depart at max([plannedDepartureSecond], its stand second + this). The category mapping that gives it is
+ *   the timetable's, outside `sim/`.
  */
 data class PlannedEntry(
 	val number: Int,
@@ -29,7 +37,9 @@ data class PlannedEntry(
 	val exit: String,
 	val entrySecond: Double,
 	val plannedDepartureSecond: Double,
-	val length: Double
+	val length: Double,
+	val plannedTrack: String? = null,
+	val minimumDwellSeconds: Double = 0.0
 )
 
 /**
@@ -58,3 +68,45 @@ data class EnteredPlannedTrain(
 	val destination: String,
 	val second: Double
 )
+
+/**
+ * One station track as a planned stop reads it (Issue #1590): its `Station` name and its two signals.
+ *
+ * @property name the `Station` platform-track name, `k1` to `k9` on the Praha Station variant
+ * @property signals the signals at its two ends
+ */
+internal class StationTrack(
+	val name: String,
+	val signals: List<DynamicPathSeparator>
+)
+
+/**
+ * The planned stop of one planned train (Issue #1590; traffic-simulation-expert ruling, decision 7): the train
+ * comes to a stand on the first station track whose far signal its front reaches and stands until
+ * max([plannedDepartureSecond], stand + [minimumDwellSeconds]).
+ *
+ * @property number [PlannedEntry.number]
+ * @property plannedTrack [PlannedEntry.plannedTrack]
+ * @property minimumDwellSeconds [PlannedEntry.minimumDwellSeconds]
+ * @property plannedDepartureSecond [PlannedEntry.plannedDepartureSecond]
+ * @property stationTracks every station track of the network, by its block
+ */
+internal class PlannedStop(
+	val number: Int,
+	val plannedTrack: String,
+	val minimumDwellSeconds: Double,
+	val plannedDepartureSecond: Double,
+	val stationTracks: Map<TrackSection, StationTrack>
+)
+
+/** Where a train is in its [PlannedStop] (Issue #1590). */
+internal enum class PlannedStopState {
+	/** Not yet stood on a station track. */
+	PENDING,
+
+	/** Standing; the stop ends at the ready second. */
+	DWELLING,
+
+	/** Stood out; the train runs on as any other. */
+	DONE
+}

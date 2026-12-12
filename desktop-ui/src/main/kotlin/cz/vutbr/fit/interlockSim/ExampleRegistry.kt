@@ -76,12 +76,14 @@ import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
+import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.ThreeTrainLoop
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
+import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.util.Resources
 import cz.vutbr.fit.interlockSim.util.Util
 import org.koin.core.parameter.parametersOf
@@ -124,14 +126,23 @@ class ExampleRegistry {
 	 * The arrival settings a shunting-loop example hands to its [ShuntingLoop]; [DEFAULT] keeps the
 	 * loop's own defaults (topology capacity, historical seed 0, unlimited trains, every
 	 * opposite-side endpoint pair). [switchLegalPairsOnly] restricts the generated pairs to those
-	 * with a switch-legal route ([ShuntingLoop.switchLegalPairsOnly], Issue #1376).
+	 * with a switch-legal route ([ShuntingLoop.switchLegalPairsOnly], Issue #1376). [plannedArrivals] replaces the
+	 * random generator with a timetable (Issue #1590), whose [longestPlannedDwellSeconds] enters the idle bound.
 	 */
 	internal data class LoopTraffic(
 		val maxConcurrentTrains: Int?,
 		val seed: Long,
 		val maxTrains: Int?,
-		val switchLegalPairsOnly: Boolean = false
+		val switchLegalPairsOnly: Boolean = false,
+		val plannedArrivals: PlannedArrivals? = null,
+		val longestPlannedDwellSeconds: Double = 0.0
 	) {
+		/**
+		 * The seed of the loop's random generator: [seed], except with [plannedArrivals] (Issue #1590), where the
+		 * generator does not run and [seed] is the traffic seed of the arrival disturbance.
+		 */
+		val generatorSeed: Long get() = if (plannedArrivals == null) seed else 0L
+
 		companion object {
 			val DEFAULT = LoopTraffic(maxConcurrentTrains = null, seed = 0L, maxTrains = null)
 		}
@@ -236,6 +247,8 @@ class ExampleRegistry {
 			ExampleNames.CERVENY_UJEZD_SYNC to ::createCervenyUjezdSyncExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI to ::createPrahaHlavniNadraziExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI to ::createPrahaHlavniNadraziAIExample,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK to { f, a -> createPrahaPeakExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI to { f, a -> createPrahaPeakAIExample(f, a) },
 			ExampleNames.MULTI_TRAIN_LOOP to ::createMultiTrainLoopExample,
 			ExampleNames.THREE_TRAIN_LOOP to ::createThreeTrainLoopExample
 		)
@@ -254,6 +267,8 @@ class ExampleRegistry {
 			ExampleNames.CERVENY_UJEZD_AI to ::createCervenyUjezdAIGuiExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI to ::createPrahaHlavniNadraziGuiExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI to ::createPrahaHlavniNadraziAIGuiExample,
+			// Issue #1590: the peak's LLM arm stays out of the GUI before the #1593 sign-off (R51, owner point O2).
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK to { f, a -> createPrahaPeakGuiExample(f, a) },
 			ExampleNames.MULTI_TRAIN_LOOP to ::createMultiTrainLoopGuiExample,
 			ExampleNames.THREE_TRAIN_LOOP to ::createThreeTrainLoopGuiExample
 		)
@@ -265,7 +280,12 @@ class ExampleRegistry {
 	 * Callers must not re-derive it from the name (Issue #839).
 	 */
 	private val llmExamples: Set<String> =
-		setOf(ExampleNames.SHUNTING_LOOP_AI, ExampleNames.CERVENY_UJEZD_AI, ExampleNames.PRAHA_HLAVNI_NADRAZI_AI)
+		setOf(
+			ExampleNames.SHUNTING_LOOP_AI,
+			ExampleNames.CERVENY_UJEZD_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI
+		)
 
 	/**
 	 * Returns `true` if the example named [name] is driven by the LLM dispatcher.
@@ -306,7 +326,7 @@ class ExampleRegistry {
 	 * in the network XML. Unlike [syncShuntingLoopExample] this wiring declares an
 	 * [AgentDriverLoop], so the run writes the per-run JSON an `aiSweep` control arm needs.
 	 */
-	private fun ruleBasedAgentShuntingLoopExample(
+	internal fun ruleBasedAgentShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>,
 		xmlPath: String,
@@ -319,9 +339,10 @@ class ExampleRegistry {
 					this,
 					endTime,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
 			wireDispatcherAgent(this, loop, NoOpSimulationController, barrierControlStep = true)
 			setMainProcess(loop)
@@ -350,7 +371,7 @@ class ExampleRegistry {
 	/**
 	 * Shared body of the GUI shunting-loop examples; they differ only in the network XML.
 	 */
-	private fun guiShuntingLoopExample(
+	internal fun guiShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>,
 		xmlPath: String,
@@ -366,9 +387,10 @@ class ExampleRegistry {
 					enableRealTimeSync = true,
 					initialSpeedMultiplier = 1.0,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
 			// SP4.2 (Issue #564): pace the agent loop with the GUI's real-time sync.
 			// The scoped DelegatingSimulationController is handed to the driver here;
@@ -691,7 +713,7 @@ class ExampleRegistry {
 	 * Shared body of the console LLM examples (`shuntingLoopAI`, and `cervenyUjezdAI` since
 	 * Issue #1276); they differ only in the network XML. See [createShuntingLoopAIExample].
 	 */
-	private fun llmShuntingLoopExample(
+	internal fun llmShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>,
 		xmlPath: String,
@@ -706,9 +728,10 @@ class ExampleRegistry {
 					this,
 					endTime,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
 			// Issue #873 (R8 resolution): KoogAgentPlanAdapter is async (isAsynchronous=true);
 			// ThrottlingSimulationController provides the required pacing for
@@ -737,7 +760,7 @@ class ExampleRegistry {
 				pacingController,
 				plannerOverride = aiPlanner,
 				plannerTickSource = koogAdapter,
-				stream = StreamSetup(runningReplayHeaderOf(this, traffic.seed, xmlPath), endTime.toDouble())
+				stream = StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
 			)
 			// Issue #847 cleanup pass: declare under the SimulationController supertype so
 			// Main.runExample() can retrieve and pass the SAME instance to context.run().
@@ -825,9 +848,10 @@ class ExampleRegistry {
 					enableRealTimeSync = true,
 					initialSpeedMultiplier = 1.0,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
 			// SP2b.9 (Issue #566): KoogAgentPlanAdapter is async (isAsynchronous=true);
 			// DelegatingSimulationController provides the required pacing for
@@ -852,7 +876,7 @@ class ExampleRegistry {
 				scope.get<DelegatingSimulationController>(),
 				plannerOverride = aiPlanner,
 				plannerTickSource = koogAdapter,
-				stream = StreamSetup(runningReplayHeaderOf(this, traffic.seed, xmlPath), endTime.toDouble())
+				stream = StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
 			)
 			setMainProcess(loop)
 		}
@@ -1037,7 +1061,7 @@ class ExampleRegistry {
 		val actionOutcomeSink =
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
 		val replay = stream?.replay
-		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context) else null
+		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context, stream) else null
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the ActuatorCommandQueue. Its cycles go
 		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
 		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
@@ -1371,6 +1395,8 @@ class ExampleRegistry {
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI ->
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to
 					prahaTraffic(arrayOf("example", example, "0", seed.toString()))
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI ->
+				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaPeakTraffic(seed, ArrivalDisturbance.Normal(seed))
 			else -> null
 		}
 
@@ -1383,20 +1409,27 @@ class ExampleRegistry {
 		seed: Long,
 		runConfig: DispatcherRunConfig
 	): ReplayHeader? =
-		replayTargetOf(example, seed)?.let { (xmlPath, _) ->
-			ReplayHeader.running(seed, readExampleXml(xmlPath), effectiveIdleBoundSimSeconds(runConfig))
+		replayTargetOf(example, seed)?.let { (xmlPath, traffic) ->
+			ReplayHeader.running(
+				seed,
+				readExampleXml(xmlPath),
+				effectiveIdleBoundSimSeconds(runConfig, traffic.longestPlannedDwellSeconds)
+			)
 		}
 
-	/** The replay header of a run of [context] on the network [xmlPath] with generator [seed] (Issue #1575). */
+	/**
+	 * The replay header of a run of [context] on the network [xmlPath] with [traffic] (Issue #1575); its idle bound
+	 * carries the traffic's longest planned dwell (Issue #1590).
+	 */
 	private fun runningReplayHeaderOf(
 		context: DefaultSimulationContext,
-		seed: Long,
+		traffic: LoopTraffic,
 		xmlPath: String
 	): ReplayHeader =
 		ReplayHeader.running(
-			seed,
+			traffic.seed,
 			readExampleXml(xmlPath),
-			effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>())
+			effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>(), traffic.longestPlannedDwellSeconds)
 		)
 
 	/**
@@ -1421,9 +1454,10 @@ class ExampleRegistry {
 					this,
 					recording.requestedEndTime.toLong(),
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
 			wireDispatcherAgent(
 				this,
@@ -1493,11 +1527,17 @@ class ExampleRegistry {
 	/**
 	 * The idle clock of the run watchdog's idle-work trigger for an LLM example's [context] (Issue #1485, ruling
 	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
-	 * rule-based control arm. Its bound is [effectiveIdleBoundSimSeconds] of the dispatcher configuration, the one
-	 * the replay header records (Issue #1575).
+	 * rule-based control arm. Its bound is the one the run's replay header records (Issue #1575):
+	 * [effectiveIdleBoundSimSeconds] of the dispatcher configuration and of the traffic's longest planned dwell
+	 * (Issue #1590); without a [stream], the configured bound alone.
 	 */
-	private fun idleWorkWatchdogOf(context: DefaultSimulationContext): IdleWorkWatchdog =
-		IdleWorkWatchdog(effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>()))
+	private fun idleWorkWatchdogOf(
+		context: DefaultSimulationContext,
+		stream: StreamSetup?
+	): IdleWorkWatchdog =
+		IdleWorkWatchdog(
+			stream?.header?.idleBoundSimSeconds ?: effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>())
+		)
 
 	/**
 	 * Train specs shared by the console and GUI multi-train examples:

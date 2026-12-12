@@ -27,6 +27,8 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  *    candidate, the first available signal candidate from which it is reachable
  *    ([BlockInputObservation.destinationReachableVia]) wins — so a train is routed onto a platform
  *    track whose exit side offers its exit. No wait: when none is available, step 4 applies.
+ * 3a. **The planned station track** (Issue #1590), checked before step 3: the first available signal of the
+ *    train's planned station track ([BlockInputObservation.plannedVia]) wins. No wait.
  * 4. **Otherwise the fixed order** (also once the wait reaches the bound, and whenever the shell
  *    reports no wait): station exits first, then signals; within one kind the
  *    interlocking's search order ([BlockInputObservation.candidateTargets] is already in that
@@ -104,6 +106,8 @@ object ReservationTargetPolicy {
 	 * @param destinationReachableVia Names of signal candidates from which [destinationName] is
 	 *   reachable (Issue #1387); an available one is preferred when the own exit is not itself a
 	 *   station-exit candidate. Empty (the default) keeps the order of steps 1, 2 and 4.
+	 * @param plannedVia The signal candidates of the train's planned station track (Issue #1590): the first
+	 *   available one is taken before step 3, never waited for. Empty (the default) keeps every other order.
 	 * @return The available exit named [destinationName] if there is one; `null` while the train
 	 *   waits for that exit below [OWN_EXIT_WAIT_BOUND_SECONDS]; otherwise the first available
 	 *   signal in [destinationReachableVia], else the first available candidate, station exits
@@ -114,7 +118,8 @@ object ReservationTargetPolicy {
 		candidates: List<CandidateTarget>,
 		destinationName: String? = null,
 		destinationWaitSeconds: Double? = null,
-		destinationReachableVia: Set<String> = emptySet()
+		destinationReachableVia: Set<String> = emptySet(),
+		plannedVia: Set<String> = emptySet()
 	): CandidateTarget? {
 		val ownExit =
 			destinationName?.let { destination ->
@@ -124,9 +129,23 @@ object ReservationTargetPolicy {
 			ownExit != null -> ownExit
 			holdsOutForOwnExit(candidates, destinationName, destinationWaitSeconds) -> null
 			else ->
-				towardOwnExit(candidates, destinationName, destinationReachableVia)
+				towardPlannedTrack(candidates, plannedVia)
+					?: towardOwnExit(candidates, destinationName, destinationReachableVia)
 					?: candidates.sortedBy { it.kind.rank }.firstOrNull { it.available }
 		}
+	}
+
+	/**
+	 * Issue #1590 (traffic-simulation-expert ruling, decision 4): the first available signal candidate of the
+	 * train's planned station track ([plannedVia]), in list order, or `null` when there is none. No wait: a busy
+	 * planned track leaves the #1387 step and the fixed order to pick, so a use of another track is a deviation.
+	 */
+	private fun towardPlannedTrack(
+		candidates: List<CandidateTarget>,
+		plannedVia: Set<String>
+	): CandidateTarget? {
+		if (plannedVia.isEmpty()) return null
+		return candidates.firstOrNull { it.kind == SeparatorKind.SEMAPHORE && it.available && it.name in plannedVia }
 	}
 
 	/**
@@ -180,10 +199,16 @@ object ReservationTargetPolicy {
 	 * pick must not be the end of the route it already holds ([BlockInputObservation.heldRouteEndName],
 	 * Issue #1244): requesting it would re-grant the held route.
 	 *
+	 * Not eligible while [BlockInputObservation.ownerAwaitsPlannedDeparture] (Issue #1590): a train on its planned
+	 * stop gets its departure route at the first control step at or after its ready second, not before.
+	 *
 	 * Callers keep their own same-tick dedup; it runs after this call, so the order of claims is the
 	 * one `RuleBasedDispatcher` always had. Pinned row by row by `EligibleTargetTableTest`.
 	 */
 	fun eligibleTarget(input: BlockInputObservation): String? {
+		// Issue #1590 (ruling, decision 6): nothing is set beyond the departure signal of a train that still
+		// awaits its planned departure, so the control arm sets nothing and NEXT SECTION offers nothing.
+		if (input.ownerAwaitsPlannedDeparture) return null
 		val live =
 			when (input.state) {
 				TrackFacility.State.FREE -> false
@@ -228,4 +253,6 @@ object ReservationTargetPolicy {
  * @since Issue #1152 (SP5 — Goal 1B)
  */
 fun BlockInputObservation.chosenTargetName(): String? =
-	ReservationTargetPolicy.pick(candidateTargets, destinationName, destinationWaitSeconds, destinationReachableVia)?.name
+	ReservationTargetPolicy
+		.pick(candidateTargets, destinationName, destinationWaitSeconds, destinationReachableVia, plannedVia)
+		?.name

@@ -48,6 +48,8 @@ internal class JourneyRecorder {
 			is TrainJourneyEvent.Queued -> onQueued(event)
 			is TrainJourneyEvent.Admitted -> onAdmitted(event)
 			is TrainJourneyEvent.Exited -> onExited(event)
+			// Issue #1590: a planned stop opens and closes no journey; RunEndAccounting lists it.
+			is TrainJourneyEvent.StoodOnStationTrack -> Unit
 		}
 	}
 
