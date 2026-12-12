@@ -22,6 +22,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * published tick inside the lock the drain takes, so a post the drain of tick t takes has P ∈ {t − 1, t}: D − P ≤ 1
  * holds exactly. A simulated simulation thread publishes tick t and then drains, step after step, while several
  * poster threads post as fast as they can.
+ *
+ * The drain loop ends on a condition, not on thread start timing (#1648): it runs at least [STEPS] ticks and until
+ * at least [MIN_DRAINED_POSTS] posts are drained, so the stamp check always covers real posts even when the poster
+ * threads start late under load. The class `@Timeout` is the deadlock guard.
  */
 @Timeout(60, unit = TimeUnit.SECONDS)
 class EmergencyCommandQueueConcurrencyTest {
@@ -43,7 +47,9 @@ class EmergencyCommandQueueConcurrencyTest {
 			}
 		val violations = mutableListOf<String>()
 		var drainedPosts = 0
-		for (t in 1L..STEPS) {
+		var t = 0L
+		while (t < STEPS || drainedPosts < MIN_DRAINED_POSTS) {
+			t++
 			published = t
 			queue.drain().forEach { post ->
 				drainedPosts++
@@ -55,11 +61,12 @@ class EmergencyCommandQueueConcurrencyTest {
 		queue.drain()
 
 		assertThat(violations).isEmpty()
-		assertThat(drainedPosts > 0, name = "posts drained").isEqualTo(true)
+		assertThat(drainedPosts >= MIN_DRAINED_POSTS, name = "posts drained").isEqualTo(true)
 	}
 
 	private companion object {
 		const val POSTERS = 4
 		const val STEPS = 20_000L
+		const val MIN_DRAINED_POSTS = 1_000
 	}
 }
