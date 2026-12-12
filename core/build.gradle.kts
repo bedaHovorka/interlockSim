@@ -782,16 +782,80 @@ val crossThreadStopCheck by tasks.registering(Test::class) {
     }
 }
 
+val armCommandExecutionFactoryCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description =
+        "Run ArmCommandExecutionFactoryArchitectureTest (Issue #1582) with the main source trees it scans as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.ArmCommandExecutionFactoryArchitectureTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        kotlin
+            .jvm()
+            .compilations["test"]
+            .output.classesDirs
+    classpath = kotlin.jvm().compilations["test"].runtimeDependencyFiles
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(anchorSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("armCommandExecutionFactoryScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(
+            file("${layout.buildDirectory.get()}/test-results/armCommandExecutionFactoryCheck"),
+        )
+        html.required.set(true)
+        html.outputLocation.set(
+            file("${layout.buildDirectory.get()}/reports/tests/armCommandExecutionFactoryCheck"),
+        )
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.DocLineAnchorTripwireTest")
     filter.excludeTestsMatching("*.DtMaxSingleSiteTripwireTest")
     filter.excludeTestsMatching("*.SwitchBlindListingCallersTest")
     filter.excludeTestsMatching("*.NoCrossThreadSimulationStopArchitectureTest")
-    finalizedBy(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck, crossThreadStopCheck)
+    filter.excludeTestsMatching("*.ArmCommandExecutionFactoryArchitectureTest")
+    finalizedBy(
+        docLineAnchorCheck,
+        dtMaxSingleSiteCheck,
+        navListingCallersCheck,
+        crossThreadStopCheck,
+        armCommandExecutionFactoryCheck,
+    )
 }
 
 tasks.named("check") {
-    dependsOn(docLineAnchorCheck, dtMaxSingleSiteCheck, navListingCallersCheck, crossThreadStopCheck)
+    dependsOn(
+        docLineAnchorCheck,
+        dtMaxSingleSiteCheck,
+        navListingCallersCheck,
+        crossThreadStopCheck,
+        armCommandExecutionFactoryCheck,
+    )
 }
 
 // ===========================================

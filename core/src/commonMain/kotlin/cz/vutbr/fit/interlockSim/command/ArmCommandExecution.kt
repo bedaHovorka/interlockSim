@@ -1,0 +1,100 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.command
+
+import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.EnvHoldWorld
+import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
+import cz.vutbr.fit.interlockSim.sim.Train
+import cz.vutbr.fit.interlockSim.sim.TrainHoldEvaluator
+
+/**
+ * The command executor of one arm with its hold port, built together by [armCommandExecution] (Issue #1582).
+ *
+ * @property executor the arm's [NetworkCommandExecutor]: it holds through [holdPort] and refuses a `SetSwitch`
+ *   on the live switch conditions of the context
+ * @property holdPort the arm's [DefaultTrainLifecyclePort], already installed as the loop's hold evaluator
+ */
+class ArmCommandExecution internal constructor(
+	val executor: NetworkCommandExecutor,
+	val holdPort: DefaultTrainLifecyclePort
+)
+
+/**
+ * Builds the [NetworkCommandExecutor] and the hold port ([DefaultTrainLifecyclePort]) of one arm, the one place
+ * every arm wiring gets them from (Issue #1582). Before it the two were assembled by hand at each wiring, and one
+ * copy had drifted: the scripted twin and the lagged seam had no hold port (PR #1568).
+ *
+ * What every arm gets:
+ * - the hold port on [actuator], reading [routeTable] for the far-side rule and [snapshotSource] for the live
+ *   state at D, with its hold table per run of [env];
+ * - the hold port installed as the loop's hold evaluator through [installHoldEvaluator], so the loop evaluates
+ *   it at every control step;
+ * - the executor on the same [actuator], admitting through [admitTrain], holding through that port, and with the
+ *   fail-closed switch reader [EnvironmentSwitchConditions] of [env]: a `SetSwitch` is refused unless the switch
+ *   is free.
+ *
+ * It takes function references, not a `ShuntingLoop`, so a wiring that holds only the loop's callbacks (the
+ * agent stack's `DispatchDecisionApplier` wiring) builds it the same way. On a `ShuntingLoop`:
+ * ```kotlin
+ * armCommandExecution(
+ *     env, routeTable, actuator,
+ *     admitTrain = loop::approveQueuedTrain,
+ *     approvedTrains = loop::getApprovedTrains,
+ *     snapshotSource = loop::latestDispatchLoopSnapshot,
+ *     installHoldEvaluator = { loop.holdEvaluator = it }
+ * )
+ * ```
+ *
+ * Seam for the hold clock (#1580): a hold's bound is installed here, for every arm at once; the arm will say
+ * through a new parameter whether it already wraps its control step in the idle-work watchdog step.
+ *
+ * Simulation thread only, like the executor and the port it builds; call it at wiring, before the first run.
+ *
+ * @param env the simulation context: the hold port's environment and run-end hook, and the switch reading
+ * @param routeTable the #1471 route table the hold port reads (empty until a producer builds one)
+ * @param actuator the network actuator the executor and the hold port share
+ * @param admitTrain admits a queued train (`ShuntingLoop.approveQueuedTrain`)
+ * @param approvedTrains the loop's active trains (`ShuntingLoop.getApprovedTrains`)
+ * @param snapshotSource the loop's published snapshot (`ShuntingLoop.latestDispatchLoopSnapshot`)
+ * @param installHoldEvaluator makes the hold port the loop's hold evaluator (`loop.holdEvaluator = it`)
+ */
+fun armCommandExecution(
+	env: SimulationContext,
+	routeTable: RouteTable,
+	actuator: NetworkActuatorPort,
+	admitTrain: (String) -> Unit,
+	approvedTrains: () -> List<Train>,
+	snapshotSource: () -> DispatchLoopSnapshot,
+	installHoldEvaluator: (TrainHoldEvaluator) -> Unit
+): ArmCommandExecution {
+	val holdPort =
+		DefaultTrainLifecyclePort(EnvHoldWorld(env, approvedTrains, actuator), snapshotSource, { routeTable }, env)
+	installHoldEvaluator(holdPort)
+	val executor =
+		NetworkCommandExecutor(actuator, admitTrain, holdPort, switchConditions = EnvironmentSwitchConditions(env))
+	return ArmCommandExecution(executor, holdPort)
+}
+
+/**
+ * The executor of a caller with no simulation context (a unit test of the agent stack's applier): on [actuator],
+ * admitting through [admitTrain] and holding through [trainLifecyclePort] (`null`: no hold port), with no switch
+ * reader, so every `SetSwitch` is refused `CONFLICT` (fail-closed). An arm wiring with a context uses
+ * [armCommandExecution] instead.
+ */
+fun commandExecutorWithoutContext(
+	actuator: NetworkActuatorPort,
+	admitTrain: (String) -> Unit,
+	trainLifecyclePort: TrainLifecyclePort? = null
+): NetworkCommandExecutor = NetworkCommandExecutor(actuator, admitTrain, trainLifecyclePort)
