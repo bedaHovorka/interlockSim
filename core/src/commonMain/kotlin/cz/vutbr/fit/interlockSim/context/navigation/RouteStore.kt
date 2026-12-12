@@ -33,8 +33,11 @@ internal class RouteStore {
 		val to: DynamicPathSeparator,
 		val blocks: LinkedHashSet<DynamicTrackBlock>,
 		val openedSize: Int,
-		var enteredLatch: Boolean
-	)
+		var enteredLatch: Boolean,
+		val setAtSimTime: Double
+	) {
+		var renewals: Int = 0
+	}
 
 	private val routes = LinkedHashMap<Long, Record>()
 	private val routeOfBlock = HashMap<DynamicTrackBlock, Long>()
@@ -51,17 +54,19 @@ internal class RouteStore {
 	fun contains(block: DynamicTrackBlock): Boolean = block in routeOfBlock
 
 	/**
-	 * Open a route of [trainId] over [blocks] and return its id. The caller has checked that no block
-	 * is in a route already.
+	 * Open a route of [trainId] over [blocks], set at the simulated second [setAtSimTime], and return its id. The
+	 * caller has checked that no block is in a route already.
 	 */
 	fun open(
 		trainId: String,
 		from: DynamicPathSeparator,
 		to: DynamicPathSeparator,
-		blocks: List<DynamicTrackBlock>
+		blocks: List<DynamicTrackBlock>,
+		setAtSimTime: Double
 	): Long {
 		val id = nextSeq++
-		routes[id] = Record(id, trainId, from, to, LinkedHashSet(blocks), blocks.size, enteredLatch = false)
+		routes[id] =
+			Record(id, trainId, from, to, LinkedHashSet(blocks), blocks.size, enteredLatch = false, setAtSimTime = setAtSimTime)
 		blocks.forEach { routeOfBlock[it] = id }
 		logger.debug {
 			"route R$id opened for '$trainId' (${blocks.size} blocks, ${separatorLabel(from)} -> ${separatorLabel(to)})"
@@ -92,6 +97,17 @@ internal class RouteStore {
 		record.blocks.forEach { routeOfBlock.remove(it) }
 		nextSeq--
 		logger.debug { "route R$id withdrawn for '${record.trainId}'" }
+	}
+
+	/**
+	 * Count one renewal of the live route [id] (Issue #1589) and return it as a copy, or `null` when no live route
+	 * has that id. Nothing else of the record changes: not its blocks, its set second or its entered latch.
+	 */
+	fun renew(id: Long): HeldRoute? {
+		val record = routes[id] ?: return null
+		record.renewals++
+		logger.debug { "route R$id of '${record.trainId}' renewed (${record.renewals} renewals)" }
+		return record.toHeldRoute()
 	}
 
 	/** Drop [block] from its route; a route left without blocks is deleted for good. */
@@ -129,7 +145,7 @@ internal class RouteStore {
 	fun get(id: Long): HeldRoute? = routes[id]?.toHeldRoute()
 
 	private fun Record.toHeldRoute(): HeldRoute =
-		HeldRoute(id, trainId, from, to, blocks.toList(), entered = latchEntered(this))
+		HeldRoute(id, trainId, from, to, blocks.toList(), latchEntered(this), setAtSimTime, renewals)
 
 	/** `latched || a train stands on a block of the route now`, stored back (ruling R1 (b)). */
 	private fun latchEntered(record: Record): Boolean {
