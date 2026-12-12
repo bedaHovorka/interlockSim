@@ -16,8 +16,11 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.cellsOfType
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
@@ -29,6 +32,9 @@ import org.junit.jupiter.api.Test
  * - It is called once per control step, before the publication of that step (it sees the previous tick).
  * - A whole `shuntingLoop` run with the evaluator gives the same counters and the same drained commands, in
  *   the same order, as the same run with no evaluator.
+ * - With an empty hold table the held-signal marks and the expiry clocks of #1484 stay empty for the whole run:
+ *   no signal is marked, no train is frozen and none has a clock floor, so every proceed writer and every expiry
+ *   clock reads exactly as before them (Issue #1484 row (a), ruling C1).
  */
 @Tag("integration-test")
 class HoldTableEmptyByteEqualTest : KoinTestBase() {
@@ -56,28 +62,28 @@ class HoldTableEmptyByteEqualTest : KoinTestBase() {
 		}
 	}
 
-	private fun runLoop(beforeRun: (ShuntingLoop) -> Unit): Run {
+	private fun runLoop(beforeRun: (DefaultSimulationContext, ShuntingLoop) -> Unit = { _, _ -> }): Run {
 		val commits = mutableListOf<CommandCommit>()
 		val context = loadVyhybnaContext()
 		context.getInOuts()
 		val loop = ShuntingLoop(context, END_TIME)
 		wireSynchronousDispatcher(context, loop, commitObserver = commits::add)
 		context.setMainProcess(loop)
-		beforeRun(loop)
+		beforeRun(context, loop)
 		context.run()
 		return Run(loop, commits)
 	}
 
 	@Test
 	fun `the synchronous wiring installs the train-lifecycle port as the hold evaluator`() {
-		runLoop { loop -> assertThat(loop.holdEvaluator).isNotNull().isInstanceOf<DefaultTrainLifecyclePort>() }
+		runLoop { _, loop -> assertThat(loop.holdEvaluator).isNotNull().isInstanceOf<DefaultTrainLifecyclePort>() }
 	}
 
 	@Test
 	fun `the hold evaluation runs once per control step before that step is published`() {
 		val seenTicks = mutableListOf<Long>()
 		val published =
-			runLoop { loop ->
+			runLoop { _, loop ->
 				val port = checkNotNull(loop.holdEvaluator)
 				loop.holdEvaluator =
 					object : TrainHoldEvaluator by port {
@@ -97,12 +103,41 @@ class HoldTableEmptyByteEqualTest : KoinTestBase() {
 
 	@Test
 	fun `a run with an empty hold table equals the run with no hold evaluation`() {
-		val withEvaluation = runLoop {}
-		val withoutEvaluation = runLoop { loop -> loop.holdEvaluator = null }
+		val withEvaluation = runLoop()
+		val withoutEvaluation = runLoop { _, loop -> loop.holdEvaluator = null }
 
 		assertThat(withEvaluation.commits.size, name = "drained commands").isGreaterThan(0)
 		assertThat(withEvaluation.loop.getTrainsExited(), name = "trains exited").isGreaterThan(0)
 		assertThat(withEvaluation.fingerprint()).isEqualTo(withoutEvaluation.fingerprint())
+	}
+
+	@Test
+	fun `an empty hold table leaves the held-signal marks and the expiry clocks empty for the whole run`() {
+		var checkedSteps = 0
+		var checkedTrains = 0
+		val run =
+			runLoop { context, loop ->
+				val port = checkNotNull(loop.holdEvaluator)
+				val routing = context.getRoutingServices()
+				val semaphores = context.cellsOfType<DynamicRailSemaphore>()
+				loop.holdEvaluator =
+					object : TrainHoldEvaluator by port {
+						override fun evaluateHolds() {
+							port.evaluateHolds()
+							checkedSteps++
+							check(semaphores.none(routing.getHeldSignalMarks()::isHeldSignal)) { "a signal is marked held" }
+							loop.getApprovedTrains().forEach { train ->
+								checkedTrains++
+								check(!routing.getExpiryClocks().isFrozen(train.name)) { "${train.name} is frozen" }
+								check(routing.getExpiryClocks().floor(train.name) == null) { "${train.name} has a floor" }
+							}
+						}
+					}
+			}
+
+		assertThat(run.loop.getTrainsExited(), name = "trains exited").isGreaterThan(0)
+		assertThat(checkedSteps, name = "control steps checked").isGreaterThan(0)
+		assertThat(checkedTrains, name = "train readings checked").isGreaterThan(0)
 	}
 
 	private companion object {

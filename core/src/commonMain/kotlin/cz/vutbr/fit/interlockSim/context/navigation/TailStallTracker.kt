@@ -38,11 +38,15 @@ import kotlin.math.abs
  * @param registry The registry whose [PathReservationRegistry.occupyingHoldings] lists the trains to judge
  * @param ttlSimSeconds How long, in simulated seconds, a train must have made no progress to be stalled
  * @param simTime The simulation clock; the kDisco clock in production, a hand-moved one in a unit test
+ * @param expiryClocks The context's expiry clocks seam (Issue #1484, ruling C1): a frozen train keeps no stall clock
+ *   (its progress snapshot is dropped, so it is never judged stalled), and a snapshot older than the train's floor
+ *   is replaced as if the train had progressed, so the clock restarts from the end of the hold
  * @since Issue #1220
  */
 internal class TailStallTracker(
 	private val registry: PathReservationRegistry,
 	private val ttlSimSeconds: Double,
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE,
 	private val simTime: () -> Double = { currentSimulationTime() }
 ) {
 	companion object {
@@ -153,8 +157,9 @@ internal class TailStallTracker(
 		now: Double
 	): StalledTail? {
 		val trainId = holding.trainId
-		if (holding.reserved.isEmpty()) {
-			// Nothing to free (ruling D5): no clock either -- a new tail starts one of its own.
+		// Nothing to free (ruling D5): no clock either -- a new tail starts one of its own. A live hold stops the
+		// clock too (Issue #1484, ruling C1); it restarts after the hold.
+		if (holding.reserved.isEmpty() || expiryClocks.isFrozen(trainId)) {
 			progress.remove(trainId)
 			return null
 		}
@@ -167,13 +172,19 @@ internal class TailStallTracker(
 			}
 		val current = ProgressSnapshot(holding.occupied.toSet(), holding.reserved.toSet(), reading, now)
 		val last = progress[trainId]
-		if (last == null || last.isProgressIn(current)) {
+		if (last == null || last.isProgressIn(current) || startedBeforeFloor(trainId, last)) {
 			progress[trainId] = current
 			return null
 		}
 		val stalledFor = now - last.sinceSimTime
 		return if (stalledFor >= ttlSimSeconds) StalledTail(holding, last, stalledFor) else null
 	}
+
+	/** Whether [last] was taken before [trainId]'s clock floor (Issue #1484): the end of a hold restarts the clock. */
+	private fun startedBeforeFloor(
+		trainId: String,
+		last: ProgressSnapshot
+	): Boolean = expiryClocks.floor(trainId)?.let { last.sinceSimTime < it } == true
 
 	/** The progress reading of [holding]'s own occupant, or `null` when none of its blocks has one. */
 	private fun readingOf(holding: OccupyingHolding): Double? =

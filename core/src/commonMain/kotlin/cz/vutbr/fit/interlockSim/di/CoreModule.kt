@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationProcessFactory
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTrainNavigationService
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator
@@ -195,8 +196,19 @@ val navigationModule: Module =
 				val registry: PathReservationRegistry = get()
 				val pathInfoBuilder: PathInfoBuilder = get()
 				val routeFinder: RouteFinder = get()
-				DefaultPathReservationService(navigator, context, registry, pathInfoBuilder, routeFinder)
+				DefaultPathReservationService(
+					navigator,
+					context,
+					registry,
+					pathInfoBuilder,
+					routeFinder,
+					expiryClocks = get<ExpiryClocks>()
+				)
 			}
+
+			// ExpiryClocks: scoped, ONE instance per simulation context (Issue #1484), never single. The reservation
+			// expiry reads it, the train-lifecycle port freezes and thaws it, the orphan sweeper reads it.
+			scoped<ExpiryClocks> { ExpiryClocks() }
 
 			// TrainNavigationService: scoped to this simulation context
 			// Registry is SHARED with PathReservationService (same scoped instance)

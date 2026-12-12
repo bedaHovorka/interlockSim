@@ -329,13 +329,7 @@ abstract class AbstractPath protected constructor(
 				element is DynamicRailSemaphore -> {
 					// Semaphore element: configure with previous track and switch speed
 					if (previousTrack == null) continue
-					if (context.isSeparatorInDirection(element, previousTrack, null)) {
-						val speed = previousSwitch?.allowedSpeed() ?: ABSOLUTE_MAX_SPEED
-						val segment = context.getSegment(element, null, previousTrack)
-						val segment2 = context.getSegment(element, previousTrack, null)
-						element.setUpSpeed(segment, segment2, speed)
-						previousSwitch = null
-					}
+					previousSwitch = setUpSemaphore(element, previousTrack, previousSwitch)
 				}
 				element is Track -> {
 					// Track element: store for semaphore configuration
@@ -351,6 +345,31 @@ abstract class AbstractPath protected constructor(
 		requireSimulation(maxSpeed(sep) >= MINIMAL_MAX_SPEED) {
 			"Max speed must be at least MINIMAL_MAX_SPEED, got: ${maxSpeed(sep)}"
 		}
+	}
+
+	/**
+	 * One semaphore of the backward walk of [setUpSemaphores]: a facing semaphore takes the speed of the switch
+	 * [previousSwitch] it faces and consumes that switch; a semaphore passed from behind changes nothing.
+	 * Issue #1484 (ruling H1): the signal of a live hold shows no proceed aspect again. The facing consumption still
+	 * happens for a held semaphore (Issue #1484 review): its switch's limit belongs to THIS facing signal, and
+	 * skipping the reset would leak the limit to the next facing signal of the walk.
+	 *
+	 * @return the switch still waiting for its facing semaphore
+	 */
+	private fun setUpSemaphore(
+		element: DynamicRailSemaphore,
+		previousTrack: Track,
+		previousSwitch: DynamicPathSeparator?
+	): DynamicPathSeparator? {
+		val facing = context.isSeparatorInDirection(element, previousTrack, null)
+		if (!facing) return previousSwitch
+		if (!context.getRoutingServices().getHeldSignalMarks().isHeldSignal(element)) {
+			val speed = previousSwitch?.allowedSpeed() ?: ABSOLUTE_MAX_SPEED
+			val segment = context.getSegment(element, null, previousTrack)
+			val segment2 = context.getSegment(element, previousTrack, null)
+			element.setUpSpeed(segment, segment2, speed)
+		}
+		return null
 	}
 
 	protected fun getIterator(sep: PathSeparator): Iterator<PathElement> {
