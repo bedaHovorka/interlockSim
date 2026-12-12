@@ -19,10 +19,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationTopologySerializer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
-import cz.vutbr.fit.interlockSim.dispatcher.agents.standingAtSignalName
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
+import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
@@ -33,10 +36,14 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * ## Threading contract
  *
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.RequestRoute] to the
- * active [sinkHolder] (fire-and-forget). The [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop]
- * collects the emission, validates it through [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator],
- * and posts the validated [cz.vutbr.fit.interlockSim.sim.DispatchDecision] to the
- * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] for the kDisco thread.
+ * active [sinkHolder] (fire-and-forget). In production the agent factory installs a sink that
+ * converts every emitted action to a [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posts
+ * it straight to [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] for the kDisco
+ * thread — [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]'s
+ * [cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode] checks are the gates there. No
+ * [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] collects this emission (it is never
+ * constructed in production), so [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator] never
+ * sees a live tool emission; this tool's own in-turn checks below are the pre-emission gate.
  *
  * ## Endpoint-name validation
  *
@@ -57,9 +64,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * train conflicted on those blocks for the rest of the run.
  *
  * [execute] therefore also validates [trainName] against the union of the **queued** trains
- * ([sensorPort]) and the **active** trains ([perceptionPort]). Both, deliberately: reserving a
- * route before calling `approve_train` is the intended order, so restricting to active trains
- * would reject legitimate requests. Both ports are internal, already injected into
+ * ([sensorPort]) and the **active** trains ([perceptionPort]). Both, deliberately: this check
+ * guards identity, not admission ordering — the system prompt owns that order ("admission comes
+ * first": `approve_train` before any route request) — and the applier lags the port read, so a
+ * just-approved train can still read as queued here. Restricting to active trains would reject
+ * legitimate requests. Both ports are internal, already injected into
  * [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory], and are not LLM-facing tools, so
  * the actuator surface stays at four and the SP2c "no new query tool" decision holds.
  *
@@ -95,7 +104,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * nothing about where the train finishes — the destination rule above therefore does not apply to
  * it. Instead it must lie **one section ahead** of the train, and [execute] refuses a target that
  * is not, with [RejectionCode.TARGET_NOT_NEXT_SECTION] and a reply naming the train's NEXT
- * SECTION. The rule is [NextSectionTargets], shared with
+ * SECTION. Since Issue #1461 a listed target that does not lead toward the train's own exit is
+ * refused too while the NEXT SECTION pick does (`TARGET_NOT_TOWARD_OWN_EXIT`, same reply; no legacy
+ * code, recorded through [ToolResult.Error.denial]). The rule is [NextSectionTargets], shared with
  * [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator]; the behind-the-train Praha stall it
  * closes and the exact inertness contract are told once in [NextSectionTargets]'s KDoc, and the
  * block inputs come from [sensorPort].
@@ -276,26 +287,11 @@ class RequestRouteTool(
 			}
 		}
 
-		queuedOriginError(resolvedTrainName, fromEndpointName)?.let { return it }
-		notYetEnteredOriginError(resolvedTrainName, fromEndpointName)?.let { return it }
-
-		// A route has to start where the train actually is. Only checked for a train standing
-		// still at a known signal — the case where the answer is unambiguous and the train is
-		// waiting for exactly this route. A moving train's signal ahead changes under the
-		// dispatcher's feet, so requiring a match there would reject legitimate look-ahead
-		// requests; `ActionValidator` gates its equivalent rule the same way (on TrainPhase.HELD).
-		standingAtSignal(resolvedTrainName)?.let { signalAhead ->
-			if (fromEndpointName != signalAhead) {
-				return ToolResult.Error(
-					"Train '$resolvedTrainName' is standing at signal '$signalAhead', so its route must " +
-						"start there: fromEndpointName must be '$signalAhead', not '$fromEndpointName'. " +
-						"A route reserved somewhere else does not release this train. Do not send another " +
-						"origin of your own. Use exactly the from/to pair printed on this train's NEXT " +
-						"SECTION line, or make no route request for this train this tick.",
-					rejection = RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION
-				)
-			}
-		}
+		// One origin rule, shared with ActionValidator (Issue #1414): queued, approved-but-not-entered
+		// and standing-at-signal trains each have legal origins; a moving train's signal ahead changes
+		// under the dispatcher's feet, so requiring a match there would reject legitimate look-ahead
+		// requests — the rule names none and the kernel's contiguity guard governs.
+		originError(resolvedTrainName, fromEndpointName)?.let { return it }
 
 		nextSectionError(resolvedTrainName, fromEndpointName, toEndpointName)?.let { return it }
 
@@ -340,9 +336,11 @@ class RequestRouteTool(
 	}
 
 	/**
-	 * Refuses a Signal target that is not one section ahead of the train (Issue #1378) — see
-	 * [NextSectionTargets] for the rule and the Praha stall it closes, and
-	 * [RejectionCode.TARGET_NOT_NEXT_SECTION] for the code.
+	 * Refuses a Signal target that is not one section ahead of the train (Issue #1378), or that does
+	 * not lead toward the train's own exit while its NEXT SECTION pick does (Issue #1461) — see
+	 * [NextSectionTargets] for the rule ([RouteRequestAdmission.admits]) and its text, and
+	 * [RejectionCode.TARGET_NOT_NEXT_SECTION] / `DenialCode.TARGET_NOT_TOWARD_OWN_EXIT` for the codes.
+	 * The destination refusal reuses the pick-branch reply byte for byte (ADR §2.7 amendment).
 	 *
 	 * Reads the block inputs from one [DispatchLoopSensorPort.snapshot] call, so all inputs come from
 	 * the same tick. Inert when [inOutNames] is empty (every target would look like a Signal), when
@@ -356,15 +354,17 @@ class RequestRouteTool(
 	): ToolResult.Error? {
 		if (inOutNames.isEmpty() || toEndpointName in inOutNames) return null
 		val snapshot = sensorPort?.snapshot() ?: return null
-		val refusal =
-			NextSectionTargets.refusal(
+		val denial =
+			NextSectionTargets.refusalDenial(
 				snapshot.innerBlockInputs,
 				snapshot.outerBlockInputs,
 				trainId,
 				fromEndpointName,
 				toEndpointName
 			) ?: return null
-		return ToolResult.Error(refusal, rejection = RejectionCode.TARGET_NOT_NEXT_SECTION)
+		// TARGET_NOT_NEXT_SECTION keeps its legacy code; TARGET_NOT_TOWARD_OWN_EXIT has none and is
+		// recorded through the typed denial only (Issue #1461), never as TARGET_NOT_NEXT_SECTION.
+		return ToolResult.Error(denial.detail, rejection = RejectionCode.of(denial.code), denial = denial)
 	}
 
 	/**
@@ -423,31 +423,31 @@ class RequestRouteTool(
 	 * sweeper reclaims the reservation — the "correctly directed, wrongly placed" half of that
 	 * stall.
 	 *
-	 * ## Limitation: "an InOut", not "*the* entry InOut"
+	 * ## V1 frozen behaviour (ADR §2.7 amendment)
 	 *
-	 * [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation] carries only `trainId` and
-	 * `destinationInOutName` — the queuing InOut is not exposed, and no new `:core` query surface
-	 * may be added for it. The enforceable rule is therefore
-	 * the weaker "a queued train's origin must be an InOut, not a Signal". Combined with the
-	 * existing "cannot depart FROM the destination" rule this pins the origin exactly on a
-	 * two-InOut network such as `vyhybna.xml`. On a larger one it does not, so there every route
-	 * for a queued train is refused ([ambiguousEntryError], Issue #1155). This is
+	 * Since Issue #1415 [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation.entryInOutName] carries
+	 * the queuing InOut, and [RouteRequestAdmission.legalOriginsOf] narrows the rule to it. This V1
+	 * tool still answers exactly as before: on a two-InOut network such as `vyhybna.xml` the entry is
+	 * the one InOut that is not the destination (a request FROM the destination is refused earlier),
+	 * so the narrowed rule accepts the same origin and the reply still names the InOuts other than the
+	 * destination; on a larger network every route for a queued train is refused
+	 * ([ambiguousEntryError], Issue #1155), ahead of the rule. `RequestRouteToolV1QueuedOriginFrozenTest`
+	 * pins both. The entry reaches V2 `set_route` through the rule (#1480). This is
 	 * the only guard for a queued train (its footprint is empty, so the kernel's contiguity check
 	 * passes vacuously); see the table at
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.NonContiguousStart]
 	 * (ruling D8).
 	 *
-	 * Disabled (returns `null`) when [inOutNames] is empty — without it every origin would look
-	 * like a Signal — or when the train is also active, in which case the live perception is the
-	 * better evidence and [standingAtSignal] governs instead.
+	 * Reached only for a [LegalOrigins.AtInOut] rule, which [RouteRequestAdmission.legalOriginsOf]
+	 * returns for a queued train that is not active yet, and never when [inOutNames] is empty —
+	 * without it every origin would look like a Signal. A queued train that is also active is
+	 * judged by its live perception instead.
 	 */
 	private fun queuedOriginError(
 		trainId: String,
-		fromEndpointName: String
+		fromEndpointName: String,
+		rule: LegalOrigins.AtInOut
 	): ToolResult.Error? {
-		if (inOutNames.isEmpty()) return null
-		val isQueued = sensorPort?.getQueuedTrains()?.any { it.trainId == trainId } ?: false
-		if (!isQueued || activePerceptionOf(trainId) != null) return null
 		val destination = declaredDestinationOf(trainId)
 		val candidateOrigins = inOutNames.filter { it != destination }.sorted()
 		// More than two InOuts: the entry is not pinned. `inOutNames.size > 2` is the deciding
@@ -455,7 +455,7 @@ class RequestRouteTool(
 		// and the second conjunct is kept purely defensively. Two InOuts (vyhybna) keep the rule
 		// below unchanged, including when the destination is unknown.
 		if (inOutNames.size > 2 && candidateOrigins.size > 1) return ambiguousEntryError(trainId)
-		if (fromEndpointName in inOutNames) return null
+		if (rule.accepts(fromEndpointName)) return null
 		val legalOrigins = if (candidateOrigins.isEmpty()) inOutNames.sorted() else candidateOrigins
 		return ToolResult.Error(
 			"Train '$trainId' has not entered the network yet, so its route must start at its entry " +
@@ -467,49 +467,98 @@ class RequestRouteTool(
 		)
 	}
 
-	/**
-	 * Rejects a route for an **approved** train that has not entered the network yet, unless it
-	 * starts at the train's entry InOut or at the signal its entry route already reaches.
-	 *
-	 * `approve_train` takes the train out of the queue, so [queuedOriginError] no longer sees it, but
-	 * the train stays off the track until its entry InOut has set the entry route: no front section
-	 * and, before that route is set, no signal ahead — so [standingAtSignal] does not see it either.
-	 * In that window any origin was granted. The #1301 A/B campaign (2026-11-20) measured it: in 8 of
-	 * 10 `vyhybna` REVISED_STRUCTURAL runs the model reserved the worked example's `zA -> doB1` for a
-	 * train waiting at `B`, and `B`'s own entry route was then refused as non-contiguous with that
-	 * reservation every 2 simulated seconds for about 62 s, until the reservation expired.
-	 *
-	 * Unlike a queued train, an approved one carries its timetable in the snapshot, so its entry
-	 * InOut is known exactly, on any number of InOuts. Inert when the snapshot has no timetable for
-	 * the train or when the train has a front section (it is on the track; the rules above and below
-	 * govern it). Inertness is wider than that — the capture-cadence window: the snapshot is the
-	 * last sim-thread capture, so a train approved but not yet present in it is in neither of the
-	 * two lists [knownTrainIds] reads; the call fails closed as UNKNOWN_TRAIN there, and no wrong
-	 * reservation can be granted in that window.
-	 */
+	/** The refusal for an approved train that has not entered yet; the rule is in [originError]. */
 	private fun notYetEnteredOriginError(
 		trainId: String,
-		fromEndpointName: String
-	): ToolResult.Error? {
-		val snapshot = perceptionPort?.snapshot() ?: return null
-		val perception = snapshot.trainPerception(trainId) ?: return null
-		if (perception.frontSectionName != null) return null
-		val entry = snapshot.trainTimetable(trainId)?.originInOutName?.takeIf { it.isNotBlank() } ?: return null
-		val signalAhead = perception.signalAheadName?.takeIf { it.isNotBlank() }
-		if (fromEndpointName == entry || fromEndpointName == signalAhead) return null
-		val legalOrigins = listOfNotNull(entry, signalAhead)
-		return ToolResult.Error(
+		fromEndpointName: String,
+		entry: String,
+		legalOrigins: List<String>
+	): ToolResult.Error =
+		ToolResult.Error(
 			"Train '$trainId' is approved but has not entered the network yet; it enters at '$entry'. " +
 				"Its route must start at " + legalOrigins.joinToString(" or ") { "'$it'" } +
 				", not at '$fromEndpointName'. A route reserved elsewhere locks track this train cannot " +
 				"reach and blocks its own entry. Do not retry with the same origin.",
 			rejection = RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION
 		)
+
+	/**
+	 * Rejects a route for a train standing still at [signal] unless it starts there.
+	 *
+	 * "Stopped" is `velocity == 0.0` ([standingAtSignalName]), the observable form of the
+	 * `TrainPhase.HELD`/`DWELLING` condition. A train at a stand in front of a signal is waiting for
+	 * precisely one route — the one starting at that signal — so any other origin is a dispatcher
+	 * error, and a costly one: the reservation succeeds, holds blocks, and releases nobody until the
+	 * orphan sweeper reclaims it 60 simulated seconds later.
+	 */
+	private fun standingAtSignalError(
+		trainId: String,
+		fromEndpointName: String,
+		signal: String
+	): ToolResult.Error =
+		ToolResult.Error(
+			"Train '$trainId' is standing at signal '$signal', so its route must " +
+				"start there: fromEndpointName must be '$signal', not '$fromEndpointName'. " +
+				"A route reserved somewhere else does not release this train. Do not send another " +
+				"origin of your own. Use exactly the from/to pair printed on this train's NEXT " +
+				"SECTION line, or make no route request for this train this tick.",
+			rejection = RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION
+		)
+
+	/**
+	 * The origin check: [RouteRequestAdmission.legalOriginsOf] over the last captured snapshot, the
+	 * rule `ActionValidator` applies too (Issue #1414), worded per case.
+	 *
+	 * The snapshot is read from `perceptionPort.snapshot()`, the only off-thread-safe member of that
+	 * port; without a perception port the [SimulationSnapshot.EMPTY] snapshot leaves only the queued
+	 * rule, which needs [sensorPort]. Inert when no rule applies (a moving train).
+	 *
+	 * An approved train that has not entered yet ([LegalOrigins.AtEntry]) may start only at its
+	 * timetable entry InOut or at the signal its entry route already reaches. Before this rule any
+	 * origin was granted in that window: the #1301 A/B campaign (2026-11-20) measured it — in 8 of
+	 * 10 `vyhybna` REVISED_STRUCTURAL runs the model reserved the worked example's `zA -> doB1` for
+	 * a train waiting at `B`, and `B`'s own entry route was then refused as non-contiguous with that
+	 * reservation every 2 simulated seconds for about 62 s, until the reservation expired. Once its
+	 * entry route reaches a signal and the train stands there ([LegalOrigins.AtSignal] with an
+	 * `entryInOut`), only that signal is legal; an origin that is neither is still worded as the
+	 * not-yet-entered refusal, the entry InOut itself as the standing refusal. A train approved but
+	 * not yet present in the snapshot is in neither list [knownTrainIds] reads; the call fails closed
+	 * as UNKNOWN_TRAIN there, so no wrong reservation can be granted in that window.
+	 */
+	private fun originError(
+		trainId: String,
+		fromEndpointName: String
+	): ToolResult.Error? {
+		val queued = sensorPort?.getQueuedTrains()?.firstOrNull { it.trainId == trainId }
+		val snapshot = perceptionPort?.snapshot() ?: SimulationSnapshot.EMPTY
+		val rule = RouteRequestAdmission.legalOriginsOf(snapshot, trainId, queued, inOutNames) ?: return null
+		return when (rule) {
+			is LegalOrigins.AtInOut -> queuedOriginError(trainId, fromEndpointName, rule)
+			is LegalOrigins.AtEntry ->
+				if (rule.accepts(fromEndpointName)) {
+					null
+				} else {
+					notYetEnteredOriginError(trainId, fromEndpointName, rule.entryInOut, rule.names.toList())
+				}
+			is LegalOrigins.AtSignal -> {
+				val entry = rule.entryInOut
+				when {
+					rule.accepts(fromEndpointName) -> null
+					entry != null && fromEndpointName != entry ->
+						notYetEnteredOriginError(trainId, fromEndpointName, entry, listOf(entry, rule.signal))
+					else -> standingAtSignalError(trainId, fromEndpointName, rule.signal)
+				}
+			}
+		}
 	}
 
 	/**
-	 * Refuses any route for a queued train whose entry point this tool cannot pin (Issue #1155).
+	 * Refuses any route for a queued train at a station with more than two InOuts (Issue #1155).
 	 *
+	 * V1 frozen behaviour (ADR §2.7 amendment): the entry is known since #1415
+	 * ([cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation.entryInOutName]) and reaches V2
+	 * `set_route` through [RouteRequestAdmission.legalOriginsOf]; this V1 reply, its text and its code
+	 * stay as they are. The original reason, for the record:
 	 * "An InOut other than the destination" pins the entry only on a two-InOut station. With more
 	 * InOuts (Červený Újezd has four) a route from the wrong one is accepted, the train later enters
 	 * at its real InOut holding blocks elsewhere, and its own path setup fails as non-contiguous —
@@ -535,19 +584,6 @@ class RequestRouteTool(
 	 */
 	private fun activePerceptionOf(trainId: String): TrainPerceptionReading? =
 		perceptionPort?.snapshot()?.trainPerception(trainId)
-
-	/**
-	 * The signal this train is stopped at, or `null` if it is moving or has no signal ahead — the
-	 * cycle message's shared [standingAtSignalName] predicate over the same perception this tool
-	 * reads.
-	 *
-	 * "Stopped" is `velocity == 0.0`, the observable form of the `TrainPhase.HELD`/`DWELLING`
-	 * condition `ActionValidator` gates its own origin rule on. A train at a stand in front of a
-	 * signal is waiting for precisely one route — the one starting at that signal — so any other
-	 * origin is a dispatcher error, and a costly one: the reservation succeeds, holds blocks, and
-	 * releases nobody until the orphan sweeper reclaims it 60 simulated seconds later.
-	 */
-	private fun standingAtSignal(trainId: String): String? = activePerceptionOf(trainId)?.standingAtSignalName()
 
 	/**
 	 * Every train name the model may legitimately pass this cycle: those queued for admission plus

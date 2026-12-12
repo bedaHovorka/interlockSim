@@ -138,10 +138,6 @@ class ToolDrivenDecisionsRequestRouteTest {
 					"origin not contiguous for T-1082 — zA bounds no block the train holds"
 				),
 				Arguments.of(
-					RouteRequestResult.ConditionFailed("semaphore zA faces away", retryable = false),
-					"four-condition refusal for T-1082 (zA → doB1, permanent): semaphore zA faces away"
-				),
-				Arguments.of(
 					RouteRequestResult.GeometricallyImpossible("start signal zA faces away"),
 					"geometrically impossible for T-1082 — start signal zA faces away"
 				),
@@ -149,6 +145,10 @@ class ToolDrivenDecisionsRequestRouteTest {
 					RouteRequestResult.DivergesFromHeldRoute("doB2", "new path starts at zA but the stored path ends at doB2"),
 					"diverges from the held route for T-1082 (held target doB2) — " +
 						"new path starts at zA but the stored path ends at doB2"
+				),
+				Arguments.of(
+					RouteRequestResult.UnknownTrain("T-1082"),
+					"for unknown train 'T-1082' (zA → doB1): neither approved nor queued"
 				)
 			)
 

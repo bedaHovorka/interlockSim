@@ -9,9 +9,18 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamFigures
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialClass
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -35,11 +44,15 @@ import java.util.concurrent.atomic.AtomicReference
  * A tick still in flight at the moment [finish] is called is **not** counted. The recorder
  * reports state at the moment of the call, not a strict post-mortem of every tick ever started.
  * This is the documented in-flight caveat preserved from [MeasuringPlanAdapter.logFinalSummary].
+ * The same covers the denial figures: they are the frozen image of the one captured denial event
+ * list (TSE 1553-I1) and may lag the recording side by the denials in flight — consistent with
+ * this caveat, not an under-count bug.
  *
  * ## Thread safety
  *
  * [onTick] is called on the dispatcher-agent-driver thread; [onActionOutcome] on the kDisco
- * simulation thread. All counters use [AtomicLong] or [ConcurrentHashMap] with pre-populated
+ * simulation thread by the applier and on the driver thread for the dropped batch of a cycle that
+ * reported no tick outcome (`AgentLoopDriver.failUnreportedCycle`, Issue #1477). All counters use [AtomicLong] or [ConcurrentHashMap] with pre-populated
  * [AtomicLong] values, and latency samples use a [java.util.concurrent.ConcurrentLinkedQueue].
  * [snapshot] and [finish] may be called from any thread. The skipped NEXT SECTION offer group is
  * the one counter set [snapshot] reads under a lock ([offerStateLock]): its sums, its measured
@@ -100,9 +113,26 @@ import java.util.concurrent.atomic.AtomicReference
  * [finish] copy it atomically: no observer ever sees offered hops without their skipped offers,
  * or the flag flipped while the sums lag.
  *
+ * ## Cut generations (Issue #1342)
+ *
+ * [onTick] counts every tick whose [TickRecord.generationCut] is set into
+ * [DispatcherRunSnapshot.generationCutCycles] — the cycles of the run whose reply a `num_predict`
+ * cut hit, whatever their recorded outcome. The no-emission cut ending is already visible as
+ * `timeoutNoOpByCause[THINKING_TRUNCATED]`; the counter is the run JSON's structured trace for the
+ * mixed cycles the emission seal leaves behind: a command from an earlier complete reply classified
+ * their tick (as for any partial emission), and the cut still shows here. A counter, not a verdict:
+ * `0` means every run with the field wrote after the cut detection ran and saw none (the
+ * rule-based arm makes no LLM calls at all); `null` means not measured — a run JSON written before
+ * schema 16, or a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot whose child JVM never reported it.
+ *
  * @param runId Opaque unique identifier (typically a UUID or `yyyyMMdd-HHmmss-<short-uuid>`).
  * @param arm Which dispatcher implementation arm is active.
  * @param params Fixed run parameters captured at run start.
+ * @param modelProfileProvider Supplies the LLM run's model profile read at run start (Issue #1342), copied into
+ *   every snapshot as [DispatcherRunSnapshot.modelProfile]; returns `null` for a run with no LLM. Called
+ *   each time a snapshot is built, not at construction (Issue #1531): the recorder is built while
+ *   the read is still running, so the LLM example passes `ModelProfileHolder::awaitBlocking`, which waits for
+ *   the run's one read (bounded) and then always returns the same record.
  *
  * @since Issue #845 (SP2c.22 — run identity and per-run JSON persistence)
  */
@@ -110,10 +140,35 @@ class DefaultDispatcherRunRecorder(
 	override val runId: String,
 	private val arm: DispatcherArm,
 	private val params: RunParameters,
-	private val circuitBreaker: LlmCircuitBreaker? = null
+	private val circuitBreaker: LlmCircuitBreaker? = null,
+	private val modelProfileProvider: () -> ModelProfileRecord? = { null }
 ) : DispatcherRunRecorder {
 	companion object {
 		private val logger = KotlinLogging.logger {}
+
+		/**
+		 * The `denialsByCodeAndDetail` / [DenialEvent.detail] reason of a geometric denial built without a
+		 * [GeometricReason] (a hand-built port result; the kernel always classifies), Issue #1464. The key
+		 * vocabulary is the `:core` writer's, so a run without a dispatcher agent writes the same keys.
+		 */
+		const val UNCLASSIFIED_DETAIL: String = RunRecordJsonWriter.UNCLASSIFIED_DETAIL
+
+		private val GEOMETRIC_DETAIL_KEYS: List<String> = RunRecordJsonWriter.GEOMETRIC_DETAIL_KEYS
+
+		/**
+		 * Commit codes outside `commitRefusalsByCode` (#1463 Q6): a pacing outcome and every code of
+		 * [NOT_A_REFUSED_COMMAND] (the release refusal). One definition in the `:core` writer, so the JVM and the
+		 * native run JSON cannot drift.
+		 */
+		private val NOT_COMMIT_REFUSALS: Set<DenialCode> = RunRecordJsonWriter.NOT_COMMIT_REFUSALS
+
+		/** At most this many trains of `blockedBy` go into a [DenialEvent] (#1463 Q6). */
+		private const val MAX_EVENT_BLOCKERS: Int = 3
+
+		private fun geometricKey(reason: String): String = RunRecordJsonWriter.geometricDetailKey(reason)
+
+		/** The end causes the run watchdog produces (Issue #1485); each one is the watchdog's one act. */
+		private val WATCHDOG_END_CAUSES = setOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE)
 	}
 
 	// ── Tick counters ────────────────────────────────────────────────────────
@@ -128,6 +183,11 @@ class DefaultDispatcherRunRecorder(
 
 	private val timeoutNoOpByCause: ConcurrentHashMap<String, AtomicLong> =
 		concurrentEnumCounters(TimeoutNoOpCause.entries) { it.name }
+
+	// Issue #1342 (owner ruling of 2026-11-27): every cycle whose reply was cut, whatever the
+	// outcome its emissions classified — the run JSON's structured trace of the mixed cycles, which
+	// the THINKING_TRUNCATED cause of timeoutNoOpByCause does not reach (see generationCutCycles).
+	private val generationCutCycles = AtomicLong(0L)
 
 	// ── Latency tracking ─────────────────────────────────────────────────────
 
@@ -144,16 +204,46 @@ class DefaultDispatcherRunRecorder(
 
 	private val emittedByActionType: ConcurrentHashMap<String, AtomicLong> = ConcurrentHashMap()
 
-	private val rejectionsByCode: ConcurrentHashMap<String, AtomicLong> =
-		concurrentEnumCounters(RejectionCode.entries) { it.name }
+	// The single denial store (Issue #1464, TSE 1553-I1): one entry per refusal, in arrival order; every denial
+	// figure is a count over ONE captured copy of this list, so the figure group cannot disagree. Sorted and
+	// numbered (repeat) only at snapshot time (#1463 Q6, TSE 8). Commit refusals arrive on the simulation
+	// thread in drain order (commitSeq); pre-check ones on the driver thread (preCheckIndex). Each counter has
+	// one writer thread, so each stage's numbering is deterministic.
+	private val recordedDenials: ConcurrentLinkedQueue<RecordedDenial> = ConcurrentLinkedQueue()
 
-	private val applyFailuresByCode: ConcurrentHashMap<String, AtomicLong> =
-		concurrentEnumCounters(ApplyFailureCode.entries) { it.name }
+	private val commitSeq = AtomicLong(0L)
+
+	private val preCheckIndex = AtomicLong(0L)
+
+	/** One refusal as it arrived, before the snapshot sorts it. */
+	private data class RecordedDenial(
+		val outcome: ActionOutcome,
+		val denial: Denial,
+		val seq: Long?,
+		val actionIndex: Long?
+	)
 
 	private val actionsByAuthor: ConcurrentHashMap<String, AtomicLong> =
 		concurrentEnumCounters(ActionAuthor.entries) { it.name }
 
 	private val unattributedApplies = AtomicLong(0L)
+
+	// Issue #1476: the counted automatics without an action path, every row present.
+	private val countedAutomatics: ConcurrentHashMap<String, AtomicLong> =
+		concurrentEnumCounters(CountedAutomatic.entries) { it.name }
+
+	// Issue #1476: null until recorded; the snapshot then derives the source from the arm and model.
+	private val commandSource = AtomicReference<CommandSource?>(null)
+
+	// Issue #1482: the routed path's command stream and the cycles it left undrained, recorded once at run end; Issue
+	// #1572: with the cycles that had a decision refused at translation.
+	private val recordedCommandStream = AtomicReference<RecordedStream?>(null)
+
+	private data class RecordedStream(
+		val recording: CommandStreamRecording,
+		val undrainedCycles: Long,
+		val refusedAtTranslation: Set<Long>
+	)
 
 	// Correlation tick indices of the silent non-idle cycles (Issue #1365): written on the driver
 	// thread by onTick, read on the sim thread by onActionOutcome. One entry per such cycle.
@@ -225,10 +315,25 @@ class DefaultDispatcherRunRecorder(
 	override fun onTick(record: TickRecord) {
 		ticksByOutcome.getValue(record.outcome.name).incrementAndGet()
 		record.timeoutNoOpCause?.let { cause -> timeoutNoOpByCause.getValue(cause.name).incrementAndGet() }
+		if (record.generationCut) generationCutCycles.incrementAndGet()
 		record.latencyMs?.let { latencySamplesMs.add(it) }
 		record.silentNonIdleCycleIndex?.let { silentNonIdleCycleIndices.add(it) }
 		updateOfferState(record)
 	}
+
+	/** Issue #1485: this run's identity, read from the watchdog's thread (immutable fields and an atomic). */
+	override fun engineStalledSnapshot(
+		simTime: Double,
+		railwayOutcome: RailwayOutcome
+	): DispatcherRunSnapshot =
+		cz.vutbr.fit.interlockSim.dispatcher.planner.engineStalledSnapshot(
+			runId,
+			arm,
+			params,
+			simTime,
+			railwayOutcome,
+			commandSource.get() ?: CommandSource.forArm(arm, params.model)
+		)
 
 	/**
 	 * Applies [record]'s whole NEXT SECTION offer state inside one [offerStateLock] critical
@@ -269,18 +374,18 @@ class DefaultDispatcherRunRecorder(
 			.getOrPut(outcome.authored.decisionKind) { AtomicLong(0L) }
 			.incrementAndGet()
 
-		// Rejection counts
-		outcome.rejection?.let { code -> rejectionsByCode.getValue(code.name).incrementAndGet() }
+		// Typed denial event (Issue #1464); every denial figure and the legacy views derive from the event
+		// list in buildSnapshot.
+		outcome.denial?.let { denial -> recordDenial(outcome, denial) }
 
-		// Apply-failure counts
-		outcome.applyFailure?.let { code -> applyFailuresByCode.getValue(code.name).incrementAndGet() }
-
-		// Author counts
-		actionsByAuthor.getValue(outcome.authored.author.name).incrementAndGet()
-
-		// Unattributed applies: tickIndex == -1 means the correlation map had no entry
-		if (outcome.authored.tickIndex == -1L) {
+		// Author counts. Issue #1477: an action with no known author (AuthoredAction.isUnattributed)
+		// goes to the unattributed counter only, never under an author — LLM included.
+		val author = outcome.authored.author
+		// `|| author == null` adds no case (isUnattributed covers it); it only smart-casts author below.
+		if (outcome.authored.isUnattributed || author == null) {
 			unattributedApplies.incrementAndGet()
+		} else {
+			actionsByAuthor.getValue(author.name).incrementAndGet()
 		}
 
 		// Issue #1365: a non-contiguous-origin refusal of a decision the silent cycle posted
@@ -291,8 +396,41 @@ class DefaultDispatcherRunRecorder(
 		}
 	}
 
+	private fun recordDenial(
+		outcome: ActionOutcome,
+		denial: Denial
+	) {
+		val commit = denial.stage == DenialStage.COMMIT
+		recordedDenials.add(
+			RecordedDenial(
+				outcome = outcome,
+				denial = denial,
+				seq = if (commit) commitSeq.getAndIncrement() else null,
+				actionIndex = if (commit) null else preCheckIndex.getAndIncrement()
+			)
+		)
+	}
+
+	private fun geometricDetail(denial: Denial.Geometric): String = denial.reason?.name ?: UNCLASSIFIED_DETAIL
+
 	override fun recordRailwayOutcome(outcome: RailwayOutcome) {
 		railwayOutcome.set(outcome)
+	}
+
+	override fun onCountedAutomatics(counts: Map<CountedAutomatic, Long>) {
+		counts.forEach { (automatic, count) -> countedAutomatics.getValue(automatic.name).addAndGet(count) }
+	}
+
+	override fun recordCommandSource(source: CommandSource) {
+		commandSource.set(source)
+	}
+
+	override fun recordCommandStream(
+		recording: CommandStreamRecording,
+		undrainedCycles: Long,
+		refusedAtTranslation: Set<Long>
+	) {
+		recordedCommandStream.set(RecordedStream(recording, undrainedCycles, refusedAtTranslation))
 	}
 
 	override fun snapshot(): DispatcherRunSnapshot {
@@ -430,7 +568,23 @@ class DefaultDispatcherRunRecorder(
 		val latencyP95 = nearestRankPercentile(latencySamples, 95.0)
 		val latencyMax = nearestRankPercentile(latencySamples, 100.0)
 
-		val byAuthor: Map<String, Long> = actionsByAuthor.mapValues { it.value.get() }
+		// Issue #1485: the watchdog's act follows the winning end cause, so a losing finish call or a live
+		// snapshot never shows it; the WATCHDOG author's one act sits under its row C14 and joins actionsByAuthor.
+		val watchdogActs = if (endCause in WATCHDOG_END_CAUSES) 1L else 0L
+		// Added to the row, not written over it: nothing in production feeds WATCHDOG_STOP through
+		// onCountedAutomatics, but a caller that does keeps its count.
+		val counted: Map<String, Long> =
+			countedAutomatics.mapValues { it.value.get() }.toMutableMap().also {
+				it.merge(CountedAutomatic.WATCHDOG_STOP.name, watchdogActs, Long::plus)
+			}
+		// Issue #1476: the counted automatics join their authors' action counts, so the clean-run rule
+		// reads one map; c7Clean below reads only RULE_FALLBACK and SAFETY_NET, which no automatic feeds.
+		val automaticsByAuthor: Map<String, Long> =
+			CountedAutomatic.entries
+				.groupBy { it.author.name }
+				.mapValues { (_, rows) -> rows.sumOf { counted.getValue(it.name) } }
+		val byAuthor: Map<String, Long> =
+			actionsByAuthor.mapValues { (author, count) -> count.get() + (automaticsByAuthor[author] ?: 0L) }
 		val c7Clean =
 			(byAuthor[ActionAuthor.RULE_FALLBACK.name] ?: 0L) == 0L &&
 				(byAuthor[ActionAuthor.SAFETY_NET.name] ?: 0L) == 0L
@@ -476,8 +630,9 @@ class DefaultDispatcherRunRecorder(
 			invalidOutputRate = invalidOutputRate,
 			repairSuccessRate = repairSuccessRate,
 			emittedByActionType = emittedByActionType.mapValues { it.value.get() },
-			rejectionsByCode = rejectionsByCode.mapValues { it.value.get() },
-			applyFailuresByCode = applyFailuresByCode.mapValues { it.value.get() },
+			// Both legacy views are filled from the typed denial counts by withDenialFigures (Issue #1464).
+			rejectionsByCode = emptyMap(),
+			applyFailuresByCode = emptyMap(),
 			validAt1 = 0.0, // forward-looking — oracle not wired in SP2c.22
 			correctAt1 = null,
 			oracleAgreementAt1 = null,
@@ -500,9 +655,137 @@ class DefaultDispatcherRunRecorder(
 			offeredNextSectionHops = if (offersMeasured) offeredSum else null,
 			skippedNextSectionOffersStandingAtSignal = if (offersMeasured) standingSum else null,
 			longestSkippedOfferStreakCycles = if (offersMeasured) streakCycles else null,
-			longestSkippedOfferStreakSimSeconds = if (offersMeasured) streakSimSeconds else null
+			longestSkippedOfferStreakSimSeconds = if (offersMeasured) streakSimSeconds else null,
+			modelProfile = modelProfileProvider(),
+			generationCutCycles = generationCutCycles.get(),
+			commandSource = commandSource.get() ?: CommandSource.forArm(arm, params.model),
+			countedAutomatics = counted,
+			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause)
+		).withDenialFigures().withCommandStream()
+	}
+
+	/**
+	 * [this] with the recorded command stream (Issue #1482) and its figures: the D − N and D − O distributions and
+	 * the cycle counters. Unchanged (every key `null`) for a run that recorded no stream.
+	 */
+	private fun DispatcherRunSnapshot.withCommandStream(): DispatcherRunSnapshot {
+		val (recording, undrained, refusedAtTranslation) = recordedCommandStream.get() ?: return this
+		val figures = CommandStreamFigures.of(recording.commands, refusedAtTranslation)
+		return copy(
+			drainLagDnDistribution = figures.drainLagDn.mapKeys { it.key.toString() },
+			drainLagDoDistribution = figures.drainLagDo.mapKeys { it.key.toString() },
+			cyclesPartial = figures.cyclesPartial,
+			cyclesRefused = figures.cyclesRefused,
+			cyclesStale = figures.cyclesStale,
+			cyclesUndrained = undrained,
+			cyclesTimedOut = timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L,
+			emergencyLatencyBreaches = figures.emergencyLatencyBreaches,
+			commandStream = CommandStreamRecord.of(recording)
 		)
 	}
+
+	/**
+	 * [this] with the typed denial figures (Issue #1464, #1463 Q6) and the two legacy views derived from them, all
+	 * counts over ONE captured copy of the denial event list (TSE 1553-I1): every figure is a count over that one
+	 * captured instance, so the group is internally consistent by construction — `sum(denialsByCode) ==
+	 * denials.size` and every cross-figure identity holds mid-run and at finish, with no timing dependence.
+	 *
+	 * `denialsByCode` counts [events] and keeps the full [DenialCode.entries] key set in its order — never a
+	 * `groupBy` over the events, which would drop the zero codes and reorder; `denialsByClass` sums those by-code
+	 * counts, not the events' own class field — same group, same key order as the `:core` writer's.
+	 */
+	private fun DispatcherRunSnapshot.withDenialFigures(): DispatcherRunSnapshot {
+		val recorded = recordedDenials.toList()
+		val events = denialEvents(recorded)
+		val atTranslation = recorded.filter { it.outcome.refusedAt == RefusalPoint.TRANSLATION }
+		val byCode: Map<DenialCode, Long> =
+			DenialCode.entries.associate { code -> code to events.count { event -> event.code == code.name }.toLong() }
+		return copy(
+			rejectionsByCode = RejectionCode.entries.associate { it.name to byCode.getValue(it.denialCode) },
+			applyFailuresByCode = ApplyFailureCode.entries.associate { it.name to byCode.getValue(it.denialCode) },
+			denialsByCode = byCode.mapKeys { it.key.name },
+			denialsByClass =
+				DenialClass.entries.associate { cls ->
+					cls.name to byCode.filterKeys { it.denialClass == cls }.values.sum()
+				},
+			denialsByCodeAndDetail =
+				GEOMETRIC_DETAIL_KEYS.associateWith { key ->
+					events
+						.count { event -> event.detail != null && geometricKey(event.detail) == key }
+						.toLong()
+				},
+			commitRefusalsByCode =
+				byCode
+					.filterKeys { it.stage == DenialStage.COMMIT && it !in NOT_COMMIT_REFUSALS }
+					.mapKeys { it.key.name },
+			staleRefusals = byCode.getValue(DenialCode.STALE_SNAPSHOT),
+			staleRefusalsByAuthor =
+				ActionAuthor.entries.associate { author ->
+					val stale = DenialCode.STALE_SNAPSHOT.name
+					author.name to events.count { it.code == stale && it.author == author.name }.toLong()
+				},
+			// Issue #1572: the refusals the translator decided at N, a subset view of denialsByCode.
+			translationRefusalsByCode =
+				DenialCode.entries.associate { code -> code.name to atTranslation.count { it.denial.code == code }.toLong() },
+			translationRefusalsByAuthor =
+				ActionAuthor.entries.associate { author ->
+					author.name to atTranslation.count { it.outcome.authored.author == author }.toLong()
+				},
+			denials = events
+		)
+	}
+
+	/**
+	 * The `denials[]` events in the snapshot's sorted denial order (#1463 Q6, TSE 8): by tick, then the commit
+	 * refusals by seq (drain order), then the pre-check ones by cycle and action index, with `repeat` counted
+	 * over that order.
+	 */
+	private fun denialEvents(recorded: List<RecordedDenial>): List<DenialEvent> {
+		val ordered =
+			recorded.sortedWith(
+				compareBy<RecordedDenial>(
+					{ it.outcome.authored.tickIndex },
+					{ if (it.seq != null) 0 else 1 },
+					{ it.seq ?: it.actionIndex }
+				)
+			)
+		val repeats = RepeatCounter()
+		return ordered.map { recorded -> recorded.toEvent(repeats.next(recorded.outcome)) }
+	}
+
+	private fun RecordedDenial.toEvent(repeat: Int): DenialEvent {
+		val subject = outcome.subject
+		val tick = outcome.authored.tickIndex
+		return DenialEvent(
+			tick = tick,
+			seq = seq,
+			cycleId = actionIndex?.let { tick },
+			actionIndex = actionIndex,
+			author = outcome.authored.author?.name,
+			trainId = subject?.trainId.orEmpty(),
+			command = subject?.command.orEmpty(),
+			from = subject?.from.orEmpty(),
+			to = subject?.to.orEmpty(),
+			code = denial.code.name,
+			denialClass = denial.denialClass.name,
+			stage = denial.stage.name,
+			detail = (denial as? Denial.Geometric)?.let { geometricDetail(it) },
+			conflictKind = denial.conflictAt?.kind?.name,
+			conflictAt = denial.conflictAt?.name,
+			blockedBy = denial.blockedBy.take(MAX_EVENT_BLOCKERS),
+			n = denial.ticks()?.first,
+			d = denial.ticks()?.second,
+			repeat = repeat
+		)
+	}
+
+	/** The planned and drain ticks of a denial that carries them. */
+	private fun Denial.ticks(): Pair<Long, Long>? =
+		when (this) {
+			is Denial.Stale -> n to d
+			is Denial.PreconditionChanged -> n to d
+			else -> null
+		}
 
 	/**
 	 * Renders one railway figure, printing `n/a` for a figure nobody measured.

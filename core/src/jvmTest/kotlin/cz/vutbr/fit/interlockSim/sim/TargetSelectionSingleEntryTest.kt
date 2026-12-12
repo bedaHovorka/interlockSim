@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
  * one place, and the production classes that may reach the target-selection machinery are
  * enumerated here.
  *
- * Three facts are pinned over the production sources of `:core` and `:dispatcher-agent`:
+ * Four facts are pinned over the production sources of `:core` and `:dispatcher-agent`:
  *
  * 1. **Who calls the reservation/target API.** [ALLOWED_TARGET_API_CALLERS] — a new class calling
  *    `reservePath`, `reservePathToAnyNextSemaphore`, `findReservationTargetCandidates` or
@@ -33,10 +33,13 @@ import java.util.concurrent.TimeUnit
  *    `EntryJourneyPicker` (#1301) is listed as a read-only, pre-run reader of the structure for the
  *    prompt's worked example; it chooses no train's target.
  * 2. **Who stores a [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService].**
- *    [ALLOWED_SERVICE_HOLDERS] — `InterlockingFacade` is deliberately *not* the only entry:
- *    `InOutWorker`, `MultiTrainLoop`, `Train`, `DefaultNetworkActuatorPort` and
- *    `RegistryPartialRouteReleaser` reach the service directly, each for its own reason; the three
+ *    [ALLOWED_SERVICE_HOLDERS] — `InOutWorker`, `MultiTrainLoop`, `Train`, `DefaultNetworkActuatorPort`
+ *    and `RegistryPartialRouteReleaser` reach the service directly, each for its own reason; the three
  *    DI wiring files construct and hand out the service without ever choosing a target themselves.
+ *    Since Issue #1460 no second door into the kernel exists: the four-condition interlocking
+ *    facade, which held the service beside the port, was deleted.
+ *    `DefaultNetworkPerceptionPort` (Issue #1469) reads the service at capture time for
+ *    `signalClearedFor` only: a per-semaphore read of the cleared-signal ledger, never a target choice.
  * 3. **Who reads [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.candidateTargets] in
  *    production.** [ALLOWED_CANDIDATE_TARGET_FILES] — the vocabulary itself
  *    (`DispatchObservation.kt`), the shell that reports it (`ShuntingLoop.kt`), and the single
@@ -44,6 +47,12 @@ import java.util.concurrent.TimeUnit
  *    `input.candidateTargets.firstOrNull { … }` fails here: selecting from the raw list is a
  *    second opinion about which route to set; it must go through `ReservationTargetPolicy.pick` —
  *    in practice through `chosenTargetName`.
+ * 4. **Who calls `NetworkActuatorPort.requestRoute`** (SP3.1 #1456 Q9, Issue #1459).
+ *    [ALLOWED_REQUEST_ROUTE_CALLERS] — since Issue #1480 the one executor of the low-level drain,
+ *    `NetworkCommandExecutor`, which every arm's commands reach (`DispatchDecisionApplier`, the
+ *    synchronous wiring and the CI twins), plus `applyToolDrivenToActuator` (`ToolDrivenDecisions`), the
+ *    shared helper of the decision subtypes with no command form. Both run at the control-step drain
+ *    on the simulation thread; the routing and dispatcher threads post commands and never call it.
  *
  * The point is not that any list is short but that none of them can grow silently: every new
  * entry is a second opinion about which route to set, which is exactly what this sub-project
@@ -100,12 +109,14 @@ class TargetSelectionSingleEntryTest {
 		val SERVICE_HANDLE =
 			Regex(""":\s*PathReservationService\b|<\s*PathReservationService\b|getPathReservationService\(\)""")
 
+		/** A call of the port's route request (the declaration `fun requestRoute(` does not match). */
+		val REQUEST_ROUTE_CALL = Regex("""\.requestRoute\(""")
+
 		/** Reads (and the one declaration) of the `candidateTargets` vocabulary. */
 		val CANDIDATE_TARGET_READ = Regex("""\bcandidateTargets\b""")
 
 		val ALLOWED_TARGET_API_CALLERS =
 			setOf(
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/DefaultInterlockingFacade.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkActuatorPort.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/InOutWorker.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/MultiTrainLoop.kt",
@@ -121,22 +132,32 @@ class TargetSelectionSingleEntryTest {
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/di/CoreModule.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/context/DefaultSimulationContext.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/context/SimulationEnvironment.kt",
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/DefaultInterlockingFacade.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkActuatorPort.kt",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkPerceptionPort.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/InOutWorker.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/MultiTrainLoop.kt",
 				"dispatcher-agent/src/main/kotlin/cz/vutbr/fit/interlockSim/dispatcher/RegistryPartialRouteReleaser.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/Train.kt"
 			)
 
+		/**
+		 * The production callers of `requestRoute` (#1456 Q9): all run at the drain on the simulation thread.
+		 * Since Issue #1480 the appliers reach it through the drain's executor.
+		 */
+		val ALLOWED_REQUEST_ROUTE_CALLERS =
+			setOf(
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/command/NetworkCommandExecutor.kt",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ToolDrivenDecisions.kt"
+			)
+
 		val ALLOWED_CANDIDATE_TARGET_FILES =
 			setOf(
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/DispatchObservation.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ReservationTargetPolicy.kt",
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ShuntingLoop.kt",
-				// Membership check only (#1378): refuses a request_route Signal target that is not in the
-				// list; it never selects a target — the suggested one comes from chosenTargetName().
-				"dispatcher-agent/src/main/kotlin/cz/vutbr/fit/interlockSim/dispatcher/NextSectionTargets.kt"
+				// Membership and toward-exit check only (#1378, #1461): the one target guard, admits; it
+				// never selects a target — the pick it names comes from ReservationTargetPolicy.eligibleTarget.
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/RouteRequestAdmission.kt",
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ShuntingLoop.kt"
 			)
 
 		/**
@@ -200,6 +221,14 @@ class TargetSelectionSingleEntryTest {
 	fun onlyAllowListedFilesReadCandidateTargets() {
 		assertThat(matchingFiles(CANDIDATE_TARGET_READ), "readers of candidateTargets")
 			.isEqualTo(ALLOWED_CANDIDATE_TARGET_FILES)
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("only the drain's executor and the shared tool helper call requestRoute")
+	fun onlyTheDrainExecutorAndTheToolHelperCallRequestRoute() {
+		assertThat(matchingFiles(REQUEST_ROUTE_CALL), "callers of NetworkActuatorPort.requestRoute")
+			.isEqualTo(ALLOWED_REQUEST_ROUTE_CALLERS)
 	}
 
 	@Test

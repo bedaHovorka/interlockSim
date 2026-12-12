@@ -13,6 +13,8 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
@@ -56,7 +58,7 @@ class DispatchDecisionApplierModeGatingTest {
 		networkActuator = mockk(relaxed = true)
 		trainLifecyclePort = mockk(relaxed = true)
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
-		every { trainLifecyclePort.holdTrain(any(), any()) } returns true
+		every { trainLifecyclePort.hold(any(), any()) } returns HoldOutcome.Accepted
 		approvedTrains.clear()
 	}
 
@@ -72,10 +74,19 @@ class DispatchDecisionApplierModeGatingTest {
 				onApproveTrain = onApproveTrain,
 				trainLifecyclePort = trainLifecyclePort,
 				modeState = modeState,
-				semiAutoApprover = semiAutoApprover
+				semiAutoApprover = semiAutoApprover,
+				routeTable = HoldCommandFixture.routeTable(),
+				snapshotSource = { HoldCommandFixture.snapshot("T1") }
 			)
 		return queue to applier
 	}
+
+	/**
+	 * The hold of T1 (Issue #1483): no decision any more, but the `hold_train` command, which the applier
+	 * translates into the low-level `Hold` that reaches [TrainLifecyclePort.hold].
+	 */
+	private fun DispatchDecisionApplier.holdT1() =
+		applyCommands(listOf(HoldCommandFixture.command("T1")), ActionAuthor.LLM, "", 1L)
 
 	// ── Default behaviour: no mode state → apply everything ───────────────────
 
@@ -87,16 +98,17 @@ class DispatchDecisionApplierModeGatingTest {
 			listOf(
 				DispatchDecision.ApproveTrain("T1"),
 				DispatchDecision.ReservePath("T1", "zA", "doA1"),
-				DispatchDecision.HoldTrain("T1", 10.0),
 				DispatchDecision.NoAction
-			)
+			),
+			ActionAuthor.LLM
 		)
 
 		applier.onControlStep()
+		applier.holdT1()
 
 		assertThat(approvedTrains).containsExactly("T1")
 		verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
-		verify(exactly = 1) { trainLifecyclePort.holdTrain("T1", 10.0) }
+		verify(exactly = 1) { trainLifecyclePort.hold("T1", HoldCommandFixture.release) }
 	}
 
 	// ── AUTO mode: apply everything ───────────────────────────────────────────
@@ -112,16 +124,17 @@ class DispatchDecisionApplierModeGatingTest {
 			queue.postAll(
 				listOf(
 					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1"),
-					DispatchDecision.HoldTrain("T1", 5.0)
-				)
+					DispatchDecision.ReservePath("T1", "zA", "doA1")
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
+			applier.holdT1()
 
 			assertThat(approvedTrains).containsExactly("T1")
 			verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
-			verify(exactly = 1) { trainLifecyclePort.holdTrain("T1", 5.0) }
+			verify(exactly = 1) { trainLifecyclePort.hold("T1", HoldCommandFixture.release) }
 		}
 
 		@Test
@@ -129,7 +142,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun auto_allowsNoAction() {
 			val state = DispatcherModeState() // defaults to AUTO
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
 
 			// Must not throw and must not touch any actuator — NoAction is a no-op
 			// regardless of mode and bypasses the mode gate in all three modes.
@@ -137,7 +150,7 @@ class DispatchDecisionApplierModeGatingTest {
 
 			assertThat(approvedTrains).isEmpty()
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
-			verify(exactly = 0) { trainLifecyclePort.holdTrain(any(), any()) }
+			verify(exactly = 0) { trainLifecyclePort.hold(any(), any()) }
 		}
 	}
 
@@ -151,7 +164,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_dropsApproveTrain() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -163,7 +176,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_dropsReservePath() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -171,15 +184,13 @@ class DispatchDecisionApplierModeGatingTest {
 		}
 
 		@Test
-		@DisplayName("MANUAL drops HoldTrain (no train-lifecycle port call)")
+		@DisplayName("MANUAL drops a hold (no train-lifecycle port call)")
 		fun manual_dropsHoldTrain() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
-			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 5.0)))
+			val (_, applier) = makeApplier(modeState = state)
+			applier.holdT1()
 
-			applier.onControlStep()
-
-			verify(exactly = 0) { trainLifecyclePort.holdTrain(any(), any()) }
+			verify(exactly = 0) { trainLifecyclePort.hold(any(), any()) }
 		}
 
 		@Test
@@ -187,14 +198,14 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_allowsNoAction() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
 
 			// Must not throw and must not touch any actuator.
 			applier.onControlStep()
 
 			assertThat(approvedTrains).isEmpty()
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
-			verify(exactly = 0) { trainLifecyclePort.holdTrain(any(), any()) }
+			verify(exactly = 0) { trainLifecyclePort.hold(any(), any()) }
 		}
 	}
 
@@ -212,7 +223,8 @@ class DispatchDecisionApplierModeGatingTest {
 				listOf(
 					DispatchDecision.ApproveTrain("T1"),
 					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -230,7 +242,8 @@ class DispatchDecisionApplierModeGatingTest {
 				listOf(
 					DispatchDecision.ApproveTrain("T1"),
 					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -251,7 +264,7 @@ class DispatchDecisionApplierModeGatingTest {
 			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = approver)
 			val d1 = DispatchDecision.ApproveTrain("T1")
 			val d2 = DispatchDecision.ReservePath("T1", "zA", "doA1")
-			queue.postAll(listOf(d1, d2))
+			queue.postAll(listOf(d1, d2), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -267,7 +280,8 @@ class DispatchDecisionApplierModeGatingTest {
 				listOf(
 					DispatchDecision.ApproveTrain("T1"),
 					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -286,7 +300,7 @@ class DispatchDecisionApplierModeGatingTest {
 				false
 			}
 			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = approver)
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -307,12 +321,12 @@ class DispatchDecisionApplierModeGatingTest {
 			val state = DispatcherModeState()
 			val (queue, applier) = makeApplier(modeState = state)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).containsExactly("T1")
 
 			state.setOverride(DispatcherMode.MANUAL)
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// T2 must be dropped; approved list still contains only T1.
@@ -325,12 +339,12 @@ class DispatchDecisionApplierModeGatingTest {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).isEmpty()
 
 			state.clearOverride()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).containsExactly("T2")
 		}

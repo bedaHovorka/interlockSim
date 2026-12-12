@@ -12,12 +12,12 @@ import assertk.assertions.contains
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isInstanceOf
-import assertk.assertions.isNull
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
+import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
@@ -38,13 +38,11 @@ class UnnamedSemaphoreRoutingTest : KoinTestBase() {
 		// semaphore faces trains running from OUT towards IN.
 		val context =
 			CommonTestFixtures.parseSimulationContext(NetworkResources.SEMAPHORE_BASIC_XML, get()).tracked()
-		context.getInOuts()
-		val facade = DefaultInterlockingFacade(context, context.scope.get<PathReservationRegistry>())
+		// Through the port's one route-request body, which resolves the name with its own index
+		// (converted by Issue #1460 from the deleted facade's endpoint request).
+		val result = DefaultNetworkActuatorPort(context).requestRoute("T1", "OUT", "S_15_10")
 
-		val response = facade.requestRouteByEndpoints("T1", "OUT", "S_15_10")
-
-		assertThat((response as? InterlockingFacade.RouteResponse.Denied)?.reason, name = "denial reason").isNull()
-		assertThat(response).isInstanceOf<InterlockingFacade.RouteResponse.Granted>()
+		assertThat(result).isInstanceOf<RouteRequestResult.Reserved>()
 	}
 
 	@Test

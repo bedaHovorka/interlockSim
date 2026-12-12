@@ -14,6 +14,10 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -22,11 +26,11 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Unit tests for [DispatchDecision] subtypes introduced or extended in SP2b.1
- * (Issue #556 — Goal 10): [DispatchDecision.HoldTrain] and the [DispatchDecision.rationale]
- * property on all subtypes.
+ * (Issue #556 — Goal 10): the hold, now the low-level `Hold` (Issue #1483), and the
+ * [DispatchDecision.rationale] property on all subtypes.
  *
  * The goal of this class is to verify:
- * 1. [DispatchDecision.HoldTrain] construction, properties, and `init` validation.
+ * 1. The low-level hold's construction, properties, and `init` validation.
  * 2. [DispatchDecision.rationale] is accessible on every subtype (defaults to empty list).
  * 3. Backward compatibility: existing subtypes still construct correctly without `rationale`.
  *
@@ -35,75 +39,75 @@ import java.util.concurrent.TimeUnit
 @DisplayName("DispatchDecision — SP2b.1 HoldTrain + rationale (Issue #556)")
 @Timeout(10, unit = TimeUnit.SECONDS)
 class DispatchDecisionSp2b1Test {
-	// ── HoldTrain construction and validation ─────────────────────────────────
+	// ── The low-level hold (was HoldTrain; Issue #1483) ───────────────────────
 
+	/**
+	 * Issue #1483 (ADR part 2 §2.5): the hold decision `HoldTrain` is retired; its construction and validation
+	 * cases now pin the low-level hold `Hold(train, AtSimTime(t_D + d))` that replaces it. The decision's
+	 * rationale has no low-level twin: a low-level command carries its author instead.
+	 */
 	@Nested
-	@DisplayName("HoldTrain construction and validation")
+	@DisplayName("Low-level Hold construction and validation")
 	inner class HoldTrainConstruction {
 		@Test
-		@DisplayName("HoldTrain is constructed with trainId and holdDurationSeconds")
+		@DisplayName("Hold is constructed with the train and an AtSimTime release")
 		fun holdTrain_basicConstruction() {
-			val decision = DispatchDecision.HoldTrain("Train-1", 30.0)
-			assertThat(decision.trainId).isEqualTo("Train-1")
-			assertThat(decision.holdDurationSeconds).isEqualTo(30.0)
+			val hold = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
+			assertThat(hold.train).isEqualTo("Train-1")
+			assertThat(hold.release).isEqualTo(HoldRelease.AtSimTime(30.0))
 		}
 
 		@Test
-		@DisplayName("HoldTrain without rationale has empty rationale list")
+		@DisplayName("Hold without an author is unattributed")
 		fun holdTrain_defaultRationaleIsEmpty() {
-			val decision = DispatchDecision.HoldTrain("Train-1", 30.0)
-			assertThat(decision.rationale).isEmpty()
+			val hold = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), null, 0L)
+			assertThat(hold.author).isNull()
 		}
 
 		@Test
-		@DisplayName("HoldTrain with rationale stores the rationale list")
+		@DisplayName("Hold with an author stores the author")
 		fun holdTrain_withRationale_rationaleStored() {
-			val decision =
-				DispatchDecision.HoldTrain(
-					trainId = "Train-1",
-					holdDurationSeconds = 45.0,
-					rationale = listOf("Train-2 is approaching on the same track")
-				)
-			assertThat(decision.rationale).isEqualTo(listOf("Train-2 is approaching on the same track"))
+			val hold = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(45.0), ActionAuthor.RULE_BASED, 0L)
+			assertThat(hold.author).isEqualTo(ActionAuthor.RULE_BASED)
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: blank trainId throws IllegalArgumentException")
+		@DisplayName("Hold validation: blank train throws IllegalArgumentException")
 		fun holdTrain_blankTrainId_throws() {
 			assertFailure {
-				DispatchDecision.HoldTrain("", 30.0)
+				LowLevelCommand.Hold("", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: whitespace-only trainId throws IllegalArgumentException")
+		@DisplayName("Hold validation: whitespace-only train throws IllegalArgumentException")
 		fun holdTrain_whitespaceTrainId_throws() {
 			assertFailure {
-				DispatchDecision.HoldTrain("   ", 30.0)
+				LowLevelCommand.Hold("   ", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: zero holdDurationSeconds throws IllegalArgumentException")
+		@DisplayName("AtSimTime validation: a time that is not a number throws IllegalArgumentException")
 		fun holdTrain_zeroDuration_throws() {
 			assertFailure {
-				DispatchDecision.HoldTrain("Train-1", 0.0)
+				HoldRelease.AtSimTime(Double.NaN)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: negative holdDurationSeconds throws IllegalArgumentException")
+		@DisplayName("AtSimTime validation: a negative time throws IllegalArgumentException")
 		fun holdTrain_negativeDuration_throws() {
 			assertFailure {
-				DispatchDecision.HoldTrain("Train-1", -1.0)
+				HoldRelease.AtSimTime(-1.0)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain equality: two instances with same properties are equal")
+		@DisplayName("Hold equality: two instances with same properties are equal")
 		fun holdTrain_dataClassEquality() {
-			val a = DispatchDecision.HoldTrain("Train-1", 30.0, listOf("some rationale"))
-			val b = DispatchDecision.HoldTrain("Train-1", 30.0, listOf("some rationale"))
+			val a = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
+			val b = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 			assertThat(a).isEqualTo(b)
 		}
 	}

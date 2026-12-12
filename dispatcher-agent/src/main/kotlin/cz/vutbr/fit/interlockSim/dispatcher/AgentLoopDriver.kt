@@ -9,8 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
+import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.LatestObservationReader
@@ -19,14 +23,17 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toDispatchObservation
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.time.DurationUnit
@@ -57,6 +64,12 @@ import kotlin.time.TimeSource
  * [dispatchLoopSensorPort] (read-only, safe for off-thread access) and posts to
  * [commandQueue] (thread-safe). It never touches live simulation state.
  *
+ * With a [cycleHandOff] (the LLM arm since Issue #1481) ACT hands the whole cycle — the actuator-tool emissions
+ * collected in the hand-off during `plan()` and the returned batch — to the routing thread as one batch observed
+ * at the cycle's tick O, and nothing is posted to [commandQueue]. The routing thread translates it against the
+ * latest published snapshot N and the simulation commits it at its first drain D after it arrives; neither
+ * the simulation thread nor this thread waits for the other. The pacing of this thread (PACE below) is unchanged.
+ *
  * ## SimulationController invariant
  *
  * [controller] is injected into the driver **only** — it is never passed to
@@ -82,8 +95,8 @@ import kotlin.time.TimeSource
  * @param planner        Pluggable planning function; must not retain the
  *   observation beyond the call or mutate simulation state. Readable so wiring tests can pin
  *   which planner a context was given (Issue #1303)
- * @param commandQueue   Thread-safe queue to which decisions are posted;
- *   drained and applied by the sim-thread applier
+ * @param commandQueue   Thread-safe poster to which decisions are posted, drained and applied by the
+ *   sim-thread applier: a rule-based arm's [DirectDecisionHandOff] (Issue #1483) or the [ActuatorCommandQueue]
  * @param controller     Pacing controller; injected into the driver **only** —
  *   never exposed to [cz.vutbr.fit.interlockSim.context.SimulationEnvironment] or
  *   policy implementations
@@ -108,7 +121,7 @@ import kotlin.time.TimeSource
 class AgentLoopDriver(
 	perceptionPort: NetworkPerceptionPort,
 	val planner: DispatcherPlanner,
-	private val commandQueue: ActuatorCommandQueue,
+	private val commandQueue: DecisionPoster,
 	private val controller: SimulationController,
 	/**
 	 * Sensor port for the current per-tick dispatch-loop observation bundle
@@ -136,7 +149,7 @@ class AgentLoopDriver(
 	 *
 	 * When non-null, this driver installs a [PlannerTickListener] on it and attributes each
 	 * cycle's `commandQueue.postAll` call via [TickOutcome.toActionAuthor] on the tick
-	 * outcome most recently reported. When `null` (the default — a pure deterministic
+	 * outcome reported during this cycle's `plan()`. When `null` (the default — a pure deterministic
 	 * planner such as [RuleBasedPlanAdapter]), every cycle is attributed
 	 * [ActionAuthor.RULE_BASED] — safe because a synchronous rule-based planner has no
 	 * internal LLM/fallback blend to distinguish.
@@ -169,6 +182,22 @@ class AgentLoopDriver(
 	 */
 	private val onTickRecord: ((TickRecord) -> Unit)? = null,
 	/**
+	 * Receives every dispatching decision of a batch [runCycle] drops because the LLM-backed cycle
+	 * reported no tick outcome (Issue #1477): each one as an [ActionOutcome] with a `null` author and
+	 * [AuthoredAction.UNATTRIBUTED_TICK_INDEX], so the run recorder counts it in its unattributed-action
+	 * counter (`unattributedApplies`) and the clean-run rule judges the run not clean. A
+	 * [DispatchDecision.NoAction] is not an action and is not reported; an empty batch reports nothing.
+	 *
+	 * Invoked on the dispatcher-agent driver thread, like [onTickRecord]. In production it is the same
+	 * [ActionOutcomeSink] the applier reports to (the aggregator and the run recorder, both thread-safe).
+	 *
+	 * The only production construction site (`ExampleRegistry`) always passes a non-null
+	 * `CompositeActionOutcomeSink` (possibly with no delegates) on both arms; on the rule-based arm
+	 * ([plannerTickSource] `null`) it is passed but can never be called. The parameter is nullable only
+	 * so that test wirings without a recorder compile and behave as before.
+	 */
+	private val droppedActionSink: ActionOutcomeSink? = null,
+	/**
 	 * Minimum wall-clock spacing between the end of one cycle and the end of the next, in
 	 * milliseconds. `0` (the default) imposes nothing and reproduces the original cadence.
 	 *
@@ -194,7 +223,12 @@ class AgentLoopDriver(
 	 * tool-calling path, decisions the LLM emitted via actuator tools inside `plan()` are not
 	 * retracted — see the guard comment in [runCycle] for why that is safe.
 	 */
-	private val isSimActive: () -> Boolean = { true }
+	private val isSimActive: () -> Boolean = { true },
+	/**
+	 * The high-level hand-off to the routing thread (Issue #1481), or `null` to post to [commandQueue] as before.
+	 * The LLM arm passes the hand-off its actuator tools post to, so every decision of a cycle goes over together.
+	 */
+	private val cycleHandOff: RoutingHandOff? = null
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -415,7 +449,17 @@ class AgentLoopDriver(
 	 *   assume every call did real work — see
 	 *   [cz.vutbr.fit.interlockSim.dispatcher.RuleBasedDispatcherDeterminismTest] for
 	 *   why: releasing such a barrier unconditionally after a no-op call lets the sim
-	 *   thread proceed before the corresponding decision is actually posted.
+	 *   thread proceed before the corresponding decision is actually posted. A third
+	 *   outcome returns neither value: an LLM-backed cycle with no tick outcome throws
+	 *   [IllegalStateException] (see `@throws`).
+	 * @throws IllegalStateException if an LLM-backed cycle (non-null [plannerTickSource]) returned
+	 *   from `plan()` without reporting a tick outcome (Issue #1477). This cycle's RETURNED batch is
+	 *   not posted; its dispatching decisions go to [droppedActionSink] as unattributed actions.
+	 *   Actuator-tool emissions made inside `plan()` were already posted under [ActionAuthor.LLM] and
+	 *   stay posted. A dropped release keeps a route locked (liveness, not safety). As on the
+	 *   existing path where `plan()` itself throws, PACE is skipped for that cycle: no
+	 *   [SimulationController.awaitIfPaused], no [SimulationController.throttle] and no
+	 *   [tickPeriodMs] floor.
 	 */
 	suspend fun runCycle(): Boolean {
 		// 0. WAIT + 1. SENSE — see awaitFreshSnapshot's KDoc for the polling-vs-signal-based
@@ -430,7 +474,10 @@ class AgentLoopDriver(
 		// from the same sim tick (Issue #1354).
 		val observation = record.toDispatchObservation()
 		val planStart = TimeSource.Monotonic.markNow()
-		val decisions = planner.plan(observation)
+		// Issue #1477: forget the previous cycle's outcome, so a cycle that reports none is never
+		// credited to the author of the cycle before. The listener fires synchronously inside plan().
+		lastTickOutcome = null
+		val decisions = planHandingOverOnFailure(observation, record.tick)
 		logger.debug { "AgentLoopDriver: decided ${decisions.size} decision(s)" }
 
 		// #1032: plan() may have blocked (up to the LLM inference timeout) long enough for the
@@ -443,6 +490,7 @@ class AgentLoopDriver(
 		// never drained again (its only drain site runs from the dead sim thread) and the queue is
 		// scoped to the run's Koin context, so a stale emission is inert and cannot reach a later run.
 		if (!isSimActive()) {
+			cycleHandOff?.discardCycle()
 			logger.info {
 				"AgentLoopDriver: simulation already stopped while this cycle was in flight " +
 					"(simTime=${snapshot.simTime}) — discarding ${decisions.size} decision(s), " +
@@ -451,21 +499,33 @@ class AgentLoopDriver(
 			return false
 		}
 
-		// Attribute this cycle's decisions correctly instead of silently defaulting to
-		// ActionAuthor.LLM (postAll's pre-fix default) regardless of which planner
-		// actually produced them.
+		// Attribute this cycle's decisions to the planner that produced them. postAll has no default
+		// author (Issue #1477), and an LLM-backed cycle always reports its tick outcome before plan()
+		// returns (see the listener in init; lastTickOutcome is cleared before every plan()), so a
+		// cycle that reported none is a wiring defect: fail loudly rather than credit an unknown actor
+		// to ActionAuthor.LLM. failUnreportedCycle reports the dropped batch as unattributed and throws;
+		// AgentDriverLoop logs the failure at ERROR and goes on. Only this cycle's RETURNED batch is
+		// not posted: actuator-tool emissions made inside plan() were already posted under LLM and stay
+		// posted. A dropped release keeps a route locked (liveness, not safety).
 		val author =
 			if (plannerTickSource == null) {
 				ActionAuthor.RULE_BASED
 			} else {
-				lastTickOutcome?.toActionAuthor ?: ActionAuthor.LLM
+				lastTickOutcome?.toActionAuthor ?: failUnreportedCycle(decisions, record.tick)
 			}
 		val reason = lastTickOutcome?.name ?: ""
 
 		// 3. ACT — post decisions to the thread-safe handoff queue.
 		// The sim-thread DispatchDecisionApplier drains and applies them; this
 		// call never mutates simulation state on the driver thread.
-		val posted = commandQueue.postAll(decisions, author, reason)
+		// Issue #1481: on the LLM arm the cycle goes over to the routing thread as one batch, never to commandQueue.
+		val posted =
+			if (cycleHandOff != null) {
+				cycleHandOff.handOverCycle(record.tick, decisions, author, reason)
+				true
+			} else {
+				commandQueue.postAll(decisions, author, reason)
+			}
 		if (!posted) {
 			logger.warn {
 				"AgentLoopDriver: commandQueue rejected ${decisions.size} decision(s) " +
@@ -511,6 +571,68 @@ class AgentLoopDriver(
 		prevPaceSpeed = paceSpeed
 		hasProcessedSnapshot = true
 		return true
+	}
+
+	/**
+	 * [planner]`.plan(observation)`. On the LLM arm (a [cycleHandOff]) a `plan()` that throws after its actuator
+	 * tools emitted hands those emissions over at the failing cycle's own observed tick [observedTick], so their
+	 * O and cycle-id stamps stay truthful and the next cycle's batch carries only its own decisions (Issue #1481);
+	 * the old queue applied such emissions too. A cancellation discards them instead: the run is stopping. The
+	 * failure is rethrown either way, for [AgentDriverLoop] to log and count.
+	 */
+	private suspend fun planHandingOverOnFailure(
+		observation: DispatchObservation,
+		observedTick: Long
+	): List<DispatchDecision> =
+		try {
+			planner.plan(observation)
+		} catch (e: CancellationException) {
+			cycleHandOff?.discardCycle()
+			throw e
+		} catch (e: Throwable) {
+			cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
+			throw e
+		}
+
+	/**
+	 * The loud failure of an LLM-backed cycle that reported no tick outcome (Issue #1477).
+	 *
+	 * Before throwing, every dispatching decision of the dropped [decisions] batch goes to
+	 * [droppedActionSink] as an unattributed action — a `null` author and
+	 * [AuthoredAction.UNATTRIBUTED_TICK_INDEX] — so the run record carries the unattributed-action
+	 * count the clean-run rule reads instead of no trace at all. [DispatchDecision.NoAction] is not an
+	 * action and is skipped; an empty batch reports nothing.
+	 *
+	 * @throws IllegalStateException always
+	 */
+	private fun failUnreportedCycle(
+		decisions: List<DispatchDecision>,
+		observedTick: Long
+	): Nothing {
+		// Issue #1481: the actuator-tool emissions of the cycle stay handed over, as they stayed posted before.
+		cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
+		droppedActionSink?.let { sink ->
+			for (decision in decisions) {
+				if (decision is DispatchDecision.NoAction) continue
+				sink.onActionOutcome(
+					ActionOutcome(
+						phase = ActionPhase.EMITTED,
+						denial = null,
+						authored =
+							AuthoredAction(
+								author = null,
+								reason = "",
+								decisionKind = decision::class.simpleName ?: "Unknown",
+								tickIndex = AuthoredAction.UNATTRIBUTED_TICK_INDEX
+							)
+					)
+				)
+			}
+		}
+		error(
+			"AgentLoopDriver: the LLM planner returned without reporting a tick outcome; " +
+				"the decisions of this cycle have no known author"
+		)
 	}
 
 	/**

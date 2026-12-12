@@ -18,7 +18,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
@@ -107,7 +107,7 @@ class RuleBasedEmissionStrategyTest {
 			tick = 12L,
 			simTime = 120.0,
 			trains = listOf(train("T-2", TrainPhase.RUNNING), train("T-1", TrainPhase.QUEUED, frontSection = null)),
-			queued = listOf(QueuedTrainView("T-1", "B", 100.0)),
+			queued = listOf(QueuedTrainView("T-1", "B", 100.0, "A")),
 			activeCount = 1,
 			capacity = 3,
 			innerBlockInputs = listOf(blockInput("kA", "doA1")),
@@ -184,7 +184,8 @@ class RuleBasedEmissionStrategyTest {
 				RuleBasedEmissionStrategy(
 					ScriptedDispatcher(
 						listOf(
-							DispatchDecision.HoldTrain("T-2", holdDurationSeconds = 5.0),
+							// Issue #1483: was the retired HoldTrain; ReleaseRoute is as far outside the vocabulary.
+							DispatchDecision.ReleaseRoute("T-2"),
 							DispatchDecision.ApproveTrain("T-1")
 						)
 					)
@@ -314,6 +315,7 @@ class RuleBasedEmissionStrategyTest {
 			assertThat(unapproved).hasSize(1)
 			assertThat(unapproved[0].trainId).isEqualTo("T-1")
 			assertThat(unapproved[0].destinationInOutName).isEqualTo("B")
+			assertThat(unapproved[0].entryInOutName).isEqualTo("A")
 		}
 
 		/**

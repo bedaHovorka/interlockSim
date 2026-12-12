@@ -16,8 +16,8 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionCandidateEnumerator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AffordanceAnnotator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AttributedAction
@@ -124,7 +124,7 @@ class DispatchTickLoopStabilityHeavyTest {
 						waitSeconds = 1.0
 					)
 				),
-			queued = listOf(QueuedTrainView("T-1", "B", 0.0)),
+			queued = listOf(QueuedTrainView("T-1", "B", 0.0, "A")),
 			activeCount = 0,
 			capacity = 3
 		)

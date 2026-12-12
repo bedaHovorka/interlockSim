@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
@@ -16,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
@@ -28,6 +31,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.time.Duration
 import kotlin.time.TimeSource
@@ -126,6 +130,32 @@ import kotlin.time.TimeSource
  * 4. LLM times out → fall back to [fallbackDispatcher]
  * 5. LLM throws exception → fall back to [fallbackDispatcher] (re-throws [CancellationException])
  *
+ * ## A generation cut by `num_predict` acts on nothing (Issue #1342)
+ *
+ * Checked after every attempt, before the retry and before [handleSuccess]: when any `/api/chat`
+ * reply of the cycle ended with `done_reason == "length"` (read by
+ * [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyObserver] into the cycle's
+ * [OllamaCycleReplies]), the cycle is never retried (a retry doubles the stall), the circuit
+ * breaker records a failure, and the rule-based fallback is not consulted. Without an emission the
+ * tick is [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.THINKING_TRUNCATED]; with one, the
+ * emissions stand and classify the tick, as for any partial emission. This is R7 of Goal 9B for this
+ * one cause: queued trains wait at their entry signal and moving trains keep their reserved paths.
+ * After [LlmCircuitBreaker]'s threshold of consecutive cuts the breaker opens and its skip falls
+ * back as today — the stall bound of this ending until the R7 watchdog exists.
+ *
+ * **A cut reply's own payload acts on nothing.** Ollama's default branch can deliver a
+ * `done_reason == "length"` reply that still carries a complete actuator tool call, and Koog's tool
+ * loop would execute it inside [attemptInference] — the cap stops that generation before the model
+ * finished reasoning, so its calls must not reach the queue. The actuator tools' emission funnel
+ * (`agents.tools.emitOrRejectForCap` and `NoOpTool`) therefore refuses a call while
+ * [OllamaCycleReplies.lastReplyCut] holds (the reply whose payload is on stage was cut), sealing
+ * the cut reply's payload at the emission. A decision the model made in a *complete* reply of the
+ * same cycle — before the cut reply or after the cut reply's calls were refused — was fully
+ * generated and still stands: sealing those would turn a cut ending into no-act-and-fall-back and
+ * double-dispatch. The refusal carries no rejection code (a cut is a generation fault, not an
+ * argument error) and the loop may still send the refusal back as tool traffic under the pinned
+ * Koog 1.1.1; the breaker failure below bounds that overhead.
+ *
  * ## Fallback decision input (Issue #1343)
  *
  * The fallback always decides on ONE whole observation, never on fields of one combined with
@@ -207,6 +237,26 @@ import kotlin.time.TimeSource
  * @param nextSectionOfferCounter Counts the NEXT SECTION offers a fallback-skipping cycle left
  *                       unrequested, for [TickRecord.nextSectionOffers] only (Issue #1302 — see
  *                       [countNextSectionOffers]). Defaults to [NextSectionOfferCounter.LIVE].
+ * @param emergencyQueue The arm's emergency queue (Issue #1484): a cycle that hit its deadline, failed or was cut
+ *                       after its tool posted an emergency command there is not handed to the fallback (see
+ *                       "An emergency post is the cycle's act"). `null`: no emergency channel, nothing changes.
+ *
+ * ## An emergency post is the cycle's act (Issue #1484; traffic-simulation-expert ruling on `TIMEOUT_WITH_EMERGENCY`)
+ *
+ * A restricting command a tool of the cycle posted to the emergency channel ([emergencyQueue], through
+ * `EmergencyPoster`) is an emission of the cycle, like a posted actuator action. On the three inference endings that
+ * would otherwise run the fallback or report nothing (timeout, exception, a `num_predict` cut), one guard,
+ * `actedThisCycle() || emergency posts of this cycle > 0`, keeps the posted commands and suppresses retry and
+ * fallback: the emergency command commits at its D with author `LLM`, and the rule engine does not act on top of it.
+ * A timeout or a cut with such a post is [TickOutcome.TIMEOUT_WITH_EMERGENCY] (a cut also `generationCut`); an
+ * exception keeps [outcomeFromEmissions]. The cycle's posts are counted as the queue's accepted `LLM` posts since a mark
+ * taken after [ActuatorCommandQueue.advanceCorrelationCycle] at the cycle's start: `EMERGENCY_SYSTEM` posts, posts of an
+ * earlier cycle and a post the MANUAL gate dropped before the queue never count; a post refused later at D still does.
+ * Not on the agent-creation failure or the circuit-breaker skip: no inference ran there. No V1 tool posts yet (SP11).
+ *
+ * Known gap, not fixed here: in a *later* cycle that times out with no post, the fallback still runs (C8), and its
+ * `SetRoute` from an emergency-stopped signal lifts that signal's latch (ruling E7 allows any author the mode admits).
+ * It is a counted, non-clean act on a fresh observation; #1413 removes that fallback.
  */
 class KoogAgentPlanAdapter(
 	private val agentFactory: KoogAgentFactory,
@@ -217,7 +267,8 @@ class KoogAgentPlanAdapter(
 	private val sinkHolder: SinkHolder,
 	private val cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 	val circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker(),
-	private val nextSectionOfferCounter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE
+	private val nextSectionOfferCounter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE,
+	private val emergencyQueue: EmergencyCommandQueue? = null
 ) : DispatcherPlanner {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -314,18 +365,20 @@ class KoogAgentPlanAdapter(
 
 	/** Outcome of one attempt at [KoogDispatchAgent.decideAsync], wrapped for [attemptInference]'s callers. */
 	private sealed class InferenceAttempt {
+		abstract val latencyMs: Long
+
 		data class Success(
 			val decisions: List<DispatchDecision>,
-			val latencyMs: Long
+			override val latencyMs: Long
 		) : InferenceAttempt()
 
 		data class TimedOut(
-			val latencyMs: Long
+			override val latencyMs: Long
 		) : InferenceAttempt()
 
 		data class Failed(
 			val exception: Exception,
-			val latencyMs: Long
+			override val latencyMs: Long
 		) : InferenceAttempt()
 	}
 
@@ -339,10 +392,16 @@ class KoogAgentPlanAdapter(
 	private suspend fun attemptInference(
 		agent: KoogDispatchAgent,
 		observation: DispatchObservation,
-		mark: TimeSource.Monotonic.ValueTimeMark
+		mark: TimeSource.Monotonic.ValueTimeMark,
+		replies: OllamaCycleReplies
 	): InferenceAttempt =
 		try {
-			val decisions = withTimeout(inferenceTimeout.toMillis()) { agent.decideAsync(observation) }
+			// The cycle's replies ride in the coroutine context, where OllamaReplyObserver's hook
+			// finds them (Issue #1342).
+			val decisions =
+				withContext(replies) {
+					withTimeout(inferenceTimeout.toMillis()) { agent.decideAsync(observation) }
+				}
 			InferenceAttempt.Success(decisions, mark.elapsedNow().inWholeMilliseconds)
 		} catch (e: TimeoutCancellationException) {
 			InferenceAttempt.TimedOut(mark.elapsedNow().inWholeMilliseconds)
@@ -455,6 +514,9 @@ class KoogAgentPlanAdapter(
 		// Advance the correlation-map cycle counter before the LLM cycle so every decision
 		// posted by actuator tools during decideAsync receives the correct tick index.
 		commandQueue.advanceCorrelationCycle()
+		// Issue #1484: the mark of the cycle's emergency posts, taken at its start (see "An emergency post is the
+		// cycle's act").
+		emergencyPostMark = acceptedLlmEmergencyPosts()
 		// Latency mark starts here, deliberately after agent creation — see "Latency
 		// measurement" above.
 		val cycleStart = TimeSource.Monotonic.markNow()
@@ -464,14 +526,23 @@ class KoogAgentPlanAdapter(
 		// where recordSuccess/recordFailure have already cleared it. Without the release, the
 		// breaker would grant no probe ever again while stuck in HALF_OPEN (#1058 review round).
 		try {
-			var attempt = attemptInference(a, observation, cycleStart)
-			if (attempt is InferenceAttempt.Failed && !sinkHolder.actedThisCycle()) {
+			// A fresh sink per cycle, so a cut never leaks into the next cycle (Issue #1342).
+			val replies = OllamaCycleReplies()
+			var attempt = attemptInference(a, observation, cycleStart, replies)
+			if (replies.generationCut) {
+				return reportCutCycle(attempt, observation)
+			}
+			// Issue #1484: an emergency post is an emission too; no retry after it either.
+			if (attempt is InferenceAttempt.Failed && !sinkHolder.actedThisCycle() && !postedEmergencyThisCycle()) {
 				// One bounded retry (Issue #1058) on a plain failure only — never on a timeout,
 				// which would double the 30s stall the breaker exists to avoid, and never after a
 				// partial emission: those actions are already posted, and a retry could
 				// double-dispatch a second action for the same train. Only the cycle's final
 				// outcome (this retry included) is reported to the circuit breaker below.
-				attempt = attemptInference(a, observation, cycleStart)
+				attempt = attemptInference(a, observation, cycleStart, replies)
+				if (replies.generationCut) {
+					return reportCutCycle(attempt, observation)
+				}
 			}
 
 			return when (val result = attempt) {
@@ -484,7 +555,8 @@ class KoogAgentPlanAdapter(
 					recordFailureAndFallback(
 						latencyMs = result.latencyMs,
 						observation = observation,
-						exception = null
+						exception = null,
+						timedOut = true
 					) {
 						"KoogAgentPlanAdapter: LLM timed out after ${inferenceTimeout.toSeconds()}s — " +
 							"applying rule-based fallback (simTime=${observation.snapshot.simTime})"
@@ -675,15 +747,19 @@ class KoogAgentPlanAdapter(
 		latencyMs: Long,
 		observation: DispatchObservation,
 		exception: Throwable?,
+		timedOut: Boolean = false,
 		fallbackWarnMessage: () -> String
 	): List<DispatchDecision> {
 		circuitBreaker.recordFailure(observation.snapshot.simTime)
-		if (sinkHolder.actedThisCycle()) {
+		val emergencyPosted = postedEmergencyThisCycle()
+		if (sinkHolder.actedThisCycle() || emergencyPosted) {
 			logger.warn(exception) {
 				"KoogAgentPlanAdapter: LLM cycle failed after a partial emission — keeping the " +
 					"emitted actions, suppressing retry and fallback (simTime=${observation.snapshot.simTime})"
 			}
-			reportTick(outcomeFromEmissions(), observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
+			// Issue #1484: a timeout after an emergency post is TIMEOUT_WITH_EMERGENCY, ahead of the emission outcome.
+			val outcome = if (timedOut && emergencyPosted) TickOutcome.TIMEOUT_WITH_EMERGENCY else outcomeFromEmissions()
+			reportTick(outcome, observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
 			return emptyList()
 		}
 		return runFallback(
@@ -693,6 +769,67 @@ class KoogAgentPlanAdapter(
 			decisionInput = { latestObservationOr(observation) },
 			logAction = { logger.warn(exception) { fallbackWarnMessage() } }
 		)
+	}
+
+	/**
+	 * The cycle ending for a generation cut by the model profile's `num_predict` (Issue #1342) —
+	 * see the class KDoc's "A generation cut by `num_predict` acts on nothing". Whatever the attempt
+	 * returned (an answer, a failure on the cut reply, or a timeout after a cut reply), the cut is
+	 * what left the cycle without a usable answer.
+	 *
+	 * Records a circuit-breaker failure (the cut spent the cycle's budget for nothing). A cycle that
+	 * already emitted keeps its emissions and is reported through [outcomeFromEmissions], exactly as
+	 * the partial-emission arm of [recordFailureAndFallback]; after the emission seal those
+	 * emissions always came from complete replies of the cycle. Otherwise the tick is
+	 * [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.THINKING_TRUNCATED], and nothing acts: no
+	 * retry, no fallback, an empty decision list.
+	 *
+	 * Both arms are fallback-skipping endings, so both count the cycle's NEXT SECTION offers with
+	 * [countOffersFrom], exactly as [reportActedCycle] and the partial-emission arm do (Issue
+	 * #1302): the cut ending leaves a queued train's offered extension unrequested, the same way
+	 * the emissions arms do. Counts nothing only when the count was never attempted or threw — see
+	 * [countNextSectionOffers].
+	 *
+	 * Both arms report [TickRecord.generationCut] on their tick (the owner ruling of the
+	 * 2026-11-27 round): [DefaultDispatcherRunRecorder] counts the cut cycles into
+	 * [DispatcherRunSnapshot.generationCutCycles], so a run JSON names every cycle a cut hit
+	 * regardless of the outcome its emissions classified.
+	 */
+	private fun reportCutCycle(
+		attempt: InferenceAttempt,
+		observation: DispatchObservation
+	): List<DispatchDecision> {
+		val simTime = observation.snapshot.simTime
+		circuitBreaker.recordFailure(simTime)
+		val emergencyPosted = postedEmergencyThisCycle()
+		if (sinkHolder.actedThisCycle() || emergencyPosted) {
+			logger.warn {
+				"KoogAgentPlanAdapter: LLM generation was cut by num_predict after an emission — keeping " +
+					"the emitted actions, no retry and no fallback (simTime=$simTime)"
+			}
+			reportTick(
+				// Issue #1484: a cut after an emergency post is TIMEOUT_WITH_EMERGENCY, never TIMEOUT_NOOP.
+				if (emergencyPosted) TickOutcome.TIMEOUT_WITH_EMERGENCY else outcomeFromEmissions(),
+				simTime,
+				attempt.latencyMs,
+				countOffersFrom = observation,
+				generationCut = true
+			)
+			return (attempt as? InferenceAttempt.Success)?.decisions ?: emptyList()
+		}
+		logger.warn {
+			"KoogAgentPlanAdapter: LLM generation was cut by num_predict (done_reason=length) — the " +
+				"cycle acts on nothing, no retry and no fallback (simTime=$simTime)"
+		}
+		reportTick(
+			TickOutcome.TIMEOUT_NOOP,
+			simTime,
+			attempt.latencyMs,
+			countOffersFrom = observation,
+			timeoutNoOpCause = TimeoutNoOpCause.THINKING_TRUNCATED,
+			generationCut = true
+		)
+		return emptyList()
 	}
 
 	/**
@@ -706,6 +843,16 @@ class KoogAgentPlanAdapter(
 		return if (latest.snapshot.simTime < cycleObservation.snapshot.simTime) cycleObservation else latest
 	}
 
+	/** The emergency-queue mark of the cycle in progress ([acceptedLlmEmergencyPosts] at its start; Issue #1484). */
+	@Volatile
+	private var emergencyPostMark: Long = 0L
+
+	/** How many `LLM` posts the emergency queue has accepted so far; 0 without a queue. */
+	private fun acceptedLlmEmergencyPosts(): Long = emergencyQueue?.acceptedPostsBy(ActionAuthor.LLM) ?: 0L
+
+	/** Whether a tool of the cycle in progress posted an emergency command the queue accepted (Issue #1484). */
+	private fun postedEmergencyThisCycle(): Boolean = acceptedLlmEmergencyPosts() > emergencyPostMark
+
 	/**
 	 * Classifies an acting cycle from its emissions: [TickOutcome.LLM_ACTIONS], or
 	 * [TickOutcome.LLM_NO_OP] when every emission this cycle was an explicit `no_op` (Issue #834,
@@ -717,6 +864,7 @@ class KoogAgentPlanAdapter(
 	 * disjunct), where "no no_op among zero emissions" means the actions came back as the return
 	 * value — the action case.
 	 */
+
 	private fun outcomeFromEmissions(): TickOutcome {
 		val emitted = sinkHolder.emittedActionsThisCycle()
 		return if (emitted.isNotEmpty() && emitted.all { it is DispatchAction.NoOp }) {
@@ -947,30 +1095,37 @@ class KoogAgentPlanAdapter(
 	 * @param silentNonIdleCycleIndex Forwarded to [TickRecord.silentNonIdleCycleIndex]: set only by
 	 *   [runFallback] for a silent cycle on a non-idle station (Issue #1365).
 	 * @param countOffersFrom The observation whose NEXT SECTION offers this ending skipped the
-	 *   rule-based fallback over — the three fallback-skipping endings ([reportActedCycle], the
-	 *   partial-emission arm of [recordFailureAndFallback], [reportAllMovingSilent]) pass it, and
-	 *   this method counts [TickRecord.nextSectionOffers] from it internally (Issue #1302, see
-	 *   [countNextSectionOffers]). Deliberately not part of [cycleHistory]: the history feeds
-	 *   later prompts, and this count is reporting only. `null` — every fallback ending — counts
-	 *   nothing and reports a plain not-measured `null` count, exactly the pre-#1302 fallback
-	 *   endings; the parameter carries the signal, so behaviour is never keyed on [outcome].
+	 *   rule-based fallback over — the four fallback-skipping endings ([reportActedCycle], the
+	 *   partial-emission arm of [recordFailureAndFallback], both arms of [reportCutCycle],
+	 *   [reportAllMovingSilent]) pass it, and this method counts [TickRecord.nextSectionOffers] from
+	 *   it internally (Issue #1302, see [countNextSectionOffers]). Deliberately not part of
+	 *   [cycleHistory]: the history feeds later prompts, and this count is reporting only. `null` —
+	 *   the endings where the fallback ran on the whole cycle — counts nothing and reports a plain
+	 *   not-measured `null` count, exactly the pre-#1302 fallback endings; the parameter carries the
+	 *   signal, so behaviour is never keyed on [outcome].
+	 * @param timeoutNoOpCause Forwarded to [TickRecord.timeoutNoOpCause]; set exactly when [outcome]
+	 *   is [TickOutcome.TIMEOUT_NOOP] — today only by [reportCutCycle] (Issue #1342).
 	 */
 	private fun reportTick(
 		outcome: TickOutcome,
 		simTime: Double,
 		latencyMs: Long?,
 		silentNonIdleCycleIndex: Long? = null,
-		countOffersFrom: DispatchObservation? = null
+		countOffersFrom: DispatchObservation? = null,
+		timeoutNoOpCause: TimeoutNoOpCause? = null,
+		generationCut: Boolean = false
 	) {
 		val (nextSectionOffers, nextSectionOffersFailed) = countNextSectionOffers(countOffersFrom)
 		tickListeners.onTick(
 			TickRecord(
 				outcome,
 				simTime,
+				timeoutNoOpCause = timeoutNoOpCause,
 				latencyMs = latencyMs,
 				silentNonIdleCycleIndex = silentNonIdleCycleIndex,
 				nextSectionOffers = nextSectionOffers,
-				nextSectionOffersFailed = nextSectionOffersFailed
+				nextSectionOffersFailed = nextSectionOffersFailed,
+				generationCut = generationCut
 			)
 		)
 		cycleHistory.record(simTime, outcome, sinkHolder.emittedActionsThisCycle())
@@ -979,20 +1134,20 @@ class KoogAgentPlanAdapter(
 	/**
 	 * Counts the NEXT SECTION hops [observation]'s cycle message offered and the LLM left without an
 	 * accepted `request_route` (Issue #1302, step 1 "record" of #992 F8) — see
-	 * [NextSectionOfferCount] for what "accepted" means. A `null` [observation] — every fallback
-	 * ending, where the fallback ran on the whole cycle so no offer is left behind by the guard —
+	 * [NextSectionOfferCount] for what "accepted" means. A `null` [observation] — a fallback ending,
+	 * where the fallback ran on the whole cycle so no offer is left behind by the guard —
 	 * yields the plain not-measured `null to false` pair without invoking the counter.
 	 *
-	 * Called only by [reportTick], for exactly the three cycle endings that skip the rule-based
-	 * fallback: [reportActedCycle], the partial-emission arm of [recordFailureAndFallback], and
-	 * [reportAllMovingSilent]. The count is reporting only: it never feeds a decision, the
-	 * emissions or [cycleHistory].
+	 * Called only by [reportTick], for exactly the four cycle endings that skip the rule-based
+	 * fallback: [reportActedCycle], the partial-emission arm of [recordFailureAndFallback], both
+	 * arms of [reportCutCycle], and [reportAllMovingSilent]. The count is reporting only: it never
+	 * feeds a decision, the emissions or [cycleHistory].
 	 *
 	 * Two endings worth knowing:
 	 * - [TickOutcome.LLM_SILENT_ALL_MOVING] is always (0, 0) by construction: the branch is taken only
 	 *   when no block input [needsPathExtension], and that predicate is a superset of
-	 *   `NextHopResolver.isEligible`, so no hop is offered. It is computed anyway, so a drift between
-	 *   the two predicates would show up as a non-zero count.
+	 *   `ReservationTargetPolicy.eligibleTarget` (Issue #1461), so no hop is offered. It is computed
+	 *   anyway, so a drift between the two predicates would show up as a non-zero count.
 	 * - On the defensive `decisions.isNotEmpty()` arm of [handleSuccess] (dead today, see
 	 *   [reportActedCycle]) the returned decisions are not in [SinkHolder.emittedActionsThisCycle],
 	 *   so their trains would count as skipped.

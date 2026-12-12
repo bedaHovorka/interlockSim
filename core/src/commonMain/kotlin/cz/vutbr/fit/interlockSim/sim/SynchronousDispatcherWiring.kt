@@ -9,11 +9,25 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
-import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
+import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
+import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
+import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainActuatorPort
+import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import io.github.oshai.kotlinlogging.KotlinLogging
 
@@ -44,6 +58,15 @@ private val logger = KotlinLogging.logger {}
  * duplicate-decision races the async driver needs guards for (PR #740,
  * Issue #742) cannot occur here by construction, and runs are fully deterministic.
  *
+ * ## One pipeline on one thread (Issue #1480)
+ *
+ * Each decision goes the way of every arm: [DispatchDecision.toHighLevelCommand], the translator
+ * against the tick's published snapshot, the low-level queue and its drain, all inside the control step
+ * ([InlineCommandPipeline]), so O = N = D. The commands reach the ports through [NetworkCommandExecutor],
+ * the executor the agent stack uses too; this wiring keeps only the loop's own counters and the run-end
+ * accounting ([applyInlineCommit]), as before. Each decision is translated as its own one-command batch,
+ * in decision order, so a bad argument drops only that decision, as before.
+ *
  * ## SP4.3 reactive train policy
  *
  * After applying dispatcher decisions (admission, path reservation), the
@@ -65,38 +88,48 @@ private val logger = KotlinLogging.logger {}
  * context.run()
  * ```
  *
- * @param env The simulation environment backing the ports
+ * @param env The simulation context backing the ports and the switch reading the executor refuses a
+ *   `SetSwitch` on
  * @param loop The loop to wire; its [ShuntingLoop.snapshotCaptureHook] and
  *   [ShuntingLoop.controlStepListener] are overwritten
  * @param maxConcurrentTrains Admission cap, defaults to the loop's station capacity
  *   ([ShuntingLoop.stationCapacity]: 2 on `vyhybna.xml`, the topology value elsewhere — the
  *   vyhybna default [RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS] does not leak into other
  *   stations, Issue #1162)
- * @param interlockingFacade SP3.5 (Issue #573): when non-null, [DefaultNetworkActuatorPort.requestRoute]
- *   is routed through the interlocking safety kernel as the single chokepoint.
- *   Pass `null` (default) for `:fast-sim` native binary and legacy test wiring that runs
- *   without Koin DI; those callers fall back to the direct
- *   [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService] path.
  * @param trainDecisionPolicy SP4.3 (Issue #565): per-train reactive acceleration policy,
  *   applied once per approved train after dispatcher decisions.  Defaults to
  *   [AlgorithmicTrainDecisionPolicy].  Pass a custom implementation to spy on or
  *   replace the algorithmic acceleration logic in tests.
+ * @param routeTable the #1471 route table the translator reads; only V2 commands read it, and the
+ *   rule-based dispatcher writes none, so the empty table is the default (Issue #1480)
+ * @param commitObserver sees every drained command with its O, N and D stamps (Issue #1480); tests pin
+ *   O = N = D with it
  * @return the wired dispatcher (Issue #1162: lets a caller read the admission cap it got)
- * @since Issue #733 / #742 follow-up (SP0.11 green-up); SP4.3 (#565) adds [trainDecisionPolicy]
+ * @since Issue #733 / #742 follow-up (SP0.11 green-up); SP4.3 (#565) adds [trainDecisionPolicy];
+ *   Issue #1459 drops the `interlockingFacade` parameter: the port is built as
+ *   `DefaultNetworkActuatorPort(env)`, exactly as the dispatcher-agent Koin module builds it, so
+ *   `:fast-sim`, the `*Sync` examples and the agent stack run the same code from the endpoint name
+ *   to [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.reservePath] (SP3.1 #1456
+ *   Q3). No Koin lookup is made here.
  */
 fun wireSynchronousDispatcher(
-	env: SimulationEnvironment,
+	env: SimulationContext,
 	loop: ShuntingLoop,
 	maxConcurrentTrains: Int = loop.stationCapacity,
-	interlockingFacade: InterlockingFacade? = null,
-	trainDecisionPolicy: TrainDecisionPolicy = AlgorithmicTrainDecisionPolicy()
+	trainDecisionPolicy: TrainDecisionPolicy = AlgorithmicTrainDecisionPolicy(),
+	routeTable: RouteTable = RouteTable.EMPTY,
+	commitObserver: (CommandCommit) -> Unit = {}
 ): RuleBasedDispatcher {
 	val perceptionPort =
 		DefaultNetworkPerceptionPort(
 			env = env,
 			activeTrains = loop::getApprovedTrains
 		)
-	val actuatorPort = DefaultNetworkActuatorPort(env = env, interlockingFacade = interlockingFacade)
+	val actuatorPort = DefaultNetworkActuatorPort(env = env)
+	// Issue #1483 (ADR part 2 §2.5): the hold port of this arm, evaluated by the loop at every control step. The
+	// rule-based dispatcher never holds, so its hold table stays empty and the evaluation is a no-op. Issue #1582:
+	// built with the executor by the shared factory.
+	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
 	val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = maxConcurrentTrains)
 	// Issue #1304: the cap this dispatcher decides with, next to the station's topology capacity.
 	env
@@ -114,14 +147,17 @@ fun wireSynchronousDispatcher(
 					innerBlockInputs = loop.getInnerBlockInputs(),
 					outerBlockInputs = loop.getOuterBlockInputs()
 				)
-			dispatcher.decide(observation).forEach { decision ->
+			val planning = loop.latestDispatchLoopSnapshot()
+			// Issue #1484: the emergency channel is drained at every control step, first; a no-op when empty.
+			pipeline.drainEmergency(planning.tick) { commit -> loop.applyInlineCommit(commit) }
+			dispatcher.decide(observation).forEachIndexed { index, decision ->
 				// Same per-decision exception isolation as DispatchDecisionApplier
 				// (dispatcher-agent) — see that class's onControlStep() KDoc for the full
 				// incident. Not reachable via RuleBasedDispatcher today (it never emits the
 				// tool-driven subtypes an LLM-hallucinated argument could poison), but kept
 				// consistent in case this synchronous path is ever wired to an LLM dispatcher.
 				try {
-					applyDecision(decision, loop, actuatorPort)
+					applyDecision(decision, loop, actuatorPort, pipeline, planning, index.toLong())
 				} catch (e: IllegalArgumentException) {
 					logger.warn(e) {
 						"wireSynchronousDispatcher: dropping decision ${decision::class.simpleName} — " +
@@ -136,6 +172,91 @@ fun wireSynchronousDispatcher(
 		}
 	return dispatcher
 }
+
+/**
+ * Wires a [HighLevelCommandSource] as [loop]'s only dispatcher, inline (Issue #1480; ADR part 1 §3.4 of
+ * #1474): once per control step, on the simulation thread, after the tick's observation is published,
+ * the source's commands go to the translator directly, with no high-level hand-off, then through the
+ * low-level queue and its drain in the same step, so O = N = D. This is the CI twin of an LLM arm: the
+ * scripted source of Issue #1479 runs through it, with author [author] (`LLM`, ruling Q2 of #1474).
+ * The loop's counters and the run-end accounting are kept as in [wireSynchronousDispatcher], and so is the
+ * hold port ([DefaultTrainLifecyclePort], the loop's hold evaluator, on the same actuator, Issue #1483).
+ *
+ * @param routeTable the route table the translator and the hold port read
+ * @param commitObserver sees every drained command with its O, N and D stamps
+ */
+fun wireInlineCommandSource(
+	env: SimulationContext,
+	loop: ShuntingLoop,
+	source: HighLevelCommandSource,
+	author: ActionAuthor = ActionAuthor.LLM,
+	routeTable: RouteTable = RouteTable.EMPTY,
+	commitObserver: (CommandCommit) -> Unit = {}
+) {
+	val perceptionPort = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)
+	val actuatorPort = DefaultNetworkActuatorPort(env = env)
+	// Issue #1483: the hold port on the same actuator, evaluated by the loop at every control step, as in
+	// wireSynchronousDispatcher, so a scripted hold_train holds and a release_hold ends it (Issue #1582: from the
+	// shared factory).
+	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
+	loop.snapshotCaptureHook = perceptionPort::captureSnapshot
+	loop.controlStepListener =
+		ControlStepListener {
+			val planning = loop.latestDispatchLoopSnapshot()
+			val cycle =
+				pipeline.run(planning, source.commandsAt(planning), author, cycleId = planning.tick) { commit ->
+					loop.applyInlineCommit(commit)
+				}
+			cycle.refusals.forEach { logger.debug { "wireInlineCommandSource: refused ${it.command}: ${it.denial.detail}" } }
+		}
+}
+
+/**
+ * The inline pipeline of [loop]: the agent stack's executor on [actuatorPort] with the loop's hold port, both
+ * built by [armCommandExecution] (Issue #1582): admitting through the loop, holding through the hold port it
+ * installs as the loop's hold evaluator, and with the switch reading of [env] wired so a `SetSwitch` is refused
+ * unless it is free (Issue #1480).
+ */
+internal fun inlinePipeline(
+	loop: ShuntingLoop,
+	env: SimulationContext,
+	actuatorPort: DefaultNetworkActuatorPort,
+	routeTable: RouteTable,
+	commitObserver: (CommandCommit) -> Unit
+): InlineCommandPipeline {
+	val execution = loop.armCommandExecution(env, routeTable, actuatorPort)
+	return InlineCommandPipeline(
+		routeTable = routeTable,
+		executor = execution.executor,
+		commitObserver = commitObserver,
+		// Issue #1484: the arm's emergency channel, drained first by the same drain.
+		emergency = execution.emergencyChannel
+	)
+}
+
+/**
+ * [armCommandExecution] on this loop's callbacks: the loop admits, its active trains and its published snapshot
+ * feed the hold port, and the hold port becomes its hold evaluator (Issue #1582).
+ */
+internal fun ShuntingLoop.armCommandExecution(
+	env: SimulationContext,
+	routeTable: RouteTable,
+	actuator: NetworkActuatorPort
+): ArmCommandExecution =
+	armCommandExecution(
+		env = env,
+		routeTable = routeTable,
+		actuator = actuator,
+		loop =
+			ArmLoopHooks(
+				admitTrain = ::approveQueuedTrain,
+				approvedTrains = ::getApprovedTrains,
+				snapshotSource = ::latestDispatchLoopSnapshot,
+				installHoldEvaluator = { holdEvaluator = it }
+			),
+		// Issue #1580: neither the synchronous nor the inline arm wraps its step in the idle-work step.
+		idleWatchdogStepArmed = false
+	)
 
 /**
  * SP4.3 helper: for each approved train, reads the live perception, decides via
@@ -183,61 +304,96 @@ private fun announceRouteRequest(
 	)
 }
 
+/**
+ * Carries out one [decision] of the synchronous dispatcher through [pipeline] against the tick's
+ * [planning] snapshot (Issue #1480). The two decision subtypes with no command form keep today's direct
+ * port call through [applyToolDrivenToActuator].
+ */
 internal fun applyDecision(
 	decision: DispatchDecision,
 	loop: ShuntingLoop,
-	actuatorPort: DefaultNetworkActuatorPort
-) = when (decision) {
-	is DispatchDecision.ApproveTrain -> loop.approveQueuedTrain(decision.trainId)
-	is DispatchDecision.ReservePath -> {
-		val result =
-			actuatorPort.requestRoute(
-				decision.trainId,
-				decision.fromSemaphoreName,
-				decision.toTargetName
-			)
-		when (result) {
-			is RouteRequestResult.Reserved -> loop.incrementBlockTransition(decision.trainId)
-			else -> {
-				// Blocked/conflict outcomes are routine "wait and retry next tick" contention.
-				logger.debug {
-					"wireSynchronousDispatcher: ReservePath ${decision.fromSemaphoreName} → " +
-						"${decision.toTargetName} for ${decision.trainId} not applied: $result"
-				}
-				loop.incrementFailedReservation(decision.trainId, result)
-			}
-		}
+	actuatorPort: DefaultNetworkActuatorPort,
+	pipeline: InlineCommandPipeline,
+	planning: DispatchLoopSnapshot,
+	parentSeq: Long
+) {
+	val command = decision.toHighLevelCommand()
+	if (command == null) {
+		decision.applyToolDrivenToActuator(actuatorPort, SYNC_LOG_PREFIX)
+		return
 	}
-	DispatchDecision.NoAction -> Unit
-	// ── SP1.7 tool-driven actuator subtypes (Issue #774) ─────────────────
-	// Delegated to the shared [DispatchDecision.applyToolDrivenToActuator] helper so the
-	// synchronous path and DispatchDecisionApplier cannot drift apart (the duplication here
-	// was the hazard that let the first SP1.7 commit miss this `when` and break :core).
-	// Expression-body `when` so the compiler enforces exhaustiveness over the sealed type.
-	//
-	// Note: a successful RequestRoute (handled inside the helper) intentionally does NOT call
-	// loop.incrementBlockTransition — see DispatchDecision.RequestRoute KDoc (counter is
-	// test-observability only; trains navigate via PathReservationRegistry).
-	is DispatchDecision.SetSignalAspect,
-	is DispatchDecision.SetSwitchPosition,
-	is DispatchDecision.ReleaseRoute ->
-		decision.applyToolDrivenToActuator(actuatorPort, "wireSynchronousDispatcher")
-	is DispatchDecision.RequestRoute ->
-		decision.applyToolDrivenToActuator(actuatorPort, "wireSynchronousDispatcher") { outcome ->
-			if (outcome is ToolDrivenOutcome.RouteRequested) announceRouteRequest(decision.trainName, outcome.result)
-		}
-	// ── SP2b.1 train-lifecycle subtypes (Issue #556) ─────────────────────
-	// HoldTrain is not supported in the synchronous wiring path: wireSynchronousDispatcher
-	// is used by fast-sim and headless tests which run without a TrainLifecyclePort.
-	// Rule-based dispatchers (RuleBasedDispatcher) never emit HoldTrain, so this branch
-	// is a defensive guard only.  LLM-backed dispatchers must use the async
-	// DispatchDecisionApplier path (DispatcherAgentModule / ExampleRegistry), which
-	// supports TrainLifecyclePort.
-	is DispatchDecision.HoldTrain -> {
-		logger.warn {
-			"wireSynchronousDispatcher: HoldTrain not supported in synchronous path " +
-				"(trainId=${decision.trainId}, duration=${decision.holdDurationSeconds}s) — ignored. " +
-				"Use the async DispatchDecisionApplier path for LLM-backed dispatchers."
+	pipeline.run(
+		planning,
+		listOf(command),
+		ActionAuthor.RULE_BASED,
+		cycleId = planning.tick,
+		firstParentSeq = parentSeq
+	) { commit -> loop.applyInlineCommit(commit) }
+}
+
+private const val SYNC_LOG_PREFIX = "wireSynchronousDispatcher"
+
+/**
+ * The bookkeeping of an inline arm for one drained command, exactly what the synchronous wiring did
+ * before the translator (Issue #1480):
+ *
+ * - a `ReservePath` hop (`countsBlockTransition`): a grant counts a block transition, a refusal a failed
+ *   reservation by kind (#1304), as `DispatchDecisionApplier` does too (ADR part 2 §2.4);
+ * - a V1 route request, or a V2 `SetRoute`: the result is logged and announced to the run-end accounting
+ *   (#1304), and the block-transition counter is left alone, as documented for
+ *   `DispatchDecision.RequestRoute`;
+ * - a by-train release: its log lines;
+ * - a hold on an arm without a train-lifecycle port: ignored with a warning.
+ */
+fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
+	val command = commit.command
+	when (val result = commit.result) {
+		is CommitResult.RouteRequested ->
+			when (command) {
+				is LowLevelCommand.SetRoute -> routeRequested(command, result.result)
+				is LowLevelCommand.RequestTrainRoute -> {
+					logRequestRouteResult(SYNC_LOG_PREFIX, command.train, command.fromName, command.toName, result.result)
+					announceRouteRequest(command.train, result.result)
+				}
+				else -> Unit
+			}
+		is CommitResult.RouteReleased ->
+			if (command is LowLevelCommand.ReleaseTrainRoutes) logRouteRelease(SYNC_LOG_PREFIX, command.train, result.release)
+		CommitResult.NoTrainLifecyclePort ->
+			if (command is LowLevelCommand.Hold) {
+				logger.warn {
+					"$SYNC_LOG_PREFIX: no train-lifecycle port wired; hold ignored " +
+						"(trainId=${command.train}, release=${command.release})"
+				}
+			}
+		is CommitResult.Refused -> logger.debug { "$SYNC_LOG_PREFIX: $command refused: ${result.denial.detail}" }
+		is CommitResult.NotCarried ->
+			logger.debug { "$SYNC_LOG_PREFIX: $command not carried: ${result.denial.detail}" }
+		is CommitResult.EmergencyStopped ->
+			logger.debug { "$SYNC_LOG_PREFIX: $command stopped ${result.signal}: ${result.releaseDenial.detail}" }
+		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> Unit
+	}
+}
+
+private fun ShuntingLoop.routeRequested(
+	command: LowLevelCommand.SetRoute,
+	result: RouteRequestResult
+) {
+	if (!command.countsBlockTransition) {
+		logRequestRouteResult(SYNC_LOG_PREFIX, command.train, command.fromName, command.toName, result)
+		announceRouteRequest(command.train, result)
+		return
+	}
+	when (result) {
+		is RouteRequestResult.Reserved -> incrementBlockTransition(command.train)
+		else -> {
+			// Blocked/conflict outcomes are routine "wait and retry next tick" contention.
+			// UnknownTrain is not: it is a dispatcher defect (the port already warned), Issue #1459.
+			logger.debug {
+				"$SYNC_LOG_PREFIX: ReservePath ${command.fromName} → ${command.toName} for ${command.train} " +
+					"not applied: $result"
+			}
+			incrementFailedReservation(command.train, result)
 		}
 	}
 }

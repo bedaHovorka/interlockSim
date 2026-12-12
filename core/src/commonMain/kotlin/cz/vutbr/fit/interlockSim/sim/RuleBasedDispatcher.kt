@@ -9,7 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
-import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
@@ -80,9 +79,10 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * conflict risk, fewest switch movements) is implemented by [CandidatePathRuleEngine]
  * (SP2b.2, Issue #557). That engine consumes candidates from Goal 2 pathfinding,
  * optionally attaches a conflict-risk weight (conflict-aware selection), and ranks them.
- * [PathCommandTranslator] (SP2b.3, Issue #558) translates the selected [PathCandidate]
- * into explicit [DispatchDecision.SetSwitchPosition] and [DispatchDecision.SetSignalAspect]
- * commands that the interlocking independently validates before the path is reserved.
+ * `PathCommandTranslator` (SP2b.3, Issue #558), which turned the selected [PathCandidate] into
+ * switch and signal commands, was deleted in Issue #1480 (command-model ADR part 2 §2.4): this
+ * dispatcher's decisions reach the ports through the command translator
+ * (`command.translate.CommandTranslator`), and switches move only inside the reservation.
  * This per-tick [decide] currently reserves a single section per input, chosen by the
  * placeholder [ReservationTargetPolicy] (the train's own exit if available, else exit first, then
  * first available signal), and does
@@ -90,15 +90,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * rationale API ([CandidatePathRuleEngine.selectWithRationale], [DispatchDecision.rationale]).
  * Wiring the engine into multi-route selection here remains open — the SP2b.2/SP2b.3 stage is
  * dormant, not dead (Issue #978; see [CandidatePathRuleEngine]'s KDoc).
- *
- * ## Goal 9 integration hook
- * This class is also the designated place for wiring Goal 9's
- * [cz.vutbr.fit.interlockSim.sim.conflict.AutoConflictResolutionService] and
- * [cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolutionRanker]: when the
- * shell's path reservation attempt returns a
- * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.Conflict],
- * conflict resolution can be applied in a future iteration without touching
- * [ShuntingLoop].
  *
  * @param maxConcurrentTrains Maximum number of simultaneously approved trains.
  *   Defaults to [DEFAULT_MAX_CONCURRENT_TRAINS] which matches the physical capacity
@@ -188,9 +179,9 @@ class RuleBasedDispatcher(
 	 *
 	 * @param claimedSeparators Separators already claimed by an earlier input in this same
 	 *   [checkAllInputs] batch; mutated in place when this call claims a new one.
-	 * @return A [DispatchDecision.ReservePath] when the block state warrants one,
-	 *   [ReservationTargetPolicy] picks an available candidate from
-	 *   [BlockInputObservation.candidateTargets], and that separator has not already been
+	 * @return A [DispatchDecision.ReservePath] when [ReservationTargetPolicy.eligibleTarget] names a
+	 *   target (the block state warrants one and the pick is an available candidate from
+	 *   [BlockInputObservation.candidateTargets]) and that separator has not already been
 	 *   claimed this tick; `null` when the state requires no action (FREE, or occupied/reserved
 	 *   but not eligible toward this input, or already extended, or no available candidate one
 	 *   section ahead, or an awaiting train's pick is the end of the route it already holds
@@ -199,62 +190,17 @@ class RuleBasedDispatcher(
 	private fun checkInput(
 		input: BlockInputObservation,
 		claimedSeparators: MutableSet<String>
-	): DispatchDecision.ReservePath? =
-		when (input.state) {
-			TrackFacility.State.FREE -> null
-
-			TrackFacility.State.OCCUPIED -> {
-				if (!input.isApproachingThisInput) {
-					null
-				} else if (input.pathAlreadyExtendedBeyond && !input.awaitingRouteExtension) {
-					logger.debug {
-						"Path already extends beyond ${input.towardSemaphoreName} for ${input.ownerTrainId}, " +
-							"skipping redundant reservation"
-					}
-					null
-				} else {
-					reserveOrDefer(input, claimedSeparators)
-				}
-			}
-
-			TrackFacility.State.RESERVED -> {
-				if (!input.pathSetUpTowardThisInput) {
-					null
-				} else if (input.pathAlreadyExtendedBeyond) {
-					logger.debug {
-						"Path already extends beyond ${input.towardSemaphoreName} for ${input.ownerTrainId} " +
-							"(reserved block), skipping"
-					}
-					null
-				} else {
-					reserveOrDefer(input, claimedSeparators)
-				}
-			}
-		}
-
-	/**
-	 * Shared tail of the OCCUPIED/RESERVED [checkInput] branches: chooses the target among
-	 * [BlockInputObservation.candidateTargets] through [chosenTargetName] (Issue #970) and emits
-	 * a [DispatchDecision.ReservePath] toward it, unless no candidate is available or the chosen
-	 * separator was already claimed by an earlier input this tick (see [checkAllInputs]).
-	 * [BlockInputObservation.candidateTargets] is the only target input read here.
-	 */
-	private fun reserveOrDefer(
-		input: BlockInputObservation,
-		claimedSeparators: MutableSet<String>
 	): DispatchDecision.ReservePath? {
-		val target = input.chosenTargetName()
+		// Issue #1461: the one eligibility (state, extended/awaiting, pick, #1244 held end) — the same
+		// call the NEXT SECTION line and the request-route guard make. The claim below still follows it.
+		val target = ReservationTargetPolicy.eligibleTarget(input)
 		if (target == null) {
-			logger.debug {
-				"No FREE next separator from ${input.towardSemaphoreName} for ${input.ownerTrainId}, " +
-					"deferring reservation"
-			}
-			return null
-		}
-		if (input.awaitingRouteExtension && target == input.heldRouteEndName) {
-			logger.debug {
-				"Train ${input.ownerTrainId} stands at ${input.towardSemaphoreName} awaiting an extension, but its " +
-					"route already ends at $target; not re-requesting the route it holds (Issue #1244)"
+			if (input.ownerTrainId != null) {
+				logger.debug {
+					"No eligible forward target from ${input.towardSemaphoreName} for ${input.ownerTrainId} " +
+						"(state ${input.state}, awaitingRouteExtension ${input.awaitingRouteExtension}, " +
+						"heldRouteEndName ${input.heldRouteEndName}); no reservation this tick"
+				}
 			}
 			return null
 		}

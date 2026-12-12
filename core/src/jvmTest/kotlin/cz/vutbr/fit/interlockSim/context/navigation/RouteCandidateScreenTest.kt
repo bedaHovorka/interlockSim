@@ -41,6 +41,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.assertFailsWith
 
 /**
  * Pins [RouteCandidateScreen] directly (Issue #1210, SP12.9): the read-only candidate geometry
@@ -523,6 +525,75 @@ class RouteCandidateScreenTest : PathReservationServiceTestBase() {
 			.contains("'doA1'")
 		assertThat(debugFailureLines.single { it.contains("Could not resolve") }, name = "the DEBUG failure line")
 			.contains("treating the facing list as none")
+	}
+
+	/**
+	 * The arrange the cancelled/Error facing pins share: a [RouteCandidateScreen] around a spy
+	 * [ReservationTargetDiscovery] whose facing search throws [thrown]. A spy, unlike the degradation
+	 * pins' strict mock: the real facing resolution must run so the stubbed search itself throws,
+	 * rather than an unstubbed call throwing a MockKException first (the two degradation pins stay
+	 * strict-mock on purpose — their stub is the call itself).
+	 */
+	private fun screenWithThrowingFacingSearch(thrown: Throwable): RouteCandidateScreen {
+		val discovery = spyk(ReservationTargetDiscovery(navigator, environment))
+		every { discovery.findNextSemaphoresVia(any(), any()) } throws thrown
+		return RouteCandidateScreen(registry, environment, discovery, pathInfoBuilder)
+	}
+
+	/**
+	 * PR #1552 review (Copilot thread T1): the facing lookup's nested search reaches the guarded emit
+	 * (`emitCustomGuarded`), so kDisco's process control arrives at this wrapper and follows the catch
+	 * contract -- it unwinds and is never degraded to `none`.
+	 */
+	@Test
+	fun `a cancelled facing lookup unwinds instead of degrading to none`() {
+		val throwingScreen = screenWithThrowingFacingSearch(CancellationException("process terminated"))
+		val doA1 = findSemaphoreByName("doA1")
+
+		assertFailsWith<CancellationException> {
+			throwingScreen.rearFacingStartReason(doA1, candidatePaths(doA1, inOutB()).first(), 0)
+		}
+	}
+
+	/**
+	 * The G8 twin of the cancelled START pin (PR #1552 review, TR1): the G8 site's facing lookup
+	 * ([rearFacingEndReason]) follows the same catch contract -- a configured [CancellationException]
+	 * arrives at the wrapper through the same nested search and unwinds, so process control is never
+	 * degraded to an empty suffix.
+	 */
+	@Test
+	fun `a cancelled end-facing lookup unwinds instead of degrading to empty`() {
+		val throwingScreen = screenWithThrowingFacingSearch(CancellationException("process terminated"))
+		val zA = findSemaphoreByName("zA")
+
+		assertFailsWith<CancellationException> {
+			throwingScreen.rearFacingEndReason(
+				zA,
+				findSemaphoreByName("doA1"),
+				candidatePaths(zA, findSemaphoreByName("doA1"), maxDepth = 3).single(),
+				0
+			)
+		}
+	}
+
+	/**
+	 * The G8 twin's Error half, like the committer's facing-lookup pin (PR #1552 review, TR1): the
+	 * wrapper catches `Exception` only, so an [AssertionError] from the same lookup is never caught
+	 * and propagates out of the screen instead of degrading to an empty suffix.
+	 */
+	@Test
+	fun `a failing end-facing lookup propagates an Error instead of degrading to empty`() {
+		val throwingScreen = screenWithThrowingFacingSearch(AssertionError("injected grid failure"))
+		val zA = findSemaphoreByName("zA")
+
+		assertFailsWith<AssertionError> {
+			throwingScreen.rearFacingEndReason(
+				zA,
+				findSemaphoreByName("doA1"),
+				candidatePaths(zA, findSemaphoreByName("doA1"), maxDepth = 3).single(),
+				0
+			)
+		}
 	}
 
 	/**

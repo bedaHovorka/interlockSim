@@ -65,7 +65,7 @@ and rules. Claude Code loads them automatically when working with files in that 
   (fixtures in `commonMain`/`jvmMain`; 28 XML fixture files)
 - [dispatcher-agent/CLAUDE.md](dispatcher-agent/CLAUDE.md) — Goal 10 LLM dispatcher,
   Ollama setup, **manual-only `aiSweep`**
-- [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md) — Swing GUI, entry point and its six
+- [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md) — Swing GUI, entry point and its seven
   modes, Goal 7 speed control, `shadowJar`
 - [fast-sim/CLAUDE.md](fast-sim/CLAUDE.md) — native linuxX64 CLI binary;
   glibc-only runtime; the one `detekt-strict.yml` module
@@ -142,6 +142,11 @@ Key facts (full detail: [docs/KOTLIN_STYLE_GUIDE.md](docs/KOTLIN_STYLE_GUIDE.md)
   the container can read the host's 0600 X11 cookie. Set
   `export RUNTIME_UID=$(id -u) RUNTIME_GID=$(id -g)` (or put them in `.env`) before
   building; details in the comments in `docker-compose.yml` and `Dockerfile`.
+- The build context has no `.git`, so the image's jar reports `Build-Commit: unknown` unless
+  the `BUILD_COMMIT` build arg is set:
+  `BUILD_COMMIT=$([ -z "$(git status --porcelain)" ] && git rev-parse HEAD) docker compose build app`
+  pins it for the replay header (#1577; see [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md)). The guard
+  leaves the value empty on a dirty tree: the copied sources would carry the clean HEAD label.
 - `app` stays on host networking (the X11 setup depends on it) and reads `OLLAMA_BASE_URL`
   (default `http://localhost:11434`; Docker Desktop: `http://host.docker.internal:11434`).
   Keep `-ea` in an explicit `java -jar …` command — the image's default `CMD` has it.

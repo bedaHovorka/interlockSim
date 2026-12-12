@@ -10,17 +10,27 @@
 package cz.vutbr.fit.interlockSim.context
 
 import cz.ksimulantenbande.kdisco.DiscoException
+import cz.ksimulantenbande.kdisco.IntegrationRetryLimitException
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Random
 import cz.ksimulantenbande.kdisco.Simulation
 import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
+import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineLivenessGuard
+import cz.vutbr.fit.interlockSim.context.watchdog.RunHeartbeat
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.exceptions.requireSimulation
 import cz.vutbr.fit.interlockSim.exceptions.requireSimulationNotNull
 import cz.vutbr.fit.interlockSim.objects.cells.CellUtilities
@@ -46,6 +56,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.pathfinding.AutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.sim.InOutWorker
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
+import cz.vutbr.fit.interlockSim.sim.RefusedEntry
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.RunEnded
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -54,18 +65,16 @@ import cz.vutbr.fit.interlockSim.sim.collision.CollisionServices
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import cz.vutbr.fit.interlockSim.sim.collision.PauseController
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
-import cz.vutbr.fit.interlockSim.sim.conflict.TemporalConflictDetector
-import cz.vutbr.fit.interlockSim.sim.conflict.TemporalConflictEvent
 import cz.vutbr.fit.interlockSim.sim.events.BlockEventListener
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsServices
 import cz.vutbr.fit.interlockSim.util.DynamicWrapperUtils
 import cz.vutbr.fit.interlockSim.util.Point
 import cz.vutbr.fit.interlockSim.util.Util
+import cz.vutbr.fit.interlockSim.util.isPlatformInterrupt
 import cz.vutbr.fit.interlockSim.util.monotonicNanosKMP
 import cz.vutbr.fit.interlockSim.util.platformIdentityCode
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.runBlocking
 import cz.ksimulantenbande.kdisco.SimulationEvent as KDiscoSimulationEvent
 import cz.vutbr.fit.interlockSim.sim.events.BlockEvent as AnimBlockEvent
 
@@ -215,7 +224,11 @@ open class DefaultSimulationContext(
 
 	/**
 	 * kdisco-engine Simulation instance; set in [run], used in [stop] to signal exit.
+	 *
+	 * `@Volatile` (Issue #1485, a review minor of PR #1538): [stop] reads it from the GUI thread while [run]
+	 * writes it on the simulation thread.
 	 */
+	@kotlin.concurrent.Volatile
 	private var simulation: Simulation? = null
 
 	/** Block-event listeners registered before run(); wired into kdisco at run() time. */
@@ -226,17 +239,6 @@ open class DefaultSimulationContext(
 
 	/** Spatial-conflict event listeners registered before run(); wired into kdisco at run() time. */
 	private val pendingConflictEventListeners: MutableList<(ConflictDetectedEvent) -> Unit> = mutableListOf()
-
-	/** Temporal-conflict event listeners registered before run(); wired into the detector at run() time. */
-	private val pendingTemporalConflictListeners: MutableList<(TemporalConflictEvent) -> Unit> = mutableListOf()
-
-	/**
-	 * Temporal conflict detector scoped to this context.
-	 * Retrieved from this context's Koin scope. Subscribes to block events in its init{} block.
-	 */
-	private val temporalConflictDetectorInstance: TemporalConflictDetector by lazy {
-		scope.get<TemporalConflictDetector>()
-	}
 
 	/**
 	 * True once run() has been invoked and the simulation has started.
@@ -270,10 +272,33 @@ open class DefaultSimulationContext(
 	private var endTimeReachedThisRun: Boolean = false
 
 	/**
-	 * The failure [run] throws when the main process died in this run (Issue #1361), built by
-	 * [stopOnMainProcessFailure]; `null` otherwise. Reset at the start of each run.
+	 * The failure [run] throws when a simulation process died in this run (Issue #1112; the main process,
+	 * Issue #1361, is its [MainProcessFailedException] case), built by [stopOnProcessFailure]; `null`
+	 * otherwise. Reset at the start of each run.
 	 */
-	private var mainProcessFailure: MainProcessFailedException? = null
+	private var processFailure: ProcessFailedException? = null
+
+	/**
+	 * The run watchdog's cause when it ended the current run (Issue #1485), recorded by [endRunByWatchdog];
+	 * `null` otherwise. Reset at the start of each run.
+	 */
+	private var watchdogStop: WatchdogStopCause? = null
+
+	/** The simulated time at which [endRunByWatchdog] ended the current run; meaningful with [watchdogStop]. */
+	private var watchdogStopTime: Double = Double.NaN
+
+	/** The progress the current run publishes for its engine-liveness guard (Issue #1485); `null` outside a run. */
+	private var runHeartbeat: RunHeartbeat? = null
+
+	/**
+	 * The process-level settings of the next [run] (Issue #1485): the one seam a run owner sets, read once at
+	 * the start of [run] and kept for that run. [RunHarnessSettings.DEFAULT] keeps the kDisco defaults.
+	 *
+	 * `@Volatile`: a run owner may set it on another thread than the one that then calls [run] (the GUI's
+	 * `SimulationRunner` sets it on the EDT and runs on its simulation thread).
+	 */
+	@kotlin.concurrent.Volatile
+	var runHarnessSettings: RunHarnessSettings = RunHarnessSettings.DEFAULT
 
 	/** Collision warning listeners registered before run(); wired into the service at run() time. */
 	private val pendingCollisionWarningListeners: MutableList<(CollisionWarning) -> Unit> = mutableListOf()
@@ -401,6 +426,9 @@ open class DefaultSimulationContext(
 				pathReservationServiceInstance as ReservationTargetQuery
 
 			override fun getTrainNavigationService(): TrainNavigationService = trainNavigationServiceInstance
+
+			// Issue #1484: the scoped instance the reservation service's expiry reads.
+			override fun getExpiryClocks(): ExpiryClocks = scope.get()
 		}
 	}
 
@@ -465,6 +493,11 @@ open class DefaultSimulationContext(
 		): DefaultSimulationContext {
 			// Create base simulation context
 			val grid = editingContext.getRailWayNetGrid()
+			// A context built in code rejects what the XML load rejects: a blank switch's generated
+			// name held by another NodeCell (Issue #1534). An XML-loaded context passes trivially
+			// here, as the reader leaves no blank switches. Checked before the context exists, so a
+			// rejected network leaves no Koin scope behind.
+			NodeNameCheck.requireCodeBuiltNamesUnique(grid)
 			val cols = grid.cols
 			val rows = grid.rows
 
@@ -1303,13 +1336,6 @@ open class DefaultSimulationContext(
 		pendingConflictEventListeners += listener
 	}
 
-	override fun onTemporalConflictEvent(listener: (TemporalConflictEvent) -> Unit) {
-		if (simulationHasStarted) return
-		pendingTemporalConflictListeners += listener
-	}
-
-	override fun getTemporalConflictDetector(): TemporalConflictDetector = temporalConflictDetectorInstance
-
 	/**
 	 * Buffer a collision-warning listener registered before [run]; listeners registered
 	 * after [run] has started are silently ignored (same contract as [onBlockEvent]).
@@ -1351,6 +1377,10 @@ open class DefaultSimulationContext(
 	}
 
 	override fun run(controller: SimulationController) {
+		// Issue #1485: a run the engine-liveness watchdog abandoned (the GUI) never reached its run end, so its
+		// kernel is still set and its thread may still execute inside this context's processes. A second run would
+		// share them across two threads, which breaks the engine's one-thread rule. A normal run end clears it.
+		requireNoRunInProgress(simulation)
 		// Store the active controller so requestPause() can delegate to it.
 		currentController = controller
 
@@ -1360,11 +1390,6 @@ open class DefaultSimulationContext(
 		// even in headless/CLI runs that never register a warning listener.
 		val collisionService = collisionDetectionServiceInstance
 		pendingCollisionWarningListeners.forEach { collisionService.onCollisionWarning(it) }
-
-		// Force initialization of the temporal conflict detector so its block-event subscription
-		// (registered in init{}) is active even when no listener has been registered.
-		val temporalDetector = temporalConflictDetectorInstance
-		pendingTemporalConflictListeners.forEach { temporalDetector.onTemporalConflictEvent(it) }
 
 		// Force initialization of the metrics collection service so its block-event subscription
 		// (registered in init{}) is active for the entire simulation run, even in headless/CLI
@@ -1379,9 +1404,9 @@ open class DefaultSimulationContext(
 		val gridEmpty = !getRailWayNetGrid().iterator().hasNext()
 		if (getGraph().isEmpty() || gridEmpty || inouts.isEmpty()) {
 			logger.warn {
-				"Cannot start simulation: graph=${if (getGraph().isEmpty()) "empty" else "ok"}, " +
-					"grid=${if (gridEmpty) "empty" else "ok"}, " +
-					"inouts=${if (inouts.isEmpty()) "empty" else "ok"}"
+				"Cannot start simulation: graph=${"empty".takeIf { getGraph().isEmpty() } ?: "ok"}, " +
+					"grid=${"empty".takeIf { gridEmpty } ?: "ok"}, " +
+					"inouts=${"empty".takeIf { inouts.isEmpty() } ?: "ok"}"
 			}
 			throw EmptyContextException()
 		}
@@ -1415,19 +1440,20 @@ open class DefaultSimulationContext(
 
 		// Use factory to create worker for each InOut
 		// Reuse dynamic wrappers from getInOuts() (already initialized above)
-		for (dynamicInOut in getInOuts()) {
-			workers[dynamicInOut] = processFactory.createInOutWorker(this, dynamicInOut)
-		}
+		getInOuts().associateWithTo(workers) { processFactory.createInOutWorker(this, it) }
 
 		val sim =
 			Simulation.create {
 				Process.activate(requireNotNull(mainProcess) { "mainProcess must be initialized before activation" })
 			}
-		simulation = sim
+		// Read once, kept for the run (Issue #1485).
+		val harness = runHarnessSettings
+		harness.integrationRetryLimit?.let { sim.integrationRetryLimit = it }
 		endTimeReachedThisRun = false
-		mainProcessFailure = null
+		processFailure = null
+		watchdogStop = null
 		sim.onEvent(::noteEndTimeReached) // Issue #1304
-		sim.onEvent(::stopOnMainProcessFailure) // Issue #1361
+		sim.onProcessFailure(::stopOnProcessFailure) // Issue #1112 (and #1361 for the main process)
 		// Wire pre-registered listeners into kdisco simulation, each behind the delivery guard (Issue #1361)
 		pendingSimEventListeners.forEach { sim.onEvent(customPayloadGuarded(it)) }
 		wireCustomEventListeners(sim, pendingBlockEventListeners)
@@ -1437,20 +1463,32 @@ open class DefaultSimulationContext(
 		// The run's own failure, kept so a throwable of the run end that takes its place still carries it.
 		var runFailure: Throwable? = null
 		try {
+			// First in the try (Issue #1485): a throw while wiring above must not leave a run that never started
+			// refusing every later run as "abandoned by the run watchdog".
+			simulation = sim
 			var stepState = StepControlState(prevTime = 0.0)
-			runBlocking {
-				sim.run(Double.MAX_VALUE) {
-					stepState = advanceControlledStep(sim, controller, stepState)
+			val heartbeat = RunHeartbeat(sim.time()).also { runHeartbeat = it }
+			// Issue #1485 (trigger 1, ruling R5): the kernel runs under the engine-liveness guard, on this thread. A
+			// cancelled run is ended here, on this thread, once the kernel has returned: an early stop, ENGINE_STALLED.
+			val engineStalled =
+				EngineLivenessGuard.runGuarded(harness, heartbeat, controller, { mainProcess }) {
+					sim.run(Double.MAX_VALUE) {
+						stepState = advanceControlledStep(sim, controller, stepState)
+					}
 				}
-			}
-			mainProcessFailure?.let { throw it }
+			if (engineStalled) endRunByWatchdog(WatchdogStopCause.ENGINE_STALLED)
+			processFailure?.let { throw it }
+			// A process failure wins over a watchdog stop (Issue #1485): checked after it.
+			watchdogStop?.let { throw WatchdogStopException.of(it, watchdogStopTime) }
 		} catch (e: DiscoException) {
-			// A kernel-level failure must not shadow the recorded main-process one (PR #1419): the
+			// A kernel-level failure must not shadow the recorded process failure (PR #1419): the
 			// wrapped SimulationException would make headless report a failed run as NOT_STARTED.
-			val failure =
-				mainProcessFailure ?: SimulationException(e).also { logger.error(e) { "Simulation run failed" } }
-			runFailure = failure
-			throw failure
+			throw (processFailure ?: kernelFailureOf(e)).also { runFailure = it }
+		} catch (e: EngineStalledException) {
+			// The guard fired and the cancelled kernel threw instead of returning (Issue #1485): still a watchdog
+			// stop, so the end-time marker, the liveness flag and the stop cause are set as on the normal path.
+			endRunByWatchdog(WatchdogStopCause.ENGINE_STALLED)
+			throw (processFailure ?: e).also { runFailure = it }
 		} catch (t: Throwable) {
 			runFailure = t
 			throw t
@@ -1460,10 +1498,28 @@ open class DefaultSimulationContext(
 	}
 
 	/**
+	 * The failure [run] throws for a kernel-level [DiscoException] when no process failure was recorded.
+	 * The kernel's integration retry bound (kDisco#85, Issue #1112) is not a process failure and not a crash
+	 * -- the run ran and its run end is delivered -- so it becomes [EngineRetryBoundException] and a caller
+	 * records its own end cause. Any other kernel failure is wrapped in [SimulationException].
+	 */
+	private fun kernelFailureOf(e: DiscoException): Throwable =
+		if (e is IntegrationRetryLimitException) {
+			EngineRetryBoundException(e).also {
+				logger.error(e) { "Simulation run ended at the kernel's integration retry bound" }
+			}
+		} else {
+			SimulationException(e).also { logger.error(e) { "Simulation run failed" } }
+		}
+
+	/**
 	 * The run end of [run], from its `finally`: the contention flush, the delivery of [RunEnded], then the
-	 * cleanup, which nothing skips. A run-end subscriber's [Error] or kDisco process control propagates
-	 * (Issue #1324) and takes the place of the run's own failure [runFailure], so it carries that failure as
-	 * suppressed -- a headless report can still read the main-process failure.
+	 * cleanup, which nothing skips. [RunEnded] is delivered even when the flush throws (Issue #1573): a
+	 * skipped run end would leave the routing run open and the command recording unfrozen. The first
+	 * throwable of the two steps propagates and carries a later one as suppressed. A run-end subscriber's
+	 * [Error] or kDisco process control propagates (Issue #1324) and takes the place of the run's own failure
+	 * [runFailure], so it carries that failure as suppressed -- a headless report can still read the
+	 * main-process failure.
 	 */
 	private fun endRun(
 		sim: Simulation,
@@ -1472,9 +1528,16 @@ open class DefaultSimulationContext(
 	) {
 		val kernelEndTime = sim.time()
 		try {
-			flushUnresolvedReservationConflicts(kernelEndTime)
-			// An Error or process control from a run-end subscriber propagates, but never skips the cleanup below.
-			deliverRunEnded(RunEnded(kernelEndTime, endTimeReachedThisRun, wallSeconds))
+			val flushFailure = runCatching { flushUnresolvedReservationConflicts(kernelEndTime) }.exceptionOrNull()
+			// Delivered whatever the flush threw (Issue #1573). An Error or process control from a run-end
+			// subscriber propagates, but never skips the cleanup below.
+			try {
+				deliverRunEnded(RunEnded(kernelEndTime, endTimeReachedThisRun, wallSeconds, refusedEntries()))
+			} catch (t: Throwable) {
+				if (flushFailure == null) throw t
+				if (flushFailure !== t) flushFailure.addSuppressed(t)
+			}
+			flushFailure?.let { throw it }
 		} catch (t: Throwable) {
 			// Never added to itself: a run failure thrown again stays one throwable (explicit, because the JVM
 			// member Throwable.addSuppressed throws on self-suppression; only Kotlin's extension skips it).
@@ -1482,10 +1545,18 @@ open class DefaultSimulationContext(
 			throw t
 		} finally {
 			lastRunEndTime = kernelEndTime
+			runHeartbeat = null
 			simulation = null // Release reference once sim.run() returns (natural end or stop() called)
 			currentController = null
 		}
 	}
+
+	/**
+	 * The refused-entry states of this context's InOut workers when the kernel stopped (Issue #1457),
+	 * sorted by train name, for [RunEnded.refusedEntries]: each one a train still waiting at its InOut.
+	 */
+	private fun refusedEntries(): List<RefusedEntry> =
+		workers.values.mapNotNull { it.refusedEntry }.sortedBy { it.trainId }
 
 	/**
 	 * Surface any reservation contention that was still unresolved when the run ended
@@ -1501,7 +1572,14 @@ open class DefaultSimulationContext(
 	 * budget; carries no logic of its own beyond the guard + delivery.
 	 */
 	private fun flushUnresolvedReservationConflicts(simulationEndTime: Double) {
-		runCatching { pathReservationServiceInstance.flushUnresolvedConflicts(simulationEndTime) }
+		// Kernel-side only (Issue #1460): a service without the internal flush has nothing to report.
+		val flush =
+			(pathReservationServiceInstance as? DefaultPathReservationService)?.runEndContentionFlush
+				?: run {
+					logger.debug { "No run-end contention flush: the reservation service is a test double" }
+					return
+				}
+		runCatching { flush.flushUnresolvedConflicts(simulationEndTime) }
 			.onSuccess { events ->
 				events.forEach { event -> pendingBlockEventListeners.forEach { deliverContained(it, event) } }
 			}.onFailure { e -> logger.warn(e) { "flushUnresolvedConflicts failed during run() cleanup" } }
@@ -1519,44 +1597,86 @@ open class DefaultSimulationContext(
 		}
 
 	/**
-	 * Stop the kernel when the main process has died of a plain failure (Issue #1361). The main loop is the
-	 * only process that ends a run -- the kernel runs to `Double.MAX_VALUE` -- and kDisco reports a process
-	 * that threw as an ordinary [KDiscoSimulationEvent.ProcessTerminated], keeping the others running, so
-	 * without this stop the train generator went on making trains until the heap ran out. [run] throws
-	 * [mainProcessFailure] once the kernel has returned, after the run end has been delivered. The exception
-	 * is built here, while the run is still active, so its [MainProcessFailedException.time] is the model time of
-	 * the failure.
+	 * Stop the kernel when a simulation process has died of a plain failure (Issue #1112): kDisco's
+	 * `onProcessFailure` calls this synchronously in the failing process's turn, at the model time of the
+	 * failure, and a registered listener counts as handling the failure, so it no longer reaches the thread's
+	 * uncaught-exception handler. Before, the failed process was gone while it still held its blocks and the
+	 * run went on with the others; for the main process (Issue #1361) the train generator went on making
+	 * trains until the heap ran out. [run] throws [processFailure] once the kernel has returned, after the run
+	 * end has been delivered. The exception is built here, while the run is still active, so its
+	 * [ProcessFailedException.time] is the model time of the failure. One listener covers every process, the
+	 * main one included, so no second path can race it.
 	 *
-	 * The recording happens only while no stop has been requested yet (PR #1419): a graceful stop
-	 * ([stop], with the process terminations that follow it) can surface a plain failure during its
-	 * unwind, and that failure is the consequence of the stop that was asked for, not a failure of a
-	 * run the user did not ask to stop. On a record, the end-time marker and a [ShuntingLoop] main
-	 * process's liveness flag are cleared before the kernel itself is stopped: an end time announced
-	 * before the failure is revoked (Issue #1304), and by the time [run] throws, the async dispatcher
-	 * driver's next poll already sees [ShuntingLoop.isSimActive] as `false` (Issue #1032).
+	 * kDisco's process control ([isProcessControl]) and a thread interrupt (a GUI stop) are not failures. The
+	 * recording happens only while no stop has been requested yet (PR #1419): a graceful stop ([stop], with
+	 * the process terminations that follow it) can surface a plain failure during its unwind, and that failure
+	 * is the consequence of the stop that was asked for. It is logged at WARN and not recorded. The check and the
+	 * record are not one atomic step against a stop from another thread (the GUI stop): when the stop wins, the
+	 * run ends as stopped and the failure is only in the log; when the failure wins, the run ends as failed.
+	 * On a record, the end-time marker and a [ShuntingLoop]
+	 * main process's liveness flag are cleared before the kernel itself is stopped: an end time announced
+	 * before the failure is revoked (Issue #1304), and by the time [run] throws, the async dispatcher driver's
+	 * next poll already sees [ShuntingLoop.isSimActive] as `false` (Issue #1032).
 	 */
-	private fun stopOnMainProcessFailure(event: KDiscoSimulationEvent) {
-		val main = mainProcess
-		val failure = main?.failure
-		if (event is KDiscoSimulationEvent.ProcessTerminated &&
-			event.process === main &&
-			failure != null &&
-			simulation?.isStopRequested() == false
-		) {
-			mainProcessFailure = MainProcessFailedException(failure, main)
-			// The run-end marker only -- the accounting event counters stay untouched, they are
-			// the metrics record (Issue #1304).
-			endTimeReachedThisRun = false
-			// Flag first, kernel stop last (Issue #1032): the dispatcher driver's next poll must
-			// already see the stopped run. `is` check, not an `as?` cast: Sonar's S6530 flags the
-			// cast as one that can never succeed, although ShuntingLoop IS-A LoopProcess via
-			// Interlocking (on the local `main`, a `var` property cannot be smart-cast). A no-op
-			// for a non-ShuntingLoop main process.
-			if (main is ShuntingLoop) {
-				main.signalStopped()
+	private fun stopOnProcessFailure(
+		process: Process,
+		failure: Throwable
+	) {
+		if (isProcessControl(failure) || failure.isPlatformInterrupt()) return
+		val stopRequested = simulation?.isStopRequested()
+		if (stopRequested != false) {
+			// Not recorded, but not silent: a registered listener counts as handling the failure, so
+			// kDisco no longer hands it to the uncaught-exception handler that used to print it.
+			logger.warn {
+				val during = if (stopRequested == null) "after the run ended" else "during a requested stop"
+				"Simulation process ${ProcessFailedException.processNameOf(process)} failed $during with " +
+					"${failure::class.simpleName}: ${failure.message}; not recorded"
 			}
-			simulation?.stop()
+			return
 		}
+		val main = mainProcess
+		val recorded =
+			if (process === main) MainProcessFailedException(failure, main) else ProcessFailedException(failure, process)
+		processFailure = recorded
+		logger.error(failure) {
+			"Simulation process ${recorded.processFailure.processName} failed at t=${recorded.time}; ending the run"
+		}
+		// The run-end marker only -- the accounting event counters stay untouched, they are
+		// the metrics record (Issue #1304).
+		endTimeReachedThisRun = false
+		// Flag first, kernel stop last (Issue #1032): the dispatcher driver's next poll must
+		// already see the stopped run. `is` check, not an `as?` cast: Sonar's S6530 flags the
+		// cast as one that can never succeed, although ShuntingLoop IS-A LoopProcess via
+		// Interlocking (on the local `main`, a `var` property cannot be smart-cast). A no-op
+		// for a non-ShuntingLoop main process.
+		if (main is ShuntingLoop) {
+			main.signalStopped()
+		}
+		simulation?.stop()
+	}
+
+	/**
+	 * End the current run by the run watchdog (Issue #1485), on the simulation thread only: it mirrors
+	 * [stopOnProcessFailure]. It records [cause] (the first cause of a run wins), revokes the end-time marker
+	 * (Issue #1304), clears a [ShuntingLoop] main process's liveness flag (Issue #1032) and stops the kernel
+	 * last. [run] delivers the run end as an early stop and then throws the
+	 * [WatchdogStopException][cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException] of [cause], unless
+	 * a process failure was recorded, which wins.
+	 *
+	 * Ignored before and after a run, and once a stop was already requested in it: the run is ending anyway.
+	 * [run] itself calls it for trigger 1 (Issue #1485 PR B) on the same thread, after the engine-liveness guard
+	 * cancelled the kernel and the kernel returned; the kernel stop is then a no-op.
+	 */
+	override fun endRunByWatchdog(cause: WatchdogStopCause) {
+		val sim = simulation ?: return
+		if (sim.isStopRequested() || watchdogStop != null) return
+		watchdogStop = cause
+		watchdogStopTime = sim.time()
+		logger.warn { "The run watchdog ends the run at t=$watchdogStopTime: $cause" }
+		endTimeReachedThisRun = false
+		val main = mainProcess
+		if (main is ShuntingLoop) main.signalStopped()
+		sim.stop()
 	}
 
 	/**
@@ -1576,36 +1696,24 @@ open class DefaultSimulationContext(
 	 * the run-end accounting finished. Delivered directly, after the contention flush, for the same
 	 * reason as [flushUnresolvedReservationConflicts]: the kernel has stopped and `emitCustom` is a
 	 * no-op. A listener that throws an [Exception] is logged at WARN and the ones after it still
-	 * receive the event; an [Error] is never caught.
+	 * receive the event.
 	 *
-	 * kDisco's process control ([isProcessControl]) follows the one listener-guard contract (Issue #1324):
-	 * it is not a failure, so it is not logged and not swallowed. The catch stays per listener, so it
-	 * cannot skip the run-end listeners after it: the first one is kept, later ones are added to it as
+	 * An [Error] and kDisco's process control ([isProcessControl]) are not contained (Issue #1324): process
+	 * control is not a failure, so it is not logged and not swallowed, and an [Error] is never swallowed.
+	 * The catch stays per listener ([deliverToEach]), so neither skips the run-end listeners after it (Issue
+	 * #1573): the listener order does not change, the first such throwable is kept, later ones are added to it as
 	 * suppressed, and it is rethrown once every listener has had the event. It then leaves [run] after the
-	 * cleanup of its `finally` and, like an [Error] here, takes the place of a failure the run itself
-	 * threw -- a cancellation means the caller no longer waits for the run's own outcome.
+	 * cleanup of its `finally` and takes the place of a failure the run itself threw -- a cancellation
+	 * means the caller no longer waits for the run's own outcome.
 	 */
 	private fun deliverRunEnded(runEnded: RunEnded) {
 		val event = KDiscoSimulationEvent.Custom(runEnded.time, runEnded)
 		val inOrder =
 			metricsListenerIndices.map { pendingSimEventListeners[it] } +
 				pendingSimEventListeners.filterIndexed { index, _ -> index !in metricsListenerIndices }
-		var processControl: Exception? = null
-		inOrder.forEach { listener ->
-			try {
-				listener(event)
-			} catch (e: Exception) {
-				val first = processControl
-				when {
-					!isProcessControl(e) ->
-						logger.warn(e) { "A simulation event listener failed on $runEnded during run() cleanup" }
-					first == null -> processControl = e
-					// The same instance from two listeners (one shared cancellation) is not added to itself.
-					first !== e -> first.addSuppressed(e)
-				}
-			}
+		deliverToEach(inOrder, event) { e ->
+			logger.warn(e) { "A simulation event listener failed on $runEnded during run() cleanup" }
 		}
-		processControl?.let { throw it }
 	}
 
 	/**
@@ -1655,6 +1763,8 @@ open class DefaultSimulationContext(
 		state: StepControlState
 	): StepControlState {
 		val t = sim.time()
+		// Issue #1485: progress for the engine-liveness guard, published before throttle and pause.
+		runHeartbeat?.publish(t)
 		// Reset step-time guard when target is reached (clock caught up)
 		var stepTimeTarget = state.stepTimeTarget
 		if (stepTimeTarget != null && t >= stepTimeTarget) stepTimeTarget = null
@@ -1693,7 +1803,7 @@ open class DefaultSimulationContext(
 		// end-time branch, so without this the flag would stay true forever after such a stop.
 		// A no-op for non-ShuntingLoop main processes (e.g. MultiTrainLoop). `is` check, not an `as?` cast:
 		// Sonar's S6530 flags the cast as one that can never succeed, although ShuntingLoop IS-A LoopProcess
-		// (as in stopOnMainProcessFailure; a `var` property cannot be smart-cast, hence the local).
+		// (as in stopOnProcessFailure; a `var` property cannot be smart-cast, hence the local).
 		val main = mainProcess
 		if (main is ShuntingLoop) main.signalStopped()
 		logger.info { "Stopping simulation: terminating ${workers.size} workers and main process" }
@@ -2061,5 +2171,18 @@ open class DefaultSimulationContext(
 	 */
 	fun setMainProcess(process: LoopProcess) {
 		mainProcess = process
+	}
+}
+
+/**
+ * The re-entry guard of [DefaultSimulationContext.run] (Issue #1485): a context whose previous run never reached its
+ * run end -- the GUI abandoned it to the run watchdog -- still holds that run's kernel, and its thread may still
+ * execute inside the context's processes, so it must not run again.
+ *
+ * @throws IllegalStateException when [previousKernel] is still set.
+ */
+private fun requireNoRunInProgress(previousKernel: Simulation?) {
+	check(previousKernel == null) {
+		"A previous run of this context is still executing (abandoned by the run watchdog); reload the network"
 	}
 }

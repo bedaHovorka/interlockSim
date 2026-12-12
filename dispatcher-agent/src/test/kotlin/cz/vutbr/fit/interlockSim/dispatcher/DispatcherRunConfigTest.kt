@@ -14,6 +14,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -369,5 +370,78 @@ class DispatcherRunConfigTest {
 		assertThat(config.inferenceTimeoutSeconds).isEqualTo(30L)
 		assertThat(config.circuitBreakerFailureThreshold).isEqualTo(3)
 		assertThat(config.circuitBreakerCooldownSeconds).isEqualTo(60.0)
+		// Issue #1485: the idle-work trigger's bound, ruling R2.
+		assertThat(config.idleBoundSimSeconds).isEqualTo(300.0)
+		// Issue #1485: the engine-liveness trigger, ruling R1 and R4.
+		assertThat(config.watchdogSettings()).isEqualTo(WatchdogSettings.DEFAULT)
+	}
+
+	@Test
+	@DisplayName("Issue #1485: idleBoundSimSeconds resolves system property > committed file > code constant")
+	fun idleBoundFollowsThePrecedenceChain() {
+		val file = mapOf(DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to "600")
+
+		assertThat(configOf(file, DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to "20").idleBoundSimSeconds)
+			.isEqualTo(20.0)
+		assertThat(configOf(file).idleBoundSimSeconds).isEqualTo(600.0)
+		assertThat(configOf(emptyMap()).idleBoundSimSeconds).isEqualTo(DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS)
+	}
+
+	@Test
+	@DisplayName("Issue #1485: a non-positive or non-finite idleBoundSimSeconds falls back to the default")
+	fun invalidIdleBoundFallsBack() {
+		listOf("0", "-1", "Infinity", "NaN", "soon").forEach { raw ->
+			assertThat(configOf(DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to raw).idleBoundSimSeconds, name = raw)
+				.isEqualTo(DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS)
+		}
+		assertFailure { DispatcherRunConfig(idleBoundSimSeconds = 0.0) }.isInstanceOf<IllegalArgumentException>()
+	}
+
+	@Test
+	@DisplayName("Issue #1485: the engine-liveness settings resolve system property > committed file > code constant")
+	fun watchdogSettingsFollowThePrecedenceChain() {
+		val file =
+			mapOf(
+				DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS to "false",
+				DispatcherRunConfig.PROP_WATCHDOG_MARGIN to "2.0",
+				DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS to "60",
+				DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND to "0.1",
+				DispatcherRunConfig.PROP_WATCHDOG_GRACE_SECONDS to "5"
+			)
+
+		assertThat(configOf(file).watchdogSettings())
+			.isEqualTo(
+				WatchdogSettings(false, margin = 2.0, floorSeconds = 60.0, floorSecondsPerSimSecond = 0.1, graceSeconds = 5.0)
+			)
+		val overridden =
+			configOf(
+				file,
+				DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS to "true",
+				DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS to "1",
+				DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND to "0",
+				DispatcherRunConfig.PROP_WATCHDOG_GRACE_SECONDS to "1"
+			).watchdogSettings()
+		assertThat(overridden)
+			.isEqualTo(
+				WatchdogSettings(true, margin = 2.0, floorSeconds = 1.0, floorSecondsPerSimSecond = 0.0, graceSeconds = 1.0)
+			)
+		assertThat(configOf(emptyMap()).watchdogSettings()).isEqualTo(WatchdogSettings.DEFAULT)
+	}
+
+	@Test
+	@DisplayName("Issue #1485: a malformed engine-liveness setting falls back to its default")
+	fun invalidWatchdogSettingsFallBack() {
+		listOf("-1", "Infinity", "NaN", "soon").forEach { raw ->
+			val config =
+				configOf(
+					DispatcherRunConfig.PROP_WATCHDOG_MARGIN to raw,
+					DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS to raw,
+					DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND to raw,
+					DispatcherRunConfig.PROP_WATCHDOG_GRACE_SECONDS to raw,
+					DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS to raw
+				)
+			assertThat(config.watchdogSettings(), name = raw).isEqualTo(WatchdogSettings.DEFAULT)
+		}
+		assertFailure { DispatcherRunConfig(watchdogGraceSeconds = -1.0) }.isInstanceOf<IllegalArgumentException>()
 	}
 }

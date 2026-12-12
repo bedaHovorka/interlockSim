@@ -20,9 +20,10 @@ import assertk.assertions.isTrue
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -31,11 +32,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import ch.qos.logback.classic.Logger as LogbackLogger
+
+/** How long the torn-offer stress waits for its observer thread to take the first snapshot. */
+private const val OBSERVER_START_TIMEOUT_SECONDS = 30L
 
 /**
  * Unit tests for [DefaultDispatcherRunRecorder].
@@ -125,6 +130,62 @@ class DefaultDispatcherRunRecorderTest {
 	}
 
 	@Test
+	fun `a watchdog end cause is the WATCHDOG author's one act under the WATCHDOG_STOP row - Issue 1485`() {
+		listOf(RunEndCause.DISPATCHER_IDLE, RunEndCause.ENGINE_STALLED).forEach { cause ->
+			val r = recorder()
+			r.finish(cause)
+			// A second finish returns the frozen snapshot and counts nothing twice.
+			val snap = r.finish(cause)
+
+			assertThat(snap.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "$cause row")
+				.isEqualTo(1L)
+			assertThat(snap.actionsByAuthor[ActionAuthor.WATCHDOG.name], name = "$cause author").isEqualTo(1L)
+			assertThat(snap.completedNaturally, name = "$cause completed naturally").isFalse()
+		}
+	}
+
+	@Test
+	fun `no other end cause counts a watchdog act - Issue 1485`() {
+		RunEndCause.entries
+			.filter { it != RunEndCause.DISPATCHER_IDLE && it != RunEndCause.ENGINE_STALLED }
+			.forEach { cause ->
+				val snap = recorder().finish(cause)
+
+				assertThat(snap.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name), name = "$cause row")
+					.isEqualTo(0L)
+				assertThat(snap.actionsByAuthor[ActionAuthor.WATCHDOG.name], name = "$cause author").isEqualTo(0L)
+			}
+	}
+
+	@Test
+	fun `the first finish decides the watchdog act - Issue 1485`() {
+		val starved = recorder().also { it.finish(RunEndCause.STARVED) }.finish(RunEndCause.DISPATCHER_IDLE)
+
+		assertThat(starved.endCause).isEqualTo(RunEndCause.STARVED)
+		assertThat(starved.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(0L)
+		assertThat(starved.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(0L)
+	}
+
+	@Test
+	fun `a live snapshot shows no watchdog act - Issue 1485`() {
+		val snap = recorder().snapshot()
+
+		assertThat(snap.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(0L)
+		assertThat(snap.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(0L)
+	}
+
+	@Test
+	fun `a failed process counts no watchdog act and an idle stop counts one - Issue 1485`() {
+		val failed = recorder().finish(RunEndCause.PROCESS_FAILED)
+		val idle = recorder().finish(RunEndCause.DISPATCHER_IDLE)
+
+		assertThat(failed.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(0L)
+		assertThat(failed.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(0L)
+		assertThat(idle.countedAutomatics?.get(CountedAutomatic.WATCHDOG_STOP.name)).isEqualTo(1L)
+		assertThat(idle.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(1L)
+	}
+
+	@Test
 	fun `snapshot returns null endCause while run is in progress`() {
 		val r = recorder()
 		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 1.0))
@@ -175,6 +236,24 @@ class DefaultDispatcherRunRecorderTest {
 		)
 		val snap = r.snapshot()
 		assertThat(snap.unattributedApplies).isEqualTo(1L)
+		// Issue #1477: an unattributed apply is never credited to an author, LLM included.
+		assertThat(snap.actionsByAuthor[ActionAuthor.LLM.name] ?: 0L).isEqualTo(0L)
+	}
+
+	@Test
+	fun `onActionOutcome counts an outcome with no author as unattributed and under no author`() {
+		val r = recorder()
+		r.onActionOutcome(
+			ActionOutcome(
+				phase = ActionPhase.APPLIED,
+				rejection = null,
+				applyFailure = null,
+				authored = AuthoredAction(author = null, reason = "", decisionKind = "ApproveTrain", tickIndex = -1L)
+			)
+		)
+		val snap = r.snapshot()
+		assertThat(snap.unattributedApplies).isEqualTo(1L)
+		assertThat(snap.actionsByAuthor.values.sum()).isEqualTo(0L)
 	}
 
 	@Test
@@ -339,6 +418,96 @@ class DefaultDispatcherRunRecorderTest {
 
 		val snap = r.snapshot()
 		assertThat(snap.timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L).isEqualTo(1L)
+	}
+
+	/** Issue #1342: a cycle cut by num_predict is counted under its own cause. */
+	@Test
+	fun `timeoutNoOpByCause THINKING_TRUNCATED is counted and zero by default`() {
+		val r = recorder()
+		assertThat(r.snapshot().timeoutNoOpByCause[TimeoutNoOpCause.THINKING_TRUNCATED.name]).isEqualTo(0L)
+
+		r.onTick(TickRecord(TickOutcome.TIMEOUT_NOOP, simTime = 1.0, timeoutNoOpCause = TimeoutNoOpCause.THINKING_TRUNCATED))
+
+		assertThat(r.snapshot().timeoutNoOpByCause[TimeoutNoOpCause.THINKING_TRUNCATED.name]).isEqualTo(1L)
+	}
+
+	/** Issue #1342: the model profile captured at run start reaches the snapshot unchanged. */
+	@Test
+	fun `the model profile reaches the snapshot and the frozen finish copy`() {
+		val profile = ModelProfileRecord(tag = "qwen2.5:7b-capped", modelfileSha256 = null, numPredict = null)
+		val r =
+			DefaultDispatcherRunRecorder(
+				runId = "profile-run",
+				arm = DispatcherArm.LLM_TOOL_CALLING,
+				params = defaultParams,
+				modelProfileProvider = { profile }
+			)
+
+		assertThat(r.snapshot().modelProfile).isEqualTo(profile)
+		assertThat(r.finish(RunEndCause.NATURAL_COMPLETION).modelProfile).isEqualTo(profile)
+		assertThat(recorder().snapshot().modelProfile, "a rule-based run has no model profile").isNull()
+	}
+
+	/**
+	 * Issue #1531: the recorder is built before the read ends, so it reads the profile through its
+	 * provider at snapshot time — a snapshot taken while the read is still running waits for it,
+	 * so every snapshot of the run carries the one result.
+	 */
+	@Test
+	fun `the model profile is read from the provider when a snapshot is built, not at construction`() {
+		val profile = ModelProfileRecord(tag = "qwen2.5:7b-instruct", modelfileSha256 = "ab".repeat(32), numPredict = 2048)
+		var current: ModelProfileRecord? = null
+		val r =
+			DefaultDispatcherRunRecorder(
+				runId = "late-profile-run",
+				arm = DispatcherArm.LLM_TOOL_CALLING,
+				params = defaultParams,
+				modelProfileProvider = { current }
+			)
+		current = profile
+
+		assertThat(r.snapshot().modelProfile).isEqualTo(profile)
+		assertThat(r.finish(RunEndCause.NATURAL_COMPLETION).modelProfile).isEqualTo(profile)
+	}
+
+	/**
+	 * Issue #1342 (owner ruling of 2026-11-27): the generation-cut counter counts every cut cycle,
+	 * whatever the tick outcome. The no-emission cut ending is already counted under its
+	 * THINKING_TRUNCATED cause; the counter is the trace for the mixed cycles post-emission-seal —
+	 * a command from an earlier complete reply classified the tick, the cut still shows.
+	 */
+	@Test
+	fun `generationCutCycles counts cut cycles whatever the tick outcome records`() {
+		val r = llmRecorder()
+		// A no-emission cut ending: TIMEOUT_NOOP / THINKING_TRUNCATED.
+		r.onTick(
+			TickRecord(
+				TickOutcome.TIMEOUT_NOOP,
+				simTime = 1.0,
+				timeoutNoOpCause = TimeoutNoOpCause.THINKING_TRUNCATED,
+				generationCut = true
+			)
+		)
+		// A mixed cycle: an earlier complete reply acted, the tick is classified by the emissions,
+		// and the cut reply is named by the flag alone.
+		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 2.0, generationCut = true))
+		// An uncut tick counts nothing.
+		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 3.0))
+
+		assertThat(r.snapshot().generationCutCycles).isEqualTo(2L)
+		assertThat(r.snapshot().timeoutNoOpByCause[TimeoutNoOpCause.THINKING_TRUNCATED.name]).isEqualTo(1L)
+	}
+
+	@Test
+	fun `a run without cut cycles records the counter as zero, not absent`() {
+		val r = llmRecorder()
+		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 1.0))
+		r.onTick(offerTick(2.0, offered = 1, skipped = emptySet()))
+		val ruleBased = recorder().apply { onTick(TickRecord(TickOutcome.RULE_FALLBACK, simTime = 5.0)) }
+
+		assertThat(r.snapshot().generationCutCycles).isEqualTo(0L)
+		assertThat(ruleBased.snapshot().generationCutCycles, "a rule-based arm makes no LLM calls")
+			.isEqualTo(0L)
 	}
 
 	@Test
@@ -730,11 +899,16 @@ class DefaultDispatcherRunRecorderTest {
 		val stop = AtomicBoolean(false)
 		val observations = AtomicLong(0L)
 		val torn = AtomicReference<DispatcherRunSnapshot?>()
+		// The script below runs in a few milliseconds. On a loaded CI machine the observer thread
+		// can be scheduled only after the script ends, so the test would observe nothing and fail
+		// its own liveness check. Start the script only after the first snapshot exists.
+		val firstObservation = CountDownLatch(1)
 		val observer =
 			Thread {
 				while (!stop.get()) {
 					val snap = r.snapshot()
 					observations.incrementAndGet()
+					firstObservation.countDown()
 					val skipped = snap.skippedNextSectionOffers
 					val offered = snap.offeredNextSectionHops
 					if (skipped != null && offered != null && skipped > offered) {
@@ -744,10 +918,17 @@ class DefaultDispatcherRunRecorderTest {
 				}
 			}
 		observer.start()
-		script.forEach { r.onTick(it) }
-		val frozen = r.finish(RunEndCause.MANUAL_STOP)
-		stop.set(true)
-		observer.join()
+		// Whatever the staged start does, the observer must not survive the test: stop and join it
+		// even when the await assertion fails, or its snapshot loop spins for the rest of the JVM.
+		val frozen: DispatcherRunSnapshot
+		try {
+			assertThat(firstObservation.await(OBSERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS), "observer started").isTrue()
+			script.forEach { r.onTick(it) }
+			frozen = r.finish(RunEndCause.MANUAL_STOP)
+		} finally {
+			stop.set(true)
+			observer.join()
+		}
 
 		// The long streak is "T1" skipped in cycles 0..4 of every 10-tick block (5 cycles; the
 		// (0, 0) tick and the no-count tick after it end every streak).

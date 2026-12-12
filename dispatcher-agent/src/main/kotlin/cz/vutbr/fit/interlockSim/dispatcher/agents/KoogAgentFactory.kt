@@ -9,11 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
-import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelPrewarmer
@@ -38,8 +39,8 @@ import kotlinx.coroutines.coroutineScope
  *
  * [createAgent] builds a [SinkHolder] initialized with a queue-posting wrapper that converts
  * every [DispatchAction] emitted by the four actuator tools into a [cz.vutbr.fit.interlockSim.sim.DispatchDecision]
- * and posts it to the [commandQueue]. The agent receives exactly four tools from
- * [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
+ * and posts it to [emissionPoster] (the routing hand-off on the LLM arm, Issue #1481). The agent receives exactly
+ * four tools from [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
  * No perception tools and no dispatch-loop sensor tools are bundled in for the LLM; they are
  * assembled separately for other uses if needed.
  *
@@ -70,6 +71,13 @@ class KoogAgentFactory(
 	private val commandQueue: ActuatorCommandQueue,
 	private val dispatchLoopSensorPort: DispatchLoopSensorPort,
 	private val sinkHolder: SinkHolder,
+	/**
+	 * Where the queue-posting wrapper puts the actuator tools' decisions (Issue #1481). The LLM arm passes the
+	 * high-level hand-off ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]), which collects the
+	 * cycle's emissions and hands them to the routing thread with the cycle's returned batch, so no LLM decision
+	 * reaches [commandQueue]. Defaults to [commandQueue] for factories built outside a run.
+	 */
+	private val emissionPoster: DecisionPoster = commandQueue,
 	/**
 	 * Optional per-run recorder receiving every coded in-turn tool rejection.
 	 *
@@ -611,7 +619,10 @@ class KoogAgentFactory(
 								listOf(DispatchDecision.ReleaseRoute(trainName = action.trainId))
 							is DispatchAction.NoOp -> emptyList()
 						}
-					commandQueue.postAll(decisions)
+					// Issue #1477: every command an actuator tool emits is the LLM's (a scripted
+					// test planner calling the tools is LLM too; the run's command source tells
+					// the two apart).
+					emissionPoster.postAll(decisions, ActionAuthor.LLM)
 				}
 
 			// Assemble the four-tool actuator surface for this context. Both ports are passed through so
@@ -699,27 +710,28 @@ class KoogAgentFactory(
 	 * Phase is [ActionPhase.REJECTED_BY_VALIDATOR] — the action never reached the applier, so it is
 	 * a validator-stage rejection in every sense the snapshot distinguishes.
 	 *
-	 * `tickIndex` is `0`, deliberately **not** `-1`: the recorder treats `-1` as "the correlation
-	 * map had no entry" and counts it in `unattributedApplies`, which is a statement about applied
-	 * actions. A rejected call was never applied and never correlated, so borrowing that sentinel
-	 * would corrupt an unrelated metric.
+	 * `tickIndex` is the dispatch cycle the rejection happened in: the cycle [commandQueue] stamps on
+	 * the decisions it posts now ([ActuatorCommandQueue.currentCorrelationCycle]), so the run JSON's
+	 * `denials[]` orders a rejection between the commit refusals of the cycles around it and counts
+	 * `repeat` across both stages correctly (Issue #1464, review I1). It is `0` only for a queue
+	 * without a correlation map (tests, tooling), never `-1`: the recorder treats `-1` as "the
+	 * correlation map had no entry" and counts it in `unattributedApplies`, which is a statement about
+	 * applied actions. A rejected call was never applied and never correlated, so borrowing that
+	 * sentinel would corrupt an unrelated metric.
 	 */
-	private fun recordRejection(
-		toolName: String,
-		code: RejectionCode
-	) {
+	private fun recordRejection(rejection: RecordedRejection) {
 		runRecorderProvider()?.onActionOutcome(
 			ActionOutcome(
 				phase = ActionPhase.REJECTED_BY_VALIDATOR,
-				rejection = code,
-				applyFailure = null,
+				denial = rejection.denial,
 				authored =
 					AuthoredAction(
 						author = ActionAuthor.LLM,
 						reason = "tool_rejected",
-						decisionKind = toolName,
-						tickIndex = 0L
-					)
+						decisionKind = rejection.toolName,
+						tickIndex = commandQueue.currentCorrelationCycle() ?: 0L
+					),
+				subject = rejection.subject
 			)
 		)
 	}

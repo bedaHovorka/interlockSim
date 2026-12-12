@@ -134,11 +134,19 @@ class ToolRejectionCodeTest {
 
 	private fun sensorPort(
 		queued: List<String>,
-		destination: String = "B"
+		destination: String = "B",
+		entry: String? = null
 	): DispatchLoopSensorPort =
 		mockk<DispatchLoopSensorPort>(relaxed = true).also { port ->
 			every { port.getQueuedTrains() } returns
-				queued.map { QueuedTrainObservation(trainId = it, destinationInOutName = destination) }
+				queued.map {
+					// The vyhybna fixture: a queued train enters at the InOut opposite its destination.
+					QueuedTrainObservation(
+						trainId = it,
+						destinationInOutName = destination,
+						entryInOutName = entry ?: if (destination == "A") "B" else "A"
+					)
+				}
 		}
 
 	private fun requestRouteTool(

@@ -17,6 +17,7 @@ import assertk.assertions.isNull
 import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
 import kotlin.test.Test
@@ -181,7 +182,7 @@ class MultiTrainLoopBoundedEntryTest : CommonKoinTestBase() {
 
 	@Test
 	fun noPathExistsFailsOnTheFirstAttempt() {
-		val (loop, counting) = runOneRefusedTrain(PathReservationService.ReservationResult.NoPathExists)
+		val (loop, counting) = runOneRefusedTrain(PathReservationService.ReservationResult.NoPathExists())
 
 		assertThat(counting.reservePathCalls, name = "reservePath calls (permanent result, no retry)").isEqualTo(1)
 		val failure = loop.getEntryFailures().single()
@@ -192,7 +193,17 @@ class MultiTrainLoopBoundedEntryTest : CommonKoinTestBase() {
 
 	@Test
 	fun geometricallyImpossibleFailsOnTheFirstAttempt() {
-		val impossible = PathReservationService.ReservationResult.GeometricallyImpossible("rear-facing start")
+		val impossible =
+			PathReservationService.ReservationResult.GeometricallyImpossible(
+				"rear-facing start",
+				PathReservationService.GeometricFailure(
+					GeometricReason.REAR_FACING_START,
+					0,
+					null,
+					emptyList(),
+					"rear-facing start"
+				)
+			)
 		val (loop, counting) = runOneRefusedTrain(impossible)
 
 		assertThat(counting.reservePathCalls, name = "reservePath calls (permanent result, no retry)").isEqualTo(1)

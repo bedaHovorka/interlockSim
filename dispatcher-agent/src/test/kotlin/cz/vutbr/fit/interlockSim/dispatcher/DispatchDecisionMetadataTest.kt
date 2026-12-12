@@ -11,10 +11,12 @@ package cz.vutbr.fit.interlockSim.dispatcher
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -79,7 +81,6 @@ class DispatchDecisionMetadataTest {
 				Triple(DispatchDecision.ReleaseRoute("T-2"), "cancel_route", "T-2"),
 				Triple(DispatchDecision.ApproveTrain("T-3"), "approve_train", "T-3"),
 				Triple(DispatchDecision.ReservePath("T-4", "zA", "InOut-B"), "reserve_path", "T-4"),
-				Triple(DispatchDecision.HoldTrain("T-5", 1.0), "hold_train", "T-5"),
 				Triple(DispatchDecision.SetSignalAspect("doA1", Signal.STOP), "set_signal_aspect", ""),
 				// A train-attributed SetSignalAspect still reports "" (#969): its trainName is
 				// reservation-tracker attribution, and DroppedInvalid.trainId must not change.
@@ -91,5 +92,18 @@ class DispatchDecisionMetadataTest {
 				Triple(DispatchDecision.SetSwitchPosition("vA", RailSwitch.Conf.MAIN), "set_switch_position", ""),
 				Triple(DispatchDecision.NoAction, "no_action", "")
 			)
+	}
+
+	/**
+	 * Issue #1483: the row of the retired hold decision. The hold is the `hold_train` command now; the record
+	 * names it with the same command type and train as the decision row did (`hold_train`, `T-5`).
+	 */
+	@Test
+	@DisplayName("the hold_train command is recorded with command type hold_train and its train")
+	fun holdIsRecordedAsHoldTrainWithItsTrain() {
+		val recorded = HighLevelCommand.HoldTrain("T-5", forTrain = "T-1", clearOf = "B").recordedAs()
+
+		assertThat(recorded?.second?.command).isEqualTo("hold_train")
+		assertThat(recorded?.second?.trainId).isEqualTo("T-5")
 	}
 }

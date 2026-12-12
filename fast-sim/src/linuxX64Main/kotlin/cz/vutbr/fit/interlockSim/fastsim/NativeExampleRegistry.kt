@@ -48,10 +48,18 @@ internal object NativeExampleRegistry {
 		name: String,
 		endTime: Long,
 		factory: NativeContextFactory
-	): DefaultSimulationContext =
+	): DefaultSimulationContext = createShuntingLoop(endTime, factory, networkXmlOf(name))
+
+	/**
+	 * The network XML the example [name] runs on. `ArmNetworksCoverNativeExampleRegistryTest` reads it
+	 * to keep the `:core-test` list of arm networks complete (Issue #1459).
+	 *
+	 * @throws IllegalArgumentException if [name] is not in [AVAILABLE]
+	 */
+	fun networkXmlOf(name: String): String =
 		when (name) {
-			ExampleNames.SHUNTING_LOOP -> createShuntingLoop(endTime, factory, EmbeddedResources.VYHYBNA_XML)
-			ExampleNames.CERVENY_UJEZD -> createShuntingLoop(endTime, factory, EmbeddedResources.CERVENY_UJEZD_XML)
+			ExampleNames.SHUNTING_LOOP -> EmbeddedResources.VYHYBNA_XML
+			ExampleNames.CERVENY_UJEZD -> EmbeddedResources.CERVENY_UJEZD_XML
 			else -> throw IllegalArgumentException("Unknown example: '$name'. Available: ${AVAILABLE.sorted().joinToString()}")
 		}
 

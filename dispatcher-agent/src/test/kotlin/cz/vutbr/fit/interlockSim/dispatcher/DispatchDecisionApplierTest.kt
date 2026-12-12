@@ -17,12 +17,23 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
@@ -78,7 +89,7 @@ class DispatchDecisionApplierTest {
 		@DisplayName("ApproveTrain is routed to the onApproveTrain callback")
 		fun approveTrain_routedToCallback() {
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -91,7 +102,7 @@ class DispatchDecisionApplierTest {
 		fun reservePath_routedToActuatorPort() {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -104,7 +115,7 @@ class DispatchDecisionApplierTest {
 		fun reservePath_passesCorrectNames() {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T2", 2)
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T2", "doB1", "B")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T2", "doB1", "B")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -115,7 +126,7 @@ class DispatchDecisionApplierTest {
 		@DisplayName("NoAction does not trigger any side effect")
 		fun noAction_noSideEffect() {
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -133,7 +144,8 @@ class DispatchDecisionApplierTest {
 					DispatchDecision.ApproveTrain("T1"),
 					DispatchDecision.ReservePath("T1", "zA", "doA1"),
 					DispatchDecision.NoAction
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -151,7 +163,8 @@ class DispatchDecisionApplierTest {
 					DispatchDecision.ApproveTrain("T1"),
 					DispatchDecision.ApproveTrain("T2"),
 					DispatchDecision.ApproveTrain("T3")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -191,7 +204,7 @@ class DispatchDecisionApplierTest {
 		@DisplayName("Queue is empty after onControlStep drains it")
 		fun queueEmptyAfterDrain() {
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 			// Second call — queue already drained
@@ -213,7 +226,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.AllPathsBlocked(attemptedPaths = 2)
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -224,7 +237,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.Conflict(blockName = "k1", existingOwner = "T2")
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -235,7 +248,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.NoRouteExists(fromEndpointName = "zA", toEndpointName = "doA1")
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -246,7 +259,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.UnresolvedEndpoint(endpointName = "zA")
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -259,7 +272,7 @@ class DispatchDecisionApplierTest {
 					"Switch along candidate 0 could not be configured for the requested route"
 				)
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -285,7 +298,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } throws
 				IllegalArgumentException("bad request argument 'kA'")
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "kA", "kB")))
+			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "kA", "kB")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -296,7 +309,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.setSignalAspect(any(), any(), any()) } throws
 				IllegalArgumentException("bad semaphore name")
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSignalAspect("bogus", Signal.STOP)))
+			queue.postAll(listOf(DispatchDecision.SetSignalAspect("bogus", Signal.STOP)), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -311,7 +324,8 @@ class DispatchDecisionApplierTest {
 				listOf(
 					DispatchDecision.RequestRoute("Train #1", "kA", "kB"),
 					DispatchDecision.ApproveTrain("T2")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -342,12 +356,12 @@ class DispatchDecisionApplierTest {
 			val (queue, applier) = makeApplier()
 
 			// First drain: the reservation is genuinely new.
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// Second drain: the driver decided the identical hop again before observing
 			// the first application (the race this guard exists to suppress).
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			verify(exactly = 1) { networkActuator.requestRoute("T1", "zB", "doA1") }
@@ -363,7 +377,8 @@ class DispatchDecisionApplierTest {
 				listOf(
 					DispatchDecision.ReservePath("T1", "zB", "doA1"),
 					DispatchDecision.ReservePath("T1", "zB", "doA1")
-				)
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -384,9 +399,9 @@ class DispatchDecisionApplierTest {
 					onBlockTransition = { transitionCount++ }
 				)
 
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(transitionCount).isEqualTo(1)
@@ -398,10 +413,10 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
 			val (queue, applier) = makeApplier()
 
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 			// Same train, different hop — genuine forward progress, must still be applied.
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "doA1", "A")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "doA1", "A")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			verify(exactly = 1) { networkActuator.requestRoute("T1", "zB", "doA1") }
@@ -425,9 +440,9 @@ class DispatchDecisionApplierTest {
 			// production decision sources. This test is defense-in-depth: it keeps the
 			// structured-key guard demonstrably sound against this input shape, so it stays safe
 			// if that upstream validation is ever relaxed. Both must reach the actuator port.
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1|zB", "doA1", "X")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1|zB", "doA1", "X")), ActionAuthor.LLM)
 			applier.onControlStep()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB|doA1", "X")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB|doA1", "X")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			verify(exactly = 1) { networkActuator.requestRoute("T1|zB", "doA1", "X") }
@@ -448,10 +463,10 @@ class DispatchDecisionApplierTest {
 			}
 			val (queue, applier) = makeApplier()
 
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep() // fails — must not be recorded as applied
 
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep() // legitimate retry — must reach the actuator port
 
 			verify(exactly = 2) { networkActuator.requestRoute("T1", "zB", "doA1") }
@@ -466,7 +481,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
 			val (queue, applier) = makeApplier()
 
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// Simulate the wiring layer's BlockOccupancyListener reacting to a BLOCK_RELEASED
@@ -474,7 +489,7 @@ class DispatchDecisionApplierTest {
 			applier.evictReservationsFor("T1")
 
 			// The identical triple is now a fresh request, not a stale in-flight duplicate.
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			verify(exactly = 2) { networkActuator.requestRoute("T1", "zB", "doA1") }
@@ -490,7 +505,8 @@ class DispatchDecisionApplierTest {
 				listOf(
 					DispatchDecision.ReservePath("T1", "zB", "doA1"),
 					DispatchDecision.ReservePath("T2", "zB", "doA1")
-				)
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -501,7 +517,8 @@ class DispatchDecisionApplierTest {
 				listOf(
 					DispatchDecision.ReservePath("T1", "zB", "doA1"),
 					DispatchDecision.ReservePath("T2", "zB", "doA1")
-				)
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -524,7 +541,7 @@ class DispatchDecisionApplierTest {
 				RouteRequestResult.Reserved("T1", 1)
 			}
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			val callerThread = Thread.currentThread()
 			applier.onControlStep()
@@ -540,7 +557,7 @@ class DispatchDecisionApplierTest {
 			val trackingCallback: (String) -> Unit = { callbackThread.set(Thread.currentThread()) }
 			val queue = ActuatorCommandQueue()
 			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback)
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			val callerThread = Thread.currentThread()
 			applier.onControlStep()
@@ -562,7 +579,7 @@ class DispatchDecisionApplierTest {
 			// Post from a background thread (simulating the future SP0.10 driver thread)
 			val driverThread =
 				Thread {
-					queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+					queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 				}
 			driverThread.start()
 			driverThread.join()
@@ -595,7 +612,8 @@ class DispatchDecisionApplierTest {
 				listOf(
 					DispatchDecision.ApproveTrain("T1"),
 					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			// After posting, nothing should have been applied yet
@@ -625,7 +643,7 @@ class DispatchDecisionApplierTest {
 		fun setSignalAspect_routedToActuatorPort() {
 			every { networkActuator.setSignalAspect(any(), any(), any()) } returns true
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE)))
+			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE)), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -638,7 +656,7 @@ class DispatchDecisionApplierTest {
 		fun setSignalAspect_passesCorrectArguments() {
 			every { networkActuator.setSignalAspect(any(), any(), any()) } returns true
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zB", Signal.STOP)))
+			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zB", Signal.STOP)), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -650,21 +668,72 @@ class DispatchDecisionApplierTest {
 		fun setSignalAspect_forwardsTrainName() {
 			every { networkActuator.setSignalAspect(any(), any(), any()) } returns true
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE, trainName = "T1")))
+			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE, trainName = "T1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
 			verify(exactly = 1) { networkActuator.setSignalAspect("zA", Signal.FREE, "T1") }
 		}
 
-		@Test
-		@DisplayName("SetSignalAspect false result (e.g. constant semaphore) does not throw")
-		fun setSignalAspect_falseResult_doesNotThrow() {
-			every { networkActuator.setSignalAspect(any(), any(), any()) } returns false
-			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zC", Signal.STOP)))
+		private fun outcomeOf(decision: DispatchDecision): ActionOutcome {
+			val outcomes = mutableListOf<ActionOutcome>()
+			val queue = ActuatorCommandQueue()
+			val applier =
+				DispatchDecisionApplier(
+					queue = queue,
+					networkActuator = networkActuator,
+					onApproveTrain = onApproveTrain,
+					actionOutcomeSink = ActionOutcomeSink { outcomes += it }
+				)
+			queue.postAll(listOf(decision), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
+
+			return outcomes.single()
+		}
+
+		@Test
+		@DisplayName("SetSignalAspect false result (e.g. constant semaphore) is a refusal, not a carried-out command")
+		fun setSignalAspect_falseResult_isRefused() {
+			every { networkActuator.setSignalAspect(any(), any(), any()) } returns false
+
+			val outcome = outcomeOf(DispatchDecision.SetSignalAspect("zC", Signal.STOP))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
+			assertThat(outcome.denial?.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		}
+
+		@Test
+		@DisplayName("SetSignalAspect true result is an APPLIED command")
+		fun setSignalAspect_trueResult_isApplied() {
+			every { networkActuator.setSignalAspect(any(), any(), any()) } returns true
+
+			val outcome = outcomeOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED)
+			assertThat(outcome.denial).isNull()
+		}
+
+		@Test
+		@DisplayName("SetSwitchPosition false result is a refusal, not a carried-out command")
+		fun setSwitchPosition_falseResult_isRefused() {
+			every { networkActuator.setSwitchPosition(any(), any()) } returns false
+
+			val outcome = outcomeOf(DispatchDecision.SetSwitchPosition("v1", RailSwitch.Conf.MAIN))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
+			assertThat(outcome.denial?.code).isEqualTo(DenialCode.DROPPED_INVALID)
+		}
+
+		@Test
+		@DisplayName("SetSwitchPosition true result is an APPLIED command")
+		fun setSwitchPosition_trueResult_isApplied() {
+			every { networkActuator.setSwitchPosition(any(), any()) } returns true
+
+			val outcome = outcomeOf(DispatchDecision.SetSwitchPosition("v1", RailSwitch.Conf.MAIN))
+
+			assertThat(outcome.phase).isEqualTo(ActionPhase.APPLIED)
+			assertThat(outcome.denial).isNull()
 		}
 
 		@Test
@@ -672,7 +741,7 @@ class DispatchDecisionApplierTest {
 		fun setSwitchPosition_routedToActuatorPort() {
 			every { networkActuator.setSwitchPosition(any(), any()) } returns true
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSwitchPosition("v1", RailSwitch.Conf.MAIN)))
+			queue.postAll(listOf(DispatchDecision.SetSwitchPosition("v1", RailSwitch.Conf.MAIN)), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -685,7 +754,7 @@ class DispatchDecisionApplierTest {
 		fun setSwitchPosition_passesCorrectArguments() {
 			every { networkActuator.setSwitchPosition(any(), any()) } returns true
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSwitchPosition("v2", RailSwitch.Conf.BRANCH)))
+			queue.postAll(listOf(DispatchDecision.SetSwitchPosition("v2", RailSwitch.Conf.BRANCH)), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -697,7 +766,7 @@ class DispatchDecisionApplierTest {
 		fun setSwitchPosition_falseResult_doesNotThrow() {
 			every { networkActuator.setSwitchPosition(any(), any()) } returns false
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSwitchPosition("v3", RailSwitch.Conf.MAIN)))
+			queue.postAll(listOf(DispatchDecision.SetSwitchPosition("v3", RailSwitch.Conf.MAIN)), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -707,7 +776,7 @@ class DispatchDecisionApplierTest {
 		fun releaseRoute_routedToActuatorPort() {
 			every { networkActuator.releaseRouteDetailed(any()) } returns RouteRelease(true, emptyList())
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReleaseRoute("Train #1")))
+			queue.postAll(listOf(DispatchDecision.ReleaseRoute("Train #1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -720,7 +789,7 @@ class DispatchDecisionApplierTest {
 		fun releaseRoute_falseResult_doesNotThrow() {
 			every { networkActuator.releaseRouteDetailed(any()) } returns RouteRelease(false, emptyList())
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ReleaseRoute("Train #2")))
+			queue.postAll(listOf(DispatchDecision.ReleaseRoute("Train #2")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -732,7 +801,8 @@ class DispatchDecisionApplierTest {
 				RouteRequestResult.Reserved("Train #1", 3)
 			val (queue, applier) = makeApplier()
 			queue.postAll(
-				listOf(DispatchDecision.RequestRoute("Train #1", "A", "B"))
+				listOf(DispatchDecision.RequestRoute("Train #1", "A", "B")),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -761,7 +831,8 @@ class DispatchDecisionApplierTest {
 				listOf(
 					DispatchDecision.RequestRoute("Train #1", "A", "B"),
 					DispatchDecision.RequestRoute("Train #2", "A", "B")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -775,7 +846,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.AllPathsBlocked(attemptedPaths = 2)
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "A", "B")))
+			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "A", "B")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -786,7 +857,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.Conflict(blockName = "k1", existingOwner = "Train #2")
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "A", "B")))
+			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "A", "B")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -797,7 +868,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.NoRouteExists(fromEndpointName = "A", toEndpointName = "B")
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "A", "B")))
+			queue.postAll(listOf(DispatchDecision.RequestRoute("Train #1", "A", "B")), ActionAuthor.LLM)
 
 			applier.onControlStep() // must not throw
 		}
@@ -817,7 +888,8 @@ class DispatchDecisionApplierTest {
 					DispatchDecision.SetSwitchPosition("v1", RailSwitch.Conf.BRANCH),
 					DispatchDecision.ReleaseRoute("Train #1"),
 					DispatchDecision.RequestRoute("Train #1", "A", "B")
-				)
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -837,7 +909,7 @@ class DispatchDecisionApplierTest {
 				true
 			}
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE)))
+			queue.postAll(listOf(DispatchDecision.SetSignalAspect("zA", Signal.FREE)), ActionAuthor.LLM)
 
 			val callerThread = Thread.currentThread()
 			applier.onControlStep()
@@ -847,80 +919,72 @@ class DispatchDecisionApplierTest {
 		}
 	}
 
-	// ── SP2b.1 HoldTrain (Issue #556) ─────────────────────────────────────────
+	// ── SP2b.1 hold, now the low-level Hold (Issues #556, #1483) ─────────────────
 
 	/**
-	 * Tests for [DispatchDecision.HoldTrain] routing through [TrainLifecyclePort]
-	 * introduced in SP2b.1 (Issue #556 — Goal 10).
+	 * The hold through [TrainLifecyclePort] (SP2b.1, Issue #556). Since Issue #1483 the hold is no decision: it
+	 * is the `hold_train` command, which the applier's translator turns into the low-level
+	 * `Hold(train, AfterTrainClears(...))` and its executor carries to [TrainLifecyclePort.hold] — the port is
+	 * reached through the low-level hold command ([HoldCommandFixture]).
 	 */
 	@Nested
-	@DisplayName("SP2b.1 HoldTrain decisions (Issue #556)")
+	@DisplayName("SP2b.1 hold through the low-level Hold (Issues #556, #1483)")
 	inner class HoldTrainDecisions {
 		private lateinit var trainLifecyclePort: TrainLifecyclePort
 
 		@BeforeEach
 		fun setUpLifecyclePort() {
 			trainLifecyclePort = mockk(relaxed = true)
+			every { trainLifecyclePort.hold(any(), any()) } returns HoldOutcome.Accepted
 		}
 
 		private fun makeApplierWithLifecyclePort(
-			capacity: Int = ActuatorCommandQueue.DEFAULT_CAPACITY
-		): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-			val queue = ActuatorCommandQueue(capacity)
-			val applier =
-				DispatchDecisionApplier(
-					queue = queue,
-					networkActuator = networkActuator,
-					onApproveTrain = onApproveTrain,
-					trainLifecyclePort = trainLifecyclePort
-				)
-			return queue to applier
-		}
+			heldTrain: String = "T1",
+			port: TrainLifecyclePort? = trainLifecyclePort
+		): DispatchDecisionApplier =
+			DispatchDecisionApplier(
+				queue = ActuatorCommandQueue(),
+				networkActuator = networkActuator,
+				onApproveTrain = onApproveTrain,
+				trainLifecyclePort = port,
+				routeTable = HoldCommandFixture.routeTable(),
+				snapshotSource = { HoldCommandFixture.snapshot(heldTrain) }
+			)
+
+		private fun DispatchDecisionApplier.hold(train: String) =
+			applyCommands(listOf(HoldCommandFixture.command(train)), ActionAuthor.LLM, "", 1L)
 
 		@Test
-		@DisplayName("HoldTrain is routed to TrainLifecyclePort.holdTrain")
+		@DisplayName("A hold is routed to TrainLifecyclePort.hold")
 		fun holdTrain_routedToLifecyclePort() {
-			every { trainLifecyclePort.holdTrain(any(), any()) } returns true
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 30.0)))
+			makeApplierWithLifecyclePort().hold("T1")
 
-			applier.onControlStep()
-
-			verify(exactly = 1) { trainLifecyclePort.holdTrain("T1", 30.0) }
+			verify(exactly = 1) { trainLifecyclePort.hold("T1", HoldCommandFixture.release) }
 			assertThat(approvedTrains).isEmpty()
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
 		}
 
 		@Test
-		@DisplayName("HoldTrain passes correct trainId and holdDurationSeconds to the port")
+		@DisplayName("A hold passes the train and its release to the port")
 		fun holdTrain_passesCorrectArguments() {
-			every { trainLifecyclePort.holdTrain(any(), any()) } returns true
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("Train-7", 60.0)))
+			makeApplierWithLifecyclePort(heldTrain = "Train-7").hold("Train-7")
 
-			applier.onControlStep()
-
-			verify { trainLifecyclePort.holdTrain("Train-7", 60.0) }
+			verify { trainLifecyclePort.hold("Train-7", HoldRelease.AfterTrainClears("T3", "B")) }
 		}
 
 		@Test
-		@DisplayName("HoldTrain false result (train not found) does not throw")
+		@DisplayName("A hold the port refuses (train not found) does not throw")
 		fun holdTrain_falseResult_doesNotThrow() {
-			every { trainLifecyclePort.holdTrain(any(), any()) } returns false
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("ghostTrain", 10.0)))
+			every { trainLifecyclePort.hold(any(), any()) } returns
+				HoldOutcome.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, "Train 'ghostTrain' is not an active train"))
 
-			applier.onControlStep() // must not throw
+			makeApplierWithLifecyclePort(heldTrain = "ghostTrain").hold("ghostTrain") // must not throw
 		}
 
 		@Test
-		@DisplayName("HoldTrain without TrainLifecyclePort logs warning and does not throw")
+		@DisplayName("A hold without TrainLifecyclePort does not throw")
 		fun holdTrain_withoutLifecyclePort_doesNotThrow() {
-			// makeApplier() creates an applier WITHOUT a TrainLifecyclePort
-			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 30.0)))
-
-			applier.onControlStep() // must not throw; logs a warning
+			makeApplierWithLifecyclePort(port = null).hold("T1") // must not throw
 
 			// No network actuator calls should have been made
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
@@ -928,60 +992,58 @@ class DispatchDecisionApplierTest {
 		}
 
 		@Test
-		@DisplayName("HoldTrain is applied on the thread invoking onControlStep")
+		@DisplayName("A hold is applied on the thread invoking the applier")
 		fun holdTrain_appliedOnControlStepThread() {
 			val holdCallThread = AtomicReference<Thread>()
-			every { trainLifecyclePort.holdTrain(any(), any()) } answers {
+			every { trainLifecyclePort.hold(any(), any()) } answers {
 				holdCallThread.set(Thread.currentThread())
-				true
+				HoldOutcome.Accepted
 			}
-			val (queue, applier) = makeApplierWithLifecyclePort()
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 30.0)))
 
 			val callerThread = Thread.currentThread()
-			applier.onControlStep()
+			makeApplierWithLifecyclePort().hold("T1")
 
 			assertThat(holdCallThread.get()).isNotNull()
 			assertThat(holdCallThread.get()).isEqualTo(callerThread)
 		}
 
 		@Test
-		@DisplayName("HoldTrain with rationale carries the rationale list")
+		@DisplayName("The hold command names its train and the train it gives way to")
 		fun holdTrain_withRationale_rationaleAccessible() {
-			val decision = DispatchDecision.HoldTrain("T1", 30.0, rationale = listOf("Train-2 is approaching; create spacing"))
-			assertThat(decision.rationale).isEqualTo(listOf("Train-2 is approaching; create spacing"))
-			assertThat(decision.trainId).isEqualTo("T1")
-			assertThat(decision.holdDurationSeconds).isEqualTo(30.0)
+			// The decision's rationale has no command twin; the command carries what the hold waits for.
+			val command = HoldCommandFixture.command("T1") as HighLevelCommand.HoldTrain
+			assertThat(command.train).isEqualTo("T1")
+			assertThat(command.forTrain).isEqualTo("T3")
+			assertThat(command.clearOf).isEqualTo("B")
 		}
 
 		@Test
-		@DisplayName("HoldTrain without rationale has empty rationale list")
+		@DisplayName("A low-level hold without an author is unattributed")
 		fun holdTrain_withoutRationale_rationaleIsEmpty() {
-			val decision = DispatchDecision.HoldTrain("T1", 30.0)
-			assertThat(decision.rationale).isEmpty()
+			assertThat(LowLevelCommand.Hold("T1", HoldRelease.AtSimTime(30.0), null, 0L).author).isNull()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: blank trainId throws IllegalArgumentException")
+		@DisplayName("Hold validation: blank train throws IllegalArgumentException")
 		fun holdTrain_blankTrainId_throwsIllegalArgumentException() {
 			assertFailure {
-				DispatchDecision.HoldTrain("", 30.0)
+				LowLevelCommand.Hold("", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: zero holdDurationSeconds throws IllegalArgumentException")
+		@DisplayName("AtSimTime validation: a time that is not a number throws IllegalArgumentException")
 		fun holdTrain_zeroDuration_throwsIllegalArgumentException() {
 			assertFailure {
-				DispatchDecision.HoldTrain("T1", 0.0)
+				HoldRelease.AtSimTime(Double.NaN)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 
 		@Test
-		@DisplayName("HoldTrain validation: negative holdDurationSeconds throws IllegalArgumentException")
+		@DisplayName("AtSimTime validation: a negative time throws IllegalArgumentException")
 		fun holdTrain_negativeDuration_throwsIllegalArgumentException() {
 			assertFailure {
-				DispatchDecision.HoldTrain("T1", -5.0)
+				HoldRelease.AtSimTime(-5.0)
 			}.isInstanceOf<IllegalArgumentException>()
 		}
 	}

@@ -9,9 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.time.Instant
@@ -68,6 +68,9 @@ class RunReportAggregator(
 	private val store: RunSnapshotStore
 ) {
 	companion object {
+		/** The arms whose runs an LLM issues; a run of one counts only with an LLM command source (#1479). */
+		private val LLM_ARMS: Set<DispatcherArm> = setOf(DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON)
+
 		private val logger = KotlinLogging.logger {}
 
 		/** Minimum run count for the arm gate. */
@@ -195,35 +198,58 @@ class RunReportAggregator(
 	 *
 	 * All snapshots are expected to share the same [DispatcherRunSnapshot.arm].
 	 * If [snapshots] is empty the result has `runCount = 0` and `gatePassed = false`.
+	 *
+	 * Issue #1479: a run of an LLM arm counts only when its command source is an LLM
+	 * ([countsInArmReport]); a scripted CI twin carries an LLM arm and author `LLM`, so without
+	 * this filter it would count in an LLM campaign (ADR part 1 §3.4 of #1474). When every snapshot
+	 * is left out, the report is empty and keeps the snapshots' arm.
 	 */
 	fun aggregate(snapshots: List<DispatcherRunSnapshot>): ArmReport {
-		if (snapshots.isEmpty()) {
-			logger.warn { "[RunReportAggregator] aggregate called with empty snapshot list" }
-			val emptyParams = RunParameters(0L, 0, 0.0, 0, "", null)
-			return ArmReport(
-				arm = DispatcherArm.RULE_BASED,
-				params = emptyParams,
-				runCount = 0,
-				passingRuns = 0,
-				gatePassed = false,
-				medianLlmSuccessRate = 0.0,
-				iqrLlmSuccessRate = 0.0,
-				medianActionableTickRate = 0.0,
-				medianNoOpRate = 0.0,
-				iqrNoOpRate = 0.0,
-				medianValidAt1 = 0.0,
-				iqrValidAt1 = 0.0,
-				medianCorrectAt1 = null,
-				iqrCorrectAt1 = null,
-				p95LatencyMs = null,
-				allC7Clean = true,
-				rejectionCounts = emptyMap(),
-				applyFailureCounts = emptyMap(),
-				authorCounts = emptyMap(),
-				snapshots = emptyList()
-			)
+		val counted = snapshots.filter(::countsInArmReport)
+		if (counted.isEmpty()) {
+			if (snapshots.isEmpty()) {
+				logger.warn { "[RunReportAggregator] aggregate called with empty snapshot list" }
+			}
+			return emptyReport(snapshots.firstOrNull()?.arm ?: DispatcherArm.RULE_BASED)
 		}
+		return aggregateCounted(counted)
+	}
 
+	/**
+	 * Whether [snapshot] counts in its arm's report (Issue #1479): every run of an arm without an
+	 * LLM, and a run of an LLM arm only when [commandSourceOrDerived] is [CommandSourceKind.LLM].
+	 * A file before the `commandSource` field derives LLM from its arm and still counts.
+	 */
+	fun countsInArmReport(snapshot: DispatcherRunSnapshot): Boolean =
+		snapshot.arm !in LLM_ARMS || snapshot.commandSourceOrDerived().kind == CommandSourceKind.LLM
+
+	private fun emptyReport(arm: DispatcherArm): ArmReport {
+		val emptyParams = RunParameters(0L, 0, 0.0, 0, "", null)
+		return ArmReport(
+			arm = arm,
+			params = emptyParams,
+			runCount = 0,
+			passingRuns = 0,
+			gatePassed = false,
+			medianLlmSuccessRate = 0.0,
+			iqrLlmSuccessRate = 0.0,
+			medianActionableTickRate = 0.0,
+			medianNoOpRate = 0.0,
+			iqrNoOpRate = 0.0,
+			medianValidAt1 = 0.0,
+			iqrValidAt1 = 0.0,
+			medianCorrectAt1 = null,
+			iqrCorrectAt1 = null,
+			p95LatencyMs = null,
+			allC7Clean = true,
+			rejectionCounts = emptyMap(),
+			applyFailureCounts = emptyMap(),
+			authorCounts = emptyMap(),
+			snapshots = emptyList()
+		)
+	}
+
+	private fun aggregateCounted(snapshots: List<DispatcherRunSnapshot>): ArmReport {
 		val arm = snapshots.first().arm
 		val params = snapshots.first().params
 
@@ -247,17 +273,18 @@ class RunReportAggregator(
 		// pull the cross-run p95 down to 0.
 		val latencies = snapshots.mapNotNull { it.latencyP95Ms }.sorted()
 
+		// Issue #1464: keyed by DenialCode, filtered to the legacy (schema-13) names (#1463 KTL 7).
 		val rejectionCounts =
 			aggregateEnumCounts(
 				snapshots,
-				{ it.rejectionsByCodeTyped() },
-				RejectionCode.entries.toList()
+				{ snap -> snap.rejectionsByCodeTyped().mapKeys { it.key.denialCode } },
+				RejectionCode.entries.map { it.denialCode }
 			)
 		val applyFailureCounts =
 			aggregateEnumCounts(
 				snapshots,
-				{ it.applyFailuresByCodeTyped() },
-				ApplyFailureCode.entries.toList()
+				{ snap -> snap.applyFailuresByCodeTyped().mapKeys { it.key.denialCode } },
+				ApplyFailureCode.entries.map { it.denialCode }
 			)
 		val authorCounts =
 			aggregateEnumCounts(
@@ -298,7 +325,9 @@ class RunReportAggregator(
 	 * @since Issue #676 (Goal 6 SP5)
 	 */
 	fun aggregateByArm(snapshots: List<DispatcherRunSnapshot>): List<ArmReport> {
-		val byArm = snapshots.groupBy { it.arm }
+		// Issue #1479: a scripted run of an LLM arm is left out here as well as in aggregate(), so it
+		// neither counts nor makes the arm appear.
+		val byArm = snapshots.filter(::countsInArmReport).groupBy { it.arm }
 		return DispatcherArm.entries
 			.filter { it.hasDispatcher || it in byArm }
 			.map { arm ->
@@ -537,7 +566,7 @@ class RunReportAggregator(
 		)
 		sb.appendLine()
 
-		val codes = RejectionCode.entries
+		val codes = RejectionCode.entries.map { it.denialCode }
 		val header = "| Rejection Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
@@ -561,7 +590,7 @@ class RunReportAggregator(
 		sb.appendLine("## Apply Failures")
 		sb.appendLine()
 
-		val codes = ApplyFailureCode.entries
+		val codes = ApplyFailureCode.entries.map { it.denialCode }
 		val header = "| Apply Failure Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)

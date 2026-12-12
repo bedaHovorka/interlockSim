@@ -22,6 +22,7 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isTrue
 import assertk.assertions.single
 import assertk.assertions.startsWith
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
@@ -317,6 +318,8 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		recordConflicts(stack.context, record)
 		installControlStep(stack, dispatcher, scenario, applier, record)
 		stack.context.setMainProcess(stack.loop)
+		// Since Issue #1112 a process failure ends the run and propagates from run() as a ProcessFailedException;
+		// the recorder keeps catching whatever still reaches the uncaught-exception handler.
 		record.uncaught = UncaughtSimulationExceptions.record { stack.context.run() }.uncaught
 		record.hold = scenario.hold
 		return record
@@ -427,7 +430,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 						loop.getInnerBlockInputs(),
 						loop.getOuterBlockInputs()
 					)
-				stack.queue.postAll(dispatcher.decide(observation))
+				stack.queue.postAll(dispatcher.decide(observation), ActionAuthor.RULE_BASED)
 				applier.onControlStep()
 				scenario.holdAfterTheDispatcher()
 				recordHeldTrain(scenario.hold, stack.registry, record)

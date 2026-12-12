@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 
 /**
@@ -40,7 +41,15 @@ enum class RunOutcome(
 	 * one — and because `main` deliberately does **not** exit on it, preserving the pre-existing
 	 * behaviour of every usage-error path (diagnosis logged, process exits 0).
 	 */
-	NOT_STARTED(2)
+	NOT_STARTED(2),
+
+	/**
+	 * The run watchdog's engine-liveness trigger ended the run: simulated time stopped advancing while wall time ran
+	 * past the budget (Issue #1485, ruling R4). Exit code 3 ([ENGINE_STALLED_EXIT_CODE]) on JVM and native alike,
+	 * also when the cancelled run returned within the grace period, so one cause maps to one code and a sweep can
+	 * tell a stall from a deadlock or a crash.
+	 */
+	ENGINE_STALLED(ENGINE_STALLED_EXIT_CODE)
 }
 
 /**
@@ -59,13 +68,21 @@ enum class RunOutcome(
  * - [RunOutcome.NOT_STARTED] → [RunEndCause.CRASH] — setup failed, so no simulation ran.
  *   Unreachable in practice, since nothing is persisted when no context was built.
  *
- * @since Issue #847 round 4 (PR #891); updated Issue #909 (disambiguate TERMINATED_EARLY)
+ * [RunEndCause.PROCESS_FAILED] and [RunEndCause.ENGINE_RETRY_BOUND] (Issue #1112) are not produced here:
+ * a run a process failure or the kernel's retry bound ended exits as [RunOutcome.TERMINATED_EARLY], and
+ * `Main.runAndReport`, which caught the failure, records the more specific cause in the run JSON. The same holds
+ * for [RunEndCause.DISPATCHER_IDLE] (Issue #1485, the run watchdog's idle-work trigger).
+ * - [RunOutcome.ENGINE_STALLED] → [RunEndCause.ENGINE_STALLED] (Issue #1485, the run watchdog's engine-liveness
+ *   trigger), with its own exit code.
+ *
+ * @since Issue #847 round 4 (PR #891); updated Issue #909 (disambiguate TERMINATED_EARLY), Issue #1112
  */
 fun RunOutcome.toRunEndCause(): RunEndCause =
 	when (this) {
 		RunOutcome.COMPLETED -> RunEndCause.NATURAL_COMPLETION
 		RunOutcome.TERMINATED_EARLY -> RunEndCause.TERMINATED_EARLY
 		RunOutcome.NOT_STARTED -> RunEndCause.CRASH
+		RunOutcome.ENGINE_STALLED -> RunEndCause.ENGINE_STALLED
 	}
 
 /**

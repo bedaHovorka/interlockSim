@@ -10,6 +10,9 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 
 /**
  * [DomainTool] decorator that reports every coded in-turn rejection to [onRejection].
@@ -33,15 +36,17 @@ import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
  *
  * ## Only coded errors count
  *
- * A [ToolResult.Error] with `rejection == null` is a port failure or an unavailable sensor, not an
- * argument the model got wrong. Counting it would inflate the very rate this exists to measure.
+ * A [ToolResult.Error] with neither a `rejection` nor a `denial` is a port failure or an unavailable
+ * sensor, not an argument the model got wrong. Counting it would inflate the very rate this exists to
+ * measure. A coded error is recorded with its typed `denial` when it has one, which wins over the
+ * legacy `rejection` (Issue #1461: `TARGET_NOT_TOWARD_OWN_EXIT` has no legacy code).
  *
  * @param delegate The real tool. Its [name], [description] and [parameters] are exposed unchanged,
  *   so the LLM-facing tool schema — and `ActuatorToolSurface.assertExactly`'s four-tool count — are
  *   unaffected.
- * @param onRejection Called with the tool's name and the rejection code, on the agent driver
- *   thread, synchronously inside [execute]. Must be cheap: in production it is a counter increment
- *   on `DispatcherRunRecorder`.
+ * @param onRejection Called with the [RecordedRejection] — the tool's name, the typed pre-check denial
+ *   (Issue #1464) and the command's train and endpoints — on the agent driver thread, synchronously inside
+ *   [execute]. Must be cheap: in production it is a counter increment on `DispatcherRunRecorder`.
  *
  * ## Why it lives in `agents` and not `agents.tools`
  *
@@ -54,7 +59,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
  */
 class RejectionRecordingTool(
 	private val delegate: DomainTool,
-	private val onRejection: (toolName: String, code: RejectionCode) -> Unit
+	private val onRejection: (RecordedRejection) -> Unit
 ) : DomainTool {
 	override val name: String get() = delegate.name
 
@@ -64,7 +69,47 @@ class RejectionRecordingTool(
 
 	override suspend fun execute(args: Map<String, Any?>): ToolResult {
 		val result = delegate.execute(args)
-		(result as? ToolResult.Error)?.rejection?.let { code -> onRejection(delegate.name, code) }
+		val error = result as? ToolResult.Error
+		val denial = error?.let { it.denial ?: it.rejection?.denialCode?.bareDenial(it.message) }
+		if (denial != null) {
+			val subject = subjectOf(delegate.name, args)
+			onRejection(RecordedRejection(toolName = delegate.name, denial = denial, subject = subject))
+		}
 		return result
 	}
+
+	private fun subjectOf(
+		toolName: String,
+		args: Map<String, Any?>
+	): ActionSubject =
+		ActionSubject(
+			command = toolName,
+			trainId = (args[TRAIN_ID_ARG] ?: args[TRAIN_NAME_ARG])?.toString().orEmpty(),
+			from = args[FROM_ARG]?.toString().orEmpty(),
+			to = args[TO_ARG]?.toString().orEmpty()
+		)
+
+	private companion object {
+		const val TRAIN_ID_ARG = "trainId"
+		const val TRAIN_NAME_ARG = "trainName"
+		const val FROM_ARG = "fromEndpointName"
+		const val TO_ARG = "toEndpointName"
+	}
+}
+
+/**
+ * One coded in-turn tool rejection as [RejectionRecordingTool] reports it (Issue #1464).
+ *
+ * @property toolName The rejecting tool's name.
+ * @property denial The typed pre-check denial: the rejection's code, with the message the model saw as its
+ *   detail.
+ * @property subject The command (the tool name), train and endpoints the call named; empty where it named none.
+ */
+data class RecordedRejection(
+	val toolName: String,
+	val denial: Denial,
+	val subject: ActionSubject
+) {
+	/** The rejection's legacy code; `null` for a pre-check code new in #1464. */
+	val code: RejectionCode? get() = RejectionCode.of(denial.code)
 }

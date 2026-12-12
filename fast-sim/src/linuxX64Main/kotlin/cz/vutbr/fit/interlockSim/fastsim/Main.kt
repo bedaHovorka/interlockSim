@@ -9,9 +9,15 @@
  */
 package cz.vutbr.fit.interlockSim.fastsim
 
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.di.coreModule
-import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
+import cz.vutbr.fit.interlockSim.exceptions.runFailureOf
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.TextReporter
 import cz.vutbr.fit.interlockSim.sim.Verbosity
@@ -134,7 +140,7 @@ internal fun filterPositionalArgs(args: Array<String>): Array<String> =
 
 /** Writes [message] followed by a newline to stderr using POSIX [fprintf] (not Kotlin stdlib). */
 @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
-private fun eprintln(message: String?) {
+internal fun eprintln(message: String?) {
 	fprintf(stderr, "%s\n", message ?: "null")
 }
 
@@ -184,10 +190,12 @@ private fun parseVerbosity(args: Array<String>): Verbosity =
  * - `fast-sim --help` / `fast-sim -h` — print usage and exit 0 (no Koin started)
  * - `fast-sim --debug ...` — enable DEBUG logging to stderr
  * - `fast-sim example <name> <endTime> --runs-root=<dir>` — also write the run JSON under `<dir>`
- *   (Issue #1327) and print its path to stderr
+ *   (Issue #1327) and print its path to stderr; `sim` mode accepts the flag too (Issue #1485) and files its run
+ *   under `sim-<file base name>`
  * - No args or unknown command → print usage to stderr, exit 2
  *
- * Exit codes: 0 = success, 1 = simulation/runtime error, 2 = invalid arguments, 130 = interrupted (SIGINT)
+ * Exit codes: 0 = success, 1 = simulation/runtime error, 2 = invalid arguments, 3 = the run watchdog found
+ * simulated time stopped (Issue #1485), 130 = interrupted (SIGINT)
  *
  * @since Issue #415 (fast-sim native CLI)
  */
@@ -213,10 +221,7 @@ fun main(args: Array<String>) {
 			} else {
 				when (positionalArgs[0]) {
 					CMD_EXAMPLE -> runExample(positionalArgs, factory, verbosity, runsRoot)
-					CMD_SIM -> {
-						require(runsRoot == null) { "$CMD_RUNS_ROOT_PREFIX is supported in $CMD_EXAMPLE mode only" }
-						runSim(positionalArgs, factory, verbosity)
-					}
+					CMD_SIM -> runSim(positionalArgs, factory, verbosity, runsRoot)
 					else -> {
 						printUsage()
 						2
@@ -257,18 +262,17 @@ private fun runExample(
 	val reporter = TextReporter(verbosity)
 	ctx.addPropertyChangeListener(reporter)
 	val persistence = runsRoot?.let { RunRecordPersistence(it, name, endTime) }
+	armEngineWatchdog(ctx, persistence, NATIVE_PROCESS_EXIT)
 	try {
 		ctx.run()
 		printRunSummary(reporter, ctx)
-		persistence?.let { persistAndReport(it, ctx, mainProcessFailed = false) }
+		persistence?.let { persistAndReport(it, ctx) }
 		return 0
 	} catch (
 		@Suppress("TooGenericExceptionCaught") e: Exception
 	) {
-		// Issue #1327: a run whose main process died is persisted as terminated early, as on the JVM
-		// (Main.runAndReport); the run end was delivered, so its record exists.
-		if (e is MainProcessFailedException) persistence?.let { persistAndReport(it, ctx, mainProcessFailed = true) }
-		return handleInterruptedRun(reporter, ctx, e)
+		persistence?.let { persistFailedRun(it, ctx, e) }
+		return engineStalledExitCode(e) ?: handleInterruptedRun(reporter, ctx, e)
 	} finally {
 		ctx.close()
 	}
@@ -278,7 +282,8 @@ private fun runExample(
 private fun runSim(
 	args: Array<String>,
 	factory: NativeContextFactory,
-	verbosity: Verbosity
+	verbosity: Verbosity,
+	runsRoot: String?
 ): Int {
 	if (args.size < MIN_ARGS_COUNT) {
 		printUsage()
@@ -302,19 +307,53 @@ private fun runSim(
 		eprintln("  Canonical example: core/src/commonMain/resources/cz/vutbr/fit/interlockSim/resource/vyhybna.xml")
 		return 2
 	}
+	val persistence = runsRoot?.let { RunRecordPersistence(it, simRunName(path), endTime) }
+	return runSimContext(ctx, endTime, verbosity, persistence, NATIVE_PROCESS_EXIT)
+}
+
+/**
+ * The run name a `sim` run's JSON is filed under (Issue #1485): `sim-` and the file's base name with its
+ * extension, never a path.
+ */
+internal fun simRunName(path: String): String = "sim-${path.substringAfterLast('/')}"
+
+/**
+ * Runs [ctx] as `sim` mode does: a [ShuntingLoop] to [endTime] with the synchronous rule-based dispatcher.
+ * With [persistence] the run is persisted as `example` mode persists it (Issue #1485, a review minor of
+ * PR #1538): a completed run through [persistAndReport], a run that a process failure, the kernel's retry
+ * bound or the run watchdog ended through [persistFailedRun]. [configure] sees the wired loop before the run
+ * (a test seam). The run watchdog's engine-liveness trigger is armed ([armEngineWatchdog]) with [exitAction]
+ * (Issue #1485): `null` by default, so a test never ends its process; `runSim` passes [NATIVE_PROCESS_EXIT].
+ * Closes [ctx].
+ *
+ * @return the exit code: [ENGINE_STALLED_EXIT_CODE] for a run the engine-liveness trigger ended; a failure that is
+ *   not a SIGINT or an engine stall propagates, as before.
+ */
+internal fun runSimContext(
+	ctx: DefaultSimulationContext,
+	endTime: Long,
+	verbosity: Verbosity,
+	persistence: RunRecordPersistence?,
+	exitAction: ((Int) -> Unit)? = null,
+	configure: (ShuntingLoop) -> Unit = {}
+): Int {
 	val reporter = TextReporter(verbosity)
 	ctx.addPropertyChangeListener(reporter)
 	try {
 		val loop = ShuntingLoop(ctx, endTime)
 		wireSynchronousDispatcher(ctx, loop)
+		configure(loop)
 		ctx.setMainProcess(loop)
+		armEngineWatchdog(ctx, persistence, exitAction)
 		ctx.run()
 		printRunSummary(reporter, ctx)
+		persistence?.let { persistAndReport(it, ctx) }
 		return 0
 	} catch (
 		@Suppress("TooGenericExceptionCaught") e: Exception
 	) {
-		return handleInterruptedRun(reporter, ctx, e)
+		persistence?.let { persistFailedRun(it, ctx, e) }
+		return engineStalledExitCode(e) ?: handleInterruptedRun(reporter, ctx, e)
 	} finally {
 		ctx.close()
 	}
@@ -341,29 +380,56 @@ private fun handleInterruptedRun(
 }
 
 /**
+ * Persists the run of [env] that ended with [failure], when the run itself produced its record (Issue #1327,
+ * #1112): a run that a process failure, the kernel's retry bound or the run watchdog (Issue #1485) ended is
+ * persisted with that cause, as on the JVM (`Main.runAndReport`); the run end was delivered, so its record
+ * exists. Any other failure writes nothing.
+ *
+ * @return what [persistAndReport] did; `null` for any other failure or when the file could not be written.
+ */
+internal fun persistFailedRun(
+	persistence: RunRecordPersistence,
+	env: SimulationEnvironment,
+	failure: Exception
+): PersistOutcome? =
+	// Also a failure a run-end cancellation carries as suppressed (Issue #1324), as on the JVM.
+	when (val runFailure = runFailureOf(failure)) {
+		is ProcessFailedException -> persistAndReport(persistence, env, processFailure = runFailure.processFailure)
+		is EngineRetryBoundException -> persistAndReport(persistence, env, engineRetryBound = true)
+		is WatchdogStopException -> persistAndReport(persistence, env, watchdogStop = runFailure.stopCause)
+		else -> null
+	}
+
+/**
  * Writes the run JSON of [env] through [persistence] and reports the outcome on stderr, never on stdout
  * (Issue #1327). A file that cannot be written is a lost data point, not a failed run, so the exit code
  * stays as it is -- the JVM's `finishAndPersist` treats a write failure the same way.
+ *
+ * @return what [RunRecordPersistence.persist] did; `null` when the file could not be written.
  */
 private fun persistAndReport(
 	persistence: RunRecordPersistence,
 	env: SimulationEnvironment,
-	mainProcessFailed: Boolean
-) {
+	processFailure: ProcessFailure? = null,
+	engineRetryBound: Boolean = false,
+	watchdogStop: WatchdogStopCause? = null
+): PersistOutcome? {
 	val outcome =
 		try {
-			persistence.persist(env, mainProcessFailed)
+			persistence.persist(env, processFailure, engineRetryBound, watchdogStop)
 		} catch (e: IllegalStateException) {
 			eprintln("Error: run record not written: ${e.message}")
-			return
+			return null
 		}
 	eprintln(
 		when (outcome) {
 			is PersistOutcome.Written -> "Run record written: ${outcome.path}"
 			PersistOutcome.NoRecord -> "Run record not written: the run has not ended"
+			PersistOutcome.AlreadyWritten -> "Run record not written: the watchdog's minimal record came first"
 			PersistOutcome.Interrupted -> "Run record not written: the run was interrupted"
 		}
 	)
+	return outcome
 }
 
 /** Prints the reporter's summary line, the run record line (Issue #676) and its performance row (Issue #1306). */
@@ -416,7 +482,7 @@ private fun printUsage() {
 
 		Flags (combinable with any mode):
 		  $CMD_DEBUG                                          Enable DEBUG-level logging output to stderr
-		  ${CMD_RUNS_ROOT_PREFIX}<dir>                               $CMD_EXAMPLE mode: also write the run JSON under <dir>/<arm>/ (path on stderr)
+		  ${CMD_RUNS_ROOT_PREFIX}<dir>                               $CMD_EXAMPLE and $CMD_SIM modes: also write the run JSON under <dir>/<arm>/ (path on stderr)
 		""".trimIndent()
 	)
 }

@@ -17,13 +17,17 @@ import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
+import cz.vutbr.fit.interlockSim.dispatcher.recordedAs
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
@@ -297,6 +301,25 @@ class Sp2c21MetricsRecorderTest {
 			rec.signalRunCompleted(naturalCompletion = true)
 
 			// ALL_PATHS_BLOCKED is excluded from hard failures per SP2c.21 design
+			assertThat(rec.getMetricsSnapshot().correctAt1).isEqualTo(1.0)
+		}
+
+		@Test
+		fun `a refused cancel_route (RELEASE_REFUSED) is not a hard failure — tick still counts as correct (Issue 1258)`() {
+			val rec = recorder()
+			runBlocking { rec.plan(observation) }
+			rec.onTick(TickRecord(TickOutcome.LLM_ACTIONS, 0.0), 0L)
+			// A refused release refuses no command (#1463: WAIT, "not a refused command"): the route stays as it
+			// was until the train moves, so it must not cost the tick its correct@1.
+			rec.onActionOutcome(
+				ActionOutcome(
+					ActionPhase.APPLIED_THEN_FAILED,
+					DenialCode.RELEASE_REFUSED.bareDenial("clears only when the train moves"),
+					authored(ActionAuthor.LLM, 0L)
+				)
+			)
+			rec.signalRunCompleted(naturalCompletion = true)
+
 			assertThat(rec.getMetricsSnapshot().correctAt1).isEqualTo(1.0)
 		}
 
@@ -649,11 +672,10 @@ class Sp2c21MetricsRecorderTest {
 
 		@Test
 		fun `HoldTrain normalises to HoldTrain pipe trainId`() {
-			val key =
-				Sp2c21MetricsRecorder.normaliseDecision(
-					DispatchDecision.HoldTrain("T1", holdDurationSeconds = 5.0)
-				)
-			assertThat(key).isEqualTo("HoldTrain|T1||")
+			// Issue #1483: the hold decision is retired, so no decision normalises to a HoldTrain key any more.
+			// The hold is the hold_train command, which the run record still names HoldTrain with its train.
+			val recorded = HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "B").recordedAs()
+			assertThat(recorded).isEqualTo("HoldTrain" to ActionSubject("hold_train", "T1"))
 		}
 
 		@Test

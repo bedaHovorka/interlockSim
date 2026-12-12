@@ -12,9 +12,11 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import ai.koog.agents.core.agent.AIAgent
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
+import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -403,13 +405,10 @@ class KoogDispatchAgentImpl(
 					"REFUSED — the train's route already continues toward ${outcome.heldTarget} on " +
 					"another track; extend from ${outcome.heldTarget} or cancel the route first."
 
-			// Issue #834 review finding #2: a four-condition interlocking refusal. The kernel's
-			// reason already explains the refusal; retryable is surfaced so the model does not
-			// retry a permanent output defect. Not produced on the production request_route path.
-			is AppliedOutcome.ConditionFailed ->
+			// Issue #1465: the plan is stale; the kernel's reason names what changed between N and D.
+			is AppliedOutcome.PreconditionChanged ->
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
-					"REFUSED — ${outcome.reason}" +
-					(if (outcome.retryable) " (retry later)" else " (fix the request)")
+					"REFUSED — the state changed since this route was planned: ${outcome.reason}"
 
 			is AppliedOutcome.Released ->
 				if (outcome.deferredBlockIds.isNotEmpty()) {
@@ -433,7 +432,37 @@ class KoogDispatchAgentImpl(
 
 			is AppliedOutcome.DroppedInvalid ->
 				"${outcome.commandType} for \"${outcome.trainId}\": REFUSED — ${outcome.message}"
+
+			// Issue #1481: refused at the drain as too old (ADR part 1 §3.2: code and class, never N, D or K).
+			is AppliedOutcome.Stale ->
+				"${outcome.commandType} for \"${outcome.trainId}\": REFUSED (${outcome.denial.code.name}, " +
+					"${outcome.denial.denialClass.name}) — planned on an older state of the station than the one " +
+					"it reached; plan it again on this observation."
+
+			// Issue #1572: one line per parent of several low-level commands; no V1 command produces it.
+			is AppliedOutcome.ParentOutcome -> renderParentOutcome(outcome)
 		}
+
+	/** The line of a parent of several low-level commands (Issue #1572): applied, or its first refusal. */
+	private fun renderParentOutcome(outcome: AppliedOutcome.ParentOutcome): String {
+		val head = "${outcome.commandType} for \"${outcome.trainId}\": "
+		val denial = outcome.denial
+		if (outcome.applied || denial == null) return head + "applied."
+		val changed =
+			if (outcome.stillChanged.isEmpty()) {
+				"nothing changed."
+			} else {
+				"still changed: ${outcome.stillChanged.joinToString("; ")}."
+			}
+		// ADR part 1 §3.2: a stale refusal names its code and class, never N, D or K.
+		val why =
+			if (denial is Denial.Stale) {
+				"planned on an older state of the station than the one it reached"
+			} else {
+				denial.detail
+			}
+		return head + "REFUSED (${denial.code.name}, ${denial.denialClass.name}) — $why; " + changed
+	}
 
 	/**
 	 * Common `request_route`-outcome line prefix shared by every [AppliedOutcome] subtype that

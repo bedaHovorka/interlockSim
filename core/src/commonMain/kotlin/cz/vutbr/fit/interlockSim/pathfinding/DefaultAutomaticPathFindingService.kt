@@ -122,29 +122,11 @@ class DefaultAutomaticPathFindingService(
 		val results =
 			rawPaths
 				.map { sections ->
-					val cost = computeDirectionalCost(sections, start, costFunction)
+					val cost = directionalCost(sections, start, costFunction)
 					PathFindingResult(start, target, sections, cost)
 				}.sortedWith(compareBy({ it.totalCost }, { it.elementCount }))
 
 		return if (results.size <= maxPaths) results else results.take(maxPaths)
-	}
-
-	/**
-	 * Compute total path cost by walking sections in order and passing the entry
-	 * separator to the cost function at each step.
-	 */
-	private fun computeDirectionalCost(
-		sections: List<TrackSection>,
-		start: PathSeparator,
-		costFunction: PathCostFunction
-	): Double {
-		var totalCost = 0.0
-		var currentSeparator = start
-		for (section in sections) {
-			totalCost += costFunction.cost(section, currentSeparator)
-			currentSeparator = section.getSecondEnd(currentSeparator)
-		}
-		return totalCost
 	}
 
 	/**

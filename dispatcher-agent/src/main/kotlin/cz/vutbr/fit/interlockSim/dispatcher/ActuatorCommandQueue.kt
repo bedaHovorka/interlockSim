@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,13 +37,18 @@ import java.util.concurrent.atomic.AtomicInteger
  *   every successful [postAll] call also registers each decision by reference identity so
  *   [DispatchDecisionApplier] can correlate applied outcomes back to the originating agent cycle.
  *
+ * Since Issue #1481 no LLM example posts here: the LLM arm hands its cycles to the routing thread
+ * ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]). Since Issue #1483 no rule-based arm of the
+ * agent stack does either: it hands its cycles over through a [DirectDecisionHandOff]. Only the
+ * `DispatchTickLoop` family still posts here, until #1440 removes the queue.
+ *
  * @since Issue #730 (SP0.8 — Goal 10); [correlationMap] added in Issue #840 (SP2c.17);
  *   [resetCycleActuatorCount]/[actedViaToolsThisCycle] removed in SP2c.6 (#829)
  */
 class ActuatorCommandQueue(
 	private val capacity: Int = DEFAULT_CAPACITY,
 	private val correlationMap: CommandCorrelationMap? = null
-) {
+) : DecisionChannel {
 	companion object {
 		/** Default maximum queue capacity. */
 		const val DEFAULT_CAPACITY: Int = 10_000
@@ -76,16 +81,17 @@ class ActuatorCommandQueue(
 	 * Callers that need an exact count should drain the queue.
 	 *
 	 * @param decisions Decisions to post; may be empty.
-	 * @param author Attribution author for the decision (SP2c.20, Issue #843). Defaults to
-	 *   [ActionAuthor.LLM] for backwards-compatibility with pre-SP2c.20 callers.
+	 * @param author Attribution author for the decision (SP2c.20, Issue #843). Required, with no
+	 *   default (Issue #1477): every caller names who posted the decisions, so an unknown actor is
+	 *   never credited to [ActionAuthor.LLM].
 	 * @param reason Human-readable reason from the decision-maker (SP2c.20, Issue #843).
 	 *   Defaults to an empty string.
 	 * @return `true` if all decisions were accepted; `false` if backpressure rejected them.
 	 */
-	fun postAll(
+	override fun postAll(
 		decisions: List<DispatchDecision>,
-		author: ActionAuthor = ActionAuthor.LLM,
-		reason: String = ""
+		author: ActionAuthor,
+		reason: String
 	): Boolean {
 		if (decisions.isEmpty()) {
 			return true
@@ -125,7 +131,7 @@ class ActuatorCommandQueue(
 	 *
 	 * @return All queued decisions in FIFO order; empty if the queue was empty.
 	 */
-	fun drain(): List<DispatchDecision> {
+	override fun drain(): List<DispatchDecision> {
 		val result = mutableListOf<DispatchDecision>()
 		var decision: DispatchDecision? = queue.poll()
 		while (decision != null) {

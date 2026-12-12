@@ -69,9 +69,10 @@ Every follow-up PR of the wave is merged too, up to #1260 (#1255, merged as `20a
 ## 2. Goal 9B seam list
 
 The rule that holds across every leaf: a Goal 9B dispatcher **observes and requests, and never
-mutates ownership state directly**. It acts through `PathReservationService`, `InterlockingFacade`
-and the ports (`NetworkActuatorPort`, `NetworkPerceptionPort`); everything below is the detail of
-that rule. `TargetSelectionSingleEntryTest` (SP5) allow-lists the classes that may store the
+mutates ownership state directly**. It acts through `PathReservationService` and the ports
+(`NetworkActuatorPort`, `NetworkPerceptionPort`); everything below is the detail of that rule. The
+four-condition `DefaultInterlockingFacade` and its public `InterlockingFacade` interface, a second
+door into the kernel beside the port, were deleted by #1460 (SP3.5). `TargetSelectionSingleEntryTest` (SP5) allow-lists the classes that may store the
 service, so a second door cannot appear silently.
 
 ### 2.1 May be called, consumed or read
@@ -84,7 +85,7 @@ service, so a second door cannot appear silently.
 | `PathReservationService.releasePathDetailed` (via `NetworkActuatorPort.releaseRouteDetailed`) | Call. The release a dispatcher means by "cancel this route": approach lock honoured, the caller retries while `RouteRelease.deferredBlockIds` is non-empty (as `ToolDrivenDecisions` and `OrphanReservationSweeper` do). Do not drive a retry from `releaseRoute`: its Boolean is `true` for a deferred release too. The outcome rules (STOP reset first, the #1242 refusal, kept blocks, the repeat rule, the #1255 `cancel_route` text) are in [SP12.2](SP12.2-release-rollback.md). | SP12.2 |
 | `PathReservationService.releaseBlock` (after `resetSemaphoresForReleasedBlocks`), `dropFreedBlock` | Only through `RegistryPartialRouteReleaser`; refuse a block another train owns / a block not FREE. | SP12.2 |
 | `PathReservationService.hasClearedSignals(trainId)` | Read. Exact, cheap "is any proceed aspect still lit for this train". | SP12.3 |
-| `PathReservationService.recordExternalClearedSemaphore` | Call only when the dispatcher itself writes an aspect outside a reservation, as `DefaultInterlockingFacade` and `DefaultNetworkActuatorPort` do. | SP12.3 |
+| `PathReservationService.recordExternalClearedSemaphore` | Call only when the dispatcher itself writes an aspect outside a reservation, as `DefaultNetworkActuatorPort.setSignalAspect` does (the only caller since the facade left in #1460). | SP12.3 |
 | `PathReservationService.resetSemaphoresForReleasedBlocks` | Call only inside its documented scope (suffix/rearmost releases on a non-revisiting route); it does no route-position validation. | SP12.3 |
 | `ConflictDetectedEvent` (kDisco custom event) | Subscribe. Emitted once per contention by the `AllPathsBlocked` arm, once per detected race by the atomic-registry-race arm; de-duplicate by (train, block). | SP12.1 |
 | `ReservationExpiry.expireStaleReservations()` via `RoutingServices.getReservationExpiry()` | Idempotent, rule-bound. Not needed by a dispatcher: the loops and every `reservePath` already call it. | SP12.8 |
@@ -107,9 +108,9 @@ through `releasePathDetailed` only.
 
 | Seam | Owner | Why |
 | --- | --- | --- |
-| `PathReservationService.flushUnresolvedConflicts` | `DefaultSimulationContext.run` | End-of-run only; it clears the tracking, and a mid-run call reintroduces the Issue #612 false-positive auto-pause. Still public on the facade; convention-only until a read-only snapshot exists (demand D1 below). |
+| `RunEndContentionFlush.flushUnresolvedConflicts` (was `PathReservationService.flushUnresolvedConflicts`) | `DefaultSimulationContext.run` | End-of-run only; it clears the tracking, and a mid-run call reintroduces the Issue #612 false-positive auto-pause. Since #1460 it is off the dispatcher-visible `PathReservationService`: `DefaultPathReservationService` does not implement the `internal` `RunEndContentionFlush` (an override would stay public in the public class) but holds one as the internal `runEndContentionFlush`, which the context reads through the concrete service. No module but `:core` can call it (`FlushUnresolvedConflictsReachTest`, which also pins that the class has no public flush member). The read-only snapshot of demand D1 is `ContentionQuery` (#1305). |
 | `releasePath`, `unregister`, `unregisterBlock` | teardown and tests; `DefaultSimulationContext`; `Train.Tail` | Unconditional / wholesale / physical-progress driven (see the reconciliation above). |
-| `rollbackBlock` (`BlockRollbackStep`), `rollbackReservation` | `RouteReleaser`, reservation code, `DefaultInterlockingFacade` | Undo a reservation that was never announced; they publish no release event. |
+| `rollbackBlock` (`BlockRollbackStep`), `rollbackReservation` | `RouteReleaser`, reservation code (the facade's rollback left with it in #1460) | Undo a reservation that was never announced; they publish no release event. |
 | `emitBlockReleased`, the approach-lock deferral state (`approachLockedBlocks`, `approachLockDeferredUntil`) | `RouteReleaser` | Internal to a normal release: `emitBlockReleased` publishes both `BlockEvent.BlockReleased` and the legacy block-occupancy event, and the deferral state encodes the Issue #1050 booking window. Called alone they announce a release that did not happen or reopen the #1050 FATAL. |
 | `ReservationContentionTracker`: `recordContentionAndEmitIfNew`, `clearBlockedTracking`, `findFirstBlockedConflict`, `blockedSince` | the service | Mutate dedup state or must stay coupled to a real Success / whole-route release. `findFirstBlockedConflict` is a candidate for a read-only query through the service (SP5 demand D5). |
 | `RouteSignalConfigurator.configure*`, the `ClearedSignalLedger` reset helpers, `facesDirectionOfTravel`, `startFacesTravelDirection` | `CandidateCommitter` / the service | Signal clearing is correct only after blocks and switches (the order *switches before signals* is a safety property of `reservePath`); each reset encodes one rollback situation and needs the caller's snapshot. Facing information comes from perception, not the kernel. |
@@ -267,7 +268,7 @@ All refusals return `GeometricallyImpossible`, so a dispatcher sees one class.
 
 ### 3.9 Switch-ownership layering — kept (defence in depth)
 
-A switch claim is checked at five levels, each for a different failure mode:
+A switch claim is checked at four levels, each for a different failure mode:
 
 1. `DynamicRailSwitch.setUpPath` refuses to move a switch locked in a different position
    (`SwitchLockedException`, SI-5) — the physical object's own invariant.
@@ -278,11 +279,23 @@ A switch claim is checked at five levels, each for a different failure mode:
    cannot disagree.
 4. `SwitchOwnershipTable.wouldBeStaleClaim` / `isStaleSwitchOwnership`, applied by `SwitchConfigurator.registerSwitches`
    (born-stale claims, #1173) and by `reclaimStaleSwitchOwnership` on every block release (#1103).
-5. `DefaultInterlockingFacade.lockSwitches` re-checks `isOwnedByOtherTrain` for the legacy facade path
-   (a TOCTOU guard under a future concurrent model).
+
+Plus one step in the transaction, to be added by SP3.10 (#1465): the **commit-time re-check** at the top of
+`CandidateCommitter.registerAndFinalizeCandidate` checks `isOwnedByOtherTrain` for every running switch
+of the candidate against the precondition the request carries (SP3.1 #1456 Q4, Q7).
+
+**What happened to the fifth layer (#1460).** Until #1460, `DefaultInterlockingFacade.lockSwitches`
+re-checked `isOwnedByOtherTrain` for the facade's own four-condition path, which had no
+`SwitchConfigurator`, as a TOCTOU guard "under a future concurrent model". The facade was deleted with
+that path. Inside one call the guard is redundant on the surviving path: layers 2 and 3 cover the same
+check. Its stated reason, the gap between check and lock under a concurrent model, becomes real in
+Goal 9B as the gap between snapshot N and drain D, so the check moves into the SP3.10 re-check above.
+It is not dropped, and nothing is lost before #1465 lands: on the surviving path the check and the
+lock run inside one `reservePath` call on the simulation thread, where layers 2 and 3 already make it.
 
 Kept: the layers do not repeat each other's work; each catches what the one below it cannot see (a lock
-from outside the registry, a stale claim, a facade path with no `SwitchConfigurator`).
+from outside the registry, a stale claim); the SP3.10 step catches a claim made between the snapshot a
+command was decided from and the drain that applies it.
 
 ### 3.10 Owned-blocks / occupancy scans and semaphore caches — kept
 

@@ -12,8 +12,12 @@ package cz.vutbr.fit.interlockSim.context.navigation
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 
 /**
- * A candidate path returned by [TopologyNavigator.findCandidatePaths] with a
- * pre-computed cost breakdown.
+ * A candidate path with a pre-computed cost breakdown.
+ *
+ * Dormant (Issue #978): no production code builds one. The candidate pipeline it feeds
+ * (`CandidatePathRuleEngine`; `PathCommandTranslator` was deleted in Issue #1480) runs only in its tests, which build candidates
+ * from the routes of [TopologyNavigator.findAllSwitchConstrainedPaths]. The navigator's switch-blind
+ * `findCandidatePaths` that built it was removed in Issue #1466.
  *
  * ## Purpose
  *
@@ -39,7 +43,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  * ## Usage
  *
  * ```kotlin
- * val candidates = navigator.findCandidatePaths(start, target)
+ * val candidates: List<PathCandidate> = ... // one per route, with its switch count
  *
  * // Score by fewest switch movements first, then lowest conflict risk
  * val best = candidates
@@ -51,7 +55,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  * @property switchMovementCount  Number of switches traversed (≥ 0).
  * @property conflictRiskWeight   Dynamic conflict-risk hook; default is `0.0`.
  *
- * @see TopologyNavigator.findCandidatePaths
+ * @see TopologyNavigator.findAllSwitchConstrainedPaths
  * @since Issue #567 (Goal 2 → Goal 10 prereq)
  */
 data class PathCandidate(

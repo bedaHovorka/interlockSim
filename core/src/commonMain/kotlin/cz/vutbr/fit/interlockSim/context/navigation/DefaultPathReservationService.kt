@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.context.RouteFinder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.PreconditionChanged
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
@@ -84,6 +85,9 @@ private data class ExhaustedRequest(
  *   target list of [reservePathToAnyNextSemaphore], so a test can still offer a target whose only
  *   free route avoids the required `next` block and cover the bypass rollback, which real discovery
  *   no longer reaches on the swept fixtures
+ * @property expiryClocks The context's [ExpiryClocks] (Issue #1484): a held train's expiry clocks stand still and
+ *   restart from the end of the hold; [ExpiryClockReading.NONE] (nothing frozen, no floor) for a service built
+ *   outside a simulation scope
  * @since Issue #294 (Phase 2 of Issue #292)
  */
 class DefaultPathReservationService(
@@ -93,10 +97,11 @@ class DefaultPathReservationService(
 	private val pathInfoBuilder: PathInfoBuilder,
 	private val routeFinder: RouteFinder,
 	private val reservationTtlSimSeconds: Double = DEFAULT_RESERVATION_TTL_SIM_SECONDS,
-	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null
+	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null,
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
 ) : PathReservationService,
 	ReservationTargetQuery,
-	BlockRollbackStep {
+	HeldSignalMarks {
 	companion object {
 		/**
 		 * Default reservation TTL, in simulated seconds (Issue #1174).
@@ -129,7 +134,7 @@ class DefaultPathReservationService(
 	 *
 	 * Exposed as `internal` purely so unit tests can observe the real tracker behind the release
 	 * funnel's `clearBlockedTracking` wiring (the [RouteReleaser] constructed below is wired with
-	 * `contention::clearBlockedTracking`); the destructive [flushUnresolvedConflicts] cannot serve
+	 * `contention::clearBlockedTracking`); the destructive [runEndContentionFlush] cannot serve
 	 * that pin, because it empties the map and drops ownerless entries. The tracker itself stays
 	 * private: tests may observe the wiring, never seed or clear contention beside it.
 	 */
@@ -162,6 +167,7 @@ class DefaultPathReservationService(
 			registry = registry,
 			resetSemaphoresForReleasedBlocks = signalLedger::resetSemaphoresForReleasedBlocks,
 			resetClearedSemaphores = signalLedger::resetClearedSemaphores,
+			resetSemaphoreSet = signalLedger::resetSemaphoreSet,
 			clearBlockedTracking = contention::clearBlockedTracking
 		)
 
@@ -177,7 +183,8 @@ class DefaultPathReservationService(
 			registry = registry,
 			candidateScreen = candidateScreen,
 			ttlSimSeconds = reservationTtlSimSeconds,
-			expiryRelease = releaser::releasePathDetailed
+			expiryRelease = releaser::releasePathDetailed,
+			expiryClocks = expiryClocks
 		)
 
 	/**
@@ -195,6 +202,13 @@ class DefaultPathReservationService(
 			releaser = releaser,
 			screen = candidateScreen
 		)
+
+	/** The commit-time re-check of a planned route (Issue #1465); read-only. */
+	private val preconditionRecheck = PreconditionRecheck(registry, candidateScreen)
+
+	/** Only the candidate that runs over [planned]'s sections, or every candidate without a plan (Issue #1465). */
+	private fun List<List<TrackSection>>.restrictedTo(planned: PlannedRoute?): List<List<TrackSection>> =
+		if (planned == null) this else filter(planned::matches)
 
 	private fun findCandidatePaths(
 		trainId: String,
@@ -281,6 +295,27 @@ class DefaultPathReservationService(
 	}
 
 	/**
+	 * See [PathReservationService.reservePlannedPath] (Issue #1465): the entry work of [reservePath] (the
+	 * announcement and the stale-holding expiry, so the re-check reads the state after the entry's own
+	 * expiry), then the internal [reservePath] with the plan.
+	 *
+	 * The depth is deliberately not a parameter and pins [DEFAULT_MAX_PATH_DEPTH] (review round of Issue
+	 * #1465): that shared constant is load-bearing for the parity argument — "a fresh plan commits exactly
+	 * as a request without one" reads the plain [reservePath]'s candidates on the same state, and that
+	 * entry takes no depth from its caller either.
+	 */
+	override fun reservePlannedPath(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		planned: PlannedRoute
+	): PathReservationService.ReservationResult {
+		announceRouteRequest(trainId)
+		expireStaleReservations(exceptTrainId = trainId)
+		return reservePath(trainId, start, target, DEFAULT_MAX_PATH_DEPTH, topologicalPaths = null, planned = planned)
+	}
+
+	/**
 	 * Announce one public route request ([reservePath], [reservePathToAny] or
 	 * [reservePathToAnyNextSemaphore]) for the run's performance row (Issue #1306, Goal 6 SP8). Called
 	 * once per public call; the internal per-target attempts never call it.
@@ -311,7 +346,8 @@ class DefaultPathReservationService(
 		start: DynamicPathSeparator,
 		target: DynamicPathSeparator,
 		maxDepth: Int,
-		topologicalPaths: Lazy<List<List<TrackSection>>>?
+		topologicalPaths: Lazy<List<List<TrackSection>>>?,
+		planned: PlannedRoute? = null
 	): PathReservationService.ReservationResult {
 		// Step 0 (Issue #1188): a route runs signal-to-signal, so a non-oriented start (a switch)
 		// is refused here, before any block is reserved or registered -- see
@@ -319,6 +355,9 @@ class DefaultPathReservationService(
 		candidateScreen.rejectNonOrientedStart(trainId, start, "reservePath")?.let { return it }
 		// Step 0 (Issue #1200): the END-side twin -- a route can only end at a semaphore or an InOut.
 		candidateScreen.rejectNonOrientedEnd(trainId, target, "reservePath")?.let { return it }
+		// Issue #1465: a planned request re-checks its precondition against live state, before anything else
+		// can refuse it, so the refusal carries N and D. `null` for every request without a plan.
+		planned?.let { preconditionRecheck.firstChange(trainId, start, it) }?.let { return it }
 
 		// Step 0 (Issue #893, task A-R1): a route may only start where the train actually is.
 		// Checked BEFORE candidate-path discovery so it also governs the already-owned
@@ -326,11 +365,10 @@ class DefaultPathReservationService(
 		// this train can never reach.
 		candidateScreen.rejectNonContiguousStart(trainId, start)?.let { return it }
 
-		val candidatePaths = findCandidatePaths(trainId, start, target, maxDepth, topologicalPaths)
+		val candidatePaths = findCandidatePaths(trainId, start, target, maxDepth, topologicalPaths).restrictedTo(planned)
 
 		if (candidatePaths.isEmpty()) {
-			logNoPathRefusal(trainId, start, target)
-			return PathReservationService.ReservationResult.NoPathExists
+			return classifyZeroCandidates(trainId, start, target, maxDepth, planned)
 		}
 
 		// Tracks the first blocked (block, owningTrain) pair across all candidate paths, so
@@ -419,16 +457,18 @@ class DefaultPathReservationService(
 			// Step 2d: Register ownership in registry (atomic operation, only forward blocks).
 			// A `null` outcome rejects this candidate and the loop tries the next one, exactly
 			// like the former in-arm `continue`s: nothing follows this call in the loop body.
-			val (updatedGeometricFailures, candidateOutcome) =
+			val step =
 				candidateCommitter.registerAndFinalizeCandidate(
 					CandidateRequest(trainId, start, target, path, blocks, forwardBlocks, index),
 					geometricFailures
 				)
+			val (updatedGeometricFailures, candidateOutcome) = step
 			candidateOutcome?.let { return it }
 			// A rejection that recorded no geometric failure is contention (a locked switch, a
-			// merge abort): record what held the candidate (Issue #1269).
+			// merge abort): record what held the candidate (Issue #1269), with the required position of
+			// a claim the committer met (Issue #1464).
 			if (updatedGeometricFailures.count == geometricFailures.count) {
-				blockedBy += blockerScan.scan(trainId, index, blocks)
+				blockedBy += blockerScan.scan(trainId, index, blocks, step.locked)
 			}
 			geometricFailures = updatedGeometricFailures
 		}
@@ -564,7 +604,7 @@ class DefaultPathReservationService(
 	 *
 	 * Otherwise: no [BlockEvent.ReservationConflictDetected] emission here (Goal 3) -- a
 	 * blocked-path outcome is routine "path busy, will retry" contention for the
-	 * collision-warning layer. The contention is recorded so [flushUnresolvedConflicts] can
+	 * collision-warning layer. The contention is recorded so [runEndContentionFlush] can
 	 * surface it if it never resolves before the run ends (see
 	 * [ReservationContentionTracker]'s class KDoc). [ConflictDetectedEvent] (Goal 9 SP1) IS emitted
 	 * mid-run (it does not trigger an automatic simulation pause, so it can be delivered without the
@@ -646,9 +686,11 @@ class DefaultPathReservationService(
 	 * move those pins, while changes to the tail wording stay free. Like [logRefusalSummary] it is
 	 * per call, so `reservePathToAny` logs one line per unreachable target it tries.
 	 *
-	 * Since Issue #1385 the empty candidate list means "no switch-legal route" (the switch-constrained
-	 * search found none, or exceeded its budget); the "no topological path" wording is kept because
-	 * the shared log fragments and their tripwire pin it.
+	 * Since Issue #1385 the empty candidate list means "no switch-legal route": the switch-constrained
+	 * search completed and found none (an over-budget search logs [logInconclusiveRefusal] instead,
+	 * Issue #1464). The line says so since Issue #1402; its one wording pin is
+	 * `PathReservationNoPathRefusalLineTest`. The claim holds for the navigator's own search; with an injected
+	 * finder the empty list can also mean "or a foreign finder returned none".
 	 */
 	private fun logNoPathRefusal(
 		trainId: String,
@@ -657,7 +699,88 @@ class DefaultPathReservationService(
 	) {
 		logger.warn {
 			"reservePath: refused '$trainId' ${separatorLabel(start)} -> ${separatorLabel(target)}: " +
-				"no topological path, 0 candidate(s) (NoPathExists)"
+				"no switch-legal route, 0 candidate(s) (NoPathExists)"
+		}
+	}
+
+	/**
+	 * The verdict of a `reservePath` call that found no candidate (Issue #1464): `RouteSearchInconclusive`
+	 * when the search behind the empty list stopped at its node budget, `NoPathExists` otherwise.
+	 *
+	 * It reads the navigator's structured outcome ([routeSearch]) under the same key the candidate list
+	 * came from -- `(start, target, maxDepth)`, or for an InOut pair the static cells at
+	 * [DEFAULT_MAX_PATH_DEPTH], as [DefaultRouteFinder][cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder]
+	 * asks -- so in a simulation context it is a cache hit and adds no search. Outside a simulation context
+	 * the navigator does not cache (`cacheRoutes = false`), so this repeats the search, and over budget a
+	 * second WARN line and budget event follow. Runs only after zero candidates, so no grant changes.
+	 * Both refusals list the signals facing the train from [start] as alternatives (a shorter hop; for
+	 * `NoPathExists` since Issue #1402), from one read; an InOut start has none. With a [planned] route
+	 * (Issue #1465) the empty list is the restricted one, so the answer is the plan's ROUTE change,
+	 * without a search.
+	 *
+	 * Cost: every `NoPathExists` refusal now runs the facing walk and its per-target `probeRoutes` (cache hits
+	 * in a simulation context; outside one, `cacheRoutes = false`, each refusal adds enumerations, and an
+	 * over-budget hop probe could add a budget event on an otherwise plain NoPath refusal; no shipped network
+	 * reaches the budget). Depth edge: with a `maxDepth` below [DEFAULT_MAX_PATH_DEPTH] the alternatives could
+	 * name the requested target itself, because the facing filter probes at the default depth (harmless).
+	 *
+	 * The producer assumption (PR #1552 review, Copilot thread PRRT_kwDOQyJ9Cc6-alOv): candidates for an
+	 * InOut pair come from the injected [routeFinder], and the zero-candidate verdict re-queries the
+	 * service's own navigator under the assumed key `(static start, static target,
+	 * [DEFAULT_MAX_PATH_DEPTH])`, matching `DefaultRouteFinder` (the only wired implementation) and every
+	 * internal call site's depth.
+	 *
+	 * A finder not backed by this navigator gets the navigator's own verdict with the fallback arm
+	 * `NoPathExists`, and only the navigator's own budget can grade the refusal `RouteSearchInconclusive` --
+	 * accepted, no grant impact, counts unchanged; `PathReservationForeignFinderFallbackTest` pins the
+	 * fallback arm.
+	 */
+	private fun classifyZeroCandidates(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		maxDepth: Int,
+		planned: PlannedRoute?
+	): PathReservationService.ReservationResult {
+		// Issue #1465: the planned sections are no live candidate of the pair.
+		planned?.let { return preconditionRecheck.routeChange(trainId, it, separatorLabel(start), separatorLabel(target)) }
+		val search =
+			if (start is DynamicInOut && target is DynamicInOut) {
+				navigator.routeSearch(start.staticRef, target.staticRef, DEFAULT_MAX_PATH_DEPTH)
+			} else {
+				navigator.routeSearch(start, target, maxDepth)
+			}
+		// One facing-signal list for both refusals (Issue #1402), read on this refusal path only.
+		val alternatives = candidateScreen.facingNextSignalNames(start)
+		if (search is RouteSearch.BudgetExceeded) {
+			val inconclusive =
+				PathReservationService.ReservationResult.RouteSearchInconclusive(
+					nodeBudget = search.nodeBudget,
+					expandedNodes = search.expandedNodes,
+					alternatives = alternatives
+				)
+			logInconclusiveRefusal(trainId, start, target, inconclusive)
+			return inconclusive
+		}
+		logNoPathRefusal(trainId, start, target)
+		return PathReservationService.ReservationResult.NoPathExists(alternatives)
+	}
+
+	/**
+	 * The one refusal line of a `reservePath` call whose route search stopped at its node budget (Issue
+	 * #1464), in the [logRefusalSummary] family (`reservePath: refused`). WARN: the refusal is permanent
+	 * for the identical request, like [logNoPathRefusal]'s.
+	 */
+	private fun logInconclusiveRefusal(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		inconclusive: PathReservationService.ReservationResult.RouteSearchInconclusive
+	) {
+		logger.warn {
+			"reservePath: refused '$trainId' ${separatorLabel(start)} -> ${separatorLabel(target)}: " +
+				"route search stopped after ${inconclusive.expandedNodes} expanded nodes " +
+				"(budget ${inconclusive.nodeBudget}), 0 candidate(s) (RouteSearchInconclusive)"
 		}
 	}
 
@@ -686,8 +809,15 @@ class DefaultPathReservationService(
 				reason = divergentFailures.reason
 			)
 		}
-		if (geometricFailures.reason != null && geometricFailures.count == attemptedPaths) {
-			return PathReservationService.ReservationResult.GeometricallyImpossible(geometricFailures.reason)
+		// A geometric failure is recorded only classified (recordGeometricFailureOnce, Issue #1464), so `first`
+		// is set exactly when `reason` is, and its detail is that reason.
+		val firstGeometric = geometricFailures.first
+		if (firstGeometric != null && geometricFailures.count == attemptedPaths) {
+			return PathReservationService.ReservationResult.GeometricallyImpossible(
+				firstGeometric.detail,
+				firstGeometric,
+				geometricFailures.count
+			)
 		}
 		firstBlockedConflict?.let { (blockedBlock, owningTrain) ->
 			contention.recordContentionAndEmitIfNew(request.trainId, blockedBlock, owningTrain)
@@ -709,15 +839,35 @@ class DefaultPathReservationService(
 	override val expiredTailCount: Int
 		get() = expiry.expiredTailCount
 
-	/** Delegates to [ReservationContentionTracker.flushUnresolvedConflicts] (Issue #612, #1167). */
-	override fun flushUnresolvedConflicts(simulationEndTime: Double): List<BlockEvent.ReservationConflictDetected> =
-		contention.flushUnresolvedConflicts(simulationEndTime)
+	/** The total of [DefaultReservationExpiry.wholeHoldingExpiryActs] (Issue #1476). */
+	override val wholeHoldingExpiryActs: Int
+		get() = expiry.wholeHoldingExpiryActs
+
+	/** The total of [DefaultReservationExpiry.tailExpiryActs] (Issue #1476). */
+	override val tailExpiryActs: Int
+		get() = expiry.tailExpiryActs
+
+	/** The total of [DefaultReservationExpiry.requestExpiryActs] (Issue #1476). */
+	override val requestExpiryActs: Int
+		get() = expiry.requestExpiryActs
+
+	/**
+	 * The end-of-run flush, delegating to [ReservationContentionTracker.flushUnresolvedConflicts]
+	 * (Issue #612, #1167). A held `internal` value, not an implemented interface: an override of an
+	 * internal interface member would stay public in this public class, and a cast would reach it
+	 * from any module (Issue #1460 review). Its only reader is `DefaultSimulationContext.run`.
+	 */
+	internal val runEndContentionFlush: RunEndContentionFlush =
+		RunEndContentionFlush(contention::flushUnresolvedConflicts)
 
 	/** See [RouteReleaser.releasePath]. */
 	override fun releasePath(trainId: String): List<DynamicTrackBlock> = releaser.releasePath(trainId)
 
 	/** See [RouteReleaser.releasePathDetailed] (Issue #1050 approach locking). */
 	override fun releasePathDetailed(trainId: String): PathRelease = releaser.releasePathDetailed(trainId)
+
+	/** See [RouteReleaser.releaseRouteChain] (Issue #1469 PR-B). */
+	override fun releaseRouteChain(routeId: Long): RouteChainRelease = releaser.releaseRouteChain(routeId)
 
 	/** See [PathReservationService.hasClearedSignals]; answered by [ClearedSignalLedger.hasClearedSignals]. */
 	override fun hasClearedSignals(trainId: String): Boolean = signalLedger.hasClearedSignals(trainId)
@@ -736,6 +886,27 @@ class DefaultPathReservationService(
 		signalLedger.recordClearedSemaphore(trainId, semaphore)
 	}
 
+	override fun signalClearedFor(semaphore: DynamicRailSemaphore): String? = signalLedger.clearedFor(semaphore)
+
+	override fun markHeldSignal(semaphore: DynamicRailSemaphore) = signalLedger.markHeld(semaphore)
+
+	override fun unmarkHeldSignal(semaphore: DynamicRailSemaphore) = signalLedger.unmarkHeld(semaphore)
+
+	override fun isHeldSignal(semaphore: DynamicRailSemaphore): Boolean = signalLedger.isHeld(semaphore)
+
+	override fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean =
+		signalLedger.proceedSuppressedDuringHold(semaphore)
+
+	override fun markEmergencyStopped(semaphore: DynamicRailSemaphore) = signalLedger.markEmergencyStopped(semaphore)
+
+	override fun liftEmergencyStop(semaphore: DynamicRailSemaphore) = signalLedger.liftEmergencyStop(semaphore)
+
+	override fun clearEmergencyStops() = signalLedger.clearEmergencyStops()
+
+	override fun isEmergencyStopped(semaphore: DynamicRailSemaphore): Boolean = signalLedger.isEmergencyStopped(semaphore)
+
+	override fun isProceedWithheld(semaphore: DynamicRailSemaphore): Boolean = signalLedger.isProceedWithheld(semaphore)
+
 	/**
 	 * Check if a path is currently available.
 	 *
@@ -752,7 +923,8 @@ class DefaultPathReservationService(
 		start: PathSeparator,
 		target: PathSeparator,
 		maxDepth: Int
-	): Boolean = targetDiscovery.isPathAvailableFor(start, target, maxDepth, ownerTrainId = null)
+	): Boolean =
+		targetDiscovery.isPathAvailableFor(start, target, maxDepth, ownerTrainId = null, failFastOverBudget = true)
 
 	override fun reservePathToAnyNextSemaphore(
 		trainId: String,
@@ -784,7 +956,7 @@ class DefaultPathReservationService(
 			logger.debug {
 				"reservePathToAnyNextSemaphore: No semaphores found from $start via $next"
 			}
-			return PathReservationService.ReservationResult.NoPathExists
+			return PathReservationService.ReservationResult.NoPathExists()
 		}
 
 		logger.debug {
@@ -797,7 +969,7 @@ class DefaultPathReservationService(
 			logger.warn {
 				"reservePathToAnyNextSemaphore: next parameter is not a DynamicTrackBlock: $next"
 			}
-			return PathReservationService.ReservationResult.NoPathExists
+			return PathReservationService.ReservationResult.NoPathExists()
 		}
 
 		// Try to reserve path to each semaphore until one succeeds
@@ -851,7 +1023,7 @@ class DefaultPathReservationService(
 						signalLedger.resetSemaphoreSet(trainId, clearedByThisCandidate)
 						// Release the wrongly reserved path -- only the blocks THIS candidate newly
 						// reserved (see releaseBypassRollbackBlocks).
-						releaseBypassRollbackBlocks(trainId, result.reservedBlocks, blocksBefore)
+						releaseBypassRollbackBlocks(trainId, result.reservedBlocks, blocksBefore, result.routeId)
 						// The transaction must also be complete on the switch and PathInfo sides
 						// (PR #901 review): a successful bypass candidate locked/registered its
 						// switches and merged its PathInfo inside reservePath. Leaving either behind
@@ -881,7 +1053,7 @@ class DefaultPathReservationService(
 					lastResult = recordBlocked(lastResult, attemptCount)
 					continue
 				}
-				is PathReservationService.ReservationResult.Conflict -> {
+				is PathReservationService.ReservationResult.Conflict, is PreconditionChanged -> {
 					// Conflict indicates serious error, don't try other paths
 					logger.warn {
 						"reservePathToAnyNextSemaphore: Conflict detected, aborting: $result"
@@ -890,17 +1062,24 @@ class DefaultPathReservationService(
 				}
 				// Issue #1385: as permanent as a geometric target (counted for classifyExhaustedSemaphores) and
 				// logged like one, at TRACE: reservePath already WARNs once, and InOutWorker retries repeat it.
-				is PathReservationService.ReservationResult.NoPathExists -> {
-					logger.trace { "reservePathToAnyNextSemaphore: no switch-legal route to $semaphore (NoPathExists)" }
+				// Issue #1464: an over-budget search is as permanent, and its own value is recorded.
+				is PathReservationService.ReservationResult.NoPathExists,
+				is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
+					logger.trace { "reservePathToAnyNextSemaphore: no switch-legal route to $semaphore ($result)" }
 					permanentAttempts++
-					lastResult = recordAttemptResult(lastResult, PathReservationService.ReservationResult.NoPathExists)
+					lastResult = recordAttemptResult(lastResult, result)
 					continue
 				}
 				is PathReservationService.ReservationResult.NonContiguousStart -> {
 					// The start itself is unusable for this train (Issue #893). Every remaining
 					// candidate shares that same start, so trying them would produce the identical
 					// rejection -- abort and surface the reason to the caller.
-					logger.warn {
+					// Issue #1457: the only caller here is InOutWorker's entry attempt, and a
+					// NonContiguousStart is now the refused route the worker waits out -- this line
+					// would WARN on every STALE_ORIGIN_RETRY_SECONDS retry, one level down from the
+					// worker's INFO first denial and its one WARNING per train. A caller that must
+					// treat the refusal as loud logs its own WARN on the returned result.
+					logger.debug {
 						"reservePathToAnyNextSemaphore: aborting, start is not contiguous with " +
 							"'$trainId': ${result.reason}"
 					}
@@ -936,8 +1115,8 @@ class DefaultPathReservationService(
 	 * Issue #937's permanence gate to the outer aggregation. [caller] names the calling method in the
 	 * DEBUG line; its default keeps the text the line had before Issue #1401.
 	 *
-	 * A permanent verdict — geometric, (Issue #1066) divergent from the held route, or (Issue #1385) no
-	 * switch-legal route at all — may stand
+	 * A permanent verdict — geometric, (Issue #1066) divergent from the held route, (Issue #1385) no
+	 * switch-legal route at all, or (Issue #1464) an over-budget search — may stand
 	 * only if **every** attempted semaphore was permanent ([permanentAttempts] ==
 	 * [attemptCount]). If even one was merely blocked it can free up, so the
 	 * attempt is contention and the caller must wait rather than throw — the same rule
@@ -966,7 +1145,8 @@ class DefaultPathReservationService(
 		val permanentVerdict =
 			lastResult is PathReservationService.ReservationResult.GeometricallyImpossible ||
 				lastResult is PathReservationService.ReservationResult.DivergesFromHeldRoute ||
-				lastResult is PathReservationService.ReservationResult.NoPathExists
+				lastResult is PathReservationService.ReservationResult.NoPathExists ||
+				lastResult is PathReservationService.ReservationResult.RouteSearchInconclusive
 		if (permanentVerdict && permanentAttempts < attemptCount) {
 			return PathReservationService.ReservationResult.AllPathsBlocked(attemptCount)
 		}
@@ -975,7 +1155,7 @@ class DefaultPathReservationService(
 
 	/**
 	 * Release the blocks of a bypass-rollback candidate (the wrongly reserved path that did not
-	 * use the required next block). Each block goes through [rollbackBlock], like
+	 * use the required next block). Each block goes through [BlockRollbackStep.rollbackBlock], like
 	 * [CandidateCommitter.rollbackUnconfigurableCandidate]'s: `cancelPathSetup` from the block's own
 	 * `reservedFrom` (not the caller's `start`) under a try, then the registry entry, the approach-lock
 	 * deferral and any stale switch lock. Unlike that rollback, each block that leaves the registry
@@ -989,12 +1169,24 @@ class DefaultPathReservationService(
 	 * caller's semaphore delta reset (`clearedByThisCandidate = clearedAfter - clearedBefore`).
 	 * Blocks already owned are skipped entirely — both `cancelPathSetup` (which would drive a live
 	 * RESERVED block to FREE) and `unregisterBlock` — so the pre-existing reservation is undisturbed.
+	 *
+	 * [routeId] is the route the candidate's commit opened (`ReservationResult.Success.routeId`); it is
+	 * withdrawn before any block is freed, so the rolled-back try uses no route id (Issue #1469). A block
+	 * that [BlockRollbackStep.rollbackBlock] cannot free stays owned by the train but in no route (a
+	 * pre-existing failure mode; `PlanningSnapshotLiveComparator` reports such a block as "in no route").
 	 */
 	private fun releaseBypassRollbackBlocks(
 		trainId: String,
 		reservedBlocks: List<DynamicTrackBlock>,
-		blocksBefore: Set<DynamicTrackBlock>
+		blocksBefore: Set<DynamicTrackBlock>,
+		routeId: Long?
 	) {
+		// Issue #1469 (ruling R1 (f)): a failed try uses no route id. Withdraw the route this candidate's
+		// commit opened first, while it still has every block, before the rollback below frees them.
+		// Blast-radius guard (no reordering, no code hardening): a throwing withdrawRoute check here
+		// would abort the rollback and leave the blocks registered behind the STOPped signals -- a
+		// code-bug failure mode, not an expected one.
+		routeId?.let(registry::withdrawRoute)
 		val simTime = currentSimulationTime()
 		reservedBlocks.forEach { block ->
 			// Skip blocks the train already owned before this candidate: they belong to a live
@@ -1005,7 +1197,7 @@ class DefaultPathReservationService(
 			// Unlike every other rollback, this candidate's reservePath SUCCEEDED and announced each
 			// new block as reserved, so each block it rolls back is announced as released, exactly
 			// once, or the event-driven reservation counters never return to zero (Issue #961, #1081).
-			if (rollbackBlock(trainId, block)) {
+			if (blockRollbackStep.rollbackBlock(trainId, block)) {
 				emitBlockReleased(block, trainId, simTime)
 			}
 		}
@@ -1023,7 +1215,7 @@ class DefaultPathReservationService(
 		// Steps 1–3: resolve the forward track section from the separator's orientation
 		val (dynamicStart, next) =
 			targetDiscovery.resolveForwardSection(start, "reservePathToAnyNextSemaphore")
-				?: return PathReservationService.ReservationResult.NoPathExists
+				?: return PathReservationService.ReservationResult.NoPathExists()
 
 		logger.info {
 			"reservePathToAnyNextSemaphore: Selected next track section: $next"
@@ -1151,6 +1343,8 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+				// Issue #1465: unreachable, this loop passes no precondition (only reservePlannedPath does).
+				is PreconditionChanged -> return result
 				is PathReservationService.ReservationResult.NonContiguousStart -> {
 					// The start is unusable for this train (Issue #893); every remaining target
 					// shares it, so continuing would repeat the same rejection once per target
@@ -1170,7 +1364,8 @@ class DefaultPathReservationService(
 				// counted so the gate below can tell an all-permanent set from a mix with a blocked target.
 				is PathReservationService.ReservationResult.GeometricallyImpossible,
 				is PathReservationService.ReservationResult.DivergesFromHeldRoute,
-				PathReservationService.ReservationResult.NoPathExists -> {
+				is PathReservationService.ReservationResult.RouteSearchInconclusive,
+				is PathReservationService.ReservationResult.NoPathExists -> {
 					// The race-condition pins in PathReservationMultiTrainRaceConditionsTest match this wording.
 					logger.trace {
 						"reservePathToAny: Path to $target permanently refused ($result), trying next target"
@@ -1187,7 +1382,7 @@ class DefaultPathReservationService(
 		// No available path found after trying all targets.
 		if (attempts.isEmpty()) {
 			logger.warn { "reservePathToAny: No targets found from $start" }
-			return PathReservationService.ReservationResult.NoPathExists
+			return PathReservationService.ReservationResult.NoPathExists()
 		}
 
 		logger.warn {
@@ -1279,10 +1474,14 @@ class DefaultPathReservationService(
 		block: DynamicTrackBlock
 	): Boolean = releaser.releaseBlock(trainId, block)
 
-	override fun rollbackBlock(
-		trainId: String,
-		block: DynamicTrackBlock
-	): Boolean = releaser.rollbackBlock(trainId, block)
+	/**
+	 * The rollback-only per-block step, delegating to [RouteReleaser.rollbackBlock] (Issue #961). A held
+	 * `internal` value, not an implemented interface: an override of the internal [BlockRollbackStep]
+	 * member would stay public in this public class, and a cast would reach it from any module
+	 * (Issue #1546, the same leak #1460 closed for [runEndContentionFlush]). Its in-class reader is the
+	 * bypass rollback ([releaseBypassRollbackBlocks]); [CandidateCommitter] calls the releaser directly.
+	 */
+	internal val blockRollbackStep: BlockRollbackStep = BlockRollbackStep(releaser::rollbackBlock)
 
 	/**
 	 * See [PathReservationService.resetSemaphoresForReleasedBlocks]; delegates to

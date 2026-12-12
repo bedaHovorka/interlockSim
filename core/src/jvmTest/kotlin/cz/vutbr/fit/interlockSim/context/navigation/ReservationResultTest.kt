@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.context.navigation
 
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
@@ -65,12 +66,17 @@ class ReservationResultTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `NoPathExists is a singleton data object`() {
-		val first: PathReservationService.ReservationResult = PathReservationService.ReservationResult.NoPathExists
-		val second: PathReservationService.ReservationResult = PathReservationService.ReservationResult.NoPathExists
+	fun `NoPathExists compares by its alternatives, empty by default`() {
+		// A data object until Issue #1402; now a data class carrying the facing-signal alternatives.
+		val first: PathReservationService.ReservationResult = PathReservationService.ReservationResult.NoPathExists()
+		val second: PathReservationService.ReservationResult = PathReservationService.ReservationResult.NoPathExists()
+		val hinted = PathReservationService.ReservationResult.NoPathExists(listOf("S3"))
 
-		assertThat(first).isSameInstanceAs(second)
+		assertThat(first).isEqualTo(second)
 		assertThat(first).isInstanceOf<PathReservationService.ReservationResult.NoPathExists>()
+		assertThat((first as PathReservationService.ReservationResult.NoPathExists).alternatives).isEmpty()
+		assertThat(hinted).isNotEqualTo(first)
+		assertThat(hinted.alternatives).isEqualTo(listOf("S3"))
 	}
 
 	@Test

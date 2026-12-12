@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
@@ -53,7 +54,8 @@ import java.util.concurrent.atomic.AtomicReference
  *   A tick is counted valid when its [TickOutcome] is a success outcome
  *   ([TickOutcome.countsAsLlmSuccess]).
  * - **`correct@1`** — fraction of *valid* ticks where no applied action failed with a
- *   non-`ALL_PATHS_BLOCKED` [ApplyFailureCode] AND the run reached natural completion.
+ *   code other than `ALL_PATHS_BLOCKED` and a refused release (`RELEASE_REFUSED`, Issue #1258) AND the run
+ *   reached natural completion.
  *   See [Sp2c21MetricsSnapshot.correctAt1] for the full honesty caveat.
  * - **`oracleAgreementAt1`** — fraction of oracle-callable ticks where the normalised LLM
  *   action set equalled the oracle's action set.  Diagnostic colour only, never a gate.
@@ -104,7 +106,6 @@ class Sp2c21MetricsRecorder(
 				is DispatchDecision.ReservePath ->
 					"ReservePath|${decision.trainId}|${decision.fromSemaphoreName}|${decision.toTargetName}"
 				is DispatchDecision.NoAction -> "NoAction|||"
-				is DispatchDecision.HoldTrain -> "HoldTrain|${decision.trainId}||"
 				is DispatchDecision.SetSignalAspect -> "SetSignalAspect||${decision.semaphoreName}|"
 				is DispatchDecision.SetSwitchPosition -> "SetSwitchPosition||${decision.switchName}|"
 				is DispatchDecision.ReleaseRoute -> "ReleaseRoute|${decision.trainName}||"
@@ -127,7 +128,7 @@ class Sp2c21MetricsRecorder(
 
 	/**
 	 * Set of tick indices that had at least one [ActionPhase.APPLIED_THEN_FAILED] outcome
-	 * with a non-[ApplyFailureCode.ALL_PATHS_BLOCKED] failure code.
+	 * with a failure code other than [ApplyFailureCode.ALL_PATHS_BLOCKED] and the [NOT_A_REFUSED_COMMAND] codes.
 	 *
 	 * Populated on the sim thread by [onActionOutcome]; read on the driver/reporting thread
 	 * by [getMetricsSnapshot].  Uses [ConcurrentHashMap.newKeySet] for safe concurrent access.
@@ -222,14 +223,19 @@ class Sp2c21MetricsRecorder(
 	/**
 	 * Called on the kDisco simulation thread when an action is applied or fails at apply time.
 	 *
-	 * Records hard failures (non-[ApplyFailureCode.ALL_PATHS_BLOCKED] apply failures) against
+	 * Records hard failures (apply failures other than [ApplyFailureCode.ALL_PATHS_BLOCKED] and the
+	 * [NOT_A_REFUSED_COMMAND] codes, Issue #1258) against
 	 * the tick index carried by [outcome.authored.tickIndex][cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction.tickIndex].
 	 * Must not log.
 	 */
 	override fun onActionOutcome(outcome: ActionOutcome) {
 		if (outcome.phase == ActionPhase.APPLIED_THEN_FAILED) {
-			val code = outcome.applyFailure
-			if (code != null && code != ApplyFailureCode.ALL_PATHS_BLOCKED) {
+			// Issue #1464: read the typed denial, so a commit code without a legacy name (UNRESOLVED_TRAIN,
+			// ROUTE_SEARCH_INCONCLUSIVE) stays a hard failure, as its DROPPED_INVALID / NO_ROUTE_EXISTS count was.
+			// Issue #1258: a refused release refuses no command (NOT_A_REFUSED_COMMAND, shared with the run
+			// recorder's commitRefusalsByCode), so it is no hard failure either.
+			val code = outcome.denial?.code
+			if (code != null && code != DenialCode.ALL_PATHS_BLOCKED && code !in NOT_A_REFUSED_COMMAND) {
 				// Hard failure: CONFLICT or NO_ROUTE_EXISTS or others → this tick is not "correct"
 				val ti = outcome.authored.tickIndex
 				if (ti >= 0L) {

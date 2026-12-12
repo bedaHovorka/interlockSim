@@ -15,6 +15,7 @@ import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isLessThan
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
@@ -25,6 +26,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.lang.vocab.BlockId
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.RepeatedTest
@@ -615,6 +620,30 @@ class ObservationRendererTest {
 		}
 
 		@Test
+		@DisplayName("a parent outcome shows its first refusal and what still changed (Issue #1572)")
+		fun parentOutcomeRendered() {
+			val obs =
+				RendererFixtures.observationTick41.copy(
+					appliedOutcomes =
+						listOf(
+							AppliedOutcome.ParentOutcome(
+								commandType = "reroute",
+								trainId = "T-3",
+								applied = false,
+								denial = Denial.Plain(DenialCode.RELEASE_REFUSED, "Train T-2 stands on the route"),
+								stillChanged = listOf("route R1 released"),
+								id = CommandId(40L),
+								tickIndex = 40L
+							),
+							AppliedOutcome.ParentOutcome("reroute", "T-4", true, null, emptyList(), CommandId(41L), 40L)
+						)
+				)
+			val output = CompactTextRenderer().render(ctx.copy(observation = obs))
+			assertThat(output).contains("reroute T-3 : RELEASE_REFUSED (WAIT) — changed: route R1 released")
+			assertThat(output).contains("reroute T-4 : APPLIED")
+		}
+
+		@Test
 		@DisplayName("working memory fields are all present (SP2c.7 redesign)")
 		fun workingMemoryFieldsPresent() {
 			val output = CompactTextRenderer().render(ctx)
@@ -632,7 +661,8 @@ class ObservationRendererTest {
 				AttributedAction(
 					commandId = CommandId(99L),
 					tick = 40L,
-					action = DispatchAction.RequestRoute("T-7", "A", "B")
+					action = DispatchAction.RequestRoute("T-7", "A", "B"),
+					author = ActionAuthor.LLM
 				)
 			val wmWithDrop = ctx.workingMemory.copy(droppedThisTick = listOf(droppedAction))
 			val output = CompactTextRenderer().render(ctx.copy(workingMemory = wmWithDrop))
@@ -864,6 +894,42 @@ class ObservationRendererTest {
 			val output = CompactTextRenderer().render(divergentCtx)
 
 			assertThat(output).contains("DIVERGES_FROM_HELD_ROUTE (held target doB2)")
+		}
+	}
+
+	// ── Issue #1465: the compact history line for a stale plan ──
+
+	@Nested
+	@DisplayName("Issue #1465 — PreconditionChanged in RECENT TICKS")
+	inner class PreconditionChangedHistory {
+		@Test
+		@DisplayName("the history line names the code and the reason")
+		fun historyLineNamesCodeAndReason() {
+			val outcome =
+				AppliedOutcome.PreconditionChanged(
+					trainId = "T-1465",
+					fromEndpointName = "zA",
+					toEndpointName = "doB1",
+					denial =
+						Denial.PreconditionChanged(
+							DenialCode.PRECONDITION_CHANGED,
+							"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'",
+							blockedBy = listOf("T-2"),
+							conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)", "T-2"),
+							n = 7L,
+							d = 9L
+						),
+					id = CommandId(41L),
+					tickIndex = 41L
+				)
+			val record = RendererFixtures.history.last().copy(outcomes = listOf(outcome))
+
+			val output = CompactTextRenderer().render(ctx.copy(history = listOf(record)))
+
+			assertThat(output).contains(
+				"request_route T-1465 -> doB1 : PRECONDITION_CHANGED — Precondition changed between tick 7 " +
+					"and tick 9: section (1,1)-(2,1) is held by train 'T-2'"
+			)
 		}
 	}
 

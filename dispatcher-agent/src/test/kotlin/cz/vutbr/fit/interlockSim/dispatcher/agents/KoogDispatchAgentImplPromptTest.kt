@@ -21,6 +21,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -409,5 +413,88 @@ class KoogDispatchAgentImplPromptTest {
 		assertThat(prompt).contains(
 			"request_route for \"T-1\" (Nope -> InOut-B): REFUSED — endpoint 'Nope' does not exist on this network."
 		)
+	}
+
+	// ── Issue #1465: a stale plan refused at the drain carries the kernel's reason verbatim ─────────
+
+	@Test
+	@DisplayName("PreconditionChanged carries the precondition reason verbatim")
+	fun preconditionChangedCarriesTheReasonVerbatim() {
+		val prompt =
+			promptFor(
+				AppliedOutcome.PreconditionChanged(
+					trainId = "T-1",
+					fromEndpointName = "zA",
+					toEndpointName = "doB1",
+					denial =
+						Denial.PreconditionChanged(
+							DenialCode.PRECONDITION_CHANGED,
+							"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'",
+							blockedBy = listOf("T-2"),
+							conflictAt = ConflictElement(ConflictKind.SECTION, "(1,1)-(2,1)", "T-2"),
+							n = 7L,
+							d = 9L
+						),
+					id = CommandId(1L),
+					tickIndex = 1L
+				)
+			)
+
+		assertThat(prompt).contains(
+			"request_route for \"T-1\" (zA -> doB1): REFUSED — the state changed since this route was planned: " +
+				"Precondition changed between tick 7 and tick 9: section (1,1)-(2,1) is held by train 'T-2'"
+		)
+	}
+
+	// ── #1572: one line per parent of several low-level commands ──
+
+	@Test
+	@DisplayName("A parent outcome names its first refusal and what its carried-out parts still changed")
+	fun parentOutcomeNamesItsRefusalAndWhatStillChanged() {
+		val refused =
+			promptFor(
+				AppliedOutcome.ParentOutcome(
+					commandType = "reroute",
+					trainId = "T-1",
+					applied = false,
+					denial = Denial.Plain(DenialCode.RELEASE_REFUSED, "Train T-2 stands on the route"),
+					stillChanged = listOf("route R1 released"),
+					id = CommandId(1L),
+					tickIndex = 1L
+				)
+			)
+		val applied =
+			promptFor(
+				AppliedOutcome.ParentOutcome("reroute", "T-1", true, null, listOf("route R1 released"), CommandId(2L), 1L)
+			)
+
+		assertThat(refused).contains(
+			"- reroute for \"T-1\": REFUSED (RELEASE_REFUSED, WAIT) — Train T-2 stands on the route; " +
+				"still changed: route R1 released."
+		)
+		assertThat(applied).contains("- reroute for \"T-1\": applied.")
+	}
+
+	@Test
+	@DisplayName("A stale parent outcome shows its code and class, never N, D or K")
+	fun staleParentOutcomeShowsNoTicks() {
+		val prompt =
+			promptFor(
+				AppliedOutcome.ParentOutcome(
+					commandType = "reroute",
+					trainId = "T-1",
+					applied = false,
+					denial = Denial.Stale(DenialCode.STALE_SNAPSHOT, "Planned on the snapshot of tick 7", n = 7L, d = 10L, k = 2),
+					stillChanged = emptyList(),
+					id = CommandId(1L),
+					tickIndex = 1L
+				)
+			)
+
+		assertThat(prompt).contains(
+			"- reroute for \"T-1\": REFUSED (STALE_SNAPSHOT, REPLAN) — planned on an older state of the station than " +
+				"the one it reached; nothing changed."
+		)
+		assertThat(prompt).doesNotContain("tick 7")
 	}
 }

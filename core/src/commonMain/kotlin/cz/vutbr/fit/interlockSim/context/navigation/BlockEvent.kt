@@ -65,7 +65,7 @@ sealed class BlockEvent {
 	 * [cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.Conflict]
 	 * is returned (registry-level race detected atomically at reservation time). The other source is
 	 * `ReservationContentionTracker`: when the run has ended with blocked-path contention still unresolved
-	 * ([cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.flushUnresolvedConflicts])
+	 * ([cz.vutbr.fit.interlockSim.context.navigation.RunEndContentionFlush.flushUnresolvedConflicts])
 	 * it builds the events, but returns them instead of emitting them;
 	 * [cz.vutbr.fit.interlockSim.context.DefaultSimulationContext]'s `run` delivers them to the block-event
 	 * listeners, because the event bus no longer delivers once the run has ended.
@@ -88,7 +88,7 @@ sealed class BlockEvent {
 	 * mid-run conflicts.
 	 *
 	 * @property atRunEnd `true` when the event comes from the end-of-run flush
-	 *   ([cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.flushUnresolvedConflicts]),
+	 *   ([cz.vutbr.fit.interlockSim.context.navigation.RunEndContentionFlush.flushUnresolvedConflicts]),
 	 *   stamped with the run's end time; `false` for a conflict detected while the run was live.
 	 * @since Issue #612 (Goal 3 SP2)
 	 */

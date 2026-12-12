@@ -15,6 +15,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.ValidationVerdict
@@ -242,7 +243,8 @@ class ActionAttributionTest {
 				AttributedAction(
 					commandId = CommandId(1L),
 					tick = 1L,
-					action = DispatchAction.NoOp
+					action = DispatchAction.NoOp,
+					author = ActionAuthor.LLM
 				)
 			assertThat(action.reason).isEqualTo("")
 		}

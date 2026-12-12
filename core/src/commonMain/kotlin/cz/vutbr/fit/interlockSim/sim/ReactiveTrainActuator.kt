@@ -27,8 +27,8 @@ import cz.vutbr.fit.interlockSim.ports.TrainActuatorPort
  * through [applyDecision]; nothing calls [holdAtStation] in production either. It remains the
  * intended single point through which a [TrainAccelerationDecision] would be applied once
  * wired — mirroring the sibling dormant stages of the same Issue #978 decision,
- * [CandidatePathRuleEngine] and [PathCommandTranslator], where none of
- * `DispatchDecision.HoldTrain`, `SetSignalAspect`, or `SetSwitchPosition` has a live producer
+ * [CandidatePathRuleEngine] and `PathCommandTranslator` (deleted in Issue #1480), where neither
+ * `SetSignalAspect` nor `SetSwitchPosition` has a live producer (the hold decision was retired in #1483)
  * either (`docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md`); that stage's ESA-11
  * switch-before-signal ordering is enforced instead by
  * [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]'s

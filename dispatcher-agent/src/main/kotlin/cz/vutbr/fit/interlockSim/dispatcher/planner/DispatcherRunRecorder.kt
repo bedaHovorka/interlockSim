@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+
 /**
  * Lifecycle recorder for a single dispatcher run.
  *
@@ -56,11 +58,27 @@ interface DispatcherRunRecorder {
 	/**
 	 * Records the outcome of one action through the full validate-and-apply pipeline.
 	 *
-	 * Called on the kDisco simulation thread (same contract as [ActionOutcomeSink]).
+	 * Called on the kDisco simulation thread by the applier, and on the dispatcher-agent driver thread
+	 * for the dropped batch of a cycle that reported no tick outcome (Issue #1477) — the same contract
+	 * as [ActionOutcomeSink]; implementations must be thread-safe.
 	 *
 	 * @param outcome Complete outcome record for one dispatching action.
 	 */
 	fun onActionOutcome(outcome: ActionOutcome)
+
+	/**
+	 * The minimal run JSON of this run when the engine-liveness trigger of the run watchdog ended it and the run
+	 * did not return within the grace period (Issue #1485): [engineStalledSnapshot] with this run's identity.
+	 * Called on the watchdog's thread, while the simulation thread still spins, so it reads only the run's
+	 * identity; the recorder is not finished. `null` (the default) for a recorder that cannot name its run.
+	 *
+	 * @param simTime The simulated time at which simulated time stopped.
+	 * @param railwayOutcome The partial railway figures of the latest metrics snapshot.
+	 */
+	fun engineStalledSnapshot(
+		simTime: Double,
+		railwayOutcome: RailwayOutcome
+	): DispatcherRunSnapshot? = null
 
 	/**
 	 * Records what the railway achieved during this run.
@@ -80,6 +98,35 @@ interface DispatcherRunRecorder {
 	 * @since Issue #834 (SP2c.11)
 	 */
 	fun recordRailwayOutcome(outcome: RailwayOutcome)
+
+	/**
+	 * Adds [counts] to the counters of the counted automatics without an action path (Issue #1476): each
+	 * row's [DispatcherRunSnapshot.countedAutomatics] entry and its author's
+	 * [DispatcherRunSnapshot.actionsByAuthor] entry. An accumulator, like [onActionOutcome]: the run-end
+	 * path adds the expiry and sweeper acts once, and a producer of C13 or C14 adds one per act. A call
+	 * after [finish] cannot change the frozen snapshot.
+	 */
+	fun onCountedAutomatics(counts: Map<CountedAutomatic, Long>)
+
+	/**
+	 * Records the run's [CommandSource] (Issue #1476), replacing the one derived from the arm and model:
+	 * the scripted source of #1479 calls it. Call it before [finish].
+	 */
+	fun recordCommandSource(source: CommandSource)
+
+	/**
+	 * Records the run's command stream (Issue #1482): [recording] of the routing thread's drained commands and the
+	 * [undrainedCycles] the run ended with. The snapshot then carries it with its D − N and D − O distributions and
+	 * cycle counters, which count the cycles with a decision refused at translation, [refusedAtTranslation], too
+	 * (Issue #1572). Only the LLM arm's routed path calls it; call it before [finish]. The default records nothing.
+	 */
+	fun recordCommandStream(
+		recording: CommandStreamRecording,
+		undrainedCycles: Long,
+		refusedAtTranslation: Set<Long> = emptySet()
+	) {
+		// No stream by default: a recorder without the field keeps every schema-22 key null.
+	}
 
 	/**
 	 * Returns an immutable snapshot of the current accumulated metrics.

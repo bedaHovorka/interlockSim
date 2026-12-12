@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AttributedAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EmissionStrategy
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
@@ -128,7 +128,7 @@ class RuleBasedEmissionStrategy(
 	 * Returns an empty list (not `null`) when the dispatcher produces only [DispatchDecision.NoAction]:
 	 * an empty list means "nothing to do this tick"; [DispatchTickLoop] substitutes a single
 	 * [DispatchAction.NoOp] authored by [author] ([ActionAuthor.RULE_BASED]) — a deliberate idle
-	 * tick, not the [cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor.TIMEOUT_NOOP]
+	 * tick, not the [cz.vutbr.fit.interlockSim.command.ActionAuthor.TIMEOUT_NOOP]
 	 * substitution that only a `null` (deadline) return triggers.
 	 */
 	override suspend fun emit(
@@ -181,7 +181,8 @@ class RuleBasedEmissionStrategy(
 				obs.queued.map { queuedTrain ->
 					QueuedTrainObservation(
 						trainId = queuedTrain.trainId,
-						destinationInOutName = queuedTrain.destinationInOutName
+						destinationInOutName = queuedTrain.destinationInOutName,
+						entryInOutName = queuedTrain.entryInOutName
 					)
 				},
 			innerBlockInputs = obs.innerBlockInputs,
@@ -232,7 +233,7 @@ class RuleBasedEmissionStrategy(
 			// treats as "nothing to do" rather than "timeout" (only null triggers TIMEOUT_NOOP).
 			DispatchDecision.NoAction -> null
 
-			// Any other subtype (HoldTrain, SetSignalAspect, SetSwitchPosition, ReleaseRoute, RequestRoute)
+			// Any other subtype (SetSignalAspect, SetSwitchPosition, ReleaseRoute, RequestRoute)
 			// is outside the rule-based dispatcher's output vocabulary — ignore.
 			else -> null
 		}

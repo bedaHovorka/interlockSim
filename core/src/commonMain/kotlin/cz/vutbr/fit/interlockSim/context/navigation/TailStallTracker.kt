@@ -38,11 +38,15 @@ import kotlin.math.abs
  * @param registry The registry whose [PathReservationRegistry.occupyingHoldings] lists the trains to judge
  * @param ttlSimSeconds How long, in simulated seconds, a train must have made no progress to be stalled
  * @param simTime The simulation clock; the kDisco clock in production, a hand-moved one in a unit test
+ * @param expiryClocks The context's expiry clocks seam (Issue #1484, ruling C1): a frozen train keeps no stall clock
+ *   (its progress snapshot is dropped, so it is never judged stalled), and a snapshot older than the train's floor
+ *   is replaced as if the train had progressed, so the clock restarts from the end of the hold
  * @since Issue #1220
  */
 internal class TailStallTracker(
 	private val registry: PathReservationRegistry,
 	private val ttlSimSeconds: Double,
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE,
 	private val simTime: () -> Double = { currentSimulationTime() }
 ) {
 	companion object {
@@ -57,13 +61,15 @@ internal class TailStallTracker(
 	 * One occupying train as phase 2 saw it when its stall clock last started (Issue #1220, ruling
 	 * D1): the blocks it stands on, its un-entered RESERVED tail and its progress reading, read at
 	 * [sinceSimTime]. Later calls compare against this snapshot, not against the previous call's, so
-	 * the reading threshold is cumulative.
+	 * the reading threshold is cumulative. [afterRefusal] marks a clock [restartClock] restarted after a
+	 * refused release (Issue #1257); it is not part of the progress comparison.
 	 */
 	internal data class ProgressSnapshot(
 		val occupied: Set<DynamicTrackBlock>,
 		val reserved: Set<DynamicTrackBlock>,
 		val reading: Double,
-		val sinceSimTime: Double
+		val sinceSimTime: Double,
+		val afterRefusal: Boolean = false
 	) {
 		/**
 		 * Whether [current] shows progress over this snapshot: either block set changed, or the
@@ -85,8 +91,8 @@ internal class TailStallTracker(
 	/**
 	 * Per occupying train with a tail, the snapshot its stall clock started at (Issue #1220, ruling
 	 * D3): replaced only when a call sees progress against it (or, after the expiry's own partial
-	 * release, by [keepClock] with the remaining tail and the same clock), never refreshed on a call
-	 * without progress.
+	 * release, by [keepClock] with the remaining tail and the same clock, or after a refused release by
+	 * [restartClock] with a clock restarted now), never refreshed on a call without progress.
 	 */
 	private val progress = mutableMapOf<String, ProgressSnapshot>()
 
@@ -115,8 +121,30 @@ internal class TailStallTracker(
 		stalled: StalledTail,
 		remaining: Set<DynamicTrackBlock>
 	) {
-		progress[stalled.holding.trainId] = stalled.snapshot.copy(reserved = remaining)
+		progress[stalled.holding.trainId] = stalled.snapshot.copy(reserved = remaining, afterRefusal = false)
 	}
+
+	/**
+	 * After the expiry's release of [stalled] was refused ([PathRelease.refused], Issue #1257), restart
+	 * its clock now with the [remaining] tail: nothing can be freed while the train stands, so the
+	 * refused tail is retried once per TTL, not on every call. Only a refusal restarts the clock; a
+	 * deferral (approach lock) goes through [keepClock] and is retried on the next call. The train is
+	 * listed by [backingOff] until a call sees progress or it leaves the occupying holdings.
+	 */
+	fun restartClock(
+		stalled: StalledTail,
+		remaining: Set<DynamicTrackBlock>
+	) {
+		progress[stalled.holding.trainId] =
+			stalled.snapshot.copy(reserved = remaining, sinceSimTime = simTime(), afterRefusal = true)
+	}
+
+	/**
+	 * The trains whose clock [restartClock] restarted after a refused release and which have shown
+	 * no progress since (Issue #1257): still in their stall episode, though not [stalled] until
+	 * their next retry a TTL later.
+	 */
+	fun backingOff(): Set<String> = progress.entries.filter { it.value.afterRefusal }.mapTo(HashSet()) { it.key }
 
 	/** Drop [trainId]'s clock: its tail is gone, so a new tail starts a clock of its own. */
 	fun forget(trainId: String) {
@@ -129,8 +157,9 @@ internal class TailStallTracker(
 		now: Double
 	): StalledTail? {
 		val trainId = holding.trainId
-		if (holding.reserved.isEmpty()) {
-			// Nothing to free (ruling D5): no clock either -- a new tail starts one of its own.
+		// Nothing to free (ruling D5): no clock either -- a new tail starts one of its own. A live hold stops the
+		// clock too (Issue #1484, ruling C1); it restarts after the hold.
+		if (holding.reserved.isEmpty() || expiryClocks.isFrozen(trainId)) {
 			progress.remove(trainId)
 			return null
 		}
@@ -143,13 +172,19 @@ internal class TailStallTracker(
 			}
 		val current = ProgressSnapshot(holding.occupied.toSet(), holding.reserved.toSet(), reading, now)
 		val last = progress[trainId]
-		if (last == null || last.isProgressIn(current)) {
+		if (last == null || last.isProgressIn(current) || startedBeforeFloor(trainId, last)) {
 			progress[trainId] = current
 			return null
 		}
 		val stalledFor = now - last.sinceSimTime
 		return if (stalledFor >= ttlSimSeconds) StalledTail(holding, last, stalledFor) else null
 	}
+
+	/** Whether [last] was taken before [trainId]'s clock floor (Issue #1484): the end of a hold restarts the clock. */
+	private fun startedBeforeFloor(
+		trainId: String,
+		last: ProgressSnapshot
+	): Boolean = expiryClocks.floor(trainId)?.let { last.sinceSimTime < it } == true
 
 	/** The progress reading of [holding]'s own occupant, or `null` when none of its blocks has one. */
 	private fun readingOf(holding: OccupyingHolding): Double? =

@@ -11,11 +11,45 @@ simulation GUI, the Koin bootstrap, and the `Main` entry point.
 
 ## Entry Point and Modes
 
-`cz.vutbr.fit.interlockSim.Main` handles six modes (see `VALID_MODES` in
-`Main.kt`): `sim`, `simgui`, `edit`, `example`, `exampleGui`, `aiSweep`.
+`cz.vutbr.fit.interlockSim.Main` handles seven modes (see `VALID_MODES` in
+`Main.kt`): `sim`, `simgui`, `edit`, `example`, `exampleGui`, `aiSweep`, `replay`.
 The `aiSweep` mode is documented in
 [dispatcher-agent/CLAUDE.md](../dispatcher-agent/CLAUDE.md) — it is manual-only
 and never runs in CI.
+
+**`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
+example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`) recorded in its run JSON
+(the stream since schema 22; the running schema is 24, and a recording of another schema is refused), with no
+dispatcher thread and no routing thread, and compares the railway outcome
+byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
+the build (the jar's `Implementation-Version` and `Build-Commit`), the platform and the effective
+idle bound `idleBoundSimSeconds` of the idle-work trigger (the result of `IdleWorkWatchdog.boundFor`
+for the run's `-Dinterlocksim.dispatcher.idleBoundSimSeconds`, Issue #1575). The build pin is
+exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>`, which pins a
+build made without a git checkout (for example a build in an image:
+`./gradlew :desktop-ui:shadowJar -PbuildCommit=<sha>`). The repository's Dockerfile passes it from the
+`BUILD_COMMIT` build argument (Issue #1577): run
+`BUILD_COMMIT=$([ -z "$(git status --porcelain)" ] && git rev-parse HEAD) docker compose build app` from a clean
+checkout to pin the image's jar; the guard leaves the value empty on a dirty tree, because the copied
+sources would carry the clean HEAD label (`-PbuildCommit` short-circuits the dirty check). An image built
+without it stays unpinned (`1.0+unknown`) and carries the caveat below. A build-tree run
+(`development`), a jar with an `unknown` commit or one built from a dirty tree (`+dirty`) is
+unpinned: equal identities may stand for different code, so such a replay is not refused, but a
+"different" verdict adds a line saying the difference may come from different code. Exit code 0
+means byte-equal, 1 means different, 2 means refused: bad
+arguments, an unreadable file, no stream, a stream that does not convert or has a parent with no
+decision form, a header mismatch (a recording made with another idle bound, or one that does not record its
+idle bound, included), a run stopped from outside before its end time (manual stop,
+wall-clock kill, crash, engine stall), a run whose dispatcher mode left AUTO (the replay runs in
+AUTO with no approver; a recording that does not say is refused too), or a replay that delivered
+no run end. Exit code 4 (`ReplayCommand.EXIT_FAILED`, Issue #1576) means the replay failed and
+nothing was compared: a recorded snapshot was not kept, for example once the replay's tick
+schedule diverged from the recording. (A drained command with no routed form is an input refusal:
+it never starts a replay, so it exits 2.) Exit code 3 stays
+`ENGINE_STALLED_EXIT_CODE` (`WatchdogSettings`): a replay runs under the run watchdog, and a
+stalled replay exits 3 like every stalled run - also once the cancelled kernel never returns, when
+the guard's exit action (`PROCESS_EXIT`, which only `main` installs) ends the process. Example:
+`java -jar desktop-ui/build/libs/interlockSim.jar replay build/reports/dispatcher-runs/llm_tool_calling/<file>.json`.
 
 **Run JSON of an `example` run (Issue #1327):** with
 `-Dinterlocksim.dispatcher.runsRoot=<dir>` (`DispatcherRunConfig.PROP_RUNS_ROOT`) an

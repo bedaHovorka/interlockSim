@@ -396,7 +396,7 @@ class AgentLoopDriverTest {
 		fun allThreeFieldsComeFromSameTick() {
 			val tickA =
 				ShuntingLoop.TickObservation(
-					queuedTrains = listOf(QueuedTrainObservation("T1", "OUT1")),
+					queuedTrains = listOf(QueuedTrainObservation("T1", "OUT1", "IN1")),
 					innerBlockInputs =
 						listOf(
 							BlockInputObservation(
@@ -428,7 +428,7 @@ class AgentLoopDriverTest {
 			// provider calls, some fields would come from tickB instead of tickA.
 			val tickB =
 				ShuntingLoop.TickObservation(
-					queuedTrains = listOf(QueuedTrainObservation("T2", "OUT2")),
+					queuedTrains = listOf(QueuedTrainObservation("T2", "OUT2", "IN2")),
 					innerBlockInputs = emptyList(),
 					outerBlockInputs = emptyList()
 				)
@@ -460,7 +460,7 @@ class AgentLoopDriverTest {
 		@DisplayName("the planner gets the snapshot and the queue of one tick-stamped record")
 		fun snapshotAndQueueComeFromOneRecord() {
 			val snapshot5 = emptySnapshot(10.0)
-			val queue5 = listOf(QueuedTrainObservation("T5", "OUT5"))
+			val queue5 = listOf(QueuedTrainObservation("T5", "OUT5", "IN5"))
 			val record5 =
 				ShuntingLoop.TickObservation(
 					queuedTrains = queue5,

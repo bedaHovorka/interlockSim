@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
@@ -138,7 +139,9 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	fun applierAdmissionGateIsWiredFromTheLoopCapacity() {
 		val context = createShuntingLoopAIContext()
 		val loop = context.mainProcess as ShuntingLoop
-		val listener = checkNotNull(loop.controlStepListener) { "no ControlStepListener was wired" }
+		val wired = checkNotNull(loop.controlStepListener) { "no ControlStepListener was wired" }
+		// Issue #1485: an LLM example's step is wrapped in the idle-work trigger; the applier sits in its delegate.
+		val listener = (wired as? IdleWorkWatchdogStep)?.delegate ?: wired
 
 		val applierField =
 			listener.javaClass.declaredFields.firstOrNull { field ->

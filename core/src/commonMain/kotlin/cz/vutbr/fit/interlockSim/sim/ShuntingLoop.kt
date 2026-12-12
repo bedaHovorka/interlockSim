@@ -440,6 +440,8 @@ class ShuntingLoop(
 		): Boolean = !switchLegalPairsOnly || legalPairs.accepts(from, to)
 
 		override fun placeTrain(train: Train) {
+			// Issue #1580: the train reads this loop's hold table for the hold-aware stall horizon.
+			train.holdEvaluatorSource = { holdEvaluator }
 			unapprowedTrains.addLast(train)
 			trainsEnteredCount++
 			blockTransitionsByTrain[train.name] = 0
@@ -521,6 +523,19 @@ class ShuntingLoop(
 			terminated.forEach(::classifyWrongOut)
 		}
 		env.getRoutingServices().getReservationExpiry().expireStaleReservations() // Issue #1174
+		// Issue #1483 (ADR part 2 §2.5): end the holds that are due, before the publication, so the snapshot shows
+		// the released state. A no-op with an empty hold table.
+		val activeBeforeHolds = simActive
+		holdEvaluator?.evaluateHolds()
+		// Issue #1580 review: the hold clock may have ended the run in the evaluation just made. The kDisco stop is
+		// only a request, so this iteration would go on into the control step, which a console barrier blocks for a
+		// permit that the stopped driver never releases. Only a stop made by THIS evaluation counts: after the natural
+		// end `simActive` is false when the iteration starts, and that last iteration's closing hold is what lets the
+		// kernel take the stop. The hold is kept here for the same reason.
+		if (activeBeforeHolds && !simActive) {
+			hold(1.0)
+			return
+		}
 
 		// SP0.11: Publish a fresh snapshot and per-block observation data for the off-kernel
 		// driver thread.  Published before the applier fires so the applier's callbacks and
@@ -530,7 +545,10 @@ class ShuntingLoop(
 		val captured = snapshotCaptureHook?.invoke() ?: SimulationSnapshot.EMPTY
 		latestObservation =
 			TickObservation(
-				queuedTrains = unapprowedTrains.map { QueuedTrainObservation(it.name, it.timetableDestinationName) },
+				queuedTrains =
+					unapprowedTrains.map {
+						QueuedTrainObservation(it.name, it.timetableDestinationName, it.timetableOriginName)
+					},
 				innerBlockInputs =
 					innerTrackBlocks.flatMap { block ->
 						block.ends().map { end -> toBlockInputObservation(block, Util.assertInstanceOf<DynamicRailSemaphore>(end)) }
@@ -883,6 +901,61 @@ class ShuntingLoop(
 	fun signalStopped() {
 		simActive = false
 	}
+
+	/**
+	 * The hold table (Issue #1483, ADR part 2 §2.5): evaluated in [iteration] after `expireStaleReservations`
+	 * and before the tick's observation is published, and read by clause (c) of [hasActionableWork]. Set it
+	 * before `context.run()`; `null` (no hold port) holds nothing. Read on the simulation thread only.
+	 */
+	var holdEvaluator: TrainHoldEvaluator? = null
+
+	/** Clause (c) of [hasActionableWork] (ADR part 1b O4): whether a held train has no route ahead. */
+	private fun heldWithoutRoute(): Boolean = holdEvaluator?.hasHeldTrainWithoutRoute() == true
+
+	/**
+	 * Whether some train has work that only a dispatcher command can move on (Issue #1485, the predicate of
+	 * the watchdog's idle-work trigger; traffic-simulation-expert ruling R3). True when any of these holds:
+	 *
+	 * - (a) a queued train could be admitted: the queue is not empty and fewer trains than the station
+	 *   capacity are approved, so an `approve_train` would pass the capacity gate of [approveQueuedTrain]
+	 *   (a queue full to capacity is a correct wait);
+	 * - (b) an approved train that has entered (front section set) and not terminated stands still, not in a
+	 *   station dwell, with the signal ahead within [STANDING_AT_SEPARATOR_TOLERANCE]
+	 *   (`distanceToSignalAhead() <= tolerance`, the test of [isStandingAwaitingExtension]); the code reads
+	 *   neither the signal's aspect nor a route, so a train held at a signal that shows free counts too;
+	 * - (c) a held train has no route ahead ([heldWithoutRoute], the hold table of [holdEvaluator]);
+	 * - (d) an InOut refuses a train's entry ([hasRefusedEntry], Issue #1457).
+	 *
+	 * Reads only kernel state that the simulation thread owns, so the verdict replays. **Simulation thread
+	 * only**, at the control step. `false` while the loop is not active ([isSimActive]): before its start and
+	 * after its end or stop nothing is actionable (and the InOut workers may not exist yet).
+	 */
+	fun hasActionableWork(): Boolean =
+		simActive &&
+			(
+				canAdmitQueuedTrain() ||
+					approwedTrains.any(::isStandingAtStopSignal) ||
+					heldWithoutRoute() ||
+					hasRefusedEntry()
+			)
+
+	/** Clause (a) of [hasActionableWork]: a queued train would pass the capacity gate. */
+	private fun canAdmitQueuedTrain(): Boolean = unapprowedTrains.isNotEmpty() && approwedTrains.size < stationCapacity
+
+	/**
+	 * Clause (b) of [hasActionableWork]: [train] has a front section, is not terminated, has velocity 0, is in no
+	 * station dwell and has `distanceToSignalAhead() <= STANDING_AT_SEPARATOR_TOLERANCE`. It does not read the
+	 * aspect or the route. Known limit: it over-counts a train standing before a signal that shows free.
+	 */
+	private fun isStandingAtStopSignal(train: Train): Boolean =
+		train.frontSection != null &&
+			!train.terminated() &&
+			train.getVelocity() == 0.0 &&
+			!train.isStationDwelling &&
+			train.distanceToSignalAhead() <= STANDING_AT_SEPARATOR_TOLERANCE
+
+	/** Clause (d) of [hasActionableWork]: some InOut worker refuses a train's entry (Issue #1457). */
+	internal fun hasRefusedEntry(): Boolean = env.getInOuts().any { env.getWorkerFor(it).refusedEntry != null }
 
 	/**
 	 * Public entry point for the SP0.9 applier to approve a queued train.

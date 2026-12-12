@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
@@ -47,10 +48,10 @@ internal fun adapter(
 	sinkHolder: SinkHolder = SinkHolder(),
 	cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 	circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker(),
-	counter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE
+	counter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE,
+	emergencyQueue: EmergencyCommandQueue? = null,
+	agentFactory: KoogAgentFactory = mockk<KoogAgentFactory>().also { coEvery { it.createAgent(any()) } returns koogAgent }
 ): KoogAgentPlanAdapter {
-	val agentFactory = mockk<KoogAgentFactory>()
-	coEvery { agentFactory.createAgent(any()) } returns koogAgent
 	val context = mockk<DefaultSimulationContext>()
 	return KoogAgentPlanAdapter(
 		agentFactory,
@@ -61,7 +62,8 @@ internal fun adapter(
 		sinkHolder,
 		cycleHistory,
 		circuitBreaker = circuitBreaker,
-		nextSectionOfferCounter = counter
+		nextSectionOfferCounter = counter,
+		emergencyQueue = emergencyQueue
 	)
 }
 
