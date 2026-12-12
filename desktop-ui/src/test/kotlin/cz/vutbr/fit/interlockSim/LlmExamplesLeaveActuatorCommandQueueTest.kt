@@ -88,7 +88,8 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 			"createCervenyUjezdAIExample:${ExampleNames.CERVENY_UJEZD_AI}",
 			"createCervenyUjezdAIGuiExample:${ExampleNames.CERVENY_UJEZD_AI}",
 			"createPrahaHlavniNadraziAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
-			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}"
+			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
+			"createPrahaPeakAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI}"
 		]
 	)
 	@Timeout(value = 60, unit = TimeUnit.SECONDS)
@@ -134,7 +135,8 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 			"createCervenyUjezdAIExample:${ExampleNames.CERVENY_UJEZD_AI}",
 			"createCervenyUjezdAIGuiExample:${ExampleNames.CERVENY_UJEZD_AI}",
 			"createPrahaHlavniNadraziAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
-			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}"
+			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
+			"createPrahaPeakAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI}"
 		]
 	)
 	@Timeout(value = 120, unit = TimeUnit.SECONDS)

@@ -81,13 +81,14 @@ class DenialCodeTableTest {
 			DenialCode.HOLDING_FOR_OWN_EXIT to Row(WAIT, PRE_CHECK, PLAIN),
 			DenialCode.AMBIGUOUS_TARGET to Row(REPLAN, PRE_CHECK, PLAIN),
 			DenialCode.CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN to Row(REPLAN, PRE_CHECK, PLAIN),
-			DenialCode.HOLD_CONFLICTS_WITH_ROUTE to Row(REPLAN, PRE_CHECK, PLAIN)
+			DenialCode.HOLD_CONFLICTS_WITH_ROUTE to Row(REPLAN, PRE_CHECK, PLAIN),
+			DenialCode.TRAIN_DWELLING to Row(WAIT, PRE_CHECK, PLAIN)
 		)
 
 	@Test
 	fun tableCoversEveryCode() {
 		assertThat(DenialCode.entries.toSet(), name = "codes").isEqualTo(table.keys)
-		assertThat(DenialCode.entries.size, name = "code count").isEqualTo(40)
+		assertThat(DenialCode.entries.size, name = "code count").isEqualTo(41)
 	}
 
 	@Test

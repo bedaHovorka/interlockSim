@@ -257,6 +257,30 @@ class ActionValidatorTableTest {
 								)
 						)
 				),
+				// Issue #1590: T1 stands its planned dwell on its station track; nothing beyond sigA before its ready second.
+				RejectionCode.TRAIN_DWELLING to (
+					DispatchAction.RequestRoute("T1", "sigA", "sigB", RouteScope.Section) to
+						obs(
+							trains = listOf(trainView("T1", TrainPhase.RUNNING, destinationInOutName = "B")),
+							activeCount = 1
+						).copy(
+							innerBlockInputs =
+								listOf(
+									BlockInputObservation(
+										blockId = "kA",
+										towardSemaphoreName = "sigA",
+										state = TrackFacility.State.OCCUPIED,
+										ownerTrainId = "T1",
+										isApproachingThisInput = true,
+										pathSetUpTowardThisInput = false,
+										pathAlreadyExtendedBeyond = false,
+										candidateTargets = listOf(CandidateTarget("sigB", SeparatorKind.SEMAPHORE, available = true)),
+										ownerAwaitsPlannedDeparture = true,
+										ownerReadySecond = 120.0
+									)
+								)
+						)
+				),
 				// T1 is HELD at sigA, but fromEndpointName = sigB (wrong origin)
 				RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION to (
 					DispatchAction.RequestRoute("T1", "sigB", "B") to

@@ -536,9 +536,22 @@ data class DispatcherRunSnapshot(
 		 *   (`parentSeq` and `command` `null`). The new key defaults to `null`, so every version 1-23 file still
 		 *   decodes; a replay refuses a version 23 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 25 (Issue #1590), the planned stops of a timetable: [RailwayOutcome] gained
+		 *   [RailwayOutcome.stationTrackUses] (per train the planned and the used station track) and
+		 *   [RailwayOutcome.stationTrackDeviations], and the typed denials gained the code `TRAIN_DWELLING`. Both keys
+		 *   default to `null`, so every version 1-24 file still decodes; a replay refuses a version 24 recording
+		 *   (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 24
+		const val CURRENT_SCHEMA_VERSION: Int = 25
+
+		/**
+		 * Schema version that introduced [RailwayOutcome.stationTrackUses], [RailwayOutcome.stationTrackDeviations] and
+		 * the denial code `TRAIN_DWELLING` (Issue #1590). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS: Int = 25
 
 		/**
 		 * Schema version that introduced [emergencyLatencyBreaches], `TIMEOUT_WITH_EMERGENCY` and the emergency

@@ -27,7 +27,8 @@ import org.junit.jupiter.params.provider.EnumSource
  *
  * Every former [RejectionCode] and [ApplyFailureCode] name except `CONDITION_FAILED` is a [DenialCode] of
  * the same name with the expected stage, and the run JSON's `rejectionsByCode` / `applyFailuresByCode` key
- * sets stay exactly the schema-13 sets minus `CONDITION_FAILED`. Every code new in #1464 is outside both.
+ * sets stay exactly the schema-13 sets minus `CONDITION_FAILED`, plus `TRAIN_DWELLING` (Issue #1590, schema 25). Every
+ * code new in #1464 is outside both.
  */
 @DisplayName("Legacy denial names stay the schema-13 views of DenialCode (Issue #1464)")
 class LegacyDenialNameCompatibilityTest {
@@ -122,7 +123,9 @@ class LegacyDenialNameCompatibilityTest {
 				"NO_ROUTE_HELD",
 				"TRAIN_ON_RESERVED_BLOCK",
 				"DUPLICATE_ACTION_THIS_TICK",
-				"ACTION_LIMIT_EXCEEDED"
+				"ACTION_LIMIT_EXCEEDED",
+				// Issue #1590 (traffic-simulation-expert ruling, decision 6): the one later code with a legacy name.
+				"TRAIN_DWELLING"
 			)
 	}
 }

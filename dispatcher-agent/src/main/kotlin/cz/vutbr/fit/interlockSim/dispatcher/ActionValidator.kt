@@ -516,7 +516,8 @@ class ActionValidator(
 	/**
 	 * Rejects a section-hop (Signal) target that is not listed one section ahead of the origin for
 	 * this train, or (Issue #1461) one that does not lead toward its own exit while its NEXT SECTION
-	 * pick does — the [RejectionCode.TARGET_NOT_NEXT_SECTION] / `TARGET_NOT_TOWARD_OWN_EXIT` twin of
+	 * pick does, or (Issue #1590) any target while the train still awaits its planned departure
+	 * ([RejectionCode.TRAIN_DWELLING]) — the [RejectionCode.TARGET_NOT_NEXT_SECTION] / `TARGET_NOT_TOWARD_OWN_EXIT` twin of
 	 * the live check in
 	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.tools.RequestRouteTool.execute] (Issue #1378). Both
 	 * call the same rule, [NextSectionTargets], over the observation's inner and outer block inputs,

@@ -140,6 +140,8 @@ internal class TrainWaitAccounting(
 				closeStanding(event.trainId, event.time)
 				onNetwork -= event.trainId
 			}
+			// Issue #1590: a planned stop is no wait for the dispatcher.
+			is TrainJourneyEvent.StoodOnStationTrack -> Unit
 		}
 	}
 
