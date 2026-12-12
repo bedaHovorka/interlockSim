@@ -240,6 +240,12 @@ class ShuntingLoop(
 	 */
 	@kotlin.concurrent.Volatile
 	private var approwedTrains: List<Train> = emptyList()
+
+	/**
+	 * Issue #1627: the queued trains whose `approve_train` the capacity gate of [approveQueuedTrain] refused and that
+	 * are not approved yet: each one's refused-entry wait is open. Only a record; nothing re-issues the approval.
+	 */
+	private val capacityRefusedTrains: MutableSet<String> = mutableSetOf()
 	private val generator: InnerGenerator = InnerGenerator(context, seed, maxTrains)
 	private val innerTrackBlocks: MutableList<DynamicTrackBlock> = mutableListOf()
 
@@ -984,18 +990,27 @@ class ShuntingLoop(
 		// admit more trains than the station has physical tracks (stationCapacity). The
 		// rule-based path never hits this branch: it produces exactly `cap - approvedCount`
 		// ApproveTrain decisions per cycle. Refusing here is a safe, idempotent no-op — the
-		// train stays queued and is admitted on a later tick once a slot frees (terminated
-		// trains are pruned from approwedTrains at the start of each iteration). Enforces the
-		// capacity invariant documented on getMaxConcurrentTrains.
+		// train stays queued until the dispatcher asks again once a slot frees (terminated
+		// trains are pruned from approwedTrains at the start of each iteration); the kernel never
+		// re-issues the refused approval by itself (Issue #1627). Enforces the capacity invariant
+		// documented on getMaxConcurrentTrains.
 		if (approwedTrains.size >= stationCapacity) {
-			logger.warn {
-				"approveQueuedTrain: refusing to admit '$trainId' — $stationCapacity train(s) " +
-					"already approved (station capacity reached); train stays queued"
+			// Issue #1627: a refused entry is a normal retry, not an error: INFO once per wait, no WARN.
+			if (capacityRefusedTrains.add(trainId)) {
+				logger.info {
+					"approveQueuedTrain: refused entry of '$trainId' at t=${currentSimulationTime()} — " +
+						"$stationCapacity train(s) already approved (station capacity reached); the train stays " +
+						"queued until the dispatcher asks again"
+				}
+				emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitStarted(trainId, currentSimulationTime()))
 			}
 			return
 		}
 		unapprowedTrains.remove(train)
 		approwedTrains = approwedTrains + train
+		if (capacityRefusedTrains.remove(trainId)) {
+			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitEnded(trainId, currentSimulationTime()))
+		}
 		activate(train)
 	}
 

@@ -91,6 +91,9 @@ data class ReplayOutcome(
 				"routeRenewals" to record.routeRenewals.toString(),
 				"maxRenewalsOfOneRoute" to record.maxRenewalsOfOneRoute.toString(),
 				"longestRenewedRouteUnenteredSeconds" to record.longestRenewedRouteUnenteredSeconds.toString(),
+				// Issue #1627: the refused-entry waits replay byte-equal too.
+				"refusedEntryWaits" to record.refusedEntryWaits.toString(),
+				"longestRefusedEntryWaitSeconds" to record.longestRefusedEntryWaitSeconds.toString(),
 				"classification" to record.classification.name,
 				"endTime" to record.endTime.toString(),
 				"endTimeReached" to record.endTimeReached.toString()

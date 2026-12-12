@@ -615,16 +615,40 @@ open class MultiTrainLoop(
 			}
 		when (outcome) {
 			EntryAttemptOutcome.Reserved -> {
-				waitingTrains.remove(train)
+				endRefusedEntryWait(train)
 				startedTrains.add(train)
 				logger.info { "MultiTrainLoop: starting ${train.name}" }
 				Process.activate(train)
 			}
-			EntryAttemptOutcome.Retry -> if (train !in waitingTrains) waitingTrains.addLast(train)
+			EntryAttemptOutcome.Retry -> if (train !in waitingTrains) startRefusedEntryWait(train, entry)
 			is EntryAttemptOutcome.Failed -> {
-				waitingTrains.remove(train)
+				endRefusedEntryWait(train)
 				retireRefusedTrain(train, outcome.failure)
 			}
+		}
+	}
+
+	/**
+	 * Issue #1627: the first retryable refusal of [train]'s entry starts its wait. A refused entry is a normal
+	 * retry, not an error: logged once per wait at INFO and announced to the run end as a wait; the retries of
+	 * the wait log nothing more above DEBUG.
+	 */
+	private fun startRefusedEntryWait(
+		train: Train,
+		entry: TrainEntry
+	) {
+		waitingTrains.addLast(train)
+		logger.info {
+			"MultiTrainLoop: refused entry of ${train.name} (${entry.spec.inName} -> ${entry.spec.outName}) " +
+				"at t=${time()}; the train waits for a release and is tried again"
+		}
+		emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitStarted(train.name, time()))
+	}
+
+	/** Issue #1627: ends the refused-entry wait of [train], if it has one, by its grant or its loop giving it up. */
+	private fun endRefusedEntryWait(train: Train) {
+		if (waitingTrains.remove(train)) {
+			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitEnded(train.name, time()))
 		}
 	}
 

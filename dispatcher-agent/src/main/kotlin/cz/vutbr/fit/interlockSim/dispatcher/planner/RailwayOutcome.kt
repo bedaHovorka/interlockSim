@@ -136,6 +136,14 @@ import kotlinx.serialization.Serializable
  * @property longestRenewedRouteUnenteredSeconds The longest time, in simulated seconds, a renewed route stayed set
  *   while its train had not entered it: seen at its renewals, when it was freed, and at the run end for a live route.
  *
+ * The refused-entry waits (schema version 26, Issue #1627) are `null` in older files: *not measured*. A refused entry
+ * is a normal retry, not an error: it is counted here and in no error count.
+ *
+ * @property refusedEntryWaits Refused-entry waits in the run (`RunRecord.refusedEntryWaits`): one per wait of a train
+ *   whose entry was refused for a reason that can pass (a blocked route, a capacity gate, a stale origin).
+ * @property longestRefusedEntryWaitSeconds The longest refused-entry wait, in simulated seconds from its first refusal
+ *   to its end; a wait still open at the run end counts up to it.
+ *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
  */
@@ -172,7 +180,9 @@ data class RailwayOutcome(
 	val refusedEntriesAtRunEnd: List<RefusedEntryOutcome>? = null,
 	val routeRenewals: Long? = null,
 	val maxRenewalsOfOneRoute: Long? = null,
-	val longestRenewedRouteUnenteredSeconds: Double? = null
+	val longestRenewedRouteUnenteredSeconds: Double? = null,
+	val refusedEntryWaits: Long? = null,
+	val longestRefusedEntryWaitSeconds: Double? = null
 ) {
 	companion object {
 		/**

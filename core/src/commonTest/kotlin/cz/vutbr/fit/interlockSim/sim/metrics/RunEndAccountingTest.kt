@@ -291,6 +291,55 @@ class RunEndAccountingTest {
 		assertThat(summary().refusedEntriesAtRunEnd).isEqualTo(listOf(refused))
 	}
 
+	/**
+	 * Issue #1627: a refused entry is a retry, not an error. The run end counts each refused-entry wait once,
+	 * from its first refusal, and keeps the longest one; a wait still open at the run end counts up to it.
+	 */
+	@Test
+	fun `refused-entry waits are counted once each with the longest wait`() {
+		wait("T1", startedAt = 10.0, endedAt = 25.0)
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted("T2", 30.0))
+		// A second refusal of the same running wait starts nothing new.
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted("T2", 40.0))
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitEnded("T2", 50.0))
+		// The wait of T2 ended; its refusals have no failed-reservation count of their own.
+		assertThat(summary().failedReservations, "a wait is no failed reservation").isEqualTo(0)
+
+		assertThat(summary().refusedEntryWaits).isEqualTo(2)
+		assertThat(summary().longestRefusedEntryWaitSeconds).isEqualTo(20.0)
+	}
+
+	@Test
+	fun `a refused-entry wait still open at the run end counts up to the run end`() {
+		wait("T1", startedAt = 0.0, endedAt = 5.0)
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted("T2", 500.0))
+		assertThat(summary().longestRefusedEntryWaitSeconds, "an open wait is not sampled before the run end")
+			.isEqualTo(5.0)
+
+		accounting.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0))
+
+		assertThat(summary().refusedEntryWaits).isEqualTo(2)
+		assertThat(summary().longestRefusedEntryWaitSeconds).isEqualTo(101.0)
+	}
+
+	@Test
+	fun `a run without a refused entry records no wait`() {
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitEnded("T1", 5.0))
+		accounting.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0))
+
+		assertThat(summary().refusedEntryWaits).isEqualTo(0)
+		assertThat(summary().longestRefusedEntryWaitSeconds).isEqualTo(0.0)
+	}
+
+	private fun wait(
+		train: String,
+		startedAt: Double,
+		endedAt: Double
+	) {
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted(train, startedAt))
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitEnded(train, endedAt))
+	}
+
 	@Test
 	fun `every admitted train exited by the end time is a natural completion`() {
 		queue("T1")

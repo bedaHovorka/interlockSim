@@ -68,6 +68,11 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  * @property maxRenewalsOfOneRoute The largest number of renewals one route reached so far (Issue #1589).
  * @property longestRenewedRouteUnenteredSeconds The longest time a renewed route stayed set while its train had not
  *   entered it (Issue #1589); a route still live counts up to the run end, once the run ended.
+ * @property refusedEntryWaits Refused-entry waits so far (Issue #1627): one per wait of a train whose entry was
+ *   refused for a reason that can pass, counted at its first refusal. A retry, not an error: no failed-reservation
+ *   or entry-failure count of its own.
+ * @property longestRefusedEntryWaitSeconds The longest refused-entry wait so far, in simulated seconds from its first
+ *   refusal (Issue #1627); a wait still open counts up to the run end, once the run ended.
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEndSummary(
@@ -101,7 +106,9 @@ data class RunEndSummary(
 	val requestExpiryActs: Int = 0,
 	val routeRenewals: Int = 0,
 	val maxRenewalsOfOneRoute: Int = 0,
-	val longestRenewedRouteUnenteredSeconds: Double = 0.0
+	val longestRenewedRouteUnenteredSeconds: Double = 0.0,
+	val refusedEntryWaits: Int = 0,
+	val longestRefusedEntryWaitSeconds: Double = 0.0
 )
 
 /**

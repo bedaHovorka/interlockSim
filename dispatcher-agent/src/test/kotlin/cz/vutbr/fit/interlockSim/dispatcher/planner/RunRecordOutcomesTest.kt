@@ -91,7 +91,10 @@ class RunRecordOutcomesTest {
 				// Issue #1589 (schema version 25): a run without a renewal records zeros.
 				routeRenewals = 0L,
 				maxRenewalsOfOneRoute = 0L,
-				longestRenewedRouteUnenteredSeconds = 0.0
+				longestRenewedRouteUnenteredSeconds = 0.0,
+				// Issue #1627 (schema version 26): a run without a refused entry records zeros.
+				refusedEntryWaits = 0L,
+				longestRefusedEntryWaitSeconds = 0.0
 			)
 		)
 	}
