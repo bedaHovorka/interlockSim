@@ -16,6 +16,11 @@ import assertk.assertions.isFalse
 import assertk.assertions.isNotInstanceOf
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
+import cz.vutbr.fit.interlockSim.command.InlineCycle
+import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -25,8 +30,13 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.core.TrackOccupant
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteIds
+import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteRenewal
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import cz.vutbr.fit.interlockSim.testutil.cellsOfType
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
@@ -259,6 +269,49 @@ class RouteRenewalRestartsExpiryClocksTest : ReservationExpiryTestBase() {
 		assertThat(expiredEvents().isNotEmpty(), name = "the expiry acted").isTrue()
 		assertThat(registry.heldRoutes()).isEmpty()
 		assertThat(renewal.live).isFalse()
+		assertThat(clocks.floor(TRAIN)).isNull()
+	}
+
+	/**
+	 * The owner row through the whole inline pipeline (traffic-simulation-expert ruling on #1589, option B): a
+	 * `renew_route` of a live route whose owner the snapshot shows neither active nor queued is refused
+	 * `TRAIN_ALREADY_EXITED` at N, so nothing reaches the port: no renewal is counted and no clock restarts.
+	 */
+	@Test
+	fun `a renew_route of a route whose owner is no longer in the run changes no clock`() {
+		lateinit var cycle: InlineCycle
+		atSimTimes(
+			0.0 to { assertReservationSuccess(service.reservePath(TRAIN, inOutNamed("A"), inOutNamed("B"))) },
+			RENEW_AT to {
+				val routes =
+					registry.heldRoutes().map {
+						RouteReading(RouteIds.format(it.id), it.trainId, "A", "B", listOf("x"), entered = false)
+					}
+				val planning =
+					DispatchLoopSnapshot(
+						queuedTrains = emptyList(),
+						innerBlockInputs = emptyList(),
+						outerBlockInputs = emptyList(),
+						tick = 3L,
+						snapshot = SimulationSnapshot(RENEW_AT, emptyList(), emptyList(), emptyList(), emptyList(), routes = routes)
+					)
+				cycle =
+					InlineCommandPipeline(RouteTable.EMPTY, NetworkCommandExecutor(port, {})).run(
+						planning,
+						listOf(HighLevelCommand.RenewRoute(routeIdOf(TRAIN))),
+						ActionAuthor.LLM,
+						cycleId = 1L
+					)
+			}
+		)
+
+		assertThat(
+			cycle.refusals
+				.single()
+				.denial.code
+		).isEqualTo(DenialCode.TRAIN_ALREADY_EXITED)
+		assertThat(cycle.commits).isEmpty()
+		assertThat(registry.heldRoutes().single().renewals).isEqualTo(0)
 		assertThat(clocks.floor(TRAIN)).isNull()
 	}
 
