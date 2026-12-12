@@ -29,9 +29,10 @@ import cz.vutbr.fit.interlockSim.util.switchesByStableName
 /**
  * Builds the frozen [RouteTable] of one simulation context (Issue #1471).
  *
- * Runs on the simulation thread, by an explicit call, once per context, before the routing thread
- * starts (the publication contract on [RouteTable]); it walks the thread-confined [navigator]. No
- * production path calls it yet: the translator of #1439 owns the call.
+ * Runs at wiring, on the thread that builds the context, by an explicit call, once per context, before
+ * `run()` and before any dispatcher or routing thread starts (the publication contract on [RouteTable]);
+ * it walks the thread-confined [navigator] and warms its route cache. Never in a kDisco process or a
+ * control step. Production reaches it only through the public entry [buildRouteTable] (Issue #1588).
  *
  * - Elementary pairs come from [ElementaryRouteEnumerator], the walk the conflicting-routes table
  *   reads, so each entry's `routeKey` equals a `TableRoute.key`. A pair is tabled when its search

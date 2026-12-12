@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -60,7 +61,8 @@ class RoutedStampTruthTest {
 		semiAutoApprover = approver,
 		actionOutcomeSink = { fixture.actionOutcomes += it },
 		snapshotSource = fixture::published,
-		routed = fixture.pipeline
+		routed = fixture.pipeline,
+		routeTable = RouteTable.EMPTY
 	)
 
 	private fun admit(train: String): Pair<LowLevelCommand, RoutedDecision> =

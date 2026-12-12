@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -82,7 +83,12 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 		context.getInOuts()
 		val loop = ShuntingLoop(context, END_TIME)
 		val lockStep = RoutedLockStep()
-		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, hooks = lockStep.hooks)
+		val pipeline =
+			RoutedPipeline(
+				snapshotSource = loop::latestDispatchLoopSnapshot,
+				hooks = lockStep.hooks,
+				routeTable = RouteTable.EMPTY
+			)
 		val correlationMap = CommandCorrelationMap()
 		val oldQueue = ActuatorCommandQueue(correlationMap = correlationMap)
 		val run = RoutedRun(context, loop, pipeline, oldQueue, correlationMap, CopyOnWriteArrayList())
@@ -104,7 +110,8 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 			correlationMap = run.correlationMap,
 			actionOutcomeSink = { run.outcomes += it },
 			snapshotSource = run.loop::latestDispatchLoopSnapshot,
-			routed = run.pipeline
+			routed = run.pipeline,
+			routeTable = RouteTable.EMPTY
 		)
 
 	private fun newDriver(

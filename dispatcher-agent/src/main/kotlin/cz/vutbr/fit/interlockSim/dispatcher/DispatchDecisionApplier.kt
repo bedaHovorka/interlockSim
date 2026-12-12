@@ -121,7 +121,8 @@ import java.util.concurrent.atomic.AtomicLong
  * val queue          = ActuatorCommandQueue()
  * val networkActuator = DefaultNetworkActuatorPort(context)
  * val loop           = ShuntingLoop(context, endTime)
- * val applier        = DispatchDecisionApplier(queue, networkActuator, loop::approveQueuedTrain)
+ * val applier        = DispatchDecisionApplier(queue, networkActuator, loop::approveQueuedTrain,
+ *     routeTable = RouteTable.EMPTY) // a rule-based arm; an arm that can hold passes buildRouteTable(context)
  * loop.controlStepListener = applier
  * context.run()
  * ```
@@ -129,8 +130,9 @@ import java.util.concurrent.atomic.AtomicLong
  * To hold trains, build the arm's executor and hold port with the shared factory, which makes the hold port the
  * loop's hold evaluator (Issues #1483, #1582):
  * ```kotlin
+ * val table = buildRouteTable(context) // at wiring, before run()
  * val execution = armCommandExecution(
- *     context, RouteTable.EMPTY, networkActuator,
+ *     context, table, networkActuator,
  *     ArmLoopHooks(
  *         admitTrain = loop::approveQueuedTrain,
  *         approvedTrains = loop::getApprovedTrains,
@@ -140,7 +142,7 @@ import java.util.concurrent.atomic.AtomicLong
  *     idleWatchdogStepArmed = false
  * )
  * val applier = DispatchDecisionApplier(queue, networkActuator, loop::approveQueuedTrain,
- *     commandExecution = execution)
+ *     commandExecution = execution, routeTable = table)
  * ```
  *
  * @param queue             Where the decisions to apply come from, drained on each control step: the
@@ -296,10 +298,11 @@ class DispatchDecisionApplier(
 	 */
 	private val actionOutcomeSink: ActionOutcomeSink? = null,
 	/**
-	 * The #1471 route table the translator reads (Issue #1480). Only V2 commands read it; no producer of
-	 * this applier writes one yet, so the empty table is the default.
+	 * The #1471 route table the translator reads (Issue #1480). Only V2 commands read it. No default (Issue #1588,
+	 * owner ruling R44): an arm that can send a V2 command or a hold passes the table built at wiring
+	 * (`buildRouteTable`), a rule-based arm the empty table.
 	 */
-	routeTable: RouteTable = RouteTable.EMPTY,
+	routeTable: RouteTable,
 	/**
 	 * The tick's published planning snapshot, read on the simulation thread at the drain (Issue #1480):
 	 * `ShuntingLoop.latestDispatchLoopSnapshot` in production. Its tick is N = D of every command. The empty

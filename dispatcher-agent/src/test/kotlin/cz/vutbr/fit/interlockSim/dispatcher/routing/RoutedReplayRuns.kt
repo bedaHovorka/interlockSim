@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
@@ -70,10 +71,13 @@ class RoutedReplayRuns(
 		recorder: DispatcherRunRecorder? = null
 	): CommandStreamRecording {
 		val (context, loop) = newLoop(endTime)
-		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, hooks = lockStep.hooks)
+		// Issue #1588: the table built at wiring, as the LLM arm builds it, before the routing thread starts.
+		val table = buildRouteTable(context)
+		val pipeline =
+			RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = table, hooks = lockStep.hooks)
 		val capture = CommandStreamCapture(context, pipeline, runningHeader(), endTime.toDouble())
 		val oldQueue = ActuatorCommandQueue()
-		val applier = applier(context, loop, oldQueue, pipeline, capture, recorder)
+		val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		val signal = DefaultSnapshotSignal()
 		val driver = recordingDriver(loop, pipeline, oldQueue, lockStep, perception, signal)
@@ -89,10 +93,12 @@ class RoutedReplayRuns(
 	): ReplayVerdict {
 		recording.header.firstMismatch(running)?.let { return ReplayVerdict.Refused(it) }
 		val (context, loop) = newLoop(recording.requestedEndTime.toLong())
-		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot)
+		// Issue #1588: one table for the replay's pipeline and its feeder, built at wiring as the LLM arm builds it.
+		val table = buildRouteTable(context)
+		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = table)
 		val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
-		val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, capture)
-		val feeder = RoutedReplayFeeder(recording, pipeline, RouteTable.EMPTY, capture.log::nameOf)
+		val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, table, capture)
+		val feeder = RoutedReplayFeeder(recording, pipeline, table, capture.log::nameOf)
 		wireReplaySteps(context, loop, feeder, applier)
 		context.setMainProcess(loop)
 		context.run()
@@ -207,6 +213,7 @@ class RoutedReplayRuns(
 		loop: ShuntingLoop,
 		oldQueue: ActuatorCommandQueue,
 		pipeline: RoutedPipeline,
+		routeTable: RouteTable,
 		capture: CommandStreamCapture,
 		recorder: DispatcherRunRecorder? = null
 	): DispatchDecisionApplier =
@@ -221,6 +228,7 @@ class RoutedReplayRuns(
 			snapshotSource = loop::latestDispatchLoopSnapshot,
 			commitObserver = capture::onCommit,
 			actionOutcomeSink = recorder?.let { sink -> ActionOutcomeSink { sink.onActionOutcome(it) } },
+			routeTable = routeTable,
 			routed = pipeline
 		)
 

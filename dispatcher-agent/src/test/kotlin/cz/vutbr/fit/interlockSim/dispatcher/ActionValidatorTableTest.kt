@@ -73,7 +73,8 @@ class ActionValidatorTableTest {
 			ActionValidator(
 				validEndpointNames = VALID_ENDPOINTS,
 				blockIds = BLOCK_IDS,
-				inOutNames = IN_OUT_NAMES
+				inOutNames = IN_OUT_NAMES,
+				routeTable = RouteTable.EMPTY
 			)
 
 		// ── Observation builder helpers ────────────────────────────────────────
@@ -403,7 +404,8 @@ class ActionValidatorTableTest {
 				ActionValidator(
 					validEndpointNames = VALID_ENDPOINTS,
 					blockIds = BLOCK_IDS,
-					maxActionsPerTick = 1
+					maxActionsPerTick = 1,
+					routeTable = RouteTable.EMPTY
 				)
 			} else {
 				VALIDATOR

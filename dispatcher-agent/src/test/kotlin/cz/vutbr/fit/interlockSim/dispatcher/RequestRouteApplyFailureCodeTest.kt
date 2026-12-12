@@ -36,6 +36,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
@@ -97,7 +98,8 @@ class RequestRouteApplyFailureCodeTest {
 				queue = queue,
 				networkActuator = networkActuator,
 				onApproveTrain = {},
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 		return queue to applier
 	}
@@ -193,7 +195,8 @@ class RequestRouteApplyFailureCodeTest {
 				networkActuator = networkActuator,
 				onApproveTrain = {},
 				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
@@ -221,7 +224,8 @@ class RequestRouteApplyFailureCodeTest {
 				networkActuator = networkActuator,
 				onApproveTrain = {},
 				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
@@ -248,7 +252,8 @@ class RequestRouteApplyFailureCodeTest {
 				networkActuator = networkActuator,
 				onApproveTrain = {},
 				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
@@ -275,7 +280,8 @@ class RequestRouteApplyFailureCodeTest {
 				networkActuator = networkActuator,
 				onApproveTrain = {},
 				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
@@ -402,7 +408,8 @@ class RequestRouteApplyFailureCodeTest {
 				networkActuator = networkActuator,
 				onApproveTrain = {},
 				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
@@ -445,7 +452,8 @@ class RequestRouteApplyFailureCodeTest {
 				onApproveTrain = {},
 				correlationMap = correlationMap,
 				outcomeSink = outcomeChannel,
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
@@ -491,7 +499,8 @@ class RequestRouteApplyFailureCodeTest {
 				networkActuator = networkActuator,
 				onApproveTrain = {},
 				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
@@ -525,7 +534,8 @@ class RequestRouteApplyFailureCodeTest {
 				networkActuator = networkActuator,
 				onApproveTrain = {},
 				onDecisionApplied = { decisionAppliedCount++ },
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doB1")), ActionAuthor.LLM)
@@ -569,7 +579,8 @@ class RequestRouteApplyFailureCodeTest {
 				onApproveTrain = {},
 				correlationMap = correlationMap,
 				outcomeSink = outcomeChannel,
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", from, to)), ActionAuthor.LLM)

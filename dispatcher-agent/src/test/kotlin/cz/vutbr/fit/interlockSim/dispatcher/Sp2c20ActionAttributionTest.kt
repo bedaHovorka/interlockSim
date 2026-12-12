@@ -32,6 +32,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
@@ -400,7 +401,8 @@ class Sp2c20ActionAttributionTest {
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = {},
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			// Clear any log events from setup
@@ -432,7 +434,8 @@ class Sp2c20ActionAttributionTest {
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = {},
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
@@ -450,8 +453,9 @@ class Sp2c20ActionAttributionTest {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = mockk(relaxed = true),
-					onApproveTrain = {}
+					onApproveTrain = {},
 					// actionOutcomeSink = null (default)
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
@@ -477,7 +481,8 @@ class Sp2c20ActionAttributionTest {
 					networkActuator = mockk(relaxed = true),
 					onApproveTrain = {},
 					correlationMap = correlationMap,
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
@@ -510,7 +515,8 @@ class Sp2c20ActionAttributionTest {
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = {},
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)

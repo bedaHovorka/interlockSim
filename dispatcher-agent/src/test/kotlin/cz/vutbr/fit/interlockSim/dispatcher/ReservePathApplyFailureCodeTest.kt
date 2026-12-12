@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
@@ -89,7 +90,8 @@ class ReservePathApplyFailureCodeTest {
 					ActionOutcomeSink { outcome ->
 						outcomes.add(outcome)
 						recorder.onActionOutcome(outcome)
-					}
+					},
+				routeTable = RouteTable.EMPTY
 			)
 
 		// Production order: the silent non-idle cycle's tick is reported inside plan() before

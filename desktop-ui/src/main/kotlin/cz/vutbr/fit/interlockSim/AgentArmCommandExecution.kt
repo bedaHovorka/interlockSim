@@ -28,19 +28,21 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
  * control step in the idle-work step (the LLM arm and its replay); the planner-less arms (console and GUI) do not,
  * so their hold port gets the hold clock.
  *
- * Open point: the hold port gets `RouteTable.EMPTY` until the hold producer (SP9 (b), #1484) supplies a table;
- * until then a give-way hold is refused at D unless its point is the end of one of X's live routes or lies
- * between two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.ports.forTrainWillPass]).
+ * [routeTable] is the arm's table ([armRouteTableOf], Issue #1588): the table built at wiring on the LLM arm and its
+ * replay, [RouteTable.EMPTY] on the planner-less arm, where a give-way hold is refused at D unless its point is the
+ * end of one of X's live routes or lies between two blocks of one
+ * ([forTrainWillPass][cz.vutbr.fit.interlockSim.ports.forTrainWillPass]).
  */
 internal fun agentArmCommandExecution(
 	context: SimulationContext,
 	loop: ShuntingLoop,
 	actuatorPort: NetworkActuatorPort,
+	routeTable: RouteTable,
 	idleWatchdogStepArmed: Boolean
 ): ArmCommandExecution =
 	armCommandExecution(
 		env = context,
-		routeTable = RouteTable.EMPTY,
+		routeTable = routeTable,
 		actuator = actuatorPort,
 		loop =
 			ArmLoopHooks(
