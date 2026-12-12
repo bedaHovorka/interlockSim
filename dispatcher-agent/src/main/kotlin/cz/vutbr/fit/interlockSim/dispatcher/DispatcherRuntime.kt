@@ -36,9 +36,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   ([RoutedPipeline.endRun]), then cancel the driver's coroutine, which interrupts an LLM call in flight. The
  *   routing thread is closed by the bracket when the driver thread unwinds. A stop that comes before [start] is
  *   not lost: the start then runs no thread. Idempotent and safe from any thread.
- * - **Barrier** (the lock-stepped rule-based arm): whenever the driver thread ends, or the runtime stops, the
- *   control-step barrier opens for the rest of the run, so a dead driver never leaves the simulation thread waiting
- *   in it.
+ * - **Barrier** (the lock-stepped rule-based arm): the control step waits in [awaitControlStep]. Whenever the
+ *   driver thread ends, or the runtime stops, the barrier opens for the rest of the run, so a dead driver never
+ *   leaves the simulation thread waiting in it; a control step of a runtime that was never started fails at once
+ *   instead of waiting for a thread that does not exist.
  *
  * Bound `scoped` per simulation context in `dispatcherAgentModule`, never `single` (#1317), with an `onClose` that
  * stops it as a backstop. The wiring layer creates it eagerly and publishes it; hosts read it with
@@ -55,6 +56,8 @@ class DispatcherRuntime(
 	private var driverAction: (suspend () -> Unit)? = null
 	private var routed: RoutedPipeline? = null
 	private var controlStepBarrier: Semaphore? = null
+
+	@Volatile
 	private var started = false
 	private var stopped = false
 	private var driverJob: Job? = null
@@ -105,6 +108,23 @@ class DispatcherRuntime(
 				installed
 			}
 		threadFactory(DRIVER_THREAD_NAME, Runnable { runDriver(action) }).start()
+	}
+
+	/**
+	 * The lock-step wait of the control step (simulation thread, Issue #907): waits until the driver has posted
+	 * this tick's cycle, or until the barrier opened for good because the driver thread ended or the runtime
+	 * stopped. Without a barrier it returns at once.
+	 *
+	 * @throws IllegalStateException when a barrier is installed and the runtime was never started: no thread could
+	 *   ever release it, so the wait would never end. A host must start the runtime before `run()`.
+	 */
+	fun awaitControlStep() {
+		val barrier = controlStepBarrier ?: return
+		check(started) {
+			"The dispatcher runtime of this context was not started before run(): its lock-stepped control step " +
+				"would wait forever. Run the context inside runWithDispatcher(scope.dispatcherRuntimeOrNull())."
+		}
+		barrier.acquireUninterruptibly()
 	}
 
 	/**

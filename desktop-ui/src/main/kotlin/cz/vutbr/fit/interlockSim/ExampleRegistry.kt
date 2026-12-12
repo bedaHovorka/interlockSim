@@ -1140,13 +1140,19 @@ class ExampleRegistry {
 		// decisions are in the queue when onControlStep() runs.
 		val barrierSemaphore = if (barrierControlStep) Semaphore(0) else null
 
+		// Issue #1585: the context's dispatcher runtime, created here (eagerly, on the wiring thread) and published
+		// for the hosts. Its own flag is the driver loop's liveness: the loop's flag is down until the main process
+		// starts, and the host starts the runtime before `run()`.
+		val runtime = context.scope.get<DispatcherRuntime>()
+
 		val dispatchStep =
 			ControlStepListener {
 				driverSignal.signal()
 				// Issue #907: when barrierControlStep is true, block until the driver has posted its
 				// decisions for this tick before draining the queue. This is the same lock-step
 				// ordering the determinism-test runner uses (RuleBasedDispatcherDeterminismRunner:206-211).
-				barrierSemaphore?.acquireUninterruptibly()
+				// Issue #1585: through the runtime, which fails this step at once if no host started it.
+				runtime.awaitControlStep()
 				// Issue #1482: a replay posts the recording's batches of this tick before the drain.
 				replayFeeder?.feed(loop.latestDispatchLoopSnapshot())
 				withDispatcherModeSampled(capture) { applier.onControlStep() }
@@ -1165,10 +1171,6 @@ class ExampleRegistry {
 		// logs each failure, survives transient ones, and gives up loudly on a persistent one.
 		// Installed in the context's own AgentDriverLoopHolder so the end-of-run summary reports its
 		// counters. Never Scope.declare it: a declared instance leaks to later contexts (Issue #1317).
-		// Issue #1585: the context's dispatcher runtime, created here (eagerly, on the wiring thread) and published
-		// for the hosts. Its own flag is the driver loop's liveness: the loop's flag is down until the main process
-		// starts, and the host starts the runtime before `run()`.
-		val runtime = context.scope.get<DispatcherRuntime>()
 		val driverLoop =
 			AgentDriverLoop(
 				isActive = runtime::isActive,
