@@ -129,10 +129,13 @@ import java.util.concurrent.atomic.AtomicLong
  * ```kotlin
  * val execution = armCommandExecution(
  *     context, RouteTable.EMPTY, networkActuator,
- *     admitTrain = loop::approveQueuedTrain,
- *     approvedTrains = loop::getApprovedTrains,
- *     snapshotSource = loop::latestDispatchLoopSnapshot,
- *     installHoldEvaluator = { loop.holdEvaluator = it }
+ *     ArmLoopHooks(
+ *         admitTrain = loop::approveQueuedTrain,
+ *         approvedTrains = loop::getApprovedTrains,
+ *         snapshotSource = loop::latestDispatchLoopSnapshot,
+ *         installHoldEvaluator = { loop.holdEvaluator = it }
+ *     ),
+ *     idleWatchdogStepArmed = false
  * )
  * val applier = DispatchDecisionApplier(queue, networkActuator, loop::approveQueuedTrain,
  *     commandExecution = execution)

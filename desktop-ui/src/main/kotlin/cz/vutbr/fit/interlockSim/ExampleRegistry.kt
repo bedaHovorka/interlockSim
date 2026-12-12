@@ -1065,10 +1065,10 @@ class ExampleRegistry {
 				context,
 				loop,
 				decisions,
-				actuatorPort,
 				idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink,
 				capture,
-				routed
+				routed,
+				idleWatchdogStepArmed = idleWatchdog != null
 			)
 		evictReservationsOnRelease(context, applier)
 
@@ -1215,19 +1215,24 @@ class ExampleRegistry {
 
 	/**
 	 * The [DispatchDecisionApplier] of [wireDispatcherAgent]: it drains [decisions] on [loop]'s control step through
-	 * [actuatorPort], reports each outcome to [actionOutcomeSink], and on the [routed] path shows each drained
-	 * command to [capture]. The scoped GUI sink, mode state, approval gateway, correlation map and outcome channel
-	 * are read from [context]'s scope here: the same scoped instances [wireDispatcherAgent] reads.
+	 * the context's network actuator, reports each outcome to [actionOutcomeSink], and on the [routed] path shows
+	 * each drained command to [capture]. The network actuator, scoped GUI sink, mode state, approval gateway,
+	 * correlation map and outcome channel are read from [context]'s scope here: the same scoped instances
+	 * [wireDispatcherAgent] reads.
+	 * [idleWatchdogStepArmed]: whether the step is wrapped in the idle-work step; if not, the hold port gets the
+	 * hold clock (Issue #1580).
 	 */
 	private fun applierOf(
 		context: DefaultSimulationContext,
 		loop: ShuntingLoop,
 		decisions: DecisionChannel,
-		actuatorPort: NetworkActuatorPort,
 		actionOutcomeSink: ActionOutcomeSink?,
 		capture: CommandStreamCapture?,
-		routed: RoutedPipeline?
+		routed: RoutedPipeline?,
+		idleWatchdogStepArmed: Boolean = false
 	): DispatchDecisionApplier {
+		// The scoped actuator: the instance wireDispatcherAgent reads for its perception and sweeper wiring.
+		val actuatorPort = context.scope.get<NetworkActuatorPort>()
 		// SP2b.6 (Issue #561): scoped sink that forwards each applied decision to the GUI
 		// DispatcherControlPanel (the "Why this route?" button). Null-tolerant: console runs
 		// resolve the hub but never attach a sink, so onDecisionApplied is a no-op there.
@@ -1256,7 +1261,8 @@ class ExampleRegistry {
 			onFailedReservation = loop::incrementFailedReservation,
 			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step, and the
 			// executor with the switch reading it refuses a produced SetSwitch on (#1480), from one factory (#1582).
-			commandExecution = agentArmCommandExecution(context, loop, actuatorPort),
+			// Issue #1580: the hold clock only where the step is not wrapped in the idle-work step.
+			commandExecution = agentArmCommandExecution(context, loop, actuatorPort, idleWatchdogStepArmed),
 			onDecisionApplied = decisionListener,
 			modeState = context.scope.getOrNull<DispatcherModeState>(),
 			semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
