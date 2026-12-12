@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the planned stops`() {
+	fun `the current schema version is the one introducing the declared model profile`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
+		// Issue #1587: the declared model profile follows #1590's planned stops.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS + 1)
 		// Issue #1590: the planned stops follow #1484's emergency channel.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL + 1)
@@ -277,9 +280,9 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the planned stops`() {
+	fun `the run JSON schema stays at the version of the declared model profile`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
 	}
 
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */

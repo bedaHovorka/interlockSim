@@ -35,9 +35,11 @@ import javax.swing.JPanel
  * ┌──────────────────────────────┐
  * │ Mode: [AUTO ▼]  ● Active     │
  * │ [Why this route?]            │
+ * │ Model: <tag> - profile <id>  │
  * └──────────────────────────────┘
  * ```
- * Two rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421).
+ * Rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421). The model row (owner ruling
+ * R52, Issue #1587) names the model of an LLM run from its start; see [DispatcherModelLine].
  *
  * **Integration:**
  * - Direct-constructed by [Frame] (one panel per main window); not Koin-injected.
@@ -71,6 +73,13 @@ class DispatcherControlPanel : JPanel() {
 
 	/** "Why this route?" button to display rationale for last decision. */
 	private val whyButton: JButton = JButton("Why this route?")
+
+	/** The model line (R52, Issue #1587): set by [showModel], [DispatcherModelLine.NO_MODEL] until a run names one. */
+	private val modelLabel: JLabel = JLabel(DispatcherModelLine.NO_MODEL)
+
+	/** The text of the model line, for tests and accessibility. */
+	val modelText: String
+		get() = modelLabel.text
 
 	/** Holds the last decision's rationale for display on button click. */
 	private var lastDecisionRationale: List<String> = emptyList()
@@ -173,8 +182,23 @@ class DispatcherControlPanel : JPanel() {
 		activeIndicator.foreground = Color.GRAY
 		headerPanel.add(activeIndicator)
 
+		val modelRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4))
+		modelRow.isOpaque = false
+		modelRow.add(modelLabel)
+
 		add(headerPanel)
 		add(buttonRow)
+		add(modelRow)
+	}
+
+	/**
+	 * Shows [line] as the model line (R52, Issue #1587); [DispatcherModelLine] builds it.
+	 *
+	 * Must be called from the EDT.
+	 */
+	fun showModel(line: String) {
+		modelLabel.text = line
+		modelLabel.toolTipText = line
 	}
 
 	/**

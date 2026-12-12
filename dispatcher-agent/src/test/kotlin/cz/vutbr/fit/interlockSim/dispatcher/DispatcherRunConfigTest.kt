@@ -210,13 +210,18 @@ class DispatcherRunConfigTest {
 	}
 
 	@Test
-	@DisplayName("Issue #1058: circuit-breaker knobs are recognized keys of the committed defaults resource")
-	fun circuitBreakerKnobsAreRecognizedFileKeys() {
+	@DisplayName("Issue #1587: circuit-breaker knobs are model-profile keys, not keys of the committed defaults resource")
+	fun circuitBreakerKnobsAreProfileKeys() {
 		assertThat(
 			DispatcherDefaultsResource.RECOGNIZED_KEYS.contains(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD)
-		).isEqualTo(true)
+		).isEqualTo(false)
 		assertThat(
 			DispatcherDefaultsResource.RECOGNIZED_KEYS.contains(DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS)
+		).isEqualTo(false)
+		assertThat(
+			DispatcherModelProfiles.PROFILE_KEYS.containsAll(
+				setOf("circuitBreakerFailureThreshold", "circuitBreakerCooldownSeconds")
+			)
 		).isEqualTo(true)
 	}
 
@@ -289,10 +294,11 @@ class DispatcherRunConfigTest {
 	}
 
 	@Test
-	@DisplayName("#834: promptVariant is a recognized key of the committed defaults resource")
-	fun promptVariantIsARecognizedFileKey() {
+	@DisplayName("Issue #1587: promptVariant is a model-profile key, not a key of the committed defaults resource")
+	fun promptVariantIsAProfileKey() {
 		assertThat(DispatcherDefaultsResource.RECOGNIZED_KEYS.contains(DispatcherRunConfig.PROP_PROMPT_VARIANT))
-			.isEqualTo(true)
+			.isEqualTo(false)
+		assertThat(DispatcherModelProfiles.PROFILE_KEYS.contains("promptVariant")).isEqualTo(true)
 	}
 
 	@Test

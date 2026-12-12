@@ -21,7 +21,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
@@ -115,9 +115,16 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		// Issue #1482: the run records its command stream from the same pipeline, with the build's replay header.
 		val capture = checkNotNull(scope.publishedOrNull<CommandStreamCapture>()) { "no command stream capture" }
 		assertThat(capture.pipeline, name = "capture pipeline").isSameInstanceAs(pipeline)
+		// Issue #1587: the live bound is the declared profile's; Issue #1590: plus the traffic's longest planned dwell.
+		val registry = get<ExampleRegistry>()
+		val traffic = checkNotNull(registry.replayTargetOf(exampleName, capture.header.seed)).second
 		assertThat(capture.header, name = "replay header")
 			.isEqualTo(
-				get<ExampleRegistry>().runningReplayHeaderOf(exampleName, capture.header.seed, get<DispatcherRunConfig>())
+				registry.runningReplayHeaderOf(
+					exampleName,
+					capture.header.seed,
+					effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>(), traffic.longestPlannedDwellSeconds)
+				)
 			)
 	}
 

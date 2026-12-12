@@ -14,7 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -32,15 +32,17 @@ import java.util.concurrent.TimeUnit
 /**
  * The idle-work bound of the Praha AI examples and the planned dwell (Issue #1485, #1447, #1590): the peak AI example
  * runs the peak timetable, whose longest planned dwell (1500 s, `IdleBoundCoversPrahaDwellTest`) enters
- * `IdleWorkWatchdog.boundFor`; the low-traffic AI example plans no dwell and keeps the configured bound. The test fails
- * the day either wiring changes its bound.
+ * `IdleWorkWatchdog.boundFor`; the low-traffic AI example plans no dwell and keeps the bound of its model profile. The
+ * test fails the day either wiring changes its bound. Since Issue #1587 the bound's source is the run's declared model
+ * profile, not the dispatcher configuration.
  */
 @DisplayName("Idle bound of the Praha AI examples carries the planned dwell of the peak only (Issue #1485, #1590)")
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class IdleBoundPrahaDwellTripwireTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
-	private fun boundOf(example: String): Double =
+	/** The armed idle bound of [example] and the idle bound of the model profile its run declares (Issue #1587). */
+	private fun boundsOf(example: String): Pair<Double, Double> =
 		createExampleContextFromMap(
 			get<ExampleRegistry>().examples,
 			get<SimulationContextFactory>(),
@@ -48,21 +50,23 @@ class IdleBoundPrahaDwellTripwireTest : KoinTestBase() {
 		).use { context ->
 			val step = (context.mainProcess as? ShuntingLoop)?.controlStepListener
 			assertThat(step, name = "$example control step").isNotNull().isInstanceOf(IdleWorkWatchdogStep::class)
-			(step as IdleWorkWatchdogStep).watchdog.boundSimSeconds
+			(step as IdleWorkWatchdogStep).watchdog.boundSimSeconds to
+				context.scope.get<DispatcherModelProfile>().idleBoundSimSeconds
 		}
 
 	@Test
 	fun `the peak AI idle bound covers the longest planned dwell`() {
-		val configured = get<DispatcherRunConfig>().idleBoundSimSeconds
+		val (armed, profileBound) = boundsOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI)
 
 		assertThat(PrahaPeakTimetable.longestPlannedDwellSeconds, name = "longest planned dwell").isEqualTo(1500.0)
-		assertThat(boundOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI), name = "prahaHlavniNadraziPeakAI idle bound")
-			.isEqualTo(IdleWorkWatchdog.boundFor(configured, PrahaPeakTimetable.longestPlannedDwellSeconds))
+		assertThat(armed, name = "prahaHlavniNadraziPeakAI idle bound")
+			.isEqualTo(IdleWorkWatchdog.boundFor(profileBound, PrahaPeakTimetable.longestPlannedDwellSeconds))
 	}
 
 	@Test
-	fun `the low-traffic Praha AI idle bound is the configured bound`() {
-		assertThat(boundOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_AI), name = "prahaHlavniNadraziAI idle bound")
-			.isEqualTo(get<DispatcherRunConfig>().idleBoundSimSeconds)
+	fun `the low-traffic Praha AI idle bound is the model profile's bound`() {
+		val (armed, profileBound) = boundsOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_AI)
+
+		assertThat(armed, name = "prahaHlavniNadraziAI idle bound").isEqualTo(profileBound)
 	}
 }

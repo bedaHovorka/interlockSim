@@ -10,7 +10,10 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import ai.koog.agents.core.agent.AIAgent
+import ai.koog.agents.core.agent.config.AIAgentConfig
 import ai.koog.agents.core.tools.ToolRegistry
+import ai.koog.prompt.dsl.prompt
+import ai.koog.prompt.executor.ollama.client.OllamaParams
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelFactory
@@ -44,6 +47,9 @@ class DefaultAgentService(
 ) : AgentService {
 	companion object {
 		private val logger = KotlinLogging.logger {}
+
+		/** The prompt id Koog's `AIAgent(llmModel = …)` overload gives its prompt. */
+		private const val PROMPT_ID = "chat"
 	}
 
 	override suspend fun createDispatchAgent(
@@ -62,14 +68,23 @@ class DefaultAgentService(
 		val toolRegistry = ToolRegistry { tools(tools.map { KoogToolAdapter(it) }) }
 		val model = OllamaModelFactory.toolCapableModel(modelName, ollamaConfig.contextWindowTokens)
 
+		// Issue #1587: the config Koog's own AIAgent(llmModel = …) overload builds (prompt "chat", the system
+		// prompt, the temperature, the iteration cap), with OllamaParams so the profile's `think` reaches the
+		// request; `think = null` sends no key, so a request of the default profile is unchanged.
+		val agentConfig =
+			AIAgentConfig(
+				prompt =
+					prompt(PROMPT_ID, OllamaParams(temperature = ollamaConfig.temperature.toDouble(), think = ollamaConfig.think)) {
+						systemPrompt?.let { system(it) }
+					},
+				model = model,
+				maxAgentIterations = ollamaConfig.maxAgentIterations
+			)
 		val aiAgent =
 			AIAgent(
 				promptExecutor = ollamaExecutor.getExecutor(),
-				llmModel = model,
-				toolRegistry = toolRegistry,
-				systemPrompt = systemPrompt,
-				temperature = ollamaConfig.temperature.toDouble(),
-				maxIterations = ollamaConfig.maxAgentIterations
+				agentConfig = agentConfig,
+				toolRegistry = toolRegistry
 			)
 
 		logger.debug { "DefaultAgentService: created AIAgent with ${tools.size} Koog-wrapped tools" }
