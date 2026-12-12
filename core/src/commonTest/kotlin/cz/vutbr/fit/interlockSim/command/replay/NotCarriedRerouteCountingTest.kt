@@ -91,6 +91,22 @@ class NotCarriedRerouteCountingTest {
 		assertThat(CommandStreamFigures.of(listOf(skipped)).cyclesRefused, name = "refused cycles").isEqualTo(1L)
 	}
 
+	/**
+	 * Issue #1484 (ruling E3): an emergency stop of an entered route keeps the refused release as its code, so the
+	 * stream records it as that denial, not as the success word `EmergencyStopped`, and counts it as a refusal.
+	 */
+	@Test
+	fun `an emergency stop of an entered route is recorded as its refused release`() {
+		val stopped =
+			CommitResult.EmergencyStopped("zA", Denial.Plain(DenialCode.RELEASE_REFUSED, "the train stands on the route"))
+		val emergency = LowLevelCommand.EmergencyCancel("R7", ActionAuthor.EMERGENCY_SYSTEM, 0L)
+		val recordedStop = RecordedCommand.of(0L, CommandCommit(1L, 1L, 1L, 2L, emergency, stopped), null)
+
+		assertThat(RailwayEventLog.refusalCode(stopped)).isEqualTo("RELEASE_REFUSED")
+		assertThat(recordedStop.result).isEqualTo("RELEASE_REFUSED")
+		assertThat(CommandStreamFigures.of(listOf(recordedStop)).cyclesRefused, name = "refused cycles").isEqualTo(1L)
+	}
+
 	@Test
 	fun `a reroute whose cancellation was refused and whose replacement was held back is a refused cycle`() {
 		val refusedRelease = CommitResult.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, "no such route"))

@@ -43,12 +43,13 @@ class RoutedDrainFixture {
 
 	private var ids = 0L
 
-	/** A routed parent of [decision] by the LLM, with [reason] (its action outcomes carry it). */
+	/** A routed parent of [decision] by [author] (the LLM by default), with [reason] (its action outcomes carry it). */
 	fun parent(
 		decision: DispatchDecision,
-		reason: String = ""
+		reason: String = "",
+		author: ActionAuthor = ActionAuthor.LLM
 	): RoutedDecision =
-		RoutedDecision(decision, CommandCorrelationMap.CommandAndTick(CommandId(++ids), 0L, ActionAuthor.LLM, reason))
+		RoutedDecision(decision, CommandCorrelationMap.CommandAndTick(CommandId(++ids), 0L, author, reason))
 
 	/** Posts one batch of [commands], each with its parent, translated at the current tick. */
 	fun post(vararg commands: Pair<LowLevelCommand, RoutedDecision>) {

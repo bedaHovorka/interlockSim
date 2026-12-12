@@ -64,7 +64,7 @@ class SetSwitchRefusalsTest {
 		}
 
 	private fun setSwitch(condition: SwitchCondition): CommitResult =
-		NetworkCommandExecutor(port, {}, null) { condition }
+		NetworkCommandExecutor(port, {}, null, switchConditions = { condition })
 			.execute(LowLevelCommand.SetSwitch("v1", RailSwitch.Conf.BRANCH, ActionAuthor.OPERATOR, 0L), 1L, 1L)
 
 	private fun setSwitchWithoutReader(): CommitResult =

@@ -103,6 +103,35 @@ internal class ClearedSignalLedger {
 	/** Whether [semaphore] is the signal of a live hold. */
 	fun isHeld(semaphore: DynamicRailSemaphore): Boolean = semaphore in heldSemaphores
 
+	// ── Emergency-stopped signals (Issue #1484 row (b), the latch of ruling E7) ──
+	//
+	// A STOP the emergency channel set is restricting only if the system does not lift it by itself: route setting,
+	// a train's own re-reservation and the end of a hold all leave it at STOP. Only the commit of a dispatcher route
+	// set from the signal lifts it ([liftEmergencyStop]); the run end clears every latch ([clearEmergencyStops]).
+	private val emergencyStoppedSemaphores: MutableSet<DynamicRailSemaphore> = mutableSetOf()
+
+	/** Latches [semaphore] at STOP for the emergency channel. */
+	fun markEmergencyStopped(semaphore: DynamicRailSemaphore) {
+		emergencyStoppedSemaphores += semaphore
+	}
+
+	/** Lifts the emergency latch of [semaphore]; nothing when it is not latched. */
+	fun liftEmergencyStop(semaphore: DynamicRailSemaphore) {
+		emergencyStoppedSemaphores -= semaphore
+	}
+
+	/** Lifts every emergency latch: the run is over. */
+	fun clearEmergencyStops() {
+		emergencyStoppedSemaphores.clear()
+	}
+
+	/** Whether the emergency channel latched [semaphore] at STOP. */
+	fun isEmergencyStopped(semaphore: DynamicRailSemaphore): Boolean = semaphore in emergencyStoppedSemaphores
+
+	/** Whether no proceed aspect may be written to [semaphore]: it is held or emergency-stopped. */
+	fun isProceedWithheld(semaphore: DynamicRailSemaphore): Boolean =
+		semaphore in heldSemaphores || semaphore in emergencyStoppedSemaphores
+
 	/** Whether route setting withheld a proceed aspect from [semaphore] since it was marked held. */
 	fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean = semaphore in suppressedSemaphores
 
@@ -114,11 +143,18 @@ internal class ClearedSignalLedger {
 		semaphore: DynamicRailSemaphore,
 		trainId: String
 	): Boolean {
-		if (semaphore !in heldSemaphores) return false
-		suppressedSemaphores += semaphore
+		if (semaphore in heldSemaphores) {
+			suppressedSemaphores += semaphore
+			logger.info {
+				"Signal ${semaphore.name} stays at STOP for '$trainId': it is the signal of a live hold; " +
+					"the route is set and the signal gets its aspect when the hold ends"
+			}
+			return true
+		}
+		if (semaphore !in emergencyStoppedSemaphores) return false
 		logger.info {
-			"Signal ${semaphore.name} stays at STOP for '$trainId': it is the signal of a live hold; " +
-				"the route is set and the signal gets its aspect when the hold ends"
+			"Signal ${semaphore.name} stays at STOP for '$trainId': the emergency channel stopped it; only a " +
+				"dispatcher route set from it lifts that STOP"
 		}
 		return true
 	}
@@ -136,7 +172,7 @@ internal class ClearedSignalLedger {
 		trainId: String,
 		semaphore: DynamicRailSemaphore
 	) {
-		if (!semaphore.signal.isAllowing() || semaphore in heldSemaphores) return
+		if (!semaphore.signal.isAllowing() || isProceedWithheld(semaphore)) return
 		clearedSemaphores.getOrPut(trainId) { mutableSetOf() }.add(semaphore)
 		semaphoreClearedFor[semaphore] = trainId
 	}

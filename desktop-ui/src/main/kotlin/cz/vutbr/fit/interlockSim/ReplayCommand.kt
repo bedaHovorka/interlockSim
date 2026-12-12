@@ -31,7 +31,7 @@ import java.nio.file.Path
 
 /**
  * The `replay <run.json>` mode (Issue #1482): replays the command stream a run of an LLM example recorded in its run
- * JSON (schema 22, `commandStream`) with no dispatcher thread and no routing thread, and compares the railway outcome
+ * JSON (`commandStream`, since schema 22; the running schema is 24, Issue #1484) with no dispatcher thread and no routing thread, and compares the railway outcome
  * byte for byte. The header is checked against the running build first (the build, the platform and the effective
  * idle bound of [runConfig] included, Issue #1575); a mismatch refuses the replay and nothing is compared.
  * A recording replays only on the platform and build that made it, and only of a run that reached its end time
@@ -170,8 +170,15 @@ internal class ReplayCommand(
 			} catch (e: IllegalArgumentException) {
 				return Read.Refused(refused("the command stream of $runJson is corrupt: ${e.message}"))
 			}
+		// Issue #1484: a command of the emergency channel has no decision to feed; the routed replay does not put it
+		// back yet (no routed producer posts one before SP11), so such a recording is refused, never replayed without it.
+		recording.commands.firstOrNull { it.emergencyPostedTick != null }?.let {
+			return Read.Refused(
+				refused("the recorded command ${it.seq} came through the emergency channel, which this replay does not feed")
+			)
+		}
 		// Fix round 2 (M4): the replay feeds the arm's applier decisions; a parent with no decision form cannot be fed.
-		recording.commands.firstOrNull { it.parent.toDispatchDecision() == null }?.let {
+		recording.commands.firstOrNull { it.parent?.toDispatchDecision() == null }?.let {
 			return Read.Refused(
 				refused("the recorded command ${it.seq} has the parent ${it.parent}, which has no decision form")
 			)

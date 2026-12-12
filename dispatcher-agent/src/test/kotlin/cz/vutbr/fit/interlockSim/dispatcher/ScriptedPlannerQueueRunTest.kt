@@ -20,6 +20,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isLessThan
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
+import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import assertk.assertions.messageContains
 import assertk.assertions.prop
@@ -336,14 +337,14 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isZero()
 	}
 
-	// ── A produced emergency command is refused, the run carries on (Issue #1480) ──
+	// ── A produced emergency command goes to the emergency channel, the run carries on (Issues #1480, #1484) ──
 
 	@Test
-	fun `an emergency cancel_route on a live route is refused DROPPED_INVALID and the run carries on`() {
+	fun `an emergency cancel_route on a live route is carried out on the emergency channel and the run carries on`() {
 		// The script admits its train, sets the entry route, and as soon as a route is live writes
-		// cancel_route(emergency = true) against its id. Until #1484 the translation refuses it
-		// DROPPED_INVALID: the scripted run must carry on with the typed refusal recorded, never die on
-		// a missing commit (the pre-fix crash path).
+		// cancel_route(emergency = true) against its id. Before #1484 the translation refused it DROPPED_INVALID
+		// (the run had to carry on, never die on a missing commit). Since #1484 it is an EmergencyCancel on the arm's
+		// emergency channel: carried out at the drain, no DROPPED_INVALID refusal, and the run still carries on.
 		var approved = false
 		var emergencyWritten = false
 		val planner =
@@ -377,7 +378,8 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 				.orEmpty()
 				.count { it.code == DenialCode.DROPPED_INVALID.name }
 
-		assertThat(droppedRefusals, name = "emergency cancel_route refusals recorded").isGreaterThan(0)
+		assertThat(droppedRefusals, name = "no DROPPED_INVALID: the emergency channel carried the cancel out").isZero()
+		assertThat(emergencyWritten, name = "the emergency cancel was written").isTrue()
 		assertThat(run.snapshot.endCause, name = "the run ended, no crash").isNotNull()
 		assertThat(run.controlTicks, name = "control ticks ran").isGreaterThan(0)
 	}

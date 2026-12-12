@@ -119,7 +119,7 @@ class DefaultTrainLifecyclePort internal constructor(
 	}
 
 	private class Hold(
-		val release: HoldRelease,
+		var release: HoldRelease,
 		val signal: String,
 		val proceedAtInstall: Boolean
 	) {
@@ -184,6 +184,17 @@ class DefaultTrainLifecyclePort internal constructor(
 			entry.latched = world.occupiesBlockBoundedBy(release.trainId, release.clearOfName)
 		}
 		holds[trainId] = entry
+		return HoldOutcome.Accepted
+	}
+
+	/**
+	 * The emergency hold (Issue #1484, ruling E6): a held train's hold becomes `OnRelease`, keeping its signal, its
+	 * proceed-at-install note, its withheld clearing and its frozen clocks, and is [HoldOutcome.Accepted]; a second
+	 * emergency hold is accepted again and changes nothing. An unheld train is held as by [hold].
+	 */
+	override fun holdForEmergency(trainId: String): HoldOutcome {
+		val held = holds[trainId] ?: return hold(trainId, HoldRelease.OnRelease)
+		held.release = HoldRelease.OnRelease
 		return HoldOutcome.Accepted
 	}
 
@@ -274,10 +285,13 @@ class DefaultTrainLifecyclePort internal constructor(
 		if (!(hold.proceedAtInstall || suppressed) || !world.isActive(trainId)) return
 		if (world.holdSignalOf(trainId) != hold.signal) return
 		if (!world.reclearForRoute(trainId, hold.signal)) {
-			logger.warn {
-				"The hold of train '$trainId' ended, but signal '${hold.signal}' stays at STOP: no reserved route of " +
-					"the train starts at it any more"
-			}
+			val reason =
+				if (world.isEmergencyStopped(hold.signal)) {
+					"an emergency stop latched it, and only a dispatcher route set from it lifts the latch"
+				} else {
+					"no reserved route of the train starts at it any more"
+				}
+			logger.warn { "The hold of train '$trainId' ended, but signal '${hold.signal}' stays at STOP: $reason" }
 		}
 	}
 

@@ -679,6 +679,7 @@ class DefaultDispatcherRunRecorder(
 			cyclesStale = figures.cyclesStale,
 			cyclesUndrained = undrained,
 			cyclesTimedOut = timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L,
+			emergencyLatencyBreaches = figures.emergencyLatencyBreaches,
 			commandStream = CommandStreamRecord.of(recording)
 		)
 	}

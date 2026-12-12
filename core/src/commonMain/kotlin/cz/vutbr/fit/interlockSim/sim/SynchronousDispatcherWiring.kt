@@ -148,6 +148,8 @@ fun wireSynchronousDispatcher(
 					outerBlockInputs = loop.getOuterBlockInputs()
 				)
 			val planning = loop.latestDispatchLoopSnapshot()
+			// Issue #1484: the emergency channel is drained at every control step, first; a no-op when empty.
+			pipeline.drainEmergency(planning.tick) { commit -> loop.applyInlineCommit(commit) }
 			dispatcher.decide(observation).forEachIndexed { index, decision ->
 				// Same per-decision exception isolation as DispatchDecisionApplier
 				// (dispatcher-agent) — see that class's onControlStep() KDoc for the full
@@ -221,12 +223,16 @@ internal fun inlinePipeline(
 	actuatorPort: DefaultNetworkActuatorPort,
 	routeTable: RouteTable,
 	commitObserver: (CommandCommit) -> Unit
-): InlineCommandPipeline =
-	InlineCommandPipeline(
+): InlineCommandPipeline {
+	val execution = loop.armCommandExecution(env, routeTable, actuatorPort)
+	return InlineCommandPipeline(
 		routeTable = routeTable,
-		executor = loop.armCommandExecution(env, routeTable, actuatorPort).executor,
-		commitObserver = commitObserver
+		executor = execution.executor,
+		commitObserver = commitObserver,
+		// Issue #1484: the arm's emergency channel, drained first by the same drain.
+		emergency = execution.emergencyChannel
 	)
+}
 
 /**
  * [armCommandExecution] on this loop's callbacks: the loop admits, its active trains and its published snapshot
@@ -363,6 +369,8 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 		is CommitResult.Refused -> logger.debug { "$SYNC_LOG_PREFIX: $command refused: ${result.denial.detail}" }
 		is CommitResult.NotCarried ->
 			logger.debug { "$SYNC_LOG_PREFIX: $command not carried: ${result.denial.detail}" }
+		is CommitResult.EmergencyStopped ->
+			logger.debug { "$SYNC_LOG_PREFIX: $command stopped ${result.signal}: ${result.releaseDenial.detail}" }
 		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> Unit
 	}
 }

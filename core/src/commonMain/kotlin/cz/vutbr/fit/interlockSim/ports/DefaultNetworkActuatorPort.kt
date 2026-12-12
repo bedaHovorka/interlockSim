@@ -320,9 +320,10 @@ class DefaultNetworkActuatorPort(
 		// post-condition below reports failure when a change to a different aspect is
 		// requested — constant semaphores must stay constant.  Setting the semaphore to its
 		// current aspect is a no-op that returns true.
-		// Issue #1484 (ruling H1): the signal of a live hold shows no proceed aspect again; STOP always passes.
-		if (signal.isAllowing() && heldSignalMarks?.isHeldSignal(sem) == true) {
-			logger.info { "setSignalAspect: '$semaphoreName' stays at STOP: it is the signal of a live hold" }
+		// Issue #1484 (rulings H1, E7): the signal of a live hold or an emergency STOP shows no proceed aspect again;
+		// STOP always passes.
+		if (signal.isAllowing() && heldSignalMarks?.isProceedWithheld(sem) == true) {
+			logger.info { "setSignalAspect: '$semaphoreName' stays at STOP: it is held or emergency-stopped" }
 			return false
 		}
 		sem.signal = signal

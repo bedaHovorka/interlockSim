@@ -59,6 +59,15 @@ sealed interface CommitResult {
 	/** The train-lifecycle port installed the hold (Issue #1483); a refused hold is [Refused]. */
 	data object Held : CommitResult
 
+	/**
+	 * An emergency cancel of an entered route (case E3, Issue #1484): [signal], the next signal ahead of the train,
+	 * is at STOP and latched; the release half was refused with [releaseDenial] (`RELEASE_REFUSED`).
+	 */
+	data class EmergencyStopped(
+		val signal: String,
+		val releaseDenial: Denial
+	) : CommitResult
+
 	/** A hold for an arm that has no train-lifecycle port: nothing happened. */
 	data object NoTrainLifecyclePort : CommitResult
 
@@ -86,6 +95,8 @@ sealed interface CommitResult {
  * @property drainTick D, the tick of the drain that took the batch
  * @property command the command
  * @property result what came of it
+ * @property emergencyPostedTick P, the post tick the emergency queue stamped (Issue #1484); `null` for a command of
+ *   the main queue. D − P ≤ 1 holds for every emergency command.
  * @since Issue #1480 (Goal 9B SP5.7)
  */
 data class CommandCommit(
@@ -94,13 +105,19 @@ data class CommandCommit(
 	val snapshotTick: Long,
 	val drainTick: Long,
 	val command: LowLevelCommand,
-	val result: CommitResult
-)
+	val result: CommitResult,
+	val emergencyPostedTick: Long? = null
+) {
+	/** Whether this command came through the emergency channel (Issue #1484). */
+	val isEmergency: Boolean get() = emergencyPostedTick != null
+}
 
 /**
  * The control-step drain of the [LowLevelCommandQueue] (command-model ADR part 1 §2, "Commit"): the one
  * commit point of a run. Called on the simulation thread inside `ControlStepListener.onControlStep`.
  *
+ * - **Emergency first** (Issue #1484): with an [EmergencyChannel] the emergency queue is drained first, at every
+ *   drain, whatever the main queue holds; its commits carry the post tick P.
  * - It takes every queued batch whole ([LowLevelCommandQueue.drain]), so a batch is never split across
  *   drains, and carries out its commands in order: a command sees live state after the earlier commands
  *   of the same drain (P4). There is no batch atomicity and no retry.
@@ -123,7 +140,8 @@ data class CommandCommit(
 class LowLevelDrain(
 	private val queue: LowLevelCommandQueue,
 	private val executor: LowLevelCommandExecutor,
-	private val stalenessBound: Int = STALENESS_BOUND_STEPS
+	private val stalenessBound: Int = STALENESS_BOUND_STEPS,
+	private val emergency: EmergencyChannel? = null
 ) {
 	/**
 	 * Drains the queue at drain tick [drainTick] (D), carries out or refuses each command, and returns the
@@ -134,6 +152,7 @@ class LowLevelDrain(
 		onCommit: (CommandCommit) -> Unit = {}
 	): List<CommandCommit> {
 		val commits = mutableListOf<CommandCommit>()
+		drainEmergency(drainTick, commits, onCommit)
 		for (batch in queue.drain()) {
 			val stale = drainTick - batch.snapshotTick > stalenessBound
 			for (command in batch.commands) {
@@ -151,6 +170,35 @@ class LowLevelDrain(
 			}
 		}
 		return commits
+	}
+
+	/**
+	 * The emergency queue first, at every drain, whatever the main queue holds (Issue #1484; the #1450 ruling): each
+	 * post is carried out by the channel's executor and never refused stale (the channel is exempt from
+	 * `STALE_SNAPSHOT`, ADR part 2 §2.6). A post with no cycle has O = N = P.
+	 */
+	private fun drainEmergency(
+		drainTick: Long,
+		commits: MutableList<CommandCommit>,
+		onCommit: (CommandCommit) -> Unit
+	) {
+		val channel = emergency ?: return
+		for (post in channel.queue.drain()) {
+			val result = channel.executor.executeEmergency(post.command, drainTick)
+			val cycle = post.cycle
+			val commit =
+				CommandCommit(
+					cycleId = cycle?.cycleId ?: EmergencyCycle.SYSTEM_CYCLE_ID,
+					observedTick = cycle?.observedTick ?: post.postedTick,
+					snapshotTick = cycle?.snapshotTick ?: post.postedTick,
+					drainTick = drainTick,
+					command = post.command,
+					result = result,
+					emergencyPostedTick = post.postedTick
+				)
+			commits += commit
+			onCommit(commit)
+		}
 	}
 
 	/**

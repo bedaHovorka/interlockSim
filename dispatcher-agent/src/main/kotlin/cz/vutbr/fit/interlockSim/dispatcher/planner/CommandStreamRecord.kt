@@ -148,6 +148,9 @@ data class ReplayHeaderRecord(
  * (`drainedAt`) — the keys #1476 spelled —, the author, the parent position, the high-level command ([command])
  * and the low-level one ([lowLevel]) as [CommandCodec] tokens, and the result.
  *
+ * Schema 24 (Issue #1484): [emergencyPostedTick], P of a command of the emergency channel (`null` for every other),
+ * and a command of `EMERGENCY_SYSTEM` has no parent: [parentSeq] and [command] are `null` for it, and only for it.
+ *
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 @Serializable
@@ -158,10 +161,11 @@ data class RecordedCommandRecord(
 	val snapshotAt: Long,
 	val drainedAt: Long,
 	val author: String?,
-	val parentSeq: Long,
-	val command: List<String?>,
+	val parentSeq: Long?,
+	val command: List<String?>?,
 	val lowLevel: List<String?>,
-	val result: String
+	val result: String,
+	val emergencyPostedTick: Long? = null
 ) {
 	/** The recorded command this record stores. */
 	fun toRecorded(): RecordedCommand {
@@ -174,9 +178,11 @@ data class RecordedCommandRecord(
 			drainTick = drainedAt,
 			author = typedAuthor,
 			parentSeq = parentSeq,
-			parent = CommandCodec.decodeHighLevel(command),
-			command = CommandCodec.decodeLowLevel(lowLevel, typedAuthor, parentSeq),
-			result = result
+			parent = command?.let(CommandCodec::decodeHighLevel),
+			// A command with no parent (EMERGENCY_SYSTEM) has no position in a batch; its low-level form stores 0.
+			command = CommandCodec.decodeLowLevel(lowLevel, typedAuthor, parentSeq ?: 0L),
+			result = result,
+			emergencyPostedTick = emergencyPostedTick
 		)
 	}
 
@@ -191,9 +197,10 @@ data class RecordedCommandRecord(
 				drainedAt = recorded.drainTick,
 				author = recorded.author?.name,
 				parentSeq = recorded.parentSeq,
-				command = CommandCodec.encode(recorded.parent),
+				command = recorded.parent?.let { CommandCodec.encode(it) },
 				lowLevel = CommandCodec.encode(recorded.command),
-				result = recorded.result
+				result = recorded.result,
+				emergencyPostedTick = recorded.emergencyPostedTick
 			)
 	}
 }

@@ -128,7 +128,7 @@ data class StalledRun(
  */
 object RunRecordJsonWriter {
 	/**
-	 * The schema-22 keys of the command stream (Issue #1482), absent in a run without the routing thread; the JVM
+	 * The keys of the command stream (Issue #1482, schema 22; `emergencyLatencyBreaches` schema 24, Issue #1484), absent in a run without the routing thread; the JVM
 	 * `DispatcherRunSnapshot` spells them alike.
 	 */
 	val COMMAND_STREAM_KEYS: List<String> =
@@ -140,11 +140,12 @@ object RunRecordJsonWriter {
 			"cyclesStale",
 			"cyclesUndrained",
 			"cyclesTimedOut",
+			"emergencyLatencyBreaches",
 			"commandStream"
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 23
+	const val SCHEMA_VERSION: Int = 24
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"

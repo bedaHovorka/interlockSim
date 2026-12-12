@@ -289,6 +289,9 @@ import kotlinx.serialization.Serializable
  * @property cyclesUndrained Cycles the run ended with still handed over or queued, never drained; `null` alike.
  * @property cyclesTimedOut Cycles whose deadline hit before they completed (`timeoutNoOpByCause[DEADLINE_MISS]`);
  *   `null` alike.
+ * @property emergencyLatencyBreaches The R9 latency breaches (Issue #1484; ADR part 1 §4): commands of the emergency
+ *   channel with D − N > 1, N being the tick of their cycle; a pacing finding, like `staleRefusals`, not an engine
+ *   defect. `null` exactly when [drainLagDnDistribution] is, and in files before schema 24.
  * @property commandStream The recorded command stream (Issue #1482): per drained command seq, cycle id, O, N, D,
  *   author and the command, with the replay header and the canonical railway outcome a replay must reproduce
  *   ([CommandStreamRecord]). `null` exactly when [drainLagDnDistribution] is.
@@ -375,6 +378,7 @@ data class DispatcherRunSnapshot(
 	val cyclesStale: Long? = null,
 	val cyclesUndrained: Long? = null,
 	val cyclesTimedOut: Long? = null,
+	val emergencyLatencyBreaches: Long? = null,
 	val commandStream: CommandStreamRecord? = null
 ) {
 	companion object {
@@ -526,9 +530,22 @@ data class DispatcherRunSnapshot(
 		 *   [cyclesRefused] or [cyclesPartial]. Both new keys default to `null`, so every version 1-22 file still
 		 *   decodes; a replay refuses a version 22 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 24 (Issue #1484), the emergency channel: the snapshot gained [emergencyLatencyBreaches], the
+		 *   [ticksByOutcome] key `TIMEOUT_WITH_EMERGENCY` (`TickOutcome.TIMEOUT_WITH_EMERGENCY`), and the command
+		 *   stream gained `emergencyPostedTick` (P) and the command of `EMERGENCY_SYSTEM`, recorded with no parent
+		 *   (`parentSeq` and `command` `null`). The new key defaults to `null`, so every version 1-23 file still
+		 *   decodes; a replay refuses a version 23 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 23
+		const val CURRENT_SCHEMA_VERSION: Int = 24
+
+		/**
+		 * Schema version that introduced [emergencyLatencyBreaches], `TIMEOUT_WITH_EMERGENCY` and the emergency
+		 * fields of the command stream (Issue #1484). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_TRANSLATION_REFUSALS].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL: Int = 24
 
 		/**
 		 * Schema version that introduced [translationRefusalsByCode] and [translationRefusalsByAuthor] (Issue #1572).

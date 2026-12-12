@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.command.replay
 
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
@@ -135,13 +137,43 @@ class CommandStreamReplayer(
 	fun dueAt(snapshot: DispatchLoopSnapshot): List<ReplayBatch> {
 		ring.push(snapshot)
 		if (failure != null) return emptyList()
-		val due = byDrain[snapshot.tick] ?: return emptyList()
+		val due = byDrain[snapshot.tick]?.filter { it.emergencyPostedTick == null } ?: return emptyList()
+		if (due.isEmpty()) return emptyList()
 		val batches = mutableListOf<ReplayBatch>()
 		for (group in batchesOf(due)) {
 			val batch = replay(group, snapshot.tick) ?: return emptyList()
 			batches += batch
 		}
 		return batches
+	}
+
+	/**
+	 * The commands of the emergency channel the recording drained at [tick] (Issue #1484; ADR part 1 §6): put back on
+	 * the emergency channel at their D with no snapshot, renamed, in seq order, each with its cycle (`null` for a command
+	 * of `EMERGENCY_SYSTEM`). Call it at the same drain as [dueAt], after it.
+	 */
+	fun emergencyDueAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> = emergencyRecordsAt(tick)
+
+	/** Puts the emergency commands the recording drained at [tick] back on [queue] ([emergencyDueAt]). */
+	fun repostEmergency(
+		tick: Long,
+		queue: EmergencyCommandQueue
+	) {
+		emergencyRecordsAt(tick).forEach { (command, cycle) -> queue.replayPost(command, cycle) }
+	}
+
+	private fun emergencyRecordsAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> {
+		if (failure != null) return emptyList()
+		return byDrain[tick]
+			.orEmpty()
+			.filter { it.emergencyPostedTick != null }
+			.sortedBy { it.seq }
+			.map { recorded ->
+				val cycle =
+					EmergencyCycle(recorded.cycleId, recorded.observedTick, recorded.snapshotTick)
+						.takeIf { recorded.cycleId != EmergencyCycle.SYSTEM_CYCLE_ID }
+				recorded.command.renamed(::rename) to cycle
+			}
 	}
 
 	/**
@@ -167,7 +199,7 @@ class CommandStreamReplayer(
 		val first = group.first()
 		return ReplayBatch(
 			LowLevelBatch(first.cycleId, first.observedTick, first.snapshotTick, group.map { it.command.renamed(::rename) }),
-			group.map { it.parent.renamed(::rename) }
+			group.map { recordedParent(it).renamed(::rename) }
 		)
 	}
 
@@ -195,7 +227,7 @@ class CommandStreamReplayer(
 		snapshot: DispatchLoopSnapshot,
 		parent: RecordedCommand
 	): Pair<HighLevelCommand, List<LowLevelCommand>> {
-		val command = parent.parent.renamed(::rename)
+		val command = recordedParent(parent).renamed(::rename)
 		val translated =
 			CommandTranslator
 				.translate(
@@ -205,10 +237,14 @@ class CommandStreamReplayer(
 					parent.author,
 					parent.cycleId,
 					observedTick = parent.observedTick,
-					firstParentSeq = parent.parentSeq
+					firstParentSeq = checkNotNull(parent.parentSeq)
 				).batch.commands
 		return command to translated
 	}
+
+	/** The parent of a command of the main queue: every one has one; only an `EMERGENCY_SYSTEM` command has none. */
+	private fun recordedParent(recorded: RecordedCommand): HighLevelCommand =
+		checkNotNull(recorded.parent) { "Recorded command ${recorded.seq} of the main queue has no parent" }
 
 	/** [due] split into its batches: consecutive commands of one cycle, O and N, in seq order. */
 	private fun batchesOf(due: List<RecordedCommand>): List<List<RecordedCommand>> {
