@@ -214,6 +214,9 @@ object RouteRequestAdmission {
 	 * 1. **Inert** (`null`) when there is no such input: no comparison is possible (a look-ahead
 	 *    request, a path extended beyond the signal without awaiting an extension, a queued train, an
 	 *    empty snapshot), never "every target is wrong".
+	 * 1a. `TRAIN_DWELLING` when such an input says the train still awaits its planned departure
+	 *    ([BlockInputObservation.ownerAwaitsPlannedDeparture], Issue #1590): nothing is granted before the
+	 *    ready second.
 	 * 2. `TARGET_NOT_NEXT_SECTION` when [to] is not among those inputs' candidates (Issue #1378): it is
 	 *    behind the train, sideways, or more than one section away.
 	 * 3. `HOLDING_FOR_OWN_EXIT` when [to] is a station exit other than the train's own while the
@@ -248,6 +251,9 @@ object RouteRequestAdmission {
 				it.ownerTrainId == trainId && it.towardSemaphoreName == from && it.candidateTargets.isNotEmpty()
 			}
 		if (matching.isEmpty()) return null
+		matching.firstOrNull { it.ownerAwaitsPlannedDeparture }?.let { dwelling ->
+			return dwellingRefusal(dwelling, trainId, from, to)
+		}
 		val ahead =
 			matching
 				.flatMap { it.candidateTargets }
@@ -288,6 +294,26 @@ object RouteRequestAdmission {
 			)
 		}
 		return null
+	}
+
+	/**
+	 * The `TRAIN_DWELLING` refusal (Issue #1590; ruling decision 6): [trainId] still awaits its planned departure
+	 * at [from], so no route beyond it is granted before the ready second, which the reason names once known.
+	 */
+	private fun dwellingRefusal(
+		input: BlockInputObservation,
+		trainId: String,
+		from: String,
+		to: String
+	): TargetRefusal {
+		val ready = input.ownerReadySecond?.let { " until second ${it.toLong()}" } ?: ""
+		return refusal(
+			DenialCode.TRAIN_DWELLING,
+			"$trainId awaits its planned departure at '$from'$ready; no route to '$to' is set before then",
+			pick = null,
+			ahead = input.candidateTargets.map { it.name }.sorted(),
+			alternatives = emptyList()
+		)
 	}
 
 	/**

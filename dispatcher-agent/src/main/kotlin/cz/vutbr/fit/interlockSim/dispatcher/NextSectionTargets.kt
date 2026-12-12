@@ -54,6 +54,9 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
  * ClaimedByAnotherTrain this tick. That costs one turn, not a stall: the engine answers the
  * follow-up request, and the refusal comes back as an outcome the model can act on.
  *
+ * `TRAIN_DWELLING` (Issue #1590): a train on its planned stop gets no route beyond its departure signal before
+ * its ready second; the reply says so and asks for no request.
+ *
  * `HOLDING_FOR_OWN_EXIT` (another exit while the train waits for its own) concerns an InOut target,
  * which both callers leave to the #944 destination rule, so neither shows it to a model; it gets
  * its own sentence here for completeness.
@@ -79,10 +82,13 @@ object NextSectionTargets {
 	): Denial.Plain? {
 		val refused = RouteRequestAdmission.admits(inner, outer, trainId, from, to) ?: return null
 		val text =
-			if (refused.denial.code == DenialCode.HOLDING_FOR_OWN_EXIT) {
-				holdingMessage(trainId, from, to, refused.denial.alternatives.firstOrNull())
-			} else {
-				message(trainId, from, to, pick = refused.pick, ahead = refused.ahead)
+			when (refused.denial.code) {
+				DenialCode.HOLDING_FOR_OWN_EXIT -> holdingMessage(trainId, from, to, refused.denial.alternatives.firstOrNull())
+				// Issue #1590: the planned dwell; the core detail names the ready second once known.
+				DenialCode.TRAIN_DWELLING ->
+					"Train '$trainId' cannot go from '$from' to '$to' yet: ${refused.denial.detail}. " +
+						"Make no route request for this train until it is ready to depart."
+				else -> message(trainId, from, to, pick = refused.pick, ahead = refused.ahead)
 			}
 		return refused.denial.copy(detail = text)
 	}

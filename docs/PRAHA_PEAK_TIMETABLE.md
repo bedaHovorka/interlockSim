@@ -64,6 +64,7 @@ source reading (the PID booklet lists it with the Vršovice times); it is mapped
 | Dwell, through regional | 1–3 min (estimate, domain practice; issue #1489) | — | 1–3 min |
 | Dwell, through long-distance or R | 3–10 min (estimate, domain practice; issue #1489: longer stops for boarding and a crew change) | — | 4 min |
 | Dwell, terminating turnaround | 15–60 min (estimate, domain practice; issue #1489: about 15 min for a push-pull set or unit, up to an hour for a long-distance set with cleaning) | — | 15–25 min |
+| Minimum dwell (ruling of the railway-civil-engineer with the traffic-simulation-expert, 2026-12-08, #1590) | 30 s for a through Os/Sp, 120 s for a through R or Ex/EC, 600 s for a turnaround (estimate, domain practice) | — | `PlannedTrain.minimumDwellSeconds`; a train is ready to depart at max(planned departure, stand + minimum dwell) |
 | Reuse gap of one station track | 2–3 min reoccupation time (estimate, domain practice) | — | at least 3 min (`PrahaPeakTimetable.MIN_TRACK_REUSE_GAP_MINUTES`) |
 
 The target train count and the presence range are **scaled by the track-count ratio**. The data test checks the count
@@ -226,8 +227,18 @@ The train list and this document are the railway-civil-engineer's (format agreed
 constant, `PrahaPeakTimetable.REVISION`, which `PrahaPeakTimetableDataTest` pins to the train list. Production reads it:
 `PlannedEntries.of` turns it and an `ArrivalDisturbance` into the planned entries that a `ShuntingLoop` given
 `PlannedArrivals` queues at their entry InOuts at their entry seconds, in place of its random generator. The low traffic of
-`ExampleRegistry.prahaTraffic` is unchanged. The planned dwell, the idle bound and the peak examples follow in the second
-PR of #1590; the control-arm golden on the peak is #1591.
+`ExampleRegistry.prahaTraffic` is unchanged.
+
+Since the second PR of #1590 a planned train also has a **planned stop** (`PlannedStop`, a state of the train, not a
+dispatcher command): its front stands on the first station track whose far signal it reaches, whatever the signal shows,
+until the ready second, max(planned departure, stand + minimum dwell); no route is set beyond that departure signal before
+then (`BlockInputObservation.ownerAwaitsPlannedDeparture`; a request is refused with `TRAIN_DWELLING`), and the dwell is
+outside both stall horizons, which start at the ready second. The control arm routes a train to its planned station track
+when that is free and switch-legal (`ReservationTargetPolicy.pick`, `BlockInputObservation.plannedVia`), else to another
+free legal track in the old order; the run JSON (schema 25) lists per train the planned and the used track
+(`stationTrackUses`) and counts the deviations (`stationTrackDeviations`). The examples are `prahaHlavniNadraziPeak` and
+`prahaHlavniNadraziPeakAI` (seed = the normal disturbance of that seed); the idle bound of the AI example is
+`IdleWorkWatchdog.boundFor` of the longest planned dwell, 1500 s. The control-arm golden on the peak is #1591.
 
 ## Sources
 

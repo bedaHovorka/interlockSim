@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndSummary
 import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunStall
+import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
 import cz.vutbr.fit.interlockSim.sim.metrics.toRunRecord
 import org.junit.jupiter.api.Test
 
@@ -87,9 +88,27 @@ class RunRecordOutcomesTest {
 				endTime = 600.0,
 				endTimeReached = true,
 				endClassification = RunEndClassification.STALLED,
-				refusedEntriesAtRunEnd = emptyList()
+				refusedEntriesAtRunEnd = emptyList(),
+				stationTrackUses = emptyList(),
+				stationTrackDeviations = 0L
 			)
 		)
+	}
+
+	/** Issue #1590 (schema version 25): the planned stops are persisted per train with the deviation count. */
+	@Test
+	fun `the planned stops are persisted with planned and used track and the deviations`() {
+		val uses = listOf(StationTrackUse(5, "Train #3", "k7", "k7"), StationTrackUse(9, "Train #4", "k1", "k2"))
+
+		val outcome = checkNotNull(ended.copy(stationTrackUses = uses).toRunRecord()).toRailwayOutcome()
+
+		assertThat(outcome.stationTrackUses).isEqualTo(
+			listOf(
+				StationTrackUseOutcome(number = 5, trainId = "Train #3", plannedTrack = "k7", usedTrack = "k7"),
+				StationTrackUseOutcome(number = 9, trainId = "Train #4", plannedTrack = "k1", usedTrack = "k2")
+			)
+		)
+		assertThat(outcome.stationTrackDeviations).isEqualTo(1L)
 	}
 
 	/** Issue #1457 (schema version 14): the trains a refused entry kept waiting are persisted by name. */
