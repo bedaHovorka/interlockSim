@@ -128,6 +128,14 @@ import kotlinx.serialization.Serializable
  *   name; an empty list is a measured none. `null` in older files and in a run that had not ended when
  *   it was read — *not measured*.
  *
+ * The renewal figures (schema version 25, Issue #1589) are `null` in older files: *not measured*. A renewal is not a
+ * counted automatic; these figures are its evidence (no cap).
+ *
+ * @property routeRenewals Route renewals carried out in the run (`RunRecord.routeRenewals`).
+ * @property maxRenewalsOfOneRoute The largest number of renewals one route reached.
+ * @property longestRenewedRouteUnenteredSeconds The longest time, in simulated seconds, a renewed route stayed set
+ *   while its train had not entered it: seen at its renewals, when it was freed, and at the run end for a live route.
+ *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
  */
@@ -161,7 +169,10 @@ data class RailwayOutcome(
 	val realTimeRatio: Double? = null,
 	val routeSearchBudgetExceeded: Long? = null,
 	val reservePathCalls: Long? = null,
-	val refusedEntriesAtRunEnd: List<RefusedEntryOutcome>? = null
+	val refusedEntriesAtRunEnd: List<RefusedEntryOutcome>? = null,
+	val routeRenewals: Long? = null,
+	val maxRenewalsOfOneRoute: Long? = null,
+	val longestRenewedRouteUnenteredSeconds: Double? = null
 ) {
 	companion object {
 		/**

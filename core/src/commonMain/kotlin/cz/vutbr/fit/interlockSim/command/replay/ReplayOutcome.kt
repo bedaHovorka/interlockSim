@@ -87,6 +87,10 @@ data class ReplayOutcome(
 				"wholeHoldingExpiryActs" to record.wholeHoldingExpiryActs.toString(),
 				"tailExpiryActs" to record.tailExpiryActs.toString(),
 				"requestExpiryActs" to record.requestExpiryActs.toString(),
+				// Issue #1589: a recorded renewal replays byte-equal, its figures included.
+				"routeRenewals" to record.routeRenewals.toString(),
+				"maxRenewalsOfOneRoute" to record.maxRenewalsOfOneRoute.toString(),
+				"longestRenewedRouteUnenteredSeconds" to record.longestRenewedRouteUnenteredSeconds.toString(),
 				"classification" to record.classification.name,
 				"endTime" to record.endTime.toString(),
 				"endTimeReached" to record.endTimeReached.toString()

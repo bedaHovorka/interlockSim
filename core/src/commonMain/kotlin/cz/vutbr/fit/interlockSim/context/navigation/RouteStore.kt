@@ -23,9 +23,14 @@ private val logger = registryLogger
  * [onTrainRemoved], [clear]). Since every commit adds only blocks its train did not hold, the route
  * sets of a train partition its holding.
  *
+ * The store also keeps the run figures of the renewals (Issue #1589 row (b), [renewalTotals]); [simTime] is the
+ * simulated second it samples a renewed route's age at.
+ *
  * Not thread-safe, like the registry.
  */
-internal class RouteStore {
+internal class RouteStore(
+	private val simTime: () -> Double = { 0.0 }
+) {
 	private class Record(
 		val id: Long,
 		val trainId: String,
@@ -41,6 +46,15 @@ internal class RouteStore {
 
 	private val routes = LinkedHashMap<Long, Record>()
 	private val routeOfBlock = HashMap<DynamicTrackBlock, Long>()
+
+	/** Every renewal so far (Issue #1589); never reset, like [nextSeq]. */
+	private var renewalCount: Int = 0
+
+	/** The largest renewal count one route reached. */
+	private var maxRenewalsOfOneRoute: Int = 0
+
+	/** The longest age of a renewed route its train had not entered, at a renewal or when it was freed. */
+	private var longestRenewedUnentered: Double = 0.0
 
 	/**
 	 * The id the next [open] issues. Never reset; only [withdraw] hands an id back. A withdrawn route's
@@ -106,9 +120,37 @@ internal class RouteStore {
 	fun renew(id: Long): HeldRoute? {
 		val record = routes[id] ?: return null
 		record.renewals++
+		renewalCount++
+		maxRenewalsOfOneRoute = maxOf(maxRenewalsOfOneRoute, record.renewals)
 		logger.debug { "route R$id of '${record.trainId}' renewed (${record.renewals} renewals)" }
-		return record.toHeldRoute()
+		return record.toHeldRoute().also { sampleUnentered(record, simTime()) }
 	}
+
+	/**
+	 * The renewal figures of the run (Issue #1589 row (b)): every renewal, the largest number for one route, and the
+	 * longest time a renewed route stayed set while its train had not entered it. That time is seen at each renewal
+	 * of the route, when the route is freed, and, for a live route, at [liveRoutesAt] (`null`: live routes are not
+	 * sampled). A route never renewed adds nothing to it.
+	 */
+	fun renewalTotals(liveRoutesAt: Double?): RouteRenewalTotals {
+		val live =
+			liveRoutesAt?.let { at -> routes.values.maxOfOrNull { unenteredAge(it, at) } } ?: 0.0
+		return RouteRenewalTotals(renewalCount, maxRenewalsOfOneRoute, maxOf(longestRenewedUnentered, live))
+	}
+
+	/** Takes the unentered age of [record] at [at] into the longest one. */
+	private fun sampleUnentered(
+		record: Record,
+		at: Double
+	) {
+		longestRenewedUnentered = maxOf(longestRenewedUnentered, unenteredAge(record, at))
+	}
+
+	/** The age of [record] at [at] when it is renewed and its train has not entered it, else 0. */
+	private fun unenteredAge(
+		record: Record,
+		at: Double
+	): Double = if (record.renewals > 0 && !latchEntered(record)) maxOf(0.0, at - record.setAtSimTime) else 0.0
 
 	/** Drop [block] from its route; a route left without blocks is deleted for good. */
 	fun onBlockReleased(block: DynamicTrackBlock) {
@@ -118,6 +160,7 @@ internal class RouteStore {
 		latchEntered(record)
 		record.blocks.remove(block)
 		if (record.blocks.isEmpty()) {
+			sampleUnentered(record, simTime())
 			routes.remove(id)
 			logger.debug { "route R$id of '${record.trainId}' released its last block" }
 		}
@@ -127,13 +170,18 @@ internal class RouteStore {
 	fun onTrainRemoved(trainId: String) {
 		val gone = routes.values.filter { it.trainId == trainId }
 		gone.forEach { record ->
+			sampleUnentered(record, simTime())
 			routes.remove(record.id)
 			record.blocks.forEach { routeOfBlock.remove(it) }
 		}
 	}
 
-	/** Delete every route. The id counter is kept, so ids stay monotonic for the registry's life. */
+	/**
+	 * Delete every route. The id counter is kept, so ids stay monotonic for the registry's life, and so are the renewal
+	 * figures; a renewed route still live counts its unentered age here.
+	 */
 	fun clear() {
+		routes.values.forEach { sampleUnentered(it, simTime()) }
 		routes.clear()
 		routeOfBlock.clear()
 	}

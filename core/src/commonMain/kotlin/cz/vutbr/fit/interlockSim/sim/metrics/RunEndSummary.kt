@@ -64,6 +64,10 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  *   counted automatics), one per act on its first state-changing call (`ExpiryTotalsQuery`, Issue #1476).
  * @property tailExpiryActs Expiry acts of stalled tails on the loop tick (row C2).
  * @property requestExpiryActs Expiry acts at the top of another train's request (row C3).
+ * @property routeRenewals Route renewals carried out so far (Issue #1589, `RouteRenewalTotals`).
+ * @property maxRenewalsOfOneRoute The largest number of renewals one route reached so far (Issue #1589).
+ * @property longestRenewedRouteUnenteredSeconds The longest time a renewed route stayed set while its train had not
+ *   entered it (Issue #1589); a route still live counts up to the run end, once the run ended.
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEndSummary(
@@ -94,7 +98,10 @@ data class RunEndSummary(
 	val refusedEntriesAtRunEnd: List<RefusedEntry> = emptyList(),
 	val wholeHoldingExpiryActs: Int = 0,
 	val tailExpiryActs: Int = 0,
-	val requestExpiryActs: Int = 0
+	val requestExpiryActs: Int = 0,
+	val routeRenewals: Int = 0,
+	val maxRenewalsOfOneRoute: Int = 0,
+	val longestRenewedRouteUnenteredSeconds: Double = 0.0
 )
 
 /**

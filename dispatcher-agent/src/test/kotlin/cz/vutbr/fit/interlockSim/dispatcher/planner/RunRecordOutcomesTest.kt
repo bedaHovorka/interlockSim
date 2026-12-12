@@ -87,7 +87,11 @@ class RunRecordOutcomesTest {
 				endTime = 600.0,
 				endTimeReached = true,
 				endClassification = RunEndClassification.STALLED,
-				refusedEntriesAtRunEnd = emptyList()
+				refusedEntriesAtRunEnd = emptyList(),
+				// Issue #1589 (schema version 25): a run without a renewal records zeros.
+				routeRenewals = 0L,
+				maxRenewalsOfOneRoute = 0L,
+				longestRenewedRouteUnenteredSeconds = 0.0
 			)
 		)
 	}
