@@ -53,6 +53,15 @@ class FreshContextPerStart {
 		return kept.build().also { started = it }
 	}
 
+	/**
+	 * Whether Simulation → "Start again" is enabled (Issue #1585, ruling F4): the [shown] context has run, is not
+	 * [running], and a recipe was kept to build the fresh context the next Start runs.
+	 */
+	fun canStartAgain(
+		shown: SimulationContext?,
+		running: Boolean
+	): Boolean = !running && shown != null && shown === started && recipe != null
+
 	private companion object {
 		private val logger = KotlinLogging.logger {}
 	}

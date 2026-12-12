@@ -13,6 +13,8 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
+import cz.vutbr.fit.interlockSim.dispatcher.EndedRunRefusals
+import cz.vutbr.fit.interlockSim.dispatcher.RunHandOff
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicLong
@@ -54,11 +56,12 @@ data class HighLevelCycleBatch(
  *   [HighLevelCycleBatch]. The call never blocks: the queue is unbounded.
  * - **Take.** The routing thread blocks in [RoutingInbox.take] until a batch arrives. Only the routing thread
  *   blocks, never the dispatcher thread and never the simulation thread.
- * - **Per run.** The hand-off itself lives as long as its context (the actuator tools captured it), but its
- *   state is per run: [openRun], called when a run's routing thread is created, drops whatever an earlier run
- *   left behind (collected emissions, batches nobody took), restarts the cycle and command counters and gives
- *   the new routing thread an inbox of its own. A routing thread of an earlier run still blocked on its old
- *   inbox never takes a batch of the new run.
+ * - **One run** (Issue #1585 PR 2, closing #1571). The hand-off is scoped to its context and one context runs once
+ *   (owner ruling R43), so the run identity is the context and no run token is needed. [openRun], called when the
+ *   run's routing thread is created, gives that routing thread its inbox, once; a second [openRun] throws. When
+ *   the run ends ([endRun]: the routing run closes, or the context's [DispatcherRuntime][cz.vutbr.fit.interlockSim
+ *   .dispatcher.DispatcherRuntime] stops) the hand-off refuses every later post and hand-over, counts it in
+ *   [refusedPosts] and logs it, so a late cycle of a driver that outlived its run is dropped.
  *
  * A [DispatchDecision.NoAction] is not an action and is not handed over; a cycle with nothing else hands nothing
  * over. Every decision gets a fresh [CommandId] and the tick index [tickIndexSource] gives at post time, so its
@@ -69,27 +72,45 @@ data class HighLevelCycleBatch(
  */
 class RoutingHandOff(
 	private val tickIndexSource: () -> Long = { 0L }
-) : DecisionPoster {
+) : DecisionPoster,
+	RunHandOff {
 	private val lock = Any()
 	private val collected = mutableListOf<RoutedDecision>()
-	private var inbox = RoutingInbox()
+	private val inbox = RoutingInbox()
+	private var opened = false
+	private val endedRun = EndedRunRefusals("routing hand-off")
 	private val commandIds = AtomicLong(0L)
 	private val cycleIds = AtomicLong(0L)
 
+	override val isRunEnded: Boolean get() = endedRun.ended
+
+	override val refusedPosts: Long get() = endedRun.count
+
 	/**
-	 * Opens a new run (Issue #1481, fix round 1): drops the collected decisions and the batches handed over and
-	 * not taken, restarts the cycle and command counters at 0, and returns the inbox the run's routing thread
-	 * takes from. Every later hand-over goes to that inbox, until the next [openRun].
+	 * Opens the run (Issue #1481; once only since Issue #1585): returns the inbox the run's routing thread takes
+	 * from.
+	 *
+	 * @throws IllegalStateException on a second call: one context runs once (owner ruling R43).
 	 */
 	fun openRun(): RoutingInbox =
 		synchronized(lock) {
-			collected.clear()
-			commandIds.set(0L)
-			cycleIds.set(0L)
-			RoutingInbox().also { inbox = it }
+			check(!opened) { "A routing hand-off opens one run: one simulation context runs once (Issue #1585)" }
+			opened = true
+			inbox
 		}
 
-	/** Collects [decisions] for the cycle in progress; always accepted (the hand-off is unbounded). */
+	/** Ends the run (Issue #1585): drops the collected decisions; every later post and hand-over is refused. */
+	override fun endRun() {
+		synchronized(lock) {
+			endedRun.end()
+			collected.clear()
+		}
+	}
+
+	/**
+	 * Collects [decisions] for the cycle in progress; accepted until the run has ended (the hand-off is unbounded),
+	 * then refused (`false`), counted and logged.
+	 */
 	override fun postAll(
 		decisions: List<DispatchDecision>,
 		author: ActionAuthor,
@@ -98,6 +119,10 @@ class RoutingHandOff(
 		if (decisions.isEmpty()) return true
 		val tickIndex = tickIndexSource()
 		synchronized(lock) {
+			if (endedRun.ended) {
+				endedRun.refuse(decisions.size, author)
+				return false
+			}
 			for (decision in decisions) {
 				val id = CommandId(commandIds.incrementAndGet())
 				val correlation = CommandCorrelationMap.CommandAndTick(id, tickIndex, author, reason)
@@ -109,7 +134,8 @@ class RoutingHandOff(
 
 	/**
 	 * Hands the cycle over: the collected decisions, then [decisions] (the cycle's returned batch, by [author] for
-	 * [reason]), observed at [observedTick]. Returns the batch, or `null` when the cycle has no action.
+	 * [reason]), observed at [observedTick]. Returns the batch, or `null` when the cycle has no action or the run
+	 * has ended (the post is then refused, counted and logged).
 	 */
 	fun handOverCycle(
 		observedTick: Long,
@@ -117,14 +143,15 @@ class RoutingHandOff(
 		author: ActionAuthor,
 		reason: String
 	): HighLevelCycleBatch? {
-		postAll(decisions, author, reason)
-		val entries =
-			synchronized(lock) {
-				collected.toList().also { collected.clear() }
-			}.filterNot { it.decision is DispatchDecision.NoAction }
-		if (entries.isEmpty()) return null
+		if (!postAll(decisions, author, reason)) return null
 		return synchronized(lock) {
-			HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { inbox.put(it) }
+			val entries =
+				collected.toList().also { collected.clear() }.filterNot { it.decision is DispatchDecision.NoAction }
+			when {
+				entries.isEmpty() -> null
+				endedRun.ended -> null.also { endedRun.refuse(entries.size, author) }
+				else -> HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { inbox.put(it) }
+			}
 		}
 	}
 
@@ -166,6 +193,9 @@ class RoutingInbox internal constructor() {
 
 	/** The batches handed over and not yet taken. */
 	internal fun pending(): Int = batches.size
+
+	/** Whether no batch is waiting to be taken. */
+	internal fun isEmpty(): Boolean = batches.isEmpty()
 
 	/**
 	 * Routing thread: [post]s the batch it took (or does nothing for one it does not post) and marks it settled,
