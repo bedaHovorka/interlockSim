@@ -1517,7 +1517,7 @@ class ExampleRegistry {
 	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
 	 * rule-based control arm. A live run's bound is [effectiveIdleBoundSimSeconds] of its declared model profile
 	 * (Issue #1587), the one the replay header records (Issue #1575); a [replay] takes the bound its recording
-	 * carries, never a profile's.
+	 * carries: a `-D` or profile bound is ignored on replay (ruling F3).
 	 */
 	private fun idleWorkWatchdogOf(
 		context: DefaultSimulationContext,

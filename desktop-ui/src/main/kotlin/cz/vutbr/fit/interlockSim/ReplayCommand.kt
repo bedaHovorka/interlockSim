@@ -69,8 +69,8 @@ internal class ReplayCommand(
 			}
 		val recording = input.recording
 		val running =
-			// Issue #1587: a replay takes the recorded idle bound, never a model profile's; a recording without one is
-			// still refused (the running side then names the configured bound).
+			// Issue #1587 (ruling F3): a replay takes the recorded idle bound; a -D or profile bound is ignored on replay.
+			// A recording without one is still refused (the running side then names the configured bound).
 			registry.runningReplayHeaderOf(
 				input.example,
 				recording.header.seed,
