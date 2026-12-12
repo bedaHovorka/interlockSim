@@ -16,10 +16,14 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
  * Outcome of [ApproachLockedPathRelease.releasePathDetailed].
  *
  * @property released blocks that were freed and dropped from the registry. In the partial
- *   branch these are only the blocks whose registry drop succeeded; a block whose
- *   `cancelPathSetup` or drop failed is reported neither here nor in [deferred] -- the
- *   sweeper re-detects it on the next sweep with a fresh clock. The unconditional branch
- *   reports every block of the route, successes and failures alike.
+ *   branch these are the blocks that left the registry, including one whose drop threw in a step
+ *   after the ownership drop: that block is FREE and unowned, and `RouteReleaser.dropFreedBlock`
+ *   still clears its deferral entry and emits its `BlockReleased` (Issue #1623). No contained
+ *   failure leaves a block FREE and still registered: `cancelPathSetup` makes the block FREE before
+ *   it can throw, and the registry drops the ownership before any step that can throw. A block whose
+ *   cancel fails before its state change stays RESERVED and registered, is reported neither here nor
+ *   in [deferred], and the next release or expiry retries it. The unconditional branch reports every
+ *   block of the route, successes and failures alike.
  * @property deferred blocks kept RESERVED and registered -- by approach locking, because the
  *   train occupies them, or because the deferral window is still open; non-empty means the
  *   release is not complete: a refused release (Issue #1242) lists the whole route, an

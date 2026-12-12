@@ -153,6 +153,12 @@ internal class RouteStore(
 		at: Double
 	): Double = if (record.renewals > 0 && !latchEntered(record)) maxOf(0.0, at - record.setAtSimTime) else 0.0
 
+	/**
+	 * Test seam (Issue #1623): runs in [onBlockReleased] once the block left its route record, so a test can make the
+	 * step after the registry's ownership drop throw (`DeferredHeadDropFailureTest`). A no-op in production.
+	 */
+	internal var releaseFault: (DynamicTrackBlock) -> Unit = {}
+
 	/** Drop [block] from its route; a route left without blocks is deleted for good. */
 	fun onBlockReleased(block: DynamicTrackBlock) {
 		val id = routeOfBlock.remove(block) ?: return
@@ -160,6 +166,7 @@ internal class RouteStore(
 		// Refresh the latch before the block leaves: it is one of the three points the latch is computed at.
 		latchEntered(record)
 		record.blocks.remove(block)
+		releaseFault(block)
 		if (record.blocks.isEmpty()) {
 			sampleUnentered(record, simTime())
 			routes.remove(id)
