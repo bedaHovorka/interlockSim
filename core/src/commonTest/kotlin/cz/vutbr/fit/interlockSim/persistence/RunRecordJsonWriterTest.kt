@@ -467,7 +467,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(22)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(23)
 	}
 
 	@Test
@@ -495,7 +495,10 @@ class RunRecordJsonWriterTest {
 				"denialsByCode" to DenialCode.entries.map { it.name },
 				"denialsByClass" to DenialClass.entries.map { it.name },
 				"denialsByCodeAndDetail" to geometricDetails,
-				"commitRefusalsByCode" to commitRefusals
+				"commitRefusalsByCode" to commitRefusals,
+				// Schema 23 (Issue #1572): the refusals at translation, by code and by author.
+				"translationRefusalsByCode" to DenialCode.entries.map { it.name },
+				"translationRefusalsByAuthor" to RunRecordJsonWriter.AUTHOR_KEYS
 			)
 
 		expected.forEach { (key, names) ->

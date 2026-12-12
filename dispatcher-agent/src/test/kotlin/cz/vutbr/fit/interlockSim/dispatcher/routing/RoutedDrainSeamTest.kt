@@ -109,13 +109,12 @@ class RoutedDrainSeamTest {
 	}
 
 	/**
-	 * Characterization of the 1:N limitation documented on `DispatchDecisionApplier.executeRouted`: a parent
-	 * decision whose translation has two commands runs the per-decision path once per command, so it reports two
-	 * outcomes. Every V1 decision translates to one command, so production never meets it today; keying the path on
-	 * the parent is owed before SP11 routes V2 commands, and this test changes with it.
+	 * The 1:N seam (Issue #1572, ruling R37 Q1): a parent decision whose translation has two commands runs the
+	 * per-decision path once for the parent and reports one outcome; both commands are carried out and stamped.
+	 * `OutcomePerParentTest` pins the rest of the per-parent contract.
 	 */
 	@Test
-	fun `a parent with two routed commands runs the per-decision path once per command`() {
+	fun `a parent with two routed commands carries out both and reports one outcome`() {
 		val applier = applier(mockk(relaxed = true))
 		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
 		fixture.post(
@@ -126,7 +125,7 @@ class RoutedDrainSeamTest {
 		fixture.drain(applier)
 
 		assertThat(admitted, name = "admissions").containsExactly("T1", "T1")
-		assertThat(fixture.actionOutcomes, name = "outcomes of the one decision").hasSize(2)
+		assertThat(fixture.actionOutcomes, name = "outcomes of the one decision").hasSize(1)
 		assertThat(fixture.results()).containsExactly(CommitResult.Admitted, CommitResult.Admitted)
 	}
 }

@@ -235,8 +235,15 @@ class DefaultDispatcherRunRecorder(
 	// Issue #1476: null until recorded; the snapshot then derives the source from the arm and model.
 	private val commandSource = AtomicReference<CommandSource?>(null)
 
-	// Issue #1482: the routed path's command stream and the cycles it left undrained, recorded once at run end.
-	private val recordedCommandStream = AtomicReference<Pair<CommandStreamRecording, Long>?>(null)
+	// Issue #1482: the routed path's command stream and the cycles it left undrained, recorded once at run end; Issue
+	// #1572: with the cycles that had a decision refused at translation.
+	private val recordedCommandStream = AtomicReference<RecordedStream?>(null)
+
+	private data class RecordedStream(
+		val recording: CommandStreamRecording,
+		val undrainedCycles: Long,
+		val refusedAtTranslation: Set<Long>
+	)
 
 	// Correlation tick indices of the silent non-idle cycles (Issue #1365): written on the driver
 	// thread by onTick, read on the sim thread by onActionOutcome. One entry per such cycle.
@@ -420,9 +427,10 @@ class DefaultDispatcherRunRecorder(
 
 	override fun recordCommandStream(
 		recording: CommandStreamRecording,
-		undrainedCycles: Long
+		undrainedCycles: Long,
+		refusedAtTranslation: Set<Long>
 	) {
-		recordedCommandStream.set(recording to undrainedCycles)
+		recordedCommandStream.set(RecordedStream(recording, undrainedCycles, refusedAtTranslation))
 	}
 
 	override fun snapshot(): DispatcherRunSnapshot {
@@ -661,8 +669,8 @@ class DefaultDispatcherRunRecorder(
 	 * the cycle counters. Unchanged (every key `null`) for a run that recorded no stream.
 	 */
 	private fun DispatcherRunSnapshot.withCommandStream(): DispatcherRunSnapshot {
-		val (recording, undrained) = recordedCommandStream.get() ?: return this
-		val figures = CommandStreamFigures.of(recording.commands)
+		val (recording, undrained, refusedAtTranslation) = recordedCommandStream.get() ?: return this
+		val figures = CommandStreamFigures.of(recording.commands, refusedAtTranslation)
 		return copy(
 			drainLagDnDistribution = figures.drainLagDn.mapKeys { it.key.toString() },
 			drainLagDoDistribution = figures.drainLagDo.mapKeys { it.key.toString() },
@@ -686,7 +694,9 @@ class DefaultDispatcherRunRecorder(
 	 * counts, not the events' own class field — same group, same key order as the `:core` writer's.
 	 */
 	private fun DispatcherRunSnapshot.withDenialFigures(): DispatcherRunSnapshot {
-		val events = denialEvents()
+		val recorded = recordedDenials.toList()
+		val events = denialEvents(recorded)
+		val atTranslation = recorded.filter { it.outcome.refusedAt == RefusalPoint.TRANSLATION }
 		val byCode: Map<DenialCode, Long> =
 			DenialCode.entries.associate { code -> code to events.count { event -> event.code == code.name }.toLong() }
 		return copy(
@@ -713,6 +723,13 @@ class DefaultDispatcherRunRecorder(
 					val stale = DenialCode.STALE_SNAPSHOT.name
 					author.name to events.count { it.code == stale && it.author == author.name }.toLong()
 				},
+			// Issue #1572: the refusals the translator decided at N, a subset view of denialsByCode.
+			translationRefusalsByCode =
+				DenialCode.entries.associate { code -> code.name to atTranslation.count { it.denial.code == code }.toLong() },
+			translationRefusalsByAuthor =
+				ActionAuthor.entries.associate { author ->
+					author.name to atTranslation.count { it.outcome.authored.author == author }.toLong()
+				},
 			denials = events
 		)
 	}
@@ -722,9 +739,9 @@ class DefaultDispatcherRunRecorder(
 	 * refusals by seq (drain order), then the pre-check ones by cycle and action index, with `repeat` counted
 	 * over that order.
 	 */
-	private fun denialEvents(): List<DenialEvent> {
+	private fun denialEvents(recorded: List<RecordedDenial>): List<DenialEvent> {
 		val ordered =
-			recordedDenials.toList().sortedWith(
+			recorded.sortedWith(
 				compareBy<RecordedDenial>(
 					{ it.outcome.authored.tickIndex },
 					{ if (it.seq != null) 0 else 1 },

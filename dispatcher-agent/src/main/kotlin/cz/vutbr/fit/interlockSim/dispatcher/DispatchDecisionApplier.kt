@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RefusalPoint
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingRun
@@ -35,6 +36,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionKind
@@ -356,10 +358,14 @@ class DispatchDecisionApplier(
 	 */
 	private var lastRoutedParent: RoutedDecision? = null
 
+	/** The routed parents of several parts in the drain (Issue #1572), each reported once. Simulation thread only. */
+	private val parentTally = ParentOutcomeTally()
+
 	/**
 	 * One routed command on its way through the per-decision path, and what came of it: [result] when its port
 	 * was reached, [denial] when the path refused it before the port (apply-time cap, bad argument), [notCarried]
-	 * when the path stopped before the port without a refusal (mode gate, duplicate guard).
+	 * when the path stopped before the port: the mode gate, with no refusal, or the duplicate guard, whose
+	 * `ROUTE_ALREADY_HELD_TO_SAME_TARGET` is in [denial] too (Issue #1572).
 	 */
 	private class RoutedInFlight(
 		val command: LowLevelCommand,
@@ -370,16 +376,25 @@ class DispatchDecisionApplier(
 		var denial: Denial? = null
 		var notCarried: CommitResult? = null
 
-		/** The stamp: what really came of the command. */
+		/**
+		 * The stamp: what really came of the command. A duplicate skip sets both [notCarried] and [denial] (Issue
+		 * #1572); it was not carried out, so its stamp is the [notCarried] one.
+		 */
 		fun outcome(): CommitResult =
 			result
-				?: denial?.let { CommitResult.Refused(it) }
 				?: notCarried
+				?: denial?.let { CommitResult.Refused(it) }
 				// Unreachable: every branch of the per-decision path either reaches the port or says why not.
 				?: CommitResult.NotCarried(
 					Denial.Plain(DenialCode.DROPPED_INVALID, "${command::class.simpleName} reached no port")
 				)
 	}
+
+	/**
+	 * Whether the last inline [commit] was refused by the translator (Issue #1572); read and cleared by the V2 branch
+	 * of [applyCommand], the only caller whose command can be refused there. Simulation thread only.
+	 */
+	private var refusedAtTranslation = false
 
 	/** Ids of the commands a CI twin hands in through [applyCommands] (they have no queue correlation). */
 	private val inlineCommandIds = AtomicLong(0L)
@@ -480,10 +495,12 @@ class DispatchDecisionApplier(
 	 *   refused at apply time ([ApplyFailureCode.CAP_EXCEEDED_APPLY]).
 	 * @property denial The typed refusal to report to [actionOutcomeSink] (Issue #1464), or `null`
 	 *   on success.
+	 * @property refusedAt [RefusalPoint.TRANSLATION] when the inline translator refused the command (Issue #1572).
 	 */
 	private data class ApplyResult(
 		val decisionApplied: Boolean,
-		val denial: Denial? = null
+		val denial: Denial? = null,
+		val refusedAt: RefusalPoint? = null
 	)
 
 	/**
@@ -548,23 +565,64 @@ class DispatchDecisionApplier(
 	 */
 	private fun drainRouted(routedDrain: RoutedDrain) {
 		val run = routedDrain.run
-		for (refusal in run.ledger.drainRefusals()) reportRoutedRefusal(refusal.parent, refusal.denial)
+		// Every ledger refusal was decided by the routing thread at N (Issue #1572: counted apart in the run JSON).
+		for (refusal in run.ledger.drainRefusals()) {
+			run.stamps.noteRefusedAtTranslation(refusal.cycleId)
+			reportRoutedRefusal(refusal.parent, refusal.denial, RefusalPoint.TRANSLATION)
+		}
 		routedDrain.drain.drainAt(snapshotSource().tick) { commit ->
 			val unexecuted = run.ledger.take(commit.command)
 			val parent = unexecuted ?: lastRoutedParent
 			lastRoutedParent = null
 			run.stamps.record(commit, parent?.decision?.toHighLevelCommand())
 			commitObserver(commit)
-			if (unexecuted != null) {
-				val denial =
-					when (val result = commit.result) {
-						is CommitResult.Refused -> result.denial
-						is CommitResult.NotCarried -> result.denial
-						else -> error("A routed command was neither carried out nor refused: $result")
-					}
-				reportRoutedRefusal(unexecuted, denial)
+			val parts = parent?.let(run.ledger::partsOf) ?: 0
+			if (parent != null && parts > 1) {
+				parentTally.note(parent, parts, commit)?.let { report -> reportParent(run, report) }
+			} else {
+				parent?.let(run.ledger::forgetParts)
+				if (unexecuted != null) reportRoutedRefusal(unexecuted, refusalOf(commit.result))
 			}
 		}
+		parentTally.unfinished().forEach { report -> reportParent(run, report) }
+	}
+
+	/** The refusal of a routed command the drain did not hand to [executeRouted] (stale, or a held replacement). */
+	private fun refusalOf(result: CommitResult): Denial =
+		when (result) {
+			is CommitResult.Refused -> result.denial
+			is CommitResult.NotCarried -> result.denial
+			else -> error("A routed command was neither carried out nor refused: $result")
+		}
+
+	/**
+	 * Reports a routed parent of several parts once (Issue #1572, ruling R37 Q1), unless the mode gate dropped it:
+	 * one action outcome with its first refusal in drain order (or none when every part was carried out) and one
+	 * [AppliedOutcome.ParentOutcome] naming what its carried-out parts still changed. A partly applied parent is
+	 * not `APPLIED`, so it does not restart the idle-work clock (R3).
+	 */
+	private fun reportParent(
+		run: RoutingRun,
+		report: ParentReport
+	) {
+		run.ledger.forgetParts(report.parent)
+		if (report.gateDropped) return
+		val decision = report.parent.decision
+		val correlation = report.parent.correlation
+		val denial = report.denial
+		publishOutcome(correlation) {
+			AppliedOutcome.ParentOutcome(
+				commandType = decision.commandTypeName(),
+				trainId = decision.extractTrainId(),
+				applied = denial == null,
+				denial = denial,
+				stillChanged = report.stillChanged.toList(),
+				id = it.id,
+				tickIndex = it.tickIndex
+			)
+		}
+		if (denial == null) onDecisionApplied?.onDecisionApplied(decision)
+		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial)
 	}
 
 	/**
@@ -575,16 +633,16 @@ class DispatchDecisionApplier(
 	 * - [CommitResult.Refused] with the denial the action outcome carries when the path refused it before the
 	 *   port: the apply-time cap (`CAP_EXCEEDED_APPLY`) or a bad argument (`DROPPED_INVALID`, also one thrown by
 	 *   the executor itself);
-	 * - [CommitResult.NotCarried] when the path stopped before the port without a refusal: the mode gate (a
-	 *   MANUAL drop or a SEMI_AUTO rejection, which publish no outcome, as on the inline path) or the duplicate
-	 *   guard of a route already applied;
+	 * - [CommitResult.NotCarried] when the path stopped before the port: the mode gate (a MANUAL drop or a
+	 *   SEMI_AUTO rejection, no refusal, which publish no outcome, as on the inline path) or the duplicate guard of
+	 *   a route already applied (a `ROUTE_ALREADY_HELD_TO_SAME_TARGET` refusal its action outcome carries too,
+	 *   Issue #1572);
 	 * - [CommitResult.NoTrainLifecyclePort] for a hold on an applier without a lifecycle port.
 	 *
-	 * Limitation (1:N): the per-decision path runs once per low-level command, keyed on the command, not on its
-	 * parent. Every V1 decision translates to one command, so this is exact today. A parent that translates to
-	 * several commands (a V2 `reroute` is `ReleaseRoute` + `SetRoute`) would run the gate, the cap, the guards
-	 * and the outcome reporting once per command; `RoutedDrainSeamTest` pins that behaviour, and keying the path
-	 * on the parent is owed before SP11 routes V2 commands.
+	 * A parent of several commands (Issue #1572; a V2 `reroute` is `ReleaseRoute` + `SetRoute`; every V1 decision
+	 * translates to one) does not run the per-decision path, which is the V1 decision's: [executePart] asks the
+	 * mode gate once for the parent and carries out each part through the one fail-closed executor, and
+	 * [drainRouted] reports the parent once ([reportParent]). `OutcomePerParentTest` pins it.
 	 */
 	private fun executeRouted(
 		command: LowLevelCommand,
@@ -594,8 +652,10 @@ class DispatchDecisionApplier(
 		val run = checkNotNull(routedDrain).run
 		val parent: RoutedDecision =
 			checkNotNull(run.ledger.take(command)) { "A routed command has no parent decision" }
-		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
 		lastRoutedParent = parent
+		val parts = run.ledger.partsOf(parent)
+		if (parts > 1) return executePart(parent, parts, command, snapshotTick, drainTick)
+		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
 		routedInFlight = inFlight
 		try {
 			if (shouldApply(parent.decision)) {
@@ -607,6 +667,51 @@ class DispatchDecisionApplier(
 			routedInFlight = null
 		}
 		return inFlight.outcome()
+	}
+
+	/** The live active-train count if a provider is wired, else `null` (no live cap is in effect). */
+	private fun liveAdmissionCount(): Int? = activeTrainCountProvider?.invoke()
+
+	/**
+	 * Carries out one part of a routed [parent] of [parts] commands (Issue #1572): the mode gate is asked once for
+	 * the parent; a gate drop stamps every part `NotCarried`, as for a single command. A bad argument refuses only
+	 * this part (`DROPPED_INVALID`), as the per-decision path drops only its decision.
+	 */
+	private fun executePart(
+		parent: RoutedDecision,
+		parts: Int,
+		command: LowLevelCommand,
+		snapshotTick: Long,
+		drainTick: Long
+	): CommitResult {
+		if (!parentTally.gateOpen(parent, parts) { shouldApply(parent.decision) }) {
+			return CommitResult.NotCarried(gateDenial(parent.decision))
+		}
+		// Issue #1572 review: an admission part consults the LIVE cap before each admission, the same
+		// guard [applyApproveTrain] applies at apply time; part one's admission counts into the cap a
+		// part two of the same parent must still respect.
+		if (command is LowLevelCommand.AdmitTrain) {
+			val liveCount = liveAdmissionCount()
+			if (liveCount != null && liveCount >= maxConcurrentTrains) {
+				logger.debug {
+					"AdmitTrain CAP_EXCEEDED_APPLY at apply time (routed parent part): " +
+						"trainId=${command.train} live=$liveCount max=$maxConcurrentTrains — admission refused"
+				}
+				return CommitResult.Refused(
+					Denial.Plain(
+						DenialCode.CAP_EXCEEDED_APPLY,
+						"train ${command.train} would exceed the concurrent-trains cap " +
+							"($liveCount >= $maxConcurrentTrains)"
+					)
+				)
+			}
+		}
+		return try {
+			commandExecutor.execute(command, snapshotTick, drainTick)
+		} catch (e: IllegalArgumentException) {
+			logger.warn(e) { "executePart: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
+			CommitResult.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
+		}
 	}
 
 	/**
@@ -624,16 +729,18 @@ class DispatchDecisionApplier(
 			"${decision::class.simpleName} was dropped by the dispatcher mode gate and not carried out"
 		)
 
-	/** Records on the routed command in flight, if any, that the duplicate guard skipped it (Issue #1481). */
-	private fun noteRoutedDuplicate(train: String) {
-		routedInFlight?.notCarried =
-			CommitResult.NotCarried(
-				Denial.Plain(
-					DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
-					"The same route of train '$train' was applied already; not carried out again"
-				)
-			)
-	}
+	/**
+	 * The denial of a route request the duplicate guard skipped, after recording it on the routed command in flight,
+	 * if any, as not carried out (Issue #1481). Ruling R37 of #1572 (B1): a skipped duplicate is not a command
+	 * carried out, so the action outcome carries the same denial as the stamp and never reads `APPLIED` (it does not
+	 * restart the idle-work clock). It counts no failed reservation and publishes no [AppliedOutcome].
+	 */
+	private fun skippedDuplicate(train: String): Denial =
+		Denial
+			.Plain(
+				DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
+				"The same route of train '$train' was applied already; not carried out again"
+			).also { routedInFlight?.notCarried = CommitResult.NotCarried(it) }
 
 	/**
 	 * Reports a routed decision that was refused before it reached a port (Issue #1481): to the action outcome
@@ -642,7 +749,8 @@ class DispatchDecisionApplier(
 	 */
 	private fun reportRoutedRefusal(
 		parent: RoutedDecision,
-		denial: Denial
+		denial: Denial,
+		refusedAt: RefusalPoint? = null
 	) {
 		val decision = parent.decision
 		val correlation = parent.correlation
@@ -659,7 +767,7 @@ class DispatchDecisionApplier(
 				)
 			}
 		}
-		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial)
+		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial, refusedAt)
 	}
 
 	/**
@@ -687,7 +795,7 @@ class DispatchDecisionApplier(
 			// Notify the action outcome sink with author attribution. No logging
 			// here — this runs on the sim thread and log calls inject latency.
 			if (decision !is DispatchDecision.NoAction) {
-				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, result.denial)
+				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, result.denial, result.refusedAt)
 			}
 		} catch (e: IllegalArgumentException) {
 			dropInvalid(decision, correlation, e)
@@ -739,8 +847,10 @@ class DispatchDecisionApplier(
 	 *
 	 * No-op when [actionOutcomeSink] is null; the callers never report a `NoAction` / `no_op`, which
 	 * carries no author attribution. The [denial] argument drives the
-	 * phase: `null` → [ActionPhase.APPLIED]; non-null → [ActionPhase.APPLIED_THEN_FAILED]
-	 * (with that denial, Issue #1464). The catch path passes a `DROPPED_INVALID` denial. The outcome names
+	 * phase: `null` → [ActionPhase.APPLIED]; a COMMIT denial → [ActionPhase.APPLIED_THEN_FAILED] (Issue #1464); a
+	 * PRE_CHECK denial (a skipped duplicate, a refusal at translation) → [ActionPhase.REJECTED_BY_VALIDATOR], the
+	 * phase the [ActionOutcome] stage invariant requires for it (Issue #1572). Neither refusal phase is `APPLIED`,
+	 * so neither restarts the idle-work clock. The catch path passes a `DROPPED_INVALID` denial. The outcome names
 	 * the decision's command, train and endpoints ([ActionSubject]).
 	 *
 	 * (Extracted from [onControlStep] to keep that method within the detekt LongMethod budget.)
@@ -749,7 +859,8 @@ class DispatchDecisionApplier(
 		decisionKind: String,
 		subject: ActionSubject,
 		correlation: CommandCorrelationMap.CommandAndTick?,
-		denial: Denial?
+		denial: Denial?,
+		refusedAt: RefusalPoint? = null
 	) {
 		if (actionOutcomeSink == null) return
 		val authored =
@@ -762,8 +873,14 @@ class DispatchDecisionApplier(
 				tickIndex = correlation?.tickIndex ?: AuthoredAction.UNATTRIBUTED_TICK_INDEX
 			)
 		val phase =
-			if (denial != null) ActionPhase.APPLIED_THEN_FAILED else ActionPhase.APPLIED
-		actionOutcomeSink.onActionOutcome(ActionOutcome(phase, denial, authored, subject))
+			when {
+				denial == null -> ActionPhase.APPLIED
+				denial.stage == DenialStage.PRE_CHECK -> ActionPhase.REJECTED_BY_VALIDATOR
+				else -> ActionPhase.APPLIED_THEN_FAILED
+			}
+		actionOutcomeSink.onActionOutcome(
+			ActionOutcome(phase, denial, authored, subject, refusedAt = refusedAt?.takeIf { denial != null })
+		)
 	}
 
 	/**
@@ -868,7 +985,12 @@ class DispatchDecisionApplier(
 			is HighLevelCommand.CancelRoute,
 			is HighLevelCommand.RenewRoute,
 			is HighLevelCommand.HoldTrain,
-			is HighLevelCommand.ReleaseHold -> ApplyResult(true, denialOf(commit(command, correlation)))
+			is HighLevelCommand.ReleaseHold -> {
+				val result = commit(command, correlation)
+				val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
+				refusedAtTranslation = false
+				ApplyResult(true, denialOf(result), refusedAt)
+			}
 		}
 
 	/**
@@ -892,14 +1014,16 @@ class DispatchDecisionApplier(
 			val correlation =
 				CommandCorrelationMap.CommandAndTick(CommandId(inlineCommandIds.incrementAndGet()), tickIndex, author, reason)
 			val recorded = command.recordedAs()
-			val denial =
+			val result =
 				try {
-					applyCommand(command, correlation, emptyList()).denial
+					applyCommand(command, correlation, emptyList())
 				} catch (e: IllegalArgumentException) {
 					logger.warn(e) { "applyCommands: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
-					Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE)
+					ApplyResult(true, Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
 				}
-			if (recorded != null) reportActionOutcome(recorded.first, recorded.second, correlation, denial)
+			if (recorded != null) {
+				reportActionOutcome(recorded.first, recorded.second, correlation, result.denial, result.refusedAt)
+			}
 		}
 	}
 
@@ -924,7 +1048,10 @@ class DispatchDecisionApplier(
 		routedInFlight?.let { return executeInFlight(it) }
 		val planning = snapshotSource()
 		val cycle = pipeline.run(planning, listOf(command), correlation?.author, cycleId = correlation?.tickIndex ?: 0L)
-		cycle.refusals.firstOrNull()?.let { return CommitResult.Refused(it.denial) }
+		cycle.refusals.firstOrNull()?.let {
+			refusedAtTranslation = true
+			return CommitResult.Refused(it.denial)
+		}
 		return cycle.commits.lastOrNull()?.result
 			?: CommitResult.Refused(
 				Denial.Plain(DenialCode.DROPPED_INVALID, "${command::class.simpleName} translated to no command")
@@ -1009,25 +1136,22 @@ class DispatchDecisionApplier(
 		rationale: List<String>,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): Boolean {
-		val provider = activeTrainCountProvider
-		if (provider != null) {
-			val liveCount = provider()
-			if (liveCount >= maxConcurrentTrains) {
-				logger.debug {
-					"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=$train " +
-						"live=$liveCount max=$maxConcurrentTrains — admission refused"
-				}
-				publishOutcome(correlation) {
-					AppliedOutcome.Approved(
-						trainId = train,
-						admitted = false,
-						reason = ApplyFailureCode.CAP_EXCEEDED_APPLY,
-						id = it.id,
-						tickIndex = it.tickIndex
-					)
-				}
-				return false
+		val liveCount = liveAdmissionCount()
+		if (liveCount != null && liveCount >= maxConcurrentTrains) {
+			logger.debug {
+				"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=$train " +
+					"live=$liveCount max=$maxConcurrentTrains — admission refused"
 			}
+			publishOutcome(correlation) {
+				AppliedOutcome.Approved(
+					trainId = train,
+					admitted = false,
+					reason = ApplyFailureCode.CAP_EXCEEDED_APPLY,
+					id = it.id,
+					tickIndex = it.tickIndex
+				)
+			}
+			return false
 		}
 		logger.debug {
 			"Applying ApproveTrain: trainId=$train" +
@@ -1068,8 +1192,9 @@ class DispatchDecisionApplier(
 	 * real application per reservation need", without touching the shared
 	 * navigation/registry code that other callers (e.g. `InOutWorker`) also depend on.
 	 *
-	 * @return The typed denial of the reservation result (Issue #1464) — `null` for a success or a
-	 *   duplicate skipped before the actuator was consulted; the port's own denial otherwise,
+	 * @return The typed denial of the reservation result (Issue #1464) — `null` for a success; the
+	 *   `ROUTE_ALREADY_HELD_TO_SAME_TARGET` denial of a duplicate skipped before the actuator was consulted (Issue
+	 *   #1572, [skippedDuplicate]); the port's own denial otherwise,
 	 *   mirroring the mapping in [applyRequestRoute] (Issue #1365 — a refused `ReservePath` must
 	 *   reach the run recorder under its code, like a refused `RequestRoute` does).
 	 */
@@ -1079,12 +1204,11 @@ class DispatchDecisionApplier(
 	): Denial? {
 		val reservationKey = ReservationKey(command.train, command.fromSemaphoreName, command.toTargetName)
 		if (reservationKey in appliedReservations) {
-			noteRoutedDuplicate(command.train)
 			logger.debug {
 				"Skipping duplicate ReservePath: trainId=${command.train} " +
 					"${command.fromSemaphoreName} → ${command.toTargetName} (already applied)"
 			}
-			return null
+			return skippedDuplicate(command.train)
 		}
 
 		logger.debug {
@@ -1269,12 +1393,11 @@ class DispatchDecisionApplier(
 	): Denial? {
 		val reservationKey = ReservationKey(command.train, command.fromName, command.toName)
 		if (reservationKey in appliedRequestRoutes) {
-			noteRoutedDuplicate(command.train)
 			logger.debug {
 				"DispatchDecisionApplier: skipping duplicate RequestRoute: " +
 					"trainName=${command.train} ${command.fromName} → ${command.toName} (already applied)"
 			}
-			return null
+			return skippedDuplicate(command.train)
 		}
 		logger.debug {
 			"$TOOL_DRIVEN_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +

@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import ai.koog.agents.core.agent.AIAgent
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -437,7 +438,31 @@ class KoogDispatchAgentImpl(
 				"${outcome.commandType} for \"${outcome.trainId}\": REFUSED (${outcome.denial.code.name}, " +
 					"${outcome.denial.denialClass.name}) — planned on an older state of the station than the one " +
 					"it reached; plan it again on this observation."
+
+			// Issue #1572: one line per parent of several low-level commands; no V1 command produces it.
+			is AppliedOutcome.ParentOutcome -> renderParentOutcome(outcome)
 		}
+
+	/** The line of a parent of several low-level commands (Issue #1572): applied, or its first refusal. */
+	private fun renderParentOutcome(outcome: AppliedOutcome.ParentOutcome): String {
+		val head = "${outcome.commandType} for \"${outcome.trainId}\": "
+		val denial = outcome.denial
+		if (outcome.applied || denial == null) return head + "applied."
+		val changed =
+			if (outcome.stillChanged.isEmpty()) {
+				"nothing changed."
+			} else {
+				"still changed: ${outcome.stillChanged.joinToString("; ")}."
+			}
+		// ADR part 1 §3.2: a stale refusal names its code and class, never N, D or K.
+		val why =
+			if (denial is Denial.Stale) {
+				"planned on an older state of the station than the one it reached"
+			} else {
+				denial.detail
+			}
+		return head + "REFUSED (${denial.code.name}, ${denial.denialClass.name}) — $why; " + changed
+	}
 
 	/**
 	 * Common `request_route`-outcome line prefix shared by every [AppliedOutcome] subtype that

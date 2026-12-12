@@ -269,20 +269,26 @@ class RailwayEventLog(
 		private const val SWITCH_PROPERTY = "conf"
 		private const val NO_TIME = -1.0
 
+		/** The codes of a [CommitResult.NotCarried] that the arm reports as a denial ([refusalCode]). */
+		private val NOT_CARRIED_DENIALS: Set<DenialCode> =
+			setOf(DenialCode.PRECONDITION_CHANGED, DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET)
+
 		/**
 		 * The typed reason of a refused [result], or `null` when it was carried out.
 		 *
-		 * A [CommitResult.NotCarried] is a refusal only when the drain held a reroute's replacement back because its
-		 * cancellation did not complete (`PRECONDITION_CHANGED`): the arm reports that one as a denial, so the
-		 * stream's refused and partial cycles count it as the run's denials do (Issue #1482, fix round 1). A mode
-		 * gate drop or a duplicate skip is not a denial (ADR part 1 §3.2) and keeps its result word.
+		 * A [CommitResult.NotCarried] is a refusal when the arm reports it as a denial, so the stream's refused and
+		 * partial cycles count it as the run's denials do: a reroute's replacement the drain held back because its
+		 * cancellation did not complete (`PRECONDITION_CHANGED`, Issue #1482, fix round 1), and a duplicate route the
+		 * applier skipped at the drain (`ROUTE_ALREADY_HELD_TO_SAME_TARGET`, Issue #1572: not a command carried out,
+		 * though its code is PRE_CHECK; ADR part 1 §3.2, amendment of 2026-12-08). A mode gate drop is not a denial
+		 * (ADR part 1 §3.2) and keeps its result word.
 		 */
 		fun refusalCode(result: CommitResult): String? =
 			when (result) {
 				is CommitResult.Refused -> result.denial.code.name
 				is CommitResult.NotCarried ->
 					result.denial.code
-						.takeIf { it == DenialCode.PRECONDITION_CHANGED }
+						.takeIf { it in NOT_CARRIED_DENIALS }
 						?.name
 				is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Denied)?.denial?.code?.name
 				is CommitResult.RouteReleased ->

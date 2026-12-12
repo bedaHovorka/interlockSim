@@ -77,6 +77,25 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
 	}
 
+	/**
+	 * Issue #1572 (schema 23): a schema-22 recording, whose skipped duplicates carry the old `NotCarried` word, is
+	 * refused before any command is compared; it must be recorded again under schema 23.
+	 */
+	@Test
+	fun `a schema-22 recording is refused naming the schema version`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val created = contextsCreated
+		val schema22 = recording.copy(header = recording.header.copy(schemaVersion = 22))
+
+		val verdict = runs.replay(schema22)
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		val mismatch = (verdict as ReplayVerdict.Refused).mismatch
+		assertThat(mismatch.field).isEqualTo(ReplayHeader.FIELD_SCHEMA_VERSION)
+		assertThat(mismatch.recorded to mismatch.running, name = "versions").isEqualTo("22" to "23")
+		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
+	}
+
 	@Test
 	fun `a recording made by another build is refused naming both builds`() {
 		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)

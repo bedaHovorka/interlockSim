@@ -371,7 +371,7 @@ object DispatcherRunSummaries {
 			}
 			return
 		}
-		end.recorder.recordCommandStream(stream.recording(record), stream.undrainedCycles)
+		end.recorder.recordCommandStream(stream.recording(record), stream.undrainedCycles, stream.refusedAtTranslation)
 	}
 
 	/**
