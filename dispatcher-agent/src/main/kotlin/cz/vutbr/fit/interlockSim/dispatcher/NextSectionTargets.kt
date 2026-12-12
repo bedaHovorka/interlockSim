@@ -59,7 +59,9 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
  *
  * `HOLDING_FOR_OWN_EXIT` (another exit while the train waits for its own) concerns an InOut target,
  * which both callers leave to the #944 destination rule, so neither shows it to a model; it gets
- * its own sentence here for completeness.
+ * its own sentence here for completeness. Its Issue #1655 form concerns a Signal target and is shown: a planned
+ * train whose station tracks toward its own exit are all busy waits for one, so a track that cannot reach the exit
+ * is refused, and the reply names the busy tracks and asks for no request.
  *
  * One shared entry point so the live tool (`RequestRouteTool`) and the reference validator
  * ([ActionValidator]) cannot drift apart — both emit the text of [refusal] verbatim.
@@ -83,7 +85,13 @@ object NextSectionTargets {
 		val refused = RouteRequestAdmission.admits(inner, outer, trainId, from, to) ?: return null
 		val text =
 			when (refused.denial.code) {
-				DenialCode.HOLDING_FOR_OWN_EXIT -> holdingMessage(trainId, from, to, refused.denial.alternatives.firstOrNull())
+				DenialCode.HOLDING_FOR_OWN_EXIT ->
+					if (refused.heldForReachingTrack) {
+						// Issue #1655: a planned train waits for a station track toward its exit (the alternatives).
+						reachingTrackMessage(trainId, from, to, refused.denial.alternatives)
+					} else {
+						holdingMessage(trainId, from, to, refused.denial.alternatives.firstOrNull())
+					}
 				// Issue #1590: the planned dwell; the core detail names the ready second once known.
 				DenialCode.TRAIN_DWELLING ->
 					"Train '$trainId' cannot go from '$from' to '$to' yet: ${refused.denial.detail}. " +
@@ -131,7 +139,21 @@ object NextSectionTargets {
 		}
 	}
 
-	/** The `HOLDING_FOR_OWN_EXIT` sentence; no live caller shows it (see this object's KDoc). */
+	/**
+	 * The Issue #1655 `HOLDING_FOR_OWN_EXIT` sentence: the train waits for a station track from which its own exit is
+	 * reachable ([reaching], all held right now), and [to] cannot reach it.
+	 */
+	private fun reachingTrackMessage(
+		trainId: String,
+		from: String,
+		to: String,
+		reaching: List<String>
+	): String =
+		"Train '$trainId' cannot go from '$from' to '$to': it is waiting for a station track from which its own exit " +
+			"is reachable (${reaching.joinToString(", ") { "'$it'" }} are held right now), " +
+			"and '$to' cannot reach it. Make no route request for this train this tick."
+
+	/** The `HOLDING_FOR_OWN_EXIT` sentence for another exit; no live caller shows it (see this object's KDoc). */
 	private fun holdingMessage(
 		trainId: String,
 		from: String,

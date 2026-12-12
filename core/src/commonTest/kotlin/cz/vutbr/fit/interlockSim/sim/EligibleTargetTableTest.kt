@@ -156,4 +156,20 @@ class EligibleTargetTableTest {
 
 		assertThat(ReservationTargetPolicy.eligibleTarget(row.input)).isEqualTo(OTHER)
 	}
+
+	@Test
+	fun `a planned train whose tracks toward its own exit are all busy is not eligible - Issue 1655`() {
+		val row = Row(TrackFacility.State.OCCUPIED, true, false, false, false, PickClass.OTHER)
+		val holding =
+			row.input.copy(
+				candidateTargets = listOf(semaphoreCandidate(OTHER, true), semaphoreCandidate(HELD_END, false)),
+				destinationName = "N-Lib-2",
+				destinationReachableVia = setOf(HELD_END),
+				plannedVia = setOf(HELD_END)
+			)
+
+		assertThat(ReservationTargetPolicy.eligibleTarget(holding), name = "holding out").isEqualTo(null)
+		assertThat(ReservationTargetPolicy.eligibleTarget(holding.copy(plannedVia = emptySet())), name = "no plan")
+			.isEqualTo(OTHER)
+	}
 }

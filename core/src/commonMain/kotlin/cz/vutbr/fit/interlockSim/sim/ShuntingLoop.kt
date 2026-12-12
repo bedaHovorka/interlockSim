@@ -390,7 +390,8 @@ class ShuntingLoop(
 	 * there, keyed by train and input. It lives in the shell, not in a dispatcher, so every
 	 * dispatcher arm reads the same wait from [BlockInputObservation.destinationWaitSeconds].
 	 * Rebuilt on every tick from the inputs that are still waiting ([ownExitWaitsThisTick]), so a
-	 * wait ends as soon as the exit becomes available, the train moves on or leaves.
+	 * wait ends as soon as the exit becomes available, the train moves on or leaves. Not kept while the owner awaits
+	 * its planned departure (Issue #1655): the wait of a planned train starts from 0 at its ready second.
 	 */
 	private var ownExitWaitingSince: Map<String, Double> = emptyMap()
 	private val ownExitWaitsThisTick: MutableMap<String, Double> = mutableMapOf()
@@ -729,8 +730,12 @@ class ShuntingLoop(
 		val ownerAwaitsPlannedDeparture =
 			plannedOwner != null && block in stationTracks && plannedOwner.awaitsPlannedDeparture
 		val blockId = requireNotNull(block.name) { "ShuntingLoop-owned blocks are always named" }
+		// Issue #1655 (ruling on #1591, section 4.1): dwell time does not count. No wait is kept while the owner awaits
+		// its planned departure (the pick is not consulted then), so the clock starts from 0 at the ready second.
 		val destinationWaitSeconds =
-			if (ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)) {
+			if (!ownerAwaitsPlannedDeparture &&
+				ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)
+			) {
 				ownExitWaitSeconds("$ownerTrainId@$blockId>${to.name}")
 			} else {
 				null

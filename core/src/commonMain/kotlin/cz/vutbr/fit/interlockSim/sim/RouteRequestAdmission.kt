@@ -192,11 +192,15 @@ object RouteRequestAdmission {
 	 * @property pick The train's NEXT SECTION target ([ReservationTargetPolicy.eligibleTarget]) the
 	 *   refusal names, or `null` when none applies.
 	 * @property ahead Every candidate listed one section ahead of the origin for this train, sorted.
+	 * @property heldForReachingTrack `true` for the Issue #1655 form of `HOLDING_FOR_OWN_EXIT`: the train waits for a
+	 *   station track from which its own exit is reachable (the busy ones are the alternatives), not for the exit
+	 *   itself; a caller words the two forms apart.
 	 */
 	data class TargetRefusal(
 		val denial: Denial.Plain,
 		val pick: String?,
-		val ahead: List<String>
+		val ahead: List<String>,
+		val heldForReachingTrack: Boolean = false
 	)
 
 	/**
@@ -222,6 +226,10 @@ object RouteRequestAdmission {
 	 * 3. `HOLDING_FOR_OWN_EXIT` when [to] is a station exit other than the train's own while the
 	 *    input holds out for its blocked own exit ([ReservationTargetPolicy.isHoldingOutForOwnExit],
 	 *    the [ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS] wait of Issue #1299).
+	 * 3b. `HOLDING_FOR_OWN_EXIT` ([TargetRefusal.heldForReachingTrack]) when [to] is not a signal from which the own
+	 *    exit is reachable while the input holds out for such a track
+	 *    ([ReservationTargetPolicy.isHoldingOutForReachingTrack], Issue #1655: a planned train whose tracks toward
+	 *    its exit are all busy); the alternatives are those busy tracks. A busy track toward the exit is admitted.
 	 * 4. `TARGET_NOT_TOWARD_OWN_EXIT` when the input's eligible pick `e`
 	 *    ([ReservationTargetPolicy.eligibleTarget]) leads toward the train's own exit and [to] does not;
 	 *    the alternative is `[e]`. "Toward" means the own exit itself as a station-exit candidate, or a
@@ -283,6 +291,9 @@ object RouteRequestAdmission {
 				alternatives = listOfNotNull(destination)
 			)
 		}
+		if (to !in listing.destinationReachableVia && ReservationTargetPolicy.isHoldingOutForReachingTrack(listing)) {
+			return reachingTrackRefusal(listing, trainId, to, ahead)
+		}
 		val pick = ReservationTargetPolicy.eligibleTarget(listing)
 		if (pick != null && listing.leadsTowardOwnExit(pick) && !listing.leadsTowardOwnExit(to)) {
 			return refusal(
@@ -294,6 +305,32 @@ object RouteRequestAdmission {
 			)
 		}
 		return null
+	}
+
+	/**
+	 * The Issue #1655 form of `HOLDING_FOR_OWN_EXIT` (traffic-simulation-expert ruling on #1591, section 2; a WAIT
+	 * code reused): [trainId] waits for a station track from which its own exit is reachable, so [to], which cannot
+	 * reach it, is refused. The alternatives are the busy tracks that can.
+	 */
+	private fun reachingTrackRefusal(
+		listing: BlockInputObservation,
+		trainId: String,
+		to: String,
+		ahead: List<String>
+	): TargetRefusal {
+		val reaching =
+			listing.candidateTargets
+				.map { it.name }
+				.filter { it in listing.destinationReachableVia }
+				.sorted()
+		return refusal(
+			DenialCode.HOLDING_FOR_OWN_EXIT,
+			"$trainId waits for a station track from which its exit '${listing.destinationName}' is reachable " +
+				"(${reaching.joinToString(", ") { "'$it'" }} held right now); '$to' cannot reach it",
+			pick = null,
+			ahead = ahead,
+			alternatives = reaching
+		).copy(heldForReachingTrack = true)
 	}
 
 	/**
