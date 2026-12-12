@@ -16,11 +16,11 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThanOrEqualTo
+import assertk.assertions.isIn
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
-import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
@@ -34,13 +34,10 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
-import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -130,38 +127,43 @@ class KoogAgentPlanAdapterTest {
 			outerBlockInputs = outerBlockInputs
 		)
 
-	/** Runs one silent cycle on [observation] with a nothing-actionable fallback; returns the outcome. */
-	private fun silentCycleOutcome(
+	/** Runs one silent cycle on [observation]; returns its tick record. */
+	private fun silentCycleRecord(
 		observation: DispatchObservation,
-		fallback: Dispatcher,
 		result: (List<DispatchDecision>) -> Unit = {}
-	): TickOutcome {
+	): TickRecord {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		result(runBlocking { planAdapter.plan(observation) })
 
 		assertThat(recorded).hasSize(1)
-		return recorded.first().outcome
+		return recorded.first()
+	}
+
+	/** Runs one silent cycle on [observation]; returns the outcome. */
+	private fun silentCycleOutcome(observation: DispatchObservation): TickOutcome = silentCycleRecord(observation).outcome
+
+	/**
+	 * Issue #1413: with no rule fallback, a silent answer on a station that is not idle is an empty plan,
+	 * `TIMEOUT_NOOP` with `EMPTY_UNPARSEABLE` (never a success, never `LLM_SILENT_NONACTIONABLE`), and nothing acts.
+	 */
+	private fun assertEmptyPlan(record: TickRecord) {
+		assertThat(record.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
+		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.EMPTY_UNPARSEABLE)
 	}
 
 	@Test
-	fun `silent cycle with every train moving and a path ahead reports LLM_SILENT_ALL_MOVING without fallback`() {
-		val fallback = mockk<Dispatcher>()
+	fun `silent cycle with every train moving and a path ahead reports LLM_SILENT_ALL_MOVING`() {
 		var returned: List<DispatchDecision>? = null
 
-		val outcome =
-			silentCycleOutcome(
-				observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 3.0)),
-				fallback
-			) { returned = it }
+		val record = silentCycleRecord(observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 3.0))) { returned = it }
 
-		assertThat(outcome).isEqualTo(TickOutcome.LLM_SILENT_ALL_MOVING)
+		assertThat(record.outcome).isEqualTo(TickOutcome.LLM_SILENT_ALL_MOVING)
 		assertThat(returned).isNotNull().isEmpty()
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	private fun blockInput(
@@ -186,35 +188,33 @@ class KoogAgentPlanAdapterTest {
 		input: BlockInputObservation,
 		inner: Boolean = true
 	): TickOutcome {
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val obs =
 			observationWithPerceptions(
 				mapOf("t1" to 5.0),
 				innerBlockInputs = if (inner) listOf(input) else emptyList(),
 				outerBlockInputs = if (inner) emptyList() else listOf(input)
 			)
-		return silentCycleOutcome(obs, fallback)
+		return silentCycleOutcome(obs)
 	}
 
 	@Test
-	fun `moving train approaching a not-yet-extended occupied block input keeps the fallback`() {
-		assertThat(outcomeWithBlockInput(blockInput())).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
-		assertThat(outcomeWithBlockInput(blockInput(), inner = false)).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
+	fun `moving train approaching a not-yet-extended occupied block input is an empty plan, not ALL_MOVING`() {
+		assertThat(outcomeWithBlockInput(blockInput())).isEqualTo(TickOutcome.TIMEOUT_NOOP)
+		assertThat(outcomeWithBlockInput(blockInput(), inner = false)).isEqualTo(TickOutcome.TIMEOUT_NOOP)
 	}
 
 	@Test
-	fun `moving train approaching a reserved block with path set up toward it keeps the fallback`() {
+	fun `moving train approaching a reserved block with path set up toward it is an empty plan, not ALL_MOVING`() {
 		val input = blockInput(state = TrackFacility.State.RESERVED, pathSetUpToward = true)
 
-		assertThat(outcomeWithBlockInput(input)).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
+		assertThat(outcomeWithBlockInput(input)).isEqualTo(TickOutcome.TIMEOUT_NOOP)
 	}
 
 	@Test
-	fun `moving train awaiting route extension keeps the fallback even when the path looks extended`() {
+	fun `moving train awaiting route extension is an empty plan even when the path looks extended`() {
 		val input = blockInput(extendedBeyond = true, awaitingExtension = true)
 
-		assertThat(outcomeWithBlockInput(input)).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
+		assertThat(outcomeWithBlockInput(input)).isEqualTo(TickOutcome.TIMEOUT_NOOP)
 	}
 
 	@Test
@@ -233,160 +233,129 @@ class KoogAgentPlanAdapterTest {
 	}
 
 	@Test
-	fun `silent cycle with one standing train takes the fallback path`() {
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-
-		val outcome = silentCycleOutcome(observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 0.0)), fallback)
-
-		assertThat(outcome).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
-		coVerify(exactly = 1) { fallback.decide(any()) }
+	fun `silent cycle with one standing train is an empty plan`() {
+		assertEmptyPlan(silentCycleRecord(observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 0.0))))
 	}
 
 	@Test
-	fun `silent cycle with a train lacking perception takes the fallback path`() {
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.ApproveTrain("x"))
-
-		val outcome =
-			silentCycleOutcome(
-				observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 5.0), withoutPerception = setOf("t2")),
-				fallback
+	fun `silent cycle with a train lacking perception is an empty plan`() {
+		assertEmptyPlan(
+			silentCycleRecord(
+				observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 5.0), withoutPerception = setOf("t2"))
 			)
-
-		assertThat(outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
-		coVerify(exactly = 1) { fallback.decide(any()) }
+		)
 	}
 
 	@Test
-	fun `silent cycle with a queued train takes the fallback path even when all active trains move`() {
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.ApproveTrain("Train #1"))
+	fun `silent cycle with a queued train is an empty plan even when all active trains move`() {
+		var returned: List<DispatchDecision>? = null
 
-		val outcome =
-			silentCycleOutcome(
+		val record =
+			silentCycleRecord(
 				observationWithPerceptions(
 					mapOf("t1" to 5.0),
 					unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B"))
-				),
-				fallback
-			)
+				)
+			) { returned = it }
 
-		assertThat(outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
-		coVerify(exactly = 1) { fallback.decide(any()) }
+		assertEmptyPlan(record)
+		// Issue #1413: nothing admits the queued train; it waits at its entry signal.
+		assertThat(returned).isNotNull().isEmpty()
 	}
 
 	@Test
-	fun `silent cycle with a moving train that has no path ahead takes the fallback path`() {
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-
-		val outcome =
-			silentCycleOutcome(
-				observationWithPerceptions(mapOf("t1" to 5.0), withoutSignalAhead = setOf("t1")),
-				fallback
-			)
-
-		assertThat(outcome).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
-		coVerify(exactly = 1) { fallback.decide(any()) }
+	fun `silent cycle with a moving train that has no path ahead is an empty plan`() {
+		assertEmptyPlan(
+			silentCycleRecord(observationWithPerceptions(mapOf("t1" to 5.0), withoutSignalAhead = setOf("t1")))
+		)
 	}
 
 	@Test
-	fun `non-empty decisions from the LLM are returned as-is and fallback is not invoked`() {
+	fun `non-empty decisions from the LLM are returned as-is`() {
 		val decisions = listOf(DispatchDecision.NoAction)
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns decisions
-		val fallback = mockk<Dispatcher>()
 
-		val result = runBlocking { adapter(koogAgent, fallback).plan(observation) }
+		val result = runBlocking { adapter(koogAgent).plan(observation) }
 
 		assertThat(result).containsExactly(DispatchDecision.NoAction)
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
-	fun `empty decisions always invoke the rule-based fallback when no tool emitted (SP2c6)`() {
+	fun `empty decisions with no tool emission return nothing (no rule fallback, Issue 1413)`() {
 		// SP2c.6 (#829): the actuator tools emit to the SinkHolder seam, not to a return value
 		// observed here. An empty decision list from decideAsync with NO tool emission means the
-		// LLM truly did nothing this cycle → fall back. The emission counter (not the return value)
-		// is now the load-bearing signal.
+		// LLM truly did nothing this cycle. Since #1413 nothing acts on top of it.
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallbackDecisions = listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns fallbackDecisions
 
-		val result = runBlocking { adapter(koogAgent, fallback).plan(observation) }
+		val result = runBlocking { adapter(koogAgent).plan(observation) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
-		coVerify(exactly = 1) { fallback.decide(any()) }
+		assertThat(result).isEmpty()
 	}
 
 	@Test
-	fun `an empty decision list with a tool emission skips the fallback (SP2c6 SinkHolder counter)`() {
+	fun `an empty decision list with a tool emission is an acting cycle (SP2c6 SinkHolder counter)`() {
 		// SP2c.6 (#829): when the LLM acts via its actuator tools, the decisions are already posted
 		// to the queue through sinkHolder.current; decideAsync still returns empty. The per-cycle
-		// emission counter must detect this and skip the fallback — otherwise the rule engine's
-		// own decisions double-dispatch to the same queue. This is the regression the counter
-		// restores (the pre-#829 queue-actuation-side-effect heuristic went stale once tools were
-		// rewired to SinkHolder, making every cycle 100% fallback).
+		// emission counter detects this and classifies the cycle as acting.
 		val sinkHolder = SinkHolder()
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
-			// The LLM called an actuator tool during its cycle (emission already posted via the
-			// queue-posting wrapper in production; here a bare sinkHolder with NO_OP default still
-			// records the emission so the counter detects it).
 			sinkHolder.emit(DispatchAction.ApproveTrain("T-1"))
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
+		val recorded = mutableListOf<TickRecord>()
+		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder)
+		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
-		val result = runBlocking { adapter(koogAgent, fallback, sinkHolder = sinkHolder).plan(observation) }
+		val result = runBlocking { planAdapter.plan(observation) }
 
 		assertThat(result).isEmpty()
-		coVerify(exactly = 0) { fallback.decide(any()) }
+		assertThat(recorded.single().outcome).isEqualTo(TickOutcome.LLM_ACTIONS)
 	}
 
 	@Test
-	fun `timeout invokes the fallback dispatcher and returns its result`() {
+	fun `a timeout returns nothing and reports TIMEOUT_NOOP with DEADLINE_MISS`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
 			delay(500)
 			emptyList()
 		}
-		val fallbackDecisions = listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns fallbackDecisions
+		val recorded = mutableListOf<TickRecord>()
+		val planAdapter = adapter(koogAgent, Duration.ofMillis(50))
+		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
-		val result =
-			runBlocking { adapter(koogAgent, fallback, Duration.ofMillis(50)).plan(observation) }
+		val result = runBlocking { planAdapter.plan(observation) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).isEmpty()
 		coVerify(exactly = 1) { koogAgent.decideAsync(any()) }
+		assertThat(recorded.single().outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
+		assertThat(recorded.single().timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.DEADLINE_MISS)
 	}
 
 	@Test
-	fun `a thrown exception invokes the fallback dispatcher and returns its result`() {
+	fun `a thrown exception returns nothing and reports LLM_EXCEPTION`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } throws RuntimeException("boom")
-		val fallbackDecisions = listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns fallbackDecisions
+		val recorded = mutableListOf<TickRecord>()
+		val planAdapter = adapter(koogAgent)
+		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
-		val result = runBlocking { adapter(koogAgent, fallback).plan(observation) }
+		val result = runBlocking { planAdapter.plan(observation) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).isEmpty()
+		assertThat(recorded.single().outcome).isEqualTo(TickOutcome.LLM_EXCEPTION)
+		assertThat(recorded.single().timeoutNoOpCause).isNull()
 	}
 
 	@Test
-	fun `a thrown CancellationException propagates and fallback is not invoked`() {
+	fun `a thrown CancellationException propagates`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } throws CancellationException("cancelled")
-		val fallback = mockk<Dispatcher>()
 
-		assertFailure { runBlocking { adapter(koogAgent, fallback).plan(observation) } }
+		assertFailure { runBlocking { adapter(koogAgent).plan(observation) } }
 			.isInstanceOf<CancellationException>()
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
@@ -396,14 +365,12 @@ class KoogAgentPlanAdapterTest {
 			delay(500)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 
 		// Should NOT throw: TimeoutCancellationException (a CancellationException subtype) must
 		// be handled by the earlier, more specific catch block, not re-thrown by the generic one.
 		val result =
-			runBlocking { adapter(koogAgent, fallback, Duration.ofMillis(50)).plan(observation) }
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+			runBlocking { adapter(koogAgent, Duration.ofMillis(50)).plan(observation) }
+		assertThat(result).isEmpty()
 	}
 
 	// ── Idle-station classification (Issue #834) ──────────────────────────────
@@ -420,10 +387,9 @@ class KoogAgentPlanAdapterTest {
 	fun `idle station with no LLM emissions reports LLM_NO_OP and skips fallback`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallback = mockk<Dispatcher>()
 		val recorded = mutableListOf<TickRecord>()
 		val idleObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 0)
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		val result = runBlocking { planAdapter.plan(idleObservation) }
@@ -431,123 +397,38 @@ class KoogAgentPlanAdapterTest {
 		assertThat(result).isEmpty()
 		assertThat(recorded).hasSize(1)
 		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_NO_OP)
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	/**
-	 * Production-faithful guard for Issue #927: with a REAL [RuleBasedDispatcher] as the fallback
-	 * (the production wiring — see ExampleRegistry), a silent LLM cycle on a non-idle station where
-	 * the rule oracle genuinely finds nothing to do must report [TickOutcome.LLM_SILENT_NONACTIONABLE].
-	 *
-	 * [RuleBasedDispatcher.decide] honours the [Dispatcher] contract "never empty" by returning
-	 * `listOf(NoAction)` when nothing is actionable, so the classification must be on actionable
-	 * content — not list emptiness. This is the test that the original `isEmpty()` predicate failed:
-	 * against a contract-compliant dispatcher the non-actionable branch was unreachable.
+	 * Issue #1413 (traffic-simulation-expert ruling, ending 3): a silent answer on a station that is not idle used to
+	 * consult the rule fallback as an oracle (#927: `LLM_SILENT_NONACTIONABLE` or `RULE_FALLBACK`). The fallback is gone,
+	 * and an observation-only "nothing legal to do" predicate would bring the rule dispatcher back as that oracle, so the
+	 * cycle is an empty plan: `TIMEOUT_NOOP` with `EMPTY_UNPARSEABLE`, counted under `SilentCycleCause.EMPTY_PLAN`.
 	 */
 	@Test
-	@DisplayName("real RuleBasedDispatcher finding nothing actionable reports LLM_SILENT_NONACTIONABLE")
-	fun `real RuleBasedDispatcher finding nothing actionable reports LLM_SILENT_NONACTIONABLE`() {
-		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		// Real production fallback — no mock. An active train with no queued trains and no block
-		// inputs gives RuleBasedDispatcher nothing to admit or advance → listOf(NoAction).
-		val fallback: Dispatcher = RuleBasedDispatcher()
-		val recorded = mutableListOf<TickRecord>()
-		val nonIdleObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)
-		val planAdapter = adapter(koogAgent, fallback)
-		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
+	@DisplayName("non-idle station, no emissions: an empty plan, nothing acts (no oracle, Issue #1413)")
+	fun `non-idle station with no LLM emissions is an empty plan and nothing acts`() {
+		val record =
+			silentCycleRecord(observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)) {
+				assertThat(it).isEmpty()
+			}
 
-		val result = runBlocking { planAdapter.plan(nonIdleObservation) }
-
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
-		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
+		assertEmptyPlan(record)
+		assertThat(record.outcome).isNotEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
 	}
 
-	/**
-	 * Issue #927: a silent LLM cycle on a non-idle station used to always report
-	 * [TickOutcome.RULE_FALLBACK], even when the fallback dispatcher itself found nothing legal
-	 * to do — mis-scoring a genuinely non-actionable tick as a dispatch failure. When
-	 * `fallbackDispatcher.decide()` returns only [DispatchDecision.NoAction] (the
-	 * contract-compliant "nothing actionable" signal — `decide()` is never empty), the tick must
-	 * be reported as [TickOutcome.LLM_SILENT_NONACTIONABLE] instead.
-	 */
 	@Test
-	@DisplayName("non-idle station, no emissions, fallback finds nothing actionable reports LLM_SILENT_NONACTIONABLE")
-	fun `non-idle station with no LLM emissions and a nothing-actionable fallback reports LLM_SILENT_NONACTIONABLE`() {
-		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallback = mockk<Dispatcher>()
-		// Contract-compliant "nothing actionable": decide() returns listOf(NoAction), never empty.
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-		val recorded = mutableListOf<TickRecord>()
-		val nonIdleObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)
-		val planAdapter = adapter(koogAgent, fallback)
-		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
+	@DisplayName("non-idle station with a queued train, no emissions: an empty plan, nobody admits the train")
+	fun `non-idle station with a queued train and no LLM emissions is an empty plan`() {
+		val record =
+			silentCycleRecord(
+				observationWithQueue(
+					unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
+					approvedTrainCount = 0
+				)
+			) { assertThat(it).isEmpty() }
 
-		val result = runBlocking { planAdapter.plan(nonIdleObservation) }
-
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
-		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
-		coVerify(exactly = 1) { fallback.decide(any()) }
-	}
-
-	/**
-	 * Regression guard (Issue #927): when the fallback dispatcher DOES find and dispatch
-	 * something actionable on a silent non-idle cycle, that remains a genuine miss reported as
-	 * [TickOutcome.RULE_FALLBACK] — the split only kicks in when the fallback also finds nothing
-	 * actionable.
-	 */
-	@Test
-	@DisplayName("non-idle station, no emissions, fallback finds an actionable decision still reports RULE_FALLBACK")
-	fun `non-idle station with no LLM emissions and an actionable fallback still reports RULE_FALLBACK`() {
-		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallbackDecisions = listOf(DispatchDecision.ApproveTrain("T-1"))
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns fallbackDecisions
-		val recorded = mutableListOf<TickRecord>()
-		val nonIdleObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)
-		val planAdapter = adapter(koogAgent, fallback)
-		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
-
-		val result = runBlocking { planAdapter.plan(nonIdleObservation) }
-
-		assertThat(result).containsExactly(DispatchDecision.ApproveTrain("T-1"))
-		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
-		coVerify(exactly = 1) { fallback.decide(any()) }
-	}
-
-	/**
-	 * Production-faithful guard for Issue #927: with a REAL [RuleBasedDispatcher] as the fallback,
-	 * a silent LLM cycle on a non-idle station where the rule oracle DOES find something
-	 * actionable (a queued train to admit) must report [TickOutcome.RULE_FALLBACK] — a genuine
-	 * miss the LLM should have caught.
-	 */
-	@Test
-	@DisplayName("non-idle station, no emissions, real RuleBasedDispatcher admits a queued train reports RULE_FALLBACK")
-	fun `non-idle station with a queued train and a real RuleBasedDispatcher reports RULE_FALLBACK`() {
-		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		// Real production fallback. A queued train with free capacity → RuleBasedDispatcher admits
-		// it (ApproveTrain), so the fallback found something actionable → genuine miss.
-		val fallback: Dispatcher = RuleBasedDispatcher()
-		val recorded = mutableListOf<TickRecord>()
-		val nonIdleObservation =
-			observationWithQueue(
-				unapprovedTrains = listOf(QueuedTrainObservation("Train #1", "A", "B")),
-				approvedTrainCount = 0
-			)
-		val planAdapter = adapter(koogAgent, fallback)
-		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
-
-		val result = runBlocking { planAdapter.plan(nonIdleObservation) }
-
-		assertThat(result).containsExactly(DispatchDecision.ApproveTrain("Train #1"))
-		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertEmptyPlan(record)
 	}
 
 	/**
@@ -555,32 +436,13 @@ class KoogAgentPlanAdapterTest {
 	 * positions and therefore *looks* idle without being a real idle tick (e.g. the very first
 	 * cycle before [cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort.captureSnapshot] has
 	 * ever run on the kDisco thread). A cycle observing it must NOT be scored as a successful
-	 * no-op ([TickOutcome.LLM_NO_OP]); the [isIdleStation] sentinel guard routes it through the
-	 * fallback. Under #927, when the fallback also finds nothing actionable (only
-	 * [DispatchDecision.NoAction]), the tick is reported as [TickOutcome.LLM_SILENT_NONACTIONABLE]
-	 * — still not a success, so the #834 guard's intent (never score the sentinel as LLM_NO_OP)
-	 * is preserved.
+	 * no-op ([TickOutcome.LLM_NO_OP]): the `isIdleStation` sentinel guard makes it an empty plan
+	 * (Issue #1413), still not a success, so the #834 guard's intent is preserved.
 	 */
 	@Test
 	@DisplayName("SimulationSnapshot.EMPTY sentinel with no emissions is not scored as LLM_NO_OP (guard)")
 	fun `EMPTY sentinel snapshot with no emissions is not scored as LLM_NO_OP`() {
-		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallbackDecisions = listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns fallbackDecisions
-		val recorded = mutableListOf<TickRecord>()
-		// `observation` (the class-level fixture) uses SimulationSnapshot.EMPTY with no queued
-		// trains — structurally idle-looking but the pre-first-capture sentinel.
-		val planAdapter = adapter(koogAgent, fallback)
-		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
-
-		val result = runBlocking { planAdapter.plan(observation) }
-
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
-		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
-		coVerify(exactly = 1) { fallback.decide(any()) }
+		assertEmptyPlan(silentCycleRecord(observation) { assertThat(it).isEmpty() })
 	}
 
 	/**
@@ -598,9 +460,8 @@ class KoogAgentPlanAdapterTest {
 			sinkHolder.emit(DispatchAction.NoOp)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback, sinkHolder = sinkHolder)
+		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		val result = runBlocking { planAdapter.plan(observation) }
@@ -608,7 +469,6 @@ class KoogAgentPlanAdapterTest {
 		assertThat(result).isEmpty()
 		assertThat(recorded).hasSize(1)
 		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_NO_OP)
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
@@ -621,16 +481,14 @@ class KoogAgentPlanAdapterTest {
 			sinkHolder.emit(DispatchAction.ApproveTrain("T-1"))
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback, sinkHolder = sinkHolder)
+		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
 		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_ACTIONS)
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	/**
@@ -646,7 +504,6 @@ class KoogAgentPlanAdapterTest {
 	fun `P3 LLM tool emission does not cause force-approval of queued trains`() {
 		val commandQueue = ActuatorCommandQueue()
 		val sinkHolder = SinkHolder()
-		val fallback = mockk<Dispatcher>()
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
 			// LLM emits a no_op via tool — actedThisCycle() returns true, success path taken
@@ -660,14 +517,13 @@ class KoogAgentPlanAdapterTest {
 			)
 
 		runBlocking {
-			adapter(koogAgent, fallback, commandQueue = commandQueue, sinkHolder = sinkHolder)
+			adapter(koogAgent, commandQueue = commandQueue, sinkHolder = sinkHolder)
 				.plan(observation)
 		}
 
 		// No ApproveTrain was force-posted — maybeForceAdmission is deleted (P3)
 		assertThat(commandQueue.drain()).isEmpty()
 		// LLM acted via tools → fallback was NOT invoked
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	// ── tickListener (SP2c.20 follow-up, Issue #843) ──────────────────────────
@@ -681,94 +537,63 @@ class KoogAgentPlanAdapterTest {
 			sinkHolder.emit(DispatchAction.ApproveTrain("T-1"))
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback, sinkHolder = sinkHolder)
+		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
 		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_ACTIONS)
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
-	@DisplayName("tickListener fires LLM_SILENT_NONACTIONABLE on the empty-no-tools fallback when nothing is actionable")
-	fun `tickListener fires LLM_SILENT_NONACTIONABLE on empty-no-tools fallback with nothing actionable`() {
+	@DisplayName("tickListener fires TIMEOUT_NOOP with EMPTY_UNPARSEABLE on an empty plan")
+	fun `tickListener fires an empty-plan TIMEOUT_NOOP on a silent non-idle cycle`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
+		assertEmptyPlan(recorded.first())
 	}
 
 	@Test
-	@DisplayName("tickListener fires TickOutcome.RULE_FALLBACK on timeout fallback")
-	fun `tickListener fires RULE_FALLBACK on timeout fallback`() {
+	@DisplayName("tickListener fires TIMEOUT_NOOP with DEADLINE_MISS on a timeout")
+	fun `tickListener fires TIMEOUT_NOOP on a timeout`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
 			delay(500)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback, Duration.ofMillis(50))
+		val planAdapter = adapter(koogAgent, Duration.ofMillis(50))
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
+		assertThat(recorded.first().timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.DEADLINE_MISS)
 	}
 
 	@Test
-	@DisplayName("tickListener fires TickOutcome.RULE_FALLBACK on exception fallback")
-	fun `tickListener fires RULE_FALLBACK on exception fallback`() {
-		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } throws RuntimeException("boom")
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback)
-		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
-
-		runBlocking { planAdapter.plan(observation) }
-
-		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
-	}
-
-	/**
-	 * Issue #927 review (tick-accounting ordering): for TIMEOUT/EXCEPTION the tick must be
-	 * reported BEFORE [fallbackDispatcher.decide] is called, so a fallback that itself throws
-	 * cannot drop the cycle from tick accounting. The fallback's exception still propagates out
-	 * of [plan], but the RULE_FALLBACK tick is recorded first — the failure mode where accurate
-	 * accounting matters most.
-	 */
-	@Test
-	@DisplayName("exception fallback whose decide() also throws still records the RULE_FALLBACK tick before propagating")
-	fun `exception fallback that also throws still records the tick before propagating`() {
+	@DisplayName("tickListener fires LLM_EXCEPTION on an exception, and plan() does not throw")
+	fun `tickListener fires LLM_EXCEPTION on an exception`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } throws RuntimeException("llm boom")
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } throws RuntimeException("fallback boom")
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
-		assertFailure { runBlocking { planAdapter.plan(observation) } }
-			.isInstanceOf(RuntimeException::class.java)
+		runBlocking { planAdapter.plan(observation) }
+
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_EXCEPTION)
 	}
 
 	/**
@@ -786,8 +611,7 @@ class KoogAgentPlanAdapterTest {
 			sinkHolder.emit(DispatchAction.ApproveTrain("T-1"))
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		val planAdapter = adapter(koogAgent, fallback, sinkHolder = sinkHolder)
+		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder)
 
 		val firstRecorded = mutableListOf<TickRecord>()
 		planAdapter.addTickListener(PlannerTickListener { firstRecorded.add(it) })
@@ -812,21 +636,18 @@ class KoogAgentPlanAdapterTest {
 	 * thread with no uncaught-exception handler, killing the dispatcher for the rest of the run
 	 * while the simulation ticked on to its requested end time and still exited 0.
 	 *
-	 * A creation failure must behave like every other LLM failure: counted as a fallback, reported
-	 * to every registered tick listener, and answered with rule-based decisions.
+	 * A creation failure must behave like every other LLM failure: reported to every registered
+	 * tick listener as [TickOutcome.LLM_EXCEPTION] (Issue #1413 ruling, decision 5), with nothing
+	 * acting in its place. It does not feed the circuit breaker (out of #1413's scope).
 	 */
 	@Test
-	fun `agent creation failure falls back to rule-based instead of escaping plan`() {
+	fun `agent creation failure is an LLM_EXCEPTION silent cycle instead of escaping plan`() {
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } throws IllegalStateException("Ollama unreachable")
-		val fallbackDecisions = listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns fallbackDecisions
 		val planAdapter =
 			KoogAgentPlanAdapter(
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
-				fallback,
 				Duration.ofSeconds(30),
 				ActuatorCommandQueue(),
 				SinkHolder()
@@ -836,9 +657,11 @@ class KoogAgentPlanAdapterTest {
 
 		val result = runBlocking { planAdapter.plan(observation) }
 
-		assertThat(result, "decisions returned").isEqualTo(fallbackDecisions)
+		assertThat(result, "decisions returned").isEmpty()
 		assertThat(recorded, "tick records").hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_EXCEPTION)
+		assertThat(recorded.first().latencyMs).isNull()
+		assertThat(recorded.first().nextSectionOffers, name = "no cycle message, no offer counted").isNull()
 	}
 
 	// ── Bounded retry and circuit breaker (Issue #1058) ────────────────────────
@@ -852,32 +675,28 @@ class KoogAgentPlanAdapterTest {
 		coEvery { koogAgent.decideAsync(any()) } throws
 			RuntimeException("transient") andThen
 			listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
 
-		val result = runBlocking { adapter(koogAgent, fallback).plan(observation) }
+		val result = runBlocking { adapter(koogAgent).plan(observation) }
 
 		assertThat(result).containsExactly(DispatchDecision.NoAction)
 		coVerify(exactly = 2) { koogAgent.decideAsync(any()) }
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
-	@DisplayName("a plain exception that fails again on retry falls back and reports the tick once")
-	fun `a plain exception failing again on retry falls back and reports the tick once`() {
+	@DisplayName("a plain exception that fails again on retry reports one LLM_EXCEPTION tick and nothing acts")
+	fun `a plain exception failing again on retry reports the tick once`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } throws RuntimeException("boom")
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		val result = runBlocking { planAdapter.plan(observation) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).isEmpty()
 		coVerify(exactly = 2) { koogAgent.decideAsync(any()) }
-		coVerify(exactly = 1) { fallback.decide(any()) }
 		assertThat(recorded).hasSize(1)
+		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_EXCEPTION)
 	}
 
 	@Test
@@ -888,10 +707,8 @@ class KoogAgentPlanAdapterTest {
 			delay(500)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 
-		runBlocking { adapter(koogAgent, fallback, Duration.ofMillis(50)).plan(observation) }
+		runBlocking { adapter(koogAgent, Duration.ofMillis(50)).plan(observation) }
 
 		coVerify(exactly = 1) { koogAgent.decideAsync(any()) }
 	}
@@ -904,10 +721,10 @@ class KoogAgentPlanAdapterTest {
 			delay(500)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val breaker = LlmCircuitBreaker(failureThreshold = 2, cooldownSeconds = 60.0)
-		val planAdapter = adapter(koogAgent, fallback, Duration.ofMillis(50), circuitBreaker = breaker)
+		val recorded = mutableListOf<TickRecord>()
+		val planAdapter = adapter(koogAgent, Duration.ofMillis(50), circuitBreaker = breaker)
+		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking {
 			planAdapter.plan(observationAt(0.0))
@@ -917,12 +734,17 @@ class KoogAgentPlanAdapterTest {
 		coVerify(exactly = 2) { koogAgent.decideAsync(any()) }
 
 		// Breaker is now OPEN and the cooldown (60s) has not elapsed — this cycle must not call the
-		// LLM at all, going straight to the fallback.
+		// LLM at all. Issue #1413: it is a silent cycle, TIMEOUT_NOOP with CIRCUIT_OPEN, and nothing acts.
 		val result = runBlocking { planAdapter.plan(observationAt(2.0)) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).isEmpty()
 		coVerify(exactly = 2) { koogAgent.decideAsync(any()) }
-		coVerify(exactly = 3) { fallback.decide(any()) }
+		assertThat(recorded.map { it.timeoutNoOpCause }).containsExactly(
+			TimeoutNoOpCause.DEADLINE_MISS,
+			TimeoutNoOpCause.DEADLINE_MISS,
+			TimeoutNoOpCause.CIRCUIT_OPEN
+		)
+		assertThat(recorded.last().outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
 	}
 
 	@Test
@@ -930,10 +752,8 @@ class KoogAgentPlanAdapterTest {
 	fun `a threshold of 1 opens the breaker after a single failure`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } throws RuntimeException("boom")
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
-		val planAdapter = adapter(koogAgent, fallback, circuitBreaker = breaker)
+		val planAdapter = adapter(koogAgent, circuitBreaker = breaker)
 
 		runBlocking { planAdapter.plan(observationAt(0.0)) }
 
@@ -952,10 +772,8 @@ class KoogAgentPlanAdapterTest {
 			callCount++
 			if (callCount <= 2) throw RuntimeException("boom") else listOf(DispatchDecision.NoAction)
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
-		val planAdapter = adapter(koogAgent, fallback, circuitBreaker = breaker)
+		val planAdapter = adapter(koogAgent, circuitBreaker = breaker)
 
 		runBlocking { planAdapter.plan(observationAt(0.0)) }
 		assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.OPEN)
@@ -974,26 +792,22 @@ class KoogAgentPlanAdapterTest {
 		"consecutive OPEN-window breaker skips still advance the correlation cycle (#1073 review round)"
 	)
 	fun `consecutive breaker skips advance the correlation cycle`() {
+		// Issue #1413: a skip posts nothing any more, so the advance is read from the queue's own cycle counter.
 		val koogAgent = mockk<KoogDispatchAgent>()
-		val correlationMap = CommandCorrelationMap()
-		val commandQueue = ActuatorCommandQueue(correlationMap = correlationMap)
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
+		val commandQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
 		breaker.recordFailure(0.0)
 		assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.OPEN)
-		val planAdapter = adapter(koogAgent, fallback, commandQueue = commandQueue, circuitBreaker = breaker)
+		val planAdapter = adapter(koogAgent, commandQueue = commandQueue, circuitBreaker = breaker)
 
 		val result1 = runBlocking { planAdapter.plan(observationAt(1.0)) }
-		commandQueue.postAll(result1, ActionAuthor.LLM)
-		val tick1 = correlationMap.correlate(result1.single())?.tickIndex
+		val tick1 = commandQueue.currentCorrelationCycle()
 
 		val result2 = runBlocking { planAdapter.plan(observationAt(2.0)) }
-		commandQueue.postAll(result2, ActionAuthor.LLM)
-		val tick2 = correlationMap.correlate(result2.single())?.tickIndex
+		val tick2 = commandQueue.currentCorrelationCycle()
 
-		assertThat(tick1).isNotNull()
-		assertThat(tick2).isNotNull()
+		assertThat(result1).isEmpty()
+		assertThat(result2).isEmpty()
 		assertThat(tick2).isNotEqualTo(tick1)
 	}
 
@@ -1046,13 +860,11 @@ class KoogAgentPlanAdapterTest {
 			afterEmission()
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
 		val breaker = LlmCircuitBreaker(failureThreshold = 5, cooldownSeconds = 60.0)
 		val recorded = mutableListOf<TickRecord>()
 		val planAdapter =
 			adapter(
 				koogAgent,
-				fallback,
 				inferenceTimeout,
 				sinkHolder = sinkHolder,
 				circuitBreaker = breaker
@@ -1063,7 +875,6 @@ class KoogAgentPlanAdapterTest {
 
 		assertThat(result).isEmpty()
 		coVerify(exactly = 1) { koogAgent.decideAsync(any()) }
-		coVerify(exactly = 0) { fallback.decide(any()) }
 		assertThat(breaker.consecutiveFailures).isEqualTo(1)
 		assertThat(recorded).hasSize(1)
 		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_ACTIONS)
@@ -1078,16 +889,14 @@ class KoogAgentPlanAdapterTest {
 			sinkHolder.emit(DispatchAction.NoOp)
 			throw RuntimeException("transient")
 		}
-		val fallback = mockk<Dispatcher>()
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback, sinkHolder = sinkHolder)
+		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
 
 		// Same classification split as the success path (#834 required change 2): a cycle whose
 		// only emission was an explicit no_op is a no-op tick even when it ended in a failure.
-		coVerify(exactly = 0) { fallback.decide(any()) }
 		assertThat(recorded).hasSize(1)
 		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_NO_OP)
 	}
@@ -1115,10 +924,8 @@ class KoogAgentPlanAdapterTest {
 				else -> listOf(DispatchDecision.NoAction)
 			}
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
-		val planAdapter = adapter(koogAgent, fallback, circuitBreaker = breaker)
+		val planAdapter = adapter(koogAgent, circuitBreaker = breaker)
 
 		runBlocking { planAdapter.plan(observationAt(0.0)) }
 		assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.OPEN)
@@ -1135,42 +942,13 @@ class KoogAgentPlanAdapterTest {
 	}
 
 	/**
-	 * R1 (review round of #1058): the #1058 restructure of plan() left the silent-cycle oracle
-	 * path with no exception handler at all — a throwing fallback there dropped the cycle from
-	 * tick accounting entirely (the pre-#1058 code reported it once; before this fix, zero
-	 * times). The #927/#999 invariant is that every cycle is accounted exactly once: the tick
-	 * is reported as a degraded RULE_FALLBACK before the exception propagates.
-	 */
-	@Test
-	@DisplayName("a throwing fallback on the silent-cycle oracle path still records the tick before propagating")
-	fun `a throwing oracle fallback records the tick once and propagates`() {
-		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } throws IllegalStateException("rule engine broken")
-		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback)
-		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
-
-		// A silent LLM cycle on a NON-idle station consults the fallback as an oracle (#927).
-		val nonIdleObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)
-
-		assertFailure { runBlocking { planAdapter.plan(nonIdleObservation) } }
-			.isInstanceOf<IllegalStateException>()
-
-		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
-		coVerify(exactly = 1) { fallback.decide(any()) }
-	}
-
-	/**
-	 * R2 (review round of #1058): a breaker-skip cycle goes straight to the fallback, so the only
+	 * R2 (review round of #1058): a breaker-skip cycle makes no LLM call, so the only
 	 * emission-counter reset it gets is the one at the top of plan(). The stale counter from the
 	 * previous cycle must be cleared there — otherwise the skip cycle's history entry (and its
 	 * tick accounting) records the *previous* cycle's actions as if this cycle had acted.
 	 */
 	@Test
-	@DisplayName("a breaker-skip cycle reports RULE_FALLBACK with null latency and no stale emissions")
+	@DisplayName("a breaker-skip cycle reports TIMEOUT_NOOP with CIRCUIT_OPEN, null latency and no stale emissions")
 	fun `a breaker-skip cycle reports null latency and no stale emissions`() {
 		val sinkHolder = SinkHolder()
 		val koogAgent = mockk<KoogDispatchAgent>()
@@ -1179,15 +957,12 @@ class KoogAgentPlanAdapterTest {
 			delay(500)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
 		val history = CycleHistory(capacity = 10)
 		val recorded = mutableListOf<TickRecord>()
 		val planAdapter =
 			adapter(
 				koogAgent,
-				fallback,
 				Duration.ofMillis(50),
 				sinkHolder = sinkHolder,
 				circuitBreaker = breaker,
@@ -1207,9 +982,11 @@ class KoogAgentPlanAdapterTest {
 
 		assertThat(recorded).hasSize(2)
 		val skipRecord = recorded.last()
-		assertThat(skipRecord.outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertThat(skipRecord.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
+		assertThat(skipRecord.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.CIRCUIT_OPEN)
 		assertThat(skipRecord.latencyMs).isNull()
-		assertThat(history.snapshot().last().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertThat(skipRecord.nextSectionOffers, name = "no cycle message, no offer counted").isNull()
+		assertThat(history.snapshot().last().outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
 		assertThat(history.snapshot().last().actions).isEmpty()
 	}
 
@@ -1223,13 +1000,10 @@ class KoogAgentPlanAdapterTest {
 		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } throws IllegalStateException("transient") andThen koogAgent
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns emptyList()
 		val planAdapter =
 			KoogAgentPlanAdapter(
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
-				fallback,
 				Duration.ofSeconds(30),
 				ActuatorCommandQueue(),
 				SinkHolder()
@@ -1238,7 +1012,7 @@ class KoogAgentPlanAdapterTest {
 		val first = runBlocking { planAdapter.plan(observation) }
 		val second = runBlocking { planAdapter.plan(observation) }
 
-		assertThat(first, "first cycle uses the rule-based fallback").isEmpty()
+		assertThat(first, "first cycle acts on nothing").isEmpty()
 		assertThat(second, "second cycle reaches the LLM").containsExactly(DispatchDecision.NoAction)
 	}
 
@@ -1258,9 +1032,8 @@ class KoogAgentPlanAdapterTest {
 			sinkHolder.emit(DispatchAction.ApproveTrain("T-1"))
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback, sinkHolder = sinkHolder)
+		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
@@ -1276,10 +1049,9 @@ class KoogAgentPlanAdapterTest {
 	fun `idle no-op cycle reports non-null non-negative latency`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallback = mockk<Dispatcher>()
 		val recorded = mutableListOf<TickRecord>()
 		val idleObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 0)
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(idleObservation) }
@@ -1291,21 +1063,19 @@ class KoogAgentPlanAdapterTest {
 	}
 
 	@Test
-	@DisplayName("a non-idle empty-no-tools LLM_SILENT_NONACTIONABLE cycle reports a non-null, non-negative latency")
-	fun `non-idle empty-no-tools fallback cycle reports non-null non-negative latency`() {
+	@DisplayName("a non-idle empty-plan cycle reports a non-null, non-negative latency")
+	fun `non-idle empty-plan cycle reports non-null non-negative latency`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val recorded = mutableListOf<TickRecord>()
 		val nonIdleObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(nonIdleObservation) }
 
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
+		assertEmptyPlan(recorded.first())
 		assertThat(recorded.first().latencyMs).isNotNull()
 		assertThat(recorded.first().latencyMs!!).isGreaterThanOrEqualTo(0L)
 	}
@@ -1318,16 +1088,14 @@ class KoogAgentPlanAdapterTest {
 			delay(500)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback, Duration.ofMillis(50))
+		val planAdapter = adapter(koogAgent, Duration.ofMillis(50))
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertThat(recorded.first().outcome).isIn(TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION)
 		assertThat(recorded.first().latencyMs).isNotNull()
 		assertThat(recorded.first().latencyMs!!).isGreaterThanOrEqualTo(0L)
 	}
@@ -1337,16 +1105,14 @@ class KoogAgentPlanAdapterTest {
 	fun `exception during inference reports non-null non-negative latency`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } throws RuntimeException("boom")
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val recorded = mutableListOf<TickRecord>()
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
+		assertThat(recorded.first().outcome).isIn(TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION)
 		assertThat(recorded.first().latencyMs).isNotNull()
 		assertThat(recorded.first().latencyMs!!).isGreaterThanOrEqualTo(0L)
 	}
@@ -1361,18 +1127,16 @@ class KoogAgentPlanAdapterTest {
 			delay(80)
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val fastObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)
 		val slowObservation = observationWithQueue(unapprovedTrains = emptyList(), approvedTrainCount = 1)
 
 		val fastRecorded = mutableListOf<TickRecord>()
-		val fastAdapter = adapter(fastAgent, fallback)
+		val fastAdapter = adapter(fastAgent)
 		fastAdapter.addTickListener(PlannerTickListener { fastRecorded.add(it) })
 		runBlocking { fastAdapter.plan(fastObservation) }
 
 		val slowRecorded = mutableListOf<TickRecord>()
-		val slowAdapter = adapter(slowAgent, fallback)
+		val slowAdapter = adapter(slowAgent)
 		slowAdapter.addTickListener(PlannerTickListener { slowRecorded.add(it) })
 		runBlocking { slowAdapter.plan(slowObservation) }
 
@@ -1387,8 +1151,7 @@ class KoogAgentPlanAdapterTest {
 	fun `releaseAgent closes the cached agent and is idempotent`() {
 		val koogAgent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
 		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		val planAdapter = adapter(koogAgent, fallback)
+		val planAdapter = adapter(koogAgent)
 
 		runBlocking { planAdapter.plan(observation) }
 		planAdapter.releaseAgent()
@@ -1406,12 +1169,10 @@ class KoogAgentPlanAdapterTest {
 		coEvery { secondAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } returnsMany listOf(firstAgent, secondAgent)
-		val fallback = mockk<Dispatcher>()
 		val planAdapter =
 			KoogAgentPlanAdapter(
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
-				fallback,
 				Duration.ofSeconds(30),
 				ActuatorCommandQueue(),
 				SinkHolder()
@@ -1434,7 +1195,6 @@ class KoogAgentPlanAdapterTest {
 	fun `releaseAgent blocks until an in-flight creation finishes then closes it`() {
 		val freshAgent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
 		coEvery { freshAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
 		val agentFactory = mockk<KoogAgentFactory>()
 		val createEntered = CompletableDeferred<Unit>()
 		// The create runs on its own thread and pauses (real delay, not gated on a release call)
@@ -1451,7 +1211,6 @@ class KoogAgentPlanAdapterTest {
 			KoogAgentPlanAdapter(
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
-				fallback,
 				Duration.ofSeconds(30),
 				ActuatorCommandQueue(),
 				SinkHolder()

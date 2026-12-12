@@ -205,10 +205,13 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the refused-entry waits`() {
+	fun `the current schema version is the one introducing the silent failure causes`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS)
-		// Issue #1627: provisional 28, the chain-Y join renumbers it; it lands after #1589's route renewals.
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES)
+		// Issue #1413: the silent failure causes follow #1627's refused-entry waits.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS + 1)
+		// Issue #1627: the refused-entry waits follow #1589's route renewals.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS + 1)
 		// Issue #1589: provisional 27, the chain-Y join renumbers it; it lands after #1640's through-route capacity.
@@ -346,13 +349,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1572 made the last bump (the refusals at translation);
+	 * stored shape, with its KDoc history entry. Issue #1413 made the last bump (the silent failure causes);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the refused-entry waits`() {
+	fun `the run JSON schema stays at the version of the silent failure causes`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES)
 	}
 
 	/** Issue #1640 (schema version 38): the capacity per through route survives the JSON round trip. */

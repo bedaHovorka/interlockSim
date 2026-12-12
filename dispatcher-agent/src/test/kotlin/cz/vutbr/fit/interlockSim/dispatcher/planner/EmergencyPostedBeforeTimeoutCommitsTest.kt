@@ -28,16 +28,12 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import io.mockk.coEvery
-import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -47,7 +43,7 @@ import kotlin.coroutines.coroutineContext
 /**
  * `EmergencyPostedBeforeTimeoutCommitsTest` (traffic-simulation-expert ruling on `TIMEOUT_WITH_EMERGENCY`, option
  * (b), pins 1-9; Issue #1484): a cycle whose tool posted an emergency command and that then hit its deadline is
- * [TickOutcome.TIMEOUT_WITH_EMERGENCY]; no rule fallback runs, and the emergency command commits at its D with author
+ * [TickOutcome.TIMEOUT_WITH_EMERGENCY], never a silent cycle (no rule fallback exists since #1413), and the emergency command commits at its D with author
  * `LLM`. The fake [KoogDispatchAgent] posts through the real [EmergencyPoster] to a real [EmergencyCommandQueue] inside
  * `decideAsync` and then suspends past the inference timeout (the real `withTimeout`). No V1 tool can post (SP11, R34),
  * so the fake agent is the honest producer.
@@ -60,8 +56,6 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 	private val queue = EmergencyCommandQueue { published }
 	private val modeState = DispatcherModeState()
 	private val poster = EmergencyPoster(queue, modeState)
-	private val fallback =
-		mockk<Dispatcher>().also { every { it.decide(any()) } returns listOf(DispatchDecision.NoAction) }
 	private val circuitBreaker = LlmCircuitBreaker()
 	private val ticks = mutableListOf<TickRecord>()
 	private val recorder =
@@ -71,7 +65,7 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 			params = RunParameters(0L, 0, 0.28, 3, "qwen2.5:7b-instruct", null)
 		)
 
-	/** A queued train: the station is not idle, so a silent ending would consult the fallback. */
+	/** A queued train: the station is not idle, so a silent ending is a real silent cycle, not an idle no-op. */
 	private val observation =
 		DispatchObservation(
 			snapshot = SimulationSnapshot.EMPTY.copy(simTime = 10.0),
@@ -104,7 +98,6 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 			if (agentFactory == null) {
 				adapter(
 					koogAgent,
-					fallback,
 					Duration.ofMillis(DEADLINE_MS),
 					circuitBreaker = circuitBreaker,
 					emergencyQueue = queue
@@ -112,7 +105,6 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 			} else {
 				adapter(
 					koogAgent,
-					fallback,
 					Duration.ofMillis(DEADLINE_MS),
 					circuitBreaker = circuitBreaker,
 					emergencyQueue = queue,
@@ -138,7 +130,6 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_WITH_EMERGENCY)
 		assertThat(ticks.single().timeoutNoOpCause).isEqualTo(null)
 		// 2. no fallback
-		verify(exactly = 0) { fallback.decide(any()) }
 		assertThat(decisions).isEmpty()
 		// 3. the commit at the first drain after the post, author LLM, D - P <= 1
 		published = 8L
@@ -163,11 +154,11 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 	}
 
 	@Test
-	fun `pin 5 - the same cycle without a post falls back as today`() {
+	fun `pin 5 - the same cycle without a post is a silent deadline miss (no fallback since 1413)`() {
 		plan(planWith(agent {}))
 
-		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.RULE_FALLBACK)
-		verify(exactly = 1) { fallback.decide(any()) }
+		assertThat(ticks.map { it.outcome to it.timeoutNoOpCause })
+			.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.DEADLINE_MISS)
 	}
 
 	@Test
@@ -183,7 +174,6 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 
 		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_WITH_EMERGENCY)
 		assertThat(ticks.single().generationCut).isEqualTo(true)
-		verify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
@@ -199,7 +189,6 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 		plan(planWith(koogAgent))
 
 		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.LLM_ACTIONS)
-		verify(exactly = 0) { fallback.decide(any()) }
 		assertThat(calls, name = "no retry after the post").isEqualTo(1)
 	}
 
@@ -214,7 +203,7 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 		plan(planAdapter)
 		plan(planAdapter)
 
-		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.RULE_FALLBACK, TickOutcome.TIMEOUT_WITH_EMERGENCY)
+		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.LLM_EXCEPTION, TickOutcome.TIMEOUT_WITH_EMERGENCY)
 	}
 
 	@Test
@@ -232,7 +221,7 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 		post = { poster.post(LowLevelCommand.EmergencyHold("Train #1", ActionAuthor.EMERGENCY_SYSTEM, 0L)) }
 		plan(planAdapter)
 
-		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_WITH_EMERGENCY, TickOutcome.RULE_FALLBACK)
+		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_WITH_EMERGENCY, TickOutcome.TIMEOUT_NOOP)
 	}
 
 	@Test
@@ -242,8 +231,7 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 		plan(planWith(agent { poster.post(llmCancel) }))
 
 		assertThat(queue.pendingPosts(), name = "nothing reached the queue").isEqualTo(0)
-		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.RULE_FALLBACK)
-		verify(exactly = 1) { fallback.decide(any()) }
+		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_NOOP)
 	}
 
 	@Test
@@ -262,7 +250,6 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 
 		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_WITH_EMERGENCY)
 		assertThat((refused.single().result as CommitResult.Refused).denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
-		verify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	private companion object {

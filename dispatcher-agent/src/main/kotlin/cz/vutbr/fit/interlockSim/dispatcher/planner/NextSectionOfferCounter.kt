@@ -16,13 +16,11 @@ import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
 
 /**
- * The NEXT SECTION offers of one LLM cycle that skipped the rule-based fallback (Issue #1302,
- * step 1 "record" of the #992 F8 follow-up).
+ * The NEXT SECTION offers of one LLM cycle (Issue #1302, step 1 "record" of the #992 F8 follow-up).
  *
- * A cycle that emits anything — one `no_op` is enough — counts as acted, so
- * [KoogAgentPlanAdapter] skips the rule-based fallback for the whole cycle (double-dispatch
- * protection). A train whose NEXT SECTION hop was offered and not requested then waits for a later
- * cycle. This record counts those trains; it changes no decision.
+ * A train whose NEXT SECTION hop the cycle message offered and that got no request waits for a later
+ * cycle; since Issue #1413 no rule fallback acts for it. This record counts those trains; it changes
+ * no decision, and its skipped trains feed the next cycle message's skipped-trains note.
  *
  * @property offered NEXT SECTION hops ([NextHopOutcome.Hop]) the cycle message offered — one per
  *   active train at most.

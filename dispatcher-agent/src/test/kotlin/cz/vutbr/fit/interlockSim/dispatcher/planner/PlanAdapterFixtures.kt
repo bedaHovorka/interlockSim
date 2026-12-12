@@ -18,15 +18,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.time.Duration
 
 /**
  * Builds a [KoogAgentPlanAdapter] around a mocked [KoogAgentFactory] that serves [koogAgent],
- * with every test double overridable: the mocked fallback [fallback], the [sinkHolder] the
- * agent's emissions are counted on, and — for the wiring tests — [inferenceTimeout],
+ * with every test double overridable: the [sinkHolder] the agent's emissions are counted on, and — for the wiring tests — [inferenceTimeout],
  * [commandQueue], [cycleHistory], [circuitBreaker] and the reporting-only offer [counter].
  *
  * Shared test double for the [KoogAgentPlanAdapter] planner tests, following the
@@ -35,14 +33,13 @@ import java.time.Duration
  * previously re-implemented field-for-field in their own private doubles (the PR #1408 simplify
  * round hoisted them here so the readings' default fields cannot drift apart between the
  * classes). [adapter]'s parameter order follows KoogAgentPlanAdapterTest's call sites, so its
- * `(koogAgent, fallback[, inferenceTimeout])` positional form keeps working there; everything
- * else is passed by name. Defaults mirror the production constructor defaults — a fresh
+ * `(koogAgent[, inferenceTimeout])` positional form keeps working there; everything else is
+ * passed by name. Since Issue #1413 the adapter has no rule fallback, so there is none to pass. Defaults mirror the production constructor defaults — a fresh
  * [LlmCircuitBreaker], the reporting-only [NextSectionOfferCounter.LIVE] counter, a 30 s
  * inference timeout.
  */
 internal fun adapter(
 	koogAgent: KoogDispatchAgent,
-	fallback: Dispatcher = mockk(),
 	inferenceTimeout: Duration = Duration.ofSeconds(30),
 	commandQueue: ActuatorCommandQueue = ActuatorCommandQueue(),
 	sinkHolder: SinkHolder = SinkHolder(),
@@ -56,7 +53,6 @@ internal fun adapter(
 	return KoogAgentPlanAdapter(
 		agentFactory,
 		context,
-		fallback,
 		inferenceTimeout,
 		commandQueue,
 		sinkHolder,

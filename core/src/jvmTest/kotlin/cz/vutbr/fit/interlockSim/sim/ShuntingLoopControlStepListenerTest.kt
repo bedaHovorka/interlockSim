@@ -204,8 +204,8 @@ class ShuntingLoopControlStepListenerTest : KoinTestBase() {
 		context.getInOuts()
 
 		// Issue #1354, ruling #1354-a: without a hook the record still publishes each control
-		// step, its snapshot being the EMPTY sentinel. A reader (LatestObservationReader) treats
-		// an EMPTY record snapshot as nothing-published and keeps the cycle's own observation.
+		// step, its snapshot being the EMPTY sentinel. A reader (AgentLoopDriver) treats an EMPTY
+		// record snapshot as nothing-published and waits for a fresh record.
 		val shuntingLoop = ShuntingLoop(context, endTime = 0L)
 
 		// Nothing published yet: the initial record's stamp is 0.
