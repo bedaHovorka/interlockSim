@@ -71,8 +71,11 @@ private val logger = KotlinLogging.logger {}
  * - A low-level `Hold(T, AfterTrainClears(T, P))` (replay and emergency paths reach the port without the
  *   translator) is refused `DROPPED_INVALID`: a train cannot give way to itself.
  *
- * The live state at D is the loop's published snapshot ([snapshotSource]): an inline arm drains right after
- * the publication, so that snapshot is D (ADR part 1 §2, P3).
+ * The far-side check at D reads the state after the earlier commands of the same drain ([drainState]; ADR
+ * part 1 P4, Issue #1581), not the snapshot the loop published before the drain: a route cancelled and freed, a
+ * route set or a train admitted earlier in the drain counts. A route whose release was deferred by its approach
+ * lock is still live, so it still counts as X's way. The production read is [LiveDrainState]: a private capture,
+ * taken only for a give-way hold that passed the earlier checks, so a run with no such hold reads nothing more.
  *
  * Simulation thread only.
  *
@@ -80,14 +83,15 @@ private val logger = KotlinLogging.logger {}
  */
 class DefaultTrainLifecyclePort internal constructor(
 	private val world: HoldWorld,
-	private val snapshotSource: () -> DispatchLoopSnapshot,
+	private val drainState: () -> DispatchLoopSnapshot,
 	private val routeTable: () -> RouteTable,
 	private val runs: SimulationEnvironment? = null
 ) : TrainLifecyclePort,
 	TrainHoldEvaluator {
 	/**
-	 * The port of [loop] over [env]: the loop's approved trains and its published snapshot, and [actuator] for
-	 * the signal writes. Its hold state is per run of [env] ([forgetRun] at every `RunEnded`).
+	 * The port of [loop] over [env]: the loop's approved trains, the live state at the drain ([LiveDrainState])
+	 * for the far-side check, and [actuator] for the signal writes. Its hold state is per run of [env]
+	 * ([forgetRun] at every `RunEnded`).
 	 *
 	 * @param routeTable the #1471 route table of the far-side rule; empty until a producer builds it
 	 */
@@ -96,7 +100,12 @@ class DefaultTrainLifecyclePort internal constructor(
 		loop: ShuntingLoop,
 		routeTable: () -> RouteTable = { RouteTable.EMPTY },
 		actuator: NetworkActuatorPort = DefaultNetworkActuatorPort(env)
-	) : this(EnvHoldWorld(env, loop::getApprovedTrains, actuator), loop::latestDispatchLoopSnapshot, routeTable, env)
+	) : this(
+		EnvHoldWorld(env, loop::getApprovedTrains, actuator),
+		LiveDrainState(env, loop::getApprovedTrains, loop::latestDispatchLoopSnapshot),
+		routeTable,
+		env
+	)
 
 	init {
 		// Per run, like the routing run and the command-stream capture: a GUI Stop and Start runs the same context
@@ -147,7 +156,7 @@ class DefaultTrainLifecyclePort internal constructor(
 				release is HoldRelease.AfterTrainClears && release.trainId == trainId ->
 					"Train '$trainId' cannot be held until it clears '${release.clearOfName}' itself"
 				!world.isActive(trainId) -> "Train '$trainId' is not an active train; nothing to hold"
-				release is HoldRelease.AfterTrainClears && !forTrainWillPass(snapshotSource(), routeTable(), release) ->
+				release is HoldRelease.AfterTrainClears && !forTrainWillPass(drainState(), routeTable(), release) ->
 					"Train '${release.trainId}' can no longer pass '${release.clearOfName}'; the hold would never end"
 				else -> null
 			}

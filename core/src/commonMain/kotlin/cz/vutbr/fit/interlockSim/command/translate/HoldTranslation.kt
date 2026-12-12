@@ -29,7 +29,9 @@ import cz.vutbr.fit.interlockSim.ports.passes
  * The far-side rule (owner ruling 2026-11-28, #1483): a hold whose `for_train` X will never pass `clear_of` P is
  * refused `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN`, at O and at N alike
  * ([cz.vutbr.fit.interlockSim.ports.forTrainWillPass]). The port refuses the same
- * hold `DROPPED_INVALID` at D, on the snapshot of D.
+ * hold `DROPPED_INVALID` at D, on the drain state of D - the effects the drain's own earlier commands
+ * have already had ([cz.vutbr.fit.interlockSim.ports.LiveDrainState], Issue #1581) - read in the hold's
+ * own turn of the drain.
  *
  * @since Issue #1480 (Goal 9B SP5.7); far-side rule since Issue #1483
  */

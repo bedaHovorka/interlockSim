@@ -1292,7 +1292,10 @@ routing thread has no retry loop and reads no live state (#1474 §3.3). The rule
   chain from X's position to its exit passes P, which includes every far-side X: at pre-check (O and N) with
   `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` R (a #1463 denial candidate, §2.3) and again at commit at D with
   `DROPPED_INVALID` N. The commit rule catches an X whose tail passed P between N and D. Such a hold could
-  otherwise end only when X exits or by the #1485 idle-work trigger.
+  otherwise end only when X exits or by the #1485 idle-work trigger. The check at D reads the state after the
+  earlier commands of the same drain (part 1 P4; `LiveDrainState`, #1581), not the snapshot published before the
+  drain: a route freed or set, or a train admitted, earlier in the drain counts, and a route whose release the
+  approach lock deferred is still live.
 - **Release test.** X clears P when the latch is set and X now neither occupies nor holds a block bounded by P,
   or when X has exited.
 - **Where it is evaluated.** In `ShuntingLoop.iteration`, after `expireStaleReservations` and before the

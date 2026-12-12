@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.EnvHoldWorld
+import cz.vutbr.fit.interlockSim.ports.LiveDrainState
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
@@ -54,8 +55,9 @@ class ArmLoopHooks(
  * copy had drifted: the scripted twin and the lagged seam had no hold port (PR #1568).
  *
  * What every arm gets:
- * - the hold port on [actuator], reading [routeTable] for the far-side rule and the [loop]'s snapshot source for
- *   the live state at D, with its hold table per run of [env];
+ * - the hold port on [actuator], reading [routeTable] for the far-side rule and, for the live state at D, the
+ *   drain state ([LiveDrainState], Issue #1581): the [loop]'s snapshot source with its railway captured live, so
+ *   a route freed or set or a train admitted earlier in the same drain counts; its hold table is per run of [env];
  * - the hold port installed as the loop's hold evaluator through the [loop]'s hook, so the loop evaluates it at
  *   every control step;
  * - the executor on the same [actuator], admitting through the [loop], holding through that port, and with the
@@ -103,7 +105,7 @@ fun armCommandExecution(
 	val holdPort =
 		DefaultTrainLifecyclePort(
 			EnvHoldWorld(env, loop.approvedTrains, actuator),
-			loop.snapshotSource,
+			LiveDrainState(env, loop.approvedTrains, loop.snapshotSource),
 			{ routeTable },
 			env
 		)
