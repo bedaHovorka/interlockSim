@@ -391,7 +391,7 @@ class SkippedNextSectionOfferCountTest {
 
 		assertThat(decisions).isEmpty()
 		assertThat(record.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
-		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.EMPTY_UNPARSEABLE)
+		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.NO_TOOL_CALL)
 		assertThat(record.nextSectionOffers).isEqualTo(offers(1, TRAIN))
 	}
 

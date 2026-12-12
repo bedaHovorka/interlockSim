@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the silent failure causes`() {
+	fun `the current schema version is the one introducing the SP11 silent causes`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES)
+		// Issue #1635: the SP11 causes follow #1413's silent failure causes.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES + 1)
 		// Issue #1413: the silent failure causes follow #1484's emergency channel.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL + 1)
@@ -277,9 +280,56 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the silent failure causes`() {
+	fun `the run JSON schema stays at the version of the SP11 silent causes`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES)
+	}
+
+	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */
+	@Test
+	fun `the Ollama reply stats are present for an LLM arm and absent for a rule-based one`() {
+		fun recorder(arm: DispatcherArm) =
+			DefaultDispatcherRunRecorder(
+				runId = "reply-stats",
+				arm = arm,
+				params =
+					RunParameters(
+						tickPeriodMs = 0L,
+						historyN = 0,
+						temperature = 0.0,
+						maxActionsPerTick = 3,
+						model = "m",
+						seed = null
+					)
+			)
+
+		val llm = recorder(DispatcherArm.LLM_TOOL_CALLING).snapshot().ollamaReplyStats
+
+		assertThat(recorder(DispatcherArm.RULE_BASED).snapshot().ollamaReplyStats).isEqualTo(null)
+		assertThat(llm?.replies).isEqualTo(0L)
+		assertThat(llm?.evalCount).isEqualTo(null)
+		assertThat(llm?.bySilentCycleCause?.keys).isEqualTo(
+			SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).map { it.name }.toSet()
+		)
+	}
+
+	/** Issue #1635 (schema version 26): the Ollama reply stats survive the JSON round trip. */
+	@Test
+	fun `serialization round-trips the Ollama reply stats`() {
+		val stats =
+			OllamaReplyStats(
+				replies = 3L,
+				evalCount = ReplyFigureDistribution(p50 = 12L, p95 = 2048L, max = 2048L),
+				thinkingChars = ReplyFigureDistribution(p50 = 0L, p95 = 40L, max = 40L),
+				contentChars = null,
+				bySilentCycleCause = mapOf(SilentCycleCause.THINKING_TRUNCATED.name to ReplyFigureSums(1L, 2048L, 40L, 0L))
+			)
+		val snapshot = runSnapshot(arm = DispatcherArm.LLM_TOOL_CALLING).copy(ollamaReplyStats = stats)
+		val json = Json { encodeDefaults = true }
+
+		val read = json.decodeFromString(DispatcherRunSnapshot.serializer(), json.encodeToString(snapshot))
+
+		assertThat(read.ollamaReplyStats).isEqualTo(stats)
 	}
 
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */

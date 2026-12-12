@@ -44,6 +44,17 @@ import kotlinx.serialization.Serializable
  * [abandonProbe] (KoogAgentPlanAdapter does this in a `try/finally`), or the breaker grants no
  * probe ever again while stuck in HALF_OPEN.
  *
+ * ## Agent-creation failures (Issue #1635, open point of the #1413 ruling, decision 5)
+ *
+ * Decided in #1635: a **transport** failure at agent creation (a refused or reset connection, an HTTP
+ * error status — `SilentCycleCause.TRANSPORT` by `InferenceFailureClassifier`) calls [recordFailure],
+ * so a down Ollama opens the breaker; any other creation failure does not, because it says nothing
+ * about the model's server. To make an open breaker spare the creation too, `KoogAgentPlanAdapter`
+ * asks [shouldAttempt] before it creates the agent, and its `try/finally` [abandonProbe] covers a
+ * creation failure that records no verdict. The model warm-up itself never fails a creation:
+ * `OllamaModelPrewarmer.warmUp` is non-fatal, so a down or hanging Ollama is met once at warm-up and
+ * then by the first inferences, whose transport failures or deadline misses feed the breaker as usual.
+ *
  * Not thread-safe beyond [Synchronized] on the mutating methods ([shouldAttempt], [recordSuccess],
  * [recordFailure], [abandonProbe]) and on [metricsSnapshot] — cheap insurance against the same
  * concurrent-`plan()` scenario [KoogAgentPlanAdapter]'s own agent-init `Mutex` guards against,

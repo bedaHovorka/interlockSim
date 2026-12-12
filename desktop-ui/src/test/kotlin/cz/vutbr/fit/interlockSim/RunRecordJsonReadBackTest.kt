@@ -197,7 +197,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		assertThat(RunRecordJsonWriter.COUNTED_AUTOMATIC_KEYS, name = "counted automatics")
 			.isEqualTo(CountedAutomatic.entries.map { it.name })
 		assertThat(RunRecordJsonWriter.SILENT_CYCLE_CAUSE_KEYS, name = "silent-cycle causes")
-			.isEqualTo(SilentCycleCause.entries.map { it.name })
+			.isEqualTo(SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).map { it.name })
 		assertThat(RunRecordJsonWriter.SOURCE_RULE_BASED).isEqualTo(CommandSourceKind.RULE_BASED.name)
 		assertThat(RunRecordJsonWriter.SOURCE_NONE).isEqualTo(CommandSourceKind.NONE.name)
 	}

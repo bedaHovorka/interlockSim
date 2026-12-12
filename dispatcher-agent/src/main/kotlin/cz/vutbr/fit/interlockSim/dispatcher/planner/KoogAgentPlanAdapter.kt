@@ -100,17 +100,22 @@ import kotlin.time.TimeSource
  * 3. LLM cycle completes, invoked no actuator tool, while every active train moves with a reserved
  *    path ahead and no train is queued (Issue #988, [allTrainsMovingWithPathAhead]) →
  *    [TickOutcome.LLM_SILENT_ALL_MOVING], an LLM success: an observation fact, not a rule judgment.
- * 4. LLM cycle completes, invoked no actuator tool, on any other station → an empty plan,
- *    [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.EMPTY_UNPARSEABLE] (traffic-simulation-expert
- *    ruling on #1413, ending 3). Until #1413 the rule fallback was consulted here as an oracle
+ * 4. LLM cycle completes, invoked no actuator tool, on any other station → an answer with no tool
+ *    call, [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.NO_TOOL_CALL] (traffic-simulation-expert
+ *    ruling on #1413, ending 3; `EMPTY_UNPARSEABLE` until Issue #1635). Until #1413 the rule fallback was consulted here as an oracle
  *    (#927: [TickOutcome.LLM_SILENT_NONACTIONABLE] or [TickOutcome.RULE_FALLBACK]); a predicate that
  *    decided "nothing legal to do" from the observation would bring that oracle back, so an empty
  *    answer on a busy station is degraded, never a success.
  * 5. LLM times out → [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.DEADLINE_MISS].
- * 6. LLM throws (after the one retry), or the agent cannot be created → [TickOutcome.LLM_EXCEPTION]
- *    (re-throws [CancellationException]). An agent-creation failure does not feed [circuitBreaker]:
- *    the breaker check runs after creation, and changing that is out of #1413's scope.
- * 7. The breaker is OPEN → [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.CIRCUIT_OPEN].
+ * 6. LLM throws (after the one retry), or the agent cannot be created → a silent cycle whose cause
+ *    [InferenceFailureClassifier] names from the exception (Issue #1635): [TickOutcome.TIMEOUT_NOOP]
+ *    with [TimeoutNoOpCause.TRANSPORT], [TimeoutNoOpCause.ITERATIONS_EXHAUSTED],
+ *    [TimeoutNoOpCause.EMPTY_UNPARSEABLE] (an unparseable reply) or [TimeoutNoOpCause.NO_TOOL_CALL]
+ *    (a reply with neither text nor a tool call), else the catch-all [TickOutcome.LLM_EXCEPTION]
+ *    (re-throws [CancellationException]). An agent-creation failure feeds [circuitBreaker] only when
+ *    it is a transport failure (Issue #1635; see [LlmCircuitBreaker]).
+ * 7. The breaker is OPEN → [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.CIRCUIT_OPEN]. The
+ *    breaker check runs before agent creation (Issue #1635), so an open breaker creates no agent.
  *
  * Endings 2-7 return an empty decision list: nothing acts. Each is a silent cycle counted by its
  * [SilentCycleCause] in the run JSON. Every ending that showed the model a cycle message (1-6, but
@@ -236,16 +241,15 @@ class KoogAgentPlanAdapter(
 		const val DEFAULT_TIMEOUT_SECONDS: Long = 30
 
 		/**
-		 * The outcomes of a cycle that gave no command — the outcomes [SilentCycleCause] counts. A cycle with any
-		 * other outcome acted and resets the note's silent count (Issue #1413).
+		 * The [TimeoutNoOpCause] of each [InferenceFailureClassifier] cause other than the catch-all
+		 * [SilentCycleCause.EXCEPTION], which stays [TickOutcome.LLM_EXCEPTION] (Issue #1635).
 		 */
-		private val SILENT_OUTCOMES: Set<TickOutcome> =
-			setOf(
-				TickOutcome.TIMEOUT_NOOP,
-				TickOutcome.LLM_EXCEPTION,
-				TickOutcome.LLM_NO_OP,
-				TickOutcome.LLM_SILENT_ALL_MOVING,
-				TickOutcome.LLM_SILENT_NONACTIONABLE
+		private val FAILURE_TIMEOUT_NOOP_CAUSES: Map<SilentCycleCause, TimeoutNoOpCause> =
+			mapOf(
+				SilentCycleCause.NO_TOOL_CALL to TimeoutNoOpCause.NO_TOOL_CALL,
+				SilentCycleCause.PARSE_ERROR to TimeoutNoOpCause.EMPTY_UNPARSEABLE,
+				SilentCycleCause.TRANSPORT to TimeoutNoOpCause.TRANSPORT,
+				SilentCycleCause.ITERATIONS_EXHAUSTED to TimeoutNoOpCause.ITERATIONS_EXHAUSTED
 			)
 	}
 
@@ -400,32 +404,9 @@ class KoogAgentPlanAdapter(
 		// leaves its partial emissions behind and the NEXT cycle's early exits would report the
 		// previous cycle's actions as their own.
 		sinkHolder.resetCycleEmissionCount()
-		// Agent creation gets its own narrow try/catch, deliberately NOT wrapping the rest of this
-		// cycle: createAgent runs OllamaModelPrewarmer.warmUp — real network I/O that can fail —
-		// and if that call sat outside a try its exception would escape plan() altogether,
-		// propagating out of AgentLoopDriver.runCycle() into a daemon thread with no
-		// uncaught-exception handler and killing the dispatcher for the rest of the run. A creation
-		// failure is an ordinary silent cycle like any other LLM failure (Issue #1413: LLM_EXCEPTION,
-		// nothing acts), and `agent` stays null so the next cycle retries.
-		//
-		// Issue #999: a tick-listener throw can no longer reach any catch in this method —
-		// [CompositeTickListener] isolates every delegate — so this try/catch only ever sees
-		// agent-creation failures.
-		val a =
-			try {
-				getOrCreateAgent()
-			} catch (e: CancellationException) {
-				throw e
-			} catch (e: Exception) {
-				logger.warn(e) {
-					"KoogAgentPlanAdapter: creating the LLM agent failed — the cycle is silent, nothing acts " +
-						"(simTime=${observation.snapshot.simTime})"
-				}
-				// No cycle message was shown, so no offer is counted (countOffersFrom = null).
-				reportTick(TickOutcome.LLM_EXCEPTION, observation.snapshot.simTime, latencyMs = null)
-				return emptyList()
-			}
-
+		cycleReplies = null
+		// Issue #1635: the breaker check runs before agent creation, so an open breaker also spares the
+		// creation (and its Ollama warm-up) that a down Ollama would fail on every cycle.
 		if (!circuitBreaker.shouldAttempt(observation.snapshot.simTime)) {
 			// Sustained overload (Issue #1058): the breaker is OPEN and the cooldown has not
 			// elapsed yet. Skip the LLM call entirely — no withTimeout stall — but still advance
@@ -445,6 +426,57 @@ class KoogAgentPlanAdapter(
 			return emptyList()
 		}
 
+		// Release the HALF_OPEN probe claim if this cycle ends without reaching a breaker verdict
+		// (e.g. the parent coroutine is cancelled mid-inference, or agent creation failed by a
+		// non-transport exception) — a no-op on every normal path, where recordSuccess/recordFailure
+		// have already cleared it. Without the release, the breaker would grant no probe ever again
+		// while stuck in HALF_OPEN (#1058 review round).
+		try {
+			val a = createAgentOrReportFailure(observation) ?: return emptyList()
+			return planWithAgent(a, observation)
+		} finally {
+			circuitBreaker.abandonProbe()
+		}
+	}
+
+	/**
+	 * The cached agent, or `null` after reporting a failed creation as a silent cycle.
+	 *
+	 * Agent creation gets its own narrow try/catch, deliberately NOT wrapping the rest of the
+	 * cycle: createAgent runs OllamaModelPrewarmer.warmUp — real network I/O that can fail —
+	 * and if that call sat outside a try its exception would escape plan() altogether,
+	 * propagating out of AgentLoopDriver.runCycle() into a daemon thread with no
+	 * uncaught-exception handler and killing the dispatcher for the rest of the run. A creation
+	 * failure is an ordinary silent cycle like any other LLM failure (Issue #1413), classified by
+	 * [InferenceFailureClassifier] (Issue #1635), and `agent` stays null so the next cycle retries.
+	 * A [SilentCycleCause.TRANSPORT] failure feeds [circuitBreaker] (Issue #1635, see
+	 * [LlmCircuitBreaker]'s "Agent-creation failures"); any other creation failure does not.
+	 *
+	 * Issue #999: a tick-listener throw can no longer reach this catch — [CompositeTickListener]
+	 * isolates every delegate — so it only ever sees agent-creation failures.
+	 */
+	private suspend fun createAgentOrReportFailure(observation: DispatchObservation): KoogDispatchAgent? =
+		try {
+			getOrCreateAgent()
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			val cause = InferenceFailureClassifier.classify(e, replies = null)
+			logger.warn(e) {
+				"KoogAgentPlanAdapter: creating the LLM agent failed ($cause) — the cycle is silent, nothing acts " +
+					"(simTime=${observation.snapshot.simTime})"
+			}
+			if (cause == SilentCycleCause.TRANSPORT) circuitBreaker.recordFailure(observation.snapshot.simTime)
+			// No cycle message was shown, so no offer is counted (countOffersFrom = null).
+			reportSilentFailure(cause, observation.snapshot.simTime, latencyMs = null)
+			null
+		}
+
+	/** The inference part of [plan], after the breaker granted the cycle and the agent exists. */
+	private suspend fun planWithAgent(
+		a: KoogDispatchAgent,
+		observation: DispatchObservation
+	): List<DispatchDecision> {
 		// Advance the correlation-map cycle counter before the LLM cycle so every decision
 		// posted by actuator tools during decideAsync receives the correct tick index.
 		commandQueue.advanceCorrelationCycle()
@@ -455,59 +487,52 @@ class KoogAgentPlanAdapter(
 		// measurement" above.
 		val cycleStart = TimeSource.Monotonic.markNow()
 
-		// Release the HALF_OPEN probe claim if this cycle ends without reaching a breaker verdict
-		// (e.g. the parent coroutine is cancelled mid-inference) — a no-op on every normal path,
-		// where recordSuccess/recordFailure have already cleared it. Without the release, the
-		// breaker would grant no probe ever again while stuck in HALF_OPEN (#1058 review round).
-		try {
-			// A fresh sink per cycle, so a cut never leaks into the next cycle (Issue #1342).
-			val replies = OllamaCycleReplies()
-			var attempt = attemptInference(a, observation, cycleStart, replies)
+		// A fresh sink per cycle, so a cut never leaks into the next cycle (Issue #1342).
+		val replies = OllamaCycleReplies()
+		cycleReplies = replies
+		var attempt = attemptInference(a, observation, cycleStart, replies)
+		if (replies.generationCut) {
+			return reportCutCycle(attempt, observation)
+		}
+		// Issue #1484: an emergency post is an emission too; no retry after it either.
+		if (attempt is InferenceAttempt.Failed && !sinkHolder.actedThisCycle() && !postedEmergencyThisCycle()) {
+			// One bounded retry (Issue #1058) on a plain failure only — never on a timeout,
+			// which would double the 30s stall the breaker exists to avoid, and never after a
+			// partial emission: those actions are already posted, and a retry could
+			// double-dispatch a second action for the same train. Only the cycle's final
+			// outcome (this retry included) is reported to the circuit breaker below.
+			attempt = attemptInference(a, observation, cycleStart, replies)
 			if (replies.generationCut) {
 				return reportCutCycle(attempt, observation)
 			}
-			// Issue #1484: an emergency post is an emission too; no retry after it either.
-			if (attempt is InferenceAttempt.Failed && !sinkHolder.actedThisCycle() && !postedEmergencyThisCycle()) {
-				// One bounded retry (Issue #1058) on a plain failure only — never on a timeout,
-				// which would double the 30s stall the breaker exists to avoid, and never after a
-				// partial emission: those actions are already posted, and a retry could
-				// double-dispatch a second action for the same train. Only the cycle's final
-				// outcome (this retry included) is reported to the circuit breaker below.
-				attempt = attemptInference(a, observation, cycleStart, replies)
-				if (replies.generationCut) {
-					return reportCutCycle(attempt, observation)
-				}
+		}
+
+		return when (val result = attempt) {
+			is InferenceAttempt.Success -> {
+				circuitBreaker.recordSuccess()
+				handleSuccess(result.decisions, result.latencyMs, observation)
 			}
 
-			return when (val result = attempt) {
-				is InferenceAttempt.Success -> {
-					circuitBreaker.recordSuccess()
-					handleSuccess(result.decisions, result.latencyMs, observation)
+			is InferenceAttempt.TimedOut ->
+				recordFailureAndEndCycle(
+					latencyMs = result.latencyMs,
+					observation = observation,
+					exception = null,
+					timedOut = true
+				) {
+					"KoogAgentPlanAdapter: LLM timed out after ${inferenceTimeout.toSeconds()}s — " +
+						"the cycle is silent, nothing acts (simTime=${observation.snapshot.simTime})"
 				}
 
-				is InferenceAttempt.TimedOut ->
-					recordFailureAndEndCycle(
-						latencyMs = result.latencyMs,
-						observation = observation,
-						exception = null,
-						timedOut = true
-					) {
-						"KoogAgentPlanAdapter: LLM timed out after ${inferenceTimeout.toSeconds()}s — " +
-							"the cycle is silent, nothing acts (simTime=${observation.snapshot.simTime})"
-					}
-
-				is InferenceAttempt.Failed ->
-					recordFailureAndEndCycle(
-						latencyMs = result.latencyMs,
-						observation = observation,
-						exception = result.exception
-					) {
-						"KoogAgentPlanAdapter: LLM call failed — the cycle is silent, nothing acts " +
-							"(simTime=${observation.snapshot.simTime})"
-					}
-			}
-		} finally {
-			circuitBreaker.abandonProbe()
+			is InferenceAttempt.Failed ->
+				recordFailureAndEndCycle(
+					latencyMs = result.latencyMs,
+					observation = observation,
+					exception = result.exception
+				) {
+					"KoogAgentPlanAdapter: LLM call failed — the cycle is silent, nothing acts " +
+						"(simTime=${observation.snapshot.simTime})"
+				}
 		}
 	}
 
@@ -619,9 +644,10 @@ class KoogAgentPlanAdapter(
 
 	/**
 	 * The [handleSuccess] arm for a silent answer on a station that is neither idle nor all-moving
-	 * (Issue #1413, ending 3 of the traffic-simulation-expert ruling): an empty plan,
-	 * [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.EMPTY_UNPARSEABLE]. Nothing acts; the
-	 * trains the cycle message offered a NEXT SECTION are named in the next message.
+	 * (Issue #1413, ending 3 of the traffic-simulation-expert ruling): a well-formed answer with no
+	 * tool call, [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.NO_TOOL_CALL] (Issue #1635; until
+	 * then `EMPTY_UNPARSEABLE`). Nothing acts; the trains the cycle message offered a NEXT SECTION are
+	 * named in the next message.
 	 */
 	private fun reportEmptyPlan(
 		latencyMs: Long,
@@ -629,14 +655,14 @@ class KoogAgentPlanAdapter(
 	): List<DispatchDecision> {
 		logger.debug {
 			"KoogAgentPlanAdapter: LLM cycle produced no decisions and no tool emissions on a busy station — " +
-				"an empty plan, nothing acts (simTime=${observation.snapshot.simTime})"
+				"an answer with no tool call, nothing acts (simTime=${observation.snapshot.simTime})"
 		}
 		reportTick(
 			TickOutcome.TIMEOUT_NOOP,
 			observation.snapshot.simTime,
 			latencyMs,
 			countOffersFrom = observation,
-			timeoutNoOpCause = TimeoutNoOpCause.EMPTY_UNPARSEABLE
+			timeoutNoOpCause = TimeoutNoOpCause.NO_TOOL_CALL
 		)
 		return emptyList()
 	}
@@ -650,7 +676,8 @@ class KoogAgentPlanAdapter(
 	 *   emissions stand and classify the tick ([outcomeFromEmissions]; a timeout after an emergency
 	 *   post is [TickOutcome.TIMEOUT_WITH_EMERGENCY], Issue #1484). The LLM did act this cycle.
 	 * - Otherwise a silent cycle (Issue #1413): a timeout is [TickOutcome.TIMEOUT_NOOP] with
-	 *   [TimeoutNoOpCause.DEADLINE_MISS], an exception [TickOutcome.LLM_EXCEPTION]. Nothing acts.
+	 *   [TimeoutNoOpCause.DEADLINE_MISS], an exception the cause [InferenceFailureClassifier] names
+	 *   ([reportSilentFailure], Issue #1635). Nothing acts.
 	 *
 	 * Both count the cycle's NEXT SECTION offers: the model was shown the cycle message.
 	 *
@@ -691,9 +718,37 @@ class KoogAgentPlanAdapter(
 				timeoutNoOpCause = TimeoutNoOpCause.DEADLINE_MISS
 			)
 		} else {
-			reportTick(TickOutcome.LLM_EXCEPTION, observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
+			// Issue #1635: the exception names the cause; LLM_EXCEPTION stays the catch-all.
+			val cause = InferenceFailureClassifier.classify(checkNotNull(exception), cycleReplies)
+			reportSilentFailure(cause, observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
 		}
 		return emptyList()
+	}
+
+	/**
+	 * Reports a silent cycle that failed by an exception under its [cause] (Issue #1635):
+	 * [SilentCycleCause.EXCEPTION] as [TickOutcome.LLM_EXCEPTION], every other cause as
+	 * [TickOutcome.TIMEOUT_NOOP] with the [TimeoutNoOpCause] that [SilentCycleCause.ofTimeoutNoOpCause]
+	 * maps back to it.
+	 */
+	private fun reportSilentFailure(
+		cause: SilentCycleCause,
+		simTime: Double,
+		latencyMs: Long?,
+		countOffersFrom: DispatchObservation? = null
+	) {
+		val timeoutNoOpCause = FAILURE_TIMEOUT_NOOP_CAUSES[cause]
+		if (timeoutNoOpCause == null) {
+			reportTick(TickOutcome.LLM_EXCEPTION, simTime, latencyMs, countOffersFrom = countOffersFrom)
+		} else {
+			reportTick(
+				TickOutcome.TIMEOUT_NOOP,
+				simTime,
+				latencyMs,
+				countOffersFrom = countOffersFrom,
+				timeoutNoOpCause = timeoutNoOpCause
+			)
+		}
 	}
 
 	/**
@@ -754,6 +809,13 @@ class KoogAgentPlanAdapter(
 		)
 		return emptyList()
 	}
+
+	/**
+	 * The reply sink of the cycle in progress (Issue #1635): read by [reportTick] for
+	 * [TickRecord.ollamaReplies] and by [InferenceFailureClassifier]; `null` before an inference starts.
+	 */
+	@Volatile
+	private var cycleReplies: OllamaCycleReplies? = null
 
 	/** The emergency-queue mark of the cycle in progress ([acceptedLlmEmergencyPosts] at its start; Issue #1484). */
 	@Volatile
@@ -928,14 +990,15 @@ class KoogAgentPlanAdapter(
 				latencyMs = latencyMs,
 				nextSectionOffers = nextSectionOffers,
 				nextSectionOffersFailed = nextSectionOffersFailed,
-				generationCut = generationCut
+				generationCut = generationCut,
+				ollamaReplies = cycleReplies?.replyFacts ?: emptyList()
 			)
 		)
 		cycleHistory.record(simTime, outcome, sinkHolder.emittedActionsThisCycle())
 		// Issue #1413: a count that failed still showed a message, so it names no train rather than stale ones.
 		val skippedTrainIds =
 			countOffersFrom?.let { nextSectionOffers?.skippedTrainIds ?: emptySet() }
-		cycleHistory.skippedTrainsNote.recordCycle(skippedTrainIds, silent = outcome in SILENT_OUTCOMES)
+		cycleHistory.skippedTrainsNote.recordCycle(skippedTrainIds, silent = SilentCycleCause.isSilent(outcome))
 	}
 
 	/**

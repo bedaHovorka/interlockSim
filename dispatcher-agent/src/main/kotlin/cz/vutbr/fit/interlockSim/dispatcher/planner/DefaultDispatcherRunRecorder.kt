@@ -169,6 +169,9 @@ class DefaultDispatcherRunRecorder(
 
 		/** The end causes the run watchdog produces (Issue #1485); each one is the watchdog's one act. */
 		private val WATCHDOG_END_CAUSES = setOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE)
+
+		/** The arms whose cycles call an LLM, so their snapshot carries [DispatcherRunSnapshot.ollamaReplyStats]. */
+		private val LLM_ARMS = setOf(DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON)
 	}
 
 	// ── Tick counters ────────────────────────────────────────────────────────
@@ -188,6 +191,9 @@ class DefaultDispatcherRunRecorder(
 	// outcome its emissions classified — the run JSON's structured trace of the mixed cycles, which
 	// the THINKING_TRUNCATED cause of timeoutNoOpByCause does not reach (see generationCutCycles).
 	private val generationCutCycles = AtomicLong(0L)
+
+	// Issue #1635: eval_count and the thinking/content lengths of every /api/chat reply, per run and per cause.
+	private val ollamaReplyStats = OllamaReplyStatsAccumulator()
 
 	// ── Latency tracking ─────────────────────────────────────────────────────
 
@@ -316,6 +322,7 @@ class DefaultDispatcherRunRecorder(
 		ticksByOutcome.getValue(record.outcome.name).incrementAndGet()
 		record.timeoutNoOpCause?.let { cause -> timeoutNoOpByCause.getValue(cause.name).incrementAndGet() }
 		if (record.generationCut) generationCutCycles.incrementAndGet()
+		ollamaReplyStats.record(record.ollamaReplies, SilentCycleCause.of(record.outcome, record.timeoutNoOpCause))
 		record.latencyMs?.let { latencySamplesMs.add(it) }
 		record.silentNonIdleCycleIndex?.let { silentNonIdleCycleIndices.add(it) }
 		updateOfferState(record)
@@ -660,7 +667,9 @@ class DefaultDispatcherRunRecorder(
 			generationCutCycles = generationCutCycles.get(),
 			commandSource = commandSource.get() ?: CommandSource.forArm(arm, params.model),
 			countedAutomatics = counted,
-			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause)
+			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause),
+			// Issue #1635: present for an LLM arm (a measured zero when no reply came), absent for the others.
+			ollamaReplyStats = if (arm in LLM_ARMS) ollamaReplyStats.snapshot() else null
 		).withDenialFigures().withCommandStream()
 	}
 
