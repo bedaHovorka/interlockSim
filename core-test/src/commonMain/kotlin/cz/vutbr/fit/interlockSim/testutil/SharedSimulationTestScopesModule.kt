@@ -6,6 +6,7 @@ import cz.vutbr.fit.interlockSim.context.RouteFinder
 import cz.vutbr.fit.interlockSim.context.SimulationProcessFactory
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTrainNavigationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
@@ -99,8 +100,18 @@ val sharedSimulationTestScopesModule: Module =
 				val registry: PathReservationRegistry = get()
 				val pathInfoBuilder: PathInfoBuilder = get()
 				val routeFinder: RouteFinder = get()
-				DefaultPathReservationService(navigator, context, registry, pathInfoBuilder, routeFinder)
+				DefaultPathReservationService(
+					navigator,
+					context,
+					registry,
+					pathInfoBuilder,
+					routeFinder,
+					expiryClocks = get<ExpiryClocks>()
+				)
 			}
+
+			// Issue #1484: one expiry clocks seam per context, as in CoreModule.
+			scoped<ExpiryClocks> { ExpiryClocks() }
 
 			scoped<TrainNavigationService> {
 				val context =

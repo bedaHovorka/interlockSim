@@ -91,6 +91,7 @@ internal class RouteSignalConfigurator(
 						"$trainId - the route passes it from behind"
 				}
 			}
+			start is DynamicRailSemaphore && ledger.withholdProceed(start, trainId) -> Unit
 			start is DynamicRailSemaphore -> {
 				environment.configureSemaphoreSignal(start, blocks.first())
 				ledger.recordClearedSemaphore(trainId, start)
@@ -164,6 +165,8 @@ internal class RouteSignalConfigurator(
 			}
 			return StartSignalResult.RejectedG4
 		}
+		// Issue #1484 (ruling H1): the signal of a live hold stays at STOP; the route is still granted.
+		if (ledger.withholdProceed(start, trainId)) return StartSignalResult.Configured
 		return try {
 			environment.configureSemaphoreSignal(start, startBlock)
 			ledger.recordClearedSemaphore(trainId, start)
@@ -244,6 +247,8 @@ internal class RouteSignalConfigurator(
 		start: DynamicInOut,
 		allowedSpeed: Double
 	) {
+		// Issue #1484 (ruling H1): the signal of a live hold stays at STOP.
+		if (ledger.withholdProceed(start.inSemaphore, trainId)) return
 		// Call setUpSpeed directly - inSemaphore is not a track end, it's embedded
 		// For valid direction: from=anti(inSem.dir), to=inSem.dir
 		// Since inSem.dir=anti(InOut.dir), this becomes: from=InOut.dir, to=anti(InOut.dir)
@@ -293,6 +298,7 @@ internal class RouteSignalConfigurator(
 			}
 			return
 		}
+		if (ledger.withholdProceed(start, trainId)) return
 		environment.configureSemaphoreSignal(start, firstBlock)
 		ledger.recordClearedSemaphore(trainId, start)
 		logger.debug {
@@ -425,25 +431,45 @@ internal class RouteSignalConfigurator(
 			// are the DynamicPathSeparator instances shared across the graph.
 			for (end in currentBlock.ends()) {
 				if (end is DynamicRailSemaphore && nextBlock.ends().contains(end)) {
-					// A semaphore facing against the direction of travel governs the OPPOSING
-					// movement, not this one. Clearing it authorises nobody useful and is
-					// actively unsafe -- see [facesDirectionOfTravel]. Otherwise `end` sits between
-					// currentBlock and nextBlock, and the route clearing rule (shared with the end of
-					// a hold, Issue #1578) configures it so the train can pass into nextBlock.
-					if (!clearSemaphoreForRoute(environment, end, nextBlock)) {
-						logger.debug {
-							"reservePath: Left intermediate semaphore ${end.name} at STOP for $trainId - " +
-								"the route passes it from behind (between block $i and block ${i + 1})"
-						}
-						continue
-					}
-					ledger.recordClearedSemaphore(trainId, end)
-					logger.debug {
-						"reservePath: Configured intermediate semaphore ${end.name} to ALLOW " +
-							"(between block $i and block ${i + 1})"
-					}
+					configureBoundarySemaphore(trainId, end, nextBlock, i)
 				}
 			}
+		}
+	}
+
+	/**
+	 * Clears the [semaphore] that sits between block [index] and block `index + 1` ([nextBlock]) of [trainId]'s
+	 * route, the per-boundary step of [configureIntermediateSemaphores].
+	 *
+	 * A semaphore facing against the direction of travel governs the OPPOSING movement, not this one. Clearing it
+	 * authorises nobody useful and is actively unsafe -- see [facesDirectionOfTravel]. Otherwise [semaphore] sits
+	 * between the two blocks, and the route clearing rule (shared with the end of a hold, Issue #1578) configures it
+	 * so the train can pass into [nextBlock]. The signal of a live hold stays at STOP (Issue #1484, ruling H1); only
+	 * a facing one counts as withheld.
+	 */
+	private fun configureBoundarySemaphore(
+		trainId: String,
+		semaphore: DynamicRailSemaphore,
+		nextBlock: DynamicTrackBlock,
+		index: Int
+	) {
+		if (ledger.isHeld(semaphore) &&
+			semaphoreFacesTravelInto(environment, semaphore, nextBlock) &&
+			ledger.withholdProceed(semaphore, trainId)
+		) {
+			return
+		}
+		if (!clearSemaphoreForRoute(environment, semaphore, nextBlock)) {
+			logger.debug {
+				"reservePath: Left intermediate semaphore ${semaphore.name} at STOP for $trainId - " +
+					"the route passes it from behind (between block $index and block ${index + 1})"
+			}
+			return
+		}
+		ledger.recordClearedSemaphore(trainId, semaphore)
+		logger.debug {
+			"reservePath: Configured intermediate semaphore ${semaphore.name} to ALLOW " +
+				"(between block $index and block ${index + 1})"
 		}
 	}
 }

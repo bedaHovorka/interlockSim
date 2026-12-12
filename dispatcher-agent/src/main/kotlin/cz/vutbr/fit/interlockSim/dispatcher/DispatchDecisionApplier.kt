@@ -107,7 +107,8 @@ import java.util.concurrent.atomic.AtomicLong
  * - [DispatcherMode.AUTO] — apply directly.
  * - [DispatcherMode.SEMI_AUTO] — forward to the wired approver callback and apply
  *   only if it returns `true`; if no approver is wired, drop with a warning.
- * - [DispatcherMode.MANUAL] — drop every actuating decision (a debug line is logged).
+ * - [DispatcherMode.MANUAL] — drop every actuating decision (a debug line is logged) except an
+ *   [ActionAuthor.OPERATOR] one: under MANUAL the operator may end any hold (owner ruling R36, #1484).
  *   [DispatchDecision.NoAction] is unaffected — it is a no-op regardless of mode.
  *
  * The high-level commands a caller hands in through [applyCommands] meet the MANUAL drop too (Issue #1483: a
@@ -554,7 +555,7 @@ class DispatchDecisionApplier(
 				// Look up the CommandId and tick index assigned at post time. Evicts the
 				// entry so the map doesn't grow unboundedly.
 				val correlation = correlationMap?.correlate(decision)
-				if (shouldApply(decision)) applyOne(decision, correlation)
+				if (shouldApply(decision, correlation?.author)) applyOne(decision, correlation)
 			}
 		}
 		val pipeline = routed ?: return
@@ -675,7 +676,7 @@ class DispatchDecisionApplier(
 		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
 		routedInFlight = inFlight
 		try {
-			if (shouldApply(parent.decision)) {
+			if (shouldApply(parent.decision, parent.correlation.author)) {
 				applyOne(parent.decision, parent.correlation)
 			} else {
 				inFlight.notCarried = CommitResult.NotCarried(gateDenial(parent.decision))
@@ -701,7 +702,7 @@ class DispatchDecisionApplier(
 		snapshotTick: Long,
 		drainTick: Long
 	): CommitResult {
-		if (!parentTally.gateOpen(parent, parts) { shouldApply(parent.decision) }) {
+		if (!parentTally.gateOpen(parent, parts) { shouldApply(parent.decision, parent.correlation.author) }) {
 			return CommitResult.NotCarried(gateDenial(parent.decision))
 		}
 		// Issue #1572 review: an admission part consults the LIVE cap before each admission, the same
@@ -910,19 +911,18 @@ class DispatchDecisionApplier(
 	 *
 	 * [DispatchDecision.NoAction] always returns `true` — applying it is a no-op
 	 * regardless of mode, and short-circuiting it here would suppress the exhaustive-
-	 * `when` guarantee in [applyDecision].
+	 * `when` guarantee in [applyDecision]. Under MANUAL only an [ActionAuthor.OPERATOR] decision passes
+	 * ([manualDrops], owner ruling R36 on #1484).
 	 */
-	private fun shouldApply(decision: DispatchDecision): Boolean {
+	private fun shouldApply(
+		decision: DispatchDecision,
+		author: ActionAuthor?
+	): Boolean {
 		val state = modeState ?: return true
 		if (decision is DispatchDecision.NoAction) return true
 		return when (state.getEffectiveMode()) {
 			DispatcherMode.AUTO -> true
-			DispatcherMode.MANUAL -> {
-				logger.debug {
-					"Dropping decision under DispatcherMode.MANUAL: ${decision::class.simpleName}"
-				}
-				false
-			}
+			DispatcherMode.MANUAL -> !manualDrops(author, decision::class.simpleName)
 			DispatcherMode.SEMI_AUTO -> {
 				val approver = semiAutoApprover
 				if (approver == null) {
@@ -1016,7 +1016,8 @@ class DispatchDecisionApplier(
 	 * to the translator with no `ActuatorCommandQueue` and no correlation map). Each command is recorded like
 	 * the same decision posted through the queue ([recordedAs]), with [reason] and [tickIndex]. A bad
 	 * argument drops only that command, as in [onControlStep]. A `no_op` is applied and never recorded. Under
-	 * [DispatcherMode.MANUAL] every other command is dropped unrecorded, as a decision is (Issue #1483).
+	 * [DispatcherMode.MANUAL] every other command is dropped unrecorded, as a decision is (Issue #1483), unless its
+	 * [author] is [ActionAuthor.OPERATOR] (owner ruling R36 on #1484: the operator may end any hold).
 	 *
 	 * Called on the simulation thread, inside the control step.
 	 */
@@ -1027,7 +1028,7 @@ class DispatchDecisionApplier(
 		tickIndex: Long
 	) {
 		for (command in commands) {
-			if (command !is HighLevelCommand.NoOp && manualDrops(command)) continue
+			if (command !is HighLevelCommand.NoOp && manualDrops(author, command::class.simpleName)) continue
 			val correlation =
 				CommandCorrelationMap.CommandAndTick(CommandId(inlineCommandIds.incrementAndGet()), tickIndex, author, reason)
 			val recorded = command.recordedAs()
@@ -1044,10 +1045,18 @@ class DispatchDecisionApplier(
 		}
 	}
 
-	/** Whether the effective mode is MANUAL, which drops [command] (a debug line is logged). */
-	private fun manualDrops(command: HighLevelCommand): Boolean {
-		if (modeState?.getEffectiveMode() != DispatcherMode.MANUAL) return false
-		logger.debug { "Dropping command under DispatcherMode.MANUAL: ${command::class.simpleName}" }
+	/**
+	 * Whether the effective mode is MANUAL and drops the action [what] of [author] (a debug line is logged). Under
+	 * MANUAL the operator (*výpravčí*) holds the authority (owner ruling R36, traffic-simulation-expert ruling M1 on
+	 * #1484): an [ActionAuthor.OPERATOR] action passes, so the operator may end any hold whoever set it; every other
+	 * author's action is dropped (the caller lets `no_op` through first). A change of mode itself touches no hold.
+	 */
+	private fun manualDrops(
+		author: ActionAuthor?,
+		what: String?
+	): Boolean {
+		if (modeState?.getEffectiveMode() != DispatcherMode.MANUAL || author == ActionAuthor.OPERATOR) return false
+		logger.debug { "Dropping $what of $author under DispatcherMode.MANUAL" }
 		return true
 	}
 

@@ -17,6 +17,7 @@ import cz.ksimulantenbande.kdisco.Simulation
 import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
@@ -425,6 +426,9 @@ open class DefaultSimulationContext(
 				pathReservationServiceInstance as ReservationTargetQuery
 
 			override fun getTrainNavigationService(): TrainNavigationService = trainNavigationServiceInstance
+
+			// Issue #1484: the scoped instance the reservation service's expiry reads.
+			override fun getExpiryClocks(): ExpiryClocks = scope.get()
 		}
 	}
 

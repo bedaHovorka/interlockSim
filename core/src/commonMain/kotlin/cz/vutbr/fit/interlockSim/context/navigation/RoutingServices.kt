@@ -122,6 +122,27 @@ interface RoutingServices {
 	fun getExpiryTotalsQuery(): ExpiryTotalsQuery = getPathReservationService()
 
 	/**
+	 * Get the held-signal marks (Issue #1484) alone, for the train-lifecycle port and the proceed writers outside
+	 * the kernel (the actuator, the legacy path set-up). Served by the same instance as [getPathReservationService],
+	 * whose ledger holds the marks, so an implementation need not override it. A reservation service that keeps no
+	 * marks (a test double) gets [HeldSignalMarks.NONE], which gates nothing, as `DefaultNetworkActuatorPort` does.
+	 *
+	 * @return the HeldSignalMarks of this simulation context's reservation service
+	 * @see HeldSignalMarks
+	 * @since Issue #1484
+	 */
+	fun getHeldSignalMarks(): HeldSignalMarks = getPathReservationService() as? HeldSignalMarks ?: HeldSignalMarks.NONE
+
+	/**
+	 * Get the expiry clocks seam (Issue #1484): the per-context [ExpiryClocks] that a live hold freezes and a
+	 * renewal restarts. The same instance the context's reservation expiry reads.
+	 *
+	 * @return the ExpiryClocks of this simulation context
+	 * @since Issue #1484
+	 */
+	fun getExpiryClocks(): ExpiryClocks
+
+	/**
 	 * Get train navigation service for train-specific path following.
 	 *
 	 * The TrainNavigationService provides train-specific path navigation that validates

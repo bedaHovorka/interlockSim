@@ -766,8 +766,25 @@ changes and are not listed here.
   drops its latch subscription, so a GUI Stop and Start on the same context starts with an empty table. A run
   end touches no signal.
 
-  Not yet in it: the `ClearedSignalLedger` check (#1484). The hold-aware path-wait horizon and the hold clock
-  came with #1580 (below, "Train side").
+  The hold-aware path-wait horizon and the hold clock came with #1580 (below, "Train side").
+
+  *As built in #1484 row (a) (traffic-simulation-expert rulings H1, H3, C1, M1):*
+  - **Held signal.** At install the hold signal is marked in the context's `ClearedSignalLedger`
+    (`HeldSignalMarks`, per semaphore); a second hold on a signal that already carries a live hold is refused
+    (`DROPPED_INVALID`), so the end of one hold never unmarks a signal under another. Every proceed writer asks first: route setting
+    (`RouteSignalConfigurator`, each start branch and the intermediates) leaves a held signal at STOP, grants the
+    route and notes the withheld clearing; the actuator's `setSignalAspect` refuses a proceed aspect; the legacy
+    `AbstractPath` set-up skips it. STOP writes always pass. `ProceedWriterInventoryTest` lists every proceed
+    writer of `:core` commonMain with its gate.
+  - **End.** The mark goes first on every branch (release, exit, a passed signal, the run end). The signal is
+    cleared again by `HoldWorld.reclearForRoute` when it showed a proceed aspect at install or a clearing was
+    withheld during the hold.
+  - **Clocks.** `ExpiryClocks` (per context, Koin `scoped`) is frozen at install and thawed at every end; the
+    kernel expiry (both phases) and the orphan sweeper skip a frozen train and count from its floor, the time of
+    its latest thaw or restart (per train, monotone). Every run end clears the frozen set and the floors, since the
+    next run of the context starts at t = 0. #1589 restarts the same clocks.
+  - **MANUAL.** Only an `OPERATOR` action passes the MANUAL gate (owner ruling R36): the operator may end any
+    hold; a change of mode touches no hold.
 - **#1580:** the bound of a hold. A run has one idle clock: an arm that wraps its control step in
   `IdleWorkWatchdogStep` (the LLM arm, its replay, the scripted twin) is bounded by that step; every other arm
   with a hold port gets a hold clock from `armCommandExecution` (parameter `idleWatchdogStepArmed`):
