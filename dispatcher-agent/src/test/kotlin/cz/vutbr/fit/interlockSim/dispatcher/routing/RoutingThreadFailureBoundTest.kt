@@ -80,6 +80,30 @@ class RoutingThreadFailureBoundTest {
 		}
 	}
 
+	@Test
+	fun `a JVM-level error reports the bound at once before the routing thread dies`() {
+		// TSE ruling on #1669: the rethrown VirtualMachineError must not leave a run going on with no routing.
+		val reports = CopyOnWriteArrayList<Throwable>()
+		val reported = CountDownLatch(1)
+		val hooks =
+			object : RoutingThreadHooks {
+				override fun beforeTranslate(batch: HighLevelCycleBatch) = throw InternalError("broken JVM")
+			}
+		RoutingHarness(hooks).use { harness ->
+			harness.pipeline.onFailureBound = {
+				reports += it
+				reported.countDown()
+			}
+
+			harness.handOver("T1")
+
+			assertThat(RoutingHarness.await(reported), name = "bound reported").isTrue()
+			check(harness.pipeline.routingThread.awaitEnd()) { "routing thread did not end" }
+			assertThat(reports).single().messageContains("broken JVM")
+			assertThat(harness.pipeline.routingThread.failureCount, name = "failed batches").isEqualTo(1L)
+		}
+	}
+
 	/** Fails the routing of the batches [fails] picks (by hand-over index) and signals each settled batch. */
 	private class FailingHooks(
 		private val fails: (Int) -> Boolean

@@ -204,7 +204,8 @@ class RoutingThread(
 	 * `StackOverflowError`), is logged at ERROR, counted and refuses the batch, and the loop goes on. The one
 	 * exception is a [VirtualMachineError] other than a [StackOverflowError] (an `OutOfMemoryError`, an
 	 * `InternalError`): it is logged, counted and refused the same way, then rethrown, because the JVM itself can
-	 * no longer be trusted and carrying on would hide that; the thread then ends, loudly, with the cause logged.
+	 * no longer be trusted and carrying on would hide that; the thread then ends, loudly, with the cause logged. It
+	 * reports the failure bound at once before it rethrows (Issue #1585), so the run ends at its next control step.
 	 *
 	 * @return `false` when this failure reached the failure bound (Issue #1585): the bound was reported and the
 	 *   thread ends.
@@ -227,7 +228,12 @@ class RoutingThread(
 					"(${failures.get()} failed batches so far); its decisions are refused and the thread goes on"
 			}
 			if (!progress.posted) refuseGuarded(batch, progress, e)
-			if (e is VirtualMachineError && e !is StackOverflowError) throw e
+			if (e is VirtualMachineError && e !is StackOverflowError) {
+				// The thread dies on it: report the failure bound first, so the run ends instead of going on with no
+				// routing (traffic-simulation-expert ruling on #1669).
+				onFailureBound(e)
+				throw e
+			}
 			return !reachedFailureBound(e)
 		}
 	}
