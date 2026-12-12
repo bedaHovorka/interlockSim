@@ -35,10 +35,10 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * | `AdmitTrain` | [admitTrain] |
  * | `Hold` | [TrainLifecyclePort.hold] with its release (#1483) |
  * | `ReleaseHold` | [TrainLifecyclePort.releaseHold] (#1483) |
+ * | `RenewRoute` | [NetworkActuatorPort.renewRouteById] (#1589); a route that died between N and D is `PRECONDITION_CHANGED` |
  * | `SetSwitch` | refused `CONFLICT` when [switchConditions] reads it locked, occupied or flank-protected; else [NetworkActuatorPort.setSwitchPosition]. Without a reader it is refused `CONFLICT`: a move that cannot be checked against the ADR's conditions is not made |
  *
- * Refused until their leaf lands, changing nothing: `RenewRoute` (no kernel renew yet). A restricting command in the
- * routing queue is refused: it travels on the emergency channel ([executeEmergency], #1484). Without a
+ * A restricting command in the routing queue is refused: it travels on the emergency channel ([executeEmergency], #1484). Without a
  * [trainLifecyclePort] a `Hold` is [CommitResult.NoTrainLifecyclePort] and a `ReleaseHold` is refused `NO_ROUTE_HELD`:
  * nothing is held.
  *
@@ -108,8 +108,7 @@ class NetworkCommandExecutor(
 			}
 			is LowLevelCommand.Hold -> hold(command)
 			is LowLevelCommand.ReleaseHold -> releaseHold(command)
-			is LowLevelCommand.RenewRoute ->
-				refused(DenialCode.DROPPED_INVALID, "Route ${command.routeId} cannot be renewed: no kernel renewal yet")
+			is LowLevelCommand.RenewRoute -> renewById(command.routeId, snapshotTick, drainTick)
 			is LowLevelCommand.SetSwitch -> setSwitch(command)
 			is LowLevelCommand.Restricting ->
 				refused(
@@ -227,6 +226,28 @@ class NetworkCommandExecutor(
 			Denial.PreconditionChanged(
 				code = DenialCode.PRECONDITION_CHANGED,
 				detail = "Route $routeId $change since the snapshot of tick $snapshotTick; nothing changed",
+				conflictAt = ConflictElement(ConflictKind.ROUTE, routeId),
+				n = snapshotTick,
+				d = drainTick
+			)
+		)
+	}
+
+	/**
+	 * A renewal by id (Issue #1589, ruling of the traffic-simulation-expert 2026-12-08): carried out it is
+	 * [CommitResult.Done]; an id that died between N and D (freed, or released by an automatic, which never revives
+	 * it) is `PRECONDITION_CHANGED`, as the commit of `ReleaseRoute`. `NO_ROUTE_HELD` stays a pre-check code.
+	 */
+	private fun renewById(
+		routeId: String,
+		snapshotTick: Long,
+		drainTick: Long
+	): CommitResult {
+		if (actuator.renewRouteById(routeId).live) return CommitResult.Done
+		return CommitResult.Refused(
+			Denial.PreconditionChanged(
+				code = DenialCode.PRECONDITION_CHANGED,
+				detail = "Route $routeId is no longer live since the snapshot of tick $snapshotTick; nothing renewed",
 				conflictAt = ConflictElement(ConflictKind.ROUTE, routeId),
 				n = snapshotTick,
 				d = drainTick

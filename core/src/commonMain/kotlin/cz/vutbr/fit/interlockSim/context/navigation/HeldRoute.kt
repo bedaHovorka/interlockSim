@@ -29,6 +29,10 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
  * @property entered true once some train has stood on a block of the route at any registry touch of
  *   it (a latch that never resets, ruling R1 (b)) — in practice the owner, since no kernel flow
  *   lets a foreign train stand on a block another train holds.
+ * @property setAtSimTime The simulated second the route was set (its commit). A renewal never changes it
+ *   (Issue #1589).
+ * @property renewals How many times the route was renewed (`RenewRoute`, Issue #1589); no cap, the count is the
+ *   evidence.
  */
 data class HeldRoute(
 	val id: Long,
@@ -36,5 +40,7 @@ data class HeldRoute(
 	val from: DynamicPathSeparator,
 	val to: DynamicPathSeparator,
 	val blocks: List<DynamicTrackBlock>,
-	val entered: Boolean
+	val entered: Boolean,
+	val setAtSimTime: Double = 0.0,
+	val renewals: Int = 0
 )

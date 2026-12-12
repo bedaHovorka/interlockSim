@@ -866,6 +866,9 @@ class DefaultPathReservationService(
 	/** See [RouteReleaser.releasePathDetailed] (Issue #1050 approach locking). */
 	override fun releasePathDetailed(trainId: String): PathRelease = releaser.releasePathDetailed(trainId)
 
+	/** See [RouteRenewalStep.renewRoute] (Issue #1589): the registry's route record counts the renewal. */
+	override fun renewRoute(routeId: Long): HeldRoute? = registry.renewRoute(routeId)
+
 	/** See [RouteReleaser.releaseRouteChain] (Issue #1469 PR-B). */
 	override fun releaseRouteChain(routeId: Long): RouteChainRelease = releaser.releaseRouteChain(routeId)
 
