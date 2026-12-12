@@ -1,0 +1,218 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator — Dispatcher Agent Tests
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher
+
+import assertk.assertThat
+import assertk.assertions.containsAtLeast
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
+import assertk.assertions.isGreaterThanOrEqualTo
+import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotNull
+import assertk.assertions.isTrue
+import assertk.assertions.isZero
+import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ExitPassBars
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.ScriptedQueueRun
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.runScriptedThroughQueue
+import cz.vutbr.fit.interlockSim.testutil.GeneratedTrains
+import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
+import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
+import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
+import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+
+/**
+ * The R6 reachability proof on `cervenyUjezd`, PR 1 of Issue #1584 (Goal 9B SP6.1): the scripted perfect dispatcher
+ * ([ScriptedPlannerScripts.cervenyUjezdPerfect]) writes every command, with author `LLM`, on the inline scripted
+ * twin ([runScriptedThroughQueue], O = N = D) with the `OrphanReservationSweeper` wired as in production. If this
+ * run is not clean, no LLM can pass the R6 bar on this station.
+ *
+ * The clauses of ADR part 1b §1b.6 this PR proves:
+ * - the run ends by natural completion, is clean by [CleanRunRule], and every [CountedAutomatic] row (C1–C14) is 0;
+ * - `phantomReleaseCount == 0` and `phantomActCount == 0` on the wired sweeper;
+ * - `EntryProbeSingleTargetTest` (`:core`) is green: it runs in the same gate.
+ *
+ * The exit floor is the ruling of 2026-12-08: the horizon is 600 simulated seconds and the bar is the
+ * [ExitPassBars] entry of `cervenyUjezd`, written here before the script was tuned. That bar was measured on the
+ * rule-based control arm, which may set the scissors pairs of limitation B6 (conflicting-routes rows not enforced,
+ * Goal 4 issue #1540).
+ *
+ * The record of the excluded automatics E1–E9, the per-section E2 check and the R40 (1) assertion are PR 2 of
+ * #1584. Deterministic: simulated time only, no wall clock, no Ollama.
+ *
+ * @since Issue #1584 (Goal 9B SP6.1)
+ */
+@Tag("integration-test")
+@DisplayName("R6 reachability proof: the scripted perfect dispatcher runs cervenyUjezd clean (Issue #1584)")
+class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
+	/** One scripted run on a fresh `cervenyUjezd` context, with every command the drain committed. */
+	private class ProofRun(
+		val run: ScriptedQueueRun,
+		val commits: List<CommandCommit>
+	)
+
+	private fun run(planner: ScriptedPlanner): ProofRun {
+		val commits = mutableListOf<CommandCommit>()
+		val run =
+			runScriptedThroughQueue(
+				context = TestFixtures.newCervenyUjezdSimulationContext().tracked(),
+				planner = planner,
+				endTime = HORIZON_SECONDS,
+				commitObserver = { commits += it }
+			)
+		return ProofRun(run, commits)
+	}
+
+	/**
+	 * A planner that runs the perfect script and records each tick's commands by train ordinal into [into], so a
+	 * second run can replay them as a fixed list and two runs can be compared although their train names differ.
+	 */
+	private fun recordingPerfectScript(into: MutableMap<Long, List<ScriptedCommand>>): ScriptedPlanner {
+		val perfect = ScriptedPlannerScripts.cervenyUjezdPerfect()
+		return ScriptedPlanner.ruleDriven(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT) { observation, trains ->
+			perfect.commandsAt(observation).also { commands ->
+				if (commands.isNotEmpty()) into[observation.tick] = commands.map { it.byOrdinal(trains) }
+			}
+		}
+	}
+
+	@Test
+	fun `the perfect script runs cervenyUjezd to natural completion, clean, with every counted automatic at zero`() {
+		val proof = run(ScriptedPlannerScripts.cervenyUjezdPerfect())
+		val snapshot = proof.run.snapshot
+
+		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.NATURAL_COMPLETION)
+		assertThat(CleanRunRule.violations(snapshot), name = "clean-run violations").isEmpty()
+		assertThat(CleanRunRule.isClean(snapshot), name = "clean").isTrue()
+		assertThat(snapshot.commandSource)
+			.isEqualTo(CommandSource(CommandSourceKind.SCRIPTED, ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT))
+		// Clause 1 of §1b.6: zero counted automatics C1-C14, every row present.
+		assertThat(snapshot.countedAutomatics, name = "counted automatics")
+			.isEqualTo(CountedAutomatic.entries.associate { it.name to 0L })
+		// Every author other than LLM and TIMEOUT_NOOP has zero actions; no action is unattributed.
+		val others = snapshot.actionsByAuthor.filterKeys { it !in CleanRunRule.ALLOWED_AUTHORS.map(ActionAuthor::name) }
+		assertThat(others.filterValues { it != 0L }, name = "actions of other authors").isEmpty()
+		assertThat(
+			snapshot.actionsByAuthor[ActionAuthor.LLM.name],
+			name = "LLM actions"
+		).isNotNull().isGreaterThanOrEqualTo(1L)
+		assertThat(snapshot.unattributedApplies, name = "unattributed applies").isZero()
+	}
+
+	@Test
+	fun `the perfect script meets the exit floor of the horizon ruling`() {
+		// Written before the script was tuned (ruling of 2026-12-08): the horizon is the control arm's, 600 s, and the
+		// bar is the cervenyUjezd entry of ExitPassBars, so a script that admits one train does not pass.
+		assertThat(HORIZON_SECONDS, name = "horizon").isEqualTo(ExitPassBars.CONTROL_ARM_HORIZON_SECONDS.toLong())
+		val bar = checkNotNull(ExitPassBars.barFor(ExampleNames.CERVENY_UJEZD)) { "cervenyUjezd has an exit bar" }
+
+		val outcome = run(ScriptedPlannerScripts.cervenyUjezdPerfect()).run.snapshot.railwayOutcome
+		val exitsByOwnInOut = checkNotNull(outcome.trainsExited) - checkNotNull(outcome.wrongExits)
+
+		assertThat(exitsByOwnInOut, name = "exits by the timetabled InOut").isGreaterThanOrEqualTo(bar)
+	}
+
+	@Test
+	fun `the wired sweeper swept every control step and reclaimed no phantom route`() {
+		val run = run(ScriptedPlannerScripts.cervenyUjezdPerfect()).run
+
+		// Clause 3 of §1b.6. The sweep count shows the sweeper ran, so the zeros are not those of an unwired one.
+		assertThat(run.sweeper.sweepCount, name = "sweeps").isEqualTo(run.controlTicks)
+		assertThat(run.sweeper.phantomReleaseCount, name = "phantomReleaseCount").isZero()
+		assertThat(run.sweeper.phantomActCount, name = "phantomActCount").isZero()
+	}
+
+	@Test
+	fun `the run holds no RenewRoute command`() {
+		val recorded = mutableMapOf<Long, List<ScriptedCommand>>()
+		val proof = run(recordingPerfectScript(recorded))
+
+		assertThat(recorded, name = "scripted ticks").isNotEmpty()
+		assertThat(proof.commits.filter { it.command is LowLevelCommand.RenewRoute }, name = "renewals").isEmpty()
+		assertThat(proof.commits, name = "committed commands").isNotEmpty()
+	}
+
+	@Test
+	fun `two runs are byte-equal in railway outcome and in the commands written`() {
+		val firstCommands = mutableMapOf<Long, List<ScriptedCommand>>()
+		val secondCommands = mutableMapOf<Long, List<ScriptedCommand>>()
+		val first = run(recordingPerfectScript(firstCommands)).run
+		val second = run(recordingPerfectScript(secondCommands)).run
+
+		assertThat(second.snapshot.railwayOutcome.withoutWallClock(), name = "railway outcome")
+			.isEqualTo(first.snapshot.railwayOutcome.withoutWallClock())
+		assertThat(second.railwayOutcome, name = "scripted railway outcome").isEqualTo(first.railwayOutcome)
+		assertThat(second.snapshot.actionsByAuthor, name = "actions by author").isEqualTo(first.snapshot.actionsByAuthor)
+		assertThat(secondCommands, name = "commands by tick and train ordinal").isEqualTo(firstCommands)
+	}
+
+	@Test
+	fun `the same script with one command removed is not clean`() {
+		val recorded = mutableMapOf<Long, List<ScriptedCommand>>()
+		run(recordingPerfectScript(recorded))
+		// The replay of the recorded commands is the perfect run again: the fixed list is the script, unrolled.
+		val replay = run(ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, recorded)).run
+		assertThat(CleanRunRule.violations(replay.snapshot), name = "violations of the full replay").isEmpty()
+
+		// Remove the admission of the first train and keep everything else: the route set for it at its entry is
+		// never travelled, so an automatic reclaims it and the run is no longer clean.
+		val (admissionTick, admission) =
+			recorded.entries
+				.sortedBy { it.key }
+				.firstNotNullOf { (tick, commands) ->
+					commands.firstOrNull { it is ScriptedCommand.ApproveTrain && it.ordinal == 1 }?.let { tick to it }
+				}
+		val withoutAdmission =
+			recorded.mapValues { (tick, commands) -> if (tick == admissionTick) commands - admission else commands }
+		val broken = run(ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, withoutAdmission)).run
+
+		// The route set at the entry for the train that was never admitted stays un-entered: the kernel's TTL
+		// releases the whole holding (row C1), an EXPIRY act no LLM command preceded.
+		assertThat(broken.snapshot.countedAutomatics?.get(CountedAutomatic.EXPIRY_WHOLE_HOLDING.name), name = "C1 row")
+			.isEqualTo(1L)
+		assertThat(CleanRunRule.isClean(broken.snapshot), name = "clean without one command").isEqualTo(false)
+		assertThat(CleanRunRule.violations(broken.snapshot), name = "violations without one command")
+			.containsAtLeast(CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
+	}
+
+	private companion object {
+		/** The horizon of the ruling of 2026-12-08, in simulated seconds: the control arm's. */
+		const val HORIZON_SECONDS: Long = 600L
+
+		/** The outcome without its wall-clock fields, which differ between two equal runs. */
+		fun RailwayOutcome.withoutWallClock(): RailwayOutcome = copy(wallSeconds = null, realTimeRatio = null)
+
+		/** This command as a fixed-list [ScriptedCommand] that names its train by generation ordinal. */
+		fun HighLevelCommand.byOrdinal(trains: GeneratedTrains): ScriptedCommand =
+			when (this) {
+				is HighLevelCommand.ApproveTrain -> ScriptedCommand.ApproveTrain(trains.ordinalOrFail(train))
+				is HighLevelCommand.ReservePath ->
+					ScriptedCommand.ReservePath(trains.ordinalOrFail(train), fromSemaphoreName, toTargetName)
+				else -> error("The perfect script writes only admissions and reservations; got $this")
+			}
+
+		fun GeneratedTrains.ordinalOrFail(name: String): Int =
+			checkNotNull(ordinalOf(name)) { "Train '$name' was not seen in the queue before its command" }
+	}
+}
