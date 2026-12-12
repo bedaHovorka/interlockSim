@@ -1,0 +1,376 @@
+# Goal 9B: the campaign protocol for the LLM dispatcher on the Praha timetable
+
+**Status:** written 2026-12-12, before any outcome is seen (Issue #1593, Goal 9B SP14.1; checklist item "Campaign
+protocol" of #1448). Not frozen yet: see [section 2](#2-the-freeze-rule).
+
+This document fixes how the LLM campaigns on the Praha hl.n. timetable (#1489) are run and judged. It serves two
+campaigns:
+
+- the **#1447 LLM arm** (Order 10);
+- the **exit campaign of #1448** (Order 11).
+
+"Outcome" means the result of an LLM run on a #1489 example, at any level. Control-arm results are an input, not an
+outcome. No LLM run on a #1489 example was looked at when this text was written.
+
+Every number below is an owner ruling, a role ruling, a measurement with its source, or is marked **estimate**.
+
+## 1. Owner decision of 2026-12-12: the exit level is the 16-train level (R12)
+
+The full 24-train peak does not fit the rule-based control arm at the 180 s stall horizon. One normal-range seed of the
+peak golden (seed 4) ends by the 180 s error stop of `Train.waitForPathOrReportStall` on a correct long wait (#1591
+measurement, #1655 re-measure, result comment of 2026-12-12 on #1447). The owner kept the 180 s horizon. So R12
+applies, said plainly:
+
+**Goal 9B exits at the 16-train level of the #1489 timetable (R46), not at the scaled peak of 24 trains.**
+
+Both campaigns of this protocol run the 16-train level. They are separate campaigns: each has its own identity binding
+([section 9](#9-the-identity-part-bound-per-campaign)) and their runs are never pooled.
+
+---
+
+# Part A: the judging part
+
+The judging part is sections 3 to 8. It may get a dated amendment, with its reason and the sign-offs of both reviewers
+(traffic-simulation-expert, qa-engineer), only until the first wired run of a live model (any tag, campaign or not) on a
+#1489 example. After that run nothing in the judging part changes. The shakedown run of R51 does not count as that run
+([section 2](#2-the-freeze-rule)).
+
+## 2. The freeze rule
+
+Ruling of the traffic-simulation-expert on a condition of the qa-engineer, 2026-12-08:
+
+1. The merge commit of this document and a sign-off comment of both reviewers on #1448 freeze it. The sign-off comments
+   cite the commit they sign.
+2. Before the sign-off no live model of any tag drives a #1489 example at any level. Those examples run only with Ollama
+   unreachable or with a scripted source.
+3. The **judging part** (gate, seed rule, range, levels, bars, reported figures, rerun rule) may be amended as said
+   above, until the first wired run of a live model on a #1489 example. After that run it never changes.
+4. The **identity part** (jar, model digest, profile, harness lines, pacing settings) is bound per campaign before that
+   campaign's first run and never inside it. A new binding is the recorded change that the Attempts rule asks for
+   ([section 8](#8-attempts)).
+5. The profile that passed the acceptance test of Order 10 comes in as such a binding. The acceptance test has no wired
+   run on a #1489 example (its wired runs are `cervenyUjezdAI`).
+6. A run of another model after the sign-off is listed as a non-campaign run ([section 14](#14-non-campaign-runs)) and
+   is never pooled.
+7. **Exception (owner ruling R51):** one shakedown run of the peak LLM example `prahaHlavniNadraziPeakAI` on
+   `qwen2.5:7b-instruct` is allowed before the sign-off. Only interface facts are read from it: wall time, prompt size
+   against `num_ctx`, end cause. Its railway outcome (exits, waits, clean verdict) is not read and not reported. The run
+   is listed as a non-campaign run, is never pooled, and does not freeze the judging part.
+
+Appending a row to [section 14](#14-non-campaign-runs) is not an amendment.
+
+## 3. The levels
+
+Owner ruling R46 and the owner decision of 2026-12-12 (R12). A level is named only with its example pair, its
+control-arm golden and its `ExitPassBars` entry.
+
+| Level | Trains | Control example | LLM example | Control-arm golden | `ExitPassBars` entry | Role |
+|---|---|---|---|---|---|---|
+| 16-train level, `PrahaPeakTimetable.Level.LEVEL_16` | 16: #1-#12, #13, #16, #18, #23 | `prahaHlavniNadraziLevel16` | `prahaHlavniNadraziLevel16AI` | `PrahaLevel16ControlArmGoldenTest` (no disturbance + seeds 0-9, 5400 s) | `prahaHlavniNadraziLevel16`: bar **8**; the LLM example reads it through `ExitPassBars.LLM_TWINS` | the level of the #1447 LLM arm (R46) **and** of the exit campaign (R12) |
+| scaled peak, `PrahaPeakTimetable.Level.PEAK` | 24 | `prahaHlavniNadraziPeak` | `prahaHlavniNadraziPeakAI` | `PrahaPeakControlArmGoldenTest` (no disturbance + seeds 0-9, 5400 s; seed 4 pinned `TERMINATED_EARLY`) | none: the pair stays in `EXCLUDED_FROM_EXIT_BARS` of `ExitPassBarsTest` | no campaign; only the R51 shakedown run |
+
+Both levels run the Station variant `praha-hlavni-nadrazi-station.xml` and the same timetable revision
+([section 10](#10-timetable-identity)).
+
+**The exit bar** (source: `ExitBarSource` of the `prahaHlavniNadraziLevel16` entry; #1643 measurement):
+
+| Field | Value |
+|---|---|
+| bar | 8 own-InOut exits (half of the fewest, rounded up: ceil(16 / 2)) |
+| horizon | 5400 s |
+| provenance | Issue #1643 on PR #1660 head `f63c6b4b` (branch `goal9b-1643-level-16`) |
+| run count | 11 (the golden set: no disturbance + normal-range seeds 0-9) |
+| raw figures | 16/16 entered/exited, 0 wrong exits, `NATURAL_COMPLETION` on all 11; cross-check over seeds 0-29: 16 own-InOut exits on all 31 runs |
+
+The bar of the low-traffic examples was measured at 600 s (`ExitPassBars.CONTROL_ARM_HORIZON_SECONDS`); the bar of the
+16-train level was measured at its own horizon of 5400 s. A campaign runs at the horizon of its bar.
+
+The peak entry of the original #1593 scope (bar 12 from #1591) is not added: the peak does not fit the control arm, so
+it has no exit bar. This answers the open point of #1593 "which PR commits the `ExitPassBars` entry of the peak
+example": none. The level's entry came with #1643.
+
+## 4. The exit gate
+
+The gate equals the "Wired proof (the exit gate)" of #1448. Nothing in it is softened. Only the level is the one of
+[section 1](#1-owner-decision-of-2026-12-12-the-exit-level-is-the-16-train-level-r12).
+
+**What a traffic seed varies** (the #1447 ruling of 2026-11-26: arrival disturbance only). The timetable is fixed. The
+seed varies only the arrival disturbance around it: the lateness or earliness of each train at its entry InOut. The
+seed adds, removes or reorders no timetable train and changes no route. So the 10 seeds sample 10 different conflict
+situations, and the 2 runs per seed sample the LLM's own variance (Koog has no sampling seed).
+
+**Seeds.**
+
+1. Candidates in the order 0, 1, 2, ….
+2. Each candidate is validated by the Goal 1B seed rule (`docs/goal9b-demands/SP10-praha-llm-dispatcher.md`, narrowed
+   rule): the control arm completes the seed's traffic (`NATURAL_COMPLETION`, every train entered has exited), and its
+   blind class-A count is 0. The classes are read from the `WRONG_OUT` log lines of `ShuntingLoop`. Fallback class A
+   and class B are recorded, not judged.
+3. A seed whose control-arm event list equals that of a seed accepted before it is rejected, so no situation is counted
+   twice. The control arm is deterministic, so its event list follows from the planned entries of the seed: two seeds
+   are equal when `PlannedEntries.ofLevel(Level.LEVEL_16, ArrivalDisturbance.Normal(seed))` gives the same list
+   (train number, entry InOut, entry second) for both.
+4. A rejected seed is reported, never retried.
+5. **Candidate cap: 20** (proposal of the railway-civil-engineer; the traffic-simulation-expert confirms it in the
+   review of this document, and the sign-off on #1448 records it). If the cap is reached with fewer than 10 accepted
+   seeds, the campaign does not start and R12 applies again: a thinner timetable, said plainly.
+6. The first 10 accepted seeds are the campaign seeds.
+
+The control arm validates the seeds on the same jar as the campaign, before the campaign's first LLM run
+([section 12](#12-the-harness)).
+
+**Runs.** 2 LLM runs per seed = 20 runs, all on one frozen jar, one model digest and one profile.
+
+**Pass.** The campaign passes when all three hold:
+
+- every run is clean by the pass-bar rule (#1476, `CleanRunRule`) and ends `NATURAL_COMPLETION`;
+- at least 16 of 20 runs pass `ExitPassBars` for the example (8 own-InOut exits, [section 3](#3-the-levels));
+- every seed passes at least once.
+
+`TIMEOUT_ABORT` and a watchdog stop (either trigger of #1485) are failures, never infrastructure.
+
+**Reported with the verdict** (owner ruling R6 stands: every run clean): the per-run clean rate and its 95 % lower bound
+(20 of 20 clean gives 0.86).
+
+The #1447 LLM arm (Order 10) uses the same gate on the same level ([section 1](#1-owner-decision-of-2026-12-12-the-exit-level-is-the-16-train-level-r12)).
+
+## 5. The range of the seed: the normal range (R45)
+
+Owner ruling R45: the exit campaign draws from the normal range. The range is fixed here, not by a later amendment.
+**Late-and-bunched is a separate arm (R13): it is reported, never the exit gate.**
+
+The normal range as `ArrivalDisturbance.Normal(seed)` draws it (ruling of the railway-civil-engineer, 2026-12-08, on
+#1590; **estimates**, domain practice; `docs/PRAHA_PEAK_TIMETABLE.md`, section 6):
+
+| Parameter | Value | Symbol |
+|---|---|---|
+| share of early trains | 10 %, uniform on [-60, 0) s | `ArrivalDisturbance.EARLY_SHARE`, `EARLY_MIN_SECONDS` |
+| share of trains 0-180 s late | 75 %, uniform on [0, 180] s | `ON_TIME_SHARE`, `ON_TIME_MAX_SECONDS` |
+| the rest | 15 %, uniform on (180, 600] s | `LATE_MAX_SECONDS` |
+| unit | whole seconds | |
+| generator | one `kotlin.random.Random(seed)`, one draw per train in train-number order | `ArrivalDisturbance.Normal` |
+| draws of a level | made for all 24 trains in train-number order, then the trains outside the level are dropped, then the spacing runs (ruling of the railway-civil-engineer and the traffic-simulation-expert, 2026-12-12) | `PlannedEntries.ofLevel` |
+| spacing per entry InOut | planned order kept (no overtaking on a line track), at least 120 s apart, a train that breaks this moves later, no entry before second 0 | `PlannedEntries.MIN_ENTRY_SPACING_SECONDS` |
+
+About 89 % of arrivals are within 5 min (ČD, first half of 2023: 88.8-89.8 %). The CLI seed `args[3]` always means
+`ArrivalDisturbance.Normal` of that seed; no disturbance is not a campaign seed.
+
+The late-and-bunched arm is a later leaf of #1447 (#1642 for its control part; its LLM part in Order 10), with its own
+parameters (25 % of trains 300-1200 s late, one train 1200-1800 s, the rest in the normal range; horizon 7200 s;
+**estimates**, railway-civil-engineer, 2026-12-08). Its result never enters the gate of [section 4](#4-the-exit-gate).
+
+## 6. Reported figures (never a pass rule)
+
+Ruling of the railway-civil-engineer, 2026-12-08. Per run, and for the control arm of the same seed:
+
+- the departure delay: mean, max, and the count of trains more than 5 min late;
+- the delay the station added: exit delay minus entry delay, per train, with mean and max;
+- the station-track deviations (train, planned track, actual track).
+
+These figures are reported beside the verdict. None of them makes a run pass or fail.
+
+**R40 counts.** The record of any Červený Újezd campaign of Orders 7-11 holds the two counts of #1440: the episodes in
+which both routes of a not-enforced pair were live at once, and the episodes in which both track sections of a crossing
+section pair were occupied at once, for the LLM arm and for the control arm. A run with a count above 0 is reported
+apart and is no evidence of safe movement. A Praha record holds the counts too if #1592 finds a crossing section pair
+on the Station variant; #1592 pinned none.
+
+## 7. The infrastructure rerun rule
+
+The rule of #1448, unchanged, fixed before any outcome is seen:
+
+1. A run is rerun only on a recorded signal:
+   - Ollama unreachable before or after the run;
+   - enforced GPU power limit below 90 W;
+   - `ollama ps` not at 100 % GPU;
+   - a truncated generation in the Ollama server log.
+2. Reruns use the same jar. The originals are kept and reported.
+3. More than 3 reruns make the campaign void.
+
+Owner ruling R50: the rule holds for every campaign of Orders 7-11. A 10-run wiring campaign is void when it needs more
+than 2 reruns. The rule also holds for the 3-run sets and the 20-trial sets (for example the V2 check of R47): the same
+signals, the same jar, the originals kept. The void bound of such a set is the traffic-simulation-expert's ruling in
+the review of this document, recorded in the sign-off on #1448.
+
+A failed preflight check of [section 11](#11-the-machine-state-preflight) before a run means the run does not start;
+after a run it is a recorded signal of this rule.
+
+## 8. Attempts
+
+- One campaign per binding.
+- A failed or void campaign is reported.
+- A new campaign needs a recorded change: code, profile or timetable (a new identity binding). Its report lists every
+  earlier attempt with its verdict.
+- A code change inside a campaign makes it void.
+
+---
+
+# Part B: the identity part
+
+## 9. The identity part, bound per campaign
+
+Each campaign binds these before its first run, in a dated comment on #1448 that cites the commit of this document. The
+binding never changes inside the campaign.
+
+| Item | What is bound | Source |
+|---|---|---|
+| jar | sha256 of `interlockSim.jar` and its `Build-Commit` manifest value. The jar is built from a clean checkout (no `+dirty`, not `unknown`), so the replay header pins it | `./gradlew :desktop-ui:shadowJar` |
+| `kdiscoVersion` | the value in `gradle.properties` at the bound commit | frozen at 0.7.0 today |
+| model tag | `thinkingcap-qwen-dispatcher:latest` (R25) | |
+| model digest | the `/api/tags` digest of the tag and the digest of its base weights; agent-architect, 2026-12-08: `370bb6a4da10` (tag) and `0ca43d94af99` (base weights) on that day | `curl -s http://localhost:11434/api/tags` |
+| Modelfile hash | the hash the run JSON records (the `/api/show` read of `ModelProfileHolder`). The hash of the authored Modelfile is provenance only | the run JSON |
+| profile | the profile id and every value of the shipped `DispatcherModelProfile` (#1587: profile id `thinkingcap-qwen-dispatcher`, resolved at wiring and published as `publishedOrNull<DispatcherModelProfile>()`). For Order 10 and Order 11 it is the profile that passed the Order 10 acceptance test | `dispatcher-model-profiles.properties` at the bound commit |
+| harness lines | the exact command lines of [section 12](#12-the-harness), with the paths filled in | |
+| pacing settings | the settings of the pacing controller of #1440 as the bound jar and profile give them | the profile; the pacing leaf of #1440 |
+| Ollama | the Ollama version and its `OLLAMA_*` service settings | `ollama --version`; the service environment |
+
+**One frozen jar, one digest and one profile for the whole campaign.** Every run JSON of the campaign has the same
+non-null Modelfile hash, the recorded profile matches the bound one (`profileMatch`), and no profile value is
+overridden (`profileOverrides` is empty; the keys of #1587).
+
+The values of the shipped ThinkingCap profile are provisional until the Order 10 acceptance test (ruling F2 of #1587).
+`dispatcher-agent/CLAUDE.md` on the #1587 branch lists what that test must measure. This protocol binds the values that
+pass it; it does not fix them.
+
+## 10. Timetable identity
+
+The timetable is a Kotlin value in the jar, not a file. Its identity is the revision constant
+`PrahaPeakTimetable.REVISION` (2 since #1643; one revision covers the rows and the levels), pinned by
+`PrahaPeakTimetableDataTest` and `PrahaLevel16DataTest`, together with the jar's sha256 and `Build-Commit`
+([section 9](#9-the-identity-part-bound-per-campaign)). The disturbance parameters are those of
+[section 5](#5-the-range-of-the-seed-the-normal-range-r45), read from the bound jar.
+
+## 11. The machine-state preflight
+
+**Before and after each run:**
+
+| Check | Pass | How |
+|---|---|---|
+| enforced GPU power limit | 90 W or more | `nvidia-smi --query-gpu=enforced.power.limit --format=csv` |
+| loaded models | `ollama ps` after a prewarm call shows exactly one model, at 100 % GPU, with the context of the profile's `num_ctx` (16384 in both shipped profiles today) | `ollama ps` |
+| Ollama reachable | the API answers | `curl -s http://localhost:11434/api/version` |
+
+**Once per campaign:**
+
+- the Ollama version and its `OLLAMA_*` settings;
+- AC power (`/sys/class/power_supply/*/online` of the mains supply is 1);
+- no other Gradle build and no other campaign on the machine (`pgrep -fa GradleDaemon`, `pgrep -fa interlockSim.jar`);
+- the jar sha256.
+
+If a check fails, the campaign does not start, or the run falls under the rerun rule
+([section 7](#7-the-infrastructure-rerun-rule)). The Ollama service settings named in the #1446 results comment are set
+before Order 10 starts (owner action of the replan of 2026-12-08). After a manual GUI run no `interlockSim.jar` process
+is left.
+
+## 12. The harness
+
+`aiSweep` has no traffic-seed axis today. Until the seed-axis leaf of #1445 merges, the campaigns use direct CLI lines.
+A grid file is not used.
+
+**Seed validation** (control arm, rule-based, no Ollama needed), one line per candidate seed `<s>`, in the order of
+[section 4](#4-the-exit-gate):
+
+```bash
+java -ea \
+  -Dinterlocksim.dispatcher.runsRoot=<campaign>/control \
+  -jar interlockSim.jar example prahaHlavniNadraziLevel16 5400 <s> \
+  > <campaign>/control/seed-<s>.log 2>&1
+```
+
+**Campaign run** `<r>` (1 or 2) of seed `<s>`:
+
+```bash
+timeout --signal=TERM <perRunTimeoutSeconds> \
+  java -ea \
+    -Dinterlocksim.dispatcher.runsRoot=<campaign>/llm \
+    -Dinterlocksim.dispatcher.model=thinkingcap-qwen-dispatcher:latest \
+    -jar interlockSim.jar example prahaHlavniNadraziLevel16AI 5400 <s> \
+  > <campaign>/llm/seed-<s>-run-<r>.log 2>&1
+```
+
+- **End time:** 5400 simulated seconds, the horizon of the bar ([section 3](#3-the-levels)).
+- **Order of runs:** seed by seed in the accepted order, run 1 then run 2 of each seed.
+- **Repeat:** 2 per seed.
+- **Tool surface, prompt variant and every other dispatcher value:** from the bound profile. No `-D` override of a
+  profile key is passed; the only `-D` values are the runs root and the model tag.
+- **Pacing settings:** from the bound jar and profile (identity part).
+- **`perRunTimeoutSeconds`** (a rule): twice the larger of (a) and (b), rounded up to a whole multiple of 1800 s:
+  - (a) the end time divided by the lowest simulated-seconds-per-wall-second rate the bound pacing settings allow;
+  - (b) the estimated cycle count of one run times the bound profile's expected p95 cycle latency. The cycle count is
+    **estimated** from the #992 census: 11-17 cycles per 600 simulated seconds, so at most 17 x 9 = 153 cycles in
+    5400 s.
+
+  A run that the timeout kills is recorded as `TIMEOUT_ABORT`, a failed run, never absent and never infrastructure.
+  Example with the provisional profile values (**estimate**): (a) 5400 / 0.417 = 12 950 s; (b) 153 x 36 s = 5508 s;
+  2 x 12 950 = 25 900 s, rounded up to 27 000 s (7.5 h). The binding records the computed value.
+
+**Campaign wall time** (**estimate**, information only; `perRunTimeoutSeconds` is the rule). The source is the #992
+census (2026-11-27: another tag, `thinkingcap-qwen-census`; low traffic, `prahaHlavniNadraziAI` at 8 trains and 600 s;
+cycle latency p50 18 s, p95 36 s at 95-110 W):
+
+| Regime | One run of 5400 s | 20 runs |
+|---|---|---|
+| clock paused during the call, 99-153 cycles (census regime) | 30-46 min at p50, 59-92 min at p95 | 10-31 h |
+| paced at the provisional 0.417 simulated seconds per wall second (#1587, derived, never measured) | at least 3.6 h | at least 72 h |
+
+The seed validation adds about 3 s per control run (#1643: 2.4-3.9 s).
+
+**What is recorded per run** (as #1448 lists it): jar sha256, `kdiscoVersion`, model tag and digest, the profile with
+its Modelfile hash, Ollama version, `num_ctx`, the timetable revision constant with the jar's `Build-Commit` and the
+disturbance parameters, the seed, the run-JSON root, the CLI line, the enforced GPU power limit, `ollama ps` before and
+after each run, and each run's command stream (#1482), so a failed run can be replayed (`replay <run.json>`).
+
+`prompt_eval_count` comes from the run JSON, never from a proxy. It is not in the run JSON today; the token-count leaf
+of #1445 (#1637) adds it. **That leaf is a precondition of the campaigns, not of this document.**
+
+No measurement layer stands between the dispatcher and Ollama (`docs/goal9b-demands/SP10-praha-llm-dispatcher.md`,
+"Rule for later campaigns").
+
+---
+
+# Part C: reading a result
+
+## 13. What a clean run proves, and what it does not
+
+**A clean run proves:**
+
+- every dispatching command was the LLM's;
+- no safety-net automatic acted;
+- the trains left by their timetabled InOut.
+
+**A clean run does not prove:**
+
+- **punctuality:** the gate has no delay figure ([section 6](#6-reported-figures-never-a-pass-rule) reports them);
+- **safe movement where the model is thinner than a real interlocking:** no flank protection (`docs/INTERLOCKING_SCOPE_LIMITATIONS.md`
+  §B2), no overlap (§B3), no approach-locking timer (§B1), no diamond crossing (§B6; none on the Station variant,
+  pinned by #1592);
+- **the capacity of the real station:** the model has 9 of 22 tracks; the exit level has 16 of the 24 peak trains (R12);
+  turnarounds run as through trains (#1495; 14 of 24 = 58 % of the peak, 6 of 16 = 38 % of the 16-train level); one
+  train length; an empty station at 07:00; no line occupancy behind an InOut.
+
+## 14. Non-campaign runs
+
+Runs of a live model on a #1489 example that are not campaign runs. They are never pooled. Appending a row is not an
+amendment ([section 2](#2-the-freeze-rule)).
+
+| Date | Example | Model | Why | What was read |
+|---|---|---|---|---|
+| - | `prahaHlavniNadraziPeakAI` | `qwen2.5:7b-instruct` | the R51 shakedown (not run yet) | interface facts only: wall time, prompt size against `num_ctx`, end cause |
+
+For the shakedown run, the prompt size is read from the run JSON once #1637 records `prompt_eval_count`. If the run is
+made before that, the prompt size is "not measured"; it is never measured through a proxy.
+
+## Sources
+
+- #1448 (exit gate, rerun rule, recorded items, freeze rule); #1447 (seed ruling of 2026-11-26; result comments of
+  2026-12-12); #1593.
+- Replan of 2026-12-08 on #1434: owner rulings R6, R12, R13, R25, R40, R45, R46, R50, R51; the role ruling on the
+  campaign protocol; machine state.
+- Measurements: #1591 (peak control arm, 31 runs), the #1655 re-measure, #1643 (16-train level, 31 runs); the #992
+  census comment of 2026-11-27.
+- #1587 (PR #1662): `DispatcherModelProfile`, `dispatcher-model-profiles.properties`, the Order 10 measurement list in
+  `dispatcher-agent/CLAUDE.md`.
+- `docs/PRAHA_PEAK_TIMETABLE.md` (sections 4 and 6), `docs/goal9b-demands/SP10-praha-llm-dispatcher.md`,
+  `docs/INTERLOCKING_SCOPE_LIMITATIONS.md`, `docs/GOAL_9B_COMMAND_MODEL_ADR.md`.
+- Symbols: `ExitPassBars`, `ExitBarSource`, `RunReportAggregator.runPassed`, `CleanRunRule`, `ArrivalDisturbance`,
+  `PlannedEntries`, `PrahaPeakTimetable`, `DispatcherRunSnapshot`.
