@@ -348,7 +348,7 @@ class ThinkingTruncatedCycleTest {
 
 			assertThat(decisions).isEmpty()
 			assertThat(stack.ticks.map { it.outcome to it.timeoutNoOpCause })
-				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.EMPTY_UNPARSEABLE)
+				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.NO_TOOL_CALL)
 			assertThat(chatRequests.get()).isEqualTo(1)
 			assertThat(stack.adapter.circuitBreaker.consecutiveFailures).isEqualTo(0)
 			assertThat(stack.recorder.snapshot().timeoutNoOpByCause[TimeoutNoOpCause.THINKING_TRUNCATED.name])
@@ -551,7 +551,7 @@ class ThinkingTruncatedAdapterRulesTest {
 
 		assertThat(ticks.map { it.timeoutNoOpCause }).containsExactly(
 			TimeoutNoOpCause.THINKING_TRUNCATED,
-			TimeoutNoOpCause.EMPTY_UNPARSEABLE
+			TimeoutNoOpCause.NO_TOOL_CALL
 		)
 	}
 }

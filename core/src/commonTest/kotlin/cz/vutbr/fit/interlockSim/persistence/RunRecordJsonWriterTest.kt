@@ -379,7 +379,19 @@ class RunRecordJsonWriterTest {
 		assertThat(none.getValue("kind").jsonPrimitive.content).isEqualTo(RunRecordJsonWriter.SOURCE_NONE)
 		val silent = ruleBased.getValue("silentCyclesByCause").jsonObject
 		assertThat(silent.keys)
-			.isEqualTo(setOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP", "EXCEPTION", "BREAKER_OPEN"))
+			.isEqualTo(
+				setOf(
+					"TIMEOUT",
+					"THINKING_TRUNCATED",
+					"NO_OP",
+					"EXCEPTION",
+					"BREAKER_OPEN",
+					"NO_TOOL_CALL",
+					"PARSE_ERROR",
+					"TRANSPORT",
+					"ITERATIONS_EXHAUSTED"
+				)
+			)
 		silent.forEach { (cause, count) -> assertThat(count.jsonPrimitive.long, name = cause).isEqualTo(0L) }
 		assertThat(ruleBased.getValue("unattributedApplies").jsonPrimitive.long).isEqualTo(0L)
 	}
@@ -533,7 +545,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(41)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(42)
 	}
 
 	@Test

@@ -246,8 +246,9 @@ import kotlinx.serialization.Serializable
  * @property countedAutomatics One counter per counted automatic without an action path, keyed by
  *   [CountedAutomatic] name, every row present (Issue #1476). `null` means *not measured*: a file before
  *   schema 17, or a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot. Absent is never clean.
- * @property silentCyclesByCause The silent cycles by [SilentCycleCause] name, every cause present (Issue
- *   #1476); derived from [ticksByOutcome] and [timeoutNoOpByCause]. `null` in files before schema 17.
+ * @property silentCyclesByCause The silent cycles by [SilentCycleCause] name, every cause the file's schema
+ *   carries present (Issue #1476; [SilentCycleCause.carriedAt]); derived from [ticksByOutcome] and
+ *   [timeoutNoOpByCause] by the table of [SilentCycleCause]. `null` in files before schema 17.
  * @property processFailure The simulation process failure that ended the run (Issue #1112): the process, the
  *   exception's simple name and message, and the model time; set exactly when [endCause] is
  *   [RunEndCause.PROCESS_FAILED]. `null` for any other run and in files before schema 18.
@@ -304,6 +305,10 @@ import kotlinx.serialization.Serializable
  * @property timetableLevel The `PrahaPeakTimetable.Level` name of a timetable run (`PEAK`, `LEVEL_16`); `null` alike.
  * @property disturbanceRange The `DisturbanceRange` name of a timetable run (`NONE`, `NORMAL`, `LATE_AND_BUNCHED`);
  *   `null` alike. `NONE` is a timetable setting, so generator traffic is `null`, not `NONE`.
+ * @property ollamaReplyStats `eval_count` and the character lengths of `thinking` and `content` of the run's
+ *   Ollama `/api/chat` replies, as a distribution per run and as sums per silent-cycle cause ([OllamaReplyStats],
+ *   Issue #1635). `null` for a run with no LLM arm, a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot, and files
+ *   before schema 30.
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -392,7 +397,8 @@ data class DispatcherRunSnapshot(
 	val trafficSeed: Long? = null,
 	val timetableRevision: Int? = null,
 	val timetableLevel: String? = null,
-	val disturbanceRange: String? = null
+	val disturbanceRange: String? = null,
+	val ollamaReplyStats: OllamaReplyStats? = null
 ) {
 	companion object {
 		/**
@@ -593,9 +599,22 @@ data class DispatcherRunSnapshot(
 		 *   keep their keys but have no producer in an LLM run any more; `LLM_EXCEPTION` gained one. Every version
 		 *   1-40 file still decodes, and [CleanRunRule] requires the new cause keys only from this version on.
 		 *
+		 * - Version 42 (Issue #1635, SP11.5), the silent-cycle causes SP11 needs: [silentCyclesByCause] gained
+		 *   `NO_TOOL_CALL`, `PARSE_ERROR`, `TRANSPORT` and `ITERATIONS_EXHAUSTED` and no longer carries `EMPTY_PLAN`
+		 *   (still read from older files); [timeoutNoOpByCause] gained `NO_TOOL_CALL`, `TRANSPORT` and
+		 *   `ITERATIONS_EXHAUSTED`, and `EMPTY_UNPARSEABLE` holds only an unparseable reply now. New [ollamaReplyStats]:
+		 *   `eval_count` and the thinking and content lengths of the run's `/api/chat` replies. Every version 1-41
+		 *   file still decodes, and [CleanRunRule] judges each file by the cause keys of its own schema.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 41
+		const val CURRENT_SCHEMA_VERSION: Int = 42
+
+		/**
+		 * Schema version that introduced the SP11 silent-cycle causes and retired `EMPTY_PLAN` (Issue #1635), and
+		 * [ollamaReplyStats]. Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES: Int = 42
 
 		/**
 		 * Schema version that introduced the silent-cycle causes `EXCEPTION` and `BREAKER_OPEN` and the
