@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.applyInlineCommit
 
@@ -53,8 +54,12 @@ class LaggedReplayRuns(
 	private val seed: Long = 0L,
 	private val routeTable: (DefaultSimulationContext) -> RouteTable = { RouteTable.EMPTY }
 ) {
-	/** The header of the running build for these runs. */
-	fun runningHeader(): ReplayHeader = ReplayHeader.running(seed, networkXml)
+	/**
+	 * The header of the running build for these runs. These runs arm no idle-work trigger; the header pins the
+	 * default bound (Issue #1575).
+	 */
+	fun runningHeader(): ReplayHeader =
+		ReplayHeader.running(seed, networkXml, IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS)
 
 	/** Runs [source] with lag [lag] and returns its recording. */
 	fun record(

@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * TRIPWIRE, not a fix: the Praha AI example's idle-work bound carries no planned dwell today, because no
- * timetable-driven arrivals are wired (#1447), so `ExampleRegistry.idleWorkWatchdogOf` passes
+ * timetable-driven arrivals are wired (#1447), so `effectiveIdleBoundSimSeconds` passes
  * `longestPlannedDwellSeconds = 0.0` to `IdleWorkWatchdog.boundFor`. The Praha peak timetable plans a dwell of up
  * to 1500 s (`IdleBoundCoversPrahaDwellTest`), which the default bound of 300 s does not cover. This test fails
  * the day the wired traffic changes its bound, so the leaf of #1447 that feeds the dwell cannot land unnoticed.
@@ -53,7 +53,7 @@ class IdleBoundPrahaDwellTripwireTest : KoinTestBase() {
 				(step as IdleWorkWatchdogStep).watchdog.boundSimSeconds,
 				name =
 					"Praha AI idle bound: the traffic now carries a planned dwell (#1447). Feed it into " +
-						"ExampleRegistry.idleWorkWatchdogOf / IdleWorkWatchdog.boundFor and update this tripwire"
+						"effectiveIdleBoundSimSeconds and this tripwire"
 			).isEqualTo(context.scope.get<DispatcherRunConfig>().idleBoundSimSeconds)
 		}
 	}

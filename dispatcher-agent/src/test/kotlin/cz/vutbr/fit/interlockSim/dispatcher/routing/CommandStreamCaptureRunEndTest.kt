@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.BuiltinNetworks
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
@@ -35,7 +36,12 @@ import java.util.concurrent.TimeUnit
  *   frozen at the run end.
  */
 class CommandStreamCaptureRunEndTest : DispatcherKoinTestBase() {
-	private val header = ReplayHeader.running(seed = 0L, networkXml = BuiltinNetworks.VYHYBNA_XML)
+	private val header =
+		ReplayHeader.running(
+			seed = 0L,
+			networkXml = BuiltinNetworks.VYHYBNA_XML,
+			idleBoundSimSeconds = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
+		)
 
 	private fun capture(harness: RoutingHarness): CommandStreamCapture =
 		CommandStreamCapture(TestFixtures.newShuntingSimulationContext().tracked(), harness.pipeline, header, 60.0)

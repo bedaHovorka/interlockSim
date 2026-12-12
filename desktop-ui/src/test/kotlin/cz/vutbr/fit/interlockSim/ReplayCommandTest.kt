@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
@@ -66,11 +67,15 @@ class ReplayCommandTest : KoinTestBase() {
 	private val params =
 		RunParameters(tickPeriodMs = 0L, historyN = 0, temperature = 0.0, maxActionsPerTick = 3, model = "", seed = null)
 
-	private fun command(): ReplayCommand = ReplayCommand(get<ExampleRegistry>(), get<SimulationContextFactory>())
+	private fun command(): ReplayCommand =
+		ReplayCommand(get<ExampleRegistry>(), get<SimulationContextFactory>(), get<DispatcherRunConfig>())
 
 	private fun recordingOf(outcome: ReplayOutcome): CommandStreamRecording =
 		CommandStreamRecording(
-			header = checkNotNull(get<ExampleRegistry>().runningReplayHeaderOf(ExampleNames.SHUNTING_LOOP_AI, 0L)),
+			header =
+				checkNotNull(
+					get<ExampleRegistry>().runningReplayHeaderOf(ExampleNames.SHUNTING_LOOP_AI, 0L, get<DispatcherRunConfig>())
+				),
 			requestedEndTime = END_TIME,
 			trains = emptyList(),
 			commands = emptyList(),
@@ -176,6 +181,19 @@ class ReplayCommandTest : KoinTestBase() {
 		assertThat(result.message).startsWith("Replay refused: cannot read the run JSON")
 	}
 
+	/** A run JSON of an example the registry has no replay target for is refused before any header check. */
+	@Test
+	fun `a run of an example that is not an LLM example is refused with exit code 2`(
+		@TempDir dir: Path
+	) {
+		val result = command().run(runJson(dir, recordingOf(emptyOutcome), example = ExampleNames.SHUNTING_LOOP))
+
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message).isEqualTo("Replay refused: '${ExampleNames.SHUNTING_LOOP}' is not an LLM example")
+		val registry = get<ExampleRegistry>()
+		assertThat(registry.runningReplayHeaderOf(ExampleNames.SHUNTING_LOOP, 0L, get<DispatcherRunConfig>())).isNull()
+	}
+
 	@Test
 	fun `a recording made by another build is refused naming both builds`(
 		@TempDir dir: Path
@@ -242,7 +260,12 @@ class ReplayCommandTest : KoinTestBase() {
 			spyk(callOriginal()).also { every { it.run() } just Runs }
 		}
 
-		val result = ReplayCommand(registry, get<SimulationContextFactory>()).run(runJson(dir, recordingOf(emptyOutcome)))
+		val result =
+			ReplayCommand(
+				registry,
+				get<SimulationContextFactory>(),
+				get<DispatcherRunConfig>()
+			).run(runJson(dir, recordingOf(emptyOutcome)))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message)

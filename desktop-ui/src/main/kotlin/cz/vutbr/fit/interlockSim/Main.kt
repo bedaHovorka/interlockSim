@@ -410,7 +410,12 @@ class Main {
 				logger.error { "usage: ${ReplayCommand.USAGE}" }
 				return ReplayCommand.EXIT_REFUSED
 			}
-		val result = ReplayCommand(exampleRegistry, getKoin().get<SimulationContextFactory>()).run(Path.of(path))
+		val result =
+			ReplayCommand(
+				exampleRegistry,
+				getKoin().get<SimulationContextFactory>(),
+				getKoin().get<DispatcherRunConfig>()
+			).run(Path.of(path))
 		logger.info { result.message }
 		println(result.message)
 		return result.exitCode

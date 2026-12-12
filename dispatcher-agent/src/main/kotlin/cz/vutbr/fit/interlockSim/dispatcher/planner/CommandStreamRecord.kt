@@ -60,7 +60,8 @@ data class CommandStreamRecord(
 					controlStepSimSeconds = header.controlStepSimSeconds,
 					stalenessBound = header.stalenessBound,
 					build = header.build ?: ReplayHeaderRecord.UNRECORDED,
-					platform = header.platform ?: ReplayHeaderRecord.UNRECORDED
+					platform = header.platform ?: ReplayHeaderRecord.UNRECORDED,
+					idleBoundSimSeconds = header.idleBoundSimSeconds
 				),
 			requestedEndTime = requestedEndTime,
 			trains = trains,
@@ -93,7 +94,8 @@ data class CommandStreamRecord(
 						controlStepSimSeconds = header.controlStepSimSeconds,
 						stalenessBound = header.stalenessBound,
 						build = header.build,
-						platform = header.platform
+						platform = header.platform,
+						idleBoundSimSeconds = header.idleBoundSimSeconds
 					),
 				requestedEndTime = recording.requestedEndTime,
 				trains = recording.trains,
@@ -117,7 +119,8 @@ data class CommandStreamRecord(
 /**
  * The run JSON form of a [ReplayHeader] (Issue #1482); the same fields, the same names. [build] and [platform] came
  * with fix round 1: a record without them reads back as [UNRECORDED], which no running build has, so its replay is
- * refused.
+ * refused. [idleBoundSimSeconds] came with Issue #1575 inside schema 22: a record without it reads back as `null`,
+ * which compares as [UNRECORDED], so its replay is refused too.
  *
  * @since Issue #1482 (Goal 9B SP5.9)
  */
@@ -131,11 +134,12 @@ data class ReplayHeaderRecord(
 	val controlStepSimSeconds: Double,
 	val stalenessBound: Int,
 	val build: String? = null,
-	val platform: String? = null
+	val platform: String? = null,
+	val idleBoundSimSeconds: Double? = null
 ) {
 	companion object {
 		/** The build or platform of a record that did not store one. */
-		const val UNRECORDED: String = "unrecorded"
+		const val UNRECORDED: String = ReplayHeader.UNRECORDED
 	}
 }
 
