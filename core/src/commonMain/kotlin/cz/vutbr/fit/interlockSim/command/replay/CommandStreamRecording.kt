@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.command.replay
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -26,10 +27,14 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * @property snapshotTick N, the tick of the snapshot the translator read
  * @property drainTick D, the tick of the drain that took the command
  * @property author the author of the command; `null` for an unattributed one (#1477)
- * @property parentSeq the position of [parent] in its cycle's high-level batch
- * @property parent the high-level command the replay translates again at D against snapshot N
+ * @property parentSeq the position of [parent] in its cycle's high-level batch; `null` exactly when [parent] is
+ * @property parent the high-level command the replay translates again at D against snapshot N; `null` exactly for a
+ *   command of `EMERGENCY_SYSTEM`, which no dispatcher cycle decided (Issue #1484). An LLM emergency command keeps its
+ *   `cancel_route(emergency = true)` parent
  * @property command the low-level command the translator gave; a stale batch is replayed from it, with no snapshot
  * @property result what came of it: the denial code of a refusal ([RailwayEventLog.refusalCode]), else the result word
+ * @property emergencyPostedTick P, the post tick of a command of the emergency channel (Issue #1484); `null` for a
+ *   command of the main queue. A replay puts such a command back on the emergency channel at its D, with no snapshot
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 data class RecordedCommand(
@@ -39,11 +44,19 @@ data class RecordedCommand(
 	val snapshotTick: Long,
 	val drainTick: Long,
 	val author: ActionAuthor?,
-	val parentSeq: Long,
-	val parent: HighLevelCommand,
+	val parentSeq: Long?,
+	val parent: HighLevelCommand?,
 	val command: LowLevelCommand,
-	val result: String
+	val result: String,
+	val emergencyPostedTick: Long? = null
 ) {
+	init {
+		require((parent == null) == (author == ActionAuthor.EMERGENCY_SYSTEM)) {
+			"A recorded command has no parent exactly when EMERGENCY_SYSTEM posted it (author $author, parent $parent)"
+		}
+		require((parentSeq == null) == (parent == null)) { "parentSeq is null exactly when parent is" }
+	}
+
 	/** D − N, in control steps. */
 	val drainLagFromSnapshot: Long get() = drainTick - snapshotTick
 
@@ -51,24 +64,30 @@ data class RecordedCommand(
 	val drainLagFromObservation: Long get() = drainTick - observedTick
 
 	companion object {
-		/** The record of [commit], drained as number [seq], translated from [parent]. */
+		/**
+		 * The record of [commit], drained as number [seq], translated from [parent]. A command of `EMERGENCY_SYSTEM`
+		 * is recorded with no parent, whatever [parent] says.
+		 */
 		fun of(
 			seq: Long,
 			commit: CommandCommit,
-			parent: HighLevelCommand
-		): RecordedCommand =
-			RecordedCommand(
+			parent: HighLevelCommand?
+		): RecordedCommand {
+			val system = commit.command.author == ActionAuthor.EMERGENCY_SYSTEM
+			return RecordedCommand(
 				seq = seq,
 				cycleId = commit.cycleId,
 				observedTick = commit.observedTick,
 				snapshotTick = commit.snapshotTick,
 				drainTick = commit.drainTick,
 				author = commit.command.author,
-				parentSeq = commit.command.parentSeq,
-				parent = parent,
+				parentSeq = if (system) null else commit.command.parentSeq,
+				parent = if (system) null else parent,
 				command = commit.command,
-				result = RailwayEventLog.refusalCode(commit.result) ?: RailwayEventLog.successOf(commit.result)
+				result = RailwayEventLog.refusalCode(commit.result) ?: RailwayEventLog.successOf(commit.result),
+				emergencyPostedTick = commit.emergencyPostedTick
 			)
+		}
 	}
 }
 
@@ -104,10 +123,10 @@ data class CommandStreamRecording(
 class CommandStreamRecorder {
 	private val recorded = mutableListOf<RecordedCommand>()
 
-	/** Records [commit], translated from [parent], with the next seq. */
+	/** Records [commit], translated from [parent] (`null` for an `EMERGENCY_SYSTEM` command), with the next seq. */
 	fun record(
 		commit: CommandCommit,
-		parent: HighLevelCommand
+		parent: HighLevelCommand?
 	): RecordedCommand = RecordedCommand.of(recorded.size.toLong(), commit, parent).also { recorded += it }
 
 	/** The commands so far, in seq order. */
@@ -129,6 +148,8 @@ class CommandStreamRecorder {
  *   end: then it counts here and as an undrained cycle; both figures are diagnostic and stay out of the compared
  *   railway outcome
  * @property cyclesStale cycles refused whole as `STALE_SNAPSHOT`
+ * @property emergencyLatencyBreaches commands of the emergency channel of a dispatcher cycle with D − N > 1, the R9
+ *   latency breaches (Issue #1484); a command of `EMERGENCY_SYSTEM` belongs to no cycle and is in none of the figures
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 data class CommandStreamFigures(
@@ -136,7 +157,8 @@ data class CommandStreamFigures(
 	val drainLagDo: Map<Long, Long>,
 	val cyclesPartial: Long,
 	val cyclesRefused: Long,
-	val cyclesStale: Long
+	val cyclesStale: Long,
+	val emergencyLatencyBreaches: Long = 0L
 ) {
 	companion object {
 		private const val STALE = "STALE_SNAPSHOT"
@@ -146,7 +168,8 @@ data class CommandStreamFigures(
 			commands: List<RecordedCommand>,
 			refusedAtTranslation: Set<Long> = emptySet()
 		): CommandStreamFigures {
-			val drained = commands.groupBy { it.cycleId }
+			// Issue #1484: a command of EMERGENCY_SYSTEM belongs to no dispatcher cycle.
+			val drained = commands.filter { it.cycleId != EmergencyCycle.SYSTEM_CYCLE_ID }.groupBy { it.cycleId }
 			val stale = drained.values.count { cycle -> cycle.all { it.result == STALE } }
 			// Issue #1572 (R37 Q4): a refusal at translation counts like a refusal of the cycle; a cycle refused whole
 			// at translation has no drained command and is a refused cycle. A cycle partially refused at translation
@@ -167,7 +190,15 @@ data class CommandStreamFigures(
 				drainLagDo = histogram(commands.map { it.drainLagFromObservation }),
 				cyclesPartial = partial.toLong(),
 				cyclesRefused = (refused + refusedWhole).toLong(),
-				cyclesStale = stale.toLong()
+				cyclesStale = stale.toLong(),
+				// Issue #1484 (ADR part 1 §4): an emergency command of a dispatcher cycle with D - N > 1.
+				emergencyLatencyBreaches =
+					commands
+						.count {
+							it.emergencyPostedTick != null &&
+								it.cycleId != EmergencyCycle.SYSTEM_CYCLE_ID &&
+								it.drainLagFromSnapshot > 1
+						}.toLong()
 			)
 		}
 
@@ -192,3 +223,15 @@ data class CommandStreamFigures(
 				.toSet()
 	}
 }
+
+/**
+ * The high-level parent of a command of the emergency channel that reached the drain with none (Issue #1484): an
+ * `EmergencyCancel` of a dispatcher is `cancel_route(route, emergency = true)`; a command of `EMERGENCY_SYSTEM`, and
+ * every other command, has none.
+ */
+fun LowLevelCommand.emergencyParent(): HighLevelCommand? =
+	when {
+		author == ActionAuthor.EMERGENCY_SYSTEM -> null
+		this is LowLevelCommand.EmergencyCancel -> HighLevelCommand.CancelRoute(routeId, emergency = true)
+		else -> null
+	}

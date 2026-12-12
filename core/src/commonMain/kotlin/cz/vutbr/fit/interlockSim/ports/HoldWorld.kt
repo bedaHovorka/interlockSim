@@ -109,6 +109,12 @@ internal interface HoldWorld {
 	/** Whether route setting withheld a proceed aspect from [signal] while it was marked (Issue #1484). */
 	fun proceedSuppressed(signal: String): Boolean
 
+	/**
+	 * Whether the emergency channel latched [signal] at STOP (Issue #1484 row (b), ruling E7): [reclearForRoute]
+	 * does not clear it then; the caller reads it to say why the signal stays at STOP.
+	 */
+	fun isEmergencyStopped(signal: String): Boolean
+
 	/** Stops the expiry clocks of [train]'s holding (Issue #1484, `ExpiryClocks`). */
 	fun freezeClocks(train: String)
 
@@ -226,6 +232,9 @@ internal class EnvHoldWorld(
 	override fun proceedSuppressed(signal: String): Boolean =
 		signalsByName[signal]?.let(heldSignalMarks::proceedSuppressedDuringHold) == true
 
+	override fun isEmergencyStopped(signal: String): Boolean =
+		signalsByName[signal]?.let(heldSignalMarks::isEmergencyStopped) == true
+
 	override fun freezeClocks(train: String) = expiryClocks.freeze(train)
 
 	override fun thawClocks(train: String) = expiryClocks.thaw(train, simTime())
@@ -247,9 +256,9 @@ internal class EnvHoldWorld(
 		signal: String
 	): Boolean {
 		val semaphore = signalsByName[signal] ?: return false
-		// Issue #1484 (ruling H1): a signal still marked held is not cleared. The port refuses a second hold on a
-		// signal that carries one, so this guards a mark it did not set.
-		if (heldSignalMarks.isHeldSignal(semaphore)) return false
+		// Issue #1484 (rulings H1, E7): a signal still marked held or emergency-stopped is not cleared. The port
+		// refuses a second hold on a signal that carries one, so the held half guards a mark it did not set.
+		if (heldSignalMarks.isProceedWithheld(semaphore)) return false
 		val navigation = env.getRoutingServices().getTrainNavigationService()
 		val path = (navigation.findReservedPathForTrain(train, semaphore) as? PathResult.Available)?.path ?: return false
 		val firstBlock = extractUniqueBlocks(path.filterIsInstance<TrackSection>()).firstOrNull() ?: return false

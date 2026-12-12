@@ -350,9 +350,10 @@ abstract class AbstractPath protected constructor(
 	/**
 	 * One semaphore of the backward walk of [setUpSemaphores]: a facing semaphore takes the speed of the switch
 	 * [previousSwitch] it faces and consumes that switch; a semaphore passed from behind changes nothing.
-	 * Issue #1484 (ruling H1): the signal of a live hold shows no proceed aspect again. The facing consumption still
-	 * happens for a held semaphore (Issue #1484 review): its switch's limit belongs to THIS facing signal, and
-	 * skipping the reset would leak the limit to the next facing signal of the walk.
+	 * Issue #1484 (rulings H1 and E7): a signal of a live hold or under an emergency stop shows no proceed aspect
+	 * again. The facing consumption still happens for such a semaphore (Issue #1484 review): its switch's limit
+	 * belongs to THIS facing signal, and skipping the reset would leak the limit to the next facing signal of the
+	 * walk.
 	 *
 	 * @return the switch still waiting for its facing semaphore
 	 */
@@ -363,7 +364,7 @@ abstract class AbstractPath protected constructor(
 	): DynamicPathSeparator? {
 		val facing = context.isSeparatorInDirection(element, previousTrack, null)
 		if (!facing) return previousSwitch
-		if (!context.getRoutingServices().getHeldSignalMarks().isHeldSignal(element)) {
+		if (!context.getRoutingServices().getHeldSignalMarks().isProceedWithheld(element)) {
 			val speed = previousSwitch?.allowedSpeed() ?: ABSOLUTE_MAX_SPEED
 			val segment = context.getSegment(element, null, previousTrack)
 			val segment2 = context.getSegment(element, previousTrack, null)

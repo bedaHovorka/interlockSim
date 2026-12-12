@@ -25,7 +25,9 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * [schemaVersion] is the run JSON schema, not a version of the stream format: a run JSON schema after 22 refuses
  * every schema-22 recording, deliberately. Schema 23 (Issue #1572) changed what a recording means: a duplicate route
  * the applier skipped is recorded under `ROUTE_ALREADY_HELD_TO_SAME_TARGET`, not the old `NotCarried` word, so a
- * schema-22 recording is refused here and must be recorded again; there is no migration.
+ * schema-22 recording is refused here and must be recorded again; there is no migration. Schema 24 (Issue #1484)
+ * added the emergency channel to the stream (P and the parentless `EMERGENCY_SYSTEM` command): a schema-23 recording is
+ * refused the same way.
  *
  * @property schemaVersion the run JSON schema the recording was written with
  * @property kdiscoVersion the kDisco engine version ([KDISCO_VERSION])

@@ -22,9 +22,9 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * `cancel_route(route, emergency?)` and `renew_route(route)`. The id must be live in the snapshot. The
  * chain a cancel frees is worked out at commit, from the live per-route sets (ADR part 2 §2.4), not here.
  *
- * A produced emergency cancel is refused `DROPPED_INVALID` until the emergency channel exists (#1484):
- * nothing carries an `EmergencyCancel` today, so carrying it out (or keeping the command in the cycle
- * without a commit) would be silent loss. #1484 turns the refusal back into an emergency command.
+ * With `emergency` the cancel becomes an `EmergencyCancel` for the emergency channel (Issue #1484, ADR part 2 §2.6),
+ * outside the routing batch: an entered route is accepted (its STOP half is carried out at D; the release half is
+ * refused there).
  *
  * @since Issue #1480 (Goal 9B SP5.7)
  */
@@ -36,12 +36,7 @@ internal object RouteIdTranslation {
 		parentSeq: Long
 	): Outcome {
 		val route = view.route(command.routeId) ?: return noRoute(command.routeId)
-		if (command.emergency) {
-			return refused(
-				DenialCode.DROPPED_INVALID,
-				"The emergency cancel of route ${route.routeId} is dropped: the emergency channel is not wired yet (#1484)"
-			)
-		}
+		if (command.emergency) return Outcome.Emergency(LowLevelCommand.EmergencyCancel(route.routeId, author, parentSeq))
 		if (route.entered && view.isActive(route.trainId)) {
 			return Outcome.Refused(
 				Denial.Plain(

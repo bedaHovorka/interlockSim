@@ -18,8 +18,9 @@ The `aiSweep` mode is documented in
 and never runs in CI.
 
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
-example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`) recorded in its schema-22
-run JSON, with no dispatcher thread and no routing thread, and compares the railway outcome
+example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`) recorded in its run JSON
+(the stream since schema 22; the running schema is 24, and a recording of another schema is refused), with no
+dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`), the platform and the effective
 idle bound `idleBoundSimSeconds` of the idle-work trigger (the result of `IdleWorkWatchdog.boundFor`
