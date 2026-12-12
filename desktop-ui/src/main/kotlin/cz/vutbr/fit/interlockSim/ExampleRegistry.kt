@@ -1303,7 +1303,7 @@ class ExampleRegistry {
 	 *
 	 * Open point: the port gets `RouteTable.EMPTY` until the hold producer (SP9 (b), #1484) supplies a table; until
 	 * then a give-way hold is refused at D unless its point is the end of one of X's live routes or lies between
-	 * two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.command.translate.forTrainWillPass]).
+	 * two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.ports.forTrainWillPass]).
 	 */
 	private fun holdPortOf(
 		context: DefaultSimulationContext,

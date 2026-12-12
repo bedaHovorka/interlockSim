@@ -10,7 +10,6 @@
 package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.command.HoldRelease
-import cz.vutbr.fit.interlockSim.command.translate.forTrainWillPass
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.denial.Denial

@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.ports.RoutePair
 import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
+import cz.vutbr.fit.interlockSim.ports.clearOfAhead
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import kotlin.test.Test
 
@@ -152,8 +153,8 @@ class HoldClearOfAheadOnLiveRouteTest {
 		val cFirst = cyclicTable(listOf("O" to "C", "O" to "A"))
 		val forTrainAtO = snapshot(RouteReading("R7", "T3", "W", "O", listOf("w1"), entered = true))
 
-		assertThat(clearOfAhead(PlanningView(forTrainAtO, aFirst), "T3", "P"), name = "O->A listed first").isTrue()
-		assertThat(clearOfAhead(PlanningView(forTrainAtO, cFirst), "T3", "P"), name = "O->C listed first").isTrue()
+		assertThat(clearOfAhead(forTrainAtO, aFirst, "T3", "P"), name = "O->A listed first").isTrue()
+		assertThat(clearOfAhead(forTrainAtO, cFirst, "T3", "P"), name = "O->C listed first").isTrue()
 	}
 
 	private fun cyclicTable(fromO: List<Pair<String, String>>): RouteTable =
