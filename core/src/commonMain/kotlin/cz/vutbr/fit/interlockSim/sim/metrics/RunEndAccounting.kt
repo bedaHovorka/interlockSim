@@ -11,6 +11,8 @@ package cz.vutbr.fit.interlockSim.sim.metrics
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
+import cz.vutbr.fit.interlockSim.context.navigation.RouteRenewalStep
+import cz.vutbr.fit.interlockSim.context.navigation.RouteRenewalTotals
 import cz.vutbr.fit.interlockSim.ports.RoutePair
 import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
@@ -42,9 +44,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * @param expiryTotals The expiry totals of the run, resolved on each [summary]; `null` when there are
  *   none (a service built without an environment): no expiry ran, so both totals read zero.
+ * @param routeRenewals The route records' renewal figures (Issue #1589), resolved on each [summary]; `null` when
+ *   there are none: no renewal ran, so the figures read zero. A renewed route still live is sampled at the run end.
  */
 internal class RunEndAccounting(
-	private val expiryTotals: () -> ExpiryTotalsQuery? = { null }
+	private val expiryTotals: () -> ExpiryTotalsQuery? = { null },
+	private val routeRenewals: () -> RouteRenewalStep? = { null }
 ) {
 	private var trainsEntered = 0
 	private var trainsExited = 0
@@ -192,6 +197,7 @@ internal class RunEndAccounting(
 	): RunEndSummary {
 		val ended = runEnded
 		val expiries = expiryTotals()
+		val renewals = routeRenewals()?.routeRenewalTotals(liveRoutesAt = ended?.time) ?: RouteRenewalTotals.NONE
 		return RunEndSummary(
 			journeysCompleted = snapshot.completedTrains,
 			trainsEntered = trainsEntered,
@@ -224,7 +230,10 @@ internal class RunEndAccounting(
 			stationTrackUses = stationTrackUses.toList(),
 			entryAttemptsByTrain = entryAttemptsByOrdinal(),
 			capHits = capHits(),
-			throughRouteCapacityUsed = throughRouteCapacityUsed()
+			throughRouteCapacityUsed = throughRouteCapacityUsed(),
+			routeRenewals = renewals.routeRenewals,
+			maxRenewalsOfOneRoute = renewals.maxRenewalsOfOneRoute,
+			longestRenewedRouteUnenteredSeconds = renewals.longestRenewedRouteUnenteredSeconds
 		)
 	}
 
