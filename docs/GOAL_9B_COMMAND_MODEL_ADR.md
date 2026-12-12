@@ -870,6 +870,18 @@ agent-creation failure `LLM_EXCEPTION`, a silent answer on a busy station `TIMEO
 empty plan; `LLM_SILENT_NONACTIONABLE` keeps no producer), and an open-breaker skip `TIMEOUT_NOOP` / `CIRCUIT_OPEN`.
 The two new causes are required in `silentCyclesByCause` from schema 25 on (`SilentCycleCause.sinceSchema`).
 
+**Update (#1635, SP11.5).** The empty plan is split and the exception narrowed (decision 6 of the #1413 ruling).
+A finished answer without a tool call (the silent answer on a busy station above, or a reply with neither text nor
+a tool call) is `TIMEOUT_NOOP` / `NO_TOOL_CALL`, cause `NO_TOOL_CALL`, which also takes `LLM_SILENT_ALL_MOVING`. An
+unparseable reply is `TIMEOUT_NOOP` / `EMPTY_UNPARSEABLE` (or `UNREPAIRABLE_OUTPUT`), cause `PARSE_ERROR`. A transport
+failure (refused or reset connection, HTTP error status, broken stream; also at agent creation) is `TIMEOUT_NOOP` /
+`TRANSPORT`, cause `TRANSPORT`, and an exhausted tool loop `TIMEOUT_NOOP` / `ITERATIONS_EXHAUSTED`, cause
+`ITERATIONS_EXHAUSTED`. `LLM_EXCEPTION`, cause `EXCEPTION`, is the catch-all for every other exception
+(`InferenceFailureClassifier`). From schema 26 the four keys are required and `EMPTY_PLAN` is no longer written; a
+file of schema 25 or earlier keeps its `EMPTY_PLAN` count, because its `EMPTY_UNPARSEABLE` mixed both halves. The
+mapping of every source key is the table in the `SilentCycleCause` KDoc. A transport failure at agent creation feeds
+the circuit breaker, and the breaker check runs before agent creation (`LlmCircuitBreaker` KDoc).
+
 **Counting rules for #1476:**
 - The predicate reads one map. #1476 writes the counts of C1–C6 and C13–C14 into `actionsByAuthor`. These acts do
   not pass through `DefaultDispatcherRunRecorder.onActionOutcome` today.

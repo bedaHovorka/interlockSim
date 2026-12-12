@@ -149,11 +149,11 @@ class KoogAgentPlanAdapterTest {
 
 	/**
 	 * Issue #1413: with no rule fallback, a silent answer on a station that is not idle is an empty plan,
-	 * `TIMEOUT_NOOP` with `EMPTY_UNPARSEABLE` (never a success, never `LLM_SILENT_NONACTIONABLE`), and nothing acts.
+	 * `TIMEOUT_NOOP` with `NO_TOOL_CALL` (Issue #1635) (never a success, never `LLM_SILENT_NONACTIONABLE`), and nothing acts.
 	 */
 	private fun assertEmptyPlan(record: TickRecord) {
 		assertThat(record.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
-		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.EMPTY_UNPARSEABLE)
+		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.NO_TOOL_CALL)
 	}
 
 	@Test
@@ -403,7 +403,7 @@ class KoogAgentPlanAdapterTest {
 	 * Issue #1413 (traffic-simulation-expert ruling, ending 3): a silent answer on a station that is not idle used to
 	 * consult the rule fallback as an oracle (#927: `LLM_SILENT_NONACTIONABLE` or `RULE_FALLBACK`). The fallback is gone,
 	 * and an observation-only "nothing legal to do" predicate would bring the rule dispatcher back as that oracle, so the
-	 * cycle is an empty plan: `TIMEOUT_NOOP` with `EMPTY_UNPARSEABLE`, counted under `SilentCycleCause.EMPTY_PLAN`.
+	 * cycle is an empty plan: `TIMEOUT_NOOP` with `NO_TOOL_CALL`, counted under `SilentCycleCause.NO_TOOL_CALL`.
 	 */
 	@Test
 	@DisplayName("non-idle station, no emissions: an empty plan, nothing acts (no oracle, Issue #1413)")
@@ -548,7 +548,7 @@ class KoogAgentPlanAdapterTest {
 	}
 
 	@Test
-	@DisplayName("tickListener fires TIMEOUT_NOOP with EMPTY_UNPARSEABLE on an empty plan")
+	@DisplayName("tickListener fires TIMEOUT_NOOP with NO_TOOL_CALL on an empty plan")
 	fun `tickListener fires an empty-plan TIMEOUT_NOOP on a silent non-idle cycle`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()

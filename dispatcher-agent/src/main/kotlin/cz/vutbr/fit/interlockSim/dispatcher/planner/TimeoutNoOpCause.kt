@@ -32,8 +32,8 @@ enum class TimeoutNoOpCause {
 	 * attempt still failed to turn it into a valid action set.
 	 *
 	 * Not emitted by any code path today. This value is forward-looking taxonomy for the
-	 * SP2c.20/.22 repair-attempt wiring. `KoogAgentPlanAdapter` produces [DEADLINE_MISS],
-	 * [EMPTY_UNPARSEABLE], [THINKING_TRUNCATED] and [CIRCUIT_OPEN] (Issues #1342 and #1413).
+	 * SP2c.20/.22 repair-attempt wiring. `KoogAgentPlanAdapter` produces every other value (Issues
+	 * #1342, #1413 and #1635). Counted under `SilentCycleCause.PARSE_ERROR` from schema 26 on.
 	 */
 	UNREPAIRABLE_OUTPUT,
 
@@ -45,9 +45,10 @@ enum class TimeoutNoOpCause {
 	 * be distinguished from a dead model without an explicit, mandatory `no_op` emission
 	 * (SP2c.6), so it must never be scored as [TickOutcome.LLM_NO_OP].
 	 *
-	 * Since Issue #1413 `KoogAgentPlanAdapter` reports it for a silent LLM answer on a station that is not
-	 * idle (no tool emission, no decision, not every train moving with a path ahead): with the rule fallback
-	 * gone, no oracle can say that nothing was legal to do, so the silence is degraded, never a success.
+	 * Since Issue #1635 it holds only the unparseable case: `KoogAgentPlanAdapter` reports it when the
+	 * model's reply could not be parsed (tool-call arguments that are no JSON object, Ollama's own refusal to
+	 * parse a tool call; see `InferenceFailureClassifier`), counted under `SilentCycleCause.PARSE_ERROR`. In
+	 * files of schema 25 it also held the well-formed silent answer of Issue #1413, which is [NO_TOOL_CALL] now.
 	 */
 	EMPTY_UNPARSEABLE,
 
@@ -68,5 +69,25 @@ enum class TimeoutNoOpCause {
 	 * cycles, counted under `SilentCycleCause.BREAKER_OPEN`. Appended last, so the stored names of the older values
 	 * keep their place.
 	 */
-	CIRCUIT_OPEN
+	CIRCUIT_OPEN,
+
+	/**
+	 * The model finished its answer without a tool call (Issue #1635): a well-formed silent answer on a station
+	 * that is neither idle nor all-moving (ending 3 of the #1413 ruling), or a reply with neither text nor a tool
+	 * call. Counted under `SilentCycleCause.NO_TOOL_CALL`. Appended after the older values.
+	 */
+	NO_TOOL_CALL,
+
+	/**
+	 * The transport to Ollama failed (Issue #1635): a refused or reset connection, an HTTP error status, a broken
+	 * or unreadable response stream, in an inference or at agent creation. Counted under
+	 * `SilentCycleCause.TRANSPORT`; carved out of `TickOutcome.LLM_EXCEPTION`.
+	 */
+	TRANSPORT,
+
+	/**
+	 * The agent's tool loop hit `maxAgentIterations` (Koog's `AIAgentMaxNumberOfIterationsReachedException`, Issue
+	 * #1635). Counted under `SilentCycleCause.ITERATIONS_EXHAUSTED`; carved out of `TickOutcome.LLM_EXCEPTION`.
+	 */
+	ITERATIONS_EXHAUSTED
 }

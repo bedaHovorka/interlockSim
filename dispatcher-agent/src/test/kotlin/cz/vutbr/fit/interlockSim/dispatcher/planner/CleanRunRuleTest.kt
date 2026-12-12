@@ -172,13 +172,14 @@ class CleanRunRuleTest {
 	}
 
 	@Test
-	fun `a run whose silent cycles are timeouts, no_op cycles and empty plans and otherwise only LLM actions is clean`() {
+	fun `a run whose silent cycles are timeouts, no_op cycles and empty answers besides LLM actions is clean`() {
 		val recorder = llmRun()
 		recorder.onTick(TickRecord(TickOutcome.TIMEOUT_NOOP, 10.0, timeoutNoOpCause = TimeoutNoOpCause.DEADLINE_MISS))
 		recorder.onTick(TickRecord(TickOutcome.TIMEOUT_NOOP, 11.0, timeoutNoOpCause = TimeoutNoOpCause.DEADLINE_MISS))
 		recorder.onTick(
 			TickRecord(TickOutcome.TIMEOUT_NOOP, 12.0, timeoutNoOpCause = TimeoutNoOpCause.EMPTY_UNPARSEABLE)
 		)
+		recorder.onTick(TickRecord(TickOutcome.TIMEOUT_NOOP, 12.5, timeoutNoOpCause = TimeoutNoOpCause.NO_TOOL_CALL))
 		recorder.onTick(TickRecord(TickOutcome.LLM_SILENT_ALL_MOVING, 13.0))
 		repeat(3) { recorder.onTick(TickRecord(TickOutcome.LLM_NO_OP, 14.0 + it)) }
 		// The deadline substitute itself is a TIMEOUT_NOOP-authored no-op: allowed by the rule.
@@ -187,13 +188,11 @@ class CleanRunRuleTest {
 
 		assertThat(CleanRunRule.violations(snapshot)).isEmpty()
 		assertThat(snapshot.silentCyclesByCause).isEqualTo(
-			mapOf(
-				SilentCycleCause.TIMEOUT.name to 2L,
-				SilentCycleCause.THINKING_TRUNCATED.name to 0L,
-				SilentCycleCause.EMPTY_PLAN.name to 2L,
-				SilentCycleCause.NO_OP.name to 3L,
-				SilentCycleCause.EXCEPTION.name to 0L,
-				SilentCycleCause.BREAKER_OPEN.name to 0L
+			causes(
+				SilentCycleCause.TIMEOUT to 2L,
+				SilentCycleCause.NO_OP to 3L,
+				SilentCycleCause.NO_TOOL_CALL to 2L,
+				SilentCycleCause.PARSE_ERROR to 1L
 			)
 		)
 	}
@@ -339,14 +338,7 @@ class CleanRunRuleTest {
 		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
 
 		assertThat(snapshot.silentCyclesByCause).isEqualTo(
-			mapOf(
-				SilentCycleCause.TIMEOUT.name to 0L,
-				SilentCycleCause.THINKING_TRUNCATED.name to 0L,
-				SilentCycleCause.EMPTY_PLAN.name to 0L,
-				SilentCycleCause.NO_OP.name to 0L,
-				SilentCycleCause.EXCEPTION.name to 2L,
-				SilentCycleCause.BREAKER_OPEN.name to 1L
-			)
+			causes(SilentCycleCause.EXCEPTION to 2L, SilentCycleCause.BREAKER_OPEN to 1L)
 		)
 		assertThat(CleanRunRule.violations(snapshot)).isEmpty()
 	}
@@ -354,14 +346,10 @@ class CleanRunRuleTest {
 	@Test
 	fun `a schema-24 file without the two causes of 1413 can still be judged`() {
 		val complete = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
-		val schema24 =
-			complete.copy(
-				schemaVersion = SCHEMA_BEFORE_1413,
-				silentCyclesByCause =
-					complete.silentCyclesByCause
-						?.minus(SilentCycleCause.EXCEPTION.name)
-						?.minus(SilentCycleCause.BREAKER_OPEN.name)
-			)
+		val schema24 = complete.asLegacyFile(SCHEMA_BEFORE_1413)
+
+		assertThat(schema24.silentCyclesByCause?.keys)
+			.isEqualTo(setOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP"))
 
 		assertThat(CleanRunRule.violations(schema24)).isEmpty()
 	}
@@ -370,13 +358,59 @@ class CleanRunRuleTest {
 	@EnumSource(SilentCycleCause::class, names = ["EXCEPTION", "BREAKER_OPEN"])
 	fun `a schema-25 file without a cause of 1413 is incomplete`(cause: SilentCycleCause) {
 		val complete = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
-		val snapshot =
-			complete.copy(
-				schemaVersion = SCHEMA_OF_1413,
-				silentCyclesByCause = complete.silentCyclesByCause?.minus(cause.name)
-			)
+		val schema25 = complete.asLegacyFile(SCHEMA_OF_1413)
+		val snapshot = schema25.copy(silentCyclesByCause = schema25.silentCyclesByCause?.minus(cause.name))
 
+		assertThat(CleanRunRule.violations(schema25)).isEmpty()
 		assertThat(CleanRunRule.violations(snapshot)).containsExactly(CleanRunRule.Violation.INCOMPLETE_COUNTERS)
+	}
+
+	@Test
+	fun `a schema-25 file without the SP11 causes and with EMPTY_PLAN can still be judged`() {
+		// Issue #1635: a file of the schema before the split carries EMPTY_PLAN and none of the four new keys.
+		val recorder = llmRun()
+		recorder.onTick(TickRecord(TickOutcome.TIMEOUT_NOOP, 9.0, timeoutNoOpCause = TimeoutNoOpCause.EMPTY_UNPARSEABLE))
+		val schema25 = recorder.finish(RunEndCause.NATURAL_COMPLETION).asLegacyFile(SCHEMA_OF_1413)
+
+		assertThat(schema25.silentCyclesByCause?.get(SilentCycleCause.EMPTY_PLAN.name)).isEqualTo(1L)
+		assertThat(schema25.silentCyclesByCause?.keys?.contains(SilentCycleCause.NO_TOOL_CALL.name)).isEqualTo(false)
+		assertThat(CleanRunRule.violations(schema25)).isEmpty()
+	}
+
+	@ParameterizedTest(name = "a schema-26 file without {0} is incomplete")
+	@EnumSource(SilentCycleCause::class, names = ["NO_TOOL_CALL", "PARSE_ERROR", "TRANSPORT", "ITERATIONS_EXHAUSTED"])
+	fun `a schema-26 file without an SP11 cause is incomplete`(cause: SilentCycleCause) {
+		val complete = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
+		val snapshot = complete.copy(silentCyclesByCause = complete.silentCyclesByCause?.minus(cause.name))
+
+		assertThat(complete.schemaVersion).isEqualTo(SCHEMA_OF_1635)
+		assertThat(CleanRunRule.violations(complete)).isEmpty()
+		assertThat(CleanRunRule.violations(snapshot)).containsExactly(CleanRunRule.Violation.INCOMPLETE_COUNTERS)
+	}
+
+	@Test
+	fun `transport, parse-error, no-tool-call and iteration cycles are silent and count under their own causes`() {
+		val recorder = llmRun()
+		listOf(
+			TimeoutNoOpCause.TRANSPORT,
+			TimeoutNoOpCause.TRANSPORT,
+			TimeoutNoOpCause.EMPTY_UNPARSEABLE,
+			TimeoutNoOpCause.NO_TOOL_CALL,
+			TimeoutNoOpCause.ITERATIONS_EXHAUSTED
+		).forEachIndexed { index, cause ->
+			recorder.onTick(TickRecord(TickOutcome.TIMEOUT_NOOP, 20.0 + index, timeoutNoOpCause = cause))
+		}
+		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.silentCyclesByCause).isEqualTo(
+			causes(
+				SilentCycleCause.TRANSPORT to 2L,
+				SilentCycleCause.PARSE_ERROR to 1L,
+				SilentCycleCause.NO_TOOL_CALL to 1L,
+				SilentCycleCause.ITERATIONS_EXHAUSTED to 1L
+			)
+		)
+		assertThat(CleanRunRule.violations(snapshot)).isEmpty()
 	}
 
 	@Test
@@ -384,11 +418,21 @@ class CleanRunRuleTest {
 		assertThat(CleanRunRule.requiredSilentCycleCauseKeys(SCHEMA_BEFORE_1413)).isEqualTo(
 			setOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP")
 		)
-		assertThat(CleanRunRule.requiredSilentCycleCauseKeys(SCHEMA_OF_1413))
-			.isEqualTo(SilentCycleCause.entries.map { it.name }.toSet())
+		assertThat(CleanRunRule.requiredSilentCycleCauseKeys(SCHEMA_OF_1413)).isEqualTo(
+			setOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP", "EXCEPTION", "BREAKER_OPEN")
+		)
+		assertThat(CleanRunRule.requiredSilentCycleCauseKeys(SCHEMA_OF_1635))
+			.isEqualTo(SilentCycleCause.entries.map { it.name }.toSet() - SilentCycleCause.EMPTY_PLAN.name)
 		assertThat(SilentCycleCause.EXCEPTION.sinceSchema).isEqualTo(SCHEMA_OF_1413)
 		assertThat(SilentCycleCause.BREAKER_OPEN.sinceSchema).isEqualTo(SCHEMA_OF_1413)
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1413)
+		assertThat(SilentCycleCause.EMPTY_PLAN.lastSchema).isEqualTo(SCHEMA_OF_1413)
+		listOf(
+			SilentCycleCause.NO_TOOL_CALL,
+			SilentCycleCause.PARSE_ERROR,
+			SilentCycleCause.TRANSPORT,
+			SilentCycleCause.ITERATIONS_EXHAUSTED
+		).forEach { assertThat(it.sinceSchema, name = it.name).isEqualTo(SCHEMA_OF_1635) }
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1635)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -541,5 +585,18 @@ class CleanRunRuleTest {
 		const val SCHEMA_OF_1476 = 17
 		const val SCHEMA_BEFORE_1413 = 24
 		const val SCHEMA_OF_1413 = 25
+		const val SCHEMA_OF_1635 = 26
+
+		/** Every cause of the current schema at zero, with [counts] laid over it. */
+		fun causes(vararg counts: Pair<SilentCycleCause, Long>): Map<String, Long> =
+			SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).associate { it.name to 0L } +
+				counts.associate { (cause, count) -> cause.name to count }
+
+		/** [this] as a file of [schema] writes it: the silent-cycle causes by that schema's rule. */
+		fun DispatcherRunSnapshot.asLegacyFile(schema: Int): DispatcherRunSnapshot =
+			copy(
+				schemaVersion = schema,
+				silentCyclesByCause = SilentCycleCause.countsFrom(ticksByOutcome, timeoutNoOpByCause, schema)
+			)
 	}
 }

@@ -54,6 +54,19 @@ the same JSON for a run without an LLM dispatcher (the native `fast-sim --runs-r
 and spells every key and the schema number as strings. `RunRecordJsonReadBackTest` in
 `:desktop-ui` fails until the writer matches the JVM file again.
 
+## Silent-cycle causes
+
+An LLM cycle that gives no command is silent (no rule fallback acts since #1413) and counts under exactly
+one `SilentCycleCause` in `silentCyclesByCause` (schema 26, #1635): `TIMEOUT`, `THINKING_TRUNCATED`
+(`done_reason=length`), `NO_OP`, `NO_TOOL_CALL` (a finished answer without a tool call), `PARSE_ERROR`
+(an unparseable reply), `TRANSPORT` (refused or reset connection, HTTP error status, broken stream; also at
+agent creation), `ITERATIONS_EXHAUSTED` (`maxAgentIterations` hit), `BREAKER_OPEN` and the catch-all
+`EXCEPTION`. Files up to schema 25 carry `EMPTY_PLAN` instead of `NO_TOOL_CALL`/`PARSE_ERROR`. The mapping
+from `ticksByOutcome`/`timeoutNoOpByCause` keys is the table in the `SilentCycleCause` KDoc (pinned by
+`SilentCycleCauseMappingTest`); exceptions are classified by `InferenceFailureClassifier`. A silent cycle
+never breaks a clean run (`CleanRunRule`). `ollamaReplyStats` holds `eval_count` and the thinking and
+content lengths of the run's `/api/chat` replies (p50, p95, max per run; sums per cause).
+
 ## Configuration
 
 `src/main/resources/cz/vutbr/fit/interlockSim/dispatcher/dispatcher-defaults.properties`

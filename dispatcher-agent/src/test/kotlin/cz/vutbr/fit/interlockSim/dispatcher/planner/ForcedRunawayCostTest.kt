@@ -110,9 +110,9 @@ class ForcedRunawayCostTest {
 		/**
 		 * The kind of an answered cycle here: the reply has no tool call, and the observation is the
 		 * [SimulationSnapshot.EMPTY] sentinel, which is never an idle station, so the cycle is an empty plan
-		 * (Issue #1413: `TIMEOUT_NOOP` with `EMPTY_UNPARSEABLE`).
+		 * (Issue #1413: `TIMEOUT_NOOP` with `NO_TOOL_CALL`; `EMPTY_UNPARSEABLE` until #1635).
 		 */
-		val ANSWERED = TimeoutNoOpCause.EMPTY_UNPARSEABLE.name
+		val ANSWERED = TimeoutNoOpCause.NO_TOOL_CALL.name
 
 		/** The kind of the runaway cycle: it hit the cycle timeout (`TIMEOUT_NOOP` with `DEADLINE_MISS`). */
 		val RUNAWAY = TimeoutNoOpCause.DEADLINE_MISS.name

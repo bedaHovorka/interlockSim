@@ -32,7 +32,8 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * [ActionAuthor] key of [DispatcherRunSnapshot.actionsByAuthor] or a [SilentCycleCause] key -- or whose
  * author total is below the sum of that author's rows is [Violation.INCOMPLETE_COUNTERS]. The keys a file
  * must carry are pinned to the schema that introduced them ([CountedAutomatic.sinceSchema],
- * [AUTHOR_SINCE_SCHEMA], [SilentCycleCause.sinceSchema]), so a file of the #1476 schema stays judgeable after a later schema adds a key.
+ * [AUTHOR_SINCE_SCHEMA], [SilentCycleCause.sinceSchema] and [SilentCycleCause.lastSchema]), so a file of the #1476
+ * schema stays judgeable after a later schema adds or retires a key.
  *
  * ## Scope: the rule judges LLM and scripted runs
  *
@@ -54,6 +55,14 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  *   `ticksByOutcome[LLM_EXCEPTION]`, which also holds an agent-creation failure) and
  *   [SilentCycleCause.BREAKER_OPEN] (from `timeoutNoOpByCause[CIRCUIT_OPEN]`). Both keys are required from
  *   schema 25 on ([SilentCycleCause.sinceSchema]), so an older file stays judgeable.
+ * - The SP11 causes (Issue #1635, decision 6 of that ruling): `EMPTY_PLAN` is split into
+ *   [SilentCycleCause.NO_TOOL_CALL] and [SilentCycleCause.PARSE_ERROR], and [SilentCycleCause.TRANSPORT] and
+ *   [SilentCycleCause.ITERATIONS_EXHAUSTED] are carved out of [SilentCycleCause.EXCEPTION], which stays the
+ *   catch-all. The four keys are required from schema 26 on; `EMPTY_PLAN` only up to schema 25
+ *   ([SilentCycleCause.lastSchema]). The causes of a run are, in full: `TIMEOUT`, `THINKING_TRUNCATED`,
+ *   `NO_OP`, `EXCEPTION`, `BREAKER_OPEN`, `NO_TOOL_CALL`, `PARSE_ERROR`, `TRANSPORT`, `ITERATIONS_EXHAUSTED`
+ *   (and `EMPTY_PLAN` in files up to schema 25); every one is a silent cycle and none breaks a clean run. The
+ *   mapping from the tick keys is the table of [SilentCycleCause].
  * - The cycle-outcome key of a timed-out cycle that already posted an emergency command (ADR part 1 §3.2):
  *   `TIMEOUT_WITH_EMERGENCY` in [DispatcherRunSnapshot.ticksByOutcome], never `TIMEOUT_NOOP` with
  *   `DEADLINE_MISS` and never a [SilentCycleCause]; its emergency commands count under `LLM`. The table
@@ -154,13 +163,13 @@ object CleanRunRule {
 
 	/**
 	 * The [SilentCycleCause] keys a file of [schemaVersion] must carry in `silentCyclesByCause`, each from its
-	 * [SilentCycleCause.sinceSchema] (Issue #1413): a schema-24 file without `EXCEPTION` and `BREAKER_OPEN` is
-	 * still judged, a schema-25 file without them is incomplete.
+	 * [SilentCycleCause.sinceSchema] up to its [SilentCycleCause.lastSchema] (Issues #1413 and #1635): a schema-24
+	 * file without `EXCEPTION` and `BREAKER_OPEN` is still judged, a schema-25 file without them is incomplete; a
+	 * schema-25 file without the SP11 causes is still judged, a schema-26 file without them is incomplete, and a
+	 * schema-26 file needs no `EMPTY_PLAN`.
 	 */
 	internal fun requiredSilentCycleCauseKeys(schemaVersion: Int): Set<String> =
-		SilentCycleCause.entries
-			.filter { it.sinceSchema <= schemaVersion }
-			.mapTo(mutableSetOf()) { it.name }
+		SilentCycleCause.carriedAt(schemaVersion).mapTo(mutableSetOf()) { it.name }
 
 	/**
 	 * Whether [snapshot], a file of the #1476 schema or later with a `countedAutomatics` map, lacks a key its

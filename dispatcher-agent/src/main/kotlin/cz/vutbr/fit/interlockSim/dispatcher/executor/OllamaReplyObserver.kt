@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -28,6 +29,23 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 private val logger = KotlinLogging.logger {}
+
+/**
+ * What one Ollama `/api/chat` reply said about its own size and end (Issue #1635): `eval_count`, the character
+ * lengths of the `thinking` and `content` fields as Ollama returns them, and `done_reason`. Ollama reports one
+ * `eval_count` for thinking and content together; no token split is derived by estimate.
+ *
+ * @property evalCount The reply's `eval_count`, `null` when it carried none.
+ * @property thinkingChars The length of `message.thinking`, `0` when absent.
+ * @property contentChars The length of `message.content`, `0` when absent.
+ * @property doneReason The reply's `done_reason`, `null` when absent.
+ */
+data class OllamaReplyFacts(
+	val evalCount: Int?,
+	val thinkingChars: Int,
+	val contentChars: Int,
+	val doneReason: String?
+)
 
 /**
  * What the `/api/chat` replies of ONE dispatcher cycle said about how their generation ended
@@ -60,6 +78,20 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 	private val replies = AtomicInteger(0)
 	private val evalCount = AtomicReference<Int?>(null)
 	private val lastReplyCutFlag = AtomicBoolean(false)
+	private val facts = ConcurrentLinkedQueue<OllamaReplyFacts>()
+	private val malformed = AtomicBoolean(false)
+
+	/** Every observed and parsed reply of the cycle, in arrival order (Issue #1635). */
+	val replyFacts: List<OllamaReplyFacts>
+		get() = facts.toList()
+
+	/**
+	 * `true` when a `/api/chat` reply of the cycle could not be parsed as a JSON object (Issue #1635): the
+	 * response envelope itself was broken (an empty or cut body), which no model output can cause, so a decoding
+	 * failure in that cycle is a transport failure, not a parse error of the model's answer.
+	 */
+	val malformedReply: Boolean
+		get() = malformed.get()
 
 	/** `true` when at least one `/api/chat` reply of the cycle ended with `done_reason == "length"`. */
 	val generationCut: Boolean
@@ -83,9 +115,12 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 
 	internal fun record(
 		doneReason: String?,
-		evalCount: Int?
+		evalCount: Int?,
+		thinkingChars: Int = 0,
+		contentChars: Int = 0
 	) {
 		replies.incrementAndGet()
+		facts.add(OllamaReplyFacts(evalCount, thinkingChars, contentChars, doneReason))
 		this.evalCount.set(evalCount)
 		// Re-set per reply, not cleared only on a cut: a complete reply after an earlier cut must
 		// not be sealed by the actuator gate.
@@ -94,11 +129,16 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 			cut.set(true)
 		}
 	}
+
+	/** Records a `/api/chat` reply that could not be parsed (Issue #1635). */
+	internal fun recordMalformed() {
+		malformed.set(true)
+	}
 }
 
 /**
- * The Ktor client plugin that reads `done_reason` and `eval_count` from every Ollama `/api/chat`
- * reply and records them on the calling cycle's [OllamaCycleReplies] (Issue #1342, option A of the
+ * The Ktor client plugin that reads `done_reason`, `eval_count` and the lengths of `message.thinking` and
+ * `message.content` (Issue #1635) from every Ollama `/api/chat` reply and records them on the calling cycle's [OllamaCycleReplies] (Issue #1342, option A of the
  * agent-architect ruling).
  *
  * Installed on the base client of [cancellableOllamaHttpClientFactory], so every Koog
@@ -109,8 +149,8 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
  *
  * Only `/api/chat` is observed. The model prewarmer's `/api/generate` request (`num_predict=1`,
  * always cut) goes over the JDK client and never reaches this plugin; the path filter would ignore
- * it anyway. An unparseable reply records nothing and logs one warning; a field of the wrong JSON
- * shape reads as absent. The hook never fails the request it observes.
+ * it anyway. An unparseable reply logs one warning and marks only [OllamaCycleReplies.malformedReply];
+ * a field of the wrong JSON shape reads as absent. The hook never fails the request it observes.
  */
 object OllamaReplyObserver {
 	/** The Ollama path whose replies are observed. */
@@ -148,13 +188,17 @@ object OllamaReplyObserver {
 			}
 		if (reply == null) {
 			logger.warn { "OllamaReplyObserver: could not parse an Ollama /api/chat reply; the cycle is not marked" }
+			replies.recordMalformed()
 			return
 		}
+		val message = reply["message"] as? JsonObject
 		// `as? JsonPrimitive`, never `jsonPrimitive`: an object or array here must not throw out of
 		// the plugin hook, which would fail the dispatcher's request instead of marking nothing.
 		replies.record(
 			doneReason = (reply["done_reason"] as? JsonPrimitive)?.contentOrNull,
-			evalCount = (reply["eval_count"] as? JsonPrimitive)?.intOrNull
+			evalCount = (reply["eval_count"] as? JsonPrimitive)?.intOrNull,
+			thinkingChars = (message?.get("thinking") as? JsonPrimitive)?.contentOrNull?.length ?: 0,
+			contentChars = (message?.get("content") as? JsonPrimitive)?.contentOrNull?.length ?: 0
 		)
 	}
 }
