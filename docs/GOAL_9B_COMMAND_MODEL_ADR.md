@@ -986,7 +986,11 @@ its row to §1b.2 with its own author.
 The proof passes only if all of these hold:
 - zero counted automatics (C1–C14);
 - every E-event is chained to its predecessor;
-- `phantomReleaseCount == 0`;
+- `phantomReleaseCount == 0` and `phantomActCount == 0`. R38 (ruling of the traffic-simulation-expert, 2026-12-12):
+  the sweeper's release counters (`phantomReleaseCount`, `staleReleaseCount`, the STALE `SweeperReleased` event)
+  count a release only when `RouteRelease.anyReleased` holds and `RouteRelease.refused` is `null`. A refused release
+  changes no state, so it counts in neither the release counters nor the act counters (#1476: one act per state
+  change);
 - `EntryProbeSingleTargetTest` is green.
 
 Extra SP6 check: a train that stands at a platform for at least the TTL with its departure route set loses its tail
@@ -1019,7 +1023,8 @@ All named tests belong to other leaves; this section adds no code.
 - **O2 — two owners:**
   - #1459 validates the train id in `DefaultNetworkActuatorPort.requestRoute` (today it checks only for a blank
     name), so no phantom owner can exist.
-  - #1440 (SP6 proof) checks "E2 leaves no residue" with the per-block check of §1b.6 and `phantomReleaseCount == 0`.
+  - #1440 (SP6 proof) checks "E2 leaves no residue" with the per-block check of §1b.6, `phantomReleaseCount == 0`
+    and `phantomActCount == 0`.
     A defect it finds is filed at that replan.
 - **O3 — #1476:** whether `LLM_EXCEPTION` and the open-breaker skip get their own silent-cycle causes after #1413.
   Also the counter key names for C1–C15. #1413 removes the breaker → `runFallback` branch, so after it an open
