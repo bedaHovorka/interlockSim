@@ -26,6 +26,12 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * outside the routing batch: an entered route is accepted (its STOP half is carried out at D; the release half is
  * refused there).
  *
+ * A renewal (Issue #1589; traffic-simulation-expert ruling 2026-12-12, option B) checks the id first
+ * (`NO_ROUTE_HELD`), then its owner: active (approved, started or not) or queued. Any other owner is refused
+ * `TRAIN_ALREADY_EXITED`: the snapshot cannot tell an exited owner from a phantom one, and every route producer
+ * checks its owner at set time (#1459 O2), so `UNKNOWN_TRAIN` is unreachable here. An owner that exits between N
+ * and D gets this renewal once (the safety net waits at most one TTL more); its next renewal is refused at N.
+ *
  * @since Issue #1480 (Goal 9B SP5.7)
  */
 internal object RouteIdTranslation {
@@ -56,6 +62,9 @@ internal object RouteIdTranslation {
 		parentSeq: Long
 	): Outcome {
 		val route = view.route(command.routeId) ?: return noRoute(command.routeId)
+		if (!view.isKnown(route.trainId)) {
+			return refused(DenialCode.TRAIN_ALREADY_EXITED, "Train '${route.trainId}' is no longer in the run")
+		}
 		return Outcome.Commands(listOf(LowLevelCommand.RenewRoute(route.routeId, author, parentSeq)))
 	}
 
