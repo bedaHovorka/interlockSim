@@ -68,6 +68,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * | `cyclesPartial`, `cyclesRefused`, `cyclesStale`, `cyclesUndrained`, `cyclesTimedOut` | cycle counters | #1482 |
  * | `drainLagDnDistribution`, `drainLagDoDistribution` | D−N and D−O (undrained left out of D−N) | #1482 |
  * | `staleRefusalsByAuthor` | `staleRefusals` by author (the total is #1463's) | #1481 (schema 21); `OPERATOR` #1440 |
+ * | `translationRefusalsByCode`, `translationRefusalsByAuthor` | refusals at translation (N) | #1572 (schema 23) |
  * | `pacingRateDistribution`, `secondsAtMinimumSpeed` | pacing rate, time at minimum speed | #1440 |
  * | `emergencyLatencyBreaches` | R9 latency breaches | #1484 |
  * | `operatorRejected` | SEMI_AUTO approvals the operator rejected | #1440 |
