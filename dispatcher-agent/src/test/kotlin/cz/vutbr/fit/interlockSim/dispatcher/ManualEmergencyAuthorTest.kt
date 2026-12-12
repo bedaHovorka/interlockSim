@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.mockk
@@ -71,7 +72,8 @@ class ManualEmergencyAuthorTest {
 				networkActuator = mockk(relaxed = true),
 				onApproveTrain = {},
 				modeState = DispatcherModeState(DispatcherMode.MANUAL),
-				actionOutcomeSink = { outcomes += it }
+				actionOutcomeSink = { outcomes += it },
+				routeTable = RouteTable.EMPTY
 			)
 		val cancel = listOf(HighLevelCommand.CancelRoute("R1", emergency = true))
 

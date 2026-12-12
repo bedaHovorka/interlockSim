@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RefusalPoint
 import cz.vutbr.fit.interlockSim.ports.RouteReading
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -45,7 +46,8 @@ class TranslationRefusalMarkTest {
 				onApproveTrain = {},
 				actionOutcomeSink = { fixture.actionOutcomes += it },
 				snapshotSource = fixture::published,
-				routed = fixture.pipeline
+				routed = fixture.pipeline,
+				routeTable = RouteTable.EMPTY
 			)
 		fixture.pipeline.ledger.refuse(
 			fixture.parent(DispatchDecision.ApproveTrain("T1")),

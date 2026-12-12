@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.RouteTableBuilder
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
@@ -79,7 +80,7 @@ class HoldClockBoundTest : CommonKoinTestBase() {
 	fun `the inline wiring gets a hold clock`() {
 		val context = newContext()
 		val loop = ShuntingLoop(context, END_TIME)
-		wireInlineCommandSource(context, loop, { emptyList() })
+		wireInlineCommandSource(context, loop, { emptyList() }, buildRouteTable(context))
 
 		assertThat(loop.holdClock(), name = "the hold clock of wireInlineCommandSource").isNotNull()
 	}

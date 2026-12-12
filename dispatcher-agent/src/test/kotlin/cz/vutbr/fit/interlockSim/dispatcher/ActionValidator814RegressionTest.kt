@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.DisplayName
@@ -58,7 +59,8 @@ class ActionValidator814RegressionTest {
 	private val validator =
 		ActionValidator(
 			validEndpointNames = setOf("A", "B", "C", "kG", "kJ"),
-			blockIds = setOf("kA", "kB", "kC", "kD", "kE", "kF")
+			blockIds = setOf("kA", "kB", "kC", "kD", "kE", "kF"),
+			routeTable = RouteTable.EMPTY
 		)
 
 	/**

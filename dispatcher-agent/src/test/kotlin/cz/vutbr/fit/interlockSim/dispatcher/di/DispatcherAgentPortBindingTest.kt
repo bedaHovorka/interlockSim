@@ -31,6 +31,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
@@ -141,7 +142,8 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 					networkActuator = actuatorPort,
 					onApproveTrain = loop::approveQueuedTrain,
 					onBlockTransition = loop::incrementBlockTransition,
-					onFailedReservation = loop::incrementFailedReservation
+					onFailedReservation = loop::incrementFailedReservation,
+					routeTable = RouteTable.EMPTY
 				)
 			val driver =
 				AgentLoopDriver(
@@ -228,7 +230,8 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 					networkActuator = actuatorPort,
 					onApproveTrain = loop::approveQueuedTrain,
 					onBlockTransition = loop::incrementBlockTransition,
-					onFailedReservation = loop::incrementFailedReservation
+					onFailedReservation = loop::incrementFailedReservation,
+					routeTable = RouteTable.EMPTY
 				)
 			val driver =
 				AgentLoopDriver(

@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.testutil
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActionValidator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationTopologySerializer
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 
 /**
  * Builds an [ActionValidator] whose endpoint and block name sets are **derived from [context]**
@@ -29,6 +30,7 @@ fun actionValidatorFor(context: DefaultSimulationContext): ActionValidator {
 	val topology = StationTopologySerializer.describe(context)
 	return ActionValidator(
 		validEndpointNames = (topology.inOuts + topology.signals.map { it.name }).toSet(),
-		blockIds = topology.blocks.map { it.name }.toSet()
+		blockIds = topology.blocks.map { it.name }.toSet(),
+		routeTable = RouteTable.EMPTY
 	)
 }
