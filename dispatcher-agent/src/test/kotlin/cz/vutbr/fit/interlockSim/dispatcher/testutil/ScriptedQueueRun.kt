@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.testutil
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
@@ -37,6 +38,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.toRunEndCause
 import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -178,18 +180,32 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 
 /**
  * The applier on [loop], reporting to [actionOutcomeSink]. Its own `ActuatorCommandQueue` stays empty: the
- * script's commands are handed in through [DispatchDecisionApplier.applyCommands].
+ * script's commands are handed in through [DispatchDecisionApplier.applyCommands]. Its executor and hold port come
+ * from the shared factory [armCommandExecution] (Issue #1582), as every other arm's: the hold port is the loop's
+ * hold evaluator and a produced `SetSwitch` is checked against the live switch reading.
  */
 private fun scriptedApplier(
 	context: DefaultSimulationContext,
 	loop: ShuntingLoop,
 	actionOutcomeSink: ActionOutcomeSink,
 	commitObserver: (CommandCommit) -> Unit
-): DispatchDecisionApplier =
-	DispatchDecisionApplier(
+): DispatchDecisionApplier {
+	val actuator = DefaultNetworkActuatorPort(env = context)
+	val execution =
+		armCommandExecution(
+			env = context,
+			routeTable = RouteTable.EMPTY,
+			actuator = actuator,
+			admitTrain = loop::approveQueuedTrain,
+			approvedTrains = loop::getApprovedTrains,
+			snapshotSource = loop::latestDispatchLoopSnapshot,
+			installHoldEvaluator = { loop.holdEvaluator = it }
+		)
+	return DispatchDecisionApplier(
 		queue = ActuatorCommandQueue(),
-		networkActuator = DefaultNetworkActuatorPort(env = context),
+		networkActuator = actuator,
 		onApproveTrain = loop::approveQueuedTrain,
+		commandExecution = execution,
 		activeTrainCountProvider = { loop.getApprovedTrains().size },
 		maxConcurrentTrains = loop.stationCapacity,
 		onBlockTransition = loop::incrementBlockTransition,
@@ -198,6 +214,7 @@ private fun scriptedApplier(
 		snapshotSource = loop::latestDispatchLoopSnapshot,
 		commitObserver = commitObserver
 	)
+}
 
 /**
  * One control step of a scripted run, on the simulation thread: calls [planner] once with the tick's

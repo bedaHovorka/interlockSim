@@ -14,6 +14,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
+import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -94,7 +95,8 @@ class RuleBasedArmInlineTranslatorPathTest : KoinTestBase() {
 		val loop = context.mainProcess as ShuntingLoop
 
 		assertThat(loop.holdEvaluator, name = "hold evaluator").isNotNull().isInstanceOf<DefaultTrainLifecyclePort>()
-		assertThat(wiredApplier(context).field("trainLifecyclePort"), name = "applier hold port")
-			.isSameInstanceAs(loop.holdEvaluator)
+		// Issue #1582: the applier's executor and hold port come from the shared factory together.
+		val execution = wiredApplier(context).field("commandExecution") as ArmCommandExecution?
+		assertThat(execution?.holdPort, name = "applier hold port").isSameInstanceAs(loop.holdEvaluator)
 	}
 }

@@ -10,22 +10,23 @@
 package cz.vutbr.fit.interlockSim.sim
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
-import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import io.github.oshai.kotlinlogging.KotlinLogging
 
@@ -125,10 +126,9 @@ fun wireSynchronousDispatcher(
 		)
 	val actuatorPort = DefaultNetworkActuatorPort(env = env)
 	// Issue #1483 (ADR part 2 §2.5): the hold port of this arm, evaluated by the loop at every control step. The
-	// rule-based dispatcher never holds, so its hold table stays empty and the evaluation is a no-op.
-	val lifecyclePort = DefaultTrainLifecyclePort(env, loop, { routeTable }, actuatorPort)
-	loop.holdEvaluator = lifecyclePort
-	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, lifecyclePort, commitObserver)
+	// rule-based dispatcher never holds, so its hold table stays empty and the evaluation is a no-op. Issue #1582:
+	// built with the executor by the shared factory.
+	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
 	val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = maxConcurrentTrains)
 	// Issue #1304: the cap this dispatcher decides with, next to the station's topology capacity.
 	env
@@ -193,10 +193,9 @@ fun wireInlineCommandSource(
 	val perceptionPort = DefaultNetworkPerceptionPort(env = env, activeTrains = loop::getApprovedTrains)
 	val actuatorPort = DefaultNetworkActuatorPort(env = env)
 	// Issue #1483: the hold port on the same actuator, evaluated by the loop at every control step, as in
-	// wireSynchronousDispatcher, so a scripted hold_train holds and a release_hold ends it.
-	val lifecyclePort = DefaultTrainLifecyclePort(env, loop, { routeTable }, actuatorPort)
-	loop.holdEvaluator = lifecyclePort
-	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, lifecyclePort, commitObserver)
+	// wireSynchronousDispatcher, so a scripted hold_train holds and a release_hold ends it (Issue #1582: from the
+	// shared factory).
+	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
 	loop.snapshotCaptureHook = perceptionPort::captureSnapshot
 	loop.controlStepListener =
 		ControlStepListener {
@@ -210,28 +209,41 @@ fun wireInlineCommandSource(
 }
 
 /**
- * The inline pipeline of [loop]: the agent stack's executor on [actuatorPort], admitting through the loop,
- * holding through [trainLifecyclePort] (`null`: no hold port), and with the switch reading of [env] wired so
- * a `SetSwitch` is refused unless it is free (Issue #1480).
+ * The inline pipeline of [loop]: the agent stack's executor on [actuatorPort] with the loop's hold port, both
+ * built by [armCommandExecution] (Issue #1582): admitting through the loop, holding through the hold port it
+ * installs as the loop's hold evaluator, and with the switch reading of [env] wired so a `SetSwitch` is refused
+ * unless it is free (Issue #1480).
  */
 internal fun inlinePipeline(
 	loop: ShuntingLoop,
 	env: SimulationContext,
 	actuatorPort: DefaultNetworkActuatorPort,
 	routeTable: RouteTable,
-	trainLifecyclePort: TrainLifecyclePort? = null,
 	commitObserver: (CommandCommit) -> Unit
 ): InlineCommandPipeline =
 	InlineCommandPipeline(
 		routeTable = routeTable,
-		executor =
-			NetworkCommandExecutor(
-				actuatorPort,
-				loop::approveQueuedTrain,
-				trainLifecyclePort,
-				switchConditions = EnvironmentSwitchConditions(env)
-			),
+		executor = loop.armCommandExecution(env, routeTable, actuatorPort).executor,
 		commitObserver = commitObserver
+	)
+
+/**
+ * [armCommandExecution] on this loop's callbacks: the loop admits, its active trains and its published snapshot
+ * feed the hold port, and the hold port becomes its hold evaluator (Issue #1582).
+ */
+internal fun ShuntingLoop.armCommandExecution(
+	env: SimulationContext,
+	routeTable: RouteTable,
+	actuator: NetworkActuatorPort
+): ArmCommandExecution =
+	armCommandExecution(
+		env = env,
+		routeTable = routeTable,
+		actuator = actuator,
+		admitTrain = ::approveQueuedTrain,
+		approvedTrains = ::getApprovedTrains,
+		snapshotSource = ::latestDispatchLoopSnapshot,
+		installHoldEvaluator = { holdEvaluator = it }
 	)
 
 /**
