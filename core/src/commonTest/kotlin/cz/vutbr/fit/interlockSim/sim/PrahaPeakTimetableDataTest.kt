@@ -54,11 +54,11 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 		/** PID booklet 221, weekday 07:00-08:00: arrivals at Praha hl.n. from Vršovice. */
 		val PID_ARRIVALS_FROM_VRSOVICE: List<Int> = listOf(5, 25, 38, 40, 55)
 
-		/** The revision the train list below carries (Issue #1590). */
-		const val PINNED_REVISION: Int = 1
+		/** The revision the train list and its levels carry (Issue #1590; Issue #1643 added the 16-train level). */
+		const val PINNED_REVISION: Int = 2
 
-		/** Polynomial fingerprint of the rendered train list of [PINNED_REVISION]. */
-		const val REVISION_FINGERPRINT: Long = 1_055_273_634L
+		/** Polynomial fingerprint of the rendered train list and levels of [PINNED_REVISION]. */
+		const val REVISION_FINGERPRINT: Long = 661_691_362L
 		const val FINGERPRINT_BASE: Long = 131L
 		const val FINGERPRINT_MODULUS: Long = 2_147_483_647L
 	}
@@ -235,13 +235,18 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 	}
 
 	/**
-	 * The revision pin of Issue #1590: [PrahaPeakTimetable.REVISION] names the content of the train list.
-	 * A change to any train changes [REVISION_FINGERPRINT]; whoever changes the list bumps the revision
-	 * and the fingerprint together, so a run record that names the revision names one train list.
+	 * The revision pin of Issue #1590: [PrahaPeakTimetable.REVISION] names the content of the train list
+	 * and, since Issue #1643, the train numbers of every [PrahaPeakTimetable.Level]. A change to any train
+	 * or to a level's list changes [REVISION_FINGERPRINT]; whoever changes either bumps the revision and
+	 * the fingerprint together, so a run record that names the revision names one train list.
 	 */
 	@Test
 	fun theRevisionConstantNamesTheTrainList() {
-		val rendered = trains.joinToString(separator = ";")
+		val levels =
+			PrahaPeakTimetable.Level.entries.joinToString(separator = ";") { level ->
+				"${level.name}=${level.trainNumbers.sorted()}"
+			}
+		val rendered = trains.joinToString(separator = ";") + "|" + levels
 		val fingerprint = rendered.fold(0L) { acc, c -> (acc * FINGERPRINT_BASE + c.code) % FINGERPRINT_MODULUS }
 
 		assertThat(PrahaPeakTimetable.REVISION, name = "timetable revision").isEqualTo(PINNED_REVISION)

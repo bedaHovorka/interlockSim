@@ -67,7 +67,8 @@ class OneIdleClockPerArmTest : KoinTestBase() {
 			ExampleNames.CERVENY_UJEZD,
 			ExampleNames.CERVENY_UJEZD_SYNC,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI,
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16
 		]
 	)
 	fun `a rule-based console arm has the hold clock only`(example: String) {
@@ -80,7 +81,8 @@ class OneIdleClockPerArmTest : KoinTestBase() {
 			ExampleNames.SHUNTING_LOOP,
 			ExampleNames.CERVENY_UJEZD,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI,
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16
 		]
 	)
 	fun `a rule-based GUI arm has the hold clock only`(example: String) {
@@ -93,7 +95,8 @@ class OneIdleClockPerArmTest : KoinTestBase() {
 			ExampleNames.SHUNTING_LOOP_AI,
 			ExampleNames.CERVENY_UJEZD_AI,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI
 		]
 	)
 	fun `an LLM console arm has the idle-work step only`(example: String) {

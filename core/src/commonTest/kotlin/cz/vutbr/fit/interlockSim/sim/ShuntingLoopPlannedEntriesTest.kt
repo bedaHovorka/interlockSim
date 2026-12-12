@@ -44,7 +44,10 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		val second: Double
 	)
 
-	private fun run(disturbance: ArrivalDisturbance): List<Entry> {
+	private fun run(disturbance: ArrivalDisturbance): List<Entry> =
+		entriesOf { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) }
+
+	private fun entriesOf(draw: () -> List<PlannedEntry>): List<Entry> {
 		val ctx =
 			CommonTestFixtures
 				.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get())
@@ -54,7 +57,7 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 			ShuntingLoop(
 				ctx,
 				END_TIME,
-				plannedArrivals = PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) }
+				plannedArrivals = PlannedArrivals(draw)
 			)
 		ctx.setMainProcess(loop)
 		ctx.run()
@@ -68,6 +71,28 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		assertThat(entries, name = "entries of the no-disturbance run").isEqualTo(
 			PrahaPeakTimetable.trains.map { Entry(it.number, it.entry, it.exit, it.arrivalSecond) }
 		)
+	}
+
+	/** Issue #1643: the no-disturbance run of the 16-train level enters its 16 rows, train by train. */
+	@Test
+	fun withNoDisturbanceTheLevel16EntriesEqualItsRowsTrainByTrain() {
+		val level = PrahaPeakTimetable.Level.LEVEL_16
+		val entries = entriesOf { PlannedEntries.ofLevel(level, ArrivalDisturbance.None) }.sortedBy { it.number }
+
+		assertThat(entries, name = "entries of the no-disturbance level-16 run").isEqualTo(
+			level.trains.map { Entry(it.number, it.entry, it.exit, it.arrivalSecond) }
+		)
+	}
+
+	/** Issue #1643: two runs of one seed of the 16-train level give equal entry lists. */
+	@Test
+	fun oneSeedOfTheLevel16GivesOneEntryList() {
+		val level = PrahaPeakTimetable.Level.LEVEL_16
+		val first = entriesOf { PlannedEntries.ofLevel(level, ArrivalDisturbance.Normal(3L)) }
+		val again = entriesOf { PlannedEntries.ofLevel(level, ArrivalDisturbance.Normal(3L)) }
+
+		assertThat(again, name = "second run of seed 3").isEqualTo(first)
+		assertThat(first.size, name = "entries of seed 3").isEqualTo(level.trains.size)
 	}
 
 	@Test
