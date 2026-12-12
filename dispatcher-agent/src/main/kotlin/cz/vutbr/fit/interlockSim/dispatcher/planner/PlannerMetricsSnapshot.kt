@@ -50,7 +50,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  * #713 this snapshot was fed by the legacy two-callback cycle listener, whose `onFallback` fired
  * for all three legacy fallback reasons *before* the outcome split — so every silent cycle on a
  * non-idle station was counted as a fallback, including the ones
- * `KoogAgentPlanAdapter.runFallback` goes on to classify as
+ * `KoogAgentPlanAdapter`'s rule fallback (removed in Issue #1413) went on to classify as
  * [TickOutcome.LLM_SILENT_NONACTIONABLE]. Scoring it as a success here would silently raise
  * [ollamaSuccessRate] against every run already recorded in
  * `docs/GOAL_10_SP2C14_RELIABILITY_REPORT.md`, so it stays a fallback. Note this is deliberately

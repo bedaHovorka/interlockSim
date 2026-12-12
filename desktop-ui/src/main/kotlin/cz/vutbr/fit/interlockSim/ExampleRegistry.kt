@@ -76,7 +76,6 @@ import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
-import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.ThreeTrainLoop
@@ -673,7 +672,8 @@ class ExampleRegistry {
 	 *
 	 * **Ollama prerequisite:** the local Ollama service must be reachable at the
 	 * configured endpoint (default `http://localhost:11434`). Without Ollama, every
-	 * LLM call times out and the rule-based fallback takes over.
+	 * cycle is silent (Issue #1413: no rule fallback), trains wait at STOP, and the run
+	 * watchdog's idle-work trigger ends the run.
 	 *
 	 * @param factory The simulation context factory
 	 * @param args Command line arguments (expects endTime as args[2])
@@ -715,7 +715,7 @@ class ExampleRegistry {
 			// assertPlannerPacingCompatible without `:desktop-ui`.
 			// Capped at AGENT_MAX_SPEED_MULTIPLIER so the agent driver has sufficient wall-clock
 			// time to produce decisions before the simulation advances past the relevant state.
-			val koogAdapter = createLlmPlanner(this, loop)
+			val koogAdapter = createLlmPlanner(this)
 			val aiPlanner = MeasuringPlanAdapter(koogAdapter)
 			// Register in scope so callers outside this factory can retrieve it after the run
 			// ends and log a final summary — see MeasuringPlanAdapter.logFinalSummary().
@@ -780,8 +780,8 @@ class ExampleRegistry {
 	 *
 	 * Identical to [createShuntingLoopGuiExample] but wires a [KoogAgentPlanAdapter] as the
 	 * [DispatcherPlanner] instead of the default [cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter].
-	 * The adapter runs the DISPATCHER agent against the configured local Ollama model and falls
-	 * back to [RuleBasedDispatcher] when the LLM stalls, returns no decisions, or throws.
+	 * The adapter runs the DISPATCHER agent against the configured local Ollama model; a cycle in
+	 * which the LLM stalls, answers with nothing or throws is silent (Issue #1413: no rule fallback).
 	 *
 	 * **Requires pacing:** [KoogAgentPlanAdapter] declares `isAsynchronous = true` (LLM inference
 	 * takes real wall-clock time). This GUI version uses [DelegatingSimulationController] for
@@ -790,8 +790,8 @@ class ExampleRegistry {
 	 * (Issue #873, R8 resolution).
 	 *
 	 * **Ollama prerequisite:** the local Ollama service must be reachable at the configured
-	 * endpoint (default `http://localhost:11434`). Without Ollama, every LLM call times out
-	 * and the rule-based fallback takes over, so the simulation still completes correctly.
+	 * endpoint (default `http://localhost:11434`). Without Ollama, every cycle is silent, trains
+	 * wait at STOP, and the run watchdog's idle-work trigger ends the run (Issue #1413).
 	 *
 	 * @param factory The simulation context factory
 	 * @param args Command line arguments (expects endTime as args[2])
@@ -833,7 +833,7 @@ class ExampleRegistry {
 			// DelegatingSimulationController provides the required pacing for
 			// assertPlannerPacingCompatible.
 			// Issue #817: wrap with MeasuringPlanAdapter to log and measure fallback vs LLM success rate.
-			val koogAdapter = createLlmPlanner(this, loop)
+			val koogAdapter = createLlmPlanner(this)
 			val aiPlanner = MeasuringPlanAdapter(koogAdapter)
 			// Register in scope so callers outside this factory (e.g. Frame's
 			// SimulationController.STOPPED handler) can retrieve it after the run ends
@@ -866,31 +866,26 @@ class ExampleRegistry {
 	 * copies (the #847/#928 recorder comments at each call site tell how that drift-prone
 	 * pattern bit before), so the next copy would have been free to drift alone.
 	 *
-	 * Every collaborator except the fallback comes from [DefaultSimulationContext.scope], so
-	 * the planner shares the per-context instances (agent factory, command queue, SinkHolder,
+	 * Every collaborator comes from [DefaultSimulationContext.scope], so the planner shares the per-context instances (agent factory, command queue, SinkHolder,
 	 * CycleHistory) with the Koin-bound tools. The single [DispatcherRunConfig] read feeds the
 	 * inference timeout and both circuit-breaker knobs, so the usual
 	 * system-property > committed-file > code-constant precedence applies to all of them alike.
 	 *
-	 * The fallback admits up to [loop]'s own capacity ([ShuntingLoop.stationCapacity], Issue #1303),
-	 * the cap the applier enforces and the prompt states, instead of the vyhybna default 2.
+	 * There is no rule fallback (Issue #1413): the planner gets no [Dispatcher], so the LLM runtime
+	 * is free of it by construction.
 	 *
 	 * Resolves [KoogAgentFactory] eagerly; for REVISED_STRUCTURAL this runs the reservation target
 	 * query (Issue #1301) and must stay before `setMainProcess`/`run`.
 	 *
-	 * @return a fresh [KoogAgentPlanAdapter] with a [RuleBasedDispatcher] fallback and an
-	 *   [LlmCircuitBreaker] (Issue #1058) built from the context's configuration
+	 * @return a fresh [KoogAgentPlanAdapter] with an [LlmCircuitBreaker] (Issue #1058) built from the
+	 *   context's configuration
 	 */
-	private fun createLlmPlanner(
-		context: DefaultSimulationContext,
-		loop: ShuntingLoop
-	): KoogAgentPlanAdapter {
+	private fun createLlmPlanner(context: DefaultSimulationContext): KoogAgentPlanAdapter {
 		val scope = context.scope
 		val runConfig = scope.get<DispatcherRunConfig>()
 		return KoogAgentPlanAdapter(
 			agentFactory = scope.get<KoogAgentFactory>(),
 			context = context,
-			fallbackDispatcher = scope.get<Dispatcher> { parametersOf(StationCapacity(loop.stationCapacity)) },
 			inferenceTimeout = Duration.ofSeconds(runConfig.inferenceTimeoutSeconds),
 			commandQueue = scope.get<ActuatorCommandQueue>(),
 			sinkHolder = scope.get<SinkHolder>(),

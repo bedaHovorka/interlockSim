@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
@@ -97,8 +98,8 @@ class ExampleRegistryPrahaTest : KoinTestBase() {
 		assertThat(recordedArm(ctx), "recorded arm").isEqualTo(DispatcherArm.LLM_TOOL_CALLING)
 		val planner = checkNotNull(ctx.scope.publishedOrNull<AgentLoopDriver>()).planner
 		assertThat(planner).isInstanceOf<MeasuringPlanAdapter>()
-		val fallback = (planner as MeasuringPlanAdapter).inner.fallbackDispatcher
-		assertThat((fallback as RuleBasedDispatcher).maxConcurrentTrains).isEqualTo(LOW_TRAFFIC_CAP)
+		// Issue #1413: no rule fallback; the cap the LLM arm states and enforces is the published capacity.
+		assertThat(checkNotNull(ctx.scope.publishedOrNull<StationCapacity>()).value).isEqualTo(LOW_TRAFFIC_CAP)
 		assertThat(registry.usesLlmDispatcher(ExampleNames.PRAHA_HLAVNI_NADRAZI_AI)).isTrue()
 	}
 

@@ -36,14 +36,11 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -91,7 +88,7 @@ class ThinkingTruncatedCycleTest {
 	/** Scripted `/api/chat` bodies served in order before falling back to [chatReply]. */
 	private val scriptedReplies = ConcurrentLinkedQueue<String>()
 
-	/** A queued train: the station is not idle, so today's silent cycle consults the fallback. */
+	/** A queued train: the station is not idle, so a finished silent answer is an empty plan (Issue #1413). */
 	private val observation =
 		DispatchObservation(
 			snapshot = SimulationSnapshot.EMPTY.copy(simTime = 10.0),
@@ -156,7 +153,6 @@ class ThinkingTruncatedCycleTest {
 
 	private class Stack(
 		val adapter: KoogAgentPlanAdapter,
-		val fallback: Dispatcher,
 		val queue: ActuatorCommandQueue,
 		val recorder: DefaultDispatcherRunRecorder,
 		val ticks: MutableList<TickRecord>,
@@ -183,8 +179,6 @@ class ThinkingTruncatedCycleTest {
 				}
 			val agentFactory = mockk<KoogAgentFactory>()
 			coEvery { agentFactory.createAgent(any()) } returns agent
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.ApproveTrain("Train #1"))
 			val queue = ActuatorCommandQueue()
 			// The queue-posting wrapper KoogAgentFactory installs in production, so a test that
 			// drives a real actuator tool asserts exactly what reaches the command queue.
@@ -214,7 +208,6 @@ class ThinkingTruncatedCycleTest {
 				KoogAgentPlanAdapter(
 					agentFactory,
 					mockk<DefaultSimulationContext>(),
-					fallback,
 					Duration.ofSeconds(10),
 					queue,
 					sinkHolder
@@ -225,7 +218,7 @@ class ThinkingTruncatedCycleTest {
 				ticks.add(record)
 				recorder.onTick(record)
 			}
-			return block(Stack(adapter, fallback, queue, recorder, ticks, executor, sinkHolder))
+			return block(Stack(adapter, queue, recorder, ticks, executor, sinkHolder))
 		} finally {
 			executor.close()
 		}
@@ -240,7 +233,6 @@ class ThinkingTruncatedCycleTest {
 			assertThat(decisions, "no decision is returned").isEmpty()
 			assertThat(stack.ticks.map { it.outcome to it.timeoutNoOpCause })
 				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.THINKING_TRUNCATED)
-			verify(exactly = 0) { stack.fallback.decide(any()) }
 			assertThat(stack.queue.approximateSize(), "the command queue stays empty").isEqualTo(0)
 			assertThat(chatRequests.get(), "exactly one /api/chat request: a cut is never retried").isEqualTo(1)
 			assertThat(stack.adapter.circuitBreaker.consecutiveFailures, "the breaker counts the cut").isEqualTo(1)
@@ -283,7 +275,6 @@ class ThinkingTruncatedCycleTest {
 			assertThat(decisions).isEmpty()
 			assertThat(stack.ticks.map { it.outcome to it.timeoutNoOpCause })
 				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.THINKING_TRUNCATED)
-			verify(exactly = 0) { stack.fallback.decide(any()) }
 			assertThat(stack.adapter.circuitBreaker.consecutiveFailures).isEqualTo(1)
 		}
 	}
@@ -315,7 +306,6 @@ class ThinkingTruncatedCycleTest {
 			assertThat(stack.ticks.map { it.outcome to it.timeoutNoOpCause })
 				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.THINKING_TRUNCATED)
 			assertThat(stack.ticks.single().generationCut, "the cycle is named as cut").isTrue()
-			verify(exactly = 0) { stack.fallback.decide(any()) }
 			assertThat(stack.adapter.circuitBreaker.consecutiveFailures, "the breaker counts the cut")
 				.isEqualTo(1)
 			// The run-record trace (owner ruling of 2026-11-27): the cut cycle is counted even
@@ -347,20 +337,18 @@ class ThinkingTruncatedCycleTest {
 			// The mixed cycle's trace: the outcome came from the emissions, the cut still shows.
 			assertThat(stack.ticks.single().generationCut, "the later cut is named on the tick").isTrue()
 			assertThat(stack.recorder.snapshot().generationCutCycles).isEqualTo(1L)
-			verify(exactly = 0) { stack.fallback.decide(any()) }
 		}
 	}
 
 	@Test
-	fun `twin - a finished generation keeps the silent-cycle fallback path`() {
+	fun `twin - a finished silent generation is an empty plan, not a cut`() {
 		doneReason = DONE_REASON_STOP
 		withStack { stack ->
 			val decisions = runBlocking { stack.adapter.plan(observation) }
 
-			assertThat(decisions).containsExactly(DispatchDecision.ApproveTrain("Train #1"))
+			assertThat(decisions).isEmpty()
 			assertThat(stack.ticks.map { it.outcome to it.timeoutNoOpCause })
-				.containsExactly(TickOutcome.RULE_FALLBACK to null)
-			verify(exactly = 1) { stack.fallback.decide(any()) }
+				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.EMPTY_UNPARSEABLE)
 			assertThat(chatRequests.get()).isEqualTo(1)
 			assertThat(stack.adapter.circuitBreaker.consecutiveFailures).isEqualTo(0)
 			assertThat(stack.recorder.snapshot().timeoutNoOpByCause[TimeoutNoOpCause.THINKING_TRUNCATED.name])
@@ -369,7 +357,7 @@ class ThinkingTruncatedCycleTest {
 	}
 
 	@Test
-	fun `three cut cycles open the circuit breaker and the breaker skip falls back`() {
+	fun `three cut cycles open the circuit breaker and the breaker skip is a silent CIRCUIT_OPEN cycle`() {
 		doneReason = DONE_REASON_LENGTH
 		withStack { stack ->
 			repeat(LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD) { runBlocking { stack.adapter.plan(observation) } }
@@ -379,14 +367,13 @@ class ThinkingTruncatedCycleTest {
 
 			val decisions = runBlocking { stack.adapter.plan(observation) }
 
-			assertThat(decisions, "the breaker skip runs today's fallback")
-				.containsExactly(DispatchDecision.ApproveTrain("Train #1"))
+			assertThat(decisions, "the breaker skip acts on nothing (Issue #1413)").isEmpty()
 			assertThat(chatRequests.get(), "the skipped cycle sends no request").isEqualTo(3)
-			assertThat(stack.ticks.map { it.outcome }).containsExactly(
-				TickOutcome.TIMEOUT_NOOP,
-				TickOutcome.TIMEOUT_NOOP,
-				TickOutcome.TIMEOUT_NOOP,
-				TickOutcome.RULE_FALLBACK
+			assertThat(stack.ticks.map { it.timeoutNoOpCause }).containsExactly(
+				TimeoutNoOpCause.THINKING_TRUNCATED,
+				TimeoutNoOpCause.THINKING_TRUNCATED,
+				TimeoutNoOpCause.THINKING_TRUNCATED,
+				TimeoutNoOpCause.CIRCUIT_OPEN
 			)
 		}
 	}
@@ -462,17 +449,15 @@ class ThinkingTruncatedAdapterRulesTest {
 			sinkInstalled = markCut()
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
 		val breaker = LlmCircuitBreaker()
 		val ticks = mutableListOf<TickRecord>()
-		val adapter = adapter(koogAgent, fallback, sinkHolder = sinkHolder, circuitBreaker = breaker)
+		val adapter = adapter(koogAgent, sinkHolder = sinkHolder, circuitBreaker = breaker)
 		adapter.addTickListener { ticks.add(it) }
 
 		runBlocking { adapter.plan(observation) }
 
 		assertThat(sinkInstalled, "the adapter installed the cycle's replies").isTrue()
 		assertThat(ticks.map { it.outcome to it.timeoutNoOpCause }).containsExactly(TickOutcome.LLM_ACTIONS to null)
-		verify(exactly = 0) { fallback.decide(any()) }
 		assertThat(breaker.consecutiveFailures).isEqualTo(1)
 	}
 
@@ -483,24 +468,22 @@ class ThinkingTruncatedAdapterRulesTest {
 			markCut()
 			error("Koog could not use the cut reply")
 		}
-		val fallback = mockk<Dispatcher>()
 		val ticks = mutableListOf<TickRecord>()
-		val adapter = adapter(koogAgent, fallback)
+		val adapter = adapter(koogAgent)
 		adapter.addTickListener { ticks.add(it) }
 
 		runBlocking { adapter.plan(observation) }
 
 		coVerify(exactly = 1) { koogAgent.decideAsync(any()) }
-		verify(exactly = 0) { fallback.decide(any()) }
 		assertThat(ticks.map { it.outcome to it.timeoutNoOpCause })
 			.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.THINKING_TRUNCATED)
 	}
 
 	/**
-	 * The cut ending skips the rule-based fallback, so it counts like its three sibling endings
+	 * The cut ending counts like its sibling endings
 	 * (Copilot review finding, 2026-11-27): the cycle's offered NEXT SECTION hop must reach
 	 * [TickRecord.nextSectionOffers], and a train skipped across consecutive cut cycles must extend
-	 * its streak — not have every open streak cleared on the false premise that the fallback ran.
+	 * its streak — not have every open streak cleared.
 	 * Before the count was passed, an all-cut run published the whole offer group as not-measured.
 	 */
 	@Test
@@ -510,8 +493,7 @@ class ThinkingTruncatedAdapterRulesTest {
 			markCut()
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		val adapter = adapter(koogAgent, fallback)
+		val adapter = adapter(koogAgent)
 		val recorder =
 			DefaultDispatcherRunRecorder(
 				runId = "consecutive-cut-offers",
@@ -558,10 +540,8 @@ class ThinkingTruncatedAdapterRulesTest {
 			if (cycle == 1) markCut()
 			emptyList()
 		}
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val ticks = mutableListOf<TickRecord>()
-		val adapter = adapter(koogAgent, fallback)
+		val adapter = adapter(koogAgent)
 		adapter.addTickListener { ticks.add(it) }
 
 		runBlocking {
@@ -569,9 +549,9 @@ class ThinkingTruncatedAdapterRulesTest {
 			adapter.plan(observation)
 		}
 
-		assertThat(ticks.map { it.outcome }).containsExactly(
-			TickOutcome.TIMEOUT_NOOP,
-			TickOutcome.LLM_SILENT_NONACTIONABLE
+		assertThat(ticks.map { it.timeoutNoOpCause }).containsExactly(
+			TimeoutNoOpCause.THINKING_TRUNCATED,
+			TimeoutNoOpCause.EMPTY_UNPARSEABLE
 		)
 	}
 }

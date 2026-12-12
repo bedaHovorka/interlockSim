@@ -978,10 +978,11 @@ class ShuntingLoop(
 		val train = unapprowedTrains.firstOrNull { it.name == trainId } ?: return
 		// SP2b.9 review follow-up (PR #811): hard capacity gate. approwedTrains is the single
 		// source of truth for the number of currently-admitted trains, owned by this sim-thread
-		// method. The LLM `approve_train` tool and the KoogAgentPlanAdapter admission safety net
-		// both read an off-thread approved-count snapshot that can go stale within one cycle
-		// (multiple tool calls see the same count), so without this gate the LLM path could
-		// admit more trains than the station has physical tracks (stationCapacity). The
+		// method. The LLM `approve_train` tool reads an off-thread approved-count snapshot that can
+		// go stale within one cycle (multiple tool calls see the same count), so without this gate
+		// the LLM path could admit more trains than the station has physical tracks
+		// (stationCapacity). (The KoogAgentPlanAdapter admission safety net this comment once named
+		// was deleted in SP2c.8, #831, and the adapter has had no rule fallback since #1413.) The
 		// rule-based path never hits this branch: it produces exactly `cap - approvedCount`
 		// ApproveTrain decisions per cycle. Refusing here is a safe, idempotent no-op — the
 		// train stays queued and is admitted on a later tick once a slot frees (terminated

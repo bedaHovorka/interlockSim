@@ -34,7 +34,6 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.commonCoreTestModule
 import io.mockk.every
@@ -152,7 +151,6 @@ class StructuralJourneyThreadingTest : DispatcherKoinTestBase() {
 				KoogAgentPlanAdapter(
 					agentFactory = factory(agentService, PromptVariant.REVISED_STRUCTURAL, sinkHolder, prepared),
 					context = spy,
-					fallbackDispatcher = Dispatcher { emptyList() },
 					commandQueue = ActuatorCommandQueue(),
 					sinkHolder = sinkHolder
 				)

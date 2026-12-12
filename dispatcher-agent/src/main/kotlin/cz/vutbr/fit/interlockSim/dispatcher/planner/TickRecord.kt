@@ -32,17 +32,20 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *   it was a silent LLM cycle on a non-idle station — the LLM emitted no decision, so the decisions
  *   posted for this cycle are the rule-based fallback's, computed on the kept cycle observation
  *   (Issue #1365). `null` for every other cycle, and when the command queue has no correlation map.
+ *   No producer since Issue #1413 removed the rule fallback: a silent cycle posts nothing.
  *   [DefaultDispatcherRunRecorder] uses it to count
  *   [DispatcherRunSnapshot.staleOriginRefusalsAfterSilentCycle].
- * @param nextSectionOffers The offered and skipped NEXT SECTION hops of a cycle that skipped the
- *   rule-based fallback (Issue #1302, see [NextSectionOfferCount]). `null` on every other cycle
- *   ending, and when the count failed — see [nextSectionOffersFailed]. Travels only here — never
- *   into the cycle history, which feeds later prompts. [DefaultDispatcherRunRecorder] sums it into
+ * @param nextSectionOffers The offered and skipped NEXT SECTION hops of a cycle that showed the
+ *   model a cycle message (Issue #1302, see [NextSectionOfferCount]; every such ending since Issue
+ *   #1413). `null` on a cycle with no message (an agent-creation failure, a breaker skip), and when
+ *   the count failed — see [nextSectionOffersFailed]. Its skipped trains also feed the next cycle
+ *   message's skipped-trains note (Issue #1413), never the cycle history.
+ *   [DefaultDispatcherRunRecorder] sums it into
  *   [DispatcherRunSnapshot.skippedNextSectionOffers] and [DispatcherRunSnapshot.offeredNextSectionHops].
  * @param nextSectionOffersFailed Whether this cycle's NEXT SECTION count was attempted and threw
  *   ([KoogAgentPlanAdapter], which logs a WARN there). `true` only in that one case: an attempt
  *   that succeeded carries [nextSectionOffers] instead, and a cycle that never attempted a count
- *   (every fallback-counting ending) stays `false` with a `null` [nextSectionOffers]
+ *   (a cycle with no message) stays `false` with a `null` [nextSectionOffers]
  *   — *not measured*, not failed. [DefaultDispatcherRunRecorder] counts the failed attempts into
  *   a run-level counter, and **one failure drops the run's whole offer group**
  *   ([DispatcherRunSnapshot.skippedNextSectionOffers] through

@@ -17,7 +17,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
-import cz.vutbr.fit.interlockSim.dispatcher.planner.LatestObservationReader
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerTickListener
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
@@ -152,12 +151,7 @@ class AgentLoopDriver(
 	 * outcome reported during this cycle's `plan()`. When `null` (the default — a pure deterministic
 	 * planner such as [RuleBasedPlanAdapter]), every cycle is attributed
 	 * [ActionAuthor.RULE_BASED] — safe because a synchronous rule-based planner has no
-	 * internal LLM/fallback blend to distinguish.
-	 *
-	 * When non-null, this driver also installs a reader over its own [dispatchLoopSensorPort]
-	 * as [KoogAgentPlanAdapter.latestObservationReader] (Issue #1343), so the adapter's
-	 * fallback after a failed cycle decides on the latest record published through exactly
-	 * the port [runCycle] senses from.
+	 * internal LLM blend to distinguish.
 	 */
 	private val plannerTickSource: KoogAgentPlanAdapter? = null,
 	/**
@@ -280,7 +274,7 @@ class AgentLoopDriver(
 
 	init {
 		// The listener fires synchronously inside plannerTickSource.plan()'s suspend body — every
-		// call site (LLM actions, idle no-op, all-moving silent tick, both runFallback branches) runs
+		// call site (LLM actions, idle no-op, all-moving silent tick, every silent ending) runs
 		// inline in KoogAgentPlanAdapter.plan, not in a spawned coroutine — so lastTickOutcome is always
 		// fresh by the time plan() returns below in runCycle(). A throw from this listener (or
 		// from any other) is caught by CompositeTickListener and cannot fail the cycle (Issue #999).
@@ -290,11 +284,6 @@ class AgentLoopDriver(
 				onTickRecord?.invoke(record)
 			}
 		)
-		// Issue #1343: after a failed cycle (timeout, exception, agent-creation failure) the
-		// adapter's rule-based fallback decides on the latest record published through this
-		// driver's own sensor port, not on the cycle's stale observation. Reads only, never a
-		// capture (constraint C3 of the F1 paused-clock ruling).
-		plannerTickSource?.latestObservationReader = LatestObservationReader.fromPorts(dispatchLoopSensorPort)
 	}
 
 	private fun pauseUntilNextSnapshot() {
