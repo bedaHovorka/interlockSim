@@ -14,15 +14,18 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isNotNull
+import assertk.assertions.isSameInstanceAs
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -196,5 +199,33 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 		val probe = probeField.get(driver) as () -> Boolean
 
 		assertThat(probe(), "driver isSimActive probe before the first run").isFalse()
+	}
+
+	/**
+	 * Issue #1585: the wiring creates the context's [DispatcherRuntime] itself (the scoped instance, never a first
+	 * `get` from a host thread) and publishes it for the hosts; it is not started before a host runs the context.
+	 * The LLM arm and the lock-stepped rule-based arm both run the same runtime.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("the wiring creates and publishes the context's dispatcher runtime, not started (#1585)")
+	fun dispatcherRuntimeIsCreatedAndPublishedByTheWiring() {
+		val contexts =
+			listOf(
+				createShuntingLoopAIContext().tracked(),
+				createExampleContext(
+					get<ExampleRegistry>(),
+					get<SimulationContextFactory>(),
+					"createShuntingLoopExample",
+					ExampleNames.SHUNTING_LOOP,
+					"60"
+				).tracked()
+			)
+
+		for (context in contexts) {
+			val runtime = checkNotNull(context.scope.dispatcherRuntimeOrNull()) { "no runtime published" }
+			assertThat(runtime, "published runtime").isSameInstanceAs(context.scope.get<DispatcherRuntime>())
+			assertThat(runtime.isActive, "runtime flag before the run").isFalse()
+		}
 	}
 }

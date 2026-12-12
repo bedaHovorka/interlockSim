@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.RuleBasedEmissionStrategy
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionCandidateEnumerator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AffordanceAnnotator
@@ -24,6 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.TerminalFallbackGuard
 import cz.vutbr.fit.interlockSim.dispatcher.agents.TickRingBuffer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.WorkingMemory
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
@@ -207,8 +209,9 @@ class RuleBasedDispatcherDeterminismRunner {
 					decisionsApplied.acquireUninterruptibly()
 					applier.onControlStep()
 				}
-			loop.agentDriverAction = {
-				while (loop.isSimActive()) {
+			val runtime = DispatcherRuntime()
+			runtime.install {
+				while (runtime.isActive) {
 					// Only release the barrier when runTick() actually did work (returned a non-null
 					// TickRecord, meaning it posted a decision batch for THIS tick's signal). Releasing
 					// unconditionally — including on a SnapshotSignal.await() timeout, where nothing
@@ -223,7 +226,7 @@ class RuleBasedDispatcherDeterminismRunner {
 			}
 
 			context.setMainProcess(loop)
-			context.run()
+			runWithDispatcher(runtime) { context.run() }
 
 			RunResult(
 				trainsExited = loop.getTrainsExited(),

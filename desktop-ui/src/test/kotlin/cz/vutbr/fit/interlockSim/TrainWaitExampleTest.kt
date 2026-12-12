@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.TrainJourneyRecord
 import cz.vutbr.fit.interlockSim.sim.onRunAccountingEvent
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -87,7 +88,7 @@ class TrainWaitExampleTest : KoinTestBase() {
 		val context = build("createShuntingLoopExample", ExampleNames.SHUNTING_LOOP)
 		val openAtEnd = context.openAtEndTime()
 
-		context.run()
+		context.runWithItsDispatcher()
 
 		assertThat(context.metrics().runEndSummary().endTimeReached, name = "end time reached").isTrue()
 		assertThat(openAtEnd(), name = "open contentions at the end time").isNotNull().isEmpty()
@@ -111,7 +112,7 @@ class TrainWaitExampleTest : KoinTestBase() {
 	fun cervenyUjezdJourneysCarryTheWaitFigures() {
 		val context = build("createCervenyUjezdExample", ExampleNames.CERVENY_UJEZD)
 
-		context.run()
+		context.runWithItsDispatcher()
 
 		assertEveryJourneyHasTheWaitFigures(context)
 		val records: List<TrainJourneyRecord> = context.metrics().journeys()

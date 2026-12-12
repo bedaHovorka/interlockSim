@@ -19,9 +19,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
@@ -78,8 +80,9 @@ class RoutedReplayRuns(
 		val signal = DefaultSnapshotSignal()
 		val driver = recordingDriver(loop, pipeline, oldQueue, lockStep, perception, signal)
 		wireRecordingSteps(loop, perception, lockStep, applier, signal)
-		loop.agentDriverAction = recordingDriverAction(loop, pipeline, driver, lockStep)
-		return finishRecording(context, loop, capture, lockStep, recorder)
+		val runtime = DispatcherRuntime()
+		runtime.install(routed = pipeline, driverAction = recordingDriverAction(runtime, driver, lockStep))
+		return finishRecording(context, loop, capture, lockStep, recorder, runtime)
 	}
 
 	/** Replays [recording]: refused on a header mismatch, else re-simulated and compared. */
@@ -144,21 +147,15 @@ class RoutedReplayRuns(
 			}
 	}
 
-	/** The driver thread of a recorded run: one routing run around the dispatcher's cycles. */
+	/** The driver thread of a recorded run; [runtime] brackets it with one routing run. */
 	private fun recordingDriverAction(
-		loop: ShuntingLoop,
-		pipeline: RoutedPipeline,
+		runtime: DispatcherRuntime,
 		driver: AgentLoopDriver,
 		lockStep: RoutedLockStep
 	): suspend () -> Unit =
 		{
-			pipeline.start()
-			try {
-				while (loop.isSimActive()) {
-					if (driver.runCycle()) lockStep.cycleDone()
-				}
-			} finally {
-				pipeline.close()
+			while (runtime.isActive) {
+				if (driver.runCycle()) lockStep.cycleDone()
 			}
 		}
 
@@ -171,10 +168,11 @@ class RoutedReplayRuns(
 		loop: ShuntingLoop,
 		capture: CommandStreamCapture,
 		lockStep: RoutedLockStep,
-		recorder: DispatcherRunRecorder?
+		recorder: DispatcherRunRecorder?,
+		runtime: DispatcherRuntime
 	): CommandStreamRecording {
 		context.setMainProcess(loop)
-		context.run()
+		runWithDispatcher(runtime) { context.run() }
 		lockStep.end()
 		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
 		// Issue #1572 review: one captured-run read for all three figures - two volatile reads of `latest`

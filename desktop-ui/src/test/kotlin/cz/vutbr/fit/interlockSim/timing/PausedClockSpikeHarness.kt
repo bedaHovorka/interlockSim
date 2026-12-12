@@ -93,7 +93,7 @@ class PausedClockSpikeHarness private constructor(
 	 *
 	 * `snapshotSignal` is deliberately left null so a test can call
 	 * [DispatchTickLoop.runTick] exactly once from the test thread and observe that single tick,
-	 * instead of racing an `agentDriverAction` loop.
+	 * instead of racing a driver loop on a dispatcher thread.
 	 *
 	 * The loop is given a [DelegatingSimulationController] bound to [runner], mirroring production
 	 * (`ExampleRegistry.wireDispatcherAgent`): the driver must never call

@@ -28,9 +28,11 @@ import cz.vutbr.fit.interlockSim.di.interlockSimModule
 import cz.vutbr.fit.interlockSim.di.windowLayoutModule
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.AiSweepDriver
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGridException
@@ -40,6 +42,7 @@ import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.gui.Frame
+import cz.vutbr.fit.interlockSim.gui.RunRecipe
 import cz.vutbr.fit.interlockSim.sim.TextReporter
 import cz.vutbr.fit.interlockSim.sim.Verbosity
 import cz.vutbr.fit.interlockSim.sim.metrics.performanceLine
@@ -153,7 +156,7 @@ class Main {
 		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { }
 		context.addReportTypes(*ReportType.values())
 		return try {
-			context.run()
+			runWithDispatcher(context.scope.dispatcherRuntimeOrNull()) { context.run() }
 			RunOutcome.COMPLETED
 		} catch (e: EngineStalledException) {
 			logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
@@ -301,7 +304,8 @@ class Main {
 	): RunOutcome {
 		val earlyEnd =
 			try {
-				context.run(controller)
+				// Issue #1585: the dispatcher thread starts before the run and stops in a finally after it.
+				runWithDispatcher(context.scope.dispatcherRuntimeOrNull()) { context.run(controller) }
 				null
 			} catch (e: ProcessFailedException) {
 				logger.error(e) {
@@ -585,29 +589,14 @@ class Main {
 	 */
 	fun loadSimWithGui(args: Array<String>) {
 		try {
-			val rawContext = createContext(args)
-			val context: SimulationContext =
-				when (rawContext) {
-					// Defensive: createContext() currently always returns EditingContext via
-					// JvmEditingContextFactory, but if a future factory returns SimulationContext
-					// directly (mirroring the defensiveness in loadSim()), handle it gracefully.
-					is SimulationContext -> rawContext
-					is EditingContext ->
-						rawContext.use { editCtx ->
-							simulationContextFactory.createContext(editCtx)
-						}
-					else -> {
-						rawContext.close()
-						throw ContextCreationException(
-							"Unexpected context type: ${rawContext::class.java.name}"
-						)
-					}
-				}
-
-			context.addReportTypes(*ReportType.values())
-
+			val context = simulationContextOf(args)
 			val sourceFile = if (args.size > 1) File(args[1]).canonicalFile else null
-			showContextInGui(context, sourceFile, runName = sourceFile?.let(DispatcherRunSummaries::fileRunName))
+			showContextInGui(
+				context,
+				sourceFile,
+				runName = sourceFile?.let(DispatcherRunSummaries::fileRunName),
+				recipe = { simulationContextOf(args) }
+			)
 		} catch (e: ContextCreationException) {
 			logger.error(e) { MSG_CONTEXT_CREATION_FAILED }
 		} catch (e: EmptyContextException) {
@@ -615,6 +604,30 @@ class Main {
 		} catch (e: Exception) {
 			logger.error(e) { "Simulation with GUI initialization failed" }
 		}
+	}
+
+	/** The simulation context of `simgui` [args], with every report type: its first run, or a later Start (R43). */
+	private fun simulationContextOf(args: Array<String>): SimulationContext {
+		val rawContext = createContext(args)
+		val context: SimulationContext =
+			when (rawContext) {
+				// Defensive: createContext() currently always returns EditingContext via
+				// JvmEditingContextFactory, but if a future factory returns SimulationContext
+				// directly (mirroring the defensiveness in loadSim()), handle it gracefully.
+				is SimulationContext -> rawContext
+				is EditingContext ->
+					rawContext.use { editCtx ->
+						simulationContextFactory.createContext(editCtx)
+					}
+				else -> {
+					rawContext.close()
+					throw ContextCreationException(
+						"Unexpected context type: ${rawContext::class.java.name}"
+					)
+				}
+			}
+		context.addReportTypes(*ReportType.values())
+		return context
 	}
 
 	/**
@@ -654,14 +667,17 @@ class Main {
 
 		try {
 			val simulationContextFactory = getKoin().get<SimulationContextFactory>()
-			val context = exampleFactory(simulationContextFactory, args)
-
-			context.addReportTypes(*ReportType.values())
+			// Issue #1585 (R43): the same example with the same arguments, built again for a Start after Stop.
+			val recipe =
+				RunRecipe {
+					exampleFactory(simulationContextFactory, args).also { it.addReportTypes(*ReportType.values()) }
+				}
+			val context = recipe.build()
 
 			// Reuse the same GUI launch path as loadSimWithGui (no sourceFile for examples).
 			// LLM-driven examples get their own window title (Issue #839).
 			val appTitle = if (exampleRegistry.usesLlmDispatcher(name)) PROGRAM_LLM_FULL_NAME else null
-			showContextInGui(context, appTitle = appTitle, runName = name)
+			showContextInGui(context, appTitle = appTitle, runName = name, recipe = recipe)
 		} catch (e: ContextCreationException) {
 			logger.error(e) { "GUI example context creation failed" }
 		} catch (e: EmptyContextException) {
@@ -688,12 +704,14 @@ class Main {
 	 * @param appTitle Optional base window title; null keeps [Frame]'s default (Issue #839).
 	 * @param runName What the run JSON records as `example` (Issue #1328): the example name, or the
 	 *   XML file's [DispatcherRunSummaries.fileRunName]; null records none.
+	 * @param recipe Builds the context again for a Start after Stop (Issue #1585, owner ruling R43).
 	 */
 	private fun showContextInGui(
 		context: SimulationContext,
 		sourceFile: File? = null,
 		appTitle: String? = null,
-		runName: String? = null
+		runName: String? = null,
+		recipe: RunRecipe? = null
 	) {
 		javax.swing.SwingUtilities.invokeLater {
 			appTitle?.let { frame.appTitle = it }
@@ -702,7 +720,7 @@ class Main {
 			// File->Save uses that state to enter editing-only save flow.
 			sourceFile?.let { frame.title = it.name }
 			frame.isVisible = true
-			frame.startSimulation(runName)
+			frame.startSimulation(runName, recipe)
 		}
 	}
 }

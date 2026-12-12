@@ -332,7 +332,9 @@ class MenuBar : JMenuBar() {
 							return
 						}
 
-					startSimulationFromFile(getKoin().get<Frame>(), simContext, selectedFile)
+					startSimulationFromFile(getKoin().get<Frame>(), simContext, selectedFile) {
+						loadSimulationContext(selectedFile)
+					}
 				}
 			}.execute()
 		}
@@ -548,11 +550,13 @@ class MenuBar : JMenuBar() {
 internal fun startSimulationFromFile(
 	frame: Frame,
 	simContext: SimulationContext,
-	sourceFile: File
+	sourceFile: File,
+	// Issue #1585 (owner ruling R43): loads the file again for a Start after Stop.
+	recipe: RunRecipe? = null
 ) {
 	val runName = DispatcherRunSummaries.fileRunName(sourceFile)
 	frame.modificationTracker.markClean()
 	frame.modificationTracker.setCurrentFile(null)
 	frame.setContext(simContext)
-	frame.startSimulation(runName)
+	frame.startSimulation(runName, recipe)
 }

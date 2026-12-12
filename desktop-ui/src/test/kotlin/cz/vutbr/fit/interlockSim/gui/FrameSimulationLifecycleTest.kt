@@ -17,6 +17,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
 import cz.vutbr.fit.interlockSim.context.SimulationContext
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -124,6 +126,29 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			frame.stopSimulation()
 		}
 		context.close()
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a Start after Stop runs a fresh context built from the kept recipe (#1585 R43)")
+	fun startAfterStopRunsAFreshContextFromTheRecipe() {
+		val first = createMockShuntingContext()
+		val built = CopyOnWriteArrayList<SimulationContext>()
+		val recipe = RunRecipe { createMockShuntingContext().also { built += it } }
+		var secondRunContext: SimulationContext? = null
+
+		runOnEDT {
+			frame.setContext(first)
+			frame.startSimulation(null, recipe)
+			frame.stopSimulation()
+			frame.startSimulation()
+			secondRunContext = frame.simulationController.runner?.simulationContext
+			frame.stopSimulation()
+		}
+
+		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
+		assertThat(secondRunContext, name = "context of the second Start").isSameInstanceAs(built.single())
+		built.forEach { it.close() }
 	}
 
 	// ── Goal 9 SP5 suggestions, without the SC3 + SC4 recording (Issue #1454) ──

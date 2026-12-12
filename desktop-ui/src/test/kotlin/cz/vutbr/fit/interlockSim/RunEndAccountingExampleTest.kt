@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndSummary
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -86,7 +87,7 @@ class RunEndAccountingExampleTest : KoinTestBase() {
 		val context = build("createShuntingLoopExample", ExampleNames.SHUNTING_LOOP)
 		val loop = context.mainProcess as ShuntingLoop
 
-		context.run()
+		context.runWithItsDispatcher()
 
 		val s = context.summary()
 		assertShuntingLoopCounters(s, loop)
@@ -134,7 +135,7 @@ class RunEndAccountingExampleTest : KoinTestBase() {
 		val context = build("createCervenyUjezdExample", ExampleNames.CERVENY_UJEZD, CUTOFF_END_TIME)
 		val loop = context.mainProcess as ShuntingLoop
 
-		context.run()
+		context.runWithItsDispatcher()
 
 		val s = context.summary()
 		assertShuntingLoopCounters(s, loop)
@@ -156,7 +157,7 @@ class RunEndAccountingExampleTest : KoinTestBase() {
 		val context = build("createMultiTrainLoopExample", ExampleNames.MULTI_TRAIN_LOOP)
 		val loop = context.mainProcess as MultiTrainLoop
 
-		context.run()
+		context.runWithItsDispatcher()
 
 		val s = context.summary()
 		assertThat(s.trainsEntered, name = "trains entered").isEqualTo(loop.getTrainsEntered())
@@ -212,7 +213,7 @@ class RunEndAccountingExampleTest : KoinTestBase() {
 		loop.speedMultiplier = ThrottlingSimulationController.MAX_SPEED
 		context.scope.get<DelegatingSimulationController>().delegate = pacing
 
-		context.run(pacing)
+		context.runWithItsDispatcher(pacing)
 
 		val s = context.summary()
 		assertShuntingLoopCounters(s, loop)

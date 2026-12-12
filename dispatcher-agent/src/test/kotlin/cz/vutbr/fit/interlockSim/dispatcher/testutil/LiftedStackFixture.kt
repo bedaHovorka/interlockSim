@@ -15,9 +15,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
@@ -145,8 +147,9 @@ class LiftedStackFixture(
 				simTurn.acquireUninterruptibly()
 				applier.onControlStep()
 			}
-		loop.agentDriverAction = {
-			while (loop.isSimActive()) {
+		val runtime = DispatcherRuntime()
+		runtime.install {
+			while (runtime.isActive) {
 				if (driverTurn.tryAcquire(100, TimeUnit.MILLISECONDS)) {
 					try {
 						driver.runCycle()
@@ -159,7 +162,7 @@ class LiftedStackFixture(
 		}
 
 		context.setMainProcess(loop)
-		context.run()
+		runWithDispatcher(runtime) { context.run() }
 
 		return RunResult(driverCycleCount = driverCycleCount, loop = loop)
 	}

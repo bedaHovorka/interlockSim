@@ -29,7 +29,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
@@ -47,7 +49,8 @@ import org.junit.jupiter.api.Test
  * A GUI Stop and Start of an LLM example on the same context (Issue #1481, fix round 1, Copilot thread AsL31):
  * the routed pipeline and the applier live as long as the context, the run is started twice, and the second run
  * has a working dispatcher and nothing of the first. Wired as the LLM arm is, through the production run bracket
- * [withRoutingThread], with the rule-based planner (no model) and lock-step pacing ([RoutedLockStep]).
+ * (a [DispatcherRuntime] per run, Issue #1585, which brackets the driver with [withRoutingThread]), with the
+ * rule-based planner (no model) and lock-step pacing ([RoutedLockStep]).
  *
  * A loop cannot run twice (its process stays terminated), so the second run wires a fresh loop on the same
  * context; the pipeline and the applier, which production builds once per context, are shared by both runs.
@@ -186,14 +189,15 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 				applier.onControlStep()
 				lockStep.step(signal)
 			}
-		running.agentDriverAction =
-			withRoutingThread(pipeline) {
-				while (running.isSimActive()) {
-					if (driver.runCycle()) lockStep.cycleDone()
-				}
+		// Issue #1585: the runtime is single-use, so each run gets its own; the pipeline stays shared.
+		val runtime = DispatcherRuntime()
+		runtime.install(routed = pipeline) {
+			while (runtime.isActive) {
+				if (driver.runCycle()) lockStep.cycleDone()
 			}
+		}
 		context.setMainProcess(running)
-		context.run()
+		runWithDispatcher(runtime) { context.run() }
 	}
 
 	/** A batch in run 1's low-level queue after its last drain, and a cycle handed over after its routing stopped. */

@@ -21,7 +21,9 @@ import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
@@ -133,8 +135,9 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 						}
 					}
 				}
-			loop.agentDriverAction = {
-				while (loop.isSimActive()) {
+			val runtime = DispatcherRuntime()
+			runtime.install {
+				while (runtime.isActive) {
 					if (driverTurn.tryAcquire(100, TimeUnit.MILLISECONDS)) {
 						try {
 							driver.runCycle()
@@ -146,7 +149,7 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 			}
 
 			context.setMainProcess(loop)
-			context.run()
+			runWithDispatcher(runtime) { context.run() }
 
 			val observation = goldenTick.get()
 			assertThat(observation).isNotNull()

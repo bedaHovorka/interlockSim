@@ -649,6 +649,9 @@ class Frame internal constructor(
 		sound: Boolean
 	) = warningPresenter.show(warning, autoPause, sound)
 
+	/** The context each Start runs (Issue #1585, owner ruling R43): a fresh one after Stop. EDT only. */
+	private val freshContexts = FreshContextPerStart()
+
 	/**
 	 * Launch the simulation on a background thread via [SimulationController] (Issue #189).
 	 *
@@ -668,18 +671,28 @@ class Frame internal constructor(
 	 * example name for an example run, or the XML file's base name with its extension
 	 * was loaded from. `null` records no name.
 	 *
+	 * [recipe] builds the context again (Issue #1585, owner ruling R43): a Start after Stop of a context that has
+	 * run already runs a fresh context from the recipe kept at its first Start, never the used one (a kDisco
+	 * `Simulation` and the dispatcher runtime are single-use). `null` keeps no recipe.
+	 *
 	 * **Must be called from EDT.**
 	 */
-	fun startSimulation(runName: String? = null) {
+	fun startSimulation(
+		runName: String? = null,
+		recipe: RunRecipe? = null
+	) {
 		require(javax.swing.SwingUtilities.isEventDispatchThread()) {
 			"startSimulation must be called from EDT"
 		}
 
-		val context =
+		val shown =
 			currentSimulationContext ?: run {
 				logger.warn { "startSimulation called without a SimulationContext — ignoring" }
 				return
 			}
+		// Issue #1585 (R43): a context runs once; a Start after Stop shows and runs a fresh one.
+		val context = freshContexts.contextForStart(shown, recipe)
+		if (context !== shown) setContext(context)
 		runWiring.stageRunName(runName)
 
 		// Register collision warning listener BEFORE context.run() is called (Issue #616).

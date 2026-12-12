@@ -98,7 +98,7 @@ class MainGuiRunNameTest : KoinTestBase() {
 
 		main.runExampleGui(arrayOf("exampleGui", ExampleNames.CERVENY_UJEZD, "60"))
 
-		verify(timeout = GUARD_MS) { frame.startSimulation(ExampleNames.CERVENY_UJEZD) }
+		verify(timeout = GUARD_MS) { frame.startSimulation(ExampleNames.CERVENY_UJEZD, isNull(inverse = true)) }
 	}
 
 	@Test
@@ -109,7 +109,7 @@ class MainGuiRunNameTest : KoinTestBase() {
 
 		main.loadSimWithGui(arrayOf("simgui", xmlFile.path))
 
-		verify(timeout = GUARD_MS) { frame.startSimulation(XML_FILE_NAME) }
+		verify(timeout = GUARD_MS) { frame.startSimulation(XML_FILE_NAME, isNull(inverse = true)) }
 	}
 
 	@Test
@@ -119,7 +119,7 @@ class MainGuiRunNameTest : KoinTestBase() {
 
 		main.loadSimWithGui(arrayOf("simgui"))
 
-		verify(timeout = GUARD_MS) { frame.startSimulation(null) }
+		verify(timeout = GUARD_MS) { frame.startSimulation(null, isNull(inverse = true)) }
 	}
 
 	private fun overrideSimulationContextFactory() {
