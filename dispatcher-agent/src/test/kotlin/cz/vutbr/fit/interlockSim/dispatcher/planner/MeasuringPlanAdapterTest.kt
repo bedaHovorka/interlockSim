@@ -28,10 +28,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -69,11 +67,10 @@ class MeasuringPlanAdapterTest {
 
 	/**
 	 * Build a [MeasuringPlanAdapter] wrapping a [KoogAgentPlanAdapter] whose inner Koog agent
-	 * is provided by [koogAgent] and whose fallback dispatcher is [fallback].
+	 * is provided by [koogAgent] (no rule fallback since Issue #1413).
 	 */
 	private fun measuring(
 		koogAgent: KoogDispatchAgent,
-		fallback: Dispatcher,
 		inferenceTimeout: Duration = Duration.ofSeconds(30),
 		commandQueue: ActuatorCommandQueue = ActuatorCommandQueue(),
 		circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker()
@@ -85,7 +82,6 @@ class MeasuringPlanAdapterTest {
 			KoogAgentPlanAdapter(
 				agentFactory = agentFactory,
 				context = context,
-				fallbackDispatcher = fallback,
 				inferenceTimeout = inferenceTimeout,
 				commandQueue = commandQueue,
 				sinkHolder = SinkHolder(),
@@ -102,8 +98,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `ollamaSuccessCount starts at zero`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			assertThat(adapter.getMetricsSnapshot().ollamaSuccessCount).isZero()
 		}
@@ -111,8 +106,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `fallbackCount starts at zero`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			assertThat(adapter.getMetricsSnapshot().fallbackCount).isZero()
 		}
@@ -120,8 +114,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `totalCycles starts at zero`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			assertThat(adapter.getMetricsSnapshot().totalCycles).isZero()
 		}
@@ -129,8 +122,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `ollamaSuccessRate is 0 when no cycles have run`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			assertThat(adapter.getMetricsSnapshot().ollamaSuccessRate).isEqualTo(0.0)
 		}
@@ -145,8 +137,7 @@ class MeasuringPlanAdapterTest {
 		fun `non-empty LLM result increments ollamaSuccessCount`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }
 
@@ -158,8 +149,7 @@ class MeasuringPlanAdapterTest {
 		fun `multiple successful LLM cycles accumulate correctly`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			repeat(3) { runBlocking { adapter.plan(observation) } }
 
@@ -171,8 +161,7 @@ class MeasuringPlanAdapterTest {
 		fun `success rate is 1_0 when all cycles succeed`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			repeat(5) { runBlocking { adapter.plan(observation) } }
 
@@ -186,26 +175,23 @@ class MeasuringPlanAdapterTest {
 	@DisplayName("silent LLM cycle: LLM returns empty with no tool side effects")
 	inner class FallbackEmptyNoTools {
 		/**
-		 * The fallback oracle finds nothing actionable either, so the cycle is reported as
-		 * [TickOutcome.LLM_SILENT_NONACTIONABLE] — which the partition on [PlannerMetricsSnapshot]
-		 * scores as a fallback, exactly as the pre-Issue-#713 `EMPTY_NO_TOOLS` fallback-reason
-		 * counter did.
+		 * Issue #1413: with no oracle, the silent cycle is an empty plan, [TickOutcome.TIMEOUT_NOOP] —
+		 * which the partition on [PlannerMetricsSnapshot] scores on the fallback side (not an LLM
+		 * success), as the pre-Issue-#713 `EMPTY_NO_TOOLS` fallback-reason counter did.
 		 */
 		@Test
-		fun `increments fallbackCount under LLM_SILENT_NONACTIONABLE`() {
+		fun `increments fallbackCount under TIMEOUT_NOOP`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns emptyList()
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }
 
 			val snapshot = adapter.getMetricsSnapshot()
 			assertThat(snapshot.fallbackCount).isEqualTo(1L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_SILENT_NONACTIONABLE]).isEqualTo(1L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_SILENT_NONACTIONABLE]).isEqualTo(0L)
 			assertThat(snapshot.outcomeCounts[TickOutcome.RULE_FALLBACK]).isEqualTo(0L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.TIMEOUT_NOOP]).isEqualTo(0L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.TIMEOUT_NOOP]).isEqualTo(1L)
 			assertThat(snapshot.ollamaSuccessCount).isZero()
 		}
 	}
@@ -232,8 +218,7 @@ class MeasuringPlanAdapterTest {
 		fun `counts toward ollamaSuccessCount as LLM_NO_OP, not toward fallbackCount`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns emptyList()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(idleObservation) }
 
@@ -252,22 +237,20 @@ class MeasuringPlanAdapterTest {
 	@DisplayName("fallback TIMEOUT: LLM exceeds inference timeout")
 	inner class FallbackTimeout {
 		@Test
-		fun `increments fallbackCount under RULE_FALLBACK`() {
+		fun `increments fallbackCount under TIMEOUT_NOOP`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } coAnswers {
 				delay(500)
 				emptyList()
 			}
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback, inferenceTimeout = Duration.ofMillis(50))
+			val adapter = measuring(agent, inferenceTimeout = Duration.ofMillis(50))
 
 			runBlocking { adapter.plan(observation) }
 
 			val snapshot = adapter.getMetricsSnapshot()
 			assertThat(snapshot.fallbackCount).isEqualTo(1L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.RULE_FALLBACK]).isEqualTo(1L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_SILENT_NONACTIONABLE]).isEqualTo(0L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.TIMEOUT_NOOP]).isEqualTo(1L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.RULE_FALLBACK]).isEqualTo(0L)
 			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_ACTIONS]).isEqualTo(0L)
 			assertThat(snapshot.ollamaSuccessCount).isZero()
 		}
@@ -279,19 +262,17 @@ class MeasuringPlanAdapterTest {
 	@DisplayName("fallback EXCEPTION: LLM throws an unexpected exception")
 	inner class FallbackException {
 		@Test
-		fun `increments fallbackCount under RULE_FALLBACK on an LLM exception`() {
+		fun `increments fallbackCount under LLM_EXCEPTION`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } throws RuntimeException("Ollama unavailable")
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }
 
 			val snapshot = adapter.getMetricsSnapshot()
 			assertThat(snapshot.fallbackCount).isEqualTo(1L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.RULE_FALLBACK]).isEqualTo(1L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_EXCEPTION]).isEqualTo(0L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.RULE_FALLBACK]).isEqualTo(0L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_EXCEPTION]).isEqualTo(1L)
 			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_SILENT_NONACTIONABLE]).isEqualTo(0L)
 			assertThat(snapshot.ollamaSuccessCount).isZero()
 		}
@@ -312,9 +293,7 @@ class MeasuringPlanAdapterTest {
 				callCount++
 				if (callCount % 2 == 0) listOf(DispatchDecision.NoAction) else emptyList()
 			}
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback, commandQueue = commandQueue)
+			val adapter = measuring(agent, commandQueue = commandQueue)
 
 			repeat(4) { runBlocking { adapter.plan(observation) } }
 
@@ -332,24 +311,22 @@ class MeasuringPlanAdapterTest {
 			coEvery { agent.decideAsync(any()) } coAnswers {
 				callCount++
 				when (callCount) {
-					1 -> emptyList() // cycle 1, silent cycle -> LLM_SILENT_NONACTIONABLE
+					1 -> emptyList() // cycle 1, silent cycle -> TIMEOUT_NOOP (an empty plan, Issue #1413)
 					// cycle 2's initial attempt AND its bounded retry (Issue #1058) both fail, so the
-					// cycle as a whole still ends in RULE_FALLBACK rather than the retry masking it.
+					// cycle as a whole still ends in LLM_EXCEPTION rather than the retry masking it.
 					2, 3 -> throw RuntimeException("boom")
 					else -> listOf(DispatchDecision.NoAction) // cycle 3's initial attempt -> LLM_ACTIONS
 				}
 			}
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			repeat(3) { runBlocking { adapter.plan(observation) } }
 
 			val snapshot = adapter.getMetricsSnapshot()
-			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_SILENT_NONACTIONABLE]).isEqualTo(1L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.RULE_FALLBACK]).isEqualTo(1L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.TIMEOUT_NOOP]).isEqualTo(1L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_EXCEPTION]).isEqualTo(1L)
 			assertThat(snapshot.outcomeCounts[TickOutcome.LLM_ACTIONS]).isEqualTo(1L)
-			assertThat(snapshot.outcomeCounts[TickOutcome.TIMEOUT_NOOP]).isEqualTo(0L)
+			assertThat(snapshot.outcomeCounts[TickOutcome.RULE_FALLBACK]).isEqualTo(0L)
 			assertThat(snapshot.ollamaSuccessCount).isEqualTo(1L)
 		}
 	}
@@ -362,8 +339,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `capabilities isAsynchronous is true`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			assertThat(adapter.capabilities.isAsynchronous).isEqualTo(true)
 		}
@@ -371,20 +347,19 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `capabilities maxSpeedMultiplier matches AGENT_MAX_SPEED_MULTIPLIER`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			assertThat(adapter.capabilities.maxSpeedMultiplier)
 				.isEqualTo(PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER)
 		}
 
 		@Test
-		fun `capabilities name is KoogAgent+RuleBasedFallback`() {
+		fun `capabilities name is KoogAgent, with no rule fallback in it`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			assertThat(adapter.capabilities.name).isEqualTo(KoogAgentPlanAdapter.PLANNER_NAME)
+			assertThat(KoogAgentPlanAdapter.PLANNER_NAME).isEqualTo("KoogAgent")
 		}
 	}
 
@@ -401,9 +376,7 @@ class MeasuringPlanAdapterTest {
 				n++
 				if (n <= 3) listOf(DispatchDecision.NoAction) else emptyList()
 			}
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			repeat(5) { runBlocking { adapter.plan(observation) } }
 
@@ -426,9 +399,7 @@ class MeasuringPlanAdapterTest {
 				n++
 				if (n % 3 == 0) emptyList() else listOf(DispatchDecision.NoAction)
 			}
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			repeat(9) { runBlocking { adapter.plan(observation) } }
 
@@ -447,8 +418,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `does not throw with zero cycles recorded`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			adapter.logFinalSummary() // must not throw
 
@@ -461,9 +431,7 @@ class MeasuringPlanAdapterTest {
 		fun `does not throw with a cycle count not aligned to REPORT_EVERY_N_CYCLES`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			// 3 cycles — not a multiple of MeasuringPlanAdapter.REPORT_EVERY_N_CYCLES (10).
 			repeat(3) { runBlocking { adapter.plan(observation) } }
@@ -478,9 +446,7 @@ class MeasuringPlanAdapterTest {
 		fun `does not mutate counters when called multiple times`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }
 			adapter.logFinalSummary()
@@ -549,9 +515,7 @@ class MeasuringPlanAdapterTest {
 		fun `logFinalSummary emits a line labeled 'final summary'`() {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			repeat(2) { runBlocking { adapter.plan(observation) } }
 			adapter.logFinalSummary()
@@ -566,8 +530,7 @@ class MeasuringPlanAdapterTest {
 		@DisplayName("logFinalSummary with Failed(LLM_ABANDONED) emits prominent WARN banner (SP2c.8 #831)")
 		fun `logFinalSummary with Failed outcome emits WARN banner with tick number`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			adapter.logFinalSummary(
 				runOutcome = RunOutcome.Failed(FailureReason.LLM_ABANDONED),
@@ -584,8 +547,7 @@ class MeasuringPlanAdapterTest {
 		@DisplayName("logFinalSummary with Running outcome does NOT emit WARN banner")
 		fun `logFinalSummary with Running outcome emits no WARN failure banner`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			adapter.logFinalSummary(runOutcome = RunOutcome.Running)
 
@@ -605,14 +567,11 @@ class MeasuringPlanAdapterTest {
 				delay(500)
 				emptyList()
 			}
-			val fallback = mockk<Dispatcher>()
-			every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 			// failureThreshold = 1: a single timed-out cycle opens the breaker, so the summary
 			// line reports a non-trivial state rather than an always-CLOSED one.
 			val adapter =
 				measuring(
 					agent,
-					fallback,
 					Duration.ofMillis(50),
 					circuitBreaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
 				)
@@ -634,8 +593,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `logFinalSummary emits the #988 comparability note`() {
 			val agent = mockk<KoogDispatchAgent>()
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			adapter.logFinalSummary()
 
@@ -699,7 +657,7 @@ class MeasuringPlanAdapterTest {
 
 		@Test
 		fun `a fallback tick emits the fallback INFO line with the running figures`() {
-			val adapter = measuring(mockk<KoogDispatchAgent>(), mockk<Dispatcher>())
+			val adapter = measuring(mockk<KoogDispatchAgent>())
 
 			adapter.onTick(TickRecord(outcome = TickOutcome.RULE_FALLBACK, simTime = 5.0))
 
@@ -713,7 +671,7 @@ class MeasuringPlanAdapterTest {
 
 		@Test
 		fun `a plain success tick that is not a checkpoint logs nothing`() {
-			val adapter = measuring(mockk<KoogDispatchAgent>(), mockk<Dispatcher>())
+			val adapter = measuring(mockk<KoogDispatchAgent>())
 
 			// Cycle 1 of REPORT_EVERY_N_CYCLES=10 with a success outcome — the early-return path.
 			adapter.onTick(TickRecord(outcome = TickOutcome.LLM_ACTIONS, simTime = 1.0))
@@ -737,7 +695,7 @@ class MeasuringPlanAdapterTest {
 	inner class TickOutcomePartition {
 		@Test
 		fun `getMetricsSnapshot counts ticks by TickOutcome`() {
-			val adapter = measuring(mockk<KoogDispatchAgent>(), mockk<Dispatcher>())
+			val adapter = measuring(mockk<KoogDispatchAgent>())
 
 			adapter.onTick(TickRecord(outcome = TickOutcome.LLM_ACTIONS, simTime = 1.0))
 			adapter.onTick(TickRecord(outcome = TickOutcome.LLM_NO_OP, simTime = 2.0))
@@ -759,7 +717,7 @@ class MeasuringPlanAdapterTest {
 
 		@Test
 		fun `ollamaSuccessRate follows the documented outcome partition`() {
-			val adapter = measuring(mockk<KoogDispatchAgent>(), mockk<Dispatcher>())
+			val adapter = measuring(mockk<KoogDispatchAgent>())
 
 			// 2 successes, 2 fallbacks — LLM_SILENT_NONACTIONABLE is a fallback, not a success.
 			adapter.onTick(TickRecord(outcome = TickOutcome.LLM_ACTIONS, simTime = 1.0))
@@ -789,7 +747,7 @@ class MeasuringPlanAdapterTest {
 		 */
 		@Test
 		fun `onTick never throws for any TickOutcome, including at a periodic checkpoint`() {
-			val adapter = measuring(mockk<KoogDispatchAgent>(), mockk<Dispatcher>())
+			val adapter = measuring(mockk<KoogDispatchAgent>())
 
 			val oneOfEach =
 				TickOutcome.entries.mapIndexed { index, outcome ->
@@ -818,8 +776,7 @@ class MeasuringPlanAdapterTest {
 		fun `releaseAgent closes the cached Koog agent`() {
 			val agent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
 			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }
 			adapter.releaseAgent()
@@ -830,8 +787,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `releaseAgent is a no-op when no agent was created`() {
 			val agent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
-			val fallback = mockk<Dispatcher>()
-			val adapter = measuring(agent, fallback)
+			val adapter = measuring(agent)
 
 			adapter.releaseAgent()
 

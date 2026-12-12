@@ -32,7 +32,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * [ActionAuthor] key of [DispatcherRunSnapshot.actionsByAuthor] or a [SilentCycleCause] key -- or whose
  * author total is below the sum of that author's rows is [Violation.INCOMPLETE_COUNTERS]. The keys a file
  * must carry are pinned to the schema that introduced them ([CountedAutomatic.sinceSchema],
- * [AUTHOR_SINCE_SCHEMA]), so a file of the #1476 schema stays judgeable after a later schema adds a key.
+ * [AUTHOR_SINCE_SCHEMA], [SilentCycleCause.sinceSchema]), so a file of the #1476 schema stays judgeable after a later schema adds a key.
  *
  * ## Scope: the rule judges LLM and scripted runs
  *
@@ -48,9 +48,12 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  *
  * - The counter key names of C1-C15: [CountedAutomatic] for the rows without an action path, the
  *   [cz.vutbr.fit.interlockSim.command.ActionAuthor] names for the rest.
- * - Whether `LLM_EXCEPTION` and the open-breaker skip become silent-cycle causes after #1413: **decided in
- *   #1413.** Until #1413 both run the rule fallback, so their cycles are counted under `RULE_FALLBACK`
- *   (C8) and are not silent. #1413 adds the causes to [SilentCycleCause] if its cycles become silent.
+ * - Whether `LLM_EXCEPTION` and the open-breaker skip become silent-cycle causes: **decided in #1413**
+ *   (traffic-simulation-expert ruling, option A). #1413 removed the rule fallback from the LLM runtime, so
+ *   both are silent cycles now, each under its own cause: [SilentCycleCause.EXCEPTION] (from
+ *   `ticksByOutcome[LLM_EXCEPTION]`, which also holds an agent-creation failure) and
+ *   [SilentCycleCause.BREAKER_OPEN] (from `timeoutNoOpByCause[CIRCUIT_OPEN]`). Both keys are required from
+ *   schema 25 on ([SilentCycleCause.sinceSchema]), so an older file stays judgeable.
  * - The cycle-outcome key of a timed-out cycle that already posted an emergency command (ADR part 1 §3.2):
  *   `TIMEOUT_WITH_EMERGENCY` in [DispatcherRunSnapshot.ticksByOutcome], never `TIMEOUT_NOOP` with
  *   `DEADLINE_MISS` and never a [SilentCycleCause]; its emergency commands count under `LLM`. The table
@@ -149,8 +152,15 @@ object CleanRunRule {
 			.keys
 			.mapTo(mutableSetOf()) { it.name }
 
-	/** The [SilentCycleCause] keys a file of the #1476 schema or later must carry in `silentCyclesByCause`. */
-	private val requiredSilentCycleCauseKeys: Set<String> = SilentCycleCause.entries.map { it.name }.toSet()
+	/**
+	 * The [SilentCycleCause] keys a file of [schemaVersion] must carry in `silentCyclesByCause`, each from its
+	 * [SilentCycleCause.sinceSchema] (Issue #1413): a schema-24 file without `EXCEPTION` and `BREAKER_OPEN` is
+	 * still judged, a schema-25 file without them is incomplete.
+	 */
+	internal fun requiredSilentCycleCauseKeys(schemaVersion: Int): Set<String> =
+		SilentCycleCause.entries
+			.filter { it.sinceSchema <= schemaVersion }
+			.mapTo(mutableSetOf()) { it.name }
 
 	/**
 	 * Whether [snapshot], a file of the #1476 schema or later with a `countedAutomatics` map, lacks a key its
@@ -166,7 +176,7 @@ object CleanRunRule {
 			!counted.keys.containsAll(requiredCountedAutomaticKeys(schema)) ||
 				!snapshot.actionsByAuthor.keys.containsAll(requiredAuthorKeys(schema)) ||
 				silent == null ||
-				!silent.keys.containsAll(requiredSilentCycleCauseKeys)
+				!silent.keys.containsAll(requiredSilentCycleCauseKeys(schema))
 		val authorBelowRows =
 			CountedAutomatic.entries
 				.groupBy { it.author.name }

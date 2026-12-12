@@ -37,9 +37,10 @@ fun DispatchLoopSnapshot.toDispatchObservation(): DispatchObservation =
 	)
 
 /**
- * Reads the dispatch state the simulation thread published most recently, for the rule-based
- * fallback that runs after a failed LLM cycle (Issue #1343, see
- * [KoogAgentPlanAdapter.latestObservationReader]).
+ * Reads the dispatch state the simulation thread published most recently (Issue #1343). It was
+ * written for the rule-based fallback after a failed LLM cycle; Issue #1413 removed that fallback,
+ * so no production path installs a reader today. It stays as the read-only, capture-free seam for
+ * a consumer that needs the latest published state off the simulation thread.
  *
  * A read never requests or awaits a sim-thread capture — constraint C3 of the F1 paused-clock
  * ruling (`docs/GOAL_10_SP2C26_F1_PAUSED_CLOCK_RULING.md`). It only reads references the

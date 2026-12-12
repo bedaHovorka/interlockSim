@@ -191,7 +191,9 @@ class CleanRunRuleTest {
 				SilentCycleCause.TIMEOUT.name to 2L,
 				SilentCycleCause.THINKING_TRUNCATED.name to 0L,
 				SilentCycleCause.EMPTY_PLAN.name to 2L,
-				SilentCycleCause.NO_OP.name to 3L
+				SilentCycleCause.NO_OP.name to 3L,
+				SilentCycleCause.EXCEPTION.name to 0L,
+				SilentCycleCause.BREAKER_OPEN.name to 0L
 			)
 		)
 	}
@@ -324,6 +326,69 @@ class CleanRunRuleTest {
 			.isEqualTo(ActionAuthor.entries.map { it.name }.toSet())
 		assertThat(CleanRunRule.requiredCountedAutomaticKeys(SCHEMA_BEFORE_1476)).isEmpty()
 		assertThat(CleanRunRule.requiredAuthorKeys(SCHEMA_BEFORE_1476)).isEmpty()
+	}
+
+	@Test
+	fun `exception and open-breaker cycles are silent and count under their own causes`() {
+		// Issue #1413 (O3 ruling A): after the fallback is gone an LLM exception and an open-breaker skip are silent
+		// cycles, each under its own cause, so a run JSON tells a failed model from a held-back one.
+		val recorder = llmRun()
+		recorder.onTick(TickRecord(TickOutcome.LLM_EXCEPTION, 10.0))
+		recorder.onTick(TickRecord(TickOutcome.LLM_EXCEPTION, 11.0))
+		recorder.onTick(TickRecord(TickOutcome.TIMEOUT_NOOP, 12.0, timeoutNoOpCause = TimeoutNoOpCause.CIRCUIT_OPEN))
+		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.silentCyclesByCause).isEqualTo(
+			mapOf(
+				SilentCycleCause.TIMEOUT.name to 0L,
+				SilentCycleCause.THINKING_TRUNCATED.name to 0L,
+				SilentCycleCause.EMPTY_PLAN.name to 0L,
+				SilentCycleCause.NO_OP.name to 0L,
+				SilentCycleCause.EXCEPTION.name to 2L,
+				SilentCycleCause.BREAKER_OPEN.name to 1L
+			)
+		)
+		assertThat(CleanRunRule.violations(snapshot)).isEmpty()
+	}
+
+	@Test
+	fun `a schema-24 file without the two causes of 1413 can still be judged`() {
+		val complete = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
+		val schema24 =
+			complete.copy(
+				schemaVersion = SCHEMA_BEFORE_1413,
+				silentCyclesByCause =
+					complete.silentCyclesByCause
+						?.minus(SilentCycleCause.EXCEPTION.name)
+						?.minus(SilentCycleCause.BREAKER_OPEN.name)
+			)
+
+		assertThat(CleanRunRule.violations(schema24)).isEmpty()
+	}
+
+	@ParameterizedTest(name = "a schema-25 file without {0} is incomplete")
+	@EnumSource(SilentCycleCause::class, names = ["EXCEPTION", "BREAKER_OPEN"])
+	fun `a schema-25 file without a cause of 1413 is incomplete`(cause: SilentCycleCause) {
+		val complete = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
+		val snapshot =
+			complete.copy(
+				schemaVersion = SCHEMA_OF_1413,
+				silentCyclesByCause = complete.silentCyclesByCause?.minus(cause.name)
+			)
+
+		assertThat(CleanRunRule.violations(snapshot)).containsExactly(CleanRunRule.Violation.INCOMPLETE_COUNTERS)
+	}
+
+	@Test
+	fun `each silent-cycle cause is required from the schema that introduced it`() {
+		assertThat(CleanRunRule.requiredSilentCycleCauseKeys(SCHEMA_BEFORE_1413)).isEqualTo(
+			setOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP")
+		)
+		assertThat(CleanRunRule.requiredSilentCycleCauseKeys(SCHEMA_OF_1413))
+			.isEqualTo(SilentCycleCause.entries.map { it.name }.toSet())
+		assertThat(SilentCycleCause.EXCEPTION.sinceSchema).isEqualTo(SCHEMA_OF_1413)
+		assertThat(SilentCycleCause.BREAKER_OPEN.sinceSchema).isEqualTo(SCHEMA_OF_1413)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1413)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -474,5 +539,7 @@ class CleanRunRuleTest {
 		const val SCRIPT = "perfect-dispatcher"
 		const val SCHEMA_BEFORE_1476 = 16
 		const val SCHEMA_OF_1476 = 17
+		const val SCHEMA_BEFORE_1413 = 24
+		const val SCHEMA_OF_1413 = 25
 	}
 }

@@ -823,7 +823,7 @@ The code check changed five starting rows:
 
 `cancel_route` on an exited train is refused today with `UNKNOWN_TRAIN` (`CancelRouteTool`), not with
 `TRAIN_ALREADY_EXITED`. Silent cycles cost nothing only after #1413. Until then a silence runs the rule fallback
-(C8).
+(C8). **Done in #1413:** the fallback is gone and a silence is free.
 
 ---
 
@@ -853,6 +853,8 @@ cycle goes under exactly one cause.
 | cut by the `num_predict` cap (`done_reason=length`) | `TickOutcome.TIMEOUT_NOOP` with `TimeoutNoOpCause.THINKING_TRUNCATED` (new value, #1342) |
 | empty plan | `TimeoutNoOpCause.EMPTY_UNPARSEABLE` and `UNREPAIRABLE_OUTPUT`; `TickOutcome.LLM_SILENT_ALL_MOVING` and `LLM_SILENT_NONACTIONABLE` |
 | `no_op` | `TickOutcome.LLM_NO_OP` |
+| exception (#1413, O3) | `TickOutcome.LLM_EXCEPTION` (also an agent-creation failure) |
+| open-breaker skip (#1413, O3) | `TickOutcome.TIMEOUT_NOOP` with `TimeoutNoOpCause.CIRCUIT_OPEN` (new value, #1413) |
 
 `THINKING_TRUNCATED` is a sub-cause of `TIMEOUT_NOOP`, as #1342 rules, and is never counted twice. This keeps the
 rule above correct as worded. A cut cycle that already emitted a command is not silent: those commands are `LLM`
@@ -862,6 +864,11 @@ emergency queue keeps it when the routing batch is dropped, and it commits at it
 So **until #1413 a silence is not free.** It breaks a clean run through C8. So do three consecutive failures: each
 calls `LlmCircuitBreaker.recordFailure`, and the open breaker skips to `runFallback`. The next cycle after a silent
 one names the skipped trains (#1413).
+
+**Update (#1413).** `runFallback` is removed. A timeout is `TIMEOUT_NOOP` / `DEADLINE_MISS`, an exception or an
+agent-creation failure `LLM_EXCEPTION`, a silent answer on a busy station `TIMEOUT_NOOP` / `EMPTY_UNPARSEABLE` (an
+empty plan; `LLM_SILENT_NONACTIONABLE` keeps no producer), and an open-breaker skip `TIMEOUT_NOOP` / `CIRCUIT_OPEN`.
+The two new causes are required in `silentCyclesByCause` from schema 25 on (`SilentCycleCause.sinceSchema`).
 
 **Counting rules for #1476:**
 - The predicate reads one map. #1476 writes the counts of C1–C6 and C13–C14 into `actionsByAuthor`. These acts do
@@ -1022,13 +1029,15 @@ All named tests belong to other leaves; this section adds no code.
   - #1440 (SP6 proof) checks "E2 leaves no residue" with the per-block check of §1b.6 and `phantomReleaseCount == 0`.
     A defect it finds is filed at that replan.
 - **O3 — #1476:** whether `LLM_EXCEPTION` and the open-breaker skip get their own silent-cycle causes after #1413.
+  **Decided in #1413** (traffic-simulation-expert ruling 2026-12-12, option A): `SilentCycleCause.EXCEPTION` and
+  `SilentCycleCause.BREAKER_OPEN`, the skip being `TIMEOUT_NOOP` with the new `TimeoutNoOpCause.CIRCUIT_OPEN`.
   Also the counter key names for C1–C15. #1413 removes the breaker → `runFallback` branch, so after it an open
   breaker gives only silent cycles. Also the cycle-outcome key of a timed-out cycle that posted an emergency
   command (not `TIMEOUT_NOOP` / `DEADLINE_MISS`).
 - **O4 — #1476 / #1485:** the end cause of the live conflict auto-pause. A headless pause that never resumes would
   otherwise fire trigger 1. Also for #1485: the idle-work predicate counts a held train with no route as
   actionable work, so a hold that never clears still ends the run (#1486 §2.5).
-- **O5 — #1413:** fix the stale `ShuntingLoop.approveQueuedTrain` comment.
+- **O5 — #1413:** fix the stale `ShuntingLoop.approveQueuedTrain` comment. **Done in #1413.**
 - **O6 — #1249:** the YOUR ROUTES block shows the remaining time per route (`expires_in_s` does not occur in
   `:dispatcher-agent` main code today), including the routes of queued and exited owners.
 
@@ -1471,9 +1480,19 @@ it arrives, and is refused with `STALE_SNAPSHOT` when D−N > K (requirement 1).
 >   and V2 `set_route` (#1480).
 > - Any further change to V1 behaviour needs its own amendment line here and its own measurement round.
 
+> **Amendment (2026-12-12, #1413; agent-architect 2026-12-08, traffic-simulation-expert ruling 2026-12-12).**
+> V1 changes for the model in two ways. (1) The rule fallback is gone from the LLM runtime: `KoogAgentPlanAdapter`
+> holds no `Dispatcher`, so a timeout, an exception, an empty answer on a busy station and an open-breaker skip are
+> silent cycles that act on nothing, and their trains wait at STOP. (2) The next cycle message carries the
+> skipped-trains note (`SkippedTrainsNote`, on `CycleHistory`): the trains whose NEXT SECTION was offered and that got
+> no command, sorted by id, at most 5 lines then "and n more", and the count of cycles in a row without any command.
+> It states no cause and never names the idle bound. No tool schema, system-prompt or tool-reply text changes.
+> Measurement round: the SP6 campaign (`cervenyUjezdAI`, #1440). V1 runs before and after #1413 are not comparable on
+> anything the fallback did (`RULE_FALLBACK`, `LLM_SILENT_NONACTIONABLE`, trains admitted or routed by it).
+
 **`KoogAgentPlanAdapter`.**
 - Today `plan` returns `List<DispatchDecision>`. On the LLM path the list is always empty, because the tools emit
-  through `SinkHolder`. After `runFallback` it holds the rule-based decisions.
+  through `SinkHolder`. Since #1413 there is no `runFallback`, so no ending returns rule-based decisions.
 - After #1413 and #1481 the adapter produces **one high-level batch per cycle**. Tools append to the batch, and
   the adapter posts it once at the end of the cycle. A timed-out cycle drops its batch. Emergency commands it
   already posted stay in the emergency queue and commit (§2.6, ADR part 1 §3.2).

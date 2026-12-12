@@ -88,6 +88,13 @@ class CycleHistory(
 
 	private val entries: ArrayDeque<Entry> = ArrayDeque()
 
+	/**
+	 * The skipped-trains note of the next cycle message (Issue #1413). It rides on this per-context history because
+	 * its writer (`KoogAgentPlanAdapter`) and its reader (`KoogDispatchAgentImpl`) already share it; unlike the
+	 * history block it renders whatever [capacity] is.
+	 */
+	val skippedTrainsNote: SkippedTrainsNote = SkippedTrainsNote()
+
 	/** Appends one cycle, dropping the oldest when [capacity] is reached. No-op when disabled. */
 	fun record(
 		simTime: Double,

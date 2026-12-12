@@ -25,10 +25,8 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
@@ -66,7 +64,6 @@ class CompositeTickListenerTest {
 
 	private fun koogAdapter(
 		koogAgent: KoogDispatchAgent,
-		fallback: Dispatcher,
 		inferenceTimeout: Duration = Duration.ofSeconds(30),
 		cycleHistory: CycleHistory = CycleHistory(capacity = 0)
 	): KoogAgentPlanAdapter {
@@ -76,7 +73,6 @@ class CompositeTickListenerTest {
 		return KoogAgentPlanAdapter(
 			agentFactory,
 			context,
-			fallback,
 			inferenceTimeout,
 			ActuatorCommandQueue(),
 			SinkHolder(),
@@ -89,8 +85,7 @@ class CompositeTickListenerTest {
 	fun `two listeners on one adapter both receive every tick`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		val adapter = koogAdapter(koogAgent, fallback)
+		val adapter = koogAdapter(koogAgent)
 
 		val seenByA = mutableListOf<TickOutcome>()
 		val seenByB = mutableListOf<TickOutcome>()
@@ -111,8 +106,7 @@ class CompositeTickListenerTest {
 	fun `a listener registered before AgentLoopDriver still receives ticks`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		val adapter = koogAdapter(koogAgent, fallback)
+		val adapter = koogAdapter(koogAgent)
 
 		val seenByEarly = mutableListOf<TickOutcome>()
 		// Registered BEFORE AgentLoopDriver is constructed — this is the production wiring
@@ -169,9 +163,8 @@ class CompositeTickListenerTest {
 	fun `a throwing listener cannot break plan`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
 		val history = CycleHistory(capacity = 5)
-		val adapter = koogAdapter(koogAgent, fallback, cycleHistory = history)
+		val adapter = koogAdapter(koogAgent, cycleHistory = history)
 
 		val seenAfter = mutableListOf<TickOutcome>()
 		adapter.addTickListener(PlannerTickListener { error("listener failure") })
@@ -181,6 +174,5 @@ class CompositeTickListenerTest {
 
 		assertThat(history.snapshot().map { it.outcome }).isEqualTo(listOf(TickOutcome.LLM_ACTIONS))
 		assertThat(seenAfter).isEqualTo(listOf(TickOutcome.LLM_ACTIONS))
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 }

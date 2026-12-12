@@ -145,7 +145,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 24
+	const val SCHEMA_VERSION: Int = 25
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -185,7 +185,8 @@ object RunRecordJsonWriter {
 		)
 
 	/** The `SilentCycleCause` names, as `silentCyclesByCause` spells them; held to the enum like [AUTHOR_KEYS]. */
-	val SILENT_CYCLE_CAUSE_KEYS: List<String> = listOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP")
+	val SILENT_CYCLE_CAUSE_KEYS: List<String> =
+		listOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP", "EXCEPTION", "BREAKER_OPEN")
 
 	/**
 	 * The `GEOMETRICALLY_IMPOSSIBLE/<reason>` reason of a geometric denial built without a [GeometricReason]
