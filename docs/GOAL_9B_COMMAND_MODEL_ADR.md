@@ -749,8 +749,9 @@ changes and are not listed here.
   S may have been cancelled or replaced during the hold. When S showed a proceed aspect at install, the end
   clears S again from the route set now (`HoldWorld.reclearForRoute`). S gets an aspect only when the train holds
   a reserved path that starts at S (`TrainNavigationService.findReservedPathForTrain`). The aspect is the one
-  the route-start rule gives that path: the facing test `semaphoreFacesNextBlockOrOpen`, then
-  `configureSemaphoreSignal` for the path's first block. The actuator's attributed `setSignalAspect` records it
+  route setting gives a signal inside a route: the one shared rule `clearSemaphoreForRoute` (#1578: the strict
+  facing test `semaphoreFacesTravelInto`, then `configureSemaphoreSignal` for the path's first block), a new
+  clearing of S, never the remembered aspect. The actuator's attributed `setSignalAspect` records it
   as cleared for the train. This happens only while S is still the train's hold signal (`Train.nextSemaphore()`).
   A train that has passed S can still hold a path from S, because it occupies the blocks beyond, so S is not
   cleared behind its head. With no such path S stays at STOP (logged at WARN) until a route is set through it or
