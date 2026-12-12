@@ -36,10 +36,11 @@ import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
  */
 object PrahaPeakTimetable {
 	/**
-	 * Revision of the train list (Issue #1590). Whoever changes a train bumps it, together with the
-	 * fingerprint `PrahaPeakTimetableDataTest` pins, so a revision always names one train list.
+	 * Revision of the train list and its named [Level]s (Issue #1590; Issue #1643: one revision covers the rows and
+	 * the levels). Whoever changes a train or the train list of a level bumps it, together with the fingerprint
+	 * `PrahaPeakTimetableDataTest` pins, so a revision always names one train list and one set of levels.
 	 */
-	const val REVISION: Int = 1
+	const val REVISION: Int = 2
 
 	/** Length of every train in meters (simplification: one train length). */
 	const val TRAIN_LENGTH: Double = 40.0
@@ -233,6 +234,38 @@ object PrahaPeakTimetable {
 			PlannedTrain(23, "R41", Category.R, Kind.TURNAROUND, 55, 15, N_LIB_2, S_VIN_2, "k4", TimeBasis.ESTIMATE),
 			PlannedTrain(24, "R21", Category.R, Kind.TURNAROUND, 26, 20, N_VYS_1, S_VRS_3, "k6", TimeBasis.ESTIMATE)
 		)
+
+	/**
+	 * A named traffic level of the timetable (Issue #1643; owner ruling R46): a subset of [trains], by train number,
+	 * over the same rows. No planned time, InOut, station track, category or dwell differs from the peak; the arrival
+	 * disturbance of a level is drawn as for the peak ([PlannedEntries.ofLevel]).
+	 *
+	 * @property trainNumbers the [PlannedTrain.number]s of the level; `null` for every train
+	 */
+	enum class Level(
+		private val numbers: Set<Int>?
+	) {
+		/** The full peak hour: all 24 trains. */
+		PEAK(null),
+
+		/**
+		 * The level directly below the peak (Issue #1643; R46; since the owner decision of 2026-12-12 the thinner
+		 * timetable of R12 and the exit level of #1593 and #1448): the ten trains with a sourced time (1-7, 10, 11,
+		 * 12), both S7 trains (8, 9) and four estimate turnarounds (13, 16, 18, 23), the list of the
+		 * railway-civil-engineer. Every entry InOut of the peak keeps an entry (9 from the north, 7 from the south),
+		 * at most 4 trains are present at once, and `k2` and `k9` are unused.
+		 */
+		LEVEL_16(setOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 18, 23));
+
+		/** The train numbers of the level. */
+		val trainNumbers: Set<Int> get() = numbers ?: trains.map { it.number }.toSet()
+
+		/** The rows of the level, in [PlannedTrain.number] order. */
+		val trains: List<PlannedTrain> get() = PrahaPeakTimetable.trains.filter { numbers == null || it.number in numbers }
+
+		/** The longest planned dwell of the level in seconds: the term of its idle bound. */
+		val longestPlannedDwellSeconds: Double get() = trains.maxOf { it.dwellSeconds }
+	}
 
 	/** The trains as [MultiTrainLoop.TrainSpec]s in arrival order. */
 	fun trainSpecs(): List<MultiTrainLoop.TrainSpec> = trains.sortedBy { it.arrivalSecond }.map { it.toTrainSpec() }

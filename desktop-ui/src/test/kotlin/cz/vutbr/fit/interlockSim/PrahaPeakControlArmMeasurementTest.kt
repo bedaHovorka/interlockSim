@@ -58,6 +58,9 @@ import kotlin.math.ceil
  * - the expiry counts, the longest own-exit wait against 96 s, the station-track deviations;
  * - the exit-bar figures (half of the fewest own-InOut exits over the naturally completed runs, rounded up).
  *
+ * Issue #1643 measures the 16-train level ([PrahaPeakTimetable.Level.LEVEL_16], example `prahaHlavniNadraziLevel16`)
+ * the same way, in its own test method; its report goes to `build/reports/peak-control-arm/level16-measurements.md`.
+ *
  * The report goes to the console and to `build/reports/peak-control-arm/measurements.md`. The only assertion is
  * that each run produced a run JSON and a probe record: the figures are findings for the traffic-simulation-expert
  * ruling on #1591, not a gate.
@@ -83,6 +86,16 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			)
 		}
 
+	/** A measured traffic level: its example, its trains and its traffic for a seed and a disturbance. */
+	private data class MeasuredLevel(
+		val title: String,
+		val example: String,
+		val trains: Int,
+		val longestPlannedDwellSeconds: Double,
+		val reportFile: String,
+		val traffic: (Long, ArrivalDisturbance) -> ExampleRegistry.LoopTraffic
+	)
+
 	/** One measured run. */
 	private data class Measured(
 		val label: String,
@@ -96,14 +109,15 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 
 	private fun measure(
 		root: Path,
-		seed: Long?
+		seed: Long?,
+		level: MeasuredLevel
 	): Measured {
 		val label = if (seed == null) "no disturbance" else "seed $seed"
 		// One runs root for every run of the test: the DispatcherRunConfig singleton reads it once per Koin start.
 		val runsRoot = Files.createDirectories(root.resolve("runs"))
 		val seen = DefaultRunSnapshotStore(runsRoot).readAll(runsRoot).map { it.runId }.toSet()
 		val disturbance = if (seed == null) ArrivalDisturbance.None else ArrivalDisturbance.Normal(seed)
-		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK
+		val example = level.example
 		val probe = PrahaPeakControlRunProbe()
 		val capture = PrahaPeakControlRunProbe.StallLogCapture(probe)
 		currentProbe = probe
@@ -118,7 +132,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 					get(),
 					arrayOf("example", example, PEAK_HORIZON),
 					BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH,
-					prahaPeakTraffic(seed ?: 0L, disturbance)
+					level.traffic(seed ?: 0L, disturbance)
 				) as DefaultSimulationContext
 			loop = context.mainProcess as ShuntingLoop
 			probe.attach(loop)
@@ -149,24 +163,39 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 	@Timeout(value = 3600, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	fun `measure the peak control arm`(
 		@TempDir root: Path
+	) = measureLevel(root, PEAK)
+
+	/** Issue #1643: the same measurement on the 16-train level. */
+	@Test
+	@Timeout(value = 3600, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `measure the level-16 control arm`(
+		@TempDir root: Path
+	) = measureLevel(root, LEVEL_16)
+
+	private fun measureLevel(
+		root: Path,
+		level: MeasuredLevel
 	) {
-		val runs = (listOf<Long?>(null) + SEEDS).map { measure(root, it) }
-		val report = report(runs)
+		val runs = (listOf<Long?>(null) + SEEDS).map { measure(root, it, level) }
+		val report = report(runs, level)
 		println(report)
-		val out = File("build/reports/peak-control-arm/measurements.md")
+		val out = File(level.reportFile)
 		out.parentFile.mkdirs()
 		out.writeText(report)
 		runs.forEach {
-			assertThat(it.snapshot.example, name = "${it.label}: example").isEqualTo(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK)
+			assertThat(it.snapshot.example, name = "${it.label}: example").isEqualTo(level.example)
 			assertThat(it.probe.planTicks.size, name = "${it.label}: planner calls seen").isGreaterThan(0)
 		}
 	}
 
 	@Suppress("LongMethod", "CyclomaticComplexMethod")
-	private fun report(runs: List<Measured>): String =
+	private fun report(
+		runs: List<Measured>,
+		level: MeasuredLevel
+	): String =
 		buildString {
-			val trains = PrahaPeakTimetable.trains.size.toLong()
-			appendLine("# Praha peak control arm (#1591): measurement")
+			val trains = level.trains.toLong()
+			appendLine("# ${level.title}: measurement")
 			appendLine()
 			appendLine("Horizon $PEAK_HORIZON s; ${runs.size} runs (no disturbance + seeds ${SEEDS.first()}..${SEEDS.last()}).")
 			appendLine()
@@ -283,7 +312,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			appendLine()
 			appendLine("## Idle-work trigger replayed (planner decision = command carried out)")
 			appendLine()
-			val peakBound = IdleWorkWatchdog.boundFor(DEFAULT_IDLE_BOUND, PrahaPeakTimetable.longestPlannedDwellSeconds)
+			val peakBound = IdleWorkWatchdog.boundFor(DEFAULT_IDLE_BOUND, level.longestPlannedDwellSeconds)
 			appendLine(
 				"| run | actionable steps | longest idle s (ends at) | fires at bound $DEFAULT_IDLE_BOUND s | " +
 					"fires at bound $peakBound s |"
@@ -378,6 +407,24 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		}
 
 	private companion object {
+		val PEAK =
+			MeasuredLevel(
+				"Praha peak control arm (#1591)",
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+				PrahaPeakTimetable.trains.size,
+				PrahaPeakTimetable.longestPlannedDwellSeconds,
+				"build/reports/peak-control-arm/measurements.md",
+				::prahaPeakTraffic
+			)
+		val LEVEL_16 =
+			MeasuredLevel(
+				"Praha 16-train level control arm (#1643)",
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16,
+				PrahaPeakTimetable.Level.LEVEL_16.trains.size,
+				PrahaPeakTimetable.Level.LEVEL_16.longestPlannedDwellSeconds,
+				"build/reports/peak-control-arm/level16-measurements.md",
+				::prahaLevel16Traffic
+			)
 		const val PEAK_HORIZON = "5400"
 		val SEEDS: List<Long> = (0L..29L).toList()
 		const val LONG_WAIT_SECONDS = 60.0
