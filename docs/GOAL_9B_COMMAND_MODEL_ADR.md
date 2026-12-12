@@ -1024,6 +1024,20 @@ All named tests belong to other leaves; this section adds no code.
     routes form one chain ahead of it (`TrainRoutesFormOneChainTest`), so the whole-holding restart hides no
     left-over route; only the translation of `renew_route` produces a low-level `RenewRoute`
     (`RenewRouteProducerArchitectureTest`).
+    **Built (#1589 row (b)):** the orphan sweeper's clocks (C4, C5) restart through the same seam, with no
+    second mechanism (`OrphanReservationSweeperRenewalClockTest`). A renewal is not a counted automatic and does
+    not break a clean run (`RenewInTimeScriptedRunTest`). The run record holds the evidence (railway-civil-engineer:
+    no cap, the count is the evidence; run JSON schema 25): `routeRenewals` (renewals per run),
+    `maxRenewalsOfOneRoute` (the largest number for one route) and `longestRenewedRouteUnenteredSeconds` (the
+    longest time a renewed route stayed set while its train had not entered it, seen at its renewals, when it is
+    freed, and at the run end for a live route; a route never renewed adds nothing). The three figures are also
+    replay figures, so a recorded renewal replays byte-equal.
+  - **Amendment of ruling R3 of #1485 (traffic-simulation-expert ruling on #1589, 2026-12-08).** R3 counts every
+    `APPLIED` outcome, by any author, as a command carried out for the idle-work clock. A renewal is a drained
+    command of its author, but it lets no train move, so it does not restart the idle clock:
+    `IdleWorkWatchdogStep.commandSink` does not note an `APPLIED` outcome whose command is `renew_route`. A
+    dispatcher that only renews still reaches the idle bound (`RenewalOnlyRunReachesIdleBoundTest`, on the scripted
+    twin that arms the trigger).
 - **O2 — two owners:**
   - #1459 validates the train id in `DefaultNetworkActuatorPort.requestRoute` (today it checks only for a blank
     name), so no phantom owner can exist.
