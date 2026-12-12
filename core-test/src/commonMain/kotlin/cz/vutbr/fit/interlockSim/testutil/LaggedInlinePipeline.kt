@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
@@ -112,10 +113,15 @@ fun wireLaggedCommandSource(
 			env = env,
 			routeTable = routeTable,
 			actuator = actuator,
-			admitTrain = loop::approveQueuedTrain,
-			approvedTrains = loop::getApprovedTrains,
-			snapshotSource = loop::latestDispatchLoopSnapshot,
-			installHoldEvaluator = { loop.holdEvaluator = it }
+			loop =
+				ArmLoopHooks(
+					admitTrain = loop::approveQueuedTrain,
+					approvedTrains = loop::getApprovedTrains,
+					snapshotSource = loop::latestDispatchLoopSnapshot,
+					installHoldEvaluator = { loop.holdEvaluator = it }
+				),
+			// Issue #1580: no idle-work step here, so the hold port gets the hold clock.
+			idleWatchdogStepArmed = false
 		)
 	val pipeline = LaggedInlinePipeline(lag, routeTable, execution.executor)
 	loop.snapshotCaptureHook = perception::captureSnapshot

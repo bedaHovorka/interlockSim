@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.testutil
 
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
@@ -116,10 +117,15 @@ class LaggedReplayRuns(
 				env = context,
 				routeTable = table,
 				actuator = DefaultNetworkActuatorPort(env = context),
-				admitTrain = loop::approveQueuedTrain,
-				approvedTrains = loop::getApprovedTrains,
-				snapshotSource = loop::latestDispatchLoopSnapshot,
-				installHoldEvaluator = { loop.holdEvaluator = it }
+				loop =
+					ArmLoopHooks(
+						admitTrain = loop::approveQueuedTrain,
+						approvedTrains = loop::getApprovedTrains,
+						snapshotSource = loop::latestDispatchLoopSnapshot,
+						installHoldEvaluator = { loop.holdEvaluator = it }
+					),
+				// Issue #1580: no idle-work step here, so the hold port gets the hold clock.
+				idleWatchdogStepArmed = false
 			)
 		val drain = LowLevelDrain(queue, execution.executor)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)

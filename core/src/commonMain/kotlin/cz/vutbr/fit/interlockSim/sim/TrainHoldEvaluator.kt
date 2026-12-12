@@ -24,4 +24,17 @@ interface TrainHoldEvaluator {
 
 	/** Clause (c) of [ShuntingLoop.hasActionableWork] (ADR part 1b O4): some held train has no route ahead. */
 	fun hasHeldTrainWithoutRoute(): Boolean
+
+	/**
+	 * Whether a hold is live on [trainId] now: the stall horizon of `Train.waitForPathOrReportStall` skips such a
+	 * train (Issue #1580, owner ruling R31). Simulation thread only.
+	 */
+	fun isHeld(trainId: String): Boolean
+
+	/**
+	 * The simulated time at which the latest hold of [trainId] in this run ended, or `null` when none has ended:
+	 * the stall horizon of the train is measured from the later of its wait start and this time (Issue #1580).
+	 * Simulation thread only.
+	 */
+	fun holdEndedAt(trainId: String): Double?
 }

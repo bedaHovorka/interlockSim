@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
@@ -23,6 +24,10 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
  * switch reading of [context]. No arm holds a train yet, so the hold table stays empty and the evaluation is a
  * no-op.
  *
+ * One idle clock per run (Issue #1580): [idleWatchdogStepArmed] is whether `wireDispatcherAgent` wraps the loop's
+ * control step in the idle-work step (the LLM arm and its replay); the planner-less arms (console and GUI) do not,
+ * so their hold port gets the hold clock.
+ *
  * Open point: the hold port gets `RouteTable.EMPTY` until the hold producer (SP9 (b), #1484) supplies a table;
  * until then a give-way hold is refused at D unless its point is the end of one of X's live routes or lies
  * between two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.ports.forTrainWillPass]).
@@ -30,14 +35,19 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 internal fun agentArmCommandExecution(
 	context: SimulationContext,
 	loop: ShuntingLoop,
-	actuatorPort: NetworkActuatorPort
+	actuatorPort: NetworkActuatorPort,
+	idleWatchdogStepArmed: Boolean
 ): ArmCommandExecution =
 	armCommandExecution(
 		env = context,
 		routeTable = RouteTable.EMPTY,
 		actuator = actuatorPort,
-		admitTrain = loop::approveQueuedTrain,
-		approvedTrains = loop::getApprovedTrains,
-		snapshotSource = loop::latestDispatchLoopSnapshot,
-		installHoldEvaluator = { loop.holdEvaluator = it }
+		loop =
+			ArmLoopHooks(
+				admitTrain = loop::approveQueuedTrain,
+				approvedTrains = loop::getApprovedTrains,
+				snapshotSource = loop::latestDispatchLoopSnapshot,
+				installHoldEvaluator = { loop.holdEvaluator = it }
+			),
+		idleWatchdogStepArmed = idleWatchdogStepArmed
 	)
