@@ -580,9 +580,21 @@ data class DispatcherRunSnapshot(
 		 *   default to `null`, so an older file decodes and reads them as not recorded; a replay refuses a version 38
 		 *   recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 40 (Issue #1627; provisional 28, the chain-Y join renumbers it), the refused-entry waits:
+		 *   [RailwayOutcome] gained [RailwayOutcome.refusedEntryWaits] and
+		 *   [RailwayOutcome.longestRefusedEntryWaitSeconds]. They default to `null`, so every version 1-38 file still
+		 *   decodes, with them absent; a replay refuses a version 38 recording
+		 *   (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 39
+		const val CURRENT_SCHEMA_VERSION: Int = 40
+
+		/**
+		 * Schema version that introduced the refused-entry waits of [RailwayOutcome] (Issue #1627; provisional 28, the
+		 * chain-Y join renumbers it). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS: Int = 40
 
 		/**
 		 * Schema version that introduced [RailwayOutcome.throughRouteCapacityUsed] (Issue #1640). Pinned, in the style of

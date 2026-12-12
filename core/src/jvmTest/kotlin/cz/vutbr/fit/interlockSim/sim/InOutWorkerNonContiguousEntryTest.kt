@@ -116,6 +116,10 @@ class InOutWorkerNonContiguousEntryTest : KoinTestBase() {
 		assertThat(requireNotNull(scenario.exitTimes[trainId]) { "the delayed train never exited" })
 			.isLessThan(END_TIME.toDouble())
 		assertThat(scenario.context.runRecord().refusedEntriesAtRunEnd, "nobody is refused at run end").isEmpty()
+		// Issue #1627: the stale-origin wait is a retry the run record counts, from its first refusal to the grant.
+		assertThat(scenario.context.runRecord().refusedEntryWaits, "one refused-entry wait").isEqualTo(1)
+		assertThat(scenario.context.runRecord().longestRefusedEntryWaitSeconds, "the wait outlasted the release delay")
+			.isGreaterThanOrEqualTo(RELEASE_AFTER)
 	}
 
 	@Test
