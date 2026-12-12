@@ -694,7 +694,9 @@ changes and are not listed here.
     generation ordinal. A snapshot N missing from the buffer stops the replay with `ReplayFailure.MissingSnapshot`;
     the replay never falls back to live state. `RoutedReplayFeeder` feeds the LLM arm's own applier, so
     the routed drain, the sweeper and the idle-work trigger run as in the live run. The CLI mode is
-    `java -jar interlockSim.jar replay <run.json>`: exit code 0 byte-equal, 1 different, 2 refused. Refused also
+    `java -jar interlockSim.jar replay <run.json>`: exit code 0 byte-equal, 1 different, 2 refused, 3 stalled
+    (`ENGINE_STALLED_EXIT_CODE`: the replay runs under the run watchdog), 4 failed (`ReplayCommand.EXIT_FAILED`,
+    Issue #1576: a `ReplayFailure` stopped the replay, so CI tells it from a real difference). Refused also
     covers a stream that does not convert (an unknown token, author or event kind, a truncated or overlong token
     list) and a run stopped from outside before its end time (a manual stop, a wall-clock kill, a crash, the
     engine-liveness watchdog), which a replay to the requested end time can never reproduce. A recording whose
