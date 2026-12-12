@@ -31,8 +31,8 @@ import java.nio.file.Path
 
 /**
  * The `replay <run.json>` mode (Issue #1482): replays the command stream a run of an LLM example recorded in its run
- * JSON (`commandStream`, since schema 22; the running schema is 26, Issue #1587) with no dispatcher thread and no routing thread, and compares the railway outcome
- * byte for byte. The header is checked against the running build first (the build, the platform and the effective
+ * JSON (`commandStream`, since schema 22; the running schema is `RunRecordJsonWriter.SCHEMA_VERSION`) with no
+ * dispatcher thread and no routing thread, and compares the railway outcome byte for byte. The header is checked against the running build first (the build, the platform and the effective
  * idle bound of [runConfig] included, Issue #1575); a mismatch refuses the replay and nothing is compared.
  * A recording replays only on the platform and build that made it, and only of a run that reached its end time
  * or ended by the simulation's own rules ([REPLAYABLE_END_CAUSES]).
@@ -69,8 +69,8 @@ internal class ReplayCommand(
 			}
 		val recording = input.recording
 		val running =
-			// Issue #1587: a replay takes the recorded idle bound, never a model profile's; a recording without one is
-			// still refused (the running side then names the configured bound).
+			// Issue #1587 (ruling F3): a replay takes the recorded idle bound; a -D or profile bound is ignored on replay.
+			// A recording without one is still refused (the running side then names the configured bound).
 			registry.runningReplayHeaderOf(
 				input.example,
 				recording.header.seed,

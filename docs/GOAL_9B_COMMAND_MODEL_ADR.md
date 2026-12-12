@@ -693,7 +693,9 @@ changes and are not listed here.
     (64-bit FNV-1a of the XML text), the control step (2.0 simulated s), K and the effective idle bound
     `idleBoundSimSeconds` of the idle-work trigger (the result of `IdleWorkWatchdog.boundFor`, Issue #1575; a new
     field inside the stream header, so the schema stays 22; a recording without it is refused as `unrecorded`,
-    like a recording without its build or platform). `firstMismatch` checks every field
+    like a recording without its build or platform). Since #1587 a live LLM run records the bound of its model
+    profile, and a replay is armed with the recorded bound: the bound must be present, but a value different from
+    the configured one does not refuse (a `-D` or profile bound is ignored on replay). `firstMismatch` checks every field
     before a replay starts; a mismatch refuses with an English message that names the field and both values, and
     nothing is compared. The build pin is exact only for a build made with a commit identity (a jar built from a
     clean git checkout, or with `-PbuildCommit=<sha>`, which pins a build made without a git checkout, for example

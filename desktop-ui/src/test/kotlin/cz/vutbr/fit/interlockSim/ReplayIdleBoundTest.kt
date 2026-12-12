@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
+import assertk.assertions.isNotInstanceOf
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
@@ -208,6 +209,13 @@ class ReplayIdleBoundTest : KoinTestBase() {
 		val exitCode = Main().runReplay(arrayOf("replay", path.toString()))
 
 		assertThat(exitCode).isNotEqualTo(ReplayCommand.EXIT_REFUSED)
+		// Ruling F3 of #1587: no header refusal on the idle bound (a -D or profile bound is ignored on replay).
+		val verdict = command().run(path).verdict
+		assertThat(
+			(verdict as? ReplayVerdict.Refused)?.mismatch?.field,
+			name = "refused field"
+		).isNotEqualTo(ReplayHeader.FIELD_IDLE_BOUND)
+		assertThat(checkNotNull(verdict), name = "verdict").isNotInstanceOf(ReplayVerdict.Refused::class)
 	}
 
 	@Test

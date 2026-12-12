@@ -90,7 +90,16 @@ effective values, `modelProfile` the rest, with `profileMatch` against the
 measured `/api/show` read and `profileOverrides`), and the GUI dispatcher dock
 shows the tag and profile id (R52). `ModelProfileHolder` stays the measured read.
 Shipped: `qwen25-7b-instruct` (the default, today's values) and
-`thinkingcap-qwen-dispatcher` (provisional until the Order 10 acceptance test).
+`thinkingcap-qwen-dispatcher` (provisional until the Order 10 acceptance test;
+ruling F2 of #1587). Its `inferenceTimeoutSeconds` (330 s) bounds a whole cycle
+of 2-3 requests: the per-request rule `num_predict / decode rate < timeout`
+(8192 / 26.7 = 307 s) is necessary, not sufficient. Its pacing of 0.417 sim s
+per wall s is derived from the lead time (45 = 3 x 36 x rate), never measured.
+The acceptance test must measure: the decode rate on outputs of at least 4k
+tokens, the `eval_count` spread and the `done_reason=length` count, requests per
+cycle, cycle p95 and max, the `TIMEOUT_NOOP` count, real sim s per wall s and per
+timed-out cycle, breaker opens, idle-trigger fires, and `enforced.power.limit`
+of at least 95 W.
 
 **Koog limitation** (version comes from `koogVersion` in
 [../gradle.properties](../gradle.properties)): no sampling seed can reach Ollama
