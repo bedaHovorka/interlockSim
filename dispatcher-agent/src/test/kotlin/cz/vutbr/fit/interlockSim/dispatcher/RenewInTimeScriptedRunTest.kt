@@ -48,7 +48,7 @@ import org.junit.jupiter.api.Test
  * The scripted CI test of Issue #1589: the [cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner] of #1479 drives
  * `shuntingLoop` through [wireInlineCommandSource], the inline CI twin (O = N = D). The first generated train is
  * admitted and leaves by `A`, so the run completes naturally. The second waits in the queue (not held, not in a dwell)
- * for the rest of the run, far longer than the 60 s TTL, with its route `zA -> doB1` set ahead of it (a queued
+ * for the rest of the run, far longer than the 60 s TTL, with its route `A -> doB1` set ahead of it (a queued
  * train's route, one of the cases the renewal is for).
  *
  * - The script renews the waiting route in time (every 40 s): no [ReservationExpired] event occurs, every renewal is
