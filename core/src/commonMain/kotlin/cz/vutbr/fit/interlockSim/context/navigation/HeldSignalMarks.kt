@@ -38,6 +38,24 @@ interface HeldSignalMarks {
 	/** Whether route setting withheld a proceed aspect from [semaphore] since it was marked. */
 	fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean
 
+	/**
+	 * Latches [semaphore] at STOP for the emergency channel (Issue #1484 row (b)): no proceed writer clears it until
+	 * [liftEmergencyStop] or [clearEmergencyStops].
+	 */
+	fun markEmergencyStopped(semaphore: DynamicRailSemaphore)
+
+	/** Lifts the emergency latch of [semaphore]: a dispatcher route set from it commits. */
+	fun liftEmergencyStop(semaphore: DynamicRailSemaphore)
+
+	/** Lifts every emergency latch, at the run end. */
+	fun clearEmergencyStops()
+
+	/** Whether the emergency channel latched [semaphore] at STOP. */
+	fun isEmergencyStopped(semaphore: DynamicRailSemaphore): Boolean
+
+	/** Whether no proceed aspect may be written to [semaphore]: it is held ([isHeldSignal]) or emergency-stopped. */
+	fun isProceedWithheld(semaphore: DynamicRailSemaphore): Boolean
+
 	companion object {
 		/** No marks: marking does nothing and no signal reads as held, so nothing is gated. */
 		val NONE: HeldSignalMarks =
@@ -49,6 +67,16 @@ interface HeldSignalMarks {
 				override fun isHeldSignal(semaphore: DynamicRailSemaphore): Boolean = false
 
 				override fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean = false
+
+				override fun markEmergencyStopped(semaphore: DynamicRailSemaphore) = Unit
+
+				override fun liftEmergencyStop(semaphore: DynamicRailSemaphore) = Unit
+
+				override fun clearEmergencyStops() = Unit
+
+				override fun isEmergencyStopped(semaphore: DynamicRailSemaphore): Boolean = false
+
+				override fun isProceedWithheld(semaphore: DynamicRailSemaphore): Boolean = false
 			}
 	}
 }

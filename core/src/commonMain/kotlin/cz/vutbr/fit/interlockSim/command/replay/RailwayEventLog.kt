@@ -295,6 +295,8 @@ class RailwayEventLog(
 					result.release.refused
 						?.code
 						?.name
+				// Ruling E3 on #1484: an emergency stop of an entered route keeps the refused release as its code.
+				is CommitResult.EmergencyStopped -> result.releaseDenial.code.name
 				else -> null
 			}
 

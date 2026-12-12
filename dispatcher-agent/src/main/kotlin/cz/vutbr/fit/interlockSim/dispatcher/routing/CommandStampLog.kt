@@ -26,7 +26,9 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
  * @property command the command
  * @property result what came of it; a `STALE_SNAPSHOT` refusal when D − N exceeded K
  * @property parent the high-level command [command] was translated from (Issue #1482): what a replay translates
- *   again at D against snapshot N; `null` only for a command whose parent decision has no command form
+ *   again at D against snapshot N; `null` only for a command whose parent decision has no command form, or for a
+ *   command of the emergency channel with no routed parent
+ * @property emergencyPostedTick P of a command of the emergency channel (Issue #1484); `null` for every other
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 data class CommandStamp(
@@ -37,7 +39,8 @@ data class CommandStamp(
 	val drainTick: Long,
 	val command: LowLevelCommand,
 	val result: CommitResult,
-	val parent: HighLevelCommand? = null
+	val parent: HighLevelCommand? = null,
+	val emergencyPostedTick: Long? = null
 )
 
 /**
@@ -66,7 +69,8 @@ class CommandStampLog {
 					drainTick = commit.drainTick,
 					command = commit.command,
 					result = commit.result,
-					parent = parent
+					parent = parent,
+					emergencyPostedTick = commit.emergencyPostedTick
 				)
 			recorded += stamp
 			stamp

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.testutil
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
@@ -76,7 +77,11 @@ class LaggedReplayRuns(
 				source.commandsAt(observation).also { commandsByTick[observation.tick] = it }
 			}
 		wireLaggedCommandSource(context, loop, remembering, lag, routeTable(context)) { commit ->
-			val parent = commandsByTick.getValue(commit.cycleId)[commit.command.parentSeq.toInt()]
+			// Issue #1484: a command of EMERGENCY_SYSTEM belongs to no cycle and has no parent.
+			val parent =
+				commandsByTick[commit.cycleId]
+					?.takeIf { commit.command.author != ActionAuthor.EMERGENCY_SYSTEM }
+					?.get(commit.command.parentSeq.toInt())
 			recorder.record(commit, parent)
 			log.onCommit(commit)
 		}
@@ -127,7 +132,7 @@ class LaggedReplayRuns(
 				// Issue #1580: no idle-work step here, so the hold port gets the hold clock.
 				idleWatchdogStepArmed = false
 			)
-		val drain = LowLevelDrain(queue, execution.executor)
+		val drain = LowLevelDrain(queue, execution.executor, emergency = execution.emergencyChannel)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =
@@ -137,6 +142,8 @@ class LaggedReplayRuns(
 					onDue(it, planning)
 					queue.post(it.batch)
 				}
+				// Issue #1484: the recorded emergency commands go back on the emergency channel at their D.
+				replayer.repostEmergency(planning.tick, execution.emergencyQueue)
 				drain.drainAt(planning.tick) { commit ->
 					log.onCommit(commit)
 					loop.applyInlineCommit(commit)

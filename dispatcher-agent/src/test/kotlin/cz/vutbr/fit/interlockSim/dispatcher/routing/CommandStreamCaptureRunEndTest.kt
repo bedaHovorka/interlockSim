@@ -11,17 +11,28 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.BuiltinNetworks
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -79,6 +90,34 @@ class CommandStreamCaptureRunEndTest : DispatcherKoinTestBase() {
 				name = "stamps of the live run"
 			).isEqualTo(2)
 			assertThat(capture.tryClaim(), name = "a second claim of the same run").isNull()
+		}
+	}
+
+	/**
+	 * Issue #1484 review: an LLM emergency hold with no parent cannot be recorded (a parentless recorded command is
+	 * EMERGENCY_SYSTEM's); it ran, so its absence from the stream is said in a WARN instead of staying silent.
+	 */
+	@Test
+	fun `a parentless emergency hold of the LLM is left out of the stream with a warning`() {
+		RoutingHarness().use { harness ->
+			val capture = capture(harness)
+			val emergencyHold = LowLevelCommand.EmergencyHold("T1", ActionAuthor.LLM, 0L)
+			harness.pipeline.current.stamps.record(
+				CommandCommit(1L, 1L, 1L, 2L, emergencyHold, CommitResult.Held, emergencyPostedTick = 1L),
+				parent = null
+			)
+			val logger = LoggerFactory.getLogger(CommandStreamCapture::class.java) as Logger
+			val appender = ListAppender<ILoggingEvent>().apply { start() }
+			logger.addAppender(appender)
+			try {
+				capture.runEnded()
+			} finally {
+				logger.detachAppender(appender)
+			}
+
+			assertThat(checkNotNull(capture.latestRun()).commands, name = "commands of the run").isEmpty()
+			val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+			assertThat(warnings.single(), name = "the WARN names the dropped command").contains("EmergencyHold")
 		}
 	}
 

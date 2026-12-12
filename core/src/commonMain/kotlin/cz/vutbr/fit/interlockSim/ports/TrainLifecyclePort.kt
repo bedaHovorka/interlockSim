@@ -52,6 +52,13 @@ interface TrainLifecyclePort {
 	 * @return [HoldOutcome.Accepted], or [HoldOutcome.Refused] with `NO_ROUTE_HELD` when the train is not held.
 	 */
 	fun releaseHold(trainId: String): HoldOutcome
+
+	/**
+	 * The hold of the emergency channel (Issue #1484): `Hold(trainId, OnRelease)`. A port that keeps a hold table
+	 * upgrades a held train's hold to `OnRelease` instead of refusing it (ruling E6), and a second emergency hold is
+	 * accepted again, changing nothing.
+	 */
+	fun holdForEmergency(trainId: String): HoldOutcome = hold(trainId, HoldRelease.OnRelease)
 }
 
 /**

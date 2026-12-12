@@ -1405,6 +1405,26 @@ at D:
   stands either way.
 - **Freed id:** refused with `NO_ROUTE_HELD`.
 
+*Amended by #1484 (traffic-simulation-expert ruling of 2026-12-08 on the #1464 finding; a code's stage is fixed, so
+the commit needs COMMIT-stage codes; no new code). As built, in `NetworkCommandExecutor`:*
+
+| Case at D | What is done | Code (class) |
+|---|---|---|
+| E0: a command other than `EmergencyCancel`/`EmergencyHold`, a lone release | nothing | `DROPPED_INVALID` (NEVER) |
+| E1: freed or unknown route id | nothing | `DROPPED_INVALID` (NEVER) |
+| E2: route not entered | the chain cancel, then the start signal latched at STOP | an untrimmable chain `RELEASE_REFUSED` (WAIT); the STOP stands |
+| E3: route entered | the next signal ahead to STOP, latched; the release half refused, every block ahead stays reserved | `RELEASE_REFUSED` (WAIT) |
+| E4: route entered, no signal left ahead | nothing | `DROPPED_INVALID` (NEVER), "No signal left ahead of train X; nothing changed" |
+| E5: `EmergencyHold` refused by the port | nothing | `DROPPED_INVALID` (NEVER) |
+
+`TRAIN_ON_RESERVED_BLOCK` and `NO_ROUTE_HELD` stay the PRE_CHECK codes of the V2 `cancel_route` row (§2.3). "STOP
+first" holds inside the chain cancel, which resets the chain's signals newest first after it has read the approach
+lock; a STOP written before that read would erase the proceed aspect the approach lock needs and free a block under a
+committed train, so the channel latches the start signal after the cancel. A STOP of the channel is latched
+(`ClearedSignalLedger`, the emergency-stop mark): only the commit of a dispatcher route set from that signal lifts it
+(lifted before the route is configured, latched again when the route is not granted), and the run end clears it; route setting, a train's re-reservation and the end of a hold leave it at STOP. An
+`EmergencyHold` of a train already held upgrades its hold to `OnRelease` (ruling E6).
+
 **`STALE_SNAPSHOT` (Q-TSE1, ruled).** The channel is exempt from `STALE_SNAPSHOT` under three conditions:
 1. the lowering reads no snapshot, so replay needs none;
 2. D−N is recorded for every emergency command, with N = the cycle's tick, and D−N > 1 is counted as an R9

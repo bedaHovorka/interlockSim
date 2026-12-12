@@ -9,6 +9,10 @@
  */
 package cz.vutbr.fit.interlockSim.testutil
 
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
+import cz.vutbr.fit.interlockSim.command.EmergencyChannel
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommandCommit
@@ -46,14 +50,19 @@ import cz.vutbr.fit.interlockSim.sim.applyInlineCommit
 class LaggedInlinePipeline(
 	val lag: Int,
 	private val routeTable: RouteTable,
-	executor: LowLevelCommandExecutor
+	executor: LowLevelCommandExecutor,
+	/**
+	 * The arm's emergency channel (Issue #1484): a restricting command the translator gives is posted to it at once,
+	 * not lagged, and the drain of this tick carries it out first. `null`: such a command is refused at translation.
+	 */
+	val emergency: EmergencyChannel? = null
 ) {
 	init {
 		require(lag >= 0) { "The lag is a number of control steps, at least 0; got $lag" }
 	}
 
 	private val queue = LowLevelCommandQueue()
-	private val drain = LowLevelDrain(queue, executor)
+	private val drain = LowLevelDrain(queue, executor, emergency = emergency)
 	private val held = ArrayDeque<Pair<Long, LowLevelBatch>>()
 
 	/**
@@ -74,7 +83,22 @@ class LaggedInlinePipeline(
 		while (held.isNotEmpty() && held.first().first <= snapshot.tick) {
 			queue.post(held.removeFirst().second)
 		}
-		return LaggedStep(translation.refusals, drain.drainAt(snapshot.tick, onCommit))
+		val channel = emergency
+		val noChannel =
+			if (channel == null) {
+				translation.emergency.map { command ->
+					TranslationRefusal(
+						command.parentSeq,
+						commands[command.parentSeq.toInt()],
+						snapshot.tick,
+						Denial.Plain(DenialCode.DROPPED_INVALID, "This seam has no emergency channel")
+					)
+				}
+			} else {
+				translation.emergency.forEach { channel.queue.post(it, EmergencyCycle(cycleId, snapshot.tick, snapshot.tick)) }
+				emptyList()
+			}
+		return LaggedStep(translation.refusals + noChannel, drain.drainAt(snapshot.tick, onCommit))
 	}
 }
 
@@ -123,7 +147,7 @@ fun wireLaggedCommandSource(
 			// Issue #1580: no idle-work step here, so the hold port gets the hold clock.
 			idleWatchdogStepArmed = false
 		)
-	val pipeline = LaggedInlinePipeline(lag, routeTable, execution.executor)
+	val pipeline = LaggedInlinePipeline(lag, routeTable, execution.executor, execution.emergencyChannel)
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener =
 		ControlStepListener {

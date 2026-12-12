@@ -327,20 +327,13 @@ class CommandTranslatorTest {
 	}
 
 	@Test
-	fun `a produced emergency cancel_route is refused DROPPED_INVALID until the emergency channel exists`() {
+	fun `an emergency cancel_route becomes EmergencyCancel for the emergency channel outside the routing batch`() {
 		val translation = translate(HighLevelCommand.CancelRoute("R1", emergency = true))
 
-		// No commit and no queued emergency command: the refusal is the command's recorded outcome, so the
-		// run carries on and nothing is silently lost (the channel itself is #1484).
+		// Issue #1484: the emergency channel exists; the command is not part of the routing batch and is not refused.
 		assertThat(translation.batch.commands).isEmpty()
-		assertThat(translation.emergency).isEmpty()
-		val refusal = translation.refusals.single()
-		assertThat(refusal.parentSeq).isEqualTo(0L)
-		assertThat(refusal.tick).isEqualTo(TranslatorFixtures.TICK)
-		assertThat(refusal.denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
-		assertThat(refusal.denial.detail).isEqualTo(
-			"The emergency cancel of route R1 is dropped: the emergency channel is not wired yet (#1484)"
-		)
+		assertThat(translation.refusals).isEmpty()
+		assertThat(translation.emergency).containsExactly(LowLevelCommand.EmergencyCancel("R1", author, 0L))
 	}
 
 	@Test

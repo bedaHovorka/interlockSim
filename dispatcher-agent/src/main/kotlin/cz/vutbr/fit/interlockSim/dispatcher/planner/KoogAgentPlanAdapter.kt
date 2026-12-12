@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
@@ -235,6 +237,26 @@ import kotlin.time.TimeSource
  * @param nextSectionOfferCounter Counts the NEXT SECTION offers a fallback-skipping cycle left
  *                       unrequested, for [TickRecord.nextSectionOffers] only (Issue #1302 — see
  *                       [countNextSectionOffers]). Defaults to [NextSectionOfferCounter.LIVE].
+ * @param emergencyQueue The arm's emergency queue (Issue #1484): a cycle that hit its deadline, failed or was cut
+ *                       after its tool posted an emergency command there is not handed to the fallback (see
+ *                       "An emergency post is the cycle's act"). `null`: no emergency channel, nothing changes.
+ *
+ * ## An emergency post is the cycle's act (Issue #1484; traffic-simulation-expert ruling on `TIMEOUT_WITH_EMERGENCY`)
+ *
+ * A restricting command a tool of the cycle posted to the emergency channel ([emergencyQueue], through
+ * `EmergencyPoster`) is an emission of the cycle, like a posted actuator action. On the three inference endings that
+ * would otherwise run the fallback or report nothing (timeout, exception, a `num_predict` cut), one guard,
+ * `actedThisCycle() || emergency posts of this cycle > 0`, keeps the posted commands and suppresses retry and
+ * fallback: the emergency command commits at its D with author `LLM`, and the rule engine does not act on top of it.
+ * A timeout or a cut with such a post is [TickOutcome.TIMEOUT_WITH_EMERGENCY] (a cut also `generationCut`); an
+ * exception keeps [outcomeFromEmissions]. The cycle's posts are counted as the queue's accepted `LLM` posts since a mark
+ * taken after [ActuatorCommandQueue.advanceCorrelationCycle] at the cycle's start: `EMERGENCY_SYSTEM` posts, posts of an
+ * earlier cycle and a post the MANUAL gate dropped before the queue never count; a post refused later at D still does.
+ * Not on the agent-creation failure or the circuit-breaker skip: no inference ran there. No V1 tool posts yet (SP11).
+ *
+ * Known gap, not fixed here: in a *later* cycle that times out with no post, the fallback still runs (C8), and its
+ * `SetRoute` from an emergency-stopped signal lifts that signal's latch (ruling E7 allows any author the mode admits).
+ * It is a counted, non-clean act on a fresh observation; #1413 removes that fallback.
  */
 class KoogAgentPlanAdapter(
 	private val agentFactory: KoogAgentFactory,
@@ -245,7 +267,8 @@ class KoogAgentPlanAdapter(
 	private val sinkHolder: SinkHolder,
 	private val cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 	val circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker(),
-	private val nextSectionOfferCounter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE
+	private val nextSectionOfferCounter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE,
+	private val emergencyQueue: EmergencyCommandQueue? = null
 ) : DispatcherPlanner {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -491,6 +514,9 @@ class KoogAgentPlanAdapter(
 		// Advance the correlation-map cycle counter before the LLM cycle so every decision
 		// posted by actuator tools during decideAsync receives the correct tick index.
 		commandQueue.advanceCorrelationCycle()
+		// Issue #1484: the mark of the cycle's emergency posts, taken at its start (see "An emergency post is the
+		// cycle's act").
+		emergencyPostMark = acceptedLlmEmergencyPosts()
 		// Latency mark starts here, deliberately after agent creation — see "Latency
 		// measurement" above.
 		val cycleStart = TimeSource.Monotonic.markNow()
@@ -506,7 +532,8 @@ class KoogAgentPlanAdapter(
 			if (replies.generationCut) {
 				return reportCutCycle(attempt, observation)
 			}
-			if (attempt is InferenceAttempt.Failed && !sinkHolder.actedThisCycle()) {
+			// Issue #1484: an emergency post is an emission too; no retry after it either.
+			if (attempt is InferenceAttempt.Failed && !sinkHolder.actedThisCycle() && !postedEmergencyThisCycle()) {
 				// One bounded retry (Issue #1058) on a plain failure only — never on a timeout,
 				// which would double the 30s stall the breaker exists to avoid, and never after a
 				// partial emission: those actions are already posted, and a retry could
@@ -528,7 +555,8 @@ class KoogAgentPlanAdapter(
 					recordFailureAndFallback(
 						latencyMs = result.latencyMs,
 						observation = observation,
-						exception = null
+						exception = null,
+						timedOut = true
 					) {
 						"KoogAgentPlanAdapter: LLM timed out after ${inferenceTimeout.toSeconds()}s — " +
 							"applying rule-based fallback (simTime=${observation.snapshot.simTime})"
@@ -719,15 +747,19 @@ class KoogAgentPlanAdapter(
 		latencyMs: Long,
 		observation: DispatchObservation,
 		exception: Throwable?,
+		timedOut: Boolean = false,
 		fallbackWarnMessage: () -> String
 	): List<DispatchDecision> {
 		circuitBreaker.recordFailure(observation.snapshot.simTime)
-		if (sinkHolder.actedThisCycle()) {
+		val emergencyPosted = postedEmergencyThisCycle()
+		if (sinkHolder.actedThisCycle() || emergencyPosted) {
 			logger.warn(exception) {
 				"KoogAgentPlanAdapter: LLM cycle failed after a partial emission — keeping the " +
 					"emitted actions, suppressing retry and fallback (simTime=${observation.snapshot.simTime})"
 			}
-			reportTick(outcomeFromEmissions(), observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
+			// Issue #1484: a timeout after an emergency post is TIMEOUT_WITH_EMERGENCY, ahead of the emission outcome.
+			val outcome = if (timedOut && emergencyPosted) TickOutcome.TIMEOUT_WITH_EMERGENCY else outcomeFromEmissions()
+			reportTick(outcome, observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
 			return emptyList()
 		}
 		return runFallback(
@@ -769,13 +801,15 @@ class KoogAgentPlanAdapter(
 	): List<DispatchDecision> {
 		val simTime = observation.snapshot.simTime
 		circuitBreaker.recordFailure(simTime)
-		if (sinkHolder.actedThisCycle()) {
+		val emergencyPosted = postedEmergencyThisCycle()
+		if (sinkHolder.actedThisCycle() || emergencyPosted) {
 			logger.warn {
 				"KoogAgentPlanAdapter: LLM generation was cut by num_predict after an emission — keeping " +
 					"the emitted actions, no retry and no fallback (simTime=$simTime)"
 			}
 			reportTick(
-				outcomeFromEmissions(),
+				// Issue #1484: a cut after an emergency post is TIMEOUT_WITH_EMERGENCY, never TIMEOUT_NOOP.
+				if (emergencyPosted) TickOutcome.TIMEOUT_WITH_EMERGENCY else outcomeFromEmissions(),
 				simTime,
 				attempt.latencyMs,
 				countOffersFrom = observation,
@@ -809,6 +843,16 @@ class KoogAgentPlanAdapter(
 		return if (latest.snapshot.simTime < cycleObservation.snapshot.simTime) cycleObservation else latest
 	}
 
+	/** The emergency-queue mark of the cycle in progress ([acceptedLlmEmergencyPosts] at its start; Issue #1484). */
+	@Volatile
+	private var emergencyPostMark: Long = 0L
+
+	/** How many `LLM` posts the emergency queue has accepted so far; 0 without a queue. */
+	private fun acceptedLlmEmergencyPosts(): Long = emergencyQueue?.acceptedPostsBy(ActionAuthor.LLM) ?: 0L
+
+	/** Whether a tool of the cycle in progress posted an emergency command the queue accepted (Issue #1484). */
+	private fun postedEmergencyThisCycle(): Boolean = acceptedLlmEmergencyPosts() > emergencyPostMark
+
 	/**
 	 * Classifies an acting cycle from its emissions: [TickOutcome.LLM_ACTIONS], or
 	 * [TickOutcome.LLM_NO_OP] when every emission this cycle was an explicit `no_op` (Issue #834,
@@ -820,6 +864,7 @@ class KoogAgentPlanAdapter(
 	 * disjunct), where "no no_op among zero emissions" means the actions came back as the return
 	 * value — the action case.
 	 */
+
 	private fun outcomeFromEmissions(): TickOutcome {
 		val emitted = sinkHolder.emittedActionsThisCycle()
 		return if (emitted.isNotEmpty() && emitted.all { it is DispatchAction.NoOp }) {

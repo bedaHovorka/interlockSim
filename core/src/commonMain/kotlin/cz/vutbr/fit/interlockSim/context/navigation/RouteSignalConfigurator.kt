@@ -453,7 +453,7 @@ internal class RouteSignalConfigurator(
 		nextBlock: DynamicTrackBlock,
 		index: Int
 	) {
-		if (ledger.isHeld(semaphore) &&
+		if (ledger.isProceedWithheld(semaphore) &&
 			semaphoreFacesTravelInto(environment, semaphore, nextBlock) &&
 			ledger.withholdProceed(semaphore, trainId)
 		) {

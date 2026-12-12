@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RailwayEventLog
@@ -16,12 +17,16 @@ import cz.vutbr.fit.interlockSim.command.replay.RailwayLogSnapshot
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
+import cz.vutbr.fit.interlockSim.command.replay.emergencyParent
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * The command stream of one ended run (Issue #1482, fix round 1), frozen on the simulation thread at the run's
@@ -227,20 +232,34 @@ class CommandStreamCapture(
 	/** The stamps with a parent, as recorded commands: a stamp without one (no command form) has nothing to replay. */
 	private fun commandsOf(stamps: List<CommandStamp>): List<RecordedCommand> =
 		stamps.mapNotNull { stamp ->
-			stamp.parent?.let { parent ->
-				RecordedCommand.of(
-					stamp.seq,
-					CommandCommit(
-						stamp.cycleId,
-						stamp.observedTick,
-						stamp.snapshotTick,
-						stamp.drainTick,
-						stamp.command,
-						stamp.result
-					),
-					parent
-				)
+			// Issue #1484: an emergency command is recorded with its cancel_route(emergency) parent, or with none for
+			// EMERGENCY_SYSTEM.
+			val parent = stamp.parent ?: stamp.command.emergencyParent()
+			val system = stamp.command.author == ActionAuthor.EMERGENCY_SYSTEM
+			if (parent == null && !(system && stamp.emergencyPostedTick != null)) {
+				// Issue #1484 review: a recording invariant (a parentless command is EMERGENCY_SYSTEM's) leaves an LLM or
+				// OPERATOR emergency hold out of the stream; it ran, so the replay would miss an action. Say so.
+				if (stamp.emergencyPostedTick != null) {
+					logger.warn {
+						"Emergency command ${stamp.command::class.simpleName} of ${stamp.command.author} has no parent " +
+							"and is left out of the command stream: a replay of this run will not carry it out"
+					}
+				}
+				return@mapNotNull null
 			}
+			RecordedCommand.of(
+				stamp.seq,
+				CommandCommit(
+					stamp.cycleId,
+					stamp.observedTick,
+					stamp.snapshotTick,
+					stamp.drainTick,
+					stamp.command,
+					stamp.result,
+					stamp.emergencyPostedTick
+				),
+				parent
+			)
 		}
 
 	companion object {

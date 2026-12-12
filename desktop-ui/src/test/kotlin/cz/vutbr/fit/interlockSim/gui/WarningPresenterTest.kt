@@ -84,6 +84,22 @@ class WarningPresenterTest {
 
 	@Test
 	@Timeout(value = 5, unit = TimeUnit.SECONDS)
+	@DisplayName("an emergency act (Issue #1484) is listed at WARNING and the Warnings tab does not take focus")
+	fun emergencyActDoesNotTakeFocus() {
+		val act = CollisionWarning.EmergencyAct("Train #3", "zB", "LLM", "emergency cancel of route R4", time = 12.0)
+		SwingUtilities.invokeAndWait {
+			bottomPane.bottomTabs.selectedIndex = BottomPane.TAB_TIMELINE
+			presenter.show(act, autoPause = true, sound = false)
+
+			assertThat(act.severity).isEqualTo(CollisionWarning.Severity.WARNING)
+			assertThat(warningPanel.listModel.size).isEqualTo(1)
+			assertThat(statusBar.isWarningIndicatorVisible()).isFalse()
+			assertThat(bottomPane.bottomTabs.selectedIndex).isEqualTo(BottomPane.TAB_TIMELINE)
+		}
+	}
+
+	@Test
+	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a critical warning lights the indicator and reveals the Warnings tab")
 	fun criticalWarningLightsAndReveals() {
 		SwingUtilities.invokeAndWait {
