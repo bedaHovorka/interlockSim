@@ -118,6 +118,25 @@ to south (y = 4 … 18); `k9`, the bypass station track (y = 20), is unused. Cat
 Entries per InOut: `N-Lib-1` 4, `N-Lib-2` 3, `N-Vys-1` 5, `N-Vys-2` 3, `S-Vin-1` 1, `S-Vin-2` 2, `S-Vrs-1` 3, `S-Vrs-2` 2,
 `S-Vrs-3` 1; the bypass InOuts 0. **15 trains enter from the north and 9 from the south** (see section 5).
 
+### The 16-train level (Issue #1643)
+
+The level directly below the peak (owner ruling R46) is a named subset of the same rows, `PrahaPeakTimetable.Level.LEVEL_16`
+(`Level.PEAK` is all 24): no planned time, InOut, station track, category or dwell changes. The 16 trains (list of the
+railway-civil-engineer, 2026-12-08, recomputed 2026-12-12): the ten trains with a sourced time (1-7, 10, 11, 12), both S7
+trains (8, 9) and four estimate turnarounds (13, 16, 18, 23). Every entry InOut of the peak keeps at least one entry;
+**9 trains enter from the north and 7 from the south**; `k2` and `k9` are unused; at most **4** trains are present at
+once from the planned windows (07:13-07:15, 07:19-07:21, 07:42-07:45); the longest planned dwell is train 18's 25 min,
+equal to the peak's, so the idle bound of the AI example takes the same term. One revision constant,
+`PrahaPeakTimetable.REVISION` (2 since #1643), covers the rows and the levels; `PrahaPeakTimetableDataTest` pins both and
+`PrahaLevel16DataTest` pins the level.
+
+**Owner decision of 2026-12-12 (R12):** the full 24-train peak does not fit the rule-based control arm at the 180 s stall
+horizon (one normal-range seed of the peak golden ends by the 180 s error stop on a correct long wait), and the horizon
+stays. This 16-train level is therefore the thinner timetable of R12 and the exit level of #1593 and #1448. Its examples
+are `prahaHlavniNadraziLevel16` (control arm) and `prahaHlavniNadraziLevel16AI` (LLM arm, not in the GUI map before the
+#1593 sign-off, R51); its golden is `PrahaLevel16ControlArmGoldenTest` and its exit bar the `ExitPassBars` entry of
+`prahaHlavniNadraziLevel16` (5400 s horizon).
+
 ### Switch legality and the changes it forced
 
 The rule behind `ShuntingLoop.switchLegalPairsOnly` is `SwitchLegalPairs.accepts`, a
@@ -210,6 +229,10 @@ One draw per train, in train-number order, from one generator: 10 % early, unifo
 at least 120 s apart; a train that breaks this moves later; no entry before second 0. The smallest planned spacing at one
 entry InOut is 120 s, so the no-disturbance run is untouched. Code: `ArrivalDisturbance.Normal` (the draws),
 `ArrivalDisturbance.None` (no disturbance) and `PlannedEntries.of` (the spacing rules), `:core` package `timetable`.
+A level of section 4 (`PlannedEntries.ofLevel`, ruling of the railway-civil-engineer and the traffic-simulation-expert,
+2026-12-12): the draws are made for all 24 trains in train-number order with the peak draw sequence, the trains outside the
+level are then dropped, and only then does the spacing rule run over the level, so a train has the same draw at both
+levels for a seed.
 
 **Requirements for #1447:**
 

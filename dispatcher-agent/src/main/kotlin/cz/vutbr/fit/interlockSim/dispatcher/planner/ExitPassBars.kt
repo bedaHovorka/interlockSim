@@ -62,8 +62,16 @@ internal data class ExitPassBar(
  * @since Issue #1315 (Goal 6)
  */
 internal object ExitPassBars {
-	/** Simulated horizon of every control-arm campaign in this table. */
+	/** Simulated horizon of every low-traffic control-arm campaign in this table. */
 	const val CONTROL_ARM_HORIZON_SECONDS = 600
+
+	/** Horizon of the Praha timetable runs (#1591): the 16-train level is measured at it, not at 600 s. */
+	private const val PRAHA_TIMETABLE_HORIZON_SECONDS = 5400
+
+	/** Runs of the 16-train level campaign: the CI golden set, no disturbance + normal-range seeds 0-9. */
+	private const val MEASURE_1643_RUNS = 11
+
+	private const val BAR_PRAHA_LEVEL_16 = 8L
 
 	/** Commit of the Issue #1315 control-arm campaign (`origin/goal-6` on 2026-11-22). */
 	private const val MEASURE_1315_COMMIT = "bc5c4b068b1e80fc9eda461d4726483c61edd505"
@@ -118,6 +126,19 @@ internal object ExitPassBars {
 					BAR_PRAHA_HLAVNI_NADRAZI,
 					measured1315("rule_based arm: 8/8/0 entered/exited/unfinished, 0 wrong exits; ceil(8 / 2) = 4")
 				),
+			// Issue #1643: since the owner decision of 2026-12-12 (R12) the exit level of #1593 and #1448.
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16 to
+				ExitPassBar(
+					BAR_PRAHA_LEVEL_16,
+					ExitBarSource(
+						PRAHA_TIMETABLE_HORIZON_SECONDS,
+						"Issue #1643 on PR #1660 head f63c6b4b (branch goal9b-1643-level-16)",
+						MEASURE_1643_RUNS,
+						"rule_based arm, PrahaLevel16ControlArmGoldenTest runs (no disturbance + seeds 0-9): " +
+							"16/16 entered/exited, 0 wrong exits, NATURAL_COMPLETION on all 11; ceil(16 / 2) = 8. " +
+							"Cross-check: all 31 runs of the measurement (seeds 0-29) give 16 own-InOut exits"
+					)
+				),
 			ExampleNames.MULTI_TRAIN_LOOP to
 				ExitPassBar(
 					BAR_THREE_TRAIN_FIXTURES,
@@ -135,7 +156,8 @@ internal object ExitPassBars {
 		mapOf(
 			ExampleNames.SHUNTING_LOOP_AI to ExampleNames.SHUNTING_LOOP,
 			ExampleNames.CERVENY_UJEZD_AI to ExampleNames.CERVENY_UJEZD,
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI to ExampleNames.PRAHA_HLAVNI_NADRAZI
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI to ExampleNames.PRAHA_HLAVNI_NADRAZI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI to ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16
 		)
 
 	/**

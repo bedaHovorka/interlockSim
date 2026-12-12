@@ -13,12 +13,8 @@ import assertk.all
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.prop
-import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
-import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
@@ -121,56 +117,14 @@ class PrahaPeakControlArmGoldenTest : KoinTestBase() {
 		seed: Long?,
 		runsRoot: Path
 	): Pair<PeakOutcome, DispatcherRunSnapshot> {
-		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK
 		val disturbance = if (seed == null) ArrivalDisturbance.None else ArrivalDisturbance.Normal(seed)
-		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
-		val loop =
-			try {
-				val context =
-					get<ExampleRegistry>().ruleBasedAgentShuntingLoopExample(
-						get(),
-						arrayOf("example", example, PEAK_HORIZON),
-						BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH,
-						prahaPeakTraffic(seed ?: 0L, disturbance)
-					) as DefaultSimulationContext
-				val loop = context.mainProcess as ShuntingLoop
-				get<Main>().runExampleContext(context, PEAK_HORIZON.toDouble(), example)
-				loop
-			} finally {
-				if (previous == null) {
-					System.clearProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-				} else {
-					System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, previous)
-				}
-			}
-		val snapshot = DefaultRunSnapshotStore(runsRoot).readAll(runsRoot).single()
-		val railway = snapshot.railwayOutcome
-		val label = seed?.let { "seed $it" } ?: "no disturbance"
-
-		fun figure(
-			value: Long?,
-			field: String
-		): Long = checkNotNull(value) { "$label: $field missing from the run JSON" }
-		val exited = figure(railway.trainsExited, "trainsExited")
-		val outcome =
-			PeakOutcome(
-				trainsEntered = figure(railway.trainsEntered, "trainsEntered"),
-				trainsExited = exited,
-				ownInOutExits = exited - figure(railway.wrongExits, "wrongExits"),
-				classABlind = loop.getWrongOutClassA() - loop.getWrongOutClassAFallback(),
-				classAFallback = loop.getWrongOutClassAFallback(),
-				classB = loop.getWrongOutClassB(),
-				blockTransitions = figure(railway.blockTransitions, "blockTransitions"),
-				failedReservations = figure(railway.failedReservations, "failedReservations"),
-				endCause = checkNotNull(snapshot.endCause) { "$label: endCause missing from the run JSON" },
-				stationTrackDeviations = figure(railway.stationTrackDeviations, "stationTrackDeviations"),
-				stationTracks =
-					checkNotNull(railway.stationTrackUses) { "$label: stationTrackUses missing from the run JSON" }
-						.sortedBy { it.number }
-						.map { "${it.number}:${it.plannedTrack}>${it.usedTrack}" }
-			)
-		return outcome to snapshot
+		return runPrahaControlArm(
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+			prahaPeakTraffic(seed ?: 0L, disturbance),
+			PEAK_HORIZON,
+			runsRoot,
+			seed?.let { "seed $it" } ?: "no disturbance"
+		)
 	}
 
 	companion object {
@@ -179,18 +133,10 @@ class PrahaPeakControlArmGoldenTest : KoinTestBase() {
 		/** The horizon of a peak run of the normal range (railway-civil-engineer ruling, 2026-12-08). */
 		private const val PEAK_HORIZON = "5400"
 
-		/**
-		 * The station-track rows of a run: every timetable train in train-number order, except [notStood] (trains that
-		 * never stood on a station track before the run ended), on its planned track or on the track [deviations]
-		 * names for it.
-		 */
 		private fun stationTracks(
 			deviations: Map<Int, String> = emptyMap(),
 			notStood: Set<Int> = emptySet()
-		): List<String> =
-			PrahaPeakTimetable.trains
-				.filter { it.number !in notStood }
-				.map { "${it.number}:${it.plannedTrack}>${deviations[it.number] ?: it.plannedTrack}" }
+		): List<String> = prahaStationTracks(PrahaPeakTimetable.trains, deviations, notStood)
 
 		/** A run that completes the 24 trains of the timetable naturally. */
 		private fun complete(

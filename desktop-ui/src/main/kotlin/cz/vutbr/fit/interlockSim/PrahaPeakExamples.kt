@@ -5,7 +5,7 @@
  *
  * Railway Interlocking Simulator
  *
- * Goal 9B SP13.2 (Issue #1590): the Praha peak examples.
+ * Goal 9B SP13.2 (Issue #1590): the Praha peak examples; SP13.4 (Issue #1643): the 16-train level examples.
  */
 package cz.vutbr.fit.interlockSim
 
@@ -38,6 +38,33 @@ internal fun prahaPeakTraffic(
 		plannedArrivals = PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) },
 		longestPlannedDwellSeconds = PrahaPeakTimetable.longestPlannedDwellSeconds
 	)
+
+/**
+ * The traffic of both arms of the 16-train level (Issue #1643; R46, and R12 since the owner decision of 2026-12-12):
+ * the trains of [PrahaPeakTimetable.Level.LEVEL_16] under [disturbance], drawn as for the peak
+ * ([PlannedEntries.ofLevel]: the draws of all 24 trains, the other 8 dropped, then the spacing), at the topology
+ * capacity of the Station variant, with the level's longest planned dwell as the term of the idle bound. As for
+ * [prahaPeakTraffic], [LoopTraffic.seed] is the traffic seed the replay header records.
+ */
+internal fun prahaLevel16Traffic(
+	seed: Long,
+	disturbance: ArrivalDisturbance
+): LoopTraffic {
+	val level = PrahaPeakTimetable.Level.LEVEL_16
+	return LoopTraffic(
+		maxConcurrentTrains = null,
+		seed = seed,
+		maxTrains = null,
+		plannedArrivals = PlannedArrivals { PlannedEntries.ofLevel(level, disturbance) },
+		longestPlannedDwellSeconds = level.longestPlannedDwellSeconds
+	)
+}
+
+/** The level-16 traffic of the command line [args]: the normal disturbance of the seed `args[3]` (default 0). */
+internal fun prahaLevel16TrafficOf(args: Array<String>): LoopTraffic {
+	val seed = args.getOrNull(3)?.toLong() ?: 0L
+	return prahaLevel16Traffic(seed, ArrivalDisturbance.Normal(seed))
+}
 
 /** The peak traffic of the command line [args]: the normal disturbance of the seed `args[3]` (default 0). */
 internal fun prahaPeakTrafficOf(args: Array<String>): LoopTraffic {
@@ -76,3 +103,45 @@ internal fun ExampleRegistry.createPrahaPeakGuiExample(
 	args: Array<String>
 ): SimulationContext =
 	guiShuntingLoopExample(factory, args, BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH, prahaPeakTrafficOf(args))
+
+/**
+ * The rule-based control arm of the 16-train level for console mode (Issue #1643): the `prahaHlavniNadrazi` wiring
+ * with the traffic of [prahaLevel16TrafficOf].
+ */
+internal fun ExampleRegistry.createPrahaLevel16Example(
+	factory: SimulationContextFactory,
+	args: Array<String>
+): SimulationContext =
+	ruleBasedAgentShuntingLoopExample(
+		factory,
+		args,
+		BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH,
+		prahaLevel16TrafficOf(args)
+	)
+
+/**
+ * The LLM arm of the 16-train level for console mode (Issue #1643): the `prahaHlavniNadraziAI` wiring with the
+ * traffic of its control twin. R51: no live model drives it before the #1593 sign-off.
+ */
+internal fun ExampleRegistry.createPrahaLevel16AIExample(
+	factory: SimulationContextFactory,
+	args: Array<String>
+): SimulationContext =
+	llmShuntingLoopExample(
+		factory,
+		args,
+		BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH,
+		prahaLevel16TrafficOf(args)
+	)
+
+/** The rule-based arm of the 16-train level for the animated GUI (Issue #1643), with [prahaLevel16TrafficOf]. */
+internal fun ExampleRegistry.createPrahaLevel16GuiExample(
+	factory: SimulationContextFactory,
+	args: Array<String>
+): SimulationContext =
+	guiShuntingLoopExample(
+		factory,
+		args,
+		BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH,
+		prahaLevel16TrafficOf(args)
+	)

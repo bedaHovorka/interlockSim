@@ -125,6 +125,34 @@ class ArrivalDisturbanceTest {
 		assertThat(entries.getValue(3).entrySecond, name = "train 3, another entry, 60 s early").isEqualTo(60.0)
 	}
 
+	/**
+	 * The draw rule of a level (Issue #1643; railway-civil-engineer and traffic-simulation-expert, 2026-12-12): the
+	 * draws are made for all 24 trains in train-number order, the trains outside the level are dropped, and only then
+	 * does the spacing run over the level. So a train has the same draw at both levels for a seed.
+	 */
+	@Test
+	fun aLevelTakesThePeakDrawsDropsTheOtherTrainsAndThenSpaces() {
+		val level = PrahaPeakTimetable.Level.LEVEL_16
+		SEEDS.take(30).forEach { seed ->
+			val lateness = ArrivalDisturbance.Normal(seed).lateness(trains.size)
+			val kept = trains.indices.filter { trains[it].number in level.trainNumbers }
+
+			assertThat(PlannedEntries.ofLevel(level, ArrivalDisturbance.Normal(seed)), name = "level 16, seed $seed")
+				.isEqualTo(PlannedEntries.spaced(kept.map { trains[it] }, kept.map { lateness[it] }))
+		}
+		assertThat(PlannedEntries.ofLevel(PrahaPeakTimetable.Level.PEAK, ArrivalDisturbance.Normal(3L)), name = "peak")
+			.isEqualTo(PlannedEntries.of(trains, ArrivalDisturbance.Normal(3L)))
+	}
+
+	@Test
+	fun withNoDisturbanceTheLevelEntriesAreItsRowsAtTheirPlannedTimes() {
+		val level = PrahaPeakTimetable.Level.LEVEL_16
+		val entries = PlannedEntries.ofLevel(level, ArrivalDisturbance.None).sortedBy { it.number }
+
+		assertThat(entries.map { it.number to it.entrySecond }, name = "level 16 entries")
+			.isEqualTo(level.trains.map { it.number to it.arrivalSecond })
+	}
+
 	@Test
 	fun noTrainEntersBeforeSecondZero() {
 		val entries = PlannedEntries.spaced(listOf(train(1, 0, PrahaPeakTimetable.N_VYS_1)), listOf(-60))
