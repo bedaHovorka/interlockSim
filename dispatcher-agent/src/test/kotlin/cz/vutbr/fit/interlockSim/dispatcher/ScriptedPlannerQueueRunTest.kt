@@ -221,7 +221,10 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 			runScriptedThroughQueue(
 				context = context,
 				planner = ScriptedPlanner.silent(EXPIRY_SCRIPT),
-				endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME
+				endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME,
+				// Issue #1584: the twin's sweeper would release this phantom owner's route on sight (row C6) before
+				// its TTL; left out here so the test isolates the kernel's expiry (row C1).
+				wireSweeper = false
 			).snapshot
 
 		assertThat(snapshot.countedAutomatics?.get(CountedAutomatic.EXPIRY_WHOLE_HOLDING.name), name = "C1 row")
@@ -232,6 +235,34 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		assertThat(CleanRunRule.violations(snapshot)).isEqualTo(
 			listOf(CleanRunRule.Violation.NOT_NATURAL_COMPLETION, CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
 		)
+	}
+
+	@Test
+	fun `the twin's wired sweeper releases a phantom owner's route on sight, counted under ORPHAN_SWEEP`() {
+		// Issue #1584: the twin wires the LLM arm's OrphanReservationSweeper, so the route of a train that never
+		// exists is released by the sweeper's phantom branch (row C6) at the first sweep, before its TTL (row C1).
+		val context = TestFixtures.newShuntingSimulationContext().tracked()
+		val inOuts = context.getInOuts()
+		context.getRoutingServices().getPathReservationService().reservePath(
+			PHANTOM_TRAIN,
+			context.toDynamic(inOuts.single { it.name == "A" }),
+			context.toDynamic(inOuts.single { it.name == "B" })
+		)
+
+		val run =
+			runScriptedThroughQueue(
+				context = context,
+				planner = ScriptedPlanner.silent(EXPIRY_SCRIPT),
+				endTime = ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME
+			)
+
+		assertThat(run.sweeper?.phantomActCount, name = "phantom acts").isEqualTo(1)
+		assertThat(run.snapshot.countedAutomatics?.get(CountedAutomatic.SWEEP_PHANTOM.name), name = "C6 row")
+			.isEqualTo(1L)
+		assertThat(run.snapshot.countedAutomatics?.get(CountedAutomatic.EXPIRY_WHOLE_HOLDING.name), name = "C1 row")
+			.isEqualTo(0L)
+		assertThat(run.snapshot.actionsByAuthor[ActionAuthor.ORPHAN_SWEEP.name], name = "ORPHAN_SWEEP actions")
+			.isEqualTo(1L)
 	}
 
 	@Test

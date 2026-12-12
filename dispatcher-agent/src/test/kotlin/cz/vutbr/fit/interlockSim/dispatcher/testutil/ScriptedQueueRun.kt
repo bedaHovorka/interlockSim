@@ -68,7 +68,7 @@ class ScriptedQueueRun(
 	val railwayOutcome: ScriptedRailwayOutcome,
 	val controlTicks: Long,
 	val runEndTime: Double?,
-	val sweeper: OrphanReservationSweeper
+	val sweeper: OrphanReservationSweeper?
 )
 
 /**
@@ -104,7 +104,8 @@ class ScriptedQueueRun(
  *   train exited is STARVED);
  * - the twin wires the `OrphanReservationSweeper` the LLM arm wires (Issue #1584), in the production order: it
  *   sweeps after the applier's control step, inside the idle-work step, so the sweeper rows C4-C6 can act and
- *   are read at the run end like production's;
+ *   are read at the run end like production's. [wireSweeper] `false` leaves it out, for a test that isolates a
+ *   kernel automatic the sweeper would otherwise act on first;
  * - the run watchdog's idle-work trigger is armed around the step (Issue #1485, ruling R8: the CI twin of
  *   an LLM run arms it), with [idleBoundSimSeconds] as its bound; a run it ends is recorded as
  *   [RunEndCause.DISPATCHER_IDLE].
@@ -114,9 +115,17 @@ fun runScriptedThroughQueue(
 	planner: ScriptedPlanner,
 	endTime: Long,
 	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
-	commitObserver: (CommandCommit) -> Unit = {}
+	commitObserver: (CommandCommit) -> Unit = {},
+	wireSweeper: Boolean = true
 ): ScriptedQueueRun =
-	wireScriptedThroughQueue(context, planner, endTime, idleBoundSimSeconds, commitObserver = commitObserver).run()
+	wireScriptedThroughQueue(
+		context,
+		planner,
+		endTime,
+		idleBoundSimSeconds,
+		commitObserver = commitObserver,
+		wireSweeper = wireSweeper
+	).run()
 
 /**
  * The wiring half of [runScriptedThroughQueue]: builds the loop, the applier, the recorder and the idle-work
@@ -130,7 +139,8 @@ fun wireScriptedThroughQueue(
 	idleBoundSimSeconds: Double = DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
 	watchdog: IdleWorkWatchdog =
 		IdleWorkWatchdog(IdleWorkWatchdog.boundFor(idleBoundSimSeconds, longestPlannedDwellSeconds = 0.0)),
-	commitObserver: (CommandCommit) -> Unit = {}
+	commitObserver: (CommandCommit) -> Unit = {},
+	wireSweeper: Boolean = true
 ): ScriptedWiring {
 	context.getInOuts()
 	val loop = ShuntingLoop(context, endTime)
@@ -147,7 +157,7 @@ fun wireScriptedThroughQueue(
 			IdleWorkWatchdogStep.commandSink(watchdog, recorder::onActionOutcome),
 			commitObserver
 		)
-	val sweeper = scriptedSweeper(context, loop, perception, actuator)
+	val sweeper = if (wireSweeper) scriptedSweeper(context, loop, perception, actuator) else null
 	val step = ScriptedControlStep(planner, loop, recorder, applier, sweeper)
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener = IdleWorkWatchdogStep(step, loop::hasActionableWork, context, watchdog)
@@ -185,7 +195,7 @@ class ScriptedWiring internal constructor(
 	private val recorder: DispatcherRunRecorder,
 	private val step: ScriptedControlStep,
 	val watchdog: IdleWorkWatchdog,
-	val sweeper: OrphanReservationSweeper
+	val sweeper: OrphanReservationSweeper?
 ) {
 	/** Runs the context once; a run the idle-work watchdog ends is recorded as [RunEndCause.DISPATCHER_IDLE]. */
 	fun run(): ScriptedQueueRun {

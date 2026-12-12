@@ -136,11 +136,12 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 	@Test
 	fun `the wired sweeper swept every control step and reclaimed no phantom route`() {
 		val run = run(ScriptedPlannerScripts.cervenyUjezdPerfect()).run
+		val sweeper = checkNotNull(run.sweeper) { "The proof runs with the sweeper wired" }
 
 		// Clause 3 of §1b.6. The sweep count shows the sweeper ran, so the zeros are not those of an unwired one.
-		assertThat(run.sweeper.sweepCount, name = "sweeps").isEqualTo(run.controlTicks)
-		assertThat(run.sweeper.phantomReleaseCount, name = "phantomReleaseCount").isZero()
-		assertThat(run.sweeper.phantomActCount, name = "phantomActCount").isZero()
+		assertThat(sweeper.sweepCount, name = "sweeps").isEqualTo(run.controlTicks)
+		assertThat(sweeper.phantomReleaseCount, name = "phantomReleaseCount").isZero()
+		assertThat(sweeper.phantomActCount, name = "phantomActCount").isZero()
 	}
 
 	@Test
