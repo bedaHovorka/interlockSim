@@ -25,7 +25,7 @@ import kotlinx.coroutines.CancellationException
  * }
  * ```
  *
- * and started by `platformStartDaemonThread`, which is `Thread { runBlocking { action() } }` with
+ * and started by a daemon thread of `:core` that was `Thread { runBlocking { action() } }` with
  * **no** uncaught-exception handler. There was therefore no `catch` anywhere between a throwing
  * cycle and the end of the thread: any exception escaping `runCycle()` terminated the driver
  * silently. The simulation kernel runs on its own thread and knows nothing about the driver, so it
@@ -49,6 +49,9 @@ import kotlinx.coroutines.CancellationException
  *   into a false shutdown.
  * - [CancellationException] propagates untouched and is **not** counted as a failure: it is the
  *   coroutine shutdown path, not a defect.
+ *
+ * Since Issue #1585 that thread belongs to the context's [DispatcherRuntime], which the host starts before the run
+ * and stops after it; `ShuntingLoop.agentDriverAction` is gone.
  *
  * Thread confinement: one instance drives one daemon thread. The counters are read from the
  * end-of-run summary after the loop has finished, so they need no synchronisation beyond the

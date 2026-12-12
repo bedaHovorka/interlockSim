@@ -21,9 +21,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
@@ -58,7 +60,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 	fun `every command of a threaded shuntingLoop run has O at most N at most D and none takes the old path`() {
 		val run = wireRoutedRun()
 
-		run.context.run()
+		runWithDispatcher(run.runtime) { run.context.run() }
 
 		val stamps = run.pipeline.stamps.stamps()
 		assertStampsOrdered(stamps)
@@ -73,7 +75,8 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 		val pipeline: RoutedPipeline,
 		val oldQueue: ActuatorCommandQueue,
 		val correlationMap: CommandCorrelationMap,
-		val outcomes: MutableList<ActionOutcome>
+		val outcomes: MutableList<ActionOutcome>,
+		val runtime: DispatcherRuntime = DispatcherRuntime()
 	)
 
 	/** A `shuntingLoop` run wired as the LLM arm is wired, paced in lock-step. */
@@ -126,7 +129,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 		)
 	}
 
-	/** The control step (drain, then one lock-step) and the driver thread, bracketed by the routing thread. */
+	/** The control step (drain, then one lock-step) and the driver thread on the run's dispatcher runtime. */
 	private fun installThreads(
 		run: RoutedRun,
 		applier: DispatchDecisionApplier,
@@ -140,12 +143,11 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 				applier.onControlStep()
 				lockStep.step(signal)
 			}
-		loop.agentDriverAction =
-			withRoutingThread(run.pipeline) {
-				while (loop.isSimActive()) {
-					if (driver.runCycle()) lockStep.cycleDone()
-				}
+		run.runtime.install(routed = run.pipeline) {
+			while (run.runtime.isActive) {
+				if (driver.runCycle()) lockStep.cycleDone()
 			}
+		}
 	}
 
 	/** O ≤ N ≤ D with seq in drain order; in lock-step N = O and D = N + 1. */

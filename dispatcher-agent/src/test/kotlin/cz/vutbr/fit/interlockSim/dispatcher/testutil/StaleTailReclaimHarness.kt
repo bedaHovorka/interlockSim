@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PartialRouteReleaser
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
@@ -34,6 +35,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.TerminalFallbackGuard
 import cz.vutbr.fit.interlockSim.dispatcher.agents.TickRingBuffer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.WorkingMemory
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
@@ -118,7 +120,7 @@ object StaleTailReclaimHarness {
 		val barrier = installControlStep(loop, stack)
 
 		context.setMainProcess(loop)
-		val run = UncaughtSimulationExceptions.record { context.run() }
+		val run = UncaughtSimulationExceptions.record { runWithDispatcher(barrier.runtime) { context.run() } }
 
 		return Outcome(
 			loop = loop,
@@ -148,7 +150,8 @@ object StaleTailReclaimHarness {
 	/** The barrier's observable failure state, read into [Outcome] after the run. */
 	private class BarrierState(
 		val timedOut: AtomicBoolean,
-		val failure: AtomicReference<Throwable?>
+		val failure: AtomicReference<Throwable?>,
+		val runtime: DispatcherRuntime
 	)
 
 	/**
@@ -245,8 +248,9 @@ object StaleTailReclaimHarness {
 				stack.applier.onControlStep()
 				stack.sweeper.sweep()
 			}
-		loop.agentDriverAction = {
-			while (loop.isSimActive()) {
+		val runtime = DispatcherRuntime()
+		runtime.install {
+			while (runtime.isActive) {
 				try {
 					// A null record is the normal signal-timeout short-circuit: no decisions were
 					// posted, so the sim thread must keep waiting for a real cycle.
@@ -259,7 +263,7 @@ object StaleTailReclaimHarness {
 				}
 			}
 		}
-		return BarrierState(timedOut, failure)
+		return BarrierState(timedOut, failure, runtime)
 	}
 }
 

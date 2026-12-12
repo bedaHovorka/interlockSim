@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.ContextSlots
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
@@ -366,6 +367,14 @@ val dispatcherAgentModule: Module =
 			// published with Scope.declare: a declared instance is served to every later context
 			// that declares none, so a dispatcher-free run would see an earlier run's loop.
 			scoped<AgentDriverLoopHolder> { AgentDriverLoopHolder() }
+
+			// DispatcherRuntime (Issue #1585) — the lifecycle of the context's dispatcher thread. The wiring layer
+			// (ExampleRegistry.wireDispatcherAgent) creates it eagerly and publishes it; hosts start it before the run
+			// and stop it in a finally. Scoped, never single (#1317); the onClose stops it as a backstop, as the
+			// executor's onClose does above.
+			scoped<DispatcherRuntime> { DispatcherRuntime() } withOptions {
+				onClose { it?.stop() }
+			}
 
 			// ModelProfileHolder (Issue #1531) — the run's one model-profile read. An LLM example
 			// starts it (ExampleRegistry.declareLlmToolCallingRecorder) without waiting; the driver

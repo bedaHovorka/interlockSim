@@ -33,7 +33,6 @@ import cz.vutbr.fit.interlockSim.util.cellsOfType
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.platformSleep
-import cz.vutbr.fit.interlockSim.util.platformStartDaemonThread
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.component.KoinComponent
 
@@ -290,17 +289,6 @@ class ShuntingLoop(
 	var snapshotCaptureHook: (() -> SimulationSnapshot)? = null
 
 	/**
-	 * SP0.11: Coroutine block started in a daemon thread alongside [startAction].
-	 * Set this to the agent-driver's run loop before `context.run()`. The block is
-	 * expected to loop while [isSimActive] returns `true` and call
-	 * [AgentLoopDriver.runCycle][cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver.runCycle]
-	 * on each iteration.
-	 *
-	 * @since Issue #733 (SP0.11 — Goal 10)
-	 */
-	var agentDriverAction: (suspend () -> Unit)? = null
-
-	/**
 	 * `true` from [startAction] to the moment [interLoopSleep] detects the end condition,
 	 * or until [signalStopped] is called from the GUI manual-stop path (Issue #1032).
 	 */
@@ -502,14 +490,9 @@ class ShuntingLoop(
 		}
 
 		Process.activate(generator)
-
-		// SP0.11: Launch the external agent-driver coroutine alongside the kDisco kernel.
-		// The action runs in a daemon thread so the JVM can exit cleanly when the
-		// simulation finishes; the loop inside the action checks [isSimActive].
-		// KMP: thread creation is JVM-only, hence the expect/actual indirection.
-		agentDriverAction?.let { action ->
-			platformStartDaemonThread("dispatcher-agent-driver", action)
-		}
+		// Issue #1585: no dispatcher thread starts here. The host starts the dispatcher runtime of
+		// :dispatcher-agent before `context.run()` and stops it after; this loop only publishes the observation
+		// and runs the control-step listener.
 	}
 
 	override suspend fun iteration() {
@@ -887,10 +870,8 @@ class ShuntingLoop(
 	 * The GUI manual-stop path never reaches [interLoopSleep]'s end-time branch — the runner
 	 * interrupts the simulation thread instead — so the flag would otherwise stay `true`
 	 * forever after a manual stop: an in-flight driver cycle would still post its stale
-	 * decision and the dispatcher-agent daemon loop would spin no-op cycles on the bounded
-	 * SnapshotSignal timeout until JVM exit. Clearing the flag is the designed shutdown
-	 * mechanism for that companion thread (see DelegatingSimulationController's note on the
-	 * driver loop exiting via its own `isSimActive()` check).
+	 * decision. The dispatcher thread itself ends by the stop of its dispatcher runtime
+	 * (Issue #1585); this flag is what the driver's post-plan discard guard reads.
 	 *
 	 * Deliberately does NOT terminate [generator] or stop the env: kernel teardown belongs to
 	 * the natural-end branch and to the interrupted thread's own unwinding. Safe to call

@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.RuleBasedEmissionStrategy
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionCandidateEnumerator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AffordanceAnnotator
@@ -36,6 +37,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationPro
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.assertPlannerPacingCompatible
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.gui.SimulationRunner
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
@@ -212,14 +214,15 @@ class HeadlessPacingFeasibilityTest : IntegrationKoinTestBase() {
 				decisionsApplied.acquireUninterruptibly()
 				applier.onControlStep()
 			}
-		loop.agentDriverAction = {
-			while (loop.isSimActive()) {
+		val runtime = DispatcherRuntime()
+		runtime.install {
+			while (runtime.isActive) {
 				if (tickLoop.runTick() != null) decisionsApplied.release()
 			}
 		}
 
 		context.setMainProcess(loop)
-		context.run(controller)
+		runWithDispatcher(runtime) { context.run(controller) }
 
 		return RunOutcome(
 			trainsExited = loop.getTrainsExited(),

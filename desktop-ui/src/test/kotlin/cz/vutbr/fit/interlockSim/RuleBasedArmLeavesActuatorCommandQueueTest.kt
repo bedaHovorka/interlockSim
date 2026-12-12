@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -100,7 +101,7 @@ class RuleBasedArmLeavesActuatorCommandQueueTest : KoinTestBase() {
 		val context = build("createShuntingLoopExample", ExampleNames.SHUNTING_LOOP, endTime = "600")
 		val loop = context.mainProcess as ShuntingLoop
 
-		context.run()
+		context.runWithItsDispatcher()
 
 		assertThat(loop.getTrainsExited(), name = "trains exited").isGreaterThan(0)
 		assertThat(loop.getAllBlockTransitions().values.sum(), name = "block transitions").isGreaterThan(0)

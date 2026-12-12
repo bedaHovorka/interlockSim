@@ -31,6 +31,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
@@ -61,7 +62,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedReplayFeeder
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.routing.closeRunsAtRunEnd
-import cz.vutbr.fit.interlockSim.dispatcher.routing.withRoutingThread
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
@@ -946,7 +946,8 @@ class ExampleRegistry {
 	 *   [SemiAutoApprovalGateway] as the SEMI_AUTO approver) and registers it as
 	 *   [ShuntingLoop.controlStepListener]
 	 * - creates [AgentLoopDriver] (with ShuntingLoop observation providers) and registers its
-	 *   run-loop as [ShuntingLoop.agentDriverAction]
+	 *   run-loop on the context's [DispatcherRuntime] (Issue #1585), which the host starts before the run and stops
+	 *   after it
 	 * - registers [ShuntingLoop.snapshotCaptureHook] to keep the perception-port snapshot fresh
 	 *
 	 * [controller] is [NoOpSimulationController] for rule-based headless (console) runs,
@@ -1156,7 +1157,7 @@ class ExampleRegistry {
 		// Issue #1485: the idle-work trigger wraps the whole step (applier plus sweeper) and checks after it.
 		loop.controlStepListener = withIdleWork(dispatchStep, idleWatchdog, loop, context, modeState)
 		// Issue #847 round 4 (R4-2): the driver action used to be a bare
-		// `while (loop.isSimActive()) { driver.runCycle() }`. platformStartDaemonThread runs it as
+		// `while (loop.isSimActive()) { driver.runCycle() }`, run as
 		// `Thread { runBlocking { action() } }` with no uncaught-exception handler, so a single
 		// escaped exception killed the dispatcher silently while the kernel — which knows nothing
 		// about this thread — ticked on to the requested end time and the run still exited 0. Round
@@ -1164,9 +1165,13 @@ class ExampleRegistry {
 		// logs each failure, survives transient ones, and gives up loudly on a persistent one.
 		// Installed in the context's own AgentDriverLoopHolder so the end-of-run summary reports its
 		// counters. Never Scope.declare it: a declared instance leaks to later contexts (Issue #1317).
+		// Issue #1585: the context's dispatcher runtime, created here (eagerly, on the wiring thread) and published
+		// for the hosts. Its own flag is the driver loop's liveness: the loop's flag is down until the main process
+		// starts, and the host starts the runtime before `run()`.
+		val runtime = context.scope.get<DispatcherRuntime>()
 		val driverLoop =
 			AgentDriverLoop(
-				isActive = loop::isSimActive,
+				isActive = runtime::isActive,
 				// Issue #1531: the run's model-profile read (started by an LLM example, never by a
 				// rule-based one) is complete before the first cycle. The bound reference resolves the
 				// holder here, not on the driver thread, which may run while the scope is closing.
@@ -1180,10 +1185,10 @@ class ExampleRegistry {
 				// which is safe because the signal fires once per tick and the driver processes it.
 				//
 				// Shutdown safety: the ControlStepListener (where the sim thread blocks) runs INSIDE
-				// ShuntingLoop.iteration(). The iteration cannot complete — and isSimActive() cannot
-				// flip to false — while the listener is blocked. So the driver always wakes (the signal
-				// was fired before the block) and completes this runCycle() before isActive() ever
-				// returns false. If runCycle() throws (only possible with an LLM planner; not possible
+				// ShuntingLoop.iteration(). The host stops the runtime (isActive() turns false) only after run()
+				// returned, so the driver always wakes (the signal was fired before the block) and completes this
+				// runCycle() before isActive() returns false. The runtime also opens the barrier whenever its
+				// thread ends (Issue #1585). If runCycle() throws (only possible with an LLM planner; not possible
 				// with the rule-based planner that is the only enabled-barrier use case), release the
 				// semaphore defensively so the sim thread can unblock rather than deadlocking. This
 				// also covers the AgentDriverLoop maxConsecutiveFailures exit (10 consecutive throws):
@@ -1192,8 +1197,11 @@ class ExampleRegistry {
 				runCycle = runCycleOf(driver, barrierSemaphore)
 			)
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
-		// Issue #1482: a replay runs no dispatcher thread and no routing thread.
-		if (replay == null) loop.agentDriverAction = withRoutingThread(routed) { driverLoop.run() }
+		// Issue #1482: a replay runs no dispatcher thread and no routing thread, so it publishes no runtime.
+		if (replay == null) {
+			runtime.install(routed, barrierSemaphore) { driverLoop.run() }
+			context.scope.publish(runtime)
+		}
 	}
 
 	/**
