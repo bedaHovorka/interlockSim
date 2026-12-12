@@ -23,6 +23,7 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 ./gradlew :core:navListingCallersCheck      # switch-blind listing-caller tripwire (every module's src)
 ./gradlew :core:crossThreadStopCheck        # no cross-thread Simulation.stop() tripwire (every module's src)
 ./gradlew :core:armCommandExecutionFactoryCheck  # arm executor/hold-port factory tripwire (every module's src)
+./gradlew :core:renewRouteProducerCheck     # low-level RenewRoute producer tripwire (every module's src)
 ```
 
 - **Purity gate:** `checkCoreCommonMainPurity` fails the build if
@@ -47,6 +48,10 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
   construction appears only in `command/ArmCommandExecution.kt`; every module's `src/` trees are declared inputs of
   its task, so a violation added in `desktop-ui`, `dispatcher-agent` or `fast-sim` alone cannot hide in an
   up-to-date `jvmTest`.
+- **Only a `renew_route` command renews a route:** `renewRouteProducerCheck` (Issue #1589) runs
+  `RenewRouteProducerArchitectureTest`: a `LowLevelCommand.RenewRoute` is built only by `RouteIdTranslation`
+  (the translation of a dispatcher's `renew_route`) and decoded only by the replay `CommandCodec`; no translator,
+  applier, hold, sweeper or control arm renews by itself. Every module's `src/` trees are inputs of its task.
 - **`linuxX64Test` JUnit XML reports are disabled** in `core/build.gradle.kts` — a
   workaround for a Gradle × Kotlin/Native race
   ([gradle/gradle#33990](https://github.com/gradle/gradle/issues/33990), KT-69896)

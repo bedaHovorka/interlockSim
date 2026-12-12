@@ -59,7 +59,8 @@ class RenewRouteProducerArchitectureTest {
 			.flatMap { src -> src.listFiles().orEmpty().filter { it.isDirectory && isMainSourceSet(it) } }
 			.flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
 
-	private fun producesRenewal(line: String): Boolean = !declaration.containsMatchIn(line) && construction.containsMatchIn(line)
+	private fun producesRenewal(line: String): Boolean =
+		!declaration.containsMatchIn(line) && construction.containsMatchIn(line)
 
 	@Test
 	fun `only the translation of a renew_route command and the replay decoder build a low-level RenewRoute`() {
