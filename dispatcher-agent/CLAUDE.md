@@ -1,6 +1,6 @@
 # CLAUDE.md — :dispatcher-agent
 
-**Last Updated:** 2026-11-22
+**Last Updated:** 2026-12-12
 
 Guidance for Claude Code when working in `:dispatcher-agent`. Repo-wide rules
 (English-only output, heavy-test policy, Koin rules, code quality) live in the
@@ -148,9 +148,13 @@ without `example` shows `(unnamed)`.
 A run passes only if its trains that left by their **timetabled InOut**
 (trains exited minus wrong exits) reach the **exit bar** of its example (#1315).
 The bars live in `ExitPassBars`, beside `RunReportAggregator`, keyed by the
-`ExampleNames` constants, each with its control-arm source (600 s, provenance, run
+`ExampleNames` constants, each with its control-arm source (horizon, provenance, run
 count, figures): half of the deterministic arm's fewest own-InOut exits, rounded
-up. `shuntingLoop`, `shuntingLoopAI` and a run without `example` keep the #895
+up. The low-traffic bars were measured at 600 s (`CONTROL_ARM_HORIZON_SECONDS`);
+the bar of the Praha 16-train level (`prahaHlavniNadraziLevel16`, #1643) was
+measured at 5400 s, its own horizon. The Praha peak pair has no bar (owner
+decision R12 of 2026-12-12); the campaigns on the Praha timetable follow
+[../docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md](../docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md). `shuntingLoop`, `shuntingLoopAI` and a run without `example` keep the #895
 bar `MIN_TRAINS_EXITED` = 6 — an unnamed file (before schema 13, e.g. an SP5-era
 `cervenyUjezd` file) is judged as the #895 network whatever it ran, with its
 wrong exits subtracted; an LLM example uses its twin's bar. Wrong exits
