@@ -9,8 +9,10 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.withRoutingThread
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -19,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import org.koin.core.scope.Scope
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The lifecycle of one context's dispatcher thread (Issue #1585, Goal 9B SP6.2): the host starts it before the
@@ -36,6 +39,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   ([RoutedPipeline.endRun]), then cancel the driver's coroutine, which interrupts an LLM call in flight. The
  *   routing thread is closed by the bracket when the driver thread unwinds. A stop that comes before [start] is
  *   not lost: the start then runs no thread. Idempotent and safe from any thread.
+ * - **Run identity** (Issue #1585 PR 2, closing #1571): one context runs once, so the context is the run's
+ *   identity. The stop ends the run of the context's hand-off ([RunHandOff]): the routed pipeline's (through
+ *   [RoutedPipeline.endRun]) or the rule-based arm's direct one; a post after that is refused, counted and logged.
+ * - **Failure bound** (Issue #1585 PR 2, closing #1574): the driver loop and the routing thread share one bound
+ *   ([FAILURE_BOUND] failures in a row). The thread that reaches it only reports it ([reportFailureBound]); the
+ *   simulation thread ends the run at its next control step ([endRunIfFailureBoundReached], through
+ *   `endRunByWatchdog` with [WatchdogStopCause.DISPATCHER_FAILURE_BOUND]), never by a cross-thread stop. While the
+ *   run is paused no control step runs, so the end waits for the resume.
  * - **Barrier** (the lock-stepped rule-based arm): the control step waits in [awaitControlStep]. Whenever the
  *   driver thread ends, or the runtime stops, the barrier opens for the rest of the run, so a dead driver never
  *   leaves the simulation thread waiting in it; a control step of a runtime that was never started fails at once
@@ -55,6 +66,9 @@ class DispatcherRuntime(
 	private val lock = Any()
 	private var driverAction: (suspend () -> Unit)? = null
 	private var routed: RoutedPipeline? = null
+	private var handOff: RunHandOff? = null
+	private val failureBound = AtomicReference<Throwable?>(null)
+	private val failureBoundEnded = AtomicBoolean(false)
 	private var controlStepBarrier: Semaphore? = null
 
 	@Volatile
@@ -69,21 +83,29 @@ class DispatcherRuntime(
 	/** Whether the dispatcher thread should keep cycling: from [start] to [stop]. The driver loop polls it. */
 	val isActive: Boolean get() = active
 
+	/** Whether the driver loop or the routing thread reported the failure bound ([reportFailureBound]). */
+	val failureBoundReached: Boolean get() = failureBound.get() != null
+
 	/**
 	 * Installs the dispatcher thread's work: [driverAction] (the driver loop), bracketed by a routing run of
-	 * [routed] when given, and the lock-step [controlStepBarrier] the runtime opens when the thread ends.
+	 * [routed] when given, and the lock-step [controlStepBarrier] the runtime opens when the thread ends. [routed]
+	 * reports its routing thread's failure bound to this runtime. [handOff] is the rule-based arm's direct hand-off,
+	 * whose run the stop ends (the routed pipeline ends its own hand-off's run).
 	 *
 	 * @throws IllegalStateException if work is installed already or the runtime was started.
 	 */
 	fun install(
 		routed: RoutedPipeline? = null,
 		controlStepBarrier: Semaphore? = null,
+		handOff: RunHandOff? = null,
 		driverAction: suspend () -> Unit
 	) {
 		synchronized(lock) {
 			check(this.driverAction == null) { "A driver action is already installed in this dispatcher runtime" }
 			check(!started) { "This dispatcher runtime was started before its driver action was installed" }
+			routed?.onFailureBound = ::reportFailureBound
 			this.routed = routed
+			this.handOff = handOff
 			this.controlStepBarrier = controlStepBarrier
 			this.driverAction = driverAction
 		}
@@ -139,8 +161,33 @@ class DispatcherRuntime(
 				driverJob
 			}
 		routed?.endRun()
+		handOff?.endRun()
 		job?.cancel()
 		openBarrier()
+	}
+
+	/**
+	 * Reports the dispatcher failure bound (Issue #1585, closing #1574), from the driver thread or the routing thread
+	 * that reached it: only the first report is kept and logged. The run is ended by the simulation thread at its next
+	 * control step ([endRunIfFailureBoundReached]).
+	 */
+	fun reportFailureBound(failure: Throwable) {
+		if (!failureBound.compareAndSet(null, failure)) return
+		logger.error(failure) {
+			"The dispatcher failure bound was reached on ${Thread.currentThread().name}: the run is ended at its next " +
+				"control step"
+		}
+	}
+
+	/**
+	 * Simulation thread, at the control step: ends the run through [SimulationEnvironment.endRunByWatchdog] with
+	 * [WatchdogStopCause.DISPATCHER_FAILURE_BOUND] when the failure bound was reported (the first cause of a run
+	 * wins there), once. Returns whether the bound was reported.
+	 */
+	fun endRunIfFailureBoundReached(env: SimulationEnvironment): Boolean {
+		if (failureBound.get() == null) return false
+		if (failureBoundEnded.compareAndSet(false, true)) env.endRunByWatchdog(WatchdogStopCause.DISPATCHER_FAILURE_BOUND)
+		return true
 	}
 
 	private fun runDriver(action: suspend () -> Unit) {
@@ -174,6 +221,14 @@ class DispatcherRuntime(
 
 		/** The name of the dispatcher thread. */
 		const val DRIVER_THREAD_NAME = "dispatcher-agent-driver"
+
+		/**
+		 * The dispatcher failure bound (Issue #1585, closing #1574): failures in a row, on the driver thread (a cycle
+		 * whose exception escaped it) or on the routing thread (a batch whose routing threw), that end the run. Kept
+		 * at the driver loop's earlier bound (#847 R4-2): a transient fault is always survived, a structural one is
+		 * reported within seconds. A silent LLM cycle is no failure.
+		 */
+		const val FAILURE_BOUND: Int = 10
 
 		/** Permits that keep the barrier open for the rest of a run: far more than a run has control steps. */
 		private const val BARRIER_OPEN_PERMITS = Int.MAX_VALUE / 2

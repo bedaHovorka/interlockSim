@@ -45,21 +45,40 @@ interface DecisionChannel :
  * the queue has, so the applier correlates it to its author, reason and cycle exactly as before. It has no
  * capacity limit: the barrier hands over one cycle per control step, and the queue's limit was never reached.
  *
+ * **One run** (Issue #1585 PR 2, closing #1571 path 4): the wiring builds one per context and one context runs once,
+ * so decisions handed over and never drained cannot reach a later run. When the context's [DispatcherRuntime] stops,
+ * it ends this hand-off's run ([endRun]); a post after that is refused, counted and logged ([RunHandOff]).
+ *
  * @param correlationMap the context's correlation map, or `null` for none
  * @since Issue #1483 (Goal 9B SP5.10)
  */
 class DirectDecisionHandOff(
 	private val correlationMap: CommandCorrelationMap? = null
-) : DecisionChannel {
+) : DecisionChannel,
+	RunHandOff {
 	private val pending = ConcurrentLinkedQueue<DispatchDecision>()
+	private val endedRun = EndedRunRefusals("direct decision hand-off")
 
-	/** Driver thread: hands [decisions] over, each by [author] for [reason]. Never blocks; always accepts. */
+	override val isRunEnded: Boolean get() = endedRun.ended
+
+	override val refusedPosts: Long get() = endedRun.count
+
+	override fun endRun() = endedRun.end()
+
+	/**
+	 * Driver thread: hands [decisions] over, each by [author] for [reason]. Never blocks; accepts until the run has
+	 * ended, then refuses (returns `false`), counts and logs the post and registers nothing.
+	 */
 	override fun postAll(
 		decisions: List<DispatchDecision>,
 		author: ActionAuthor,
 		reason: String
 	): Boolean {
 		if (decisions.isEmpty()) return true
+		if (endedRun.ended) {
+			endedRun.refuse(decisions.size, author)
+			return false
+		}
 		correlationMap?.register(decisions, author, reason)
 		pending.addAll(decisions)
 		return true

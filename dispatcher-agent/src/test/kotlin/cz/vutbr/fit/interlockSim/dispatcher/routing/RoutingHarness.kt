@@ -31,9 +31,12 @@ import java.util.concurrent.TimeUnit
  * waits on [awaitPosted] between steps, which only the test thread does.
  *
  * Every command is an `approve_train`, which reaches no port: [admitted] records each admission.
+ *
+ * [startPipeline]: whether the harness starts the pipeline's one run itself (Issue #1585: a pipeline runs once).
  */
 class RoutingHarness(
-	hooks: RoutingThreadHooks = RoutingThreadHooks.NONE
+	hooks: RoutingThreadHooks = RoutingThreadHooks.NONE,
+	startPipeline: Boolean = true
 ) : AutoCloseable {
 	/** The tick the simulation thread published last: the snapshot N the routing thread reads, and D at a drain. */
 	@Volatile
@@ -89,7 +92,8 @@ class RoutingHarness(
 		)
 
 	init {
-		pipeline.start()
+		// The pipeline runs once (Issue #1585): a test that starts it itself (a runtime's bracket) passes false.
+		if (startPipeline) pipeline.start()
 	}
 
 	/** Publishes the next tick and drains at it; returns D. Never waits for the routing thread. */

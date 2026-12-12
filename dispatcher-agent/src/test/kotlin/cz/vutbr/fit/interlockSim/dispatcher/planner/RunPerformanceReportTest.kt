@@ -181,7 +181,8 @@ class RunPerformanceReportTest {
 		const val PERFORMANCE_COLUMNS = 21
 		const val UNNAMED = "(unnamed)"
 		const val ABORTED_LINE_PREFIX =
-			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED, ENGINE_RETRY_BOUND, ENGINE_STALLED or DISPATCHER_IDLE): "
+			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED, ENGINE_RETRY_BOUND, ENGINE_STALLED, " +
+				"DISPATCHER_IDLE or DISPATCHER_FAILURE_BOUND): "
 		const val ABORTED_LINE_SUFFIX =
 			"; a TIMEOUT_ABORT or CRASH run has no kernel wall, every whole-run wall is in the Whole run line"
 	}

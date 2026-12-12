@@ -16,6 +16,7 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -383,7 +384,7 @@ class CleanRunRuleTest {
 		val complete = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
 		val snapshot = complete.copy(silentCyclesByCause = complete.silentCyclesByCause?.minus(cause.name))
 
-		assertThat(complete.schemaVersion).isEqualTo(SCHEMA_OF_1635)
+		assertThat(complete.schemaVersion).isGreaterThanOrEqualTo(SCHEMA_OF_1635)
 		assertThat(CleanRunRule.violations(complete)).isEmpty()
 		assertThat(CleanRunRule.violations(snapshot)).containsExactly(CleanRunRule.Violation.INCOMPLETE_COUNTERS)
 	}
@@ -432,7 +433,7 @@ class CleanRunRuleTest {
 			SilentCycleCause.TRANSPORT,
 			SilentCycleCause.ITERATIONS_EXHAUSTED
 		).forEach { assertThat(it.sinceSchema, name = it.name).isEqualTo(SCHEMA_OF_1635) }
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1635)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1585)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -464,7 +465,7 @@ class CleanRunRuleTest {
 	@ParameterizedTest(name = "a run that ended {0} is not clean")
 	@EnumSource(
 		RunEndCause::class,
-		names = ["NATURAL_COMPLETION", "ENGINE_STALLED", "DISPATCHER_IDLE"],
+		names = ["NATURAL_COMPLETION", "ENGINE_STALLED", "DISPATCHER_IDLE", "DISPATCHER_FAILURE_BOUND"],
 		mode = EnumSource.Mode.EXCLUDE
 	)
 	fun `only a natural completion can be clean`(cause: RunEndCause) {
@@ -475,7 +476,7 @@ class CleanRunRuleTest {
 
 	/** Issue #1485: a watchdog end cause is also the WATCHDOG author's act, so the run fails both rules. */
 	@ParameterizedTest(name = "a run that ended {0} is not clean, and its watchdog acted")
-	@EnumSource(RunEndCause::class, names = ["ENGINE_STALLED", "DISPATCHER_IDLE"])
+	@EnumSource(RunEndCause::class, names = ["ENGINE_STALLED", "DISPATCHER_IDLE", "DISPATCHER_FAILURE_BOUND"])
 	fun `a watchdog stop is not a natural completion and is a counted author's act`(cause: RunEndCause) {
 		val snapshot = llmRun().finish(cause)
 
@@ -586,6 +587,9 @@ class CleanRunRuleTest {
 		const val SCHEMA_BEFORE_1413 = 24
 		const val SCHEMA_OF_1413 = 25
 		const val SCHEMA_OF_1635 = 26
+
+		/** Issue #1585 (provisional): the end cause of the dispatcher failure bound. */
+		const val SCHEMA_OF_1585 = 27
 
 		/** Every cause of the current schema at zero, with [counts] laid over it. */
 		fun causes(vararg counts: Pair<SilentCycleCause, Long>): Map<String, Long> =

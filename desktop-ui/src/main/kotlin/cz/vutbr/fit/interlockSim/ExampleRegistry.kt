@@ -1147,6 +1147,9 @@ class ExampleRegistry {
 
 		val dispatchStep =
 			ControlStepListener {
+				// Issue #1585 (closing #1574): a failure bound the driver or routing thread reported ends the run here,
+				// on the simulation thread, through endRunByWatchdog; a paused run gets here only after its resume.
+				if (runtime.endRunIfFailureBoundReached(context)) return@ControlStepListener
 				driverSignal.signal()
 				// Issue #907: when barrierControlStep is true, block until the driver has posted its
 				// decisions for this tick before draining the queue. This is the same lock-step
@@ -1178,6 +1181,8 @@ class ExampleRegistry {
 				// rule-based one) is complete before the first cycle. The bound reference resolves the
 				// holder here, not on the driver thread, which may run while the scope is closing.
 				beforeFirstCycle = context.scope.get<ModelProfileHolder>()::await,
+				// Issue #1585 (closing #1574): the shared failure bound ends the run, it does not go on dispatcher-less.
+				onFailureBound = runtime::reportFailureBound,
 				// Issue #907: when barrierControlStep is true, wrap runCycle to release the semaphore
 				// exactly when the driver completes a full cycle (runCycle returned true — decisions
 				// were sensed, decided, and posted). A no-op cycle (signal timeout, runCycle returns
@@ -1201,7 +1206,8 @@ class ExampleRegistry {
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
 		// Issue #1482: a replay runs no dispatcher thread and no routing thread, so it publishes no runtime.
 		if (replay == null) {
-			runtime.install(routed, barrierSemaphore) { driverLoop.run() }
+			// Issue #1585 (#1571): the stop ends the run of the context's hand-off, routed or direct.
+			runtime.install(routed, barrierSemaphore, decisions as? DirectDecisionHandOff) { driverLoop.run() }
 			context.scope.publish(runtime)
 		}
 	}
@@ -1216,7 +1222,8 @@ class ExampleRegistry {
 		correlationMap: CommandCorrelationMap?
 	): DecisionChannel =
 		when (routed) {
-			null -> DirectDecisionHandOff(correlationMap)
+			// Issue #1585 (#1571 path 4): one per context, published so a test reaches it.
+			null -> DirectDecisionHandOff(correlationMap).also { context.scope.publish(it) }
 			else -> context.scope.get<ActuatorCommandQueue>()
 		}
 

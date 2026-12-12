@@ -117,5 +117,18 @@ enum class RunEndCause {
 	 *
 	 * @since Issue #1485 (schema version 20)
 	 */
-	DISPATCHER_IDLE
+	DISPATCHER_IDLE,
+
+	/**
+	 * The dispatcher failure bound ended the run (Issue #1585, closing #1574): the dispatcher thread or the routing
+	 * thread failed too often in a row, and the simulation thread ended the run at its next control step. A silent
+	 * LLM cycle is no failure; this names a dispatcher that is broken, not a model that is quiet.
+	 *
+	 * Distinct from [CRASH]: the run ran, its run end was delivered and its record exists. Distinct from
+	 * [DISPATCHER_IDLE]: the dispatcher did not stay quiet, its threads threw. Never clean; counted as aborted. A
+	 * replay refuses it: the failures happen on wall-clock threads, at times no replay can know.
+	 *
+	 * @since Issue #1585 (schema version 27, provisional)
+	 */
+	DISPATCHER_FAILURE_BOUND
 }

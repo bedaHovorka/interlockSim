@@ -37,6 +37,17 @@ import javax.swing.SwingWorker
 class MenuBar : JMenuBar() {
 	private val saveAction = SaveAction()
 	private val saveAsAction = SaveAsAction()
+	private val startAgainAction = StartAgainAction().apply { isEnabled = false }
+
+	/**
+	 * Whether Simulation → "Start again" is enabled (Issue #1585, ruling F4): [Frame] sets it, true only after a
+	 * stopped run that kept a recipe. EDT only.
+	 */
+	var startAgainEnabled: Boolean
+		get() = startAgainAction.isEnabled
+		set(value) {
+			startAgainAction.isEnabled = value
+		}
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -340,6 +351,16 @@ class MenuBar : JMenuBar() {
 		}
 	}
 
+	/**
+	 * Starts the stopped run again via [Frame.startAgain] (Issue #1585, ruling F4): `Frame.startSimulation` runs a
+	 * fresh context from the recipe kept at the first Start (owner ruling R43).
+	 */
+	private inner class StartAgainAction : AbstractAction("Start again") {
+		override fun actionPerformed(e: ActionEvent) {
+			getKoin().get<Frame>().startAgain()
+		}
+	}
+
 	/** Terminates the currently running simulation via [Frame.stopSimulation]. */
 	private inner class StopSimulationAction : AbstractAction("Stop") {
 		override fun actionPerformed(e: ActionEvent) {
@@ -420,6 +441,7 @@ class MenuBar : JMenuBar() {
 	private fun simulationMenu(): JMenu {
 		val menu = JMenu("Simulation")
 		menu.add(StartSimulationAction())
+		menu.add(startAgainAction)
 		menu.add(StopSimulationAction())
 		menu.addSeparator()
 
@@ -518,6 +540,7 @@ class MenuBar : JMenuBar() {
 					"- Right mouse: Popup menu<br>" +
 					"<br><b>Simulation:</b><br>" +
 					"- Simulation &gt; Start...: Load XML and start simulation<br>" +
+					"- Simulation &gt; Start again: Run the stopped simulation again, from the start<br>" +
 					"- Simulation &gt; Stop: Terminate running simulation<br>" +
 					"<br><b>Simulation Speed (Phase 3.1 global keyboard shortcuts):</b><br>" +
 					"- Key 1: 0.5x speed (half-time)<br>" +

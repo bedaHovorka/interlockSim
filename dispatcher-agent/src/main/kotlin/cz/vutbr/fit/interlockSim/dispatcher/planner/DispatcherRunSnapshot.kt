@@ -555,9 +555,21 @@ data class DispatcherRunSnapshot(
 		 *   `eval_count` and the thinking and content lengths of the run's `/api/chat` replies. Every version 1-25
 		 *   file still decodes, and [CleanRunRule] judges each file by the cause keys of its own schema.
 		 *
+		 * - Version 27 (Issue #1585, provisional), the dispatcher failure bound: [endCause] gained
+		 *   [RunEndCause.DISPATCHER_FAILURE_BOUND], a run the failure bound of the dispatcher thread or the routing
+		 *   thread ended (`WatchdogStopCause.DISPATCHER_FAILURE_BOUND`); like the watchdog's causes it is the
+		 *   `WATCHDOG` author's one act under the `WATCHDOG_STOP` row. No field was added, so every version 1-26
+		 *   file still decodes; a replay refuses a version 26 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 26
+		const val CURRENT_SCHEMA_VERSION: Int = 27
+
+		/**
+		 * Schema version that introduced [RunEndCause.DISPATCHER_FAILURE_BOUND] (Issue #1585, provisional). Pinned,
+		 * in the style of [SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND: Int = 27
 
 		/**
 		 * Schema version that introduced the SP11 silent-cycle causes and retired `EMPTY_PLAN` (Issue #1635), and

@@ -9,11 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
-import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
@@ -167,22 +168,22 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		]
 	)
 	@Timeout(value = 60, unit = TimeUnit.SECONDS)
-	fun `a GUI LLM example started twice on the same context gets a fresh routing run each time`(example: String) {
+	fun `a GUI LLM example's routing pipeline runs once and a second start throws`(example: String) {
+		// Issue #1585 (owner ruling R43; converted from "started twice ... gets a fresh routing run each time"):
+		// one context runs once, so a GUI Start after Stop builds a fresh context, and the pipeline refuses a second
+		// start instead of resetting its state.
 		val (factoryMethod, exampleName) = example.split(":")
 		val pipeline = checkNotNull(build(factoryMethod, exampleName).scope.publishedOrNull<RoutedPipeline>())
 
 		val first = pipeline.start()
-		assertThat(first.routingThread.isAlive, name = "first run's routing thread").isTrue()
-		pipeline.close()
-		val second = pipeline.start()
 		try {
-			assertThat(second.routingThread.isAlive, name = "second run's routing thread").isTrue()
-			assertThat(second, name = "second run's state").isNotSameInstanceAs(first)
-			assertThat(second.queue, name = "second run's queue").isNotSameInstanceAs(first.queue)
-			assertThat(first.routingThread.isAlive, name = "first run's routing thread after the restart").isFalse()
+			assertThat(first.routingThread.isAlive, name = "the run's routing thread").isTrue()
+			assertFailure { pipeline.start() }.isInstanceOf(IllegalStateException::class)
+			assertThat(pipeline.current, name = "the pipeline's one run").isSameInstanceAs(first)
 		} finally {
 			pipeline.close()
 		}
+		assertThat(first.routingThread.isAlive, name = "routing thread after the close").isFalse()
 	}
 
 	@Test

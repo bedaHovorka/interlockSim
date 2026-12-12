@@ -417,7 +417,9 @@ class ReplayCommandTest : KoinTestBase() {
 				RunEndCause.PROCESS_FAILED to true,
 				RunEndCause.ENGINE_RETRY_BOUND to true,
 				RunEndCause.ENGINE_STALLED to false,
-				RunEndCause.DISPATCHER_IDLE to true
+				RunEndCause.DISPATCHER_IDLE to true,
+				// Issue #1585: the failure bound counts failures of the off-simulation threads, at wall-clock times.
+				RunEndCause.DISPATCHER_FAILURE_BOUND to false
 			)
 		val recording = recordingOf(ReplayOutcome(emptyList(), mapOf("endTime" to "42.0"), emptyList(), emptyMap()))
 

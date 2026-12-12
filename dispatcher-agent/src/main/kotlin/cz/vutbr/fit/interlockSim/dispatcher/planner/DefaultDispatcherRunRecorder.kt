@@ -167,8 +167,12 @@ class DefaultDispatcherRunRecorder(
 
 		private fun geometricKey(reason: String): String = RunRecordJsonWriter.geometricDetailKey(reason)
 
-		/** The end causes the run watchdog produces (Issue #1485); each one is the watchdog's one act. */
-		private val WATCHDOG_END_CAUSES = setOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE)
+		/**
+		 * The end causes the run watchdog produces (Issue #1485) and the dispatcher failure bound's (Issue #1585),
+		 * which ends the run the same way; each one is the watchdog's one act.
+		 */
+		private val WATCHDOG_END_CAUSES =
+			setOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE, RunEndCause.DISPATCHER_FAILURE_BOUND)
 
 		/** The arms whose cycles call an LLM, so their snapshot carries [DispatcherRunSnapshot.ollamaReplyStats]. */
 		private val LLM_ARMS = setOf(DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON)

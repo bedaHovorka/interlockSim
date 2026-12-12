@@ -145,7 +145,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 26
+	const val SCHEMA_VERSION: Int = 27
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -269,6 +269,9 @@ object RunRecordJsonWriter {
 	/** The idle-work trigger of the run watchdog ended the run (Issue #1485). */
 	const val END_DISPATCHER_IDLE: String = "DISPATCHER_IDLE"
 
+	/** The dispatcher failure bound ended the run (Issue #1585). */
+	const val END_DISPATCHER_FAILURE_BOUND: String = "DISPATCHER_FAILURE_BOUND"
+
 	/** Shortfall tolerated as complete, as a fraction of the horizon (`RunCompletionCheck`). */
 	private const val TOLERANCE_FRACTION: Double = 0.05
 
@@ -298,7 +301,8 @@ object RunRecordJsonWriter {
 
 	/**
 	 * The end cause of [run]: [END_PROCESS_FAILED], [END_ENGINE_RETRY_BOUND], [END_ENGINE_STALLED],
-	 * [END_DISPATCHER_IDLE], [END_NATURAL_COMPLETION], [END_TERMINATED_EARLY] or [END_STARVED].
+	 * [END_DISPATCHER_IDLE], [END_DISPATCHER_FAILURE_BOUND], [END_NATURAL_COMPLETION], [END_TERMINATED_EARLY] or
+	 * [END_STARVED].
 	 */
 	fun endCause(run: RecordedRun): String =
 		when {
@@ -306,6 +310,7 @@ object RunRecordJsonWriter {
 			run.engineRetryBound -> END_ENGINE_RETRY_BOUND
 			run.watchdogStop == WatchdogStopCause.ENGINE_STALLED -> END_ENGINE_STALLED
 			run.watchdogStop == WatchdogStopCause.DISPATCHER_IDLE -> END_DISPATCHER_IDLE
+			run.watchdogStop == WatchdogStopCause.DISPATCHER_FAILURE_BOUND -> END_DISPATCHER_FAILURE_BOUND
 			!reachedHorizon(run.record.endTime, run.requestedEndTime) -> END_TERMINATED_EARLY
 			run.record.trainsExited == 0 -> END_STARVED
 			else -> END_NATURAL_COMPLETION
@@ -540,9 +545,12 @@ object RunRecordJsonWriter {
 	/**
 	 * The watchdog's acts in [run] (Issue #1485): `1` when the watchdog's end cause won, else `0`. A process
 	 * failure or the engine retry bound outranks a stop in [endCause], and then the watchdog did not end the run.
+	 * The dispatcher failure bound (Issue #1585) is a watchdog end cause too.
 	 */
-	private fun watchdogActs(run: RecordedRun): Long =
-		if (endCause(run) == END_ENGINE_STALLED || endCause(run) == END_DISPATCHER_IDLE) 1L else 0L
+	private fun watchdogActs(run: RecordedRun): Long = if (endCause(run) in WATCHDOG_END_CAUSES) 1L else 0L
+
+	/** The end causes of the run watchdog (Issue #1485) and of the dispatcher failure bound (Issue #1585). */
+	private val WATCHDOG_END_CAUSES = setOf(END_ENGINE_STALLED, END_DISPATCHER_IDLE, END_DISPATCHER_FAILURE_BOUND)
 
 	/** The expiry acts of [record], the `EXPIRY` author's actions (Issue #1476). */
 	private fun expiryActs(record: RunRecord): Long =

@@ -19,7 +19,7 @@ and never runs in CI.
 
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`) recorded in its run JSON
-(the stream since schema 22; the running schema is 25, and a recording of another schema is refused), with no
+(the stream since schema 22; the running schema is 27, and a recording of another schema is refused), with no
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`), the platform and the effective
@@ -92,7 +92,9 @@ AnimatedSim renders physics-accurate train movement (Issue #268). Speed control:
 
 For an XML file loaded in the desktop UI, start the run with
 **Simulation → Start...**, then adjust the speed with the slider, the presets,
-or the shortcuts above.
+or the shortcuts above. After a run stopped, **Simulation → Start again** runs it
+again on a fresh context built from the kept recipe (the example with its arguments,
+or the XML file; owner ruling R43, #1585): one context runs once.
 
 Details: [../docs/ANIMATION_ARCHITECTURE.md](../docs/ANIMATION_ARCHITECTURE.md)
 and [../docs/SIMULATION_SPEED_CONTROL.md](../docs/SIMULATION_SPEED_CONTROL.md).
