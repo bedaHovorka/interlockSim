@@ -117,11 +117,13 @@ interface DispatcherRunRecorder {
 	/**
 	 * Records the run's command stream (Issue #1482): [recording] of the routing thread's drained commands and the
 	 * [undrainedCycles] the run ended with. The snapshot then carries it with its D − N and D − O distributions and
-	 * cycle counters. Only the LLM arm's routed path calls it; call it before [finish]. The default records nothing.
+	 * cycle counters, which count the cycles with a decision refused at translation, [refusedAtTranslation], too
+	 * (Issue #1572). Only the LLM arm's routed path calls it; call it before [finish]. The default records nothing.
 	 */
 	fun recordCommandStream(
 		recording: CommandStreamRecording,
-		undrainedCycles: Long
+		undrainedCycles: Long,
+		refusedAtTranslation: Set<Long> = emptySet()
 	) {
 		// No stream by default: a recorder without the field keeps every schema-22 key null.
 	}

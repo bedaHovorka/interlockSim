@@ -1,0 +1,175 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher
+
+import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import java.util.IdentityHashMap
+
+/**
+ * The routed parents of several low-level commands on their way through one drain (Issue #1572, ruling R37 Q1):
+ * the mode gate's answer, asked once per parent, and what came of each part, so the parent is reported once.
+ *
+ * A parent's commands are all in one batch (the routing thread posts one batch per cycle, and the drain takes a
+ * batch whole), so every parent is finished within the drain that takes its batch; [unfinished] hands the drain the
+ * parents whose registered parts did not all reach it, which it reports as cut short. Simulation thread only.
+ *
+ * @since Issue #1572 (Goal 9B)
+ */
+internal class ParentOutcomeTally {
+	private val open: MutableMap<RoutedDecision, ParentReport> = IdentityHashMap()
+
+	/**
+	 * Whether the mode gate lets [parent] through: [ask]ed at its first part, remembered for the rest. [parts] is
+	 * the number of its registered commands.
+	 */
+	fun gateOpen(
+		parent: RoutedDecision,
+		parts: Int,
+		ask: () -> Boolean
+	): Boolean {
+		val report = reportOf(parent, parts)
+		return report.gateOpen ?: ask().also { report.gateOpen = it }
+	}
+
+	/** Notes the [commit] of one part of [parent]; returns the report when it was the parent's last part. */
+	fun note(
+		parent: RoutedDecision,
+		parts: Int,
+		commit: CommandCommit
+	): ParentReport? {
+		val report = reportOf(parent, parts)
+		report.seen++
+		val denial = denialOf(commit.result)
+		when {
+			// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
+			report.gateOpen == false -> Unit
+			denial == null -> changedBy(commit.command, commit.result)?.let(report.stillChanged::add)
+			report.denial == null -> report.denial = denial
+		}
+		if (report.seen < report.parts) return null
+		open.remove(parent)
+		return report
+	}
+
+	/**
+	 * The parents of this drain whose registered parts did not all reach it, removed; each carries the refusal of
+	 * its first refused part or, failing one, a `DROPPED_INVALID` naming the parts that never came.
+	 */
+	fun unfinished(): List<ParentReport> {
+		val cut = open.values.toList()
+		open.clear()
+		cut.forEach { report ->
+			if (report.denial == null) {
+				report.denial =
+					Denial.Plain(
+						DenialCode.DROPPED_INVALID,
+						"${report.parts - report.seen} of ${report.parts} part(s) of the command never reached the drain"
+					)
+			}
+		}
+		return cut
+	}
+
+	private fun reportOf(
+		parent: RoutedDecision,
+		parts: Int
+	): ParentReport = open.getOrPut(parent) { ParentReport(parent, parts) }
+}
+
+/**
+ * What came of one routed parent of several parts (Issue #1572).
+ *
+ * @property parent the parent decision
+ * @property parts the number of its registered commands
+ */
+internal class ParentReport(
+	val parent: RoutedDecision,
+	val parts: Int
+) {
+	/** The mode gate's answer; `null` while no part asked it (a stale batch never asks). */
+	var gateOpen: Boolean? = null
+
+	/** The parts noted so far. */
+	var seen: Int = 0
+
+	/** The first refusal in drain order, or `null` while every part noted was carried out. */
+	var denial: Denial? = null
+
+	/** What the carried-out parts changed, in drain order, from their success stamps. */
+	val stillChanged: MutableList<String> = mutableListOf()
+
+	/** Whether the gate dropped the parent: nothing of it is reported. */
+	val gateDropped: Boolean get() = gateOpen == false
+}
+
+/**
+ * What the carried-out [command] changed, read from its success stamp [result] (Issue #1572), or `null` when it
+ * changed nothing (a release that freed nothing, a hold with no lifecycle port).
+ */
+internal fun changedBy(
+	command: LowLevelCommand,
+	result: CommitResult
+): String? =
+	when (result) {
+		CommitResult.Admitted -> "train ${trainOf(command)} admitted"
+		CommitResult.Held -> "train ${trainOf(command)} held"
+		is CommitResult.RouteReleased -> released(command, result)
+		is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Reserved)?.let { routeSet(command) }
+		CommitResult.Done -> done(command)
+		CommitResult.NoTrainLifecyclePort, is CommitResult.Refused, is CommitResult.NotCarried -> null
+	}
+
+private fun released(
+	command: LowLevelCommand,
+	result: CommitResult.RouteReleased
+): String? {
+	val release = result.release
+	// Issue #1572 review: [RouteRelease.changedState], not [anyReleased]: a release that left the network
+	// unchanged - a refused release, or the approach-lock deferral window of a repeated reroute - names
+	// nothing, or the parent would tell the model it changed the network when it changed nothing.
+	if (!release.changedState) return null
+	val what =
+		when (command) {
+			is LowLevelCommand.ReleaseRoute -> "route ${command.routeId} released"
+			is LowLevelCommand.ReleaseTrainRoutes -> "routes of train ${command.train} released"
+			else -> "${command::class.simpleName} released"
+		}
+	return if (release.deferred) "$what, blocks ${release.deferredBlockIds.joinToString(", ")} kept" else what
+}
+
+private fun routeSet(command: LowLevelCommand): String =
+	when (command) {
+		is LowLevelCommand.SetRoute -> "route ${command.fromName} -> ${command.toName} of train ${command.train} set"
+		is LowLevelCommand.RequestTrainRoute ->
+			"route ${command.fromName} -> ${command.toName} of train ${command.train} set"
+		else -> "${command::class.simpleName} set"
+	}
+
+private fun done(command: LowLevelCommand): String =
+	when (command) {
+		is LowLevelCommand.SetSwitch -> "switch ${command.switchName} set to ${command.conf}"
+		is LowLevelCommand.ReleaseHold -> "hold of train ${command.train} released"
+		is LowLevelCommand.RenewRoute -> "route ${command.routeId} renewed"
+		else -> "${command::class.simpleName} carried out"
+	}
+
+private fun trainOf(command: LowLevelCommand): String =
+	when (command) {
+		is LowLevelCommand.AdmitTrain -> command.train
+		is LowLevelCommand.Hold -> command.train
+		is LowLevelCommand.EmergencyHold -> command.train
+		else -> command::class.simpleName ?: "?"
+	}

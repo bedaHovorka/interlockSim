@@ -305,6 +305,19 @@ These cases are counted on their own:
 
   Together these meet requirement 4. The key spellings beyond #1463's are decided in #1476.
 
+> **Amendment (2026-12-08, #1572, ruling R37 of the traffic-simulation-expert).**
+> - A duplicate route that the applier skips at the drain counts as a refused command for the cycle figures,
+>   though its code `ROUTE_ALREADY_HELD_TO_SAME_TARGET` is PRE_CHECK. It is not a command carried out: its action
+>   outcome carries the same denial as its stamp and never restarts the idle-work clock. It publishes no outcome
+>   line, so the V1 cycle message does not change.
+> - A cycle refused whole at translation (N) is a refused cycle. A cycle with a refusal at translation and a
+>   command carried out is a partial cycle. An undrained cycle is still one that was never drained.
+> - The refusals at translation are also counted by code and by author (`translationRefusalsByCode`,
+>   `translationRefusalsByAuthor`, schema 23), a subset of `denialsByCode`. `STALE_SNAPSHOT` and the skipped
+>   duplicate are decided at D and are not in them.
+> - A parent command of several low-level commands is reported once: applied only if every part was carried
+>   out, otherwise with the first refusal in drain order and the parts that stay changed.
+
 **How refusals reach the LLM.** Commit-time refusals reach the LLM in the next cycle's observation as typed lines:
 `code`, `class`, `blocked_by`, `conflict_at`, `alternative`, `repeat` (#1463 Q5). `STALE_SNAPSHOT` is left out of
 the `repeat` identity. N, D and K are never shown to the LLM.

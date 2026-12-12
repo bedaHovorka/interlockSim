@@ -177,7 +177,13 @@ class RoutedReplayRuns(
 		context.run()
 		lockStep.end()
 		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
-		return capture.recording(record).also { recorder?.recordCommandStream(it, capture.undrainedCycles()) }
+		// Issue #1572 review: one captured-run read for all three figures - two volatile reads of `latest`
+		// could mix two runs.
+		val run = capture.latestRun()
+		val refusedAtTranslation = run?.refusedAtTranslation.orEmpty()
+		return capture.recording(record).also {
+			recorder?.recordCommandStream(it, run?.undrainedCycles ?: 0L, refusedAtTranslation)
+		}
 	}
 
 	/** The control step of a replay: the recorded batches of the tick are posted, then the drain takes them. */

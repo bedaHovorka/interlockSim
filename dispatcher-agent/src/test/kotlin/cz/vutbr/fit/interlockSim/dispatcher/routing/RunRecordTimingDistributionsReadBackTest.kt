@@ -53,7 +53,7 @@ class RunRecordTimingDistributionsReadBackTest : DispatcherKoinTestBase() {
 		val drained = recording.commands.size.toLong()
 		val stale = recording.commands.count { it.result == STALE }.toLong()
 		val figures = CommandStreamFigures.of(recording.commands)
-		assertThat(loaded.schemaVersion).isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM)
+		assertThat(loaded.schemaVersion).isEqualTo(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
 		assertThat(stale, name = "stale commands of the seed").isGreaterThan(0L)
 		assertThat(checkNotNull(loaded.drainLagDnDistribution).values.sum(), name = "D - N count").isEqualTo(drained)
 		assertThat(checkNotNull(loaded.drainLagDoDistribution).values.sum(), name = "D - O count").isEqualTo(drained)

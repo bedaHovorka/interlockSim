@@ -267,6 +267,13 @@ import kotlinx.serialization.Serializable
  *   every [ActionAuthor] name present, in its order, so an `OPERATOR` SEMI_AUTO row is never counted with an LLM
  *   batch (ADR part 1 §3.2). An unattributed command has no key: the values sum to [staleRefusals] less the stale
  *   refusals of unattributed commands. `null` in files before schema 21 and exactly when [denialsByCode] is.
+ * @property translationRefusalsByCode The refusals the translator decided at N (Issue #1572, stage N), by code, every
+ *   [cz.vutbr.fit.interlockSim.ports.denial.DenialCode] name present in its order. A subset view: each is counted in
+ *   [denialsByCode] too. A refusal decided at the drain (`STALE_SNAPSHOT`, a skipped duplicate, a held reroute
+ *   replacement, the executor's refusals) is not in it. `null` in files before schema 23 and exactly when
+ *   [denialsByCode] is.
+ * @property translationRefusalsByAuthor The same refusals by the author of the refused command, every [ActionAuthor]
+ *   name present, in its order; an unattributed command has no key. `null` alike.
  * @property denials One [DenialEvent] per refusal, in the recorded order; `null` exactly when [denialsByCode] is.
  * @property drainLagDnDistribution D − N of every drained routed command, in control steps: the step count (as a
  *   decimal string, ascending) to the number of commands (Issue #1482, ADR part 1 §3.2). Undrained commands have
@@ -274,9 +281,10 @@ import kotlinx.serialization.Serializable
  *   construction) and in files before schema 22.
  * @property drainLagDoDistribution D − O of the same commands, keyed alike; `null` exactly when
  *   [drainLagDnDistribution] is.
- * @property cyclesPartial Cycles with at least one command carried out and one refused at commit, not as
- *   `STALE_SNAPSHOT`; `null` exactly when [drainLagDnDistribution] is.
- * @property cyclesRefused Cycles whose every command was refused, none as `STALE_SNAPSHOT`; `null` alike.
+ * @property cyclesPartial Cycles with at least one command carried out and one refused at commit or one decision
+ *   refused at translation, not as `STALE_SNAPSHOT`; `null` exactly when [drainLagDnDistribution] is.
+ * @property cyclesRefused Cycles whose every command was refused, none as `STALE_SNAPSHOT`, a cycle refused whole at
+ *   translation included (Issue #1572); `null` alike.
  * @property cyclesStale Cycles refused whole as `STALE_SNAPSHOT`; `null` alike.
  * @property cyclesUndrained Cycles the run ended with still handed over or queued, never drained; `null` alike.
  * @property cyclesTimedOut Cycles whose deadline hit before they completed (`timeoutNoOpByCause[DEADLINE_MISS]`);
@@ -357,6 +365,8 @@ data class DispatcherRunSnapshot(
 	val commitRefusalsByCode: Map<String, Long>? = null,
 	val staleRefusals: Long? = null,
 	val staleRefusalsByAuthor: Map<String, Long>? = null,
+	val translationRefusalsByCode: Map<String, Long>? = null,
+	val translationRefusalsByAuthor: Map<String, Long>? = null,
 	val denials: List<DenialEvent>? = null,
 	val drainLagDnDistribution: Map<String, Long>? = null,
 	val drainLagDoDistribution: Map<String, Long>? = null,
@@ -510,9 +520,21 @@ data class DispatcherRunSnapshot(
 		 *   [cyclesStale], [cyclesUndrained] and [cyclesTimedOut], and [commandStream]. All default to `null`, so every
 		 *   version 1-21 file still decodes, with them absent; a run without the routing thread writes them `null` too.
 		 *
+		 * - Version 23 (Issue #1572), one outcome per parent command: the snapshot gained [translationRefusalsByCode]
+		 *   and [translationRefusalsByAuthor]. A skipped duplicate route is now a `ROUTE_ALREADY_HELD_TO_SAME_TARGET`
+		 *   denial, recorded under that code in the command stream, and a cycle refused at translation counts in
+		 *   [cyclesRefused] or [cyclesPartial]. Both new keys default to `null`, so every version 1-22 file still
+		 *   decodes; a replay refuses a version 22 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 22
+		const val CURRENT_SCHEMA_VERSION: Int = 23
+
+		/**
+		 * Schema version that introduced [translationRefusalsByCode] and [translationRefusalsByAuthor] (Issue #1572).
+		 * Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_TRANSLATION_REFUSALS: Int = 23
 
 		/**
 		 * Schema version that introduced the command stream and its figures (Issue #1482). Pinned, in the style of

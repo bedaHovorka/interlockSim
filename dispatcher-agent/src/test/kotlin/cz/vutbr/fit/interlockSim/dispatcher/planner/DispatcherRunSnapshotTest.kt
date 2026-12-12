@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the command stream`() {
+	fun `the current schema version is the one introducing the translation refusals`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRANSLATION_REFUSALS)
+		// Issue #1572: the refusals at translation follow #1482's command stream.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRANSLATION_REFUSALS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM + 1)
 		// Issue #1482: the command stream follows #1481's stale refusals by author.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR + 1)
@@ -264,13 +267,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1482 made the last bump (the command stream); its
-	 * pinned constant holds the number (renumbering recipe of the #1485 ruling).
+	 * stored shape, with its KDoc history entry. Issue #1572 made the last bump (the refusals at translation);
+	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the command stream`() {
+	fun `the run JSON schema stays at the version of the translation refusals`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRANSLATION_REFUSALS)
 	}
 
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */

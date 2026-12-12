@@ -142,6 +142,35 @@ class DenialRecordingTest {
 	}
 
 	/**
+	 * Issue #1572 (ruling R37 Q3, schema 23): the refusals decided at translation (N) are a subset view by code and
+	 * by author. Each stays counted in `denialsByCode`; a validator refusal and a stale refusal are not in it.
+	 */
+	@Test
+	fun `refusals at translation are counted by code and by author as a subset of the denials`() {
+		val recorder = recorder()
+		val hold = DenialCode.HOLD_CONFLICTS_WITH_ROUTE.bareDenial("Cancel the route first")
+		val atTranslation = preCheck(hold).copy(refusedAt = RefusalPoint.TRANSLATION)
+
+		recorder.onActionOutcome(atTranslation)
+		recorder.onActionOutcome(
+			atTranslation.copy(authored = AuthoredAction(ActionAuthor.RULE_FALLBACK, "fallback", "ReservePath", 2L))
+		)
+		recorder.onActionOutcome(preCheck(hold))
+		recorder.onActionOutcome(commit(Denial.Stale(DenialCode.STALE_SNAPSHOT, "stale", n = 1L, d = 4L, k = 2)))
+
+		val snapshot = recorder.snapshot()
+		val byCode = snapshot.translationRefusalsByCode
+		assertThat(byCode?.keys?.toList(), name = "code keys").isEqualTo(DenialCode.entries.map { it.name })
+		assertThat(byCode?.get("HOLD_CONFLICTS_WITH_ROUTE"), name = "by code").isEqualTo(2L)
+		assertThat(byCode?.values?.sum(), name = "total by code").isEqualTo(2L)
+		val byAuthor = snapshot.translationRefusalsByAuthor
+		assertThat(byAuthor?.keys?.toList(), name = "author keys").isEqualTo(ActionAuthor.entries.map { it.name })
+		assertThat(byAuthor?.get("LLM"), name = "LLM").isEqualTo(1L)
+		assertThat(byAuthor?.get("RULE_FALLBACK"), name = "RULE_FALLBACK").isEqualTo(1L)
+		assertThat(snapshot.denialsByCode?.get("HOLD_CONFLICTS_WITH_ROUTE"), name = "denialsByCode").isEqualTo(3L)
+	}
+
+	/**
 	 * The run-JSON side of a dispatcher-authored release refusal (#1258): a `RELEASE_REFUSED` commit denial
 	 * of a `cancel_route` is one `denials[]` event that carries the command and the cut point, and stays
 	 * out of `commitRefusalsByCode`, so a refused release never moves `correct@1` (#1463 Q4). The schema

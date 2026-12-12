@@ -49,6 +49,7 @@ data class CommandStamp(
 class CommandStampLog {
 	private val lock = Any()
 	private val recorded = mutableListOf<CommandStamp>()
+	private val translationRefusedCycles = linkedSetOf<Long>()
 
 	/** Simulation thread: stamps [commit], translated from [parent], with the next seq and keeps it. */
 	fun record(
@@ -73,4 +74,15 @@ class CommandStampLog {
 
 	/** A copy of every stamp so far, in seq order. */
 	fun stamps(): List<CommandStamp> = synchronized(lock) { recorded.toList() }
+
+	/**
+	 * Simulation thread, at the drain that reports it: a decision of cycle [cycleId] was refused at translation
+	 * (Issue #1572), so the cycle counters count that cycle even when nothing of it was drained.
+	 */
+	fun noteRefusedAtTranslation(cycleId: Long) {
+		synchronized(lock) { translationRefusedCycles += cycleId }
+	}
+
+	/** The cycles with a decision refused at translation so far, in the order they were noted. */
+	fun refusedAtTranslation(): Set<Long> = synchronized(lock) { translationRefusedCycles.toSet() }
 }

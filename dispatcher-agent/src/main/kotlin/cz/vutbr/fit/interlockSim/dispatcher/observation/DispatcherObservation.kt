@@ -430,6 +430,29 @@ sealed interface AppliedOutcome {
 		override val id: CommandId,
 		override val tickIndex: Long
 	) : AppliedOutcome
+
+	/**
+	 * The one outcome of a parent command whose translation has several low-level commands (Issue #1572, ruling
+	 * R37 Q1; a V2 `reroute` is a `ReleaseRoute` and a `SetRoute`). Every V1 command translates to one command and
+	 * keeps its own outcome type and text, so no V1 cycle message carries this line.
+	 *
+	 * The parent is [applied] only if every part was carried out. Otherwise [denial] is the first refusal in drain
+	 * order (a stale batch, a held reroute replacement, a refused part or a part that never reached the drain), and
+	 * [stillChanged] names what the parts carried out before and after it changed, read from their success stamps;
+	 * an applied parent names them too.
+	 */
+	data class ParentOutcome(
+		/** Tool name of the parent command (e.g. `"reroute"`). */
+		val commandType: String,
+		val trainId: String,
+		val applied: Boolean,
+		/** The first refusal in drain order; `null` exactly when [applied]. */
+		val denial: Denial?,
+		/** What the carried-out parts changed, in drain order (e.g. `"route R1 released"`). */
+		val stillChanged: List<String>,
+		override val id: CommandId,
+		override val tickIndex: Long
+	) : AppliedOutcome
 }
 
 /**
