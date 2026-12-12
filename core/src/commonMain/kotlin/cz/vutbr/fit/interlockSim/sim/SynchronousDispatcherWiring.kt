@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.sim
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
@@ -240,10 +241,15 @@ internal fun ShuntingLoop.armCommandExecution(
 		env = env,
 		routeTable = routeTable,
 		actuator = actuator,
-		admitTrain = ::approveQueuedTrain,
-		approvedTrains = ::getApprovedTrains,
-		snapshotSource = ::latestDispatchLoopSnapshot,
-		installHoldEvaluator = { holdEvaluator = it }
+		loop =
+			ArmLoopHooks(
+				admitTrain = ::approveQueuedTrain,
+				approvedTrains = ::getApprovedTrains,
+				snapshotSource = ::latestDispatchLoopSnapshot,
+				installHoldEvaluator = { holdEvaluator = it }
+			),
+		// Issue #1580: neither the synchronous nor the inline arm wraps its step in the idle-work step.
+		idleWatchdogStepArmed = false
 	)
 
 /**

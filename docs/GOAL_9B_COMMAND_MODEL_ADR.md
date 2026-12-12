@@ -765,7 +765,15 @@ changes and are not listed here.
   drops its latch subscription, so a GUI Stop and Start on the same context starts with an empty table. A run
   end touches no signal.
 
-  Not yet in it: the `ClearedSignalLedger` check (#1484) and the hold-aware path-wait horizon (R24).
+  Not yet in it: the `ClearedSignalLedger` check (#1484). The hold-aware path-wait horizon and the hold clock
+  came with #1580 (below, "Train side").
+- **#1580:** the bound of a hold. A run has one idle clock: an arm that wraps its control step in
+  `IdleWorkWatchdogStep` (the LLM arm, its replay, the scripted twin) is bounded by that step; every other arm
+  with a hold port gets a hold clock from `armCommandExecution` (parameter `idleWatchdogStepArmed`):
+  `DefaultTrainLifecyclePort.holdClock`, an `IdleWorkWatchdog` with `DEFAULT_BOUND_SIM_SECONDS`, fed at the end
+  of `evaluateHolds` with actionable = the hold table is not empty. A table that stays non-empty longer than the
+  bound ends the run with `DISPATCHER_IDLE`; the train stays held. Tests: `HoldClockBoundTest`,
+  `OneIdleClockPerArmTest`, `ScriptedTwinHasNoHoldClockTest` and `HeldTrainNeverStallsTest`.
 - **#1484:** the drain order (emergency queue first, at every drain) and the five emergency tests of §4.
 - **#1485:** the margin, the grace period and the end-run mechanism, under the injected-seam rule (§7).
 - **#1440 (SP6):** the non-modal rewrite of `SemiAutoApprovalGateway` and `SemiAutoApprovalDialog`.
@@ -1304,16 +1312,20 @@ routing thread has no retry loop and reads no live state (#1474 §3.3). The rule
   - The wait condition stays one level-triggered `waitUntil`, re-tested after every event, and the hold-table
     change at the control step is such an event. No kDisco `Process` or scheduled event is added. With no hold
     on the train the condition is today's, so unheld trains keep their bounds and #895 stays byte-equal. A
-    held train is bounded by the #1485 idle-work trigger.
+    held train is bounded by the run's one idle clock: the #1485 idle-work trigger where the arm arms it, else
+    the hold clock of #1580. The train reads the hold table of its `ShuntingLoop`
+    (`TrainHoldEvaluator.isHeld`, `holdEndedAt`). Known limit: a train that waits more than 180 s behind a held
+    train is not exempt and still ends the run.
   - This hold-aware horizon was ruled by the repository owner on 2026-11-28 in the review of PR #1512; the
-    `sim/` change is made in a later leaf with traffic-simulation-expert review, heavyTest and the #895
+    `sim/` change is made in #1580 (ruling R31) with traffic-simulation-expert review, heavyTest and the #895
     bracket. It replaces the "no train-side change" statement of the signed-off #1486 review (TSE item 3).
 
 **When the hold releases.** The port clears the signal again if the train's route is still set. This is E7, the
 excluded automatic whose predecessor is the `hold_train`, with author `LLM`.
 - **`OnRelease` holds never release by themselves (RCE 2).** These are the emergency holds. Only a `release_hold`
   sent outside the emergency channel ends one.
-- **No clock releases a hold.** A hold that never clears is caught by the #1485 idle-work trigger.
+- **No clock releases a hold.** A hold that never clears is caught by the run's idle clock: the #1485 idle-work
+  trigger, or the hold clock of #1580 in an arm without it. Either ends the run; neither ends the hold.
 
 **Clocks (RCE 1b).** While a hold is live, all three clocks (registration age, `TailStallTracker`, the sweeper's
 `holdings`) stop for the held train's routes. They restart from zero when the hold ends, so a give-way is never
@@ -1465,13 +1477,11 @@ it arrives, and is refused with `STALE_SNAPSHOT` when D−N > K (requirement 1).
   - `EmergencyPostedBeforeTimeoutCommitsTest`: an `EmergencyCancel` posted by a cycle that then hits its deadline
     commits at its D with author `LLM`, and the cycle is not recorded as `TIMEOUT_NOOP`.
   - `HoldLatchShortBlockTest`: a 5 m block crossed between two control steps still releases the hold.
-  - `HeldTrainNeverStallsTest`:
-    - a held train whose route stays set never enters `waitForPathOrReportStall`;
-    - **no-route case:** a train whose route was cancelled and that is then held (fixture `AtSimTime` hold
-      longer than `OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS`) waits beyond 180 simulated s with no WARN and no
-      `errorStop`;
-    - after the hold ends, a train that still gets no route WARNs 60 s and stops 180 s after the hold end;
-    - an unheld train in the same fixture still stops at 180 s.
+  - `HeldTrainNeverStallsTest` moved to #1580 (its no-route cases: a train held longer than
+    `OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS` while it waits for a route is not stopped, stops 180 s after the
+    hold end, also when the hold began after its WARN, and the same train unheld stops at 180 s). Left for
+    #1484, with `HoldStopsExpiryClocksTest`: a held train whose route stays set never enters
+    `waitForPathOrReportStall`.
   - `HoldStopsExpiryClocksTest`.
   - `HoldTableEmptyByteEqualTest` (#895).
 - **#1469:** `RouteIdStabilityTest` (one id per successful commit, a counter per registry, no id for an aborted
