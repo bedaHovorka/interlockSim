@@ -833,18 +833,71 @@ val armCommandExecutionFactoryCheck by tasks.registering(Test::class) {
     }
 }
 
+val renewRouteProducerCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description =
+        "Run RenewRouteProducerArchitectureTest (Issue #1589) with the main source trees it scans as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.RenewRouteProducerArchitectureTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        kotlin
+            .jvm()
+            .compilations["test"]
+            .output.classesDirs
+    classpath = kotlin.jvm().compilations["test"].runtimeDependencyFiles
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(anchorSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("renewRouteProducerScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(
+            file("${layout.buildDirectory.get()}/test-results/renewRouteProducerCheck"),
+        )
+        html.required.set(true)
+        html.outputLocation.set(
+            file("${layout.buildDirectory.get()}/reports/tests/renewRouteProducerCheck"),
+        )
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.DocLineAnchorTripwireTest")
     filter.excludeTestsMatching("*.DtMaxSingleSiteTripwireTest")
     filter.excludeTestsMatching("*.SwitchBlindListingCallersTest")
     filter.excludeTestsMatching("*.NoCrossThreadSimulationStopArchitectureTest")
     filter.excludeTestsMatching("*.ArmCommandExecutionFactoryArchitectureTest")
+    filter.excludeTestsMatching("*.RenewRouteProducerArchitectureTest")
     finalizedBy(
         docLineAnchorCheck,
         dtMaxSingleSiteCheck,
         navListingCallersCheck,
         crossThreadStopCheck,
         armCommandExecutionFactoryCheck,
+        renewRouteProducerCheck,
     )
 }
 
@@ -855,6 +908,7 @@ tasks.named("check") {
         navListingCallersCheck,
         crossThreadStopCheck,
         armCommandExecutionFactoryCheck,
+        renewRouteProducerCheck,
     )
 }
 

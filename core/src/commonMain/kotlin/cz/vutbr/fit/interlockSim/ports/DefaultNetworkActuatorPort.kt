@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.HeldSignalMarks
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.RouteChainState
@@ -24,6 +25,7 @@ import cz.vutbr.fit.interlockSim.sim.ProvidesDispatchLoopObservation
 import cz.vutbr.fit.interlockSim.sim.resolveEndpoint
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import cz.vutbr.fit.interlockSim.util.cellsByName
+import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import cz.vutbr.fit.interlockSim.util.switchesByStableName
 import cz.vutbr.fit.interlockSim.xml.GeneratedElementName
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -90,6 +92,9 @@ class DefaultNetworkActuatorPort(
 	 * (a test double), which then gates nothing.
 	 */
 	private val heldSignalMarks: HeldSignalMarks? = pathReservationService as? HeldSignalMarks
+
+	/** The context's expiry clocks (Issue #1484), which a renewal restarts (Issue #1589); read on first renewal. */
+	private val expiryClocks: ExpiryClocks by lazy { env.getRoutingServices().getExpiryClocks() }
 
 	// ── Caches built once at construction ─────────────────────────────────
 
@@ -259,6 +264,25 @@ class DefaultNetworkActuatorPort(
 				)
 			}
 		}
+	}
+
+	/**
+	 * See [NetworkActuatorPort.renewRouteById]: the kernel counts the renewal on the route record
+	 * ([PathReservationService.renewRoute]), and the owner's clocks restart from now through the context's
+	 * [ExpiryClocks] unless a hold has them stopped. A malformed id renews nothing without reaching the kernel.
+	 */
+	override fun renewRouteById(routeId: String): RouteRenewal {
+		require(routeId.isNotBlank()) { "routeId must be non-blank" }
+		val seq = RouteIds.parse(routeId) ?: return RouteRenewal(routeId)
+		val route = pathReservationService.renewRoute(seq) ?: return RouteRenewal(routeId)
+		val owner = route.trainId
+		val restart = !expiryClocks.isFrozen(owner)
+		if (restart) expiryClocks.restart(owner, currentSimulationTime())
+		logger.debug {
+			"renewRouteById: route $routeId of '$owner' renewed (${route.renewals} renewals); " +
+				if (restart) "its clocks restarted" else "it is held, no clock restarted"
+		}
+		return RouteRenewal(routeId, owner, route.renewals, restart)
 	}
 
 	override fun setSwitchPosition(
