@@ -145,7 +145,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 24
+	const val SCHEMA_VERSION: Int = 25
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -643,6 +643,10 @@ object RunRecordJsonWriter {
 					)
 				}
 			}
+			// Schema 25 (Issue #1589): the renewal figures, as RunRecord.toRailwayOutcome maps them.
+			put("routeRenewals", record.routeRenewals.toLong())
+			put("maxRenewalsOfOneRoute", record.maxRenewalsOfOneRoute.toLong())
+			put("longestRenewedRouteUnenteredSeconds", record.longestRenewedRouteUnenteredSeconds)
 		}
 
 	private fun stall(record: RunRecord): JsonElement {

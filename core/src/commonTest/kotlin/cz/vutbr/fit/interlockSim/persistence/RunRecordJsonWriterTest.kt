@@ -42,6 +42,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -332,6 +333,18 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
+	fun `the railway outcome carries the renewal figures of the run - Issue 1589`() {
+		val renewed =
+			record().copy(routeRenewals = 7, maxRenewalsOfOneRoute = 5, longestRenewedRouteUnenteredSeconds = 312.5)
+		val outcome = parse(RunRecordJsonWriter.snapshotJson(run(renewed))).getValue("railwayOutcome").jsonObject
+
+		assertThat(outcome.getValue("routeRenewals").jsonPrimitive.long, name = "renewals").isEqualTo(7L)
+		assertThat(outcome.getValue("maxRenewalsOfOneRoute").jsonPrimitive.long, name = "max for one route").isEqualTo(5L)
+		assertThat(outcome.getValue("longestRenewedRouteUnenteredSeconds").jsonPrimitive.double, name = "longest unentered")
+			.isEqualTo(312.5)
+	}
+
+	@Test
 	fun `a run without a dispatcher agent writes its command source and silent cycles and unattributed count`() {
 		val ruleBased = parse(RunRecordJsonWriter.snapshotJson(run()))
 		val noDispatcher = parse(RunRecordJsonWriter.snapshotJson(run(record(capacityShownToDispatcher = null))))
@@ -467,7 +480,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(24)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(25)
 	}
 
 	@Test

@@ -88,7 +88,10 @@ fun RunRecord.toRailwayOutcome(): RailwayOutcome =
 		realTimeRatio = performance?.realTimeRatio,
 		routeSearchBudgetExceeded = performance?.routeSearchBudgetExceeded?.toLong(),
 		reservePathCalls = performance?.reservePathCalls?.toLong(),
-		refusedEntriesAtRunEnd = refusedEntriesAtRunEnd.map { it.toRefusedEntryOutcome() }
+		refusedEntriesAtRunEnd = refusedEntriesAtRunEnd.map { it.toRefusedEntryOutcome() },
+		routeRenewals = routeRenewals.toLong(),
+		maxRenewalsOfOneRoute = maxRenewalsOfOneRoute.toLong(),
+		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds
 	)
 
 /**

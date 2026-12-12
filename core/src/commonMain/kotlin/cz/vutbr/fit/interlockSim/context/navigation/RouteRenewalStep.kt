@@ -33,4 +33,11 @@ interface RouteRenewalStep {
 	 */
 	fun renewRoute(routeId: Long): HeldRoute? =
 		throw UnsupportedOperationException("renewRoute is not supported by this service")
+
+	/**
+	 * The renewal figures of the run (Issue #1589 row (b)) for the run record: a renewed route still live is sampled at
+	 * [liveRoutesAt], the run end (`null`: not sampled). The default is [RouteRenewalTotals.NONE]: a service that
+	 * cannot renew has no renewal to count.
+	 */
+	fun routeRenewalTotals(liveRoutesAt: Double?): RouteRenewalTotals = RouteRenewalTotals.NONE
 }

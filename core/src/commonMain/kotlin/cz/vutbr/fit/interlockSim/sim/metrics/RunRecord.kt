@@ -72,6 +72,10 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  *   [wholeHoldingExpiryActs].
  * @property requestExpiryActs Expiry acts at the top of another train's request (row C3), like
  *   [wholeHoldingExpiryActs].
+ * @property routeRenewals Route renewals carried out in the run (`RenewRoute`, Issue #1589); not a counted automatic.
+ * @property maxRenewalsOfOneRoute The largest number of renewals one route reached (Issue #1589).
+ * @property longestRenewedRouteUnenteredSeconds The longest time a renewed route stayed set while its train had not
+ *   entered it (Issue #1589, `RouteRenewalTotals`); 0 in a run without a renewal.
  * @since Issue #676 (Goal 6 SP5)
  */
 data class RunRecord(
@@ -102,7 +106,10 @@ data class RunRecord(
 	val refusedEntriesAtRunEnd: List<RefusedEntry> = emptyList(),
 	val wholeHoldingExpiryActs: Int = 0,
 	val tailExpiryActs: Int = 0,
-	val requestExpiryActs: Int = 0
+	val requestExpiryActs: Int = 0,
+	val routeRenewals: Int = 0,
+	val maxRenewalsOfOneRoute: Int = 0,
+	val longestRenewedRouteUnenteredSeconds: Double = 0.0
 ) {
 	/**
 	 * The record as one console line, starting `Run record:` -- printed by the native CLI after its
@@ -178,6 +185,9 @@ fun RunEndSummary.toRunRecord(): RunRecord? {
 		refusedEntriesAtRunEnd = refusedEntriesAtRunEnd,
 		wholeHoldingExpiryActs = wholeHoldingExpiryActs,
 		tailExpiryActs = tailExpiryActs,
-		requestExpiryActs = requestExpiryActs
+		requestExpiryActs = requestExpiryActs,
+		routeRenewals = routeRenewals,
+		maxRenewalsOfOneRoute = maxRenewalsOfOneRoute,
+		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds
 	)
 }

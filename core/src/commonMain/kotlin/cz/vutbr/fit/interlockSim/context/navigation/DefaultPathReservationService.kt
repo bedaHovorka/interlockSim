@@ -869,6 +869,9 @@ class DefaultPathReservationService(
 	/** See [RouteRenewalStep.renewRoute] (Issue #1589): the registry's route record counts the renewal. */
 	override fun renewRoute(routeId: Long): HeldRoute? = registry.renewRoute(routeId)
 
+	/** See [RouteRenewalStep.routeRenewalTotals] (Issue #1589 row (b)): the registry's route records keep them. */
+	override fun routeRenewalTotals(liveRoutesAt: Double?): RouteRenewalTotals = registry.routeRenewalTotals(liveRoutesAt)
+
 	/** See [RouteReleaser.releaseRouteChain] (Issue #1469 PR-B). */
 	override fun releaseRouteChain(routeId: Long): RouteChainRelease = releaser.releaseRouteChain(routeId)
 

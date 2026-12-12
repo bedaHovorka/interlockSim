@@ -17,6 +17,12 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionKind
 
 /**
+ * The [ActionSubject.command] of a renewal (`renew_route`, Issue #1589), which `IdleWorkWatchdogStep.commandSink`
+ * does not note into the idle clock.
+ */
+internal const val RENEW_ROUTE_COMMAND: String = "renew_route"
+
+/**
  * How [DispatchDecisionApplier] names a [HighLevelCommand] it carries out in the run record: the decision
  * kind (the simple name of the `DispatchDecision` it stands for, as `AuthoredAction.decisionKind` has
  * always recorded) and the [ActionSubject]. A command that arrives as a decision and one that a CI twin
@@ -40,7 +46,7 @@ internal fun HighLevelCommand.recordedAs(): Pair<String, ActionSubject>? =
 		is HighLevelCommand.SetRoute -> "SetRoute" to ActionSubject("set_route", train, to = target)
 		is HighLevelCommand.Reroute -> "Reroute" to ActionSubject("reroute", train, to = target)
 		is HighLevelCommand.CancelRoute -> "CancelRoute" to ActionSubject("cancel_route", "")
-		is HighLevelCommand.RenewRoute -> "RenewRoute" to ActionSubject("renew_route", "")
+		is HighLevelCommand.RenewRoute -> "RenewRoute" to ActionSubject(RENEW_ROUTE_COMMAND, "")
 		is HighLevelCommand.HoldTrain -> "HoldTrain" to ActionSubject("hold_train", train)
 		is HighLevelCommand.ReleaseHold -> "ReleaseHold" to ActionSubject("release_hold", train)
 	}

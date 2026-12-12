@@ -92,7 +92,7 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
 		val mismatch = (verdict as ReplayVerdict.Refused).mismatch
 		assertThat(mismatch.field).isEqualTo(ReplayHeader.FIELD_SCHEMA_VERSION)
-		assertThat(mismatch.recorded to mismatch.running, name = "versions").isEqualTo("22" to "24")
+		assertThat(mismatch.recorded to mismatch.running, name = "versions").isEqualTo("22" to "25")
 		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
 	}
 

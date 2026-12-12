@@ -536,9 +536,20 @@ data class DispatcherRunSnapshot(
 		 *   (`parentSeq` and `command` `null`). The new key defaults to `null`, so every version 1-23 file still
 		 *   decodes; a replay refuses a version 23 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 25 (Issue #1589, provisional), the route renewal: [RailwayOutcome] gained
+		 *   [RailwayOutcome.routeRenewals], [RailwayOutcome.maxRenewalsOfOneRoute] and
+		 *   [RailwayOutcome.longestRenewedRouteUnenteredSeconds]. They default to `null`, so every version 1-24 file
+		 *   still decodes, with them absent; a replay refuses a version 24 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 24
+		const val CURRENT_SCHEMA_VERSION: Int = 25
+
+		/**
+		 * Schema version that introduced the renewal figures of [RailwayOutcome] (Issue #1589). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS: Int = 25
 
 		/**
 		 * Schema version that introduced [emergencyLatencyBreaches], `TIMEOUT_WITH_EMERGENCY` and the emergency

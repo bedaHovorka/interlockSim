@@ -201,7 +201,12 @@ class DefaultMetricsCollectionService(
 	 * subscribes to the journey events itself, so it works with [MetricGroup.JOURNEYS] off. The expiry
 	 * totals it reads from the expiry's own counters (Issue #1360).
 	 */
-	internal val runEndAccounting = RunEndAccounting { env?.getRoutingServices()?.getExpiryTotalsQuery() }
+	internal val runEndAccounting =
+		RunEndAccounting(
+			expiryTotals = { env?.getRoutingServices()?.getExpiryTotalsQuery() },
+			// Issue #1589: the route records' renewal figures, from the same reservation service.
+			routeRenewals = { env?.getRoutingServices()?.getRouteRenewalStep() }
+		)
 
 	/** Per-train wait figures and capacity pressure (Issue #1305): exists only with [MetricGroup.TRAIN_WAIT] on. */
 	internal val trainWait: TrainWaitAccounting? =

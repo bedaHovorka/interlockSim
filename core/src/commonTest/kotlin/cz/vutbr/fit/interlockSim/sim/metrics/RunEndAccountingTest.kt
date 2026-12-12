@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.sim.metrics
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.containsOnly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -19,6 +20,8 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
+import cz.vutbr.fit.interlockSim.context.navigation.RouteRenewalStep
+import cz.vutbr.fit.interlockSim.context.navigation.RouteRenewalTotals
 import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
@@ -47,7 +50,17 @@ class RunEndAccountingTest {
 	}
 
 	private val expiryTotals = FakeExpiryTotals()
-	private val accounting = RunEndAccounting { expiryTotals }
+
+	/** The renewal figures the route records report, and the live-route sample times they were asked for. */
+	private val renewalsAskedAt = mutableListOf<Double?>()
+	private val renewals =
+		object : RouteRenewalStep {
+			override fun routeRenewalTotals(liveRoutesAt: Double?): RouteRenewalTotals {
+				renewalsAskedAt += liveRoutesAt
+				return RouteRenewalTotals(4, 3, liveRoutesAt ?: 12.5)
+			}
+		}
+	private val accounting = RunEndAccounting(expiryTotals = { expiryTotals })
 
 	private fun summary(): RunEndSummary = accounting.summary(EMPTY)
 
@@ -204,6 +217,30 @@ class RunEndAccountingTest {
 		assertThat(s.wholeHoldingExpiryActs).isZero()
 		assertThat(s.tailExpiryActs).isZero()
 		assertThat(s.requestExpiryActs).isZero()
+	}
+
+	@Test
+	fun `the renewal figures come from the route records and live routes are sampled only at the run end - Issue 1589`() {
+		val withRecords = RunEndAccounting(routeRenewals = { renewals })
+		val running = withRecords.summary(EMPTY)
+		withRecords.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0))
+		val ended = withRecords.summary(EMPTY)
+
+		assertThat(renewalsAskedAt, name = "live routes sampled at").containsExactly(null, 601.0)
+		assertThat(running.routeRenewals, name = "renewals").isEqualTo(4)
+		assertThat(running.maxRenewalsOfOneRoute, name = "max for one route").isEqualTo(3)
+		assertThat(running.longestRenewedRouteUnenteredSeconds, name = "longest unentered, running").isEqualTo(12.5)
+		assertThat(ended.longestRenewedRouteUnenteredSeconds, name = "longest unentered, ended").isEqualTo(601.0)
+		assertThat(ended.toRunRecord()?.routeRenewals, name = "in the run record").isEqualTo(4)
+	}
+
+	@Test
+	fun `without route records the renewal figures read zero`() {
+		val bare = RunEndAccounting().summary(EMPTY)
+
+		assertThat(bare.routeRenewals).isEqualTo(0)
+		assertThat(bare.maxRenewalsOfOneRoute).isEqualTo(0)
+		assertThat(bare.longestRenewedRouteUnenteredSeconds).isEqualTo(0.0)
 	}
 
 	@Test
