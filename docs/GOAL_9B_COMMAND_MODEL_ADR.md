@@ -677,15 +677,17 @@ changes and are not listed here.
     `Implementation-Version` and `Build-Commit`, or `development` from the build tree), the platform
     (`BuildIdentity.platform`: JVM or native, operating system, architecture), `KDISCO_VERSION` (held equal to
     `gradle.properties` by `KdiscoVersionTripwireTest`), generator seed, `Generator.DT_MAX`, the network file hash
-    (64-bit FNV-1a of the XML text), the control step (2.0 simulated s) and K. `firstMismatch` checks every field
+    (64-bit FNV-1a of the XML text), the control step (2.0 simulated s), K and the effective idle bound
+    `idleBoundSimSeconds` of the idle-work trigger (the result of `IdleWorkWatchdog.boundFor`, Issue #1575; a new
+    field inside the stream header, so the schema stays 22; a recording without it is refused as `unrecorded`,
+    like a recording without its build or platform). `firstMismatch` checks every field
     before a replay starts; a mismatch refuses with an English message that names the field and both values, and
     nothing is compared. The build pin is exact only for a build made with a commit identity (a jar built from a
     clean git checkout, or with `-PbuildCommit=<sha>`, which pins a build made without a git checkout, for example
     in an image; the repository's Dockerfile does not pass it yet, so its images stay unpinned, `1.0+unknown`, and
     carry the caveat). A build-tree run (`development`), an `unknown` commit and a
     `+dirty` tree are unpinned (`ReplayHeader.isPinnedBuild`): they are not refused, and a "different" verdict of
-    such a build carries a caveat that the difference may come from different code. Not in the header: a non-default
-    `idleBoundSimSeconds` (a recording made with another idle bound replays "different").
+    such a build carries a caveat that the difference may come from different code.
   - **Replay.** `CommandStreamReplayer` keeps the last K + 1 published snapshots (`SnapshotRingBuffer`). At D it
     translates each recorded parent again, one by one as the routing thread does, against snapshot N. A stale
     batch is posted from its recorded low-level commands and refused from N and D. Train names are mapped by
