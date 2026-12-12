@@ -15,12 +15,15 @@ import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
+import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
+import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
@@ -38,8 +41,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.progress
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toRunEndCause
 import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
+import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
@@ -53,14 +59,16 @@ import java.util.IdentityHashMap
 
 /**
  * What [runScriptedThroughQueue] returns: the loop, the frozen run snapshot, the railway outcome, the
- * number of control ticks the planner was called on and the simulated time the run ended at.
+ * number of control ticks the planner was called on, the simulated time the run ended at and the run's
+ * orphan-reservation sweeper (Issue #1584), whose counters the SP6 proof reads.
  */
 class ScriptedQueueRun(
 	val loop: ShuntingLoop,
 	val snapshot: DispatcherRunSnapshot,
 	val railwayOutcome: ScriptedRailwayOutcome,
 	val controlTicks: Long,
-	val runEndTime: Double?
+	val runEndTime: Double?,
+	val sweeper: OrphanReservationSweeper
 )
 
 /**
@@ -94,8 +102,9 @@ class ScriptedQueueRun(
  *   counted automatics are recorded before the snapshot freezes, and the end cause follows the run
  *   record's classification with the #930 starvation adjustment (a natural completion in which no
  *   train exited is STARVED);
- * - the twin wires no `OrphanReservationSweeper`, so the sweeper rows C4-C6 cannot act; they stay 0
- *   and are present. A sweeper is wired when an SP6/SP7 twin needs C4-C6 fidelity;
+ * - the twin wires the `OrphanReservationSweeper` the LLM arm wires (Issue #1584), in the production order: it
+ *   sweeps after the applier's control step, inside the idle-work step, so the sweeper rows C4-C6 can act and
+ *   are read at the run end like production's;
  * - the run watchdog's idle-work trigger is armed around the step (Issue #1485, ruling R8: the CI twin of
  *   an LLM run arms it), with [idleBoundSimSeconds] as its bound; a run it ends is recorded as
  *   [RunEndCause.DISPATCHER_IDLE].
@@ -127,21 +136,47 @@ fun wireScriptedThroughQueue(
 	val loop = ShuntingLoop(context, endTime)
 	val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 	val recorder = scriptedRecorder(planner)
+	val actuator = DefaultNetworkActuatorPort(env = context)
 	// Issue #1588 (R44): the scripted twin of the LLM arm reads the table the LLM arm reads, built here at wiring.
 	val applier =
 		scriptedApplier(
 			context,
 			loop,
+			actuator,
 			buildRouteTable(context),
 			IdleWorkWatchdogStep.commandSink(watchdog, recorder::onActionOutcome),
 			commitObserver
 		)
-	val step = ScriptedControlStep(planner, loop, recorder, applier)
+	val sweeper = scriptedSweeper(context, loop, perception, actuator)
+	val step = ScriptedControlStep(planner, loop, recorder, applier, sweeper)
 	loop.snapshotCaptureHook = perception::captureSnapshot
 	loop.controlStepListener = IdleWorkWatchdogStep(step, loop::hasActionableWork, context, watchdog)
 	context.setMainProcess(loop)
-	return ScriptedWiring(context, loop, recorder, step, watchdog)
+	return ScriptedWiring(context, loop, recorder, step, watchdog, sweeper)
 }
+
+/**
+ * The orphan-reservation sweeper of the scripted twin (Issue #1584), built like the LLM arm's
+ * (`ExampleRegistry.orphanSweeperOf`): the twin's perception port, the loop's observation as its queue
+ * source, the actuator the applier uses, the registry-backed partial releaser and the context's expiry clocks.
+ */
+private fun scriptedSweeper(
+	context: DefaultSimulationContext,
+	loop: ShuntingLoop,
+	perception: NetworkPerceptionPort,
+	actuator: NetworkActuatorPort
+): OrphanReservationSweeper =
+	OrphanReservationSweeper(
+		perceptionPort = perception,
+		dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
+		actuatorPort = actuator,
+		partialReleaser =
+			RegistryPartialRouteReleaser(
+				registry = context.scope.get<PathReservationRegistry>(),
+				pathReservationService = context.getRoutingServices().getPathReservationService()
+			),
+		expiryClocks = context.getRoutingServices().getExpiryClocks()
+	)
 
 /** A wired scripted run: [run] runs the context once and records the outcome. */
 class ScriptedWiring internal constructor(
@@ -149,7 +184,8 @@ class ScriptedWiring internal constructor(
 	val loop: ShuntingLoop,
 	private val recorder: DispatcherRunRecorder,
 	private val step: ScriptedControlStep,
-	val watchdog: IdleWorkWatchdog
+	val watchdog: IdleWorkWatchdog,
+	val sweeper: OrphanReservationSweeper
 ) {
 	/** Runs the context once; a run the idle-work watchdog ends is recorded as [RunEndCause.DISPATCHER_IDLE]. */
 	fun run(): ScriptedQueueRun {
@@ -166,10 +202,11 @@ class ScriptedWiring internal constructor(
 			}
 		return ScriptedQueueRun(
 			loop = loop,
-			snapshot = recorder.finishScriptedRun(record, idle),
+			snapshot = recorder.finishScriptedRun(record, idle, sweeper),
 			railwayOutcome = context.scriptedRailwayOutcome(),
 			controlTicks = step.controlTicks,
-			runEndTime = context.lastRunEndTime
+			runEndTime = context.lastRunEndTime,
+			sweeper = sweeper
 		)
 	}
 }
@@ -191,11 +228,11 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 private fun scriptedApplier(
 	context: DefaultSimulationContext,
 	loop: ShuntingLoop,
+	actuator: NetworkActuatorPort,
 	routeTable: RouteTable,
 	actionOutcomeSink: ActionOutcomeSink,
 	commitObserver: (CommandCommit) -> Unit
 ): DispatchDecisionApplier {
-	val actuator = DefaultNetworkActuatorPort(env = context)
 	val execution =
 		armCommandExecution(
 			env = context,
@@ -230,13 +267,15 @@ private fun scriptedApplier(
 /**
  * One control step of a scripted run, on the simulation thread: calls [planner] once with the tick's
  * observation, records the tick, and hands its commands with author `LLM` to [applier], which translates,
- * posts and drains them in the same step (O = N = D).
+ * posts and drains them in the same step (O = N = D). Then [sweeper] sweeps, after the applier, as in
+ * production: a route requested this tick is not judged stale before it has had a single tick (Issue #1584).
  */
 internal class ScriptedControlStep(
 	private val planner: ScriptedPlanner,
 	private val loop: ShuntingLoop,
 	private val recorder: DispatcherRunRecorder,
-	private val applier: DispatchDecisionApplier
+	private val applier: DispatchDecisionApplier,
+	private val sweeper: OrphanReservationSweeper? = null
 ) : ControlStepListener {
 	/** The control ticks the planner was called on. */
 	var controlTicks: Long = 0L
@@ -250,6 +289,7 @@ internal class ScriptedControlStep(
 		controlTicks++
 		// The tick index the queue's correlation cycle gave before #1480: one cycle per control step.
 		applier.applyCommands(commands, ActionAuthor.LLM, "script ${planner.name}", tickIndex = controlTicks)
+		sweeper?.sweep()
 	}
 }
 
@@ -295,20 +335,20 @@ internal fun requireDistinctCommandReferences(
  * a natural completion in which the railway achieved nothing ([RailwayProgress.STARVED], no train
  * exited) is recorded as [RunEndCause.STARVED].
  *
- * The scripted run wires no `OrphanReservationSweeper`, so the sweeper rows C4-C6 cannot act: they
- * stay 0 and are present (the recorder writes every row). A sweeper is wired when an SP6/SP7 twin
- * needs C4-C6 fidelity.
+ * The sweeper rows C4-C6 are read from [sweeper], the run's `OrphanReservationSweeper` (Issue #1584); without
+ * one they stay 0 and are present (the recorder writes every row).
  *
  * A run the idle-work watchdog ended ([endedIdle], Issue #1485) is recorded as [RunEndCause.DISPATCHER_IDLE],
  * whatever its classification.
  */
 internal fun DispatcherRunRecorder.finishScriptedRun(
 	record: RunRecord,
-	endedIdle: Boolean = false
+	endedIdle: Boolean = false,
+	sweeper: OrphanReservationSweeper? = null
 ): DispatcherRunSnapshot {
 	val outcome = record.toRailwayOutcome()
 	recordRailwayOutcome(outcome)
-	onCountedAutomatics(countedAutomaticsFrom(record, sweeper = null))
+	onCountedAutomatics(countedAutomaticsFrom(record, sweeper))
 	if (endedIdle) return finish(RunEndCause.DISPATCHER_IDLE)
 	val cause = record.classification.toRunEndCause()
 	val starved = cause == RunEndCause.NATURAL_COMPLETION && outcome.progress() == RailwayProgress.STARVED
