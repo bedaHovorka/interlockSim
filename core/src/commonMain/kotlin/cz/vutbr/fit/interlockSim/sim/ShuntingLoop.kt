@@ -115,7 +115,15 @@ class ShuntingLoop(
 	 * `false` (the default) keeps every opposite-side pair, as before; read-only, so a caller can
 	 * verify an example's wiring.
 	 */
-	val switchLegalPairsOnly: Boolean = false
+	val switchLegalPairsOnly: Boolean = false,
+	/**
+	 * The planned entries this loop runs instead of its random train generator (Issue #1590): each
+	 * planned train is queued at its entry InOut at its entry second, bound for its planned exit.
+	 * `null` (the default) keeps the random generator, so every existing scenario runs as before. The
+	 * random generator's settings ([seed], [maxTrains], [switchLegalPairsOnly]) do not apply to a
+	 * plan, and giving one of them with a plan is rejected; the plan carries its own disturbance.
+	 */
+	private val plannedArrivals: PlannedArrivals? = null
 ) : Interlocking(context),
 	SpeedControllable,
 	KoinComponent,
@@ -135,7 +143,14 @@ class ShuntingLoop(
 		require(maxConcurrentTrains == null || maxConcurrentTrains > 0) {
 			"maxConcurrentTrains must be positive, got: $maxConcurrentTrains"
 		}
+		require(plannedArrivals == null || (seed == 0L && maxTrains == null && !switchLegalPairsOnly)) {
+			"Planned arrivals replace the random train generator: seed, maxTrains and switchLegalPairsOnly " +
+				"do not apply (got seed $seed, maxTrains $maxTrains, switchLegalPairsOnly $switchLegalPairsOnly)"
+		}
 	}
+
+	/** Whether this loop runs planned entries instead of its random train generator (Issue #1590). */
+	val usesPlannedArrivals: Boolean get() = plannedArrivals != null
 
 	// Inject registry for idempotent path reservation checks
 	private val registry: PathReservationRegistry by lazy {
@@ -240,7 +255,11 @@ class ShuntingLoop(
 	 */
 	@kotlin.concurrent.Volatile
 	private var approwedTrains: List<Train> = emptyList()
-	private val generator: InnerGenerator = InnerGenerator(context, seed, maxTrains)
+	private val generator: Generator =
+		plannedArrivals?.let { PlannedGenerator(context, it) } ?: InnerGenerator(context, seed, maxTrains)
+
+	/** The planned trains queued so far, in queue order (Issue #1590); written on the simulation thread. */
+	private val plannedEntryLog: MutableList<EnteredPlannedTrain> = mutableListOf()
 	private val innerTrackBlocks: MutableList<DynamicTrackBlock> = mutableListOf()
 
 	/**
@@ -440,16 +459,70 @@ class ShuntingLoop(
 		): Boolean = !switchLegalPairsOnly || legalPairs.accepts(from, to)
 
 		override fun placeTrain(train: Train) {
-			// Issue #1580: the train reads this loop's hold table for the hold-aware stall horizon.
-			train.holdEvaluatorSource = { holdEvaluator }
-			unapprowedTrains.addLast(train)
-			trainsEnteredCount++
-			blockTransitionsByTrain[train.name] = 0
-			// Goal 6 SP2 (Issue #673): the train waits at its entry InOut from here; record only.
-			emitTrainJourneyEvent(
-				TrainJourneyEvent.Queued(train.name, train.timetableOriginName, train.timetableDestinationName, time())
-			)
+			queueGeneratedTrain(train)
 		}
+	}
+
+	/**
+	 * Queues [PlannedArrivals] entries at their entry second (Issue #1590). The plan is drawn once in
+	 * [startAction], on the simulation thread; the generator then holds until the next entry second
+	 * and queues every train due by then, so a train enters exactly at its second.
+	 */
+	private inner class PlannedGenerator(
+		context: SimulationEnvironment,
+		private val arrivals: PlannedArrivals
+	) : Generator(context, shuffleInOuts = false) {
+		private val pending: ArrayDeque<PlannedEntry> = ArrayDeque()
+
+		override suspend fun startAction() {
+			super.startAction()
+			pending.addAll(arrivals.draw().sortedWith(compareBy({ it.entrySecond }, { it.number })))
+			holdUntilNextEntry()
+		}
+
+		override suspend fun iteration() {
+			while (pending.isNotEmpty() && pending.first().entrySecond <= time()) {
+				enter(pending.removeFirst())
+			}
+		}
+
+		override suspend fun interLoopSleep() {
+			if (pending.isEmpty()) {
+				passivate() // wakes only through terminate()
+				return
+			}
+			holdUntilNextEntry()
+		}
+
+		private suspend fun holdUntilNextEntry() {
+			val wait = (pending.firstOrNull() ?: return).entrySecond - time()
+			if (wait > 0.0) hold(wait)
+		}
+
+		private fun enter(entry: PlannedEntry) {
+			val inOuts = env.getInOuts().associateBy { it.name }
+			val from = inOuts[entry.entry] ?: error("Planned train ${entry.number}: no InOut named ${entry.entry}")
+			val to = inOuts[entry.exit] ?: error("Planned train ${entry.number}: no InOut named ${entry.exit}")
+			val departure = maxOf(entry.plannedDepartureSecond, entry.entrySecond)
+			val train = Train(env, Timetable(from, to, Time(entry.entrySecond), Time(departure), entry.length))
+			plannedEntryLog +=
+				EnteredPlannedTrain(entry.number, train.name, train.timetableOriginName, train.timetableDestinationName, time())
+			queueGeneratedTrain(train)
+			trains.add(train)
+		}
+	}
+
+	/** Queues a generated [train] at its entry InOut; both generators end here. */
+	private fun queueGeneratedTrain(train: Train) {
+		// Issue #1580: the train reads this loop's hold table for the hold-aware stall horizon.
+		train.holdEvaluatorSource = { holdEvaluator }
+		unapprowedTrains.addLast(train)
+		trainsEnteredCount++
+		blockTransitionsByTrain[train.name] = 0
+		// Goal 6 SP2 (Issue #673): the train waits at its entry InOut from here; record only.
+		emitTrainJourneyEvent(
+			TrainJourneyEvent.Queued(train.name, train.timetableOriginName, train.timetableDestinationName, time())
+		)
 	}
 
 	init {
@@ -1074,6 +1147,12 @@ class ShuntingLoop(
 	 * polling loop is introduced.
 	 */
 	fun getTrainsEntered(): Int = trainsEnteredCount
+
+	/**
+	 * The planned trains queued so far, in queue order, with their running numbers (Issue #1590); empty
+	 * for a loop without [PlannedArrivals]. Read it after the run or on the simulation thread.
+	 */
+	fun getPlannedEntryLog(): List<EnteredPlannedTrain> = plannedEntryLog.toList()
 
 	fun getTrainsExited(): Int = trainsExitedCount
 
