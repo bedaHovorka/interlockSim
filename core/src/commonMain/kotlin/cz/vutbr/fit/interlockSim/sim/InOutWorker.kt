@@ -131,6 +131,14 @@ class InOutWorker(
 			return RefusedEntry(trainId, inOut.name, EntryRefusalKind.NON_CONTIGUOUS, staleOriginSince)
 		}
 
+	/**
+	 * Issue #1627: the train whose refused-entry wait is open at this InOut — refused for a reason that can pass (a
+	 * blocked route or a non-contiguous origin) and not granted yet — or `null`. Only a record for the run end
+	 * ([RunAccountingEvent.RefusedEntryWaitStarted] and [RunAccountingEvent.RefusedEntryWaitEnded]); it steers
+	 * nothing, and it is not [refusedEntry], which the idle-work trigger reads.
+	 */
+	private var refusedEntryWaitTrainId: String? = null
+
 	private val queqe = Head()
 	private var myIdle = true
 	private val next: TrackSection =
@@ -169,6 +177,8 @@ class InOutWorker(
 			// threshold armed (Issue #1457: it no longer stops the run)
 			waitUntilPathFreeBoundedByStaleOrigin()
 			val first = queqe.first()
+			// Issue #1627: a refused train that no longer heads the queue left without this worker's grant.
+			if ((first as? Train)?.name != refusedEntryWaitTrainId) endRefusedEntryWait()
 			if (first == null) {
 				logger.debug {
 					"InOutWorker ${inOut.name} queue became empty while waiting for a free path; " +
@@ -205,6 +215,7 @@ class InOutWorker(
 						// the entry grant the episode was waiting for. since/reason keep the previous
 						// episode's values until the next episode's first denial overwrites them.
 						staleOriginTrainId = null
+						endRefusedEntryWait()
 						// Train can now proceed
 					}
 					// Issue #1464: an over-budget search is as permanent as no route, with the same body.
@@ -219,11 +230,7 @@ class InOutWorker(
 					is PathReservationService.ReservationResult.AllPathsBlocked -> {
 						// All paths are currently blocked - this is normal during busy periods
 						// The train will wait in the queue and try again
-						logger.debug {
-							"${time()} APPROVAL_WAIT: InOut ${inOut.name} - " +
-								"All ${result.attemptedPaths} path(s) blocked for train $trainId, " +
-								"will retry"
-						}
+						logBlockedEntry(trainId, result.attemptedPaths)
 						// Continue waiting (waitUntil will be called again in next iteration)
 						continue
 					}
@@ -280,6 +287,7 @@ class InOutWorker(
 		inOut.setOccupied(!queqe.empty())
 		// Issue #1457: an empty queue has no head train, so no refused entry can still run.
 		staleOriginTrainId = null
+		endRefusedEntryWait()
 		myIdle = true
 	}
 
@@ -333,6 +341,8 @@ class InOutWorker(
 		reason: String
 	) {
 		val now = time()
+		// Issue #1627: the wait counts for the run end from its first refusal, across the episodes it splits into.
+		startRefusedEntryWait(trainId)
 		if (staleOriginTrainId != trainId) {
 			staleOriginTrainId = trainId
 			staleOriginSince = now
@@ -357,6 +367,49 @@ class InOutWorker(
 			}
 		}
 		hold(STALE_ORIGIN_RETRY_SECONDS)
+	}
+
+	/**
+	 * Issue #1627: a refused entry is a normal retry: the first `AllPathsBlocked` refusal of a wait opens it and is
+	 * logged at INFO; its retries log at DEBUG, as before.
+	 */
+	private fun logBlockedEntry(
+		trainId: String,
+		attemptedPaths: Int
+	) {
+		if (startRefusedEntryWait(trainId)) {
+			logger.info {
+				"${time()} APPROVAL_WAIT: InOut ${inOut.name} - refused entry of train $trainId: " +
+					"all $attemptedPaths path(s) blocked; the train waits at its InOut " +
+					"and is tried again when the entry path frees"
+			}
+		} else {
+			logger.debug {
+				"${time()} APPROVAL_WAIT: InOut ${inOut.name} - " +
+					"All $attemptedPaths path(s) blocked for train $trainId, will retry"
+			}
+		}
+	}
+
+	/**
+	 * Issue #1627: opens the refused-entry wait of [trainId] (the head of the queue) unless it is already open, and
+	 * announces it to the run end.
+	 *
+	 * @return `true` when this refusal opened the wait (its first refusal)
+	 */
+	private fun startRefusedEntryWait(trainId: String): Boolean {
+		if (refusedEntryWaitTrainId == trainId) return false
+		endRefusedEntryWait()
+		refusedEntryWaitTrainId = trainId
+		emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitStarted(trainId, time()))
+		return true
+	}
+
+	/** Issue #1627: ends the open refused-entry wait, if any, and announces its end to the run end. */
+	private fun endRefusedEntryWait() {
+		val trainId = refusedEntryWaitTrainId ?: return
+		refusedEntryWaitTrainId = null
+		emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitEnded(trainId, time()))
 	}
 
 	/**

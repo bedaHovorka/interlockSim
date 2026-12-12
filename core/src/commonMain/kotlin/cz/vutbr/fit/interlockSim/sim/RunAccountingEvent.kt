@@ -112,6 +112,31 @@ sealed interface RunAccountingEvent {
 	) : RunAccountingEvent
 
 	/**
+	 * A train's entry was refused for a reason that can pass (Issue #1627): a blocked route, a capacity gate or a
+	 * stale origin. A refused entry is a normal retry, not an error: the train waits for a release and is tried
+	 * again. Announced once per wait, at its first refusal; a further refusal of the same wait announces nothing.
+	 *
+	 * @property trainId Name of the refused train.
+	 * @since Issue #1627 (Goal 9B SP10.5)
+	 */
+	data class RefusedEntryWaitStarted(
+		val trainId: String,
+		override val time: Double
+	) : RunAccountingEvent
+
+	/**
+	 * The refused-entry wait of a train ended (Issue #1627): its entry was granted, it left the place it waited
+	 * at, or its loop gave it up. A wait still open when the run ends gets no such event; the run end measures it.
+	 *
+	 * @property trainId Name of the train whose wait ended.
+	 * @since Issue #1627 (Goal 9B SP10.5)
+	 */
+	data class RefusedEntryWaitEnded(
+		val trainId: String,
+		override val time: Double
+	) : RunAccountingEvent
+
+	/**
 	 * The main loop reached its end time and is about to stop the kernel.
 	 *
 	 * @since Issue #1304 (Goal 6 SP6)

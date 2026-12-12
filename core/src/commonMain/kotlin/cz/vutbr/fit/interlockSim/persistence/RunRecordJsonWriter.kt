@@ -145,7 +145,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 25
+	const val SCHEMA_VERSION: Int = 26
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -647,6 +647,9 @@ object RunRecordJsonWriter {
 			put("routeRenewals", record.routeRenewals.toLong())
 			put("maxRenewalsOfOneRoute", record.maxRenewalsOfOneRoute.toLong())
 			put("longestRenewedRouteUnenteredSeconds", record.longestRenewedRouteUnenteredSeconds)
+			// Schema 26 (Issue #1627): the refused-entry waits, as RunRecord.toRailwayOutcome maps them.
+			put("refusedEntryWaits", record.refusedEntryWaits.toLong())
+			put("longestRefusedEntryWaitSeconds", record.longestRefusedEntryWaitSeconds)
 		}
 
 	private fun stall(record: RunRecord): JsonElement {

@@ -144,6 +144,10 @@ internal class TrainWaitAccounting(
 	}
 
 	fun onAccounting(event: RunAccountingEvent) {
+		// Issue #1627: the refused-entry wait events are run-end figures only; they move no clock of this group.
+		if (event is RunAccountingEvent.RefusedEntryWaitStarted || event is RunAccountingEvent.RefusedEntryWaitEnded) {
+			return
+		}
 		see(event.time)
 		when (event) {
 			is RunAccountingEvent.ReservationRefused -> onRefused(event)

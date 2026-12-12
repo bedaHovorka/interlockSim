@@ -345,6 +345,16 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
+	fun `the railway outcome carries the refused-entry waits of the run - Issue 1627`() {
+		val waited = record().copy(refusedEntryWaits = 3, longestRefusedEntryWaitSeconds = 48.0)
+		val outcome = parse(RunRecordJsonWriter.snapshotJson(run(waited))).getValue("railwayOutcome").jsonObject
+
+		assertThat(outcome.getValue("refusedEntryWaits").jsonPrimitive.long, name = "waits").isEqualTo(3L)
+		assertThat(outcome.getValue("longestRefusedEntryWaitSeconds").jsonPrimitive.double, name = "longest wait")
+			.isEqualTo(48.0)
+	}
+
+	@Test
 	fun `a run without a dispatcher agent writes its command source and silent cycles and unattributed count`() {
 		val ruleBased = parse(RunRecordJsonWriter.snapshotJson(run()))
 		val noDispatcher = parse(RunRecordJsonWriter.snapshotJson(run(record(capacityShownToDispatcher = null))))
@@ -480,7 +490,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(25)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(26)
 	}
 
 	@Test
