@@ -9,7 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim
 
-import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
@@ -67,7 +66,6 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
-import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
@@ -1256,8 +1254,9 @@ class ExampleRegistry {
 			maxConcurrentTrains = loop.stationCapacity,
 			onBlockTransition = loop::incrementBlockTransition,
 			onFailedReservation = loop::incrementFailedReservation,
-			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step.
-			trainLifecyclePort = holdPortOf(context, loop, actuatorPort),
+			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step, and the
+			// executor with the switch reading it refuses a produced SetSwitch on (#1480), from one factory (#1582).
+			commandExecution = agentArmCommandExecution(context, loop, actuatorPort),
 			onDecisionApplied = decisionListener,
 			modeState = context.scope.getOrNull<DispatcherModeState>(),
 			semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
@@ -1267,8 +1266,6 @@ class ExampleRegistry {
 			actionOutcomeSink = actionOutcomeSink,
 			// Issue #1480: commands are translated against the tick's snapshot and drained in this step.
 			snapshotSource = loop::latestDispatchLoopSnapshot,
-			// Issue #1480: the switch reading the executor refuses a produced SetSwitch on.
-			switchConditions = EnvironmentSwitchConditions(context),
 			// Issue #1482: every drained command of the routed path is a railway event of the recording.
 			commitObserver = capture?.let { it::onCommit } ?: {},
 			routed = routed
@@ -1296,21 +1293,6 @@ class ExampleRegistry {
 			}
 		}
 	}
-
-	/**
-	 * The hold port of the agent stack on [loop] (Issue #1483, ADR part 2 §2.5), installed as the loop's hold
-	 * evaluator. No arm holds a train yet, so its hold table stays empty and the evaluation is a no-op.
-	 *
-	 * Open point: the port gets `RouteTable.EMPTY` until the hold producer (SP9 (b), #1484) supplies a table; until
-	 * then a give-way hold is refused at D unless its point is the end of one of X's live routes or lies between
-	 * two blocks of one ([forTrainWillPass][cz.vutbr.fit.interlockSim.ports.forTrainWillPass]).
-	 */
-	private fun holdPortOf(
-		context: DefaultSimulationContext,
-		loop: ShuntingLoop,
-		actuatorPort: NetworkActuatorPort
-	): DefaultTrainLifecyclePort =
-		DefaultTrainLifecyclePort(context, loop, actuator = actuatorPort).also { loop.holdEvaluator = it }
 
 	/**
 	 * The command stream of the run (Issue #1482): what an LLM run or its replay needs to record ([stream] given and

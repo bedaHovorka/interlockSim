@@ -10,6 +10,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.util.IdentityHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -60,10 +62,13 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 		decision,
 		loop,
 		actuatorPort,
-		inlinePipeline(loop, context, actuatorPort, RouteTable.EMPTY) {},
+		// One pipeline per loop, as a wiring builds it (Issue #1582: building one installs a hold port).
+		pipelines.getOrPut(loop) { inlinePipeline(loop, context, actuatorPort, RouteTable.EMPTY) {} },
 		loop.latestDispatchLoopSnapshot(),
 		parentSeq = 0L
 	)
+
+	private val pipelines = IdentityHashMap<ShuntingLoop, InlineCommandPipeline>()
 
 	private fun switchConf(
 		context: DefaultSimulationContext,

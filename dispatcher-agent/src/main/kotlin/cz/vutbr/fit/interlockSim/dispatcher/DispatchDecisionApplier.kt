@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
@@ -17,7 +18,8 @@ import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
-import cz.vutbr.fit.interlockSim.command.SwitchConditionReader
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
+import cz.vutbr.fit.interlockSim.command.commandExecutorWithoutContext
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
@@ -122,12 +124,18 @@ import java.util.concurrent.atomic.AtomicLong
  * context.run()
  * ```
  *
- * To hold trains, supply a [TrainLifecyclePort] and make it the loop's hold evaluator (Issue #1483):
+ * To hold trains, build the arm's executor and hold port with the shared factory, which makes the hold port the
+ * loop's hold evaluator (Issues #1483, #1582):
  * ```kotlin
- * val trainLifecycle = DefaultTrainLifecyclePort(context, loop)
- * loop.holdEvaluator = trainLifecycle
+ * val execution = armCommandExecution(
+ *     context, RouteTable.EMPTY, networkActuator,
+ *     admitTrain = loop::approveQueuedTrain,
+ *     approvedTrains = loop::getApprovedTrains,
+ *     snapshotSource = loop::latestDispatchLoopSnapshot,
+ *     installHoldEvaluator = { loop.holdEvaluator = it }
+ * )
  * val applier = DispatchDecisionApplier(queue, networkActuator, loop::approveQueuedTrain,
- *     trainLifecyclePort = trainLifecycle)
+ *     commandExecution = execution)
  * ```
  *
  * @param queue             Where the decisions to apply come from, drained on each control step: the
@@ -153,9 +161,9 @@ import java.util.concurrent.atomic.AtomicLong
  *   [RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS], matching the constant used by
  *   [cz.vutbr.fit.interlockSim.sim.ShuntingLoop]'s own admission gate and
  *   [cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ApproveTrainTool]'s pre-queue check.
- * @param trainLifecyclePort The port of the low-level `Hold` and `ReleaseHold` commands (Issue #1483).
- *   `null` by default for callers that do not hold trains: a hold is then
- *   `CommitResult.NoTrainLifecyclePort` and changes nothing.
+ * @param trainLifecyclePort The port of the low-level `Hold` and `ReleaseHold` commands (Issue #1483) of an
+ *   applier with no [commandExecution] (a unit test with no simulation context). `null` by default for callers
+ *   that do not hold trains: a hold is then `CommitResult.NoTrainLifecyclePort` and changes nothing.
  */
 class DispatchDecisionApplier(
 	private val queue: DecisionSource,
@@ -184,17 +192,20 @@ class DispatchDecisionApplier(
 	 */
 	private val onFailedReservation: (trainId: String, result: RouteRequestResult) -> Unit = { _, _ -> },
 	/**
-	 * The port of the low-level hold commands (Issue #1483). Null by default for callers that do not
-	 * hold trains.
+	 * The port of the low-level hold commands (Issue #1483) of an applier with no [commandExecution]. Null by
+	 * default for callers that do not hold trains; must be null when [commandExecution] is given, whose hold
+	 * port is the applier's.
 	 */
-	private val trainLifecyclePort: TrainLifecyclePort? = null,
+	trainLifecyclePort: TrainLifecyclePort? = null,
 	/**
-	 * The live switch reading the [NetworkCommandExecutor] refuses a `SetSwitch` on (Issue #1480):
-	 * `EnvironmentSwitchConditions(context)` in production. `null` (the default) leaves the
-	 * executor failing closed — a produced `SetSwitch` is refused `CONFLICT` — and the direct port
+	 * The executor and the hold port of the arm, built by [armCommandExecution] (Issue #1582): the hold port is
+	 * the loop's hold evaluator and the executor refuses a produced `SetSwitch` on the live switch reading of the
+	 * context. Every wiring on a simulation context passes it. `null` (the default, a unit test with no context)
+	 * builds the executor with [commandExecutorWithoutContext] on [networkActuator], [onApproveTrain] and
+	 * [trainLifecyclePort], with no switch reading: a produced `SetSwitch` is refused `CONFLICT`. The direct port
 	 * call of today's `SetSwitchPosition` decisions is unaffected either way.
 	 */
-	private val switchConditions: SwitchConditionReader? = null,
+	private val commandExecution: ArmCommandExecution? = null,
 	/**
 	 * Dispatcher operating-mode state that gates decision application.
 	 *
@@ -316,6 +327,9 @@ class DispatchDecisionApplier(
 	 * [RuleBasedDispatcher]'s own `require(maxConcurrentTrains > 0)` guard.
 	 */
 	init {
+		require(commandExecution == null || trainLifecyclePort == null) {
+			"Pass the hold port either inside commandExecution or as trainLifecyclePort, not both"
+		}
 		if (activeTrainCountProvider != null) {
 			require(maxConcurrentTrains > 0) {
 				"maxConcurrentTrains must be > 0 when activeTrainCountProvider is wired, but was $maxConcurrentTrains"
@@ -324,8 +338,8 @@ class DispatchDecisionApplier(
 	}
 
 	/** The port calls of every low-level command, inline or routed. */
-	private val commandExecutor =
-		NetworkCommandExecutor(networkActuator, onApproveTrain, trainLifecyclePort, switchConditions)
+	private val commandExecutor: NetworkCommandExecutor =
+		commandExecution?.executor ?: commandExecutorWithoutContext(networkActuator, onApproveTrain, trainLifecyclePort)
 
 	/** The inline pipeline every command goes through (Issue #1480): translator, low-level queue, drain. */
 	private val pipeline =

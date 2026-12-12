@@ -9,12 +9,11 @@
  */
 package cz.vutbr.fit.interlockSim.testutil
 
-import cz.vutbr.fit.interlockSim.command.EnvironmentSwitchConditions
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
-import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecorder
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamReplayer
@@ -26,7 +25,6 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
@@ -112,19 +110,18 @@ class LaggedReplayRuns(
 		val queue = LowLevelCommandQueue()
 		// The executor of the recording seam (wireLaggedCommandSource): the fail-closed switch reader and the hold
 		// port on the same actuator (Issue #1483), so a recorded hold is carried out the same way on replay.
-		val actuator = DefaultNetworkActuatorPort(env = context)
-		val lifecyclePort = DefaultTrainLifecyclePort(context, loop, { table }, actuator)
-		loop.holdEvaluator = lifecyclePort
-		val drain =
-			LowLevelDrain(
-				queue,
-				NetworkCommandExecutor(
-					actuator,
-					loop::approveQueuedTrain,
-					lifecyclePort,
-					switchConditions = EnvironmentSwitchConditions(context)
-				)
+		// Built by the shared factory (Issue #1582).
+		val execution =
+			armCommandExecution(
+				env = context,
+				routeTable = table,
+				actuator = DefaultNetworkActuatorPort(env = context),
+				admitTrain = loop::approveQueuedTrain,
+				approvedTrains = loop::getApprovedTrains,
+				snapshotSource = loop::latestDispatchLoopSnapshot,
+				installHoldEvaluator = { loop.holdEvaluator = it }
 			)
+		val drain = LowLevelDrain(queue, execution.executor)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =
