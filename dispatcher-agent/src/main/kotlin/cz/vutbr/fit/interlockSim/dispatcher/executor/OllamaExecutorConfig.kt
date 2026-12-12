@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.executor
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherDefaultsResource
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.time.Duration
@@ -107,6 +108,8 @@ private val logger = KotlinLogging.logger {}
  *   and decode throughput were unaffected by `num_ctx` in all three measurements, as expected:
  *   `num_ctx` is a KV-cache preallocation ceiling, not a per-token processing cost. Full
  *   methodology and raw numbers: `docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md`.
+ * @property think The `think` flag of every request (Koog's `OllamaParams.think`, a root-level key of `/api/chat`);
+ *   `null` sends no `think` key. Set from the model profile ([forProfile], Issue #1587).
  *
  * **`maxTokens`/`topP` limitation:** as of Koog 1.1.1, `OllamaClient.execute()` only forwards
  * `temperature` (plus the computed context length) to Ollama's `/api/chat` request `options` —
@@ -123,8 +126,24 @@ data class OllamaExecutorConfig(
 	val inferenceTimeout: Duration = DEFAULT_INFERENCE_TIMEOUT,
 	val retryAttempts: Int = DEFAULT_RETRY_ATTEMPTS,
 	val maxAgentIterations: Int = DEFAULT_MAX_AGENT_ITERATIONS,
-	val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS
+	val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
+	val think: Boolean? = null
 ) {
+	/**
+	 * This configuration with the model-dependent values of the declared model [profile] (Issue #1587): the derived
+	 * tag as [modelName], [temperature], [contextWindowTokens] (`num_ctx`), [think], [maxAgentIterations] and
+	 * [inferenceTimeout]. The endpoint and the Koog no-op settings stay.
+	 */
+	fun forProfile(profile: DispatcherModelProfile): OllamaExecutorConfig =
+		copy(
+			modelName = profile.derivedTag,
+			temperature = profile.temperature,
+			contextWindowTokens = profile.numCtx,
+			think = profile.think,
+			maxAgentIterations = profile.maxAgentIterations,
+			inferenceTimeout = Duration.ofSeconds(profile.inferenceTimeoutSeconds)
+		)
+
 	companion object {
 		private const val OLLAMA_BASE_URL_ENV_VAR = "OLLAMA_BASE_URL"
 		private const val DEFAULT_OLLAMA_ENDPOINT = "http://localhost:11434"

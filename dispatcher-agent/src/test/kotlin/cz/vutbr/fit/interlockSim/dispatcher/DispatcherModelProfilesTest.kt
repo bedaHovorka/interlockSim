@@ -1,0 +1,303 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher
+
+import assertk.assertFailure
+import assertk.assertThat
+import assertk.assertions.containsExactly
+import assertk.assertions.hasMessage
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
+import assertk.assertions.isTrue
+import assertk.assertions.messageContains
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import java.time.Duration
+
+@DisplayName("The shipped model profiles and their resolution (Issue #1587)")
+class DispatcherModelProfilesTest {
+	private val shipped = DispatcherModelProfiles.shipped
+	private val noFlags: (String) -> String? = { null }
+
+	private fun flags(vararg pairs: Pair<String, String>): (String) -> String? = pairs.toMap()::get
+
+	private fun load(text: String): DispatcherModelProfiles = DispatcherModelProfiles.load(text.byteInputStream())
+
+	@Test
+	fun `the default profile equals the values the dispatcher shipped before the profile, one by one`() {
+		val profile = shipped.resolve(DEFAULT_TAG, noFlags)
+		val executor = OllamaExecutorConfig()
+
+		assertThat(profile.id).isEqualTo("qwen25-7b-instruct")
+		assertThat(profile.tag).isEqualTo(DEFAULT_TAG)
+		assertThat(profile.derivedTag).isEqualTo(executor.modelName)
+		assertThat(profile.expectedModelfileSha256).isNull()
+		assertThat(profile.expectedNumPredict).isNull()
+		assertThat(profile.think).isNull()
+		assertThat(profile.numCtx).isEqualTo(executor.contextWindowTokens)
+		assertThat(profile.temperature).isEqualTo(0.28f)
+		assertThat(profile.toolMode).isEqualTo(ToolMode.INLINED_TOOL_CALLS)
+		assertThat(profile.promptVariant).isEqualTo(PromptVariant.REVISED)
+		assertThat(profile.inferenceTimeoutSeconds).isEqualTo(30L)
+		assertThat(profile.maxAgentIterations).isEqualTo(executor.maxAgentIterations)
+		assertThat(profile.maxActionsPerTick).isEqualTo(3)
+		assertThat(profile.circuitBreakerFailureThreshold).isEqualTo(3)
+		assertThat(profile.circuitBreakerCooldownSeconds).isEqualTo(60.0)
+		assertThat(profile.idleBoundSimSeconds).isEqualTo(300.0)
+		assertThat(profile.provisional).isFalse()
+		assertThat(profile.overrides).isEmpty()
+		assertThat(executor.forProfile(profile)).isEqualTo(executor)
+	}
+
+	@Test
+	fun `the ThinkingCap profile is provisional with temperature 1, think, num_predict 8192, lead 45 s and 330 s`() {
+		val profile = shipped.resolve(DEFAULT_TAG, flags(DispatcherRunConfig.PROP_MODEL to THINKING_CAP_TAG))
+
+		assertThat(profile.id).isEqualTo("thinkingcap-qwen-dispatcher")
+		assertThat(profile.derivedTag).isEqualTo(THINKING_CAP_TAG)
+		assertThat(profile.temperature).isEqualTo(1.0f)
+		assertThat(profile.think).isEqualTo(true)
+		assertThat(profile.numCtx).isEqualTo(16_384L)
+		assertThat(profile.expectedNumPredict).isEqualTo(8192)
+		assertThat(profile.warningLeadTimeSimSeconds).isEqualTo(45.0)
+		assertThat(profile.inferenceTimeoutSeconds).isEqualTo(330L)
+		assertThat(profile.provisional).isTrue()
+	}
+
+	@Test
+	fun `the ThinkingCap timeout keeps the rule num_predict over decode rate below the deadline`() {
+		val profile = checkNotNull(shipped.byId("thinkingcap-qwen-dispatcher"))
+		val censusDecodeRateTokensPerSecond = 26.7
+
+		assertThat(
+			checkNotNull(profile.expectedNumPredict) / censusDecodeRateTokensPerSecond < profile.inferenceTimeoutSeconds
+		).isTrue()
+	}
+
+	@Test
+	fun `every shipped lead time is below the route TTL`() {
+		shipped.profiles.values.forEach { profile ->
+			profile.warningLeadTimeSimSeconds?.let { assertThat(it < DispatcherModelProfiles.ROUTE_TTL_SIM_SECONDS).isTrue() }
+		}
+		assertThat(DispatcherModelProfiles.ROUTE_TTL_SIM_SECONDS).isEqualTo(60.0)
+	}
+
+	@Test
+	fun `a profile whose lead time is not below the route TTL does not load`() {
+		assertFailure { load("p.tag=m:1\np.warningLeadTimeSimSeconds=60\n") }
+			.messageContains("not below the route TTL")
+		assertThat(load("p.tag=m:1\np.warningLeadTimeSimSeconds=59.5\n").byId("p")?.warningLeadTimeSimSeconds)
+			.isEqualTo(59.5)
+	}
+
+	@Test
+	fun `a -D lead time at or above the TTL loads with a warning, as an override`() {
+		val profile =
+			shipped.resolve(
+				DEFAULT_TAG,
+				flags(DispatcherRunConfig.PROP_MODEL to THINKING_CAP_TAG, DispatcherModelProfiles.PROP_WARNING_LEAD_TIME to "90")
+			)
+
+		assertThat(profile.warningLeadTimeSimSeconds).isEqualTo(90.0)
+		assertThat(profile.overrides).containsExactly("warningLeadTimeSimSeconds")
+	}
+
+	@Test
+	fun `a profile that names an unbuilt tool mode does not load`() {
+		assertFailure { load("p.tag=m:1\np.toolMode=JSON_PLAN\n") }.messageContains("toolMode")
+	}
+
+	@Test
+	fun `a malformed value or an unknown key does not load`() {
+		assertFailure { load("p.tag=m:1\np.temperature=hot\n") }.messageContains("temperature")
+		assertFailure { load("p.tag=m:1\np.temprature=0.3\n") }.messageContains("unknown profile key")
+	}
+
+	@Test
+	fun `a tag with no shipped profile does not start`() {
+		assertFailure { shipped.resolve(DEFAULT_TAG, flags(DispatcherRunConfig.PROP_MODEL to "llama3.1:8b")) }
+			.isInstanceOf(IllegalStateException::class)
+			.messageContains("'llama3.1:8b' has no shipped model profile")
+	}
+
+	@Test
+	fun `the -D profile flag starts a tag with no shipped profile on the named profile`() {
+		val profile =
+			shipped.resolve(
+				DEFAULT_TAG,
+				flags(DispatcherRunConfig.PROP_MODEL to "llama3.1:8b", DispatcherModelProfiles.PROP_PROFILE to "qwen25-7b-instruct")
+			)
+
+		assertThat(profile.id).isEqualTo("qwen25-7b-instruct")
+		assertThat(profile.derivedTag).isEqualTo("llama3.1:8b")
+		assertThat(profile.overrides).containsExactly("model")
+	}
+
+	@Test
+	fun `the -D profile flag alone selects the profile with its own tag`() {
+		val profile =
+			shipped.resolve(
+				DEFAULT_TAG,
+				flags(DispatcherModelProfiles.PROP_PROFILE to "thinkingcap-qwen-dispatcher")
+			)
+
+		assertThat(profile.derivedTag).isEqualTo(THINKING_CAP_TAG)
+		assertThat(profile.overrides).isEmpty()
+	}
+
+	@Test
+	fun `a -D profile flag that names no profile does not start`() {
+		assertFailure { shipped.resolve(DEFAULT_TAG, flags(DispatcherModelProfiles.PROP_PROFILE to "nope")) }
+			.hasMessage(
+				"interlocksim.dispatcher.profile=nope names no shipped model profile " +
+					"(shipped: [qwen25-7b-instruct, thinkingcap-qwen-dispatcher])"
+			)
+	}
+
+	@Test
+	fun `name and name latest resolve to one profile`() {
+		assertThat(shipped.byTag("thinkingcap-qwen-dispatcher")).isSameInstanceAs(shipped.byTag(THINKING_CAP_TAG))
+		assertFailure { load("a.tag=m\nb.tag=m:latest\n") }.messageContains("more than one profile")
+	}
+
+	@Test
+	fun `precedence is -D over the profile over the code constant`() {
+		val profiles = load("p.tag=m:1\np.inferenceTimeoutSeconds=77\n")
+		val fromFile = profiles.resolve("m:1", noFlags)
+		val fromFlag = profiles.resolve("m:1", flags(DispatcherRunConfig.PROP_INFERENCE_TIMEOUT_SECONDS to "88"))
+
+		assertThat(fromFile.inferenceTimeoutSeconds).isEqualTo(77L)
+		assertThat(fromFile.maxActionsPerTick, name = "code tier").isEqualTo(DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK)
+		assertThat(fromFlag.inferenceTimeoutSeconds).isEqualTo(88L)
+		assertThat(fromFlag.overrides).containsExactly("inferenceTimeoutSeconds")
+	}
+
+	@Test
+	fun `a malformed -D value keeps the profile value and is not an override`() {
+		val profile = shipped.resolve(DEFAULT_TAG, flags(DispatcherRunConfig.PROP_TEMPERATURE to "warm"))
+
+		assertThat(profile.temperature).isEqualTo(0.28f)
+		assertThat(profile.overrides).isEmpty()
+	}
+
+	@Test
+	fun `every overridable -D key reaches the profile and is listed sorted`() {
+		val profile =
+			shipped.resolve(
+				DEFAULT_TAG,
+				flags(
+					DispatcherRunConfig.PROP_TEMPERATURE to "0.5",
+					DispatcherRunConfig.PROP_PROMPT_VARIANT to "BASELINE",
+					DispatcherRunConfig.PROP_INFERENCE_TIMEOUT_SECONDS to "40",
+					DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK to "2",
+					DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD to "4",
+					DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS to "70",
+					DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to "400",
+					DispatcherModelProfiles.PROP_WARNING_LEAD_TIME to "30"
+				)
+			)
+
+		assertThat(profile.temperature).isEqualTo(0.5f)
+		assertThat(profile.promptVariant).isEqualTo(PromptVariant.BASELINE)
+		assertThat(profile.inferenceTimeoutSeconds).isEqualTo(40L)
+		assertThat(profile.maxActionsPerTick).isEqualTo(2)
+		assertThat(profile.circuitBreakerFailureThreshold).isEqualTo(4)
+		assertThat(profile.circuitBreakerCooldownSeconds).isEqualTo(70.0)
+		assertThat(profile.idleBoundSimSeconds).isEqualTo(400.0)
+		assertThat(profile.warningLeadTimeSimSeconds).isEqualTo(30.0)
+		assertThat(profile.overrides).isEqualTo(DispatcherModelProfiles.OVERRIDABLE_KEYS.sorted())
+	}
+
+	@Test
+	fun `a profile whose every value differs reaches the executor config`() {
+		val profile = differentProfile()
+		val config = OllamaExecutorConfig().forProfile(profile)
+
+		assertThat(config.modelName).isEqualTo(profile.derivedTag)
+		assertThat(config.temperature).isEqualTo(profile.temperature)
+		assertThat(config.contextWindowTokens).isEqualTo(profile.numCtx)
+		assertThat(config.think).isEqualTo(profile.think)
+		assertThat(config.maxAgentIterations).isEqualTo(profile.maxAgentIterations)
+		assertThat(config.inferenceTimeout).isEqualTo(Duration.ofSeconds(profile.inferenceTimeoutSeconds))
+	}
+
+	@Test
+	fun `the measured part matches when the hash and num_predict equal the declared ones`() {
+		val profile = differentProfile()
+		val measured = ModelProfileRecord(profile.derivedTag, modelfileSha256 = "abc", numPredict = 1000)
+
+		assertThat(profile.matches(measured)).isEqualTo(true)
+		assertThat(profile.matches(measured.copy(numPredict = 999))).isEqualTo(false)
+		assertThat(profile.matches(measured.copy(modelfileSha256 = "def"))).isEqualTo(false)
+		assertThat(profile.matches(measured.copy(modelfileSha256 = null)), name = "not measured").isNull()
+		assertThat(profile.copy(expectedModelfileSha256 = null).matches(measured.copy(modelfileSha256 = "x")))
+			.isEqualTo(true)
+	}
+
+	@Test
+	fun `the run record holds the declared values that RunParameters does not`() {
+		val profile = differentProfile().copy(overrides = listOf("temperature"))
+		val record = profile.recordOf(ModelProfileRecord(profile.derivedTag, "abc", 1000))
+
+		assertThat(record)
+			.isEqualTo(
+				ModelProfileRecord(
+					tag = profile.derivedTag,
+					modelfileSha256 = "abc",
+					numPredict = 1000,
+					profileId = "other",
+					think = false,
+					numCtx = 8192L,
+					toolMode = "INLINED_TOOL_CALLS",
+					maxAgentIterations = 9,
+					expectedP95CycleLatencySeconds = 12.0,
+					idleBoundSimSeconds = 222.0,
+					warningLeadTimeSimSeconds = 33.0,
+					profileMatch = true,
+					profileOverrides = listOf("temperature")
+				)
+			)
+	}
+
+	companion object {
+		const val DEFAULT_TAG = "qwen2.5:7b-instruct"
+		const val THINKING_CAP_TAG = "thinkingcap-qwen-dispatcher:latest"
+
+		/** A profile in which every value differs from the default profile's. */
+		fun differentProfile(): DispatcherModelProfile =
+			DispatcherModelProfile(
+				id = "other",
+				tag = "other:1",
+				derivedTag = "other-capped:1",
+				expectedModelfileSha256 = "abc",
+				expectedNumPredict = 1000,
+				think = false,
+				numCtx = 8192L,
+				temperature = 0.6f,
+				toolMode = ToolMode.INLINED_TOOL_CALLS,
+				promptVariant = PromptVariant.REVISED_STRUCTURAL,
+				inferenceTimeoutSeconds = 45L,
+				maxAgentIterations = 9,
+				maxActionsPerTick = 2,
+				circuitBreakerFailureThreshold = 5,
+				circuitBreakerCooldownSeconds = 90.0,
+				expectedP95CycleLatencySeconds = 12.0,
+				idleBoundSimSeconds = 222.0,
+				warningLeadTimeSimSeconds = 33.0
+			)
+	}
+}

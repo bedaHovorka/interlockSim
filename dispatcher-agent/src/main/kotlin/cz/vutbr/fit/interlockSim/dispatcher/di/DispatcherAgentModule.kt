@@ -17,6 +17,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.ContextSlots
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
@@ -120,7 +122,8 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [DispatcherPlanner] | factory, takes a [StationCapacity] | [RuleBasedPlanAdapter] |
  * | [AgentService] | singleton | [DefaultAgentService] |
  * | [DispatcherRunConfig] | singleton | [DispatcherRunConfig.fromProperties] |
- * | [OllamaExecutorConfig] | singleton | [OllamaExecutorConfig.default] |
+ * | [DispatcherModelProfile] | singleton | [DispatcherModelProfiles.resolve] |
+ * | [OllamaExecutorConfig] | singleton | [OllamaExecutorConfig.default] for the profile |
  * | [OllamaSimpleExecutor] | singleton | [OllamaSimpleExecutor] |
  * | [ModelfileHashSource] | singleton | [OllamaModelfileHashSource] |
  * | [ToolGroupRegistry] | singleton | [ToolGroupRegistry] |
@@ -191,27 +194,19 @@ val dispatcherAgentModule: Module =
 		// so a plain `java -jar … example shuntingLoopAI 600` is unchanged.
 		single<DispatcherRunConfig> { DispatcherRunConfig.fromProperties() }
 
-		// Ollama executor configuration (singleton).
-		// All agents share the same Ollama endpoint, model, and inference parameters.
-		// The config is immutable and stateless, safe for global sharing.
-		//
-		// model and temperature are the two grid axes that were already live; they are
-		// overridden here rather than in OllamaExecutorConfig.default() so the environment-variable
-		// contract (OLLAMA_BASE_URL — machine configuration) stays separate from the sweep's
-		// per-run contract (-D properties — measurement parameters). OllamaExecutorConfig.default()
-		// itself now resolves modelName/temperature against the same committed
-		// dispatcher-defaults.properties resource DispatcherRunConfig reads (Issue #834); runConfig's
-		// -D-only override below still wins over that file, giving the full
-		// -D property > committed file > code constant chain without reading the file twice.
-		single<OllamaExecutorConfig> {
-			val runConfig = get<DispatcherRunConfig>()
-			OllamaExecutorConfig.default().let { base ->
-				base.copy(
-					modelName = runConfig.model ?: base.modelName,
-					temperature = runConfig.temperature ?: base.temperature
-				)
-			}
+		// The declared model profile of an LLM run (Issue #1587): resolved synchronously from the model tag (the -D
+		// model, else the `model` of dispatcher-defaults.properties) with no call to Ollama, -D flags applied. Only
+		// the LLM wiring resolves it (lazily, through the bindings below); a rule-based arm never reads it (ruling
+		// R8 of #1485). A tag with no shipped profile throws here, so the LLM run does not start, unless
+		// -Dinterlocksim.dispatcher.profile=<id> names one.
+		single<DispatcherModelProfile> {
+			DispatcherModelProfiles.shipped.resolve(defaultModel = OllamaExecutorConfig.default().modelName)
 		}
+
+		// Ollama executor configuration (singleton): the endpoint from OLLAMA_BASE_URL (machine configuration), the
+		// model-dependent values (derived tag, temperature, num_ctx, think, iterations, timeout) from the declared
+		// model profile, whose -D flags already won (Issue #1587).
+		single<OllamaExecutorConfig> { OllamaExecutorConfig.default().forProfile(get<DispatcherModelProfile>()) }
 
 		// Ollama executor backend (singleton).
 		// Wraps Koog's simpleOllamaAIExecutor for local LLM inference.
@@ -385,7 +380,7 @@ val dispatcherAgentModule: Module =
 			// counter to decide whether the LLM acted via tools (and thus whether the rule-based
 			// fallback must run). Defaults to EmittedActionSink.NO_OP until the factory wires it.
 			// maxActionsPerTick is enforced here (the model could otherwise emit without bound).
-			scoped<SinkHolder> { SinkHolder(maxActionsPerTick = get<DispatcherRunConfig>().maxActionsPerTick) }
+			scoped<SinkHolder> { SinkHolder(maxActionsPerTick = get<DispatcherModelProfile>().maxActionsPerTick) }
 
 			// Bounded per-cycle history on the live path. One per context, written by
 			// KoogAgentPlanAdapter and read by the agent it built — the same
@@ -417,10 +412,9 @@ val dispatcherAgentModule: Module =
 					// hands to DispatchDecisionApplier as its outcomeSink below — this is what closes
 					// the live feedback loop end to end.
 					outcomeFeed = get<AppliedOutcomeChannel>(),
-					// Which system-prompt revision this run assembles (#834, SP2c.11). Read from the
-					// same DispatcherRunConfig every other per-run knob comes from, so the sweep's
-					// existing forked-JVM `-D` mechanism selects the A/B arm with no new channel.
-					promptVariant = get<DispatcherRunConfig>().promptVariant,
+					// Which system-prompt revision this run assembles (#834, SP2c.11): a value of the declared
+					// model profile since Issue #1587; a -D promptVariant flag still selects the A/B arm.
+					promptVariant = get<DispatcherModelProfile>().promptVariant,
 					// Issue #1155: the loop's own admission cap, declared by the wiring layer
 					// (ExampleRegistry.wireDispatcherAgent) after this factory is resolved — so read
 					// lazily, like runRecorderProvider above.
@@ -431,7 +425,7 @@ val dispatcherAgentModule: Module =
 					// createLlmPlanner, before setMainProcess and run), so it is computed here, on that
 					// thread, and only for the variant that renders it.
 					preparedEntryJourney =
-						if (KoogAgentFactory.workedExampleSourceOf(get<DispatcherRunConfig>().promptVariant).needsEntryJourney) {
+						if (KoogAgentFactory.workedExampleSourceOf(get<DispatcherModelProfile>().promptVariant).needsEntryJourney) {
 							PreparedEntryJourney.of(requireContextSource())
 						} else {
 							null

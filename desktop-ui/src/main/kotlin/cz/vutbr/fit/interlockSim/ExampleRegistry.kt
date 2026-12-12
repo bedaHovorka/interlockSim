@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
@@ -62,6 +63,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedReplayFeeder
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.routing.closeRunsAtRunEnd
 import cz.vutbr.fit.interlockSim.dispatcher.routing.withRoutingThread
+import cz.vutbr.fit.interlockSim.dispatcher.runRecordProvider
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
@@ -572,42 +574,48 @@ class ExampleRegistry {
 	 * [OllamaExecutorConfig] to Ollama's `seed` option, so pinning one is impossible here and
 	 * recording a value would claim a reproducibility guarantee the run does not have.
 	 *
-	 * `inferenceTimeoutSeconds` records what [runConfig] actually gave this run (Issue #834,
+	 * The model-dependent values come from the run's declared model [profile] (Issue #1587), the
+	 * same object that feeds the executor, the planner and the agent factory: `model` is the derived
+	 * tag the requests named, and `temperature`, `maxActionsPerTick`, the breaker knobs and
+	 * `inferenceTimeoutSeconds` are the effective values (`-D` flags already applied). `tickPeriodMs`
+	 * and `historyN` stay values of [runConfig].
+	 *
+	 * `inferenceTimeoutSeconds` records what the run actually got (Issue #834,
 	 * SP2c.11) — the same value threaded into [KoogAgentPlanAdapter]'s `inferenceTimeout` at both
 	 * call sites below, so the JSON matches what the run was really bounded by. `promptVariant`
 	 * records the name of the [cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant] this run's
 	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory] was built with (#834, SP2c.11),
-	 * read from the same [DispatcherRunConfig] that supplied it to the factory — so a run JSON names
+	 * read from the same profile that supplied it to the factory — so a run JSON names
 	 * the prompt that actually produced it, and [RunParameters.DEFAULT_PROMPT_VARIANT]'s
 	 * "untracked" sentinel is now reached only when decoding a JSON written before this field
 	 * existed. The `.name` (rather than the enum) keeps [RunParameters] decoupled from this enum,
 	 * exactly as that field's KDoc requires.
 	 *
 	 * The circuit-breaker knobs (`circuitBreakerFailureThreshold`/`circuitBreakerCooldownSeconds`,
-	 * Issue #1058) are copied from the same [DispatcherRunConfig] that builds this run's
+	 * Issue #1058) are copied from the same profile that builds this run's
 	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker] — so the run JSON records
 	 * the breaker the run actually ran with, keeping a report able to tell a 2-failure breaker
 	 * apart from an 8-failure one.
 	 *
 	 * `internal` rather than `private` so tests can call it directly with a plain (non-Koin)
-	 * [OllamaExecutorConfig]/[DispatcherRunConfig] pair — the same testability reasoning as
+	 * [DispatcherModelProfile]/[DispatcherRunConfig] pair — the same testability reasoning as
 	 * `ruleBasedRunParameters` in `DispatcherAgentModule`.
 	 */
 	internal fun llmRunParameters(
-		config: OllamaExecutorConfig,
+		profile: DispatcherModelProfile,
 		runConfig: DispatcherRunConfig
 	): RunParameters =
 		RunParameters(
 			tickPeriodMs = runConfig.tickPeriodMs,
 			historyN = runConfig.historyN,
-			temperature = config.temperature.toDouble(),
-			maxActionsPerTick = runConfig.maxActionsPerTick,
-			model = config.modelName,
+			temperature = profile.temperature.toDouble(),
+			maxActionsPerTick = profile.maxActionsPerTick,
+			model = profile.derivedTag,
 			seed = null,
-			inferenceTimeoutSeconds = runConfig.inferenceTimeoutSeconds,
-			promptVariant = runConfig.promptVariant.name,
-			circuitBreakerFailureThreshold = runConfig.circuitBreakerFailureThreshold,
-			circuitBreakerCooldownSeconds = runConfig.circuitBreakerCooldownSeconds
+			inferenceTimeoutSeconds = profile.inferenceTimeoutSeconds,
+			promptVariant = profile.promptVariant.name,
+			circuitBreakerFailureThreshold = profile.circuitBreakerFailureThreshold,
+			circuitBreakerCooldownSeconds = profile.circuitBreakerCooldownSeconds
 		)
 
 	/**
@@ -640,6 +648,8 @@ class ExampleRegistry {
 	) {
 		val modelProfile = scope.get<ModelProfileHolder>()
 		modelProfile.start(scope.get<OllamaExecutorConfig>().modelName, scope.get<ModelfileHashSource>())
+		// Issue #1587: the declared profile, published so the GUI dock names the model from the run's start.
+		val declared = scope.get<DispatcherModelProfile>().also { scope.publish(it) }
 		scope.declare<DispatcherRunRecorder>(
 			DefaultDispatcherRunRecorder(
 				// Issue #847 (SP2c.24): the sweep driver assigns a deterministic run id per grid
@@ -647,12 +657,12 @@ class ExampleRegistry {
 				// which cells already have a result and resume instead of restarting.
 				runId = scope.get<DispatcherRunConfig>().runId ?: UUID.randomUUID().toString(),
 				arm = DispatcherArm.LLM_TOOL_CALLING,
-				params =
-					llmRunParameters(scope.get<OllamaExecutorConfig>(), scope.get<DispatcherRunConfig>()),
+				params = llmRunParameters(declared, scope.get<DispatcherRunConfig>()),
 				circuitBreaker = circuitBreaker,
 				// Issue #1342: which Modelfile (and num_predict cap) the run's tag resolves to, read
-				// once per run, started above (Issue #1531). A failed read records it absent.
-				modelProfileProvider = modelProfile::awaitBlocking
+				// once per run, started above (Issue #1531). A failed read records it absent. Issue #1587: joined with
+				// the declared profile; a mismatch gives one WARN.
+				modelProfileProvider = declared.runRecordProvider(modelProfile::awaitBlocking)
 			)
 		)
 	}
@@ -868,9 +878,9 @@ class ExampleRegistry {
 	 *
 	 * Every collaborator except the fallback comes from [DefaultSimulationContext.scope], so
 	 * the planner shares the per-context instances (agent factory, command queue, SinkHolder,
-	 * CycleHistory) with the Koin-bound tools. The single [DispatcherRunConfig] read feeds the
-	 * inference timeout and both circuit-breaker knobs, so the usual
-	 * system-property > committed-file > code-constant precedence applies to all of them alike.
+	 * CycleHistory) with the Koin-bound tools. The declared model profile (Issue #1587) feeds the
+	 * inference timeout and both circuit-breaker knobs, so the
+	 * system-property > profile > code-constant precedence applies to all of them alike.
 	 *
 	 * The fallback admits up to [loop]'s own capacity ([ShuntingLoop.stationCapacity], Issue #1303),
 	 * the cap the applier enforces and the prompt states, instead of the vyhybna default 2.
@@ -886,24 +896,23 @@ class ExampleRegistry {
 		loop: ShuntingLoop
 	): KoogAgentPlanAdapter {
 		val scope = context.scope
-		val runConfig = scope.get<DispatcherRunConfig>()
+		val profile = scope.get<DispatcherModelProfile>()
 		return KoogAgentPlanAdapter(
 			agentFactory = scope.get<KoogAgentFactory>(),
 			context = context,
 			fallbackDispatcher = scope.get<Dispatcher> { parametersOf(StationCapacity(loop.stationCapacity)) },
-			inferenceTimeout = Duration.ofSeconds(runConfig.inferenceTimeoutSeconds),
+			inferenceTimeout = Duration.ofSeconds(profile.inferenceTimeoutSeconds),
 			commandQueue = scope.get<ActuatorCommandQueue>(),
 			sinkHolder = scope.get<SinkHolder>(),
 			// Issue #847 (SP2c.24): the same per-context CycleHistory the agent renders
 			// from. Capacity comes from DispatcherRunConfig.historyN; 0 disables it.
 			cycleHistory = scope.get<CycleHistory>(),
 			// Issue #1058: guards against sustained LLM overload — see KoogAgentPlanAdapter's
-			// "Overload handling" KDoc. Threshold/cooldown come from DispatcherRunConfig so
-			// the same -D/committed-file/code-constant precedence applies as every other knob.
+			// "Overload handling" KDoc. Threshold/cooldown are values of the model profile (Issue #1587).
 			circuitBreaker =
 				LlmCircuitBreaker(
-					failureThreshold = runConfig.circuitBreakerFailureThreshold,
-					cooldownSeconds = runConfig.circuitBreakerCooldownSeconds
+					failureThreshold = profile.circuitBreakerFailureThreshold,
+					cooldownSeconds = profile.circuitBreakerCooldownSeconds
 				)
 		)
 	}
@@ -1037,7 +1046,7 @@ class ExampleRegistry {
 		val actionOutcomeSink =
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
 		val replay = stream?.replay
-		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context) else null
+		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context, replay) else null
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the ActuatorCommandQueue. Its cycles go
 		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
 		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
@@ -1383,19 +1392,23 @@ class ExampleRegistry {
 		}
 
 	/**
-	 * The replay header the running build has for a run of the LLM example [example] with generator [seed] under the
-	 * dispatcher configuration [runConfig], whose effective idle bound it records (Issue #1575).
+	 * The replay header the running build has for a replay of a run of the LLM example [example] with generator
+	 * [seed], armed with the effective idle bound [idleBoundSimSeconds] (Issue #1575). A replay takes the recorded
+	 * bound, never a model profile's (Issue #1587): see `ReplayCommand`.
 	 */
 	internal fun runningReplayHeaderOf(
 		example: String,
 		seed: Long,
-		runConfig: DispatcherRunConfig
+		idleBoundSimSeconds: Double
 	): ReplayHeader? =
 		replayTargetOf(example, seed)?.let { (xmlPath, _) ->
-			ReplayHeader.running(seed, readExampleXml(xmlPath), effectiveIdleBoundSimSeconds(runConfig))
+			ReplayHeader.running(seed, readExampleXml(xmlPath), idleBoundSimSeconds)
 		}
 
-	/** The replay header of a run of [context] on the network [xmlPath] with generator [seed] (Issue #1575). */
+	/**
+	 * The replay header of a live LLM run of [context] on the network [xmlPath] with generator [seed] (Issue #1575):
+	 * its idle bound comes from the run's declared model profile (Issue #1587).
+	 */
 	private fun runningReplayHeaderOf(
 		context: DefaultSimulationContext,
 		seed: Long,
@@ -1404,7 +1417,7 @@ class ExampleRegistry {
 		ReplayHeader.running(
 			seed,
 			readExampleXml(xmlPath),
-			effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>())
+			effectiveIdleBoundSimSeconds(context.scope.get<DispatcherModelProfile>())
 		)
 
 	/**
@@ -1502,11 +1515,18 @@ class ExampleRegistry {
 	/**
 	 * The idle clock of the run watchdog's idle-work trigger for an LLM example's [context] (Issue #1485, ruling
 	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
-	 * rule-based control arm. Its bound is [effectiveIdleBoundSimSeconds] of the dispatcher configuration, the one
-	 * the replay header records (Issue #1575).
+	 * rule-based control arm. A live run's bound is [effectiveIdleBoundSimSeconds] of its declared model profile
+	 * (Issue #1587), the one the replay header records (Issue #1575); a [replay] takes the bound its recording
+	 * carries, never a profile's.
 	 */
-	private fun idleWorkWatchdogOf(context: DefaultSimulationContext): IdleWorkWatchdog =
-		IdleWorkWatchdog(effectiveIdleBoundSimSeconds(context.scope.get<DispatcherRunConfig>()))
+	private fun idleWorkWatchdogOf(
+		context: DefaultSimulationContext,
+		replay: CommandStreamRecording?
+	): IdleWorkWatchdog =
+		IdleWorkWatchdog(
+			replay?.header?.idleBoundSimSeconds
+				?: effectiveIdleBoundSimSeconds(context.scope.get<DispatcherModelProfile>())
+		)
 
 	/**
 	 * Train specs shared by the console and GUI multi-train examples:

@@ -14,7 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit
  * `longestPlannedDwellSeconds = 0.0` to `IdleWorkWatchdog.boundFor`. The Praha peak timetable plans a dwell of up
  * to 1500 s (`IdleBoundCoversPrahaDwellTest`), which the default bound of 300 s does not cover. This test fails
  * the day the wired traffic changes its bound, so the leaf of #1447 that feeds the dwell cannot land unnoticed.
+ * Since Issue #1587 the bound's source is the run's declared model profile, not the dispatcher configuration.
  */
 @DisplayName("Idle bound of the Praha AI example carries no planned dwell yet - tripwire (Issue #1485, #1447)")
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
@@ -40,7 +41,7 @@ class IdleBoundPrahaDwellTripwireTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
 	@Test
-	fun `the Praha AI idle bound is the configured bound, so no planned dwell is wired`() {
+	fun `the Praha AI idle bound is the model profile's bound, so no planned dwell is wired`() {
 		createExampleContextFromMap(
 			get<ExampleRegistry>().examples,
 			get<SimulationContextFactory>(),
@@ -54,7 +55,7 @@ class IdleBoundPrahaDwellTripwireTest : KoinTestBase() {
 				name =
 					"Praha AI idle bound: the traffic now carries a planned dwell (#1447). Feed it into " +
 						"effectiveIdleBoundSimSeconds and this tripwire"
-			).isEqualTo(context.scope.get<DispatcherRunConfig>().idleBoundSimSeconds)
+			).isEqualTo(context.scope.get<DispatcherModelProfile>().idleBoundSimSeconds)
 		}
 	}
 }

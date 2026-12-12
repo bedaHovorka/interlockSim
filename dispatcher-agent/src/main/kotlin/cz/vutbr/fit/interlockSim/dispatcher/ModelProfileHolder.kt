@@ -58,8 +58,7 @@ import java.util.concurrent.TimeUnit
  *
  * Bound `scoped` on the `DefaultSimulationContext` scope in `dispatcherAgentModule`, like
  * [AgentDriverLoopHolder]: never `Scope.declare` it (a declared instance leaks to later contexts,
- * Issue #1317). Later run-start settings derived from the profile (inference timeout, idle-work
- * bound, lead time; Goal 9B Order 7) belong in this same holder, read after [await].
+ * Issue #1317).
  *
  * @param awaitBound Upper bound of the read as seen by its readers. Above
  *   `OllamaModelfileHashSource.DEFAULT_TIMEOUT` (5 s), so that bound normally ends the read first;
@@ -130,6 +129,15 @@ class ModelProfileHolder(
 	 * `finish()`): blocks the calling thread for at most [awaitBound] from [start].
 	 */
 	fun awaitBlocking(): ModelProfileRecord? = read?.join()
+
+	/**
+	 * Runs [action] with the read's result once it has one, on the thread that completes the read (or at once, on
+	 * the caller's thread, when it already has one); never when no read was started. For a reader that must not
+	 * wait, such as the GUI dispatcher dock (Issue #1587), which hands the result over to its own thread.
+	 */
+	fun whenComplete(action: (ModelProfileRecord) -> Unit) {
+		read?.thenAccept(action)
+	}
 
 	companion object {
 		private val logger = KotlinLogging.logger {}

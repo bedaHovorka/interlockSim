@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
@@ -79,7 +80,11 @@ class ReplayCommandTest : KoinTestBase() {
 		CommandStreamRecording(
 			header =
 				checkNotNull(
-					get<ExampleRegistry>().runningReplayHeaderOf(ExampleNames.SHUNTING_LOOP_AI, 0L, get<DispatcherRunConfig>())
+					get<ExampleRegistry>().runningReplayHeaderOf(
+						ExampleNames.SHUNTING_LOOP_AI,
+						0L,
+						effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
+					)
 				),
 			requestedEndTime = END_TIME,
 			trains = emptyList(),
@@ -196,7 +201,13 @@ class ReplayCommandTest : KoinTestBase() {
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).isEqualTo("Replay refused: '${ExampleNames.SHUNTING_LOOP}' is not an LLM example")
 		val registry = get<ExampleRegistry>()
-		assertThat(registry.runningReplayHeaderOf(ExampleNames.SHUNTING_LOOP, 0L, get<DispatcherRunConfig>())).isNull()
+		assertThat(
+			registry.runningReplayHeaderOf(
+				ExampleNames.SHUNTING_LOOP,
+				0L,
+				effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
+			)
+		).isNull()
 	}
 
 	@Test

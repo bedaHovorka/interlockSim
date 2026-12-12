@@ -14,9 +14,11 @@ import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.di.ruleBasedRunParameters
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
@@ -137,7 +139,12 @@ class SweepCellTest {
 	fun llmCellRecordsFileTierPromptVariant() {
 		val params = llmCell().runParameters()
 
-		val liveResolved = DispatcherRunConfig.fromProperties().promptVariant.name
+		// Issue #1587: the forked child resolves its declared model profile from the cell's own -D flags.
+		val flags = llmCell().systemProperties(runId = "r", runsRoot = "out")
+		val liveResolved =
+			DispatcherModelProfiles.shipped
+				.resolve(OllamaExecutorConfig.default().modelName, flags::get)
+				.promptVariant.name
 		assertThat(params.promptVariant).isEqualTo(liveResolved)
 		assertThat(params.promptVariant).isNotEqualTo(RunParameters.DEFAULT_PROMPT_VARIANT)
 	}
