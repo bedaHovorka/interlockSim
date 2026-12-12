@@ -29,6 +29,12 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  *    track whose exit side offers its exit. No wait: when none is available, step 4 applies.
  * 3a. **The planned station track** (Issue #1590), checked before step 3: the first available signal of the
  *    train's planned station track ([BlockInputObservation.plannedVia]) wins. No wait.
+ * 3b. **Wait for a track that reaches the own exit** (Issue #1655), only for a train with a planned station track
+ *    ([BlockInputObservation.plannedVia] non-empty): when at least one signal candidate reaches the own exit
+ *    ([BlockInputObservation.destinationReachableVia]) but none of them is available, nothing is picked — the train
+ *    waits and is reconsidered next tick — instead of step 4 putting it on a track that cannot reach its exit. No
+ *    wait bound here: the kernel's stall horizon stays the safety net. When no candidate reaches the exit, step 4
+ *    applies as before.
  * 4. **Otherwise the fixed order** (also once the wait reaches the bound, and whenever the shell
  *    reports no wait): station exits first, then signals; within one kind the
  *    interlocking's search order ([BlockInputObservation.candidateTargets] is already in that
@@ -110,9 +116,9 @@ object ReservationTargetPolicy {
 	 *   available one is taken before step 3, never waited for. Empty (the default) keeps every other order.
 	 * @return The available exit named [destinationName] if there is one; `null` while the train
 	 *   waits for that exit below [OWN_EXIT_WAIT_BOUND_SECONDS]; otherwise the first available
-	 *   signal in [destinationReachableVia], else the first available candidate, station exits
-	 *   before signals; `null` when [candidates] is empty or none is
-	 *   available.
+	 *   signal in [destinationReachableVia]; `null` while a planned train waits for a track that
+	 *   reaches its own exit (Issue #1655); else the first available candidate, station exits
+	 *   before signals; `null` when [candidates] is empty or none is available.
 	 */
 	fun pick(
 		candidates: List<CandidateTarget>,
@@ -131,8 +137,41 @@ object ReservationTargetPolicy {
 			else ->
 				towardPlannedTrack(candidates, plannedVia)
 					?: towardOwnExit(candidates, destinationName, destinationReachableVia)
-					?: candidates.sortedBy { it.kind.rank }.firstOrNull { it.available }
+					?: fixedOrderUnlessHoldingOut(candidates, destinationName, destinationReachableVia, plannedVia)
 		}
+	}
+
+	/**
+	 * Step 4, the fixed order, unless a planned train holds out for a track that reaches its own exit (step 3b,
+	 * Issue #1655): then `null`.
+	 */
+	private fun fixedOrderUnlessHoldingOut(
+		candidates: List<CandidateTarget>,
+		destinationName: String?,
+		destinationReachableVia: Set<String>,
+		plannedVia: Set<String>
+	): CandidateTarget? {
+		if (holdsOutForReachingTrack(candidates, destinationName, destinationReachableVia, plannedVia)) return null
+		return candidates.sortedBy { it.kind.rank }.firstOrNull { it.available }
+	}
+
+	/**
+	 * Issue #1655 (traffic-simulation-expert ruling on #1591, section 2): whether [pick] denies now so a train with a
+	 * planned station track ([plannedVia] non-empty) waits for a track from which its own exit is reachable — at
+	 * least one signal candidate is in [destinationReachableVia] and none of them is available. Not when the own exit
+	 * is itself a station-exit candidate (the #1278/#1299 rules decide), and never for a train without a planned
+	 * track, so every other example keeps its pick.
+	 */
+	private fun holdsOutForReachingTrack(
+		candidates: List<CandidateTarget>,
+		destinationName: String?,
+		destinationReachableVia: Set<String>,
+		plannedVia: Set<String>
+	): Boolean {
+		if (plannedVia.isEmpty() || destinationName == null) return false
+		if (candidates.any { it.kind == SeparatorKind.IN_OUT && it.name == destinationName }) return false
+		val reaching = candidates.filter { it.kind == SeparatorKind.SEMAPHORE && it.name in destinationReachableVia }
+		return reaching.isNotEmpty() && reaching.none { it.available }
 	}
 
 	/**
@@ -228,6 +267,19 @@ object ReservationTargetPolicy {
 	 */
 	fun isHoldingOutForOwnExit(input: BlockInputObservation): Boolean =
 		holdsOutForOwnExit(input.candidateTargets, input.destinationName, input.destinationWaitSeconds)
+
+	/**
+	 * Whether [pick] holds [input] out for a station track that reaches its own exit (Issue #1655): the condition
+	 * [holdsOutForReachingTrack] over the input's own facts, shared so [RouteRequestAdmission.admits] refuses a track
+	 * that cannot reach the exit exactly while the pick waits (one policy, Issues #1152 and #1461).
+	 */
+	fun isHoldingOutForReachingTrack(input: BlockInputObservation): Boolean =
+		holdsOutForReachingTrack(
+			input.candidateTargets,
+			input.destinationName,
+			input.destinationReachableVia,
+			input.plannedVia
+		)
 
 	/** Sort key for [pick]: exits first. Explicit so the order does not hang on enum declaration order. */
 	private val SeparatorKind.rank: Int
