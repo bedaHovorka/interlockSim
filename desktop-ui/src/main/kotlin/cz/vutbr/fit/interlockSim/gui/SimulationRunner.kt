@@ -16,6 +16,9 @@ import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
@@ -298,11 +301,13 @@ class SimulationRunner(
 			lastFailure = null
 			abandonedAt = null
 			armEngineWatchdog()
+			dispatcherRuntime = dispatcherRuntimeOf(context)
 			val thread =
 				Thread(
 					@Suppress("TooGenericExceptionCaught") {
 						try {
-							context.run(controller = this)
+							// Issue #1585: the dispatcher thread starts before the run and stops in the finally below.
+							runWithDispatcher(dispatcherRuntime) { context.run(controller = this) }
 						} catch (e: InterruptedException) {
 							logger.debug { "Simulation thread interrupted: ${e.message}" }
 							Thread.currentThread().interrupt()
@@ -369,11 +374,20 @@ class SimulationRunner(
 		// path does not call SimulationController.stop(), so the dispatcher-agent liveness flag would stay up and the
 		// agent driver would keep cycling. One @Volatile write, safe from this watchdog thread.
 		((context as? DefaultSimulationContext)?.mainProcess as? ShuntingLoop)?.signalStopped()
+		// The abandoned thread never reaches the finally that stops the dispatcher runtime (Issue #1585).
+		dispatcherRuntime?.stop()
 		lastFailure = EngineStalledException(report.simTime)
 		abandonedAt = report.simTime
 		logger.error { "Abandoning the simulation thread: simulated time stopped at t=${report.simTime}" }
 		synchronized(lifecycleLock) { simThread = null }
 	}
+
+	/**
+	 * The context's dispatcher runtime (Issue #1585), read at [start]; `null` for a run without a dispatcher thread.
+	 * Stopped by [stop], by the simulation thread's finally and by [abandonStalledRun].
+	 */
+	@Volatile
+	private var dispatcherRuntime: DispatcherRuntime? = null
 
 	/** The run's SEMI_AUTO approval gateway, read by [isWallClockExempt] from the watchdog's thread. */
 	@Volatile
@@ -393,6 +407,9 @@ class SimulationRunner(
 	 * wakes any paused wait. Safe to call when not started. Idempotent.
 	 */
 	fun stop() {
+		// Issue #1585: stop the dispatcher first (stop posting, close the routing run, cancel an LLM call in
+		// flight); the simulation thread's own finally stops it again, idempotently.
+		dispatcherRuntime?.stop()
 		// Interrupt under lifecycleLock only; do NOT hold two locks at once.
 		synchronized(lifecycleLock) {
 			val thread = simThread
@@ -525,3 +542,10 @@ class SimulationRunner(
 		private val logger = KotlinLogging.logger {}
 	}
 }
+
+/**
+ * The [DispatcherRuntime] published in [context]'s scope (Issue #1585), or `null`: a context without one, or a test
+ * double whose scope is not a real Koin registry (the same guard as the optional bindings of [SimulationRunner]).
+ */
+private fun dispatcherRuntimeOf(context: SimulationContext): DispatcherRuntime? =
+	runCatching { (context as? DefaultSimulationContext)?.scope?.dispatcherRuntimeOrNull() }.getOrNull()

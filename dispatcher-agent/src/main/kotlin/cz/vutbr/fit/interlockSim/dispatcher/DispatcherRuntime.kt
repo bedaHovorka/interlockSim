@@ -1,0 +1,188 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher
+
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
+import cz.vutbr.fit.interlockSim.dispatcher.routing.withRoutingThread
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import org.koin.core.scope.Scope
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The lifecycle of one context's dispatcher thread (Issue #1585, Goal 9B SP6.2): the host starts it before the
+ * simulation run and stops it in a `finally` around the run, never a kDisco process.
+ *
+ * kDisco 0.7.0 has no run-start callback, so the thread starts before `run()`. No cycle runs before the first
+ * published observation: the driver cycle waits on the snapshot signal, which only the control step fires. The
+ * thread's liveness is this runtime's own flag ([isActive]), not the loop's: the loop's flag is down until the
+ * main process starts, so a thread started before `run()` would end at once.
+ *
+ * - **Start** ([start]) runs the installed driver action on a thread named [DRIVER_THREAD_NAME], inside
+ *   `runBlocking` and inside the routing-thread bracket of the routed pipeline ([withRoutingThread]), if one is
+ *   installed. The runtime is single-use, like a kDisco `Simulation`: a second start throws.
+ * - **Stop** ([stop]): stop posting (the flag goes down), close the routing run's hand-off side
+ *   ([RoutedPipeline.endRun]), then cancel the driver's coroutine, which interrupts an LLM call in flight. The
+ *   routing thread is closed by the bracket when the driver thread unwinds. A stop that comes before [start] is
+ *   not lost: the start then runs no thread. Idempotent and safe from any thread.
+ * - **Barrier** (the lock-stepped rule-based arm): whenever the driver thread ends, or the runtime stops, the
+ *   control-step barrier opens for the rest of the run, so a dead driver never leaves the simulation thread waiting
+ *   in it.
+ *
+ * Bound `scoped` per simulation context in `dispatcherAgentModule`, never `single` (#1317), with an `onClose` that
+ * stops it as a backstop. The wiring layer creates it eagerly and publishes it; hosts read it with
+ * [dispatcherRuntimeOrNull], never by a first `get` from another thread.
+ *
+ * @param threadFactory builds the driver thread from its name and body; a test injects its own executor. The
+ *   default is a daemon thread.
+ * @since Issue #1585 (Goal 9B SP6.2, PR 1)
+ */
+class DispatcherRuntime(
+	private val threadFactory: (String, Runnable) -> Thread = ::daemonThread
+) {
+	private val lock = Any()
+	private var driverAction: (suspend () -> Unit)? = null
+	private var routed: RoutedPipeline? = null
+	private var controlStepBarrier: Semaphore? = null
+	private var started = false
+	private var stopped = false
+	private var driverJob: Job? = null
+	private val barrierOpened = AtomicBoolean(false)
+
+	@Volatile
+	private var active = false
+
+	/** Whether the dispatcher thread should keep cycling: from [start] to [stop]. The driver loop polls it. */
+	val isActive: Boolean get() = active
+
+	/**
+	 * Installs the dispatcher thread's work: [driverAction] (the driver loop), bracketed by a routing run of
+	 * [routed] when given, and the lock-step [controlStepBarrier] the runtime opens when the thread ends.
+	 *
+	 * @throws IllegalStateException if work is installed already or the runtime was started.
+	 */
+	fun install(
+		routed: RoutedPipeline? = null,
+		controlStepBarrier: Semaphore? = null,
+		driverAction: suspend () -> Unit
+	) {
+		synchronized(lock) {
+			check(this.driverAction == null) { "A driver action is already installed in this dispatcher runtime" }
+			check(!started) { "This dispatcher runtime was started before its driver action was installed" }
+			this.routed = routed
+			this.controlStepBarrier = controlStepBarrier
+			this.driverAction = driverAction
+		}
+	}
+
+	/**
+	 * Starts the dispatcher thread, if a driver action is installed and no [stop] came first.
+	 *
+	 * @throws IllegalStateException on a second start: one context runs once (owner ruling R43).
+	 */
+	fun start() {
+		val action =
+			synchronized(lock) {
+				check(!started) { "This dispatcher runtime was started already: one simulation context runs once" }
+				started = true
+				if (stopped) {
+					openBarrier()
+					return
+				}
+				val installed = driverAction ?: return
+				active = true
+				installed
+			}
+		threadFactory(DRIVER_THREAD_NAME, Runnable { runDriver(action) }).start()
+	}
+
+	/**
+	 * Stops the dispatcher: the flag goes down, the routing run is closed for the drain, the driver's coroutine is
+	 * cancelled and the control-step barrier opens. Does not wait for the thread to end.
+	 */
+	fun stop() {
+		val job =
+			synchronized(lock) {
+				stopped = true
+				active = false
+				driverJob
+			}
+		routed?.endRun()
+		job?.cancel()
+		openBarrier()
+	}
+
+	private fun runDriver(action: suspend () -> Unit) {
+		try {
+			runBlocking {
+				synchronized(lock) {
+					if (stopped) return@runBlocking
+					driverJob = coroutineContext.job
+				}
+				withRoutingThread(routed, action)()
+			}
+		} catch (e: CancellationException) {
+			logger.debug { "Dispatcher thread cancelled by the stop of its run: ${e.message}" }
+		} catch (
+			@Suppress("TooGenericExceptionCaught") e: Throwable
+		) {
+			// The thread has no uncaught-exception handler (Issue #847 R4-2): never die silently.
+			logger.error(e) { "The dispatcher thread ended with a failure: the run goes on without a dispatcher" }
+		} finally {
+			openBarrier()
+		}
+	}
+
+	private fun openBarrier() {
+		val barrier = controlStepBarrier ?: return
+		if (barrierOpened.compareAndSet(false, true)) barrier.release(BARRIER_OPEN_PERMITS)
+	}
+
+	companion object {
+		private val logger = KotlinLogging.logger {}
+
+		/** The name of the dispatcher thread. */
+		const val DRIVER_THREAD_NAME = "dispatcher-agent-driver"
+
+		/** Permits that keep the barrier open for the rest of a run: far more than a run has control steps. */
+		private const val BARRIER_OPEN_PERMITS = Int.MAX_VALUE / 2
+
+		private fun daemonThread(
+			name: String,
+			body: Runnable
+		): Thread = Thread(body, name).apply { isDaemon = true }
+	}
+}
+
+/**
+ * Runs [run] with [runtime]'s dispatcher thread around it (Issue #1585): [DispatcherRuntime.start] before, and
+ * [DispatcherRuntime.stop] in a `finally` after, for every way the run ends. A `null` runtime runs [run] alone.
+ */
+inline fun <T> runWithDispatcher(
+	runtime: DispatcherRuntime?,
+	run: () -> T
+): T {
+	runtime?.start()
+	try {
+		return run()
+	} finally {
+		runtime?.stop()
+	}
+}
+
+/**
+ * The [DispatcherRuntime] the wiring layer published in this simulation context, or `null` when the context runs
+ * no dispatcher thread, the slots are not bound, or the scope is closed.
+ */
+fun Scope.dispatcherRuntimeOrNull(): DispatcherRuntime? = publishedOrNull<DispatcherRuntime>()
