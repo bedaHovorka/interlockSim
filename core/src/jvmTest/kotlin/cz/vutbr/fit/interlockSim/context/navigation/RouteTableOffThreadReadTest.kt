@@ -16,22 +16,12 @@ import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
-import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
-import cz.vutbr.fit.interlockSim.objects.cells.NodeCell
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
-import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
-import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
-import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RoutePair
-import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
-import cz.vutbr.fit.interlockSim.util.DynamicWrapperUtils
-import cz.vutbr.fit.interlockSim.util.cellsOfType
-import cz.vutbr.fit.interlockSim.util.sectionIdsOf
 import org.junit.jupiter.api.Tag
 import org.koin.core.component.get
 import java.util.concurrent.atomic.AtomicBoolean
@@ -82,72 +72,6 @@ class RouteTableOffThreadReadTest : CommonKoinTestBase() {
 		}
 	}
 
-	/** A deep value copy of every answer of [table], read through its lookup functions. */
-	private fun readAll(table: RouteTable): RouteTable =
-		RouteTable(
-			table.pairs.associateWith { copyOf(table.lookup(it.fromName, it.toName)) },
-			table.throughRoutes.keys.associateWith { copyOf(table.throughLookup(it.fromName, it.toName)) }
-		)
-
-	private fun copyOf(lookup: RouteLookup?): RouteLookup =
-		when (lookup) {
-			null -> error("a tabled pair looked up as null")
-			is RouteLookup.Found ->
-				RouteLookup.Found(
-					lookup.routes.map {
-						it.copy(
-							sectionIds = it.sectionIds.toList(),
-							sectionCosts = it.sectionCosts.map { cost -> cost.copy() },
-							switchSettings = it.switchSettings.map { setting -> setting.copy() },
-							signalNames = it.signalNames.toList()
-						)
-					}
-				)
-			else -> lookup
-		}
-
-	/** The navigator's answer (R1 of the #1471 ruling), by pair, mapped to `sectionId`s. */
-	private fun oracleOf(ctx: DefaultSimulationContext): Map<String, Map<RoutePair, List<List<String>>>> {
-		val navigator = ctx.getRoutingServices().getTopologyNavigator()
-		val sectionId = sectionIdsOf(ctx)
-
-		fun ids(path: List<TrackSection>): List<String> = path.map { checkNotNull(sectionId[it]) }
-		val through = mutableMapOf<RoutePair, List<List<String>>>()
-		val inOuts = ctx.getInOuts().toList()
-		for (from in inOuts) {
-			for (to in inOuts) {
-				if (from === to) continue
-				through[RoutePair(nameOf(from), nameOf(to))] =
-					navigator.findAllSwitchConstrainedPaths(from, to, DEFAULT_MAX_PATH_DEPTH).map(::ids)
-			}
-		}
-		val elementary = mutableMapOf<RoutePair, List<List<String>>>()
-		val discovery = ReservationTargetDiscovery(navigator, ctx)
-		for (start in ctx.getRailWayNetGrid().cellsOfType<DynamicRailSemaphore>() + inOuts) {
-			val (dynamicStart, forward) = discovery.resolveForwardSection(start, "test", warnOnMiss = false) ?: continue
-			for (target in discovery.findNextSemaphoresVia(dynamicStart, forward)) {
-				val paths =
-					navigator
-						.findAllSwitchConstrainedPaths(dynamicStart, target, DEFAULT_MAX_PATH_DEPTH)
-						.filter { it.isNotEmpty() && it.first() == forward }
-				if (paths.isNotEmpty()) elementary[RoutePair(nameOf(start), nameOf(target))] = paths.map(::ids)
-			}
-		}
-		return mapOf("elementary" to elementary, "through" to through)
-	}
-
-	private fun answerOf(table: RouteTable): Map<String, Map<RoutePair, List<List<String>>>> {
-		fun ids(lookup: RouteLookup): List<List<String>> =
-			(lookup as? RouteLookup.Found)?.routes?.map { it.sectionIds }.orEmpty()
-		return mapOf(
-			"elementary" to table.routes.mapValues { ids(it.value) },
-			"through" to table.throughRoutes.mapValues { ids(it.value) }
-		)
-	}
-
-	private fun nameOf(separator: PathSeparator): String =
-		(DynamicWrapperUtils.unwrapToStatic(separator) as NodeCell).getName()
-
 	@Test
 	fun theTableReadOnAnotherThreadDuringTheRunEqualsTheSimulationThreadAnswer() {
 		val ctx = CommonTestFixtures.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_XML, get()).tracked()
@@ -155,7 +79,10 @@ class RouteTableOffThreadReadTest : CommonKoinTestBase() {
 		// Built on this (the simulation) thread before the reader starts: Thread.start publishes it.
 		val table = RouteTableBuilder.build(ctx)
 
-		val oracle = OracleOnFirstReservation(ctx.getRoutingServices().getPathReservationService()) { oracleOf(ctx) }
+		val oracle =
+			OracleOnFirstReservation(ctx.getRoutingServices().getPathReservationService()) {
+				RouteTableNavigatorOracle.navigatorAnswer(ctx)
+			}
 		val loop =
 			MultiTrainLoop(
 				ctx,
@@ -180,7 +107,7 @@ class RouteTableOffThreadReadTest : CommonKoinTestBase() {
 				try {
 					while (!stop.get()) {
 						val duringRun = running.get()
-						if (readAll(table) != table) mismatches.incrementAndGet()
+						if (RouteTableNavigatorOracle.readAll(table) != table) mismatches.incrementAndGet()
 						if (duringRun) readsDuringRun.incrementAndGet()
 					}
 				} catch (e: Throwable) {
@@ -203,7 +130,10 @@ class RouteTableOffThreadReadTest : CommonKoinTestBase() {
 		assertThat(mismatches.get(), name = "reads that differed from the table").isEqualTo(0)
 		val midRun = oracle.midRunAnswer
 		assertThat(midRun, name = "mid-run navigator answer").isNotNull()
-		assertThat(answerOf(table), name = "table against the mid-run navigator answer").isEqualTo(midRun)
+		assertThat(
+			RouteTableNavigatorOracle.answerOf(table),
+			name = "table against the mid-run navigator answer"
+		).isEqualTo(midRun)
 		assertThat(loop.getEntryFailures(), name = "entry failures").isEmpty()
 		assertThat(loop.getTrainsExited(), name = "trains exited").isEqualTo(2)
 	}
