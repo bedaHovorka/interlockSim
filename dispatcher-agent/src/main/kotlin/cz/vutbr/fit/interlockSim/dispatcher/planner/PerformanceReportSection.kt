@@ -48,7 +48,9 @@ internal object PerformanceReportSection {
 			RunEndCause.ENGINE_RETRY_BOUND,
 			// Issue #1485: the run watchdog's two end causes.
 			RunEndCause.ENGINE_STALLED,
-			RunEndCause.DISPATCHER_IDLE
+			RunEndCause.DISPATCHER_IDLE,
+			// Issue #1585: the dispatcher failure bound.
+			RunEndCause.DISPATCHER_FAILURE_BOUND
 		)
 
 	/**
@@ -124,8 +126,8 @@ internal object PerformanceReportSection {
 			"",
 			"- Whole run (forked JVM, measured by aiSweep): " + wallSummary(runs.mapNotNull { it.processWallSeconds }, "runs"),
 			"- Kernel only (run record): " + wallSummary(runs.mapNotNull { it.railwayOutcome.wallSeconds }, "measured runs"),
-			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED, ENGINE_RETRY_BOUND, ENGINE_STALLED or " +
-				"DISPATCHER_IDLE): $aborted; " +
+			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED, ENGINE_RETRY_BOUND, ENGINE_STALLED, " +
+				"DISPATCHER_IDLE or DISPATCHER_FAILURE_BOUND): $aborted; " +
 				"a TIMEOUT_ABORT or CRASH run has no kernel wall, every whole-run wall is in the Whole run line"
 		)
 	}

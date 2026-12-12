@@ -177,6 +177,16 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
+	fun `a run that the dispatcher failure bound ended is DISPATCHER_FAILURE_BOUND - Issue 1585`() {
+		val run = run(record(endTime = 120.0), watchdogStop = WatchdogStopCause.DISPATCHER_FAILURE_BOUND)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_DISPATCHER_FAILURE_BOUND)
+		val json = parse(RunRecordJsonWriter.snapshotJson(run))
+		assertThat(json.getValue("endCause").jsonPrimitive.content).isEqualTo("DISPATCHER_FAILURE_BOUND")
+		assertThat(json.getValue("completedNaturally").jsonPrimitive.boolean).isEqualTo(false)
+	}
+
+	@Test
 	fun `a run that the engine-liveness watchdog ended is ENGINE_STALLED - Issue 1485`() {
 		val run = run(record(endTime = 120.0), watchdogStop = WatchdogStopCause.ENGINE_STALLED)
 
@@ -480,7 +490,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(26)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(27)
 	}
 
 	@Test

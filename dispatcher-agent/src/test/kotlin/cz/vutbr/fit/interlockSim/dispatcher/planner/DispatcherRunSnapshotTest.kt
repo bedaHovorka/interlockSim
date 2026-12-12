@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the SP11 silent causes`() {
+	fun `the current schema version is the one introducing the dispatcher failure bound`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND)
+		// Issue #1585 (provisional): the failure bound's end cause follows #1635's SP11 causes.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES + 1)
 		// Issue #1635: the SP11 causes follow #1413's silent failure causes.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES + 1)
@@ -280,9 +283,9 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the SP11 silent causes`() {
+	fun `the run JSON schema stays at the version of the dispatcher failure bound`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */

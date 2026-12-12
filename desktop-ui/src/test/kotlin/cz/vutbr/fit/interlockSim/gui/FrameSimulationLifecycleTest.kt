@@ -17,7 +17,6 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
-import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
 import cz.vutbr.fit.interlockSim.context.SimulationContext
@@ -134,20 +133,55 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	fun startAfterStopRunsAFreshContextFromTheRecipe() {
 		val first = createMockShuntingContext()
 		val built = CopyOnWriteArrayList<SimulationContext>()
-		val recipe = RunRecipe { createMockShuntingContext().also { built += it } }
-		var secondRunContext: SimulationContext? = null
+		// The mock's run returns at once, so the runner may be gone before it is read: the built context's own run
+		// event says it was the one started (Issue #1585 PR 2: the read of runner.simulationContext was racy).
+		val builtRan = CountDownLatch(1)
+		val recipe =
+			RunRecipe {
+				createMockShuntingContext().also {
+					it.addPropertyChangeListener { _ -> builtRan.countDown() }
+					built += it
+				}
+			}
 
 		runOnEDT {
 			frame.setContext(first)
 			frame.startSimulation(null, recipe)
 			frame.stopSimulation()
 			frame.startSimulation()
-			secondRunContext = frame.simulationController.runner?.simulationContext
-			frame.stopSimulation()
 		}
 
+		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
-		assertThat(secondRunContext, name = "context of the second Start").isSameInstanceAs(built.single())
+		runOnEDT { frame.stopSimulation() }
+		built.forEach { it.close() }
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("Simulation > Start again after Stop runs a fresh context built from the kept recipe (#1585 F4)")
+	fun startAgainAfterStopRunsAFreshContextFromTheRecipe() {
+		val first = createMockShuntingContext()
+		val built = CopyOnWriteArrayList<SimulationContext>()
+		val builtRan = CountDownLatch(1)
+		val recipe =
+			RunRecipe {
+				createMockShuntingContext().also {
+					it.addPropertyChangeListener { _ -> builtRan.countDown() }
+					built += it
+				}
+			}
+
+		runOnEDT {
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+			frame.stopSimulation()
+			frame.startAgain()
+		}
+
+		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
+		runOnEDT { frame.stopSimulation() }
 		built.forEach { it.close() }
 	}
 
@@ -287,3 +321,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 	}
 }
+
+/** Bound on the wait for a recipe-built context to run (Issue #1585); a guard, never a duration under test. */
+private const val RUN_WAIT_SECONDS = 5L

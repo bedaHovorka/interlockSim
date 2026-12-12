@@ -225,8 +225,9 @@ internal class ReplayCommand(
 		 * simulated seconds and is wired into the replay too ([RunEndCause.DISPATCHER_IDLE]).
 		 *
 		 * Every other cause stopped the run from outside the simulation, at a time no replay can know: a manual
-		 * stop, a wall-clock kill, a crash, the engine-liveness watchdog (wall time). A recording of such a run is
-		 * refused.
+		 * stop, a wall-clock kill, a crash, the engine-liveness watchdog (wall time), the dispatcher failure bound
+		 * ([RunEndCause.DISPATCHER_FAILURE_BOUND], Issue #1585: failures of the dispatcher and routing threads, which a
+		 * replay does not run). A recording of such a run is refused.
 		 */
 		val REPLAYABLE_END_CAUSES: Set<RunEndCause> =
 			setOf(

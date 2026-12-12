@@ -193,7 +193,7 @@ class DispatcherRuntimeTest {
 
 	@Test
 	fun `the runtime brackets the driver with a routing run and stops the routing thread when it ends`() {
-		RoutingHarness().use { harness ->
+		RoutingHarness(startPipeline = false).use { harness ->
 			val threads = RecordingThreads()
 			val runtime = DispatcherRuntime(threads)
 			val routingAlive = CountDownLatch(1)

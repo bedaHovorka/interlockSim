@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
@@ -82,17 +83,21 @@ interface RoutingThreadHooks {
  *   `routeSupervised`): the failure is logged at ERROR with its cause and counted ([failureCount],
  *   [lastFailure]); every decision of the batch is refused `DROPPED_INVALID` ("Routing failed: …") through the
  *   ledger, so the next drain reports it to the agent and the run record; a command already registered for the
- *   batch is taken back unposted; and the loop goes on with the next batch. Unlike `AgentDriverLoop` it never
- *   gives up after consecutive failures: that loop stops because a failing cycle spins at full speed producing
- *   nothing, while this one blocks in [RoutingInbox.take] between batches and cannot spin, and each of its
- *   failures already reaches the agent as a refusal. Stopping would bring back the very failure #847 R4-2
- *   removed: a dispatcher whose cycles go into a queue nobody takes.
+ *   batch is taken back unposted; and the loop goes on with the next batch.
+ * - **Failure bound (Issue #1585, closing #1574).** One rule for this thread and the driver loop: after
+ *   [maxConsecutiveFailures] batches in a row whose routing failed (a batch routed without a failure resets the
+ *   count), the thread reports the bound once ([onFailureBound]; the context's dispatcher runtime then asks the
+ *   simulation thread to end the run at its next control step, with `WatchdogStopCause.DISPATCHER_FAILURE_BOUND`)
+ *   and ends. A routing thread that refuses every command forever would leave a run going on with no working
+ *   dispatcher; ending it with a named cause makes the failure visible in the run record.
  *
  * Lifecycle: one routing thread per run. `RoutedPipeline` creates a fresh one for every run, and creating it
  * opens a new run on the [RoutingHandOff] ([RoutingHandOff.openRun]). [start] once, [close] once. [close]
  * interrupts the thread and waits for it at most [CLOSE_WAIT_MILLIS]; a batch in flight is dropped.
  *
  * @param handOff the context's hand-off; this routing thread takes from the inbox of the run it opens on it
+ * @param maxConsecutiveFailures failed batches in a row that reach the failure bound
+ * @param onFailureBound called once, on this thread, when the failure bound is reached
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 class RoutingThread(
@@ -101,7 +106,9 @@ class RoutingThread(
 	private val routeTable: RouteTable,
 	private val queue: LowLevelCommandQueue,
 	private val ledger: RoutedCommandLedger,
-	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE
+	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE,
+	private val maxConsecutiveFailures: Int = DispatcherRuntime.FAILURE_BOUND,
+	private val onFailureBound: (Throwable) -> Unit = {}
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -116,6 +123,9 @@ class RoutingThread(
 	private val inbox: RoutingInbox = handOff.openRun()
 	private val translated = AtomicLong(0L)
 	private val failures = AtomicLong(0L)
+
+	/** Failed batches in a row; routing thread only. */
+	private var consecutiveFailures = 0
 	private val lock = Any()
 	private var worker: Thread? = null
 
@@ -139,6 +149,13 @@ class RoutingThread(
 
 	/** Whether the thread was started and has not ended yet. */
 	val isAlive: Boolean get() = synchronized(lock) { worker?.isAlive == true }
+
+	/** Waits at most [timeoutMillis] for a started thread to end; `true` when it is not alive. */
+	internal fun awaitEnd(timeoutMillis: Long = CLOSE_WAIT_MILLIS): Boolean {
+		val thread = synchronized(lock) { worker } ?: return true
+		thread.join(timeoutMillis)
+		return !thread.isAlive
+	}
 
 	/** Starts the thread. A routing thread starts once: a new run gets a new routing thread. */
 	fun start() {
@@ -167,7 +184,7 @@ class RoutingThread(
 	private fun runLoop() {
 		try {
 			while (!Thread.currentThread().isInterrupted) {
-				routeSupervised(inbox.take())
+				if (!routeSupervised(inbox.take())) return
 			}
 		} catch (_: InterruptedException) {
 			logger.debug { "Routing thread stopped" }
@@ -188,11 +205,16 @@ class RoutingThread(
 	 * exception is a [VirtualMachineError] other than a [StackOverflowError] (an `OutOfMemoryError`, an
 	 * `InternalError`): it is logged, counted and refused the same way, then rethrown, because the JVM itself can
 	 * no longer be trusted and carrying on would hide that; the thread then ends, loudly, with the cause logged.
+	 *
+	 * @return `false` when this failure reached the failure bound (Issue #1585): the bound was reported and the
+	 *   thread ends.
 	 */
-	private fun routeSupervised(batch: HighLevelCycleBatch) {
+	private fun routeSupervised(batch: HighLevelCycleBatch): Boolean {
 		val progress = BatchProgress()
 		try {
 			route(batch, progress)
+			consecutiveFailures = 0
+			return true
 		} catch (e: InterruptedException) {
 			// Interrupted by close(): the batch in hand is dropped and stays outstanding, counted as undrained.
 			throw e
@@ -206,7 +228,20 @@ class RoutingThread(
 			}
 			if (!progress.posted) refuseGuarded(batch, progress, e)
 			if (e is VirtualMachineError && e !is StackOverflowError) throw e
+			return !reachedFailureBound(e)
 		}
+	}
+
+	/** Counts one more failed batch in a row; at the bound, reports it once (Issue #1585). */
+	private fun reachedFailureBound(failure: Throwable): Boolean {
+		consecutiveFailures++
+		if (consecutiveFailures < maxConsecutiveFailures) return false
+		logger.error(failure) {
+			"Routing thread: $consecutiveFailures routing batches failed in a row, the dispatcher failure bound; " +
+				"the run is ended at its next control step and the routing thread stops"
+		}
+		onFailureBound(failure)
+		return true
 	}
 
 	/** [refuseUnposted], whose own failure is logged and never ends the loop. */

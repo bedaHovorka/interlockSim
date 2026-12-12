@@ -28,8 +28,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RoutingRun internal constructor(
 	snapshotSource: PlanningSnapshotSource,
 	routeTable: RouteTable,
-	handOff: RoutingHandOff,
-	hooks: RoutingThreadHooks
+	private val handOff: RoutingHandOff,
+	hooks: RoutingThreadHooks,
+	onFailureBound: (Throwable) -> Unit = {}
 ) {
 	/** The parents of the routed commands. */
 	val ledger = RoutedCommandLedger()
@@ -41,7 +42,8 @@ class RoutingRun internal constructor(
 	val stamps = CommandStampLog()
 
 	/** The routing thread. */
-	val routingThread = RoutingThread(handOff, snapshotSource, routeTable, queue, ledger, hooks)
+	val routingThread =
+		RoutingThread(handOff, snapshotSource, routeTable, queue, ledger, hooks, onFailureBound = onFailureBound)
 
 	/**
 	 * Whether the run is over: set before its routing thread is stopped, never cleared. The simulation thread
@@ -63,17 +65,21 @@ class RoutingRun internal constructor(
 	 */
 	fun undrainedCycles(): Long = routingThread.undrainedCycles().toLong()
 
-	/** Marks the run closed; its routing thread is not touched. */
+	/**
+	 * Marks the run closed and ends its hand-off's run (Issue #1585: a later post is refused, counted and logged);
+	 * its routing thread is not touched.
+	 */
 	internal fun markClosed() {
 		closed = true
+		handOff.endRun()
 	}
 
 	/**
 	 * Ends the run: marks it [closed], then stops its routing thread (a bounded wait, [RoutingThread.close]).
 	 * Work posted before the close but not drained (low-level commands in [queue], refusals in [ledger]) is
-	 * abandoned, never drained into a later run, and logged at WARN by the first close only (a run replaced by
-	 * the next [RoutedPipeline.start] and then closed again by its own driver's bracket is counted once). It
-	 * matters when the driver loop gives up before the simulation ends. A natural end or a Stop is unaffected:
+	 * abandoned and logged at WARN by the first close only (a run closed at its `RunEnded`, by the runtime's stop
+	 * and again by its own driver's bracket is counted once). It matters when the driver loop gives up before the
+	 * simulation ends. A natural end or a Stop is unaffected:
 	 * its last drain has taken everything the run could still act on; a batch routed after that drain is inert,
 	 * and is only counted in the WARN.
 	 */
@@ -97,8 +103,8 @@ class RoutingRun internal constructor(
 }
 
 /**
- * The off-thread command path of the LLM arm (Issue #1481; command-model ADR part 1 §1-§2), one per context, with
- * its state per run:
+ * The off-thread command path of the LLM arm (Issue #1481; command-model ADR part 1 §1-§2), one per context and one
+ * run per context:
  *
  * dispatcher thread → [handOff] → routing thread ([routingThread], the translator) → [queue] → the drain on the
  * simulation thread (`DispatchDecisionApplier` with `routed` set), which stamps every command into [stamps].
@@ -106,26 +112,21 @@ class RoutingRun internal constructor(
  * The control arms (rule-based, `*Sync`, `:fast-sim`, the CI twins) do not use it: they keep the inline
  * translator and today's timing.
  *
- * **Per run.** A context can run more than once (a GUI Stop and Start). The pipeline lives as long as the context,
- * because the applier, the driver and the actuator tools captured it or its hand-off, but every run gets fresh
- * routing state ([RoutingRun]): a new routing thread, a new run on the hand-off (collected emissions, pending
- * batches and the cycle and command counters of the run before are dropped), a new low-level queue, ledger and
- * stamp log.
+ * **One run** (Issue #1585 PR 2, closing #1571). One context runs once (owner ruling R43): a GUI Start after Stop
+ * builds a fresh context, with a fresh pipeline, hand-off and applier. The run identity is therefore the context,
+ * with no run token: the pipeline's one [RoutingRun] ([current]) is built with it, [start] runs once and a second
+ * [start] throws, as a second start of the dispatcher runtime and a second `run()` of a kDisco `Simulation` do.
+ * The four paths of #1571 are closed by that: a late batch of one run cannot reach another run's hand-off or
+ * routing run, because none is shared; a routing run is never replaced, so the simulation thread cannot read a run
+ * that a [start] is about to close; and a hand-off whose run ended refuses a post, counts it and logs it.
  *
- * What that guarantees: nothing of one run commits in, is reported in, or is stamped into the next. A run is
- * [RoutingRun.closed] on the simulation side when its simulation run ends ([endRun], wired by
- * [closeRunsAtRunEnd] to the context's `RunEnded`, which is delivered before `run()` returns and so before the
- * next run can start), and again, idempotently, when its driver loop ends or the next [start] replaces it. The
- * applier skips a closed run at the control step, so the control steps of a new run that come before its driver
- * thread has called [start] drain nothing at all, however late the earlier run's driver thread notices its end;
- * they never fall back to the run before. Closing at `RunEnded` is what makes this hold: the driver thread alone
- * can notice the end only after the next run has already begun.
- * What it does not guarantee: a cycle of the earlier run's driver that is still inside `plan()` when the new run
- * opens its hand-off can hand its batch into the new run (issue #1571, the driver run token). [current] is the
- * run in progress or the last one; before the first [start] it is the first run's, not started yet and drainable.
+ * The run is [RoutingRun.closed] on the simulation side when its simulation run ends ([endRun], wired by
+ * [closeRunsAtRunEnd] to the context's `RunEnded`, delivered before `run()` returns), and again, idempotently,
+ * when the context's dispatcher runtime stops and when its driver loop ends. The applier skips a closed run at the
+ * control step. A run closed before its driver started it is not started: its routing thread never runs.
  *
- * Lifecycle: [start] before the dispatcher's first cycle and [close] after its last, once per run
- * ([withRoutingThread] brackets the driver loop with them).
+ * Lifecycle: [start] before the dispatcher's first cycle and [close] after its last ([withRoutingThread] brackets
+ * the driver loop with them).
  *
  * @param snapshotSource the latest published planning snapshot
  * @param routeTable the #1471 route table the translator reads; only V2 commands read it
@@ -143,10 +144,17 @@ class RoutedPipeline(
 	private val lock = Any()
 	private var started = false
 
-	/** The routing state of the run in progress, or of the last run. */
+	/**
+	 * Called once, on the routing thread, when the routing thread reaches the dispatcher failure bound (Issue
+	 * #1585, closing #1574). The context's [DispatcherRuntime][cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime]
+	 * installs its report here; nothing by default.
+	 */
 	@Volatile
-	var current: RoutingRun = newRun()
-		private set
+	var onFailureBound: (Throwable) -> Unit = {}
+
+	/** The routing state of the pipeline's one run (Issue #1585: one context runs once). */
+	val current: RoutingRun =
+		RoutingRun(snapshotSource, routeTable, handOff, hooks) { failure -> onFailureBound(failure) }
 
 	/** The parents of the current run's routed commands. */
 	val ledger: RoutedCommandLedger get() = current.ledger
@@ -160,38 +168,26 @@ class RoutedPipeline(
 	/** The current run's routing thread. */
 	val routingThread: RoutingThread get() = current.routingThread
 
-	private fun newRun(): RoutingRun = RoutingRun(snapshotSource, routeTable, handOff, hooks)
-
 	/**
-	 * Starts a run and returns its state: its routing thread starts. The first run uses the state built with the
-	 * pipeline; every later run first replaces it with fresh state and closes the run before. The replacement is
-	 * made under the lock (one writer of [current]); the wait for the old routing thread to stop is outside it.
-	 * Close the returned run, not [current], when the run ends: a driver thread of an earlier run that ends late
-	 * must not close the run that replaced it.
+	 * Starts the pipeline's run and returns it: its routing thread starts, unless the run was closed already (its
+	 * simulation run ended before the driver got here).
+	 *
+	 * @throws IllegalStateException on a second start: one context runs once (Issue #1585, owner ruling R43).
 	 */
-	fun start(): RoutingRun {
-		var previous: RoutingRun? = null
-		val run =
-			synchronized(lock) {
-				// A run closed at its RunEnded before its driver started it is replaced too: it is over.
-				if (started || current.closed) {
-					previous = current.also { it.markClosed() }
-					current = newRun()
-				}
-				started = true
-				current.also { it.routingThread.start() }
-			}
-		previous?.close()
-		return run
-	}
+	fun start(): RoutingRun =
+		synchronized(lock) {
+			check(!started) { "A routed pipeline runs once: one simulation context runs once (Issue #1585)" }
+			started = true
+			current.also { if (!it.closed) it.routingThread.start() }
+		}
 
 	/** Ends the current run ([RoutingRun.close]). */
 	fun close() = current.close()
 
 	/**
-	 * Simulation side, at the end of a simulation run: marks the current run [RoutingRun.closed], so no later
-	 * control step drains it. It does not wait: the run's routing thread is stopped by its driver's bracket
-	 * ([withRoutingThread]) or by the next [start]. See [closeRunsAtRunEnd].
+	 * At the end of the run (the simulation side's `RunEnded`, or the runtime's stop): marks the run
+	 * [RoutingRun.closed], so no later control step drains it, and ends its hand-off's run. It does not wait: the
+	 * run's routing thread is stopped by its driver's bracket ([withRoutingThread]). See [closeRunsAtRunEnd].
 	 */
 	fun endRun() = current.markClosed()
 }
@@ -199,24 +195,22 @@ class RoutedPipeline(
 private val logger = KotlinLogging.logger {}
 
 /**
- * Closes the routing run of this pipeline at the end of every simulation run of [env] ([RoutedPipeline.endRun] on
+ * Closes the routing run of this pipeline at the end of the simulation run of [env] ([RoutedPipeline.endRun] on
  * `RunEnded`).
  *
- * **Every host of a [RoutedPipeline] must call this, once, before the context's first run** (the context ignores
- * listeners registered later); the registration serves every later run of the context too. Today the hosts are
- * `ExampleRegistry.routedPipelineOf` (pinned per LLM example by `LlmExamplesLeaveActuatorCommandQueueTest`) and
- * `RoutedShuntingLoopRestartTest`. A host that skips it is not protected: the first control steps of a second run
- * on the same context could drain the first run's leftovers while its driver thread had not yet noticed the end.
+ * **Every host of a [RoutedPipeline] must call this, once, before the context's run** (the context ignores
+ * listeners registered later). Today the hosts are `ExampleRegistry.routedPipelineOf` (pinned per LLM example by
+ * `LlmExamplesLeaveActuatorCommandQueueTest`) and the hand-wired test harnesses. The run is closed on the simulation
+ * side at once, so a control step after the run end drains nothing, however late the driver thread notices it.
  *
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 fun RoutedPipeline.closeRunsAtRunEnd(env: SimulationEnvironment) = env.onRunEnded { endRun() }
 
 /**
- * [driverAction] bracketed by a run of the routing thread of [routed] (Issue #1481): [RoutedPipeline.start] before
- * the dispatcher's first cycle and that run's routing thread closed after its last, on the driver thread, once per
- * run, so a second run on the same context starts with fresh routing state and a late end of the first never
- * stops the second's routing thread. A failure to start is logged at ERROR and
+ * [driverAction] bracketed by the run of the routing thread of [routed] (Issue #1481): [RoutedPipeline.start] before
+ * the dispatcher's first cycle and the run's routing thread closed after its last, on the driver thread. The
+ * pipeline runs once (Issue #1585). A failure to start is logged at ERROR and
  * rethrown, never silent (the driver thread has no uncaught-exception handler, Issue #847 R4-2). [driverAction]
  * itself without [routed].
  *
