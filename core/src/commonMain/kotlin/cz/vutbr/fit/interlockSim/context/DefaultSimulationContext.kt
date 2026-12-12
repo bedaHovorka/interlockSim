@@ -1510,9 +1510,12 @@ open class DefaultSimulationContext(
 
 	/**
 	 * The run end of [run], from its `finally`: the contention flush, the delivery of [RunEnded], then the
-	 * cleanup, which nothing skips. A run-end subscriber's [Error] or kDisco process control propagates
-	 * (Issue #1324) and takes the place of the run's own failure [runFailure], so it carries that failure as
-	 * suppressed -- a headless report can still read the main-process failure.
+	 * cleanup, which nothing skips. [RunEnded] is delivered even when the flush throws (Issue #1573): a
+	 * skipped run end would leave the routing run open and the command recording unfrozen. The first
+	 * throwable of the two steps propagates and carries a later one as suppressed. A run-end subscriber's
+	 * [Error] or kDisco process control propagates (Issue #1324) and takes the place of the run's own failure
+	 * [runFailure], so it carries that failure as suppressed -- a headless report can still read the
+	 * main-process failure.
 	 */
 	private fun endRun(
 		sim: Simulation,
@@ -1521,9 +1524,16 @@ open class DefaultSimulationContext(
 	) {
 		val kernelEndTime = sim.time()
 		try {
-			flushUnresolvedReservationConflicts(kernelEndTime)
-			// An Error or process control from a run-end subscriber propagates, but never skips the cleanup below.
-			deliverRunEnded(RunEnded(kernelEndTime, endTimeReachedThisRun, wallSeconds, refusedEntries()))
+			val flushFailure = runCatching { flushUnresolvedReservationConflicts(kernelEndTime) }.exceptionOrNull()
+			// Delivered whatever the flush threw (Issue #1573). An Error or process control from a run-end
+			// subscriber propagates, but never skips the cleanup below.
+			try {
+				deliverRunEnded(RunEnded(kernelEndTime, endTimeReachedThisRun, wallSeconds, refusedEntries()))
+			} catch (t: Throwable) {
+				if (flushFailure == null) throw t
+				if (flushFailure !== t) flushFailure.addSuppressed(t)
+			}
+			flushFailure?.let { throw it }
 		} catch (t: Throwable) {
 			// Never added to itself: a run failure thrown again stays one throwable (explicit, because the JVM
 			// member Throwable.addSuppressed throws on self-suppression; only Kotlin's extension skips it).
@@ -1682,36 +1692,24 @@ open class DefaultSimulationContext(
 	 * the run-end accounting finished. Delivered directly, after the contention flush, for the same
 	 * reason as [flushUnresolvedReservationConflicts]: the kernel has stopped and `emitCustom` is a
 	 * no-op. A listener that throws an [Exception] is logged at WARN and the ones after it still
-	 * receive the event; an [Error] is never caught.
+	 * receive the event.
 	 *
-	 * kDisco's process control ([isProcessControl]) follows the one listener-guard contract (Issue #1324):
-	 * it is not a failure, so it is not logged and not swallowed. The catch stays per listener, so it
-	 * cannot skip the run-end listeners after it: the first one is kept, later ones are added to it as
+	 * An [Error] and kDisco's process control ([isProcessControl]) are not contained (Issue #1324): process
+	 * control is not a failure, so it is not logged and not swallowed, and an [Error] is never swallowed.
+	 * The catch stays per listener ([deliverToEach]), so neither skips the run-end listeners after it (Issue
+	 * #1573): the listener order does not change, the first such throwable is kept, later ones are added to it as
 	 * suppressed, and it is rethrown once every listener has had the event. It then leaves [run] after the
-	 * cleanup of its `finally` and, like an [Error] here, takes the place of a failure the run itself
-	 * threw -- a cancellation means the caller no longer waits for the run's own outcome.
+	 * cleanup of its `finally` and takes the place of a failure the run itself threw -- a cancellation
+	 * means the caller no longer waits for the run's own outcome.
 	 */
 	private fun deliverRunEnded(runEnded: RunEnded) {
 		val event = KDiscoSimulationEvent.Custom(runEnded.time, runEnded)
 		val inOrder =
 			metricsListenerIndices.map { pendingSimEventListeners[it] } +
 				pendingSimEventListeners.filterIndexed { index, _ -> index !in metricsListenerIndices }
-		var processControl: Exception? = null
-		inOrder.forEach { listener ->
-			try {
-				listener(event)
-			} catch (e: Exception) {
-				val first = processControl
-				when {
-					!isProcessControl(e) ->
-						logger.warn(e) { "A simulation event listener failed on $runEnded during run() cleanup" }
-					first == null -> processControl = e
-					// The same instance from two listeners (one shared cancellation) is not added to itself.
-					first !== e -> first.addSuppressed(e)
-				}
-			}
+		deliverToEach(inOrder, event) { e ->
+			logger.warn(e) { "A simulation event listener failed on $runEnded during run() cleanup" }
 		}
-		processControl?.let { throw it }
 	}
 
 	/**
