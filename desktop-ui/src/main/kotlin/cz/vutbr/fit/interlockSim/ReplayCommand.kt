@@ -13,8 +13,10 @@ import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
@@ -22,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedReplayFeeder
 import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
+import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.Path
@@ -33,14 +36,22 @@ import java.nio.file.Path
  * idle bound of [runConfig] included, Issue #1575); a mismatch refuses the replay and nothing is compared.
  * A recording replays only on the platform and build that made it, and only of a run that reached its end time
  * or ended by the simulation's own rules ([REPLAYABLE_END_CAUSES]).
- * Exit codes: [EXIT_EQUAL], [EXIT_DIFFERENT], [EXIT_REFUSED].
+ * Exit codes: [EXIT_EQUAL], [EXIT_DIFFERENT], [EXIT_REFUSED], [EXIT_FAILED] (Issue #1576), and
+ * [ENGINE_STALLED_EXIT_CODE] for a replay the run watchdog's engine-liveness trigger ended.
  *
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 internal class ReplayCommand(
 	private val registry: ExampleRegistry,
 	private val contextFactory: SimulationContextFactory,
-	private val runConfig: DispatcherRunConfig
+	private val runConfig: DispatcherRunConfig,
+	/**
+	 * Ends the process when the replay kernel does not return within the engine-liveness grace (Issue #1576
+	 * review): the same convention as [Main.loadSim]'s parameter - `null` (the default, for in-process
+	 * callers such as tests) never ends the process, only `main` passes [Main.PROCESS_EXIT], so a spinning
+	 * kernel ends the CLI with [ENGINE_STALLED_EXIT_CODE] instead of hanging it.
+	 */
+	private val exitAction: ((Int) -> Unit)? = null
 ) {
 	/** What a replay came to, with the process exit code of the `replay` mode. */
 	data class Result(
@@ -69,7 +80,21 @@ internal class ReplayCommand(
 			} catch (e: ContextCreationException) {
 				return refused("cannot build the replay of '${input.example}': ${e.message}")
 			}
+		armReplayHarness(context)
 		return context.use { replayed(it, recording) }
+	}
+
+	/**
+	 * Arms the replay run's engine-liveness watchdog the way [Main.armEngineWatchdog] arms `sim` and `example`
+	 * (Issue #1576 review): the run watchdog settings of [runConfig] and [exitAction], which the guard calls with
+	 * [ENGINE_STALLED_EXIT_CODE] when the cancelled kernel does not return within the grace period. Without it a
+	 * spinning kernel hangs the CLI: the guard abandons the thread and `run()` never returns. The stall sink keeps
+	 * its default: a replay has no dispatcher run to persist a stall report into.
+	 */
+	internal fun armReplayHarness(context: SimulationContext) {
+		val harnessed = context as? DefaultSimulationContext ?: return
+		harnessed.runHarnessSettings =
+			harnessed.runHarnessSettings.copy(watchdog = runConfig.watchdogSettings(), exitAction = exitAction)
 	}
 
 	/** Runs the replay [context] of [recording] and compares what it gave. */
@@ -79,6 +104,9 @@ internal class ReplayCommand(
 	): Result {
 		try {
 			context.run()
+		} catch (e: EngineStalledException) {
+			// Issue #1576: a replay runs under the run watchdog; a stalled replay exits as every stalled run does.
+			return Result("Replay stalled: ${e.message}", ENGINE_STALLED_EXIT_CODE)
 		} catch (e: Exception) {
 			// A replayable run may have ended the same way (a process failure, the engine's retry bound,
 			// the idle watchdog); the run record still tells, and the comparison judges it.
@@ -93,6 +121,9 @@ internal class ReplayCommand(
 		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
 		val verdict = ReplayVerdict.of(recording.outcome, replayedRun.recording(record).outcome, feeder.failure)
 		if (verdict is ReplayVerdict.Equal) return Result(verdict.message, EXIT_EQUAL, verdict)
+		if (verdict is ReplayVerdict.Failed) {
+			return Result(differentMessage(verdict.message, recording.header.build), EXIT_FAILED, verdict)
+		}
 		return Result(differentMessage(verdict.message, recording.header.build), EXIT_DIFFERENT, verdict)
 	}
 
@@ -154,7 +185,7 @@ internal class ReplayCommand(
 		/** The replay gave the recorded railway outcome. */
 		const val EXIT_EQUAL: Int = 0
 
-		/** The replay gave another railway outcome, or could not go on (a recorded snapshot was not kept). */
+		/** The replay gave another railway outcome. */
 		const val EXIT_DIFFERENT: Int = 1
 
 		/**
@@ -163,6 +194,16 @@ internal class ReplayCommand(
 		 * ended early, a run whose dispatcher mode left AUTO, or a replay that delivered no run end.
 		 */
 		const val EXIT_REFUSED: Int = 2
+
+		/**
+		 * The replay could not go on ([ReplayVerdict.Failed], Issue #1576): a recorded snapshot was not kept, for
+		 * example once the replay's tick schedule diverged from the recording; nothing was compared. (A drained
+		 * command with no routed form is refused earlier by [read], at 2, before any replay starts.)
+		 * Not 3, which is [ENGINE_STALLED_EXIT_CODE]: a replay runs under the run watchdog, and a stalled replay
+		 * exits with that code, also when the cancelled kernel never returns (the guard's exit action ends the
+		 * process).
+		 */
+		const val EXIT_FAILED: Int = 4
 
 		/** The usage line of the mode. */
 		const val USAGE: String =
