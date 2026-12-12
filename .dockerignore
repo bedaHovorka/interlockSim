@@ -55,10 +55,13 @@ text/*.lot
 text/*.fdb_latexmk
 text/*.fls
 
-# Docker files that shouldn't be in context
+# Docker files that shouldn't be in context, except the top-level pair:
+# DockerBuildCommitTripwireTest reads them during the image test build
 docker-compose.yml
 Dockerfile
 */Dockerfile
+!Dockerfile
+!docker-compose.yml
 
 # Documentation and non-essential files
 *.md

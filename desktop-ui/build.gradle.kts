@@ -134,6 +134,13 @@ tasks.test {
         excludeTags("integration-test", "heavy-test")
     }
 
+    // The DockerBuildCommitTripwireTest reads these files at test runtime; without the declared inputs a
+    // Dockerfile- or compose-only edit could leave the task UP-TO-DATE and skip the tripwire (Issue #1577).
+    // PathSensitivity.NONE keeps the path out of up-to-date checks (the content is what matters).
+    inputs.file(rootProject.file("Dockerfile")).withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(rootProject.file("docker-compose.yml")).withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(file("build.gradle.kts")).withPathSensitivity(PathSensitivity.NONE)
+
     maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
 
     testLogging {
@@ -263,9 +270,9 @@ val heavyTest by tasks.registering(Test::class) {
 
 // Issue #1482: the build identity the replay header pins (`BuildIdentity.build` in :core jvmMain), so a
 // recording replays only on the build that made it. `-PbuildCommit=<sha>` sets it for a build made without a
-// git checkout (the Dockerfile does not pass it yet, so its images stay unpinned); otherwise the git HEAD commit,
-// with "+dirty" when the working tree has changes, and "unknown" when git is not available. A dirty or unknown
-// commit is an unpinned build (see the replay text in CLAUDE.md).
+// git checkout (the Dockerfile passes it from its BUILD_COMMIT build argument, Issue #1577); otherwise the git
+// HEAD commit, with "+dirty" when the working tree has changes, and "unknown" when git is not available. A dirty
+// or unknown commit is an unpinned build (see the replay text in CLAUDE.md).
 fun gitOutput(vararg args: String): String? =
     try {
         val output =
