@@ -15,40 +15,14 @@ import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.ConflictType
+import cz.vutbr.fit.interlockSim.ports.ConflictingRoutePair
+import cz.vutbr.fit.interlockSim.ports.ConflictingRoutesView
+import cz.vutbr.fit.interlockSim.ports.ModelStatus
+import cz.vutbr.fit.interlockSim.ports.SectionCrossing
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import cz.vutbr.fit.interlockSim.util.DynamicWrapperUtils
 import cz.vutbr.fit.interlockSim.util.Point
-
-/**
- * The conflict types of spec #1487 Section 1, with their letter. (a)-(d) are derived; (e) flank
- * and (f) overlap are never derived and appear only as table-level [ModelStatus.NOT_MODELLED].
- */
-internal enum class ConflictType(
-	val code: Char
-) {
-	/** (a) The two routes have a track section in common. */
-	SHARED_SECTION('a'),
-
-	/** (b) The two routes need one switch in different positions. */
-	SWITCH_POSITION('b'),
-
-	/** (c) The two routes cross on a diamond; derived from the grid geometry, never enforced. */
-	CROSSING('c'),
-
-	/** (d) The two routes run over a shared section in opposite directions; refines (a). */
-	OPPOSING('d'),
-
-	/** (e) Flank protection (*odvratná výhybka*): not modelled (limitation B2). */
-	FLANK('e'),
-
-	/** (f) Overlap behind the end signal: not modelled (limitation B3). */
-	OVERLAP('f')
-}
-
-/** The table-level status of a conflict type the model cannot express. */
-internal enum class ModelStatus {
-	NOT_MODELLED
-}
 
 /**
  * One train route of the table (spec #1487 Question 1).
@@ -156,6 +130,35 @@ internal class ConflictingRoutesTable private constructor(
 		keyA: String,
 		keyB: String
 	): ConflictRow? = if (keyA < keyB) rowByPairKey["$keyA|$keyB"] else rowByPairKey["$keyB|$keyA"]
+
+	/**
+	 * The value view of this table (Issue #1592): every row with its sections renamed from `stableBlockId` to
+	 * `sectionId` by [sectionIdByName], the shared sections and the crossings re-sorted in `sectionId` order.
+	 *
+	 * @throws IllegalStateException when a section of a row has no `sectionId`
+	 */
+	fun toView(sectionIdByName: Map<String, String>): ConflictingRoutesView {
+		fun idOf(name: String): String = sectionIdByName[name] ?: error("$ERROR section $name has no sectionId")
+		return ConflictingRoutesView(
+			rows =
+				rows.map { row ->
+					ConflictingRoutePair(
+						routeA = row.routeA,
+						routeB = row.routeB,
+						types = row.types.toSet(),
+						sharedSectionIds = row.sharedSections.map(::idOf).sorted(),
+						switches = row.switches.toList(),
+						crossings =
+							row.crossings
+								.map { (x, y) -> sectionCrossingOf(idOf(x), idOf(y)) }
+								.sortedWith(SECTION_CROSSING_ORDER),
+						enforced = row.enforced,
+						lineTrack = row.lineTrack
+					)
+				},
+			notModelled = notModelled.toMap()
+		)
+	}
 
 	companion object {
 		private const val UNKNOWN_SECTION = "unknown"
@@ -289,6 +292,15 @@ internal class ConflictingRoutesTable private constructor(
 }
 
 private val ERROR = RouteDerivation.CONFLICT_TABLE.errorPrefix
+
+private val SECTION_CROSSING_ORDER: Comparator<SectionCrossing> =
+	compareBy<SectionCrossing> { it.firstSectionId }.thenBy { it.secondSectionId }
+
+/** The crossing of sections [x] and [y], the two in `String` order. */
+private fun sectionCrossingOf(
+	x: String,
+	y: String
+): SectionCrossing = if (x <= y) SectionCrossing(x, y) else SectionCrossing(y, x)
 
 /**
  * Fail when [sorted] (names in `String` order) holds a name twice; the message names the first
