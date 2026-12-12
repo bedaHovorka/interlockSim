@@ -15,6 +15,7 @@ import assertk.assertions.isNull
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
@@ -69,7 +70,8 @@ class DispatcherModeRecordingTest : KoinTestBase() {
 		return checkNotNull(persisted.file)
 	}
 
-	private fun command(): ReplayCommand = ReplayCommand(get<ExampleRegistry>(), get<SimulationContextFactory>())
+	private fun command(): ReplayCommand =
+		ReplayCommand(get<ExampleRegistry>(), get<SimulationContextFactory>(), get<DispatcherRunConfig>())
 
 	@Test
 	@Timeout(value = 60, unit = TimeUnit.SECONDS)

@@ -36,6 +36,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
@@ -122,7 +123,11 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 			CommandStreamCapture(
 				context,
 				pipeline,
-				ReplayHeader.running(seed = 0L, networkXml = BuiltinNetworks.VYHYBNA_XML),
+				ReplayHeader.running(
+					seed = 0L,
+					networkXml = BuiltinNetworks.VYHYBNA_XML,
+					idleBoundSimSeconds = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
+				),
 				END_TIME.toDouble()
 			)
 		commitObserver = capture::onCommit

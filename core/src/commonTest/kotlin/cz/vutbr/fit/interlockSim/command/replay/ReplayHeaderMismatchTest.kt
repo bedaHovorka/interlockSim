@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.Generator
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.LaggedReplayRuns
@@ -56,6 +57,7 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		assertThat(running.networkFileHash).isEqualTo(ReplayHeader.networkFileHash(NetworkResources.VYHYBNA_XML))
 		assertThat(running.build).isEqualTo(BuildIdentity.build)
 		assertThat(running.platform).isEqualTo(BuildIdentity.platform)
+		assertThat(running.idleBoundSimSeconds).isEqualTo(IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS)
 		assertThat(running.firstMismatch(running)).isNull()
 	}
 
@@ -106,6 +108,59 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 	}
 
 	@Test
+	fun `a recording made with another idle bound is refused naming both bounds`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val created = contextsCreated
+
+		val verdict = runs.replay(recording.copy(header = recording.header.copy(idleBoundSimSeconds = 600.0)))
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		assertThat((verdict as ReplayVerdict.Refused).mismatch.field).isEqualTo(ReplayHeader.FIELD_IDLE_BOUND)
+		assertThat(verdict.message)
+			.isEqualTo(
+				"Replay refused: the recording's idleBoundSimSeconds is 600.0 but the running build has " +
+					"${IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS}; nothing was compared"
+			)
+		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
+	}
+
+	@Test
+	fun `a recording without an idle bound is refused as unrecorded`() {
+		val unrecorded = running.copy(idleBoundSimSeconds = null)
+
+		val mismatch = unrecorded.firstMismatch(running)
+
+		assertThat(mismatch?.field).isEqualTo(ReplayHeader.FIELD_IDLE_BOUND)
+		assertThat(mismatch?.recorded).isEqualTo(ReplayHeader.UNRECORDED)
+	}
+
+	@Test
+	fun `a recording without an idle bound is refused as unrecorded before any context is created`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val unrecorded = recording.copy(header = recording.header.copy(idleBoundSimSeconds = null))
+		val created = contextsCreated
+
+		val verdict = runs.replay(unrecorded)
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
+		val refused = verdict as ReplayVerdict.Refused
+		assertThat(refused.mismatch.field).isEqualTo(ReplayHeader.FIELD_IDLE_BOUND)
+		assertThat(refused.mismatch.recorded).isEqualTo(ReplayHeader.UNRECORDED)
+		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
+	}
+
+	@Test
+	fun `a recording made with a non-default idle bound replays under the same bound`() {
+		val bound = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS * 2
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val withBound = recording.copy(header = recording.header.copy(idleBoundSimSeconds = bound))
+
+		val verdict = runs.replay(withBound, running = running.copy(idleBoundSimSeconds = bound))
+
+		assertThat(verdict).isInstanceOf(ReplayVerdict.Equal::class)
+	}
+
+	@Test
 	fun `a recording with the running build and platform is replayed`() {
 		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
 
@@ -136,7 +191,8 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 				running.copy(dtMax = 1.0),
 				running.copy(networkFileHash = "fnv1a64:0"),
 				running.copy(controlStepSimSeconds = 1.0),
-				running.copy(stalenessBound = running.stalenessBound + 1)
+				running.copy(stalenessBound = running.stalenessBound + 1),
+				running.copy(idleBoundSimSeconds = 600.0)
 			).map { it.firstMismatch(running)?.field }
 
 		assertThat(mismatches).isEqualTo(
@@ -149,7 +205,8 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 				"Generator.DT_MAX",
 				"networkFileHash",
 				"controlStepSimSeconds",
-				"K"
+				"K",
+				"idleBoundSimSeconds"
 			)
 		)
 	}

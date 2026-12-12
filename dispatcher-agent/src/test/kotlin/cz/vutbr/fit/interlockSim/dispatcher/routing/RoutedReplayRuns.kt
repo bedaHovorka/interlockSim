@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
@@ -47,7 +48,12 @@ class RoutedReplayRuns(
 	private val endTime: Long = END_TIME
 ) {
 	/** The header of the running build. */
-	fun runningHeader(): ReplayHeader = ReplayHeader.running(seed = 0L, networkXml = BuiltinNetworks.VYHYBNA_XML)
+	fun runningHeader(): ReplayHeader =
+		ReplayHeader.running(
+			seed = 0L,
+			networkXml = BuiltinNetworks.VYHYBNA_XML,
+			idleBoundSimSeconds = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
+		)
 
 	/** Records one run with the seeded routing-thread delays of [seed] (see [RoutedLockStep]). */
 	fun recordWithDelays(
