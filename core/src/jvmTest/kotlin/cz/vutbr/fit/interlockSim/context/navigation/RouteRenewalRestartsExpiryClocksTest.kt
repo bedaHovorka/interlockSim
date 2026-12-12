@@ -63,7 +63,8 @@ class RouteRenewalRestartsExpiryClocksTest : ReservationExpiryTestBase() {
 	private val port by lazy { DefaultNetworkActuatorPort(simulationContext) }
 
 	/** The id of [trainId]'s only live route, as the snapshot shows it. */
-	private fun routeIdOf(trainId: String): String = RouteIds.format(registry.heldRoutes().single { it.trainId == trainId }.id)
+	private fun routeIdOf(trainId: String): String =
+		RouteIds.format(registry.heldRoutes().single { it.trainId == trainId }.id)
 
 	/** The loop tick every 2.0 s from [from] through [until], each step running [extra] for its time first. */
 	private fun ticks(
@@ -88,9 +89,7 @@ class RouteRenewalRestartsExpiryClocksTest : ReservationExpiryTestBase() {
 	): Boolean = blocks.all { it.getState() != TrackFacility.State.FREE && registry.getOwner(it) == trainId }
 
 	/** Runs the ticks with one renewal at [RENEW_AT] and records whether [watched] is still held at each tick. */
-	private fun heldTimelineWithRenewal(
-		setUp: () -> List<DynamicTrackBlock>
-	): Map<Double, Boolean> {
+	private fun heldTimelineWithRenewal(setUp: () -> List<DynamicTrackBlock>): Map<Double, Boolean> {
 		lateinit var watched: List<DynamicTrackBlock>
 		val heldAt = mutableMapOf<Double, Boolean>()
 		atSimTimes(
