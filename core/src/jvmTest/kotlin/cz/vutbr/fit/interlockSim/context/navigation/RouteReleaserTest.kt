@@ -173,7 +173,7 @@ class RouteReleaserTest : PathReservationServiceTestBase() {
 	fun `rollbackBlock refuses a block owned by another train`() {
 		val block = assertReservationSuccess(service.reservePath("train1", inOut1, inOut2)).reservedBlocks.first()
 
-		assertThat((service as DefaultPathReservationService).rollbackBlock("train2", block)).isFalse()
+		assertThat((service as DefaultPathReservationService).blockRollbackStep.rollbackBlock("train2", block)).isFalse()
 
 		assertThat(block.getState()).isEqualTo(TrackFacility.State.RESERVED)
 		assertThat(registry.getOwner(block)).isEqualTo("train1")
