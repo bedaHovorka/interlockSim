@@ -1282,6 +1282,13 @@ from, to)` with no precondition.
 - The inline translation passes `precondition = null`. So no re-check (#1465) can answer
   `PRECONDITION_CHANGED` where today's call answers `Conflict`, and `failedReservations` stays as it is.
 - `RouteScope` stays a separate validator fact.
+- **Origin of a train that has not entered (#1657, ruling of the traffic-simulation-expert).** The
+  translation of a `ReservePath` or a V1 `RequestRoute` is refused `ORIGIN_NOT_AT_TRAIN_POSITION` when the
+  train is queued, or approved with no front section and no live route, and the origin is not its entry
+  InOut (`NotEnteredOriginGuard`, rule from `RouteRequestAdmission.legalOriginsOf`). Such a train holds no
+  block, so the kernel's contiguity check passes vacuously (ruling D8), and a route from a station signal
+  would keep its entry route refused until the TTL. The tools already refuse that origin; the guard covers
+  scripts and replay. It is inert with no InOuts in the route table, and the rule-based arms never send it.
 - **Pin:** the #895 bracket (the Block transitions column) and `ControlArmGoldenOutcomeTest`, unchanged, both
   equal on base and head.
 
