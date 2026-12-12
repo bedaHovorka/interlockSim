@@ -1,0 +1,348 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Goal 9B SP13.3 (Issue #1591): the test-side probe of a Praha peak control-arm run.
+ */
+package cz.vutbr.fit.interlockSim
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
+import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
+import cz.vutbr.fit.interlockSim.sim.ControlStepListener
+import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.sim.DispatchObservation
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.util.currentSimulationTimeOrNull
+import org.slf4j.LoggerFactory
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The test-side probe of one Praha peak control-arm run (Issue #1591; open point "where the per-tick count is
+ * read": a test-side count, no run-JSON key). It reads three things, none of which changes the run:
+ *
+ * - every call of the rule-based planner ([ProbingPlanner]): the decisions it returns per control tick and the
+ *   observation it read (which trains stand, where, whether in a station dwell; the own-exit waits);
+ * - every control step on the simulation thread ([attach]): whether some train has actionable work
+ *   ([ShuntingLoop.hasActionableWork], the predicate of the idle-work trigger);
+ * - the WARN and ERROR lines of the simulation package ([StallLogCapture]): the 60 s stall WARNs and the
+ *   180 s error stops of `Train.waitForPathOrReportStall`, each with the simulated second it was logged at.
+ *
+ * The rule-based arm sends no hold (R44), so no wait of a control run is a held wait.
+ */
+internal class PrahaPeakControlRunProbe {
+	/** One planner call: its simulated second and the non-`NoAction` decisions it returned, by type. */
+	data class PlanTick(
+		val simTime: Double,
+		val decisionTypes: List<String>
+	) {
+		val decisions: Int get() = decisionTypes.size
+	}
+
+	/** Where a train stands at one planner call, and why. */
+	data class StandSample(
+		val simTime: Double,
+		val trainId: String,
+		val location: String,
+		val state: WaitState,
+		/** The candidate targets of the input the train faces, `name(free|busy)`; empty when none were resolved. */
+		val candidates: String = ""
+	)
+
+	/** The state of a standing train (the rule-based arm holds no train, so [HELD] never shows). */
+	enum class WaitState(
+		val label: String
+	) {
+		HELD("held"),
+		DWELLING("dwelling"),
+		NEITHER("neither"),
+		QUEUED("queued, not admitted")
+	}
+
+	/** One control step: its simulated second and whether some train had actionable work. */
+	data class StepSample(
+		val simTime: Double,
+		val actionable: Boolean
+	)
+
+	/** One own-exit wait reading (`BlockInputObservation.destinationWaitSeconds`). */
+	data class OwnExitWait(
+		val simTime: Double,
+		val trainId: String,
+		val signal: String,
+		val destination: String,
+		val waitSeconds: Double,
+		/** Whether the owner still awaited its planned departure (it stood in its planned dwell). */
+		val ownerDwelling: Boolean
+	)
+
+	/** One WARN or ERROR line of the simulation package, with the simulated second it was logged at. */
+	data class LoggedLine(
+		val simTime: Double?,
+		val level: String,
+		val message: String
+	)
+
+	val planTicks: MutableList<PlanTick> = CopyOnWriteArrayList()
+	val standSamples: MutableList<StandSample> = CopyOnWriteArrayList()
+	val stepSamples: MutableList<StepSample> = CopyOnWriteArrayList()
+	val ownExitWaits: MutableList<OwnExitWait> = CopyOnWriteArrayList()
+	val loggedLines: MutableList<LoggedLine> = CopyOnWriteArrayList()
+
+	/** The entry and the timetabled exit InOut of each train seen in the queue. */
+	val journeys: MutableMap<String, Pair<String, String>> = java.util.concurrent.ConcurrentHashMap()
+
+	/** Records one planner call: the observation [observation] and the [decisions] the planner returned. */
+	fun onPlan(
+		observation: DispatchObservation,
+		decisions: List<DispatchDecision>
+	) {
+		val time = observation.snapshot.simTime
+		planTicks +=
+			PlanTick(time, decisions.filterNot { it is DispatchDecision.NoAction }.map { it::class.simpleName ?: "?" })
+		val inputs = observation.innerBlockInputs + observation.outerBlockInputs
+		// The rule-based arm's observation carries train positions, not perceptions: the signal a standing train
+		// faces is the input it approaches, and a train in its planned dwell owns a station-track input that awaits
+		// the planned departure.
+		for (position in observation.snapshot.trainPositions) {
+			if (position.velocity != 0.0) continue
+			val own = inputs.filter { it.ownerTrainId == position.trainId }
+			val facing = own.firstOrNull { it.isApproachingThisInput }
+			val location =
+				when {
+					position.frontSectionName == null -> "entry InOut (not entered)"
+					facing != null -> facing.towardSemaphoreName
+					else -> "section ${position.frontSectionName}"
+				}
+			val dwelling = own.any { it.ownerAwaitsPlannedDeparture }
+			val state = if (dwelling) WaitState.DWELLING else WaitState.NEITHER
+			val candidates =
+				facing?.candidateTargets.orEmpty().joinToString(" ") { "${it.name}(${if (it.available) "free" else "busy"})" }
+			standSamples += StandSample(time, position.trainId, location, state, candidates)
+		}
+		for (queued in observation.unapprovedTrains) {
+			journeys.putIfAbsent(queued.trainId, queued.entryInOutName to queued.destinationInOutName)
+			standSamples += StandSample(time, queued.trainId, "queue at ${queued.entryInOutName}", WaitState.QUEUED)
+		}
+		for (input in inputs) {
+			val wait = input.destinationWaitSeconds ?: continue
+			val owner = input.ownerTrainId ?: continue
+			ownExitWaits +=
+				OwnExitWait(
+					time,
+					owner,
+					input.towardSemaphoreName,
+					input.destinationName ?: "?",
+					wait,
+					input.ownerAwaitsPlannedDeparture
+				)
+		}
+	}
+
+	/**
+	 * Wraps the control-step listener the wiring set on [loop], so each step first records whether some train has
+	 * actionable work. Call after the example is built and before it runs.
+	 */
+	fun attach(loop: ShuntingLoop) {
+		val wired = checkNotNull(loop.controlStepListener) { "the example wired no control-step listener" }
+		loop.controlStepListener =
+			ControlStepListener {
+				stepSamples += StepSample(currentSimulationTimeOrNull() ?: Double.NaN, loop.hasActionableWork())
+				wired.onControlStep()
+			}
+	}
+
+	/** A planner that returns what [delegate] returns and records each call in [probe]. */
+	class ProbingPlanner(
+		private val delegate: DispatcherPlanner,
+		private val probe: () -> PrahaPeakControlRunProbe?
+	) : DispatcherPlanner {
+		override val capabilities: PlannerCapabilities get() = delegate.capabilities
+
+		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+			val decisions = delegate.plan(observation)
+			probe()?.onPlan(observation, decisions)
+			return decisions
+		}
+	}
+
+	/** Keeps the WARN and ERROR lines of the simulation package in [probe], with the simulated second. */
+	class StallLogCapture(
+		private val probe: PrahaPeakControlRunProbe
+	) : AppenderBase<ILoggingEvent>() {
+		private val logger = LoggerFactory.getLogger(SIM_PACKAGE) as Logger
+
+		override fun append(event: ILoggingEvent) {
+			if (!event.level.isGreaterOrEqual(Level.WARN)) return
+			probe.loggedLines += LoggedLine(currentSimulationTimeOrNull(), event.level.toString(), event.formattedMessage)
+		}
+
+		/** Starts the capture. */
+		fun install() {
+			start()
+			logger.addAppender(this)
+		}
+
+		/** Stops the capture. */
+		fun uninstall() {
+			logger.detachAppender(this)
+			stop()
+		}
+	}
+
+	// ---- analysis -------------------------------------------------------------------------------------------
+
+	/** One continuous stand of a train at one place in one state, at control-tick resolution. */
+	data class Wait(
+		val trainId: String,
+		val location: String,
+		val state: WaitState,
+		val start: Double,
+		val end: Double,
+		val openAtRunEnd: Boolean,
+		/** The candidate targets seen at the last tick of the stand. */
+		val lastCandidates: String = ""
+	) {
+		val length: Double get() = end - start
+	}
+
+	/**
+	 * The stands of every train, built from [standSamples] at control-tick resolution: a stand starts at the
+	 * first planner call that sees the train stand at a place in a state and ends at the first call that does
+	 * not (so a length can be up to one control step longer than the true wait).
+	 */
+	fun waits(): List<Wait> {
+		val tickTimes = planTicks.map { it.simTime }.distinct().sorted()
+		val lastTick = tickTimes.lastOrNull() ?: return emptyList()
+		val byTick = standSamples.groupBy { it.simTime }
+		val open = mutableMapOf<String, StandSample>()
+		val last = mutableMapOf<String, StandSample>()
+		val done = mutableListOf<Wait>()
+		for (time in tickTimes) {
+			val now = byTick[time].orEmpty().associateBy { it.trainId }
+			for ((train, since) in open.entries.toList()) {
+				val sample = now[train]
+				if (sample == null || sample.location != since.location || sample.state != since.state) {
+					val seen = last.getValue(train).candidates
+					done += Wait(train, since.location, since.state, since.simTime, time, openAtRunEnd = false, seen)
+					open.remove(train)
+				}
+			}
+			for ((train, sample) in now) {
+				open.putIfAbsent(train, sample)
+				last[train] = sample
+			}
+		}
+		open.values.forEach {
+			val seen = last.getValue(it.trainId).candidates
+			done += Wait(it.trainId, it.location, it.state, it.simTime, lastTick, openAtRunEnd = true, seen)
+		}
+		return done.sortedBy { it.start }
+	}
+
+	/** The 60 s stall WARNs of `Train.waitForPathOrReportStall`. */
+	fun stallWarns(): List<LoggedLine> = loggedLines.filter { it.level == "WARN" && STALL_WARN in it.message }
+
+	/** The 180 s error stops of `Train.waitForPathOrReportStall`. */
+	fun stallErrorStops(): List<LoggedLine> = loggedLines.filter { line -> STALL_STOPS.any { it in line.message } }
+
+	/** The decisions per planner call, all calls. */
+	fun decisionsPerTick(): List<Int> = planTicks.map { it.decisions }
+
+	/** The decisions per simulated minute (minute `m` covers `[60 m, 60 m + 60)`), every minute of the run. */
+	fun decisionsPerMinute(): List<Int> {
+		val last = planTicks.maxOfOrNull { it.simTime } ?: return emptyList()
+		val perMinute = IntArray((last / SECONDS_PER_MINUTE).toInt() + 1)
+		planTicks.forEach { perMinute[(it.simTime / SECONDS_PER_MINUTE).toInt()] += it.decisions }
+		return perMinute.toList()
+	}
+
+	/**
+	 * The idle clock of the watchdog's idle-work trigger (ruling R2) replayed over this run, as the LLM arm would
+	 * see it if the rule-based arm's decisions were its commands: every planner call with a decision counts as a
+	 * command carried out (an upper bound on activity: the run JSON's refusal counts say how close), every step's
+	 * [StepSample.actionable] is the trigger's predicate. Returns the longest idle time seen and the steps at which
+	 * the trigger would fire for [bound].
+	 */
+	fun idleReplay(bound: Double): IdleReplay {
+		val watchdog = IdleWorkWatchdog(bound)
+		val commands = planTicks.filter { it.decisions > 0 }.map { it.simTime }.sorted()
+		var next = 0
+		var workSince: Double? = null
+		var lastCommand: Double? = null
+		var longest = 0.0
+		var longestAt = 0.0
+		var firedAt: Double? = null
+		for (step in stepSamples.sortedBy { it.simTime }) {
+			while (next < commands.size && commands[next] <= step.simTime) {
+				lastCommand = commands[next]
+				watchdog.noteCommandCarriedOut(commands[next])
+				next++
+			}
+			if (watchdog.atControlStep(step.simTime, step.actionable, manualMode = false) && firedAt == null) {
+				firedAt = step.simTime
+			}
+			if (!step.actionable) {
+				workSince = null
+				continue
+			}
+			val since = workSince ?: step.simTime.also { workSince = it }
+			val idle = step.simTime - maxOf(since, lastCommand ?: Double.NEGATIVE_INFINITY)
+			if (idle > longest) {
+				longest = idle
+				longestAt = step.simTime
+			}
+		}
+		return IdleReplay(bound, longest, longestAt, firedAt)
+	}
+
+	/** The result of [idleReplay]. */
+	data class IdleReplay(
+		val bound: Double,
+		val longestIdleSeconds: Double,
+		val longestIdleEndsAt: Double,
+		val firesAt: Double?
+	)
+
+	/** The longest own-exit wait of the run, or `null` when no train waited for its own exit. */
+	fun longestOwnExitWait(): OwnExitWait? = ownExitWaits.maxByOrNull { it.waitSeconds }
+
+	/** The longest own-exit wait read while the owner no longer awaited its planned departure (a ready train). */
+	fun longestReadyOwnExitWait(): OwnExitWait? =
+		ownExitWaits.filterNot { it.ownerDwelling }.maxByOrNull { it.waitSeconds }
+
+	companion object {
+		/** The package whose WARN and ERROR lines [StallLogCapture] keeps. */
+		const val SIM_PACKAGE: String = "cz.vutbr.fit.interlockSim.sim"
+
+		/** The text of the 60 s stall WARN of `Train.waitForPathOrReportStall`. */
+		const val STALL_WARN: String = "still waiting at"
+
+		/** The texts of the 180 s error stops of `Train.waitForPathOrReportStall`. */
+		val STALL_STOPS: List<String> = listOf("no entry route reserved at InOut", "no route extension at")
+
+		private const val SECONDS_PER_MINUTE = 60.0
+
+		/** The [p]-th percentile (nearest rank) of [values]; 0 for an empty list. */
+		fun percentile(
+			values: List<Int>,
+			p: Double
+		): Int {
+			if (values.isEmpty()) return 0
+			val sorted = values.sorted()
+			val rank =
+				kotlin.math
+					.ceil(p / 100.0 * sorted.size)
+					.toInt()
+					.coerceIn(1, sorted.size)
+			return sorted[rank - 1]
+		}
+	}
+}
