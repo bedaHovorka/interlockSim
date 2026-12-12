@@ -930,7 +930,9 @@ class ExampleRegistry {
 				RegistryPartialRouteReleaser(
 					registry = context.scope.get<PathReservationRegistry>(),
 					pathReservationService = context.getRoutingServices().getPathReservationService()
-				)
+				),
+			// Issue #1484: a held train's holding clock stands still and restarts at the end of the hold.
+			expiryClocks = context.getRoutingServices().getExpiryClocks()
 		)
 
 	/**

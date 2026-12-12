@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.HeldSignalMarks
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.RouteChainState
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
@@ -84,6 +85,12 @@ class DefaultNetworkActuatorPort(
 	private val pathReservationService: PathReservationService =
 		env.getRoutingServices().getPathReservationService()
 ) : NetworkActuatorPort {
+	/**
+	 * The held-signal marks of the reservation service's ledger (Issue #1484); `null` for a service that keeps none
+	 * (a test double), which then gates nothing.
+	 */
+	private val heldSignalMarks: HeldSignalMarks? = pathReservationService as? HeldSignalMarks
+
 	// ── Caches built once at construction ─────────────────────────────────
 
 	/** All InOut wrappers indexed by their name for O(1) lookup. */
@@ -313,6 +320,11 @@ class DefaultNetworkActuatorPort(
 		// post-condition below reports failure when a change to a different aspect is
 		// requested — constant semaphores must stay constant.  Setting the semaphore to its
 		// current aspect is a no-op that returns true.
+		// Issue #1484 (ruling H1): the signal of a live hold shows no proceed aspect again; STOP always passes.
+		if (signal.isAllowing() && heldSignalMarks?.isHeldSignal(sem) == true) {
+			logger.info { "setSignalAspect: '$semaphoreName' stays at STOP: it is the signal of a live hold" }
+			return false
+		}
 		sem.signal = signal
 		val success = sem.signal == signal
 		if (success && trainName != null) {

@@ -431,6 +431,9 @@ class PathReservationRegistry(
 		now: Double = simTimeSource()
 	): List<ExpiredHolding> = blockTable.expiredHoldings(ttl = ttl, now = now)
 
+	/** This registry's clock now: the one [expiredHoldings] measures ages against (Issue #1484, the clock floor). */
+	internal fun simTimeNow(): Double = simTimeSource()
+
 	/**
 	 * Every train that stands on at least one block it holds, with those blocks and its un-entered
 	 * RESERVED tail (Issue #1220, ruling D3): pure query, changes nothing. A block counts as stood on

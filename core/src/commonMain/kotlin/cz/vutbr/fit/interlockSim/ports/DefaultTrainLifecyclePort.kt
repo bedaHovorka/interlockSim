@@ -42,20 +42,25 @@ private val logger = KotlinLogging.logger {}
  * - `OnRelease`: never by itself; only [releaseHold] ends it.
  * - A held train that exits leaves the table.
  *
+ * **Held signal and clocks (Issue #1484).** At install the hold signal is marked held in the context's
+ * `ClearedSignalLedger` (`HeldSignalMarks`): no proceed writer clears it while the hold is live; route setting
+ * through it is granted with the signal left at STOP, and that withheld clearing is noted. The train's expiry
+ * clocks stand still (`ExpiryClocks.freeze`). At the end, on every branch (release, exit, a passed signal, the run
+ * end), the mark goes first and the clocks restart from now.
+ *
  * **End.** The aspect the signal showed at install is never written back: the route may have been cancelled
- * or replaced during the hold. When the signal showed a proceed aspect at install, the end asks
+ * or replaced during the hold. When the signal showed a proceed aspect at install, or route setting withheld a
+ * clearing from it during the hold, the end asks
  * [HoldWorld.reclearForRoute] to clear it from the route set now: only a reserved path of the train that
  * starts at the signal gives it an aspect, the one the route-setting rule gives that path, recorded as cleared
  * for the train. With no such path (the continuation was cancelled, even with approach blocks still reserved)
  * the signal stays at STOP and nothing is recorded (logged at WARN); a route set later clears it the normal way.
- * A signal that showed STOP at install is left at STOP: the hold took no proceed aspect away, and so is a signal
- * the train has passed during the hold.
+ * A signal that showed STOP at install and got no withheld clearing is left at STOP: the hold took no proceed
+ * aspect away, and so is a signal the train has passed during the hold.
  *
  * No new kDisco process, wait or scheduled event is added, and with an empty table [evaluateHolds]
  * reads and writes nothing, so a run with no hold is unchanged (#895). The path-wait horizon of a held train is
- * hold-aware ([isHeld], [holdEndedAt], read by `Train.waitForPathOrReportStall`; Issue #1580, ruling R31). Not in
- * this class yet: the check that keeps a held signal from being cleared by another path (`ClearedSignalLedger`,
- * #1484).
+ * hold-aware ([isHeld], [holdEndedAt], read by `Train.waitForPathOrReportStall`; Issue #1580, ruling R31).
  *
  * **Bounds and limits.**
  * - Stranding: an `AfterTrainClears(X, P)` hold whose X never clears P ends only when X exits; an X that was
@@ -162,8 +167,16 @@ class DefaultTrainLifecyclePort internal constructor(
 			}
 		if (refusal != null) return dropped(refusal)
 		val signal = world.holdSignalOf(trainId) ?: return dropped("Train '$trainId' has no signal left ahead")
+		// The mark is per signal: a second live hold on it would be unmarked by the end of the first.
+		holds.entries.firstOrNull { it.value.signal == signal }?.let { (holder, _) ->
+			return dropped("Signal '$signal' already carries the hold of train '$holder'")
+		}
 		val proceedAtInstall = world.aspectOf(signal)?.isAllowing() == true
 		if (!world.setAspect(signal, Signal.STOP, trainId)) return dropped("Signal '$signal' cannot show STOP")
+		// Issue #1484 (rulings H1, C1): no proceed aspect on the hold signal and no expiry clock for the train while
+		// the hold is live.
+		world.markHeld(signal)
+		world.freezeClocks(trainId)
 		val entry = Hold(release, signal, proceedAtInstall)
 		if (release is HoldRelease.AfterTrainClears) {
 			watchOccupations()
@@ -176,7 +189,7 @@ class DefaultTrainLifecyclePort internal constructor(
 
 	override fun releaseHold(trainId: String): HoldOutcome {
 		if (trainId !in holds) {
-			// No dedicated code (the run JSON schema stays 22): NO_ROUTE_HELD, with a message that says what is missing.
+			// No dedicated code: NO_ROUTE_HELD, with a message that says what is missing.
 			return HoldOutcome.Refused(
 				Denial.Plain(DenialCode.NO_ROUTE_HELD, "Train '$trainId' is not held; there is no hold to release")
 			)
@@ -254,7 +267,11 @@ class DefaultTrainLifecyclePort internal constructor(
 	private fun end(trainId: String) {
 		val hold = holds.remove(trainId) ?: return
 		holdEnds[trainId] = world.simTime()
-		if (!hold.proceedAtInstall || !world.isActive(trainId)) return
+		// Issue #1484 (ruling H3): the mark goes first, on every branch below, and the clocks restart from now.
+		val suppressed = world.proceedSuppressed(hold.signal)
+		world.unmarkHeld(hold.signal)
+		world.thawClocks(trainId)
+		if (!(hold.proceedAtInstall || suppressed) || !world.isActive(trainId)) return
 		if (world.holdSignalOf(trainId) != hold.signal) return
 		if (!world.reclearForRoute(trainId, hold.signal)) {
 			logger.warn {
@@ -267,9 +284,16 @@ class DefaultTrainLifecyclePort internal constructor(
 	/**
 	 * Forgets the ended run's holds and drops the latch subscription (Issue #1483), on the simulation thread at
 	 * `RunEnded`: a hold never outlives its run, and the next run's first give-way hold subscribes afresh, so no
-	 * listener accumulates. No signal is touched: the run is over, and its signals are not this port's to clear.
+	 * listener accumulates. No signal aspect is touched: the run is over, and its signals are not this port's to clear.
+	 * The held marks of the holds are dropped and the expiry clocks cleared (Issue #1484).
 	 */
 	internal fun forgetRun() {
+		holds.forEach { (train, hold) ->
+			world.unmarkHeld(hold.signal)
+			world.thawClocks(train)
+		}
+		// After the thaws: the next run starts at t = 0, so no floor or frozen clock of this run may outlive it.
+		world.clearClocks()
 		holds.clear()
 		holdEnds.clear()
 		holdClock?.reset()

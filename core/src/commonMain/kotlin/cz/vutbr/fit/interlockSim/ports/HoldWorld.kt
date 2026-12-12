@@ -10,6 +10,8 @@
 package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
+import cz.vutbr.fit.interlockSim.context.navigation.HeldSignalMarks
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
 import cz.vutbr.fit.interlockSim.context.navigation.clearSemaphoreForRoute
 import cz.vutbr.fit.interlockSim.context.navigation.extractUniqueBlocks
@@ -96,6 +98,31 @@ internal interface HoldWorld {
 	): Boolean
 
 	/**
+	 * Marks [signal] as the signal of a live hold (Issue #1484, `HeldSignalMarks`): no proceed writer may clear it
+	 * until [unmarkHeld].
+	 */
+	fun markHeld(signal: String)
+
+	/** Ends the mark of [signal] and forgets a clearing route setting withheld from it. */
+	fun unmarkHeld(signal: String)
+
+	/** Whether route setting withheld a proceed aspect from [signal] while it was marked (Issue #1484). */
+	fun proceedSuppressed(signal: String): Boolean
+
+	/** Stops the expiry clocks of [train]'s holding (Issue #1484, `ExpiryClocks`). */
+	fun freezeClocks(train: String)
+
+	/** Restarts the expiry clocks of [train]'s holding from now: the end of its hold. */
+	fun thawClocks(train: String)
+
+	/**
+	 * Forgets every frozen clock and every floor of the context's expiry clocks, at the end of a run: simulated time
+	 * restarts at 0 in the next run of the context, so a floor of this run would hold back the clocks of a train
+	 * of the same name there (Issue #1484).
+	 */
+	fun clearClocks()
+
+	/**
 	 * Subscribes [onOccupied] to every entry of a train into a block: the entering train and the names of the block's
 	 * ends. Called at most once per run of a port, on its first give-way hold, so a run with no such hold subscribes
 	 * nothing.
@@ -147,6 +174,11 @@ internal class EnvHoldWorld(
 			.associateBy { it.name }
 	}
 
+	/** The context's held-signal marks and expiry clocks (Issue #1484), read once. */
+	private val heldSignalMarks: HeldSignalMarks by lazy { env.getRoutingServices().getHeldSignalMarks() }
+
+	private val expiryClocks: ExpiryClocks by lazy { env.getRoutingServices().getExpiryClocks() }
+
 	/** The latch subscription of the current run, or `null` (per run: [stopWatchingOccupations] drops it). */
 	private var occupationListener: BlockEventListener? = null
 
@@ -183,12 +215,30 @@ internal class EnvHoldWorld(
 	override fun hasRouteAhead(train: String): Boolean =
 		allBlocks.any { it.getState() == TrackFacility.State.RESERVED && it.trainName == train }
 
+	override fun markHeld(signal: String) {
+		signalsByName[signal]?.let(heldSignalMarks::markHeldSignal)
+	}
+
+	override fun unmarkHeld(signal: String) {
+		signalsByName[signal]?.let(heldSignalMarks::unmarkHeldSignal)
+	}
+
+	override fun proceedSuppressed(signal: String): Boolean =
+		signalsByName[signal]?.let(heldSignalMarks::proceedSuppressedDuringHold) == true
+
+	override fun freezeClocks(train: String) = expiryClocks.freeze(train)
+
+	override fun thawClocks(train: String) = expiryClocks.thaw(train, simTime())
+
+	override fun clearClocks() = expiryClocks.clear()
+
 	/**
 	 * The route clearing rule of `RouteSignalConfigurator`, called, not composed: [clearSemaphoreForRoute] for the
 	 * path's first block (the facing check and the aspect of [SimulationEnvironment.configureSemaphoreSignal], its
 	 * speed limit from the block; Issue #1578), then the cleared-signal ledger entry: the actuator's
 	 * attributed `setSignalAspect`, which records through `PathReservationService.recordExternalClearedSemaphore`
-	 * into the same ledger the configurator writes. The path is the one the train itself would follow from the signal
+	 * into the same ledger the configurator writes. The path is the one the train itself would follow from the
+	 * signal
 	 * (`TrainNavigationService.findReservedPathForTrain`): every block of it reserved for the train, up to the
 	 * next signal.
 	 */
@@ -197,6 +247,9 @@ internal class EnvHoldWorld(
 		signal: String
 	): Boolean {
 		val semaphore = signalsByName[signal] ?: return false
+		// Issue #1484 (ruling H1): a signal still marked held is not cleared. The port refuses a second hold on a
+		// signal that carries one, so this guards a mark it did not set.
+		if (heldSignalMarks.isHeldSignal(semaphore)) return false
 		val navigation = env.getRoutingServices().getTrainNavigationService()
 		val path = (navigation.findReservedPathForTrain(train, semaphore) as? PathResult.Available)?.path ?: return false
 		val firstBlock = extractUniqueBlocks(path.filterIsInstance<TrackSection>()).firstOrNull() ?: return false

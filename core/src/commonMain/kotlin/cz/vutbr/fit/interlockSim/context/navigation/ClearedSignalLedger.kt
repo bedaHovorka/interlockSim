@@ -80,6 +80,49 @@ internal class ClearedSignalLedger {
 
 	private val semaphoreClearedFor: MutableMap<DynamicRailSemaphore, String> = mutableMapOf()
 
+	// ── Held signals (Issue #1484 row (a), ruling H1; ADR part 2 §2.5) ──
+	//
+	// While a hold is live, its signal shows no proceed aspect again. The marks are per semaphore (the physical
+	// signal shows STOP to everyone), every proceed writer asks [isHeld] BEFORE it writes, and a clearing that a
+	// held signal did not get is noted, so the end of the hold can give the signal its aspect by the route rule.
+	private val heldSemaphores: MutableSet<DynamicRailSemaphore> = mutableSetOf()
+
+	private val suppressedSemaphores: MutableSet<DynamicRailSemaphore> = mutableSetOf()
+
+	/** Marks [semaphore] as the signal of a live hold: no proceed writer may clear it until [unmarkHeld]. */
+	fun markHeld(semaphore: DynamicRailSemaphore) {
+		heldSemaphores += semaphore
+	}
+
+	/** Ends the mark of [semaphore] and forgets a clearing it did not get during the hold. */
+	fun unmarkHeld(semaphore: DynamicRailSemaphore) {
+		heldSemaphores -= semaphore
+		suppressedSemaphores -= semaphore
+	}
+
+	/** Whether [semaphore] is the signal of a live hold. */
+	fun isHeld(semaphore: DynamicRailSemaphore): Boolean = semaphore in heldSemaphores
+
+	/** Whether route setting withheld a proceed aspect from [semaphore] since it was marked held. */
+	fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean = semaphore in suppressedSemaphores
+
+	/**
+	 * The check of a route-setting proceed writer, asked before it writes: `true` when [semaphore] is held, in which
+	 * case it must stay at STOP; the withheld clearing is noted and logged at INFO. The route itself is granted.
+	 */
+	fun withholdProceed(
+		semaphore: DynamicRailSemaphore,
+		trainId: String
+	): Boolean {
+		if (semaphore !in heldSemaphores) return false
+		suppressedSemaphores += semaphore
+		logger.info {
+			"Signal ${semaphore.name} stays at STOP for '$trainId': it is the signal of a live hold; " +
+				"the route is set and the signal gets its aspect when the hold ends"
+		}
+		return true
+	}
+
 	/**
 	 * Record that [semaphore] now shows a proceed aspect on [trainId]'s behalf, so
 	 * [resetClearedSemaphores] can return it to [Signal.STOP] when the route is released.
@@ -93,7 +136,7 @@ internal class ClearedSignalLedger {
 		trainId: String,
 		semaphore: DynamicRailSemaphore
 	) {
-		if (!semaphore.signal.isAllowing()) return
+		if (!semaphore.signal.isAllowing() || semaphore in heldSemaphores) return
 		clearedSemaphores.getOrPut(trainId) { mutableSetOf() }.add(semaphore)
 		semaphoreClearedFor[semaphore] = trainId
 	}

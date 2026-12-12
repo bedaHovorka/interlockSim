@@ -76,13 +76,17 @@ import kotlin.math.round
  *   [RouteReleaser.releasePathDetailed] in production. A constructor parameter rather than a writable
  *   hook, so a test that must pin that a throwing release is contained (Issue #1174) builds its own
  *   expiry over the same registry and candidate screen
+ * @param expiryClocks The context's expiry clocks seam (Issue #1484, ruling C1): a frozen train (a hold is live on
+ *   it) is in neither phase's candidates, and both phases count from the train's floor at the earliest (the end of
+ *   its latest hold). [ExpiryClockReading.NONE] changes nothing
  * @since Issue #1174
  */
 internal class DefaultReservationExpiry(
 	private val registry: PathReservationRegistry,
 	private val candidateScreen: RouteCandidateScreen,
 	private val ttlSimSeconds: Double,
-	private val expiryRelease: (String) -> PathRelease
+	private val expiryRelease: (String) -> PathRelease,
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
 ) {
 	companion object {
 		/** Rounding factor of the logged expiry age (one decimal). */
@@ -142,7 +146,7 @@ internal class DefaultReservationExpiry(
 	private val deferralLoggedTrains = mutableSetOf<String>()
 
 	/** Phase 2's stall judgement (Issue #1220): which occupying trains have stalled for the TTL. */
-	private val stallTracker = TailStallTracker(registry, ttlSimSeconds)
+	private val stallTracker = TailStallTracker(registry, ttlSimSeconds, expiryClocks = expiryClocks)
 
 	/**
 	 * Release every stale holding and every stalled tail, and return how many of them it released
@@ -183,7 +187,7 @@ internal class DefaultReservationExpiry(
 
 	/** Phase 1's candidates: stale whole-route holdings of trains that stand on nothing. */
 	private fun staleHoldings(exceptTrainId: String?): List<ExpiredHolding> {
-		val reported = registry.expiredHoldings(ttl = ttlSimSeconds)
+		val reported = onRunningClocks(registry.expiredHoldings(ttl = ttlSimSeconds))
 		if (reported.isEmpty()) return reported
 		// One graph scan per call, not one per candidate (Issue #1229).
 		val standing = candidateScreen.standingTrainIds()
@@ -192,6 +196,31 @@ internal class DefaultReservationExpiry(
 			// The registry judges occupancy only over the blocks it attributes to the train; a train
 			// standing on a block it holds no entry for (Issue #893) is on the track all the same.
 			.filterNot { it.trainId in standing }
+	}
+
+	/**
+	 * [reported] without the holdings whose clocks stand still (a hold is live on the train) or restarted less than a
+	 * TTL ago (Issue #1484, ruling C1): the age counts from the train's floor at the earliest. Unchanged when no
+	 * train is frozen and none has a floor.
+	 */
+	private fun onRunningClocks(reported: List<ExpiredHolding>): List<ExpiredHolding> {
+		if (reported.isEmpty()) return reported
+		return reported.mapNotNull { holding ->
+			val trainId = holding.trainId
+			val floor = expiryClocks.floor(trainId)
+			when {
+				expiryClocks.isFrozen(trainId) -> null
+				floor == null -> holding
+				else -> {
+					val sinceFloor = registry.simTimeNow() - floor
+					if (sinceFloor < ttlSimSeconds) {
+						null
+					} else {
+						holding.copy(ageSimSeconds = minOf(holding.ageSimSeconds, sinceFloor))
+					}
+				}
+			}
+		}
 	}
 
 	/** Release one stale [holding]; `true` when nothing of it is left. */
