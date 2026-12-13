@@ -203,6 +203,44 @@ class ActionValidatorRouteScopeTest {
 
 			assertThat(validatorWithInOuts.validate(action, observation)).isEqualTo(ValidationVerdict.Valid)
 		}
+
+		/**
+		 * Issue #1590 (Copilot review round): the dwell gate runs before this rule's scope and target filters,
+		 * so the requests those filters skip — an EndToEnd InOut target above all — can no longer hide a
+		 * dwelling train's route from the planned dwell ([cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
+		 * .dwellingRefusal]).
+		 */
+		private fun observationOfDwellingTrain(): DispatcherObservation =
+			observationWithInputAheadOfA().let { obs ->
+				obs.copy(
+					innerBlockInputs =
+						obs.innerBlockInputs.map {
+							it.copy(ownerAwaitsPlannedDeparture = true, ownerReadySecond = 120.0)
+						}
+				)
+			}
+
+		@Test
+		@DisplayName("an end-to-end exit request from a dwelling train is TRAIN_DWELLING, not skipped")
+		fun endToEndExitRequestOfADwellingTrainIsRefused() {
+			val action = DispatchAction.RequestRoute("T1", "A", "B", RouteScope.EndToEnd)
+
+			val verdict = validatorWithInOuts.validate(action, observationOfDwellingTrain())
+
+			assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+			assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_DWELLING)
+		}
+
+		@Test
+		@DisplayName("a section-scoped InOut target from a dwelling train is TRAIN_DWELLING, not skipped")
+		fun sectionInOutTargetOfADwellingTrainIsRefused() {
+			val action = DispatchAction.RequestRoute("T1", "A", "B", RouteScope.Section)
+
+			val verdict = validatorWithInOuts.validate(action, observationOfDwellingTrain())
+
+			assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+			assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_DWELLING)
+		}
 	}
 
 	@Nested

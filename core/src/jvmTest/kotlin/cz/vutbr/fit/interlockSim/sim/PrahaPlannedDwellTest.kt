@@ -66,6 +66,11 @@ class PrahaPlannedDwellTest : KoinTestBase() {
 		var lastSeen = 0.0
 		var commandedDwellRefused = false
 		val flagAfterReady = mutableListOf<String>()
+
+		/** The dwell inputs seen, the dwell inputs whose own exit was listed but held, and waits read in a dwell. */
+		var dwellInputs = 0
+		var dwellExitWaitPreconditions = 0
+		val dwellWaits = mutableListOf<String>()
 	}
 
 	private fun prahaContext(): DefaultSimulationContext {
@@ -104,6 +109,11 @@ class PrahaPlannedDwellTest : KoinTestBase() {
 		println(
 			"#1590 peak no-disturbance: stall WARNs $warns; deviations ${stands.count { it.usedTrack != it.plannedTrack }}"
 		)
+		println(
+			"#1590 dwell wait witness: ${witness.dwellInputs} dwell-input observations, " +
+				"${witness.dwellExitWaitPreconditions} with the own exit listed but held, " +
+				"waits measured during a dwell ${witness.dwellWaits}"
+		)
 
 		assertThat(witness.lastSeen, name = "last sampled second").isGreaterThanOrEqualTo(END_TIME - 1.0)
 		assertThat(loop.getTrainsExited(), name = "trains exited").isEqualTo(PrahaPeakTimetable.trains.size)
@@ -112,6 +122,9 @@ class PrahaPlannedDwellTest : KoinTestBase() {
 			.isTrue()
 		assertThat(witness.commandedDwellRefused, name = "holdAtStation refused during a planned dwell").isTrue()
 		assertThat(witness.flagAfterReady, name = "dwell flag still set at or after the ready second").isEmpty()
+		// Issue #1590 (Copilot review round): a planned dwell is not a wait — the own-exit wait clock starts at
+		// the ready second, so no dwelling train's input ever reads a destinationWaitSeconds.
+		assertThat(witness.dwellWaits, name = "waits measured during a planned dwell").isEmpty()
 		assertThat(stands.count { it.usedTrack != it.plannedTrack }, name = "station-track deviations").isEqualTo(0)
 		assertThat(expired, name = "ReservationExpired events").isEmpty()
 		// A stall WARN is allowed only for a wait that began at or after the train's ready second: such a wait is a
@@ -208,7 +221,31 @@ class PrahaPlannedDwellTest : KoinTestBase() {
 				it.signal = Signal.STOP
 				forced = null
 			}
+			scanDwellWaits(witness, now)
 			for (train in loop.getApprovedTrains()) observe(train, now)
+		}
+
+		/**
+		 * Issue #1590 (Copilot review round): a dwelling train's own-exit wait must not be measured — the clock
+		 * starts at the ready second, so no input whose owner awaits its planned departure ever reads a
+		 * [BlockInputObservation.destinationWaitSeconds]. The precondition count says how many of those inputs
+		 * had their exit listed but held (the shape that reads a wait on an unfixed shell).
+		 */
+		private fun scanDwellWaits(
+			witness: Witness,
+			now: Double
+		) {
+			for (input in loop.getInnerBlockInputs() + loop.getOuterBlockInputs()) {
+				if (!input.ownerAwaitsPlannedDeparture) continue
+				witness.dwellInputs++
+				// The gate's exact precondition (ReservationTargetPolicy.isWaitingForOwnExit), not a hand-rolled twin.
+				if (!ReservationTargetPolicy.isWaitingForOwnExit(input.candidateTargets, input.destinationName)) continue
+				witness.dwellExitWaitPreconditions++
+				if (input.destinationWaitSeconds != null) {
+					witness.dwellWaits +=
+						"${input.ownerTrainId} at $now s waits ${input.destinationWaitSeconds} s here for ${input.destinationName}"
+				}
+			}
 		}
 
 		private fun observe(

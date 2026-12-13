@@ -757,8 +757,15 @@ class ShuntingLoop(
 		val ownerAwaitsPlannedDeparture =
 			plannedOwner != null && block in stationTracks && plannedOwner.awaitsPlannedDeparture
 		val blockId = requireNotNull(block.name) { "ShuntingLoop-owned blocks are always named" }
+		// Issue #1590 (Copilot review round): while the owner awaits its planned departure its own-exit wait is
+		// not measured at all, so the clock — rebuilt every tick from the reads above — starts only at the
+		// ready second. Otherwise a blocked own exit would age toward OWN_EXIT_WAIT_BOUND_SECONDS during the
+		// dwell and the first ready tick would hand the departure to another exit instead of holding out.
 		val destinationWaitSeconds =
-			if (ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)) {
+			if (
+				!ownerAwaitsPlannedDeparture &&
+				ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)
+			) {
 				ownExitWaitSeconds("$ownerTrainId@$blockId>${to.name}")
 			} else {
 				null

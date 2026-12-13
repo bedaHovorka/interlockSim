@@ -527,11 +527,24 @@ class ActionValidator(
 	 * Signal), and applied only to a [RouteScope.Section] request with a non-InOut target — the
 	 * destination rule owns any [RouteScope.EndToEnd] request. Inert when the observation carries no
 	 * candidate list for the train's input facing the origin (see [NextSectionTargets]).
+	 *
+	 * The planned dwell comes **before** those filters ([NextSectionTargets.dwellingDenial], Issue #1590,
+	 * Copilot review round): they skip exactly the requests a dwelling train could smuggle past the guard —
+	 * an InOut exit target, and an EndToEnd request, which the destination rule passes for the train's own
+	 * exit.
 	 */
 	private fun validateRequestRouteNextSection(
 		action: DispatchAction.RequestRoute,
 		observation: DispatcherObservation
 	): ValidationVerdict.Rejected? {
+		NextSectionTargets
+			.dwellingDenial(
+				observation.innerBlockInputs,
+				observation.outerBlockInputs,
+				action.trainId,
+				action.fromEndpointName,
+				action.toEndpointName
+			)?.let { return ValidationVerdict.Rejected(it) }
 		if (inOutNames.isEmpty()) return null
 		if (action.scope != RouteScope.Section || action.toEndpointName in inOutNames) return null
 		val denial =

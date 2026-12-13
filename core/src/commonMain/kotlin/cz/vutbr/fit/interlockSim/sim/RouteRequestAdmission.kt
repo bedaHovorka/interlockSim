@@ -216,7 +216,8 @@ object RouteRequestAdmission {
 	 *    empty snapshot), never "every target is wrong".
 	 * 1a. `TRAIN_DWELLING` when such an input says the train still awaits its planned departure
 	 *    ([BlockInputObservation.ownerAwaitsPlannedDeparture], Issue #1590): nothing is granted before the
-	 *    ready second.
+	 *    ready second — also callable on its own, before the callers' scope and target filters
+	 *    ([RouteRequestAdmission.dwellingRefusal]).
 	 * 2. `TARGET_NOT_NEXT_SECTION` when [to] is not among those inputs' candidates (Issue #1378): it is
 	 *    behind the train, sideways, or more than one section away.
 	 * 3. `HOLDING_FOR_OWN_EXIT` when [to] is a station exit other than the train's own while the
@@ -251,6 +252,7 @@ object RouteRequestAdmission {
 				it.ownerTrainId == trainId && it.towardSemaphoreName == from && it.candidateTargets.isNotEmpty()
 			}
 		if (matching.isEmpty()) return null
+		// Verdict 1a scans the already-filtered matches; the standalone dwell entry scans the raw lists once.
 		matching.firstOrNull { it.ownerAwaitsPlannedDeparture }?.let { dwelling ->
 			return dwellingRefusal(dwelling, trainId, from, to)
 		}
@@ -295,6 +297,29 @@ object RouteRequestAdmission {
 		}
 		return null
 	}
+
+	/**
+	 * The dwell-only refusal of verdict 1a, callable on its own (Issue #1590, Copilot review round): the first
+	 * input of [trainId] facing [from] that says the train still awaits its planned departure
+	 * ([BlockInputObservation.ownerAwaitsPlannedDeparture], with a non-empty candidate list, [inner] before
+	 * [outer]) refuses any [to] — an InOut exit included, which verdict 1a of [admits] would otherwise never
+	 * see: the dispatcher callers apply their scope and target filters first and skip exactly those requests.
+	 * `null` when no such input exists, so the callers fall through to their own rules.
+	 */
+	fun dwellingRefusal(
+		inner: List<BlockInputObservation>,
+		outer: List<BlockInputObservation>,
+		trainId: String,
+		from: String,
+		to: String
+	): TargetRefusal? =
+		(inner.asSequence() + outer.asSequence())
+			.firstOrNull { input ->
+				input.ownerTrainId == trainId &&
+					input.towardSemaphoreName == from &&
+					input.candidateTargets.isNotEmpty() &&
+					input.ownerAwaitsPlannedDeparture
+			}?.let { dwellingRefusal(it, trainId, from, to) }
 
 	/**
 	 * The `TRAIN_DWELLING` refusal (Issue #1590; ruling decision 6): [trainId] still awaits its planned departure

@@ -58,6 +58,15 @@ class NextSectionTargetsTest {
 		available: Boolean
 	) = CandidateTarget(name, SeparatorKind.SEMAPHORE, available)
 
+	/** An input that still awaits its planned departure (Issue #1590), facing the given candidates. */
+	private fun dwellingInput(
+		vararg candidates: CandidateTarget,
+		ownerTrainId: String = train,
+		readySecond: Double? = 120.0
+	): BlockInputObservation =
+		input(candidates = candidates.toList(), ownerTrainId = ownerTrainId)
+			.copy(ownerAwaitsPlannedDeparture = true, ownerReadySecond = readySecond)
+
 	@Test
 	@DisplayName("no block inputs at all: inert")
 	fun emptyInputsAreInert() {
@@ -212,5 +221,49 @@ class NextSectionTargetsTest {
 			"Train 'Train #2' cannot go from 'S9' to 'N-Vys-2': it is waiting for its own exit 'N-Vys-1', " +
 				"which is held right now (up to 120 s). Make no route request for this train this tick."
 		)
+	}
+
+	// ── the planned dwell on an InOut target (Issue #1590, Copilot round) ────
+
+	/**
+	 * Issue #1590 (Copilot review round): the callers apply their scope and target filters before the full rule,
+	 * and those skip InOut targets — so an InOut route from a dwelling train must come out of the dwell-only
+	 * entry point the callers hoist above those filters, never through [NextSectionTargets.refusalDenial].
+	 */
+	@Test
+	@DisplayName("the dwell-only denial refuses an InOut target with the TRAIN_DWELLING text, byte for byte")
+	fun dwellingDenialRefusesAnInOutTargetVerbatim() {
+		val denial =
+			NextSectionTargets
+				.dwellingDenial(listOf(dwellingInput(inOut("N-Vys-1", true))), emptyList(), train, "S9", "N-Vys-1")
+
+		assertThat(denial?.code).isEqualTo(DenialCode.TRAIN_DWELLING)
+		assertThat(denial!!.detail).isEqualTo(
+			"Train 'Train #2' cannot go from 'S9' to 'N-Vys-1' yet: Train #2 awaits its planned departure " +
+				"at 'S9' until second 120; no route to 'N-Vys-1' is set before then. " +
+				"Make no route request for this train until it is ready to depart."
+		)
+	}
+
+	@Test
+	@DisplayName("the dwell-only denial says what the full rule says for a Signal target")
+	fun dwellingDenialMatchesTheFullRuleForASignalTarget() {
+		val input = dwellingInput(signal("S3", true))
+
+		val dwell = NextSectionTargets.dwellingDenial(listOf(input), emptyList(), train, "S9", "S3")
+		val full = NextSectionTargets.refusalDenial(listOf(input), emptyList(), train, "S9", "S3")
+
+		assertThat(dwell?.code).isEqualTo(DenialCode.TRAIN_DWELLING)
+		assertThat(dwell!!.detail).isEqualTo(full!!.detail)
+	}
+
+	@Test
+	@DisplayName("the dwell-only denial is inert for a ready train and another train")
+	fun dwellingDenialIsInertWithoutADwellingInput() {
+		val ready = input(candidates = listOf(inOut("N-Vys-1", true)))
+		val otherTrains = listOf(dwellingInput(inOut("N-Vys-1", true), ownerTrainId = "Train #9", readySecond = null))
+
+		assertThat(NextSectionTargets.dwellingDenial(listOf(ready), emptyList(), train, "S9", "N-Vys-1")).isNull()
+		assertThat(NextSectionTargets.dwellingDenial(otherTrains, emptyList(), train, "S9", "N-Vys-1")).isNull()
 	}
 }

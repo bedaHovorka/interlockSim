@@ -55,7 +55,9 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
  * follow-up request, and the refusal comes back as an outcome the model can act on.
  *
  * `TRAIN_DWELLING` (Issue #1590): a train on its planned stop gets no route beyond its departure signal before
- * its ready second; the reply says so and asks for no request.
+ * its ready second; the reply says so and asks for no request. The callers run [dwellingDenial] **before** the
+ * scope and target filters below, which skip InOut targets and EndToEnd requests: a dwelling train must not
+ * get its own exit reserved ahead of time, and the #944 destination rule passes for exactly that request.
  *
  * `HOLDING_FOR_OWN_EXIT` (another exit while the train waits for its own) concerns an InOut target,
  * which both callers leave to the #944 destination rule, so neither shows it to a model; it gets
@@ -85,12 +87,30 @@ object NextSectionTargets {
 			when (refused.denial.code) {
 				DenialCode.HOLDING_FOR_OWN_EXIT -> holdingMessage(trainId, from, to, refused.denial.alternatives.firstOrNull())
 				// Issue #1590: the planned dwell; the core detail names the ready second once known.
-				DenialCode.TRAIN_DWELLING ->
-					"Train '$trainId' cannot go from '$from' to '$to' yet: ${refused.denial.detail}. " +
-						"Make no route request for this train until it is ready to depart."
+				DenialCode.TRAIN_DWELLING -> dwellingMessage(trainId, from, to, refused.denial.detail)
 				else -> message(trainId, from, to, pick = refused.pick, ahead = refused.ahead)
 			}
 		return refused.denial.copy(detail = text)
+	}
+
+	/**
+	 * The dwell-only refusal of a request whose target kind or scope the callers' filters would otherwise skip
+	 * (Issue #1590, Copilot review round): an InOut exit target, and an EndToEnd request — a dwelling train
+	 * could ask for its own exit InOut and reserve ahead of its track before its ready second, and neither
+	 * [refusalDenial] (which the filters short-circuit) nor the #944 destination rule (which passes for the
+	 * train's own exit) refuses it. Verdict 1a of the rule itself: [RouteRequestAdmission.dwellingRefusal].
+	 * Inert when no input of the train faces `from` flagged as awaiting its planned departure, so the callers
+	 * fall through to their own rules.
+	 */
+	fun dwellingDenial(
+		inner: List<BlockInputObservation>,
+		outer: List<BlockInputObservation>,
+		trainId: String,
+		from: String,
+		to: String
+	): Denial.Plain? {
+		val refused = RouteRequestAdmission.dwellingRefusal(inner, outer, trainId, from, to) ?: return null
+		return refused.denial.copy(detail = dwellingMessage(trainId, from, to, refused.denial.detail))
 	}
 
 	/**
@@ -141,4 +161,14 @@ object NextSectionTargets {
 		"Train '$trainId' cannot go from '$from' to '$to': it is waiting for its own exit '$ownExit', " +
 			"which is held right now (up to ${ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS.toInt()} s). " +
 			"Make no route request for this train this tick."
+
+	/** The `TRAIN_DWELLING` sentence: one wording for the full rule and the dwell-only denial (Issue #1590). */
+	private fun dwellingMessage(
+		trainId: String,
+		from: String,
+		to: String,
+		coreDetail: String
+	): String =
+		"Train '$trainId' cannot go from '$from' to '$to' yet: $coreDetail. " +
+			"Make no route request for this train until it is ready to depart."
 }

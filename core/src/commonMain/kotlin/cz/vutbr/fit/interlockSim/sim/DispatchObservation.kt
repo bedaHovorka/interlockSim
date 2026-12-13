@@ -219,6 +219,8 @@ data class BlockInputObservation(
 	 * since it — and `null` otherwise. The shell keeps the clock, so every dispatcher arm reads the
 	 * same wait. [ReservationTargetPolicy.pick] holds out for the own exit while the wait is below
 	 * [ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS]; `null` keeps the immediate fallback.
+	 * Never set while [ownerAwaitsPlannedDeparture] (Issue #1590): the dwell does not count as a wait,
+	 * so the clock starts at the ready second and a blocked own exit cannot steal the ready tick's pick.
 	 */
 	val destinationWaitSeconds: Double? = null,
 	/**
