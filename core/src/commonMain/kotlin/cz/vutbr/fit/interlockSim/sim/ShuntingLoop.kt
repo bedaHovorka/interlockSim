@@ -474,10 +474,35 @@ class ShuntingLoop(
 	) : Generator(context, shuffleInOuts = false) {
 		private val pending: ArrayDeque<PlannedEntry> = ArrayDeque()
 
+		/** The loop's InOuts by name (Issue #1590), as [semaphoresByName] does for the semaphore grid. */
+		private val inOutsByName: Map<String, DynamicInOut> by lazy { env.getInOuts().associateBy { it.name } }
+
 		override suspend fun startAction() {
 			super.startAction()
-			pending.addAll(arrivals.draw().sortedWith(compareBy({ it.entrySecond }, { it.number })))
+			val drawn = arrivals.draw()
+			validateDrawn(drawn)
+			pending.addAll(drawn.sortedWith(PlannedEntry.ENTRY_ORDER))
 			holdUntilNextEntry()
+		}
+
+		/**
+		 * Rejects a plan the loop cannot run, before anything is queued (Issue #1590). [PlannedEntry]
+		 * already makes a run-invariant entry unrepresentable: its seconds are finite and its entry
+		 * second is not negative, enforced at construction. The list-level rules stay here: a repeated
+		 * train number would break the train's identity across runs ([PlannedEntry.number]), and the
+		 * entry and exit names must be InOuts of this network, or the plan would fail mid-run, at the
+		 * train's entry second, instead of here at t=0.
+		 */
+		private fun validateDrawn(drawn: List<PlannedEntry>) {
+			val duplicateNumbers = drawn.groupBy { it.number }.filterValues { it.size > 1 }.keys
+			require(duplicateNumbers.isEmpty()) {
+				"Planned train numbers must be unique, found these more than once: ${duplicateNumbers.joinToString(", ")}"
+			}
+			drawn.forEach { entry ->
+				listOf(entry.entry, entry.exit).forEach { name ->
+					require(name in inOutsByName) { "Planned train ${entry.number}: no InOut named $name" }
+				}
+			}
 		}
 
 		override suspend fun iteration() {
@@ -499,15 +524,18 @@ class ShuntingLoop(
 			if (wait > 0.0) hold(wait)
 		}
 
+		override fun placeTrain(train: Train) {
+			queueGeneratedTrain(train)
+		}
+
 		private fun enter(entry: PlannedEntry) {
-			val inOuts = env.getInOuts().associateBy { it.name }
-			val from = inOuts[entry.entry] ?: error("Planned train ${entry.number}: no InOut named ${entry.entry}")
-			val to = inOuts[entry.exit] ?: error("Planned train ${entry.number}: no InOut named ${entry.exit}")
+			val from = inOutsByName[entry.entry] ?: error("Planned train ${entry.number}: no InOut named ${entry.entry}")
+			val to = inOutsByName[entry.exit] ?: error("Planned train ${entry.number}: no InOut named ${entry.exit}")
 			val departure = maxOf(entry.plannedDepartureSecond, entry.entrySecond)
 			val train = Train(env, Timetable(from, to, Time(entry.entrySecond), Time(departure), entry.length))
 			plannedEntryLog +=
 				EnteredPlannedTrain(entry.number, train.name, train.timetableOriginName, train.timetableDestinationName, time())
-			queueGeneratedTrain(train)
+			placeTrain(train)
 			trains.add(train)
 		}
 	}

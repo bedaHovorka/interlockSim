@@ -46,8 +46,6 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 		/** Real terminating trains in the list, modelled as through trains (the document's share: 14 of 24). */
 		const val TURNAROUNDS: Int = 14
 
-		const val SECONDS_PER_MINUTE: Double = 60.0
-
 		/** PID booklet 221, weekday 07:00-08:00: departures from Praha hl.n. southbound (S9 and the :46 R49). */
 		val PID_SOUTHBOUND_DEPARTURES: List<Int> = listOf(1, 21, 31, 46, 51)
 
@@ -159,7 +157,7 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 
 	@Test
 	fun everyReuseOfAPlannedTrackLeavesTheMinimumGap() {
-		val gap = PrahaPeakTimetable.MIN_TRACK_REUSE_GAP_MINUTES * SECONDS_PER_MINUTE
+		val gap = PrahaPeakTimetable.MIN_TRACK_REUSE_GAP_MINUTES * PrahaPeakTimetable.SECONDS_PER_MINUTE
 		val tooClose =
 			trains.groupBy { it.plannedTrack }.flatMap { (track, onTrack) ->
 				val sorted = onTrack.sortedBy { it.arrivalSecond }
@@ -191,19 +189,17 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 
 	@Test
 	fun dwellTimesFollowTheDocumentedRangesAndTheTurnaroundShareIsTheDocumentedOne() {
-		fun minutes(train: PlannedTrain): Double = train.dwellSeconds / SECONDS_PER_MINUTE
-
 		val outOfRange =
 			trains.filterNot { train ->
 				when {
-					train.kind == Kind.TURNAROUND -> minutes(train) in 15.0..60.0
-					train.category == Category.OS_SP -> minutes(train) in 1.0..3.0
-					else -> minutes(train) in 3.0..10.0
+					train.kind == Kind.TURNAROUND -> train.dwellMinutes in 15..60
+					train.category == Category.OS_SP -> train.dwellMinutes in 1..3
+					else -> train.dwellMinutes in 3..10
 				}
 			}
 		assertThat(
 			outOfRange.map {
-				"${label(it)} dwell ${minutes(it)} min"
+				"${label(it)} dwell ${it.dwellMinutes} min"
 			},
 			name = "dwell times outside the ranges"
 		).isEmpty()

@@ -14,9 +14,13 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
+import cz.vutbr.fit.interlockSim.testutil.prepareShuntingLoop
+import cz.vutbr.fit.interlockSim.testutil.runShuntingLoop
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PlannedEntries
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
@@ -44,21 +48,27 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		val second: Double
 	)
 
-	private fun run(disturbance: ArrivalDisturbance): List<Entry> {
-		val ctx =
-			CommonTestFixtures
-				.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get())
-				.tracked()
-		ctx.getInOuts()
-		val loop =
-			ShuntingLoop(
-				ctx,
-				END_TIME,
-				plannedArrivals = PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) }
-			)
-		ctx.setMainProcess(loop)
-		ctx.run()
+	private fun newContext(): DefaultSimulationContext =
+		CommonTestFixtures
+			.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get())
+			.tracked()
+
+	private fun run(disturbance: ArrivalDisturbance): List<Entry> =
+		run(PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) })
+
+	/** Runs a planned loop without a dispatcher and returns the entry record it logged. */
+	private fun run(plannedArrivals: PlannedArrivals): List<Entry> {
+		val loop = runShuntingLoop(newContext(), END_TIME, plannedArrivals = plannedArrivals, wireDispatcher = { _, _ -> })
 		return loop.getPlannedEntryLog().map { Entry(it.number, it.origin, it.destination, it.second) }
+	}
+
+	/** Runs a planned loop whose generator fails at t=0, and returns the failure the context threw. */
+	private fun runFailure(plan: List<PlannedEntry>): ProcessFailedException {
+		val context = newContext()
+		prepareShuntingLoop(context, END_TIME, plannedArrivals = PlannedArrivals { plan }, wireDispatcher = { _, _ -> })
+		// The planned generator (not the main process) dies, so the context throws a
+		// ProcessFailedException from run() after it has stopped the kernel in the failing turn (Issue #1112).
+		return assertFailsWith<ProcessFailedException> { context.run() }
 	}
 
 	@Test
@@ -84,11 +94,7 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 
 	@Test
 	fun aLoopWithoutPlannedArrivalsKeepsTheRandomGenerator() {
-		val ctx =
-			CommonTestFixtures
-				.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get())
-				.tracked()
-		ctx.getInOuts()
+		val ctx = newContext()
 
 		assertThat(ShuntingLoop(ctx, END_TIME).usesPlannedArrivals, name = "default loop").isFalse()
 		assertThat(
@@ -99,11 +105,7 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 
 	@Test
 	fun plannedArrivalsRejectTheSettingsOfTheRandomGenerator() {
-		val ctx =
-			CommonTestFixtures
-				.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get())
-				.tracked()
-		ctx.getInOuts()
+		val ctx = newContext()
 		val plan = PlannedArrivals { emptyList() }
 
 		assertFailsWith<IllegalArgumentException> { ShuntingLoop(ctx, END_TIME, maxTrains = 8, plannedArrivals = plan) }
@@ -111,5 +113,83 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		assertFailsWith<IllegalArgumentException> {
 			ShuntingLoop(ctx, END_TIME, switchLegalPairsOnly = true, plannedArrivals = plan)
 		}
+	}
+
+	@Test
+	fun aPlanWithNoEntriesQueuesNothingAndEndsTheRun() {
+		val entries = run(PlannedArrivals { emptyList() })
+
+		assertThat(entries, name = "entry log of the empty plan").isEqualTo(emptyList())
+	}
+
+	/**
+	 * A [PlannedEntry] whose seconds the loop cannot run is unrepresentable (Issue #1590): a
+	 * non-finite or negative entry second would wedge the generator's hold-until-entry loop into a
+	 * spin with no suspension point, and a non-finite departure second would flow into the train's
+	 * timetable. The type rejects both in its [PlannedEntry.init], as `HoldRelease.AtSimTime` does.
+	 */
+	private fun assertUnrepresentable(
+		expectedMessage: String,
+		entry: () -> PlannedEntry
+	) {
+		val failure = assertFailsWith<IllegalArgumentException> { entry() }
+
+		assertThat(failure.message, name = "message").isEqualTo(expectedMessage)
+	}
+
+	@Test
+	fun anEntryWithNaNEntrySecondIsUnrepresentable() =
+		assertUnrepresentable("Planned train 1: entrySecond must be a finite, non-negative second, was NaN") {
+			PlannedEntry(1, "A", "B", Double.NaN, 0.0, 100.0)
+		}
+
+	@Test
+	fun anEntryWithInfiniteEntrySecondIsUnrepresentable() =
+		assertUnrepresentable("Planned train 1: entrySecond must be a finite, non-negative second, was Infinity") {
+			PlannedEntry(1, "A", "B", Double.POSITIVE_INFINITY, 0.0, 100.0)
+		}
+
+	@Test
+	fun anEntryWithNegativeEntrySecondIsUnrepresentable() =
+		assertUnrepresentable("Planned train 1: entrySecond must be a finite, non-negative second, was -30.0") {
+			PlannedEntry(1, "A", "B", -30.0, 0.0, 100.0)
+		}
+
+	@Test
+	fun anEntryWithNaNPlannedDepartureSecondIsUnrepresentable() =
+		assertUnrepresentable("Planned train 1: plannedDepartureSecond must be finite, was NaN") {
+			PlannedEntry(1, "A", "B", 42.0, Double.NaN, 100.0)
+		}
+
+	/**
+	 * The list-level rules the type cannot see (Issue #1590): a completed plan fails the run at t=0
+	 * when its train numbers repeat or its InOut names do not resolve, not at the train's entry
+	 * second, mid-run.
+	 */
+	@Test
+	fun aPlanWithDuplicateTrainNumbersIsRejectedAtTheStart() {
+		val failure =
+			runFailure(
+				listOf(
+					PlannedEntry(7, "A", "B", 0.0, 0.0, 100.0),
+					PlannedEntry(7, "C", "B", 60.0, 0.0, 100.0)
+				)
+			)
+
+		assertThat(failure.processFailure.exceptionType, name = "exception type")
+			.isEqualTo("IllegalArgumentException")
+		assertThat(failure.processFailure.message, name = "message")
+			.isEqualTo("Planned train numbers must be unique, found these more than once: 7")
+	}
+
+	@Test
+	fun aPlanWithUnknownInOutNamesIsRejectedAtTheStart() {
+		val failure =
+			runFailure(listOf(PlannedEntry(1, "Nowhere", "Also Nowhere", 42.0, 42.0, 100.0)))
+
+		assertThat(failure.processFailure.exceptionType, name = "exception type")
+			.isEqualTo("IllegalArgumentException")
+		assertThat(failure.processFailure.message, name = "message")
+			.isEqualTo("Planned train 1: no InOut named Nowhere")
 	}
 }

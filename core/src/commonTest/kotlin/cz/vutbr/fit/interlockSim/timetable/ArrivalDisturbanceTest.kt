@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.Kind
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.PlannedTrain
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.TimeBasis
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 
 /**
  * The normal range of the arrival disturbance (railway-civil-engineer ruling of 2026-12-08 on #1590):
@@ -153,5 +154,16 @@ class ArrivalDisturbanceTest {
 			}
 
 		assertThat(broken, name = "spacing or order violations").isEmpty()
+	}
+
+	/** The draw and the planned dwell (PR 2) key on [PlannedTrain.number]; a repeated number would silently share one draw. */
+	@Test
+	fun aTimetableWithRepeatedTrainNumbersIsRejected() {
+		val repeated = listOf(train(1, 0, "N-Vys-1"), train(1, 4, "N-Vys-1"))
+
+		val failure = assertFailsWith<IllegalArgumentException> { PlannedEntries.of(repeated, ArrivalDisturbance.None) }
+
+		assertThat(failure.message, name = "message")
+			.isEqualTo("Planned train numbers must be unique, found these more than once: 1")
 	}
 }

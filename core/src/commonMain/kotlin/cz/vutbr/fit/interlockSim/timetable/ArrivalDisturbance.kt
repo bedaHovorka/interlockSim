@@ -95,25 +95,30 @@ object PlannedEntries {
 	 * Applies [lateness] (one value per train of [trains], in the same order) and then the rules per
 	 * entry InOut: the trains keep their planned order (no overtaking on a line track) and enter at
 	 * least [MIN_ENTRY_SPACING_SECONDS] apart; a train that breaks this moves later; no train enters
-	 * before second 0.
+	 * before second 0. A repeated [PlannedTrain.number] would silently share one drawn lateness value,
+	 * so it is rejected before the draw is keyed by the number.
 	 */
 	internal fun spaced(
 		trains: List<PlannedTrain>,
 		lateness: List<Int>
 	): List<PlannedEntry> {
 		require(lateness.size == trains.size) { "One lateness per train: ${lateness.size} for ${trains.size} trains" }
-		val drawn = trains.zip(lateness).toMap()
+		val duplicateNumbers = trains.groupBy { it.number }.filterValues { it.size > 1 }.keys
+		require(duplicateNumbers.isEmpty()) {
+			"Planned train numbers must be unique, found these more than once: ${duplicateNumbers.joinToString(", ")}"
+		}
+		val drawn = trains.mapIndexed { index, train -> train.number to lateness[index] }.toMap()
 		return trains
 			.groupBy { it.entry }
 			.values
 			.flatMap { line ->
 				var previous: Double? = null
 				line.sortedWith(compareBy({ it.arrivalSecond }, { it.number })).map { train ->
-					val earliest = maxOf(0.0, train.arrivalSecond + drawn.getValue(train))
+					val earliest = maxOf(0.0, train.arrivalSecond + drawn.getValue(train.number))
 					val second = previous?.let { maxOf(earliest, it + MIN_ENTRY_SPACING_SECONDS) } ?: earliest
 					previous = second
 					PlannedEntry(train.number, train.entry, train.exit, second, train.departureSecond, train.length)
 				}
-			}.sortedWith(compareBy({ it.entrySecond }, { it.number }))
+			}.sortedWith(PlannedEntry.ENTRY_ORDER)
 	}
 }

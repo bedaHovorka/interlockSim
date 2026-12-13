@@ -14,13 +14,15 @@ package cz.vutbr.fit.interlockSim.sim
  * bound for [exit].
  *
  * @property number the train's running number in its timetable; it names the train across runs,
- *   where the run-local train name does not
+ *   where the run-local train name does not; unique within a plan
  * @property entry name of the entry InOut
  * @property exit name of the exit InOut
  * @property entrySecond simulation second at which the train is queued at [entry], after the arrival
- *   disturbance
+ *   disturbance; a finite, non-negative second, enforced in [init] (a non-finite one would wedge the
+ *   generator's hold-until-entry loop, Issue #1590)
  * @property plannedDepartureSecond the timetable's departure from the planned station track, in
- *   simulation seconds; carried for the planned dwell, which this value does not enforce
+ *   simulation seconds; a finite second, enforced in [init]; carried for the planned dwell, which
+ *   this value does not enforce
  * @property length train length in meters
  */
 data class PlannedEntry(
@@ -30,7 +32,21 @@ data class PlannedEntry(
 	val entrySecond: Double,
 	val plannedDepartureSecond: Double,
 	val length: Double
-)
+) {
+	init {
+		require(entrySecond.isFinite() && entrySecond >= 0.0) {
+			"Planned train $number: entrySecond must be a finite, non-negative second, was $entrySecond"
+		}
+		require(plannedDepartureSecond.isFinite()) {
+			"Planned train $number: plannedDepartureSecond must be finite, was $plannedDepartureSecond"
+		}
+	}
+
+	companion object {
+		/** The entry-second order with the train number breaking a tie (Issue #1590). */
+		val ENTRY_ORDER: Comparator<PlannedEntry> = compareBy<PlannedEntry>({ it.entrySecond }, { it.number })
+	}
+}
 
 /**
  * The source of a [ShuntingLoop]'s planned entries (Issue #1590). The loop calls [draw] once, on the
