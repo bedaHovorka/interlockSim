@@ -56,4 +56,31 @@ class EmergencyCommandQueueTest {
 		assertThat(queue.acceptedPostsBy(ActionAuthor.EMERGENCY_SYSTEM)).isEqualTo(1L)
 		assertThat(queue.acceptedPostsBy(ActionAuthor.OPERATOR)).isEqualTo(0L)
 	}
+
+	@Test
+	fun `pendingPosts counts the queued posts and drops to zero after the drain`() {
+		assertThat(queue.pendingPosts(), name = "an empty queue").isEqualTo(0)
+		queue.post(cancel("R1"), EmergencyCycle(3L, 5L, 5L))
+		published = 8L
+		queue.post(LowLevelCommand.EmergencyHold("T1", ActionAuthor.EMERGENCY_SYSTEM, 0L))
+
+		assertThat(queue.pendingPosts()).isEqualTo(2)
+
+		queue.drain()
+
+		assertThat(queue.pendingPosts(), name = "after the drain").isEqualTo(0)
+	}
+
+	@Test
+	fun `a replay post takes a non-restricting command and stamps its post tick like any post`() {
+		val release = LowLevelCommand.ReleaseHold("T2", ActionAuthor.LLM, 0L)
+		queue.replayPost(release, EmergencyCycle(4L, 6L, 6L))
+		published = 8L
+		queue.post(cancel("R1"), EmergencyCycle(3L, 5L, 5L))
+
+		val drained = queue.drain()
+
+		assertThat(drained.map { it.command }).containsExactly(release, cancel("R1"))
+		assertThat(drained.map { it.postedTick }).containsExactly(7L, 8L)
+	}
 }
