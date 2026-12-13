@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.command.replay
 
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
+import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
 
 /**
  * The railway outcome a replay must reproduce byte for byte (Issue #1482):
@@ -89,23 +90,56 @@ data class ReplayOutcome(
 				"requestExpiryActs" to record.requestExpiryActs.toString(),
 				"classification" to record.classification.name,
 				"endTime" to record.endTime.toString(),
-				"endTimeReached" to record.endTimeReached.toString()
+				"endTimeReached" to record.endTimeReached.toString(),
+				// Issue #1590 (Copilot review round): the planned station-track facts the replay compares —
+				// without them a differing planned or used track can never differ.
+				"stationTrackUses" to
+					canonicalFigure(
+						record.stationTrackUses,
+						train,
+						trainId = StationTrackUse::trainId,
+						value = { name, use -> "$name@${use.plannedTrack}:${use.usedTrack}" }
+					),
+				"stationTrackDeviations" to record.stationTrackDeviations.toString()
 			)
 
 		/**
-		 * The refused entries of [record], each named through [train], in the order of their canonical train names
-		 * (Issue #1482, fix round 1, Copilot thread Asm24). The record lists them by process-wide name, and that
-		 * order is not canonical: `Train #10` sorts before `Train #9` but `Train #11` before `Train #12`, so the
-		 * same trains of a run and its replay in another process came out in different orders. The canonical names
-		 * sort by their generation number (`T2` before `T10`), then as text.
+		 * The refuse-entry figure of [record] — every entry named through [train], in the order of their
+		 * canonical train names (Issue #1482, fix round 1, Copilot thread Asm24). The record lists them by
+		 * process-wide name, and that order is not canonical: `Train #10` sorts before `Train #9` but
+		 * `Train #11` before `Train #12`, so the same trains of a run and its replay in another process came
+		 * out in different orders. The canonical names sort by their generation number (`T2` before `T10`),
+		 * then as text.
 		 */
 		private fun refusedEntries(
 			record: RunRecord,
 			train: (String) -> String
 		): String =
-			record.refusedEntriesAtRunEnd
-				.map { train(it.trainId) to "${train(it.trainId)}@${it.inOutName}:${it.kind}:${it.since}" }
-				.sortedWith(compareBy({ ordinalOf(it.first) }, { it.first }, { it.second }))
+			canonicalFigure(
+				record.refusedEntriesAtRunEnd,
+				train,
+				trainId = { it.trainId },
+				value = { name, entry -> "$name@${entry.inOutName}:${entry.kind}:${entry.since}" }
+			)
+
+		/**
+		 * The entries of [entries] as one figure: each named through [train] over [trainId] — one canonical name
+		 * per entry, handed to [value] and sorted by its generation number (`T2` before `T10`, then as text) —
+		 * so a run and its replay in other processes compare by the same bytes whatever their process-local
+		 * names. Sorting by the raw name would put `Train #10` before `Train #9` — the digit crossing this
+		 * figure exists to prevent.
+		 */
+		private fun <T> canonicalFigure(
+			entries: List<T>,
+			train: (String) -> String,
+			trainId: (T) -> String,
+			value: (canonicalName: String, T) -> String
+		): String =
+			entries
+				.map { entry ->
+					val name = train(trainId(entry))
+					name to value(name, entry)
+				}.sortedWith(compareBy({ ordinalOf(it.first) }, { it.first }, { it.second }))
 				.joinToString { it.second }
 
 		/** The generation number of the canonical train name [name] (`T<n>`), or [Int.MAX_VALUE] for another name. */

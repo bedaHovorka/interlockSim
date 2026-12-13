@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * the applier skipped is recorded under `ROUTE_ALREADY_HELD_TO_SAME_TARGET`, not the old `NotCarried` word, so a
  * schema-22 recording is refused here and must be recorded again; there is no migration. Schema 24 (Issue #1484)
  * added the emergency channel to the stream (P and the parentless `EMERGENCY_SYSTEM` command): a schema-23 recording is
+ * refused the same way. Schema 25 (Issue #1590) added the planned stops to the run record; a schema-24 recording is
  * refused the same way.
  *
  * @property schemaVersion the run JSON schema the recording was written with

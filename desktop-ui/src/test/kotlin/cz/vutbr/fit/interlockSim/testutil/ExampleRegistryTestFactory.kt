@@ -40,19 +40,28 @@ fun createExampleContext(
 	exampleName: String,
 	endTime: String = "60"
 ): DefaultSimulationContext {
-	val createMethod =
-		ExampleRegistry::class.java.getDeclaredMethod(
-			factoryMethod,
-			SimulationContextFactory::class.java,
-			Array<String>::class.java
-		)
-	createMethod.isAccessible = true
-	return createMethod.invoke(
-		registry,
-		contextFactory,
-		arrayOf("example", exampleName, endTime)
-	) as DefaultSimulationContext
+	val args = arrayOf("example", exampleName, endTime)
+	val member =
+		ExampleRegistry::class.java.declaredMethods.firstOrNull {
+			it.name == factoryMethod && it.parameterTypes.contentEquals(FACTORY_PARAMETERS)
+		}
+	if (member != null) {
+		member.isAccessible = true
+		return member.invoke(registry, contextFactory, args) as DefaultSimulationContext
+	}
+	// Issue #1590: the Praha peak factories are extensions of ExampleRegistry in their own file (LargeClass).
+	val extension =
+		Class
+			.forName(PRAHA_PEAK_EXAMPLES_CLASS)
+			.getDeclaredMethod(factoryMethod, ExampleRegistry::class.java, *FACTORY_PARAMETERS)
+	extension.isAccessible = true
+	return extension.invoke(null, registry, contextFactory, args) as DefaultSimulationContext
 }
+
+private val FACTORY_PARAMETERS: Array<Class<*>> =
+	arrayOf(SimulationContextFactory::class.java, Array<String>::class.java)
+
+private const val PRAHA_PEAK_EXAMPLES_CLASS = "cz.vutbr.fit.interlockSim.PrahaPeakExamplesKt"
 
 /**
  * Builds the [DefaultSimulationContext] an example would run on by resolving [exampleName] through

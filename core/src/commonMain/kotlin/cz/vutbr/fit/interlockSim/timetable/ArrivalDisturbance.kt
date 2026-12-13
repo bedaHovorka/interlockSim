@@ -117,7 +117,16 @@ object PlannedEntries {
 					val earliest = maxOf(0.0, train.arrivalSecond + drawn.getValue(train.number))
 					val second = previous?.let { maxOf(earliest, it + MIN_ENTRY_SPACING_SECONDS) } ?: earliest
 					previous = second
-					PlannedEntry(train.number, train.entry, train.exit, second, train.departureSecond, train.length)
+					PlannedEntry(
+						train.number,
+						train.entry,
+						train.exit,
+						second,
+						train.departureSecond,
+						train.length,
+						plannedTrack = train.plannedTrack,
+						minimumDwellSeconds = train.minimumDwellSeconds
+					)
 				}
 			}.sortedWith(PlannedEntry.ENTRY_ORDER)
 	}

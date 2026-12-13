@@ -64,6 +64,7 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  *   counted automatics), one per act on its first state-changing call (`ExpiryTotalsQuery`, Issue #1476).
  * @property tailExpiryActs Expiry acts of stalled tails on the loop tick (row C2).
  * @property requestExpiryActs Expiry acts at the top of another train's request (row C3).
+ * @property stationTrackUses The planned stops made, in stand order (Issue #1590); empty without a timetable.
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEndSummary(
@@ -94,8 +95,28 @@ data class RunEndSummary(
 	val refusedEntriesAtRunEnd: List<RefusedEntry> = emptyList(),
 	val wholeHoldingExpiryActs: Int = 0,
 	val tailExpiryActs: Int = 0,
-	val requestExpiryActs: Int = 0
+	val requestExpiryActs: Int = 0,
+	val stationTrackUses: List<StationTrackUse> = emptyList()
 )
+
+/**
+ * One planned stop of a run (Issue #1590): the train, its planned station track and the one it stood on.
+ *
+ * @property number the train's running number in its timetable
+ * @property trainId the run-local train name
+ * @property plannedTrack the planned station track
+ * @property usedTrack the station track the train stood on
+ * @since Issue #1590 (Goal 9B SP13.2)
+ */
+data class StationTrackUse(
+	val number: Int,
+	val trainId: String,
+	val plannedTrack: String,
+	val usedTrack: String
+) {
+	/** Whether the train stood on another track than its planned one: a deviation. */
+	val isDeviation: Boolean get() = usedTrack != plannedTrack
+}
 
 /**
  * The deadlock watchdog's report as data (Issue #1304; Goal 9B SP7 demand 4).
