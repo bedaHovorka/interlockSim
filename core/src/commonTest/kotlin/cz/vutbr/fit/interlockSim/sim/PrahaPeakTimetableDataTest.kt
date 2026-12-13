@@ -19,11 +19,11 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.Category
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.Kind
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.PlannedTrain
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable.TimeBasis
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.Category
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.Kind
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.PlannedTrain
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.TimeBasis
 import org.koin.core.component.get
 import kotlin.test.Test
 
@@ -46,13 +46,19 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 		/** Real terminating trains in the list, modelled as through trains (the document's share: 14 of 24). */
 		const val TURNAROUNDS: Int = 14
 
-		const val SECONDS_PER_MINUTE: Double = 60.0
-
 		/** PID booklet 221, weekday 07:00-08:00: departures from Praha hl.n. southbound (S9 and the :46 R49). */
 		val PID_SOUTHBOUND_DEPARTURES: List<Int> = listOf(1, 21, 31, 46, 51)
 
 		/** PID booklet 221, weekday 07:00-08:00: arrivals at Praha hl.n. from Vršovice. */
 		val PID_ARRIVALS_FROM_VRSOVICE: List<Int> = listOf(5, 25, 38, 40, 55)
+
+		/** The revision the train list below carries (Issue #1590). */
+		const val PINNED_REVISION: Int = 1
+
+		/** Polynomial fingerprint of the rendered train list of [PINNED_REVISION]. */
+		const val REVISION_FINGERPRINT: Long = 1_055_273_634L
+		const val FINGERPRINT_BASE: Long = 131L
+		const val FINGERPRINT_MODULUS: Long = 2_147_483_647L
 	}
 
 	private val trains: List<PlannedTrain> = PrahaPeakTimetable.trains
@@ -151,7 +157,7 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 
 	@Test
 	fun everyReuseOfAPlannedTrackLeavesTheMinimumGap() {
-		val gap = PrahaPeakTimetable.MIN_TRACK_REUSE_GAP_MINUTES * SECONDS_PER_MINUTE
+		val gap = PrahaPeakTimetable.MIN_TRACK_REUSE_GAP_MINUTES * PrahaPeakTimetable.SECONDS_PER_MINUTE
 		val tooClose =
 			trains.groupBy { it.plannedTrack }.flatMap { (track, onTrack) ->
 				val sorted = onTrack.sortedBy { it.arrivalSecond }
@@ -183,19 +189,17 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 
 	@Test
 	fun dwellTimesFollowTheDocumentedRangesAndTheTurnaroundShareIsTheDocumentedOne() {
-		fun minutes(train: PlannedTrain): Double = train.dwellSeconds / SECONDS_PER_MINUTE
-
 		val outOfRange =
 			trains.filterNot { train ->
 				when {
-					train.kind == Kind.TURNAROUND -> minutes(train) in 15.0..60.0
-					train.category == Category.OS_SP -> minutes(train) in 1.0..3.0
-					else -> minutes(train) in 3.0..10.0
+					train.kind == Kind.TURNAROUND -> train.dwellMinutes in 15..60
+					train.category == Category.OS_SP -> train.dwellMinutes in 1..3
+					else -> train.dwellMinutes in 3..10
 				}
 			}
 		assertThat(
 			outOfRange.map {
-				"${label(it)} dwell ${minutes(it)} min"
+				"${label(it)} dwell ${it.dwellMinutes} min"
 			},
 			name = "dwell times outside the ranges"
 		).isEmpty()
@@ -224,5 +228,19 @@ class PrahaPeakTimetableDataTest : CommonKoinTestBase() {
 		).isEqualTo(
 			trains.map { it.entry to it.exit }.sortedWith(compareBy({ it.first }, { it.second }))
 		)
+	}
+
+	/**
+	 * The revision pin of Issue #1590: [PrahaPeakTimetable.REVISION] names the content of the train list.
+	 * A change to any train changes [REVISION_FINGERPRINT]; whoever changes the list bumps the revision
+	 * and the fingerprint together, so a run record that names the revision names one train list.
+	 */
+	@Test
+	fun theRevisionConstantNamesTheTrainList() {
+		val rendered = trains.joinToString(separator = ";")
+		val fingerprint = rendered.fold(0L) { acc, c -> (acc * FINGERPRINT_BASE + c.code) % FINGERPRINT_MODULUS }
+
+		assertThat(PrahaPeakTimetable.REVISION, name = "timetable revision").isEqualTo(PINNED_REVISION)
+		assertThat(fingerprint, name = "fingerprint of revision $PINNED_REVISION").isEqualTo(REVISION_FINGERPRINT)
 	}
 }
