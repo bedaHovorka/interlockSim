@@ -69,7 +69,7 @@ class StartAgainTest : IntegrationKoinTestBase() {
 		assertThat(secondRuntime, name = "runtime of Start again").isNotSameInstanceAs(firstRuntime)
 		assertThat((second.mainProcess as ShuntingLoop).getLatestObservation().tick, name = "ticks of the run")
 			.isGreaterThan(0L)
-		assertThat(controller.lastRunFailure).isNull()
+		assertThat(controller.lastRunEnd?.failure).isNull()
 		assertThat(starts.canStartAgain(second, running = false), name = "after the second run stopped").isTrue()
 		first.close()
 		second.close()

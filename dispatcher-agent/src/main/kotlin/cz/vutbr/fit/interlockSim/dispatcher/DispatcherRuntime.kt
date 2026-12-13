@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.withRoutingThread
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.koin.core.scope.Scope
+import java.awt.EventQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -48,9 +50,9 @@ import java.util.concurrent.atomic.AtomicReference
  *   `endRunByWatchdog` with [WatchdogStopCause.DISPATCHER_FAILURE_BOUND]), never by a cross-thread stop. While the
  *   run is paused no control step runs, so the end waits for the resume.
  * - **Barrier** (the lock-stepped rule-based arm): the control step waits in [awaitControlStep]. Whenever the
- *   driver thread ends, cannot start, or the runtime stops, the barrier opens for the rest of the run, so a dead
- *   driver never leaves the simulation thread waiting in it; a control step of a runtime that was never started
- *   fails at once instead of waiting for a thread that does not exist.
+ *   driver thread ends, or the runtime stops, the barrier opens for the rest of the run, so a dead driver never
+ *   leaves the simulation thread waiting in it; a control step of a runtime that was never started fails at once
+ *   instead of waiting for a thread that does not exist.
  *
  * Bound `scoped` per simulation context in `dispatcherAgentModule`, never `single` (#1317), with an `onClose` that
  * stops it as a backstop. The wiring layer creates it eagerly and publishes it; hosts read it with
@@ -79,6 +81,18 @@ class DispatcherRuntime(
 
 	@Volatile
 	private var active = false
+
+	@Volatile
+	private var driverThread: Thread? = null
+
+	@Volatile
+	private var joinTimeoutBacking: Double? = null
+
+	/**
+	 * The join bound in seconds when the last [join] timed out (Issue #1586), else `null`: the run JSON records it as
+	 * `dispatcherJoinTimeoutSeconds`, a detail of the end cause that never replaces it.
+	 */
+	val joinTimeoutSeconds: Double? get() = joinTimeoutBacking
 
 	/** Whether the dispatcher thread should keep cycling: from [start] to [stop]. The driver loop polls it. */
 	val isActive: Boolean get() = active
@@ -114,11 +128,6 @@ class DispatcherRuntime(
 	/**
 	 * Starts the dispatcher thread, if a driver action is installed and no [stop] came first.
 	 *
-	 * A driver thread that cannot be built or started fails safe, like a driver that ended before its first cycle:
-	 * the failure is logged at ERROR, the runtime takes the stopped state ([stop]'s flag-down and the routing
-	 * run's end) and the barrier opens for good, so no later [awaitControlStep] waits. The failed start is not
-	 * rethrown, and the start is consumed all the same: a second start still throws.
-	 *
 	 * @throws IllegalStateException on a second start: one context runs once (owner ruling R43).
 	 */
 	fun start() {
@@ -134,14 +143,17 @@ class DispatcherRuntime(
 				active = true
 				installed
 			}
+		val thread = threadFactory(DRIVER_THREAD_NAME, Runnable { runDriver(action) })
+		driverThread = thread
 		try {
-			threadFactory(DRIVER_THREAD_NAME, Runnable { runDriver(action) }).start()
+			thread.start()
 		} catch (
 			@Suppress("TooGenericExceptionCaught") e: Throwable
 		) {
 			// The thread never reaches its first cycle (Issue #847 R4-2: never die silently). Fail safe like
 			// `stop()` (the flags, the routing run's end) and like a driver that ended at once (the barrier opens
-			// for good): no later control step waits forever, the run goes on without a dispatcher.
+			// for good): no later control step waits forever, the run goes on without a dispatcher. `join` still
+			// returns at once: the field above holds a thread that was never started.
 			synchronized(lock) {
 				stopped = true
 				active = false
@@ -150,6 +162,31 @@ class DispatcherRuntime(
 			openBarrier()
 			logger.error(e) { "The dispatcher thread could not start: the run goes on without a dispatcher" }
 		}
+	}
+
+	/**
+	 * Waits until the dispatcher thread has ended, at most [boundSeconds] (Issue #1586): every run end joins it after
+	 * [stop], before the run JSON is written and before the context's Koin scope closes. Returns at once when no thread
+	 * was started. A join that times out is logged at WARN and kept as [joinTimeoutSeconds]; the leaked thread can post
+	 * nothing into a later run (the run identity of #1585).
+	 *
+	 * @return `true` when the thread has ended (or never ran), `false` on a time-out.
+	 * @throws IllegalStateException on the EDT: a join there would freeze the GUI.
+	 * @throws IllegalArgumentException for a negative or infinite [boundSeconds].
+	 */
+	fun join(boundSeconds: Double): Boolean {
+		require(boundSeconds >= 0.0 && boundSeconds.isFinite()) { "The join bound must be >= 0 and finite: $boundSeconds" }
+		check(!EventQueue.isDispatchThread()) { "The dispatcher thread is never joined on the EDT" }
+		val thread = driverThread ?: return true
+		if (thread === Thread.currentThread()) return true
+		thread.join((boundSeconds * MILLIS_PER_SECOND).toLong().coerceAtLeast(1L))
+		if (!thread.isAlive) return true
+		joinTimeoutBacking = boundSeconds
+		logger.warn {
+			"The dispatcher thread did not end within $boundSeconds s of its stop; the run is recorded with the " +
+				"time-out and the thread is left behind"
+		}
+		return false
 	}
 
 	/**
@@ -194,14 +231,7 @@ class DispatcherRuntime(
 	 * control step ([endRunIfFailureBoundReached]).
 	 */
 	fun reportFailureBound(failure: Throwable) {
-		if (!failureBound.compareAndSet(null, failure)) {
-			// The losing report stays visible: each thread keeps its own bound log line, and the documented
-			// first-writer-wins contract keeps only the first report for the run's end.
-			logger.debug(failure) {
-				"first-writer-wins: losing failure-bound report dropped on ${Thread.currentThread().name}"
-			}
-			return
-		}
+		if (!failureBound.compareAndSet(null, failure)) return
 		logger.error(failure) {
 			"The dispatcher failure bound was reached on ${Thread.currentThread().name}: the run is ended at its next " +
 				"control step"
@@ -263,6 +293,8 @@ class DispatcherRuntime(
 		 */
 		const val FAILURE_BOUND: Int = 10
 
+		private const val MILLIS_PER_SECOND = 1000.0
+
 		/** Permits that keep the barrier open for the rest of a run: far more than a run has control steps. */
 		private const val BARRIER_OPEN_PERMITS = Int.MAX_VALUE / 2
 
@@ -275,10 +307,13 @@ class DispatcherRuntime(
 
 /**
  * Runs [run] with [runtime]'s dispatcher thread around it (Issue #1585): [DispatcherRuntime.start] before, and
- * [DispatcherRuntime.stop] in a `finally` after, for every way the run ends. A `null` runtime runs [run] alone.
+ * [DispatcherRuntime.stop] then the bounded [DispatcherRuntime.join] (Issue #1586, at most [joinBoundSeconds], the run
+ * watchdog's grace period by default) in a `finally` after, for every way the run ends. A `null` runtime runs [run]
+ * alone.
  */
 inline fun <T> runWithDispatcher(
 	runtime: DispatcherRuntime?,
+	joinBoundSeconds: Double = WatchdogSettings.DEFAULT_GRACE_SECONDS,
 	run: () -> T
 ): T {
 	runtime?.start()
@@ -286,6 +321,7 @@ inline fun <T> runWithDispatcher(
 		return run()
 	} finally {
 		runtime?.stop()
+		runtime?.join(joinBoundSeconds)
 	}
 }
 

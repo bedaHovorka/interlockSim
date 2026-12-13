@@ -287,6 +287,26 @@ open class DefaultSimulationContext(
 	/** The simulated time at which [endRunByWatchdog] ended the current run; meaningful with [watchdogStop]. */
 	private var watchdogStopTime: Double = Double.NaN
 
+	/**
+	 * The one end cause of this context's run (Issue #1586, closing #1549): first writer wins. One context runs once
+	 * (owner ruling R43), so the run owner reads it before and after [run]; a second [run] of the same context (tests)
+	 * starts on a fresh value, and a run owner that needs the value before the run starts takes it from
+	 * [prepareRunEnd]. Its writers: the user stop of a run owner (before it interrupts the run), the process
+	 * failure ([stopOnProcessFailure]) and the run watchdog ([endRunByWatchdog]), whose guards decide by it -- kDisco's
+	 * own stop flag is set by a user stop and a process failure alike --, the graceful [stop] during a run, and the
+	 * return of [run] itself.
+	 */
+	val runEnd: FirstRunEnd get() = runEnds.current
+
+	/** The [runEnd] of each run (Issue #1586): a fresh one per run, or the one [prepareRunEnd] handed out. */
+	private val runEnds = RunEndSlot()
+
+	/**
+	 * A fresh end cause for the next [run] (Issue #1586), which that run records into: a run owner calls it before it
+	 * starts the run's thread, so its user stop writes into the run's own value even before [run] was entered.
+	 */
+	fun prepareRunEnd(): FirstRunEnd = runEnds.prepare()
+
 	/** The progress the current run publishes for its engine-liveness guard (Issue #1485); `null` outside a run. */
 	private var runHeartbeat: RunHeartbeat? = null
 
@@ -1381,6 +1401,10 @@ open class DefaultSimulationContext(
 		// kernel is still set and its thread may still execute inside this context's processes. A second run would
 		// share them across two threads, which breaks the engine's one-thread rule. A normal run end clears it.
 		requireNoRunInProgress(simulation)
+		runEnds.recordRun { runOnce(controller) }
+	}
+
+	private fun runOnce(controller: SimulationController) {
 		// Store the active controller so requestPause() can delegate to it.
 		currentController = controller
 
@@ -1608,11 +1632,11 @@ open class DefaultSimulationContext(
 	 * main one included, so no second path can race it.
 	 *
 	 * kDisco's process control ([isProcessControl]) and a thread interrupt (a GUI stop) are not failures. The
-	 * recording happens only while no stop has been requested yet (PR #1419): a graceful stop ([stop], with
-	 * the process terminations that follow it) can surface a plain failure during its unwind, and that failure
-	 * is the consequence of the stop that was asked for. It is logged at WARN and not recorded. The check and the
-	 * record are not one atomic step against a stop from another thread (the GUI stop): when the stop wins, the
-	 * run ends as stopped and the failure is only in the log; when the failure wins, the run ends as failed.
+	 * failure is recorded only as the run's first end cause ([runEnd], Issue #1586; PR #1419): a graceful stop
+	 * ([stop], with the process terminations that follow it) can surface a plain failure during its unwind, and
+	 * that failure is the consequence of the stop that was asked for; a user stop writes its cause before it
+	 * interrupts the run. Such a failure is logged at WARN and not recorded. The check and the record are one atomic
+	 * step, also against a user stop from another thread: whichever was first decides how the run ended.
 	 * On a record, the end-time marker and a [ShuntingLoop]
 	 * main process's liveness flag are cleared before the kernel itself is stopped: an end time announced
 	 * before the failure is revoked (Issue #1304), and by the time [run] throws, the async dispatcher driver's
@@ -1623,20 +1647,20 @@ open class DefaultSimulationContext(
 		failure: Throwable
 	) {
 		if (isProcessControl(failure) || failure.isPlatformInterrupt()) return
-		val stopRequested = simulation?.isStopRequested()
-		if (stopRequested != false) {
+		val sim = simulation
+		val main = mainProcess
+		val recorded = sim?.let { processFailureOf(process, failure, main) }
+		// Issue #1586: the check and the record are one atomic step -- the first cause of the run wins.
+		if (recorded == null || !runEnd.record(HostRunEnd.ended(recorded))) {
 			// Not recorded, but not silent: a registered listener counts as handling the failure, so
 			// kDisco no longer hands it to the uncaught-exception handler that used to print it.
 			logger.warn {
-				val during = if (stopRequested == null) "after the run ended" else "during a requested stop"
+				val during = if (sim == null) "after the run ended" else "after the run's end cause ${runEnd.value}"
 				"Simulation process ${ProcessFailedException.processNameOf(process)} failed $during with " +
 					"${failure::class.simpleName}: ${failure.message}; not recorded"
 			}
 			return
 		}
-		val main = mainProcess
-		val recorded =
-			if (process === main) MainProcessFailedException(failure, main) else ProcessFailedException(failure, process)
 		processFailure = recorded
 		logger.error(failure) {
 			"Simulation process ${recorded.processFailure.processName} failed at t=${recorded.time}; ending the run"
@@ -1663,13 +1687,14 @@ open class DefaultSimulationContext(
 	 * [WatchdogStopException][cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException] of [cause], unless
 	 * a process failure was recorded, which wins.
 	 *
-	 * Ignored before and after a run, and once a stop was already requested in it: the run is ending anyway.
+	 * Ignored before and after a run, and once the run has an end cause ([runEnd], Issue #1586: a user stop, a
+	 * process failure, a graceful stop): the run is ending anyway.
 	 * [run] itself calls it for trigger 1 (Issue #1485 PR B) on the same thread, after the engine-liveness guard
 	 * cancelled the kernel and the kernel returned; the kernel stop is then a no-op.
 	 */
 	override fun endRunByWatchdog(cause: WatchdogStopCause) {
 		val sim = simulation ?: return
-		if (sim.isStopRequested() || watchdogStop != null) return
+		if (watchdogStop != null || !runEnd.record(HostRunEnd.ended(WatchdogStopException.of(cause, sim.time())))) return
 		watchdogStop = cause
 		watchdogStopTime = sim.time()
 		logger.warn { "The run watchdog ends the run at t=$watchdogStopTime: $cause" }
@@ -1794,6 +1819,9 @@ open class DefaultSimulationContext(
 	 * terminations fail. Collects all exceptions and throws them after cleanup is complete.
 	 */
 	override fun stop() {
+		// Issue #1586: a graceful stop during a run is the run ending on its own; a failure its unwind surfaces is
+		// not recorded (the first cause of the run wins). Before or after a run it writes nothing.
+		if (simulation != null) runEnd.record(HostRunEnd.ended(null))
 		simulation?.stop() // Signal kdisco-engine event loop to exit
 		requireSimulationNotNull(mainProcess) { "Main process must be initialized before stopping simulation" }
 		// Issue #1032 review follow-up (PR #1071): clear the dispatcher-agent liveness flag
@@ -2186,3 +2214,11 @@ private fun requireNoRunInProgress(previousKernel: Simulation?) {
 		"A previous run of this context is still executing (abandoned by the run watchdog); reload the network"
 	}
 }
+
+/** The recorded failure of [process] (Issue #1112): [MainProcessFailedException] for the [main] process. */
+private fun processFailureOf(
+	process: Process,
+	failure: Throwable,
+	main: LoopProcess?
+): ProcessFailedException =
+	if (process === main) MainProcessFailedException(failure, main) else ProcessFailedException(failure, process)

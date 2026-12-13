@@ -20,7 +20,11 @@ and never runs in CI.
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
 `prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`) recorded in its
+<<<<<<< HEAD
 run JSON (the stream since schema 22; the running schema is 43 (bumped for the dispatcher identity row; the join renumbers), and a recording of another schema is refused), with no
+=======
+run JSON (the stream since schema 22; the running schema is 44 (the chain-Y join renumbered the provisional chain-X numbers), and a recording of another schema is refused), with no
+>>>>>>> 607bce4bf (Join the dispatcher thread and record one end cause on stop (#1586))
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The effective
@@ -110,8 +114,9 @@ modes (#1421); it polls only in simulation mode and is cleared in editing mode. 
 `runRecord()`, all cross-thread safe, from a
 `SwingWorker` driven by a `javax.swing.Timer`, never simulation-thread objects. `stop(manual)` at STOPPED,
 after any stop (natural or manual), makes that final poll, which reads the record (set at
-`RunEnded`) for the stall and the end cause. A manual stop reports STOPPED before the simulation thread
-delivers `RunEnded`, so a final poll without a record re-reads it from a one-shot timer (10 × 100 ms). With
+`RunEnded`) for the stall and the end cause. Since #1586 the monitor thread publishes STOPPED only after the
+simulation thread ended (and joined the dispatcher thread), so `RunEnded` has come for every run that returned; a
+final poll without a record (an abandoned run) still re-reads it from a one-shot timer (10 × 100 ms). With
 no record after that, the end cause reads "stopped manually" after a manual stop and "–" otherwise (#1326). With `MetricGroup.TRAIN_WAIT` off, Queued, Blocked and
 Open contentions show "–" (not measured).
 

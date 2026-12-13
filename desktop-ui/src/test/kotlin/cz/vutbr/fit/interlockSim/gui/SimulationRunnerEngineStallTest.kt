@@ -153,10 +153,10 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			controller.start(context)
 			assertThat(stopped.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run ended").isTrue()
 
-			assertThat(controller.lastRunFailure is EngineStalledException, name = "failure ${controller.lastRunFailure}")
-				.isTrue()
-			assertThat(controller.lastRunAbandonedAt, name = "a returned run is not abandoned").isNull()
-			wiring.finishRun(RunEndCause.ENGINE_STALLED, null, controller.lastRunAbandonedAt)
+			val end = controller.lastRunEnd
+			assertThat(end?.failure is EngineStalledException, name = "failure ${end?.failure}").isTrue()
+			assertThat(end?.abandonedAt, name = "a returned run is not abandoned").isNull()
+			wiring.finishRun(RunEndCause.ENGINE_STALLED, null, end?.abandonedAt)
 		} finally {
 			controller.stop()
 			wiring.stopDashboard(manual = false)
@@ -196,9 +196,9 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 		try {
 			controller.start(context)
 			assertThat(stopped.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run ended").isTrue()
-			val failure = controller.lastRunFailure
+			val failure = controller.lastRunEnd?.failure
 			assertThat(failure is EngineStalledException, name = "failure $failure").isTrue()
-			assertThat(controller.lastRunAbandonedAt, name = "the published abandon time")
+			assertThat(controller.lastRunEnd?.abandonedAt, name = "the published abandon time")
 				.isEqualTo((failure as EngineStalledException).simTime)
 		} finally {
 			controller.stop()

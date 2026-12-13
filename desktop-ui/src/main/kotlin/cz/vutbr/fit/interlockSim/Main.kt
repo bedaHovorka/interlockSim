@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.isProcessControl
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
+import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.di.guiModule
 import cz.vutbr.fit.interlockSim.di.interlockSimModule
 import cz.vutbr.fit.interlockSim.di.windowLayoutModule
@@ -156,7 +157,7 @@ class Main {
 		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { }
 		context.addReportTypes(*ReportType.values())
 		return try {
-			runWithDispatcher(context.scope.dispatcherRuntimeOrNull()) { context.run() }
+			runWithDispatcher(context.scope.dispatcherRuntimeOrNull(), joinBoundOf(context)) { context.run() }
 			RunOutcome.COMPLETED
 		} catch (e: EngineStalledException) {
 			logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
@@ -302,10 +303,12 @@ class Main {
 		requestedEndTime: Double?,
 		name: String
 	): RunOutcome {
-		val earlyEnd =
+		val runtime = context.scope.dispatcherRuntimeOrNull()
+		val thrownEnd =
 			try {
-				// Issue #1585: the dispatcher thread starts before the run and stops in a finally after it.
-				runWithDispatcher(context.scope.dispatcherRuntimeOrNull()) { context.run(controller) }
+				// Issue #1585: the dispatcher thread starts before the run and stops in a finally after it; Issue
+				// #1586: that finally also joins it, bounded, before the run JSON is written and the scope closes.
+				runWithDispatcher(runtime, joinBoundOf(context)) { context.run(controller) }
 				null
 			} catch (e: ProcessFailedException) {
 				logger.error(e) {
@@ -347,6 +350,8 @@ class Main {
 				}
 				RunFailureEnd.of(runFailure)
 			}
+		// Issue #1586: the run's one end cause decides; the classification above only builds the failure it holds.
+		val earlyEnd = thrownEnd?.let { recordedEndOf(context) ?: it }
 		reporter.printSummary()
 		// Issue #676 / #1306 (Goal 6 SP5, SP8): the run record and its performance row, the same two
 		// lines the native CLI prints after its summary.
@@ -397,10 +402,31 @@ class Main {
 			context.scope,
 			earlyEnd?.cause ?: outcome.toRunEndCause(),
 			name,
-			earlyEnd?.processFailure
+			earlyEnd?.processFailure,
+			runtime?.joinTimeoutSeconds
 		)
 		return outcome
 	}
+
+	/**
+	 * The end of a run that threw, from its one recorded end cause (`DefaultSimulationContext.runEnd`, Issue #1586):
+	 * [RunFailureEnd.of] its failure, or `null` when the context recorded none (the caller keeps its own
+	 * classification of what the run threw).
+	 */
+	private fun recordedEndOf(context: SimulationContext): RunFailureEnd? =
+		(context as? DefaultSimulationContext)
+			?.runEnd
+			?.value
+			?.failure
+			?.let { RunFailureEnd.of(it) }
+
+	/**
+	 * The bound of the join of the dispatcher thread at a headless run's end (Issue #1586): the run watchdog's grace
+	 * period of the run's settings, [WatchdogSettings.DEFAULT_GRACE_SECONDS] for a context without them.
+	 */
+	private fun joinBoundOf(context: SimulationContext): Double =
+		(context as? DefaultSimulationContext)?.runHarnessSettings?.watchdog?.graceSeconds
+			?: WatchdogSettings.DEFAULT_GRACE_SECONDS
 
 	/**
 	 * The `replay <run.json>` mode (Issue #1482): replays the command stream of a recorded LLM run with no dispatcher
