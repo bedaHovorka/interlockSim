@@ -233,10 +233,15 @@ Since the second PR of #1590 a planned train also has a **planned stop** (`Plann
 dispatcher command): its front stands on the first station track whose far signal it reaches, whatever the signal shows,
 until the ready second, max(planned departure, stand + minimum dwell); no route is set beyond that departure signal before
 then (`BlockInputObservation.ownerAwaitsPlannedDeparture`; a request is refused with `TRAIN_DWELLING`), and the dwell is
-outside both stall horizons, which start at the ready second. The control arm routes a train to its planned station track
+outside both stall horizons, which start at the ready second. The refusal also covers a request for the train's own exit
+InOut and an end-to-end request: `RouteRequestAdmission.dwellingRefusal` runs before the scope and target filters of
+`RequestRouteTool` and `ActionValidator`, which skip exactly those shapes. The wait of a train for its own exit
+(`BlockInputObservation.destinationWaitSeconds`) is not measured during the dwell, so that clock starts at the ready
+second too. The control arm routes a train to its planned station track
 when that is free and switch-legal (`ReservationTargetPolicy.pick`, `BlockInputObservation.plannedVia`), else to another
 free legal track in the old order; the run JSON (schema 25) lists per train the planned and the used track
-(`stationTrackUses`) and counts the deviations (`stationTrackDeviations`). The examples are `prahaHlavniNadraziPeak` and
+(`stationTrackUses`) and counts the deviations (`stationTrackDeviations`); both are figures that a replay compares
+(`ReplayOutcome.figuresOf`). The examples are `prahaHlavniNadraziPeak` and
 `prahaHlavniNadraziPeakAI` (seed = the normal disturbance of that seed); the idle bound of the AI example is
 `IdleWorkWatchdog.boundFor` of the longest planned dwell, 1500 s. The control-arm golden on the peak is #1591.
 

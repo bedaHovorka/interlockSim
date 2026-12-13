@@ -231,6 +231,21 @@ class ActionValidatorRouteScopeTest {
 			assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_DWELLING)
 		}
 
+		/**
+		 * The dwell gate is not part of the next-section rule that [inertWithoutInOutNames] shows inert: it needs
+		 * no InOut names, because it compares no target with a Signal, so it holds when the validator has none.
+		 */
+		@Test
+		@DisplayName("a dwelling train is refused TRAIN_DWELLING even without InOut names")
+		fun dwellingTrainIsRefusedWithoutInOutNames() {
+			val action = DispatchAction.RequestRoute("T1", "A", "C", RouteScope.Section)
+
+			val verdict = validator.validate(action, observationOfDwellingTrain())
+
+			assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+			assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_DWELLING)
+		}
+
 		@Test
 		@DisplayName("a section-scoped InOut target from a dwelling train is TRAIN_DWELLING, not skipped")
 		fun sectionInOutTargetOfADwellingTrainIsRefused() {

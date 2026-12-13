@@ -247,10 +247,7 @@ object RouteRequestAdmission {
 		from: String,
 		to: String
 	): TargetRefusal? {
-		val matching =
-			(inner + outer).filter {
-				it.ownerTrainId == trainId && it.towardSemaphoreName == from && it.candidateTargets.isNotEmpty()
-			}
+		val matching = (inner + outer).filter { it.isInputOf(trainId, from) }
 		if (matching.isEmpty()) return null
 		// Verdict 1a scans the already-filtered matches; the standalone dwell entry scans the raw lists once.
 		matching.firstOrNull { it.ownerAwaitsPlannedDeparture }?.let { dwelling ->
@@ -314,12 +311,18 @@ object RouteRequestAdmission {
 		to: String
 	): TargetRefusal? =
 		(inner.asSequence() + outer.asSequence())
-			.firstOrNull { input ->
-				input.ownerTrainId == trainId &&
-					input.towardSemaphoreName == from &&
-					input.candidateTargets.isNotEmpty() &&
-					input.ownerAwaitsPlannedDeparture
-			}?.let { dwellingRefusal(it, trainId, from, to) }
+			.firstOrNull { it.isInputOf(trainId, from) && it.ownerAwaitsPlannedDeparture }
+			?.let { dwellingRefusal(it, trainId, from, to) }
+
+	/**
+	 * Whether this input is one the rule reads for [trainId] at [from]: owned by the train, facing that signal, with
+	 * a candidate list (an empty list means no comparison is possible). The one definition of "the input of this
+	 * train facing `from`", shared by [admits] and [dwellingRefusal] so the two cannot drift.
+	 */
+	private fun BlockInputObservation.isInputOf(
+		trainId: String,
+		from: String
+	): Boolean = ownerTrainId == trainId && towardSemaphoreName == from && candidateTargets.isNotEmpty()
 
 	/**
 	 * The `TRAIN_DWELLING` refusal (Issue #1590; ruling decision 6): [trainId] still awaits its planned departure
