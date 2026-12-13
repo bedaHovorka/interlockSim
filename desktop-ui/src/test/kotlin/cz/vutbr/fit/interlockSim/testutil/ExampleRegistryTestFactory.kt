@@ -49,11 +49,16 @@ fun createExampleContext(
 		member.isAccessible = true
 		return member.invoke(registry, contextFactory, args) as DefaultSimulationContext
 	}
-	// Issue #1590: the Praha peak factories are extensions of ExampleRegistry in their own file (LargeClass).
+	// Issues #1590, #1642: the Praha timetable factories are extensions of ExampleRegistry in their own files
+	// (LargeClass).
 	val extension =
-		Class
-			.forName(PRAHA_PEAK_EXAMPLES_CLASS)
-			.getDeclaredMethod(factoryMethod, ExampleRegistry::class.java, *FACTORY_PARAMETERS)
+		PRAHA_EXAMPLES_CLASSES
+			.map { Class.forName(it) }
+			.flatMap { it.declaredMethods.asList() }
+			.single {
+				it.name == factoryMethod &&
+					it.parameterTypes.contentEquals(arrayOf(ExampleRegistry::class.java, *FACTORY_PARAMETERS))
+			}
 	extension.isAccessible = true
 	return extension.invoke(null, registry, contextFactory, args) as DefaultSimulationContext
 }
@@ -61,7 +66,8 @@ fun createExampleContext(
 private val FACTORY_PARAMETERS: Array<Class<*>> =
 	arrayOf(SimulationContextFactory::class.java, Array<String>::class.java)
 
-private const val PRAHA_PEAK_EXAMPLES_CLASS = "cz.vutbr.fit.interlockSim.PrahaPeakExamplesKt"
+private val PRAHA_EXAMPLES_CLASSES =
+	listOf("cz.vutbr.fit.interlockSim.PrahaPeakExamplesKt", "cz.vutbr.fit.interlockSim.PrahaLateBunchedExamplesKt")
 
 /**
  * Builds the [DefaultSimulationContext] an example would run on by resolving [exampleName] through
