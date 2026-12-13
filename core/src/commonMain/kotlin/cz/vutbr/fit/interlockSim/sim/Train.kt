@@ -402,6 +402,48 @@ class Train :
 		}
 
 		/**
+		 * The planned stop of Issue #1590 (traffic-simulation-expert ruling, decision 7): when this is the [Front],
+		 * the train has a planned stop not yet made, the front is leaving a station track ([PlannedStop.stationTracks])
+		 * and [where] is a signal of that track, the train comes to a stand here, whatever the signal shows and before
+		 * the path is checked. It records the used track and the stand second, and stands until the ready second,
+		 * max(planned departure, stand + minimum dwell), through the existing [StationDwellProcess] and the
+		 * [isStationDwelling] flag. Then the wait bookkeeping starts over, so both stall horizons count from the ready
+		 * second. A train without a planned stop takes no branch.
+		 *
+		 * @return `true` when the train stood (the caller queries its path afresh).
+		 */
+		private suspend fun standForPlannedStop(where: DynamicPathSeparator): Boolean {
+			val stop = plannedStop ?: return false
+			if (!isFront || plannedStopState != PlannedStopState.PENDING) return false
+			val track = stop.stationTracks[current ?: return false] ?: return false
+			if (track.signals.none { it === where }) return false
+			engine.cancelAccelerating()
+			this@Train.stop()
+			// The commanded dwell of holdAtStation and the planned dwell exclude each other through the flag.
+			if (stationDwelling) waitUntil { !stationDwelling }
+			val stand = time()
+			val ready = maxOf(stop.plannedDepartureSecond, stand + stop.minimumDwellSeconds)
+			usedStationTrack = track.name
+			plannedReadySecond = ready
+			plannedStopState = PlannedStopState.DWELLING
+			emitTrainJourneyEvent(
+				TrainJourneyEvent.StoodOnStationTrack(this@Train.name, stop.number, stop.plannedTrack, track.name, stand)
+			)
+			logger.info {
+				"Train $number: planned stop on station track ${track.name} (planned ${stop.plannedTrack}) " +
+					"at $stand s; ready to depart at $ready s"
+			}
+			if (ready > stand) {
+				stationDwelling = true
+				Process.activate(StationDwellProcess(ready - stand))
+				waitUntil { !stationDwelling }
+			}
+			plannedStopState = PlannedStopState.DONE
+			resetOwnershipConflictWait()
+			return true
+		}
+
+		/**
 		 * Clears the wait bookkeeping, so a later stall is measured from its own beginning.
 		 */
 		private fun resetOwnershipConflictWait() {
@@ -601,6 +643,11 @@ class Train :
 					if (isFront) emitTrainJourneyEvent(TrainJourneyEvent.Exited(this@Train.name, where.name, time()))
 					break
 				}
+
+				// Issue #1590: the planned stop comes before the path query, so a dwell never sits in
+				// waitForPathOrReportStall and both stall horizons start at the ready second. The path
+				// carried from before the stand is stale after it and is queried again.
+				if (standForPlannedStop(where)) carriedPathResult = null
 
 				/**
 				 * PathResult Pattern Matching (Issue #291, PR #358)
@@ -2243,10 +2290,45 @@ class Train :
 		get() = getVelocity() == 0.0
 
 	/**
-	 * Backing flag for [isStationDwelling]; set by [holdAtStation] and cleared by
-	 * [StationDwellProcess] when the dwell expires.
+	 * Backing flag for [isStationDwelling]; set by [holdAtStation] and by a planned stop (Issue #1590) and cleared
+	 * by [StationDwellProcess] when the dwell expires.
 	 */
 	private var stationDwelling: Boolean = false
+
+	/**
+	 * The planned stop of this train (Issue #1590): `ShuntingLoop` sets it when it queues a planned train; `null`
+	 * (every other train) takes no planned-stop branch.
+	 */
+	internal var plannedStop: PlannedStop? = null
+
+	/** Where this train is in its [plannedStop]. */
+	private var plannedStopState: PlannedStopState = PlannedStopState.PENDING
+
+	/** The station track this train stood on for its [plannedStop]; `null` before it stood (Issue #1590). */
+	var usedStationTrack: String? = null
+		private set
+
+	/**
+	 * The second this train is ready to depart from its planned stop, max(planned departure, stand + minimum dwell);
+	 * `null` before it stood (Issue #1590).
+	 */
+	var plannedReadySecond: Double? = null
+		private set
+
+	/**
+	 * Whether this train still awaits its planned departure (Issue #1590): it has a [plannedStop] it has not
+	 * stood out yet, from its queueing until the ready second. Read with a station-track input it says "no route
+	 * beyond this departure signal now" (`BlockInputObservation.ownerAwaitsPlannedDeparture`). `false` for a train
+	 * without a planned stop. Simulation thread only.
+	 */
+	val awaitsPlannedDeparture: Boolean
+		get() =
+			plannedStop != null &&
+				when (plannedStopState) {
+					PlannedStopState.PENDING -> true
+					PlannedStopState.DWELLING -> time() < checkNotNull(plannedReadySecond)
+					PlannedStopState.DONE -> false
+				}
 
 	/**
 	 * Whether a station dwell ([holdAtStation]) is currently in progress.

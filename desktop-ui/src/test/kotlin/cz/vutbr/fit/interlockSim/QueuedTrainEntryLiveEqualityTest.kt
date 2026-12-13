@@ -78,7 +78,7 @@ class QueuedTrainEntryLiveEqualityTest : KoinTestBase() {
 			when (event) {
 				is TrainJourneyEvent.Queued -> oracle += event.trainId to event.entryInOut
 				is TrainJourneyEvent.Admitted -> oracle.removeAll { it.first == event.trainId }
-				is TrainJourneyEvent.Exited -> Unit
+				is TrainJourneyEvent.Exited, is TrainJourneyEvent.StoodOnStationTrack -> Unit
 			}
 		}
 

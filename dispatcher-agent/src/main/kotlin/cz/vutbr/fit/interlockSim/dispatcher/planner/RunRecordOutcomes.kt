@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.RunStall
+import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
 import kotlinx.serialization.Serializable
 
 /**
@@ -52,6 +53,20 @@ data class RefusedEntryOutcome(
 )
 
 /**
+ * One planned stop of the run as the run JSON persists it (`RunRecord.stationTrackUses`, schema version 25,
+ * Issue #1590): the train's running number and name, its planned and its used station track.
+ *
+ * @since Issue #1590 (Goal 9B SP13.2)
+ */
+@Serializable
+data class StationTrackUseOutcome(
+	val number: Int,
+	val trainId: String,
+	val plannedTrack: String,
+	val usedTrack: String
+)
+
+/**
  * This run record as the persisted [RailwayOutcome]: every figure present, the per-kind maps keyed by
  * enum name (the [DispatcherRunSnapshot] map convention). The performance figures (Issue #1306) are
  * absent when the record has no performance row.
@@ -88,7 +103,9 @@ fun RunRecord.toRailwayOutcome(): RailwayOutcome =
 		realTimeRatio = performance?.realTimeRatio,
 		routeSearchBudgetExceeded = performance?.routeSearchBudgetExceeded?.toLong(),
 		reservePathCalls = performance?.reservePathCalls?.toLong(),
-		refusedEntriesAtRunEnd = refusedEntriesAtRunEnd.map { it.toRefusedEntryOutcome() }
+		refusedEntriesAtRunEnd = refusedEntriesAtRunEnd.map { it.toRefusedEntryOutcome() },
+		stationTrackUses = stationTrackUses.map { it.toStationTrackUseOutcome() },
+		stationTrackDeviations = stationTrackDeviations.toLong()
 	)
 
 /**
@@ -111,6 +128,9 @@ private fun <K : Enum<K>> Map<K, Int>.byName(): Map<String, Long> =
 
 private fun RefusedEntry.toRefusedEntryOutcome(): RefusedEntryOutcome =
 	RefusedEntryOutcome(trainId = trainId, inOut = inOutName, kind = kind.name, since = since)
+
+private fun StationTrackUse.toStationTrackUseOutcome(): StationTrackUseOutcome =
+	StationTrackUseOutcome(number = number, trainId = trainId, plannedTrack = plannedTrack, usedTrack = usedTrack)
 
 private fun RunStall.toStallOutcome(): StallOutcome =
 	StallOutcome(cycle = cycle, knot = knot.sorted(), persistedTicks = persistedTicks.toLong(), simTime = simTime)

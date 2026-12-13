@@ -127,6 +127,11 @@ import kotlinx.serialization.Serializable
  *   the run ended (`RunRecord.refusedEntriesAtRunEnd`, schema version 14, Issue #1457), sorted by train
  *   name; an empty list is a measured none. `null` in older files and in a run that had not ended when
  *   it was read — *not measured*.
+ * @property stationTrackUses The planned stops of the run, per train the planned and the used station track
+ *   (`RunRecord.stationTrackUses`, schema version 25, Issue #1590), in stand order; an empty list for a run without
+ *   a timetable. `null` in older files and in a run that had not ended when it was read.
+ * @property stationTrackDeviations Planned stops made on another station track than the planned one
+ *   (`RunRecord.stationTrackDeviations`, schema version 25, Issue #1590); `null` like [stationTrackUses].
  *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
@@ -161,7 +166,9 @@ data class RailwayOutcome(
 	val realTimeRatio: Double? = null,
 	val routeSearchBudgetExceeded: Long? = null,
 	val reservePathCalls: Long? = null,
-	val refusedEntriesAtRunEnd: List<RefusedEntryOutcome>? = null
+	val refusedEntriesAtRunEnd: List<RefusedEntryOutcome>? = null,
+	val stationTrackUses: List<StationTrackUseOutcome>? = null,
+	val stationTrackDeviations: Long? = null
 ) {
 	companion object {
 		/**

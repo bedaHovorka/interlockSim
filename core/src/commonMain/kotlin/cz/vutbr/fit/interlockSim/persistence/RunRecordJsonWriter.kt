@@ -145,7 +145,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 24
+	const val SCHEMA_VERSION: Int = 25
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -643,6 +643,20 @@ object RunRecordJsonWriter {
 					)
 				}
 			}
+			// Issue #1590 (schema version 25), as RunRecordOutcomes.toStationTrackUseOutcome maps it.
+			putJsonArray("stationTrackUses") {
+				record.stationTrackUses.forEach { use ->
+					add(
+						buildJsonObject {
+							put("number", use.number.toLong())
+							put("trainId", use.trainId)
+							put("plannedTrack", use.plannedTrack)
+							put("usedTrack", use.usedTrack)
+						}
+					)
+				}
+			}
+			put("stationTrackDeviations", record.stationTrackDeviations.toLong())
 		}
 
 	private fun stall(record: RunRecord): JsonElement {

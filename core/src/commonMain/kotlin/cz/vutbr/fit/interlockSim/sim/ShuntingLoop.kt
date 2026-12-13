@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.core.TrackOccupant
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
@@ -261,6 +262,12 @@ class ShuntingLoop(
 	/** The planned trains queued so far, in queue order (Issue #1590); written on the simulation thread. */
 	private val plannedEntryLog: MutableList<EnteredPlannedTrain> = mutableListOf()
 	private val innerTrackBlocks: MutableList<DynamicTrackBlock> = mutableListOf()
+
+	/** The station tracks by block, for the planned stops of planned trains (Issue #1590); filled in `init`. */
+	private val stationTracks: MutableMap<TrackSection, StationTrack> = mutableMapOf()
+
+	/** The signal names of each station track by its `Station` name, for the planned-track pick (Issue #1590). */
+	private val stationTrackSignalNames: MutableMap<String, Set<String>> = mutableMapOf()
 
 	/**
 	 * The admission cap this loop enforces: the scenario override, else the station's topology
@@ -533,6 +540,13 @@ class ShuntingLoop(
 			val to = inOutsByName[entry.exit] ?: error("Planned train ${entry.number}: no InOut named ${entry.exit}")
 			val departure = maxOf(entry.plannedDepartureSecond, entry.entrySecond)
 			val train = Train(env, Timetable(from, to, Time(entry.entrySecond), Time(departure), entry.length))
+			entry.plannedTrack?.let { planned ->
+				requireSimulation(planned in stationTrackSignalNames) {
+					"Planned train ${entry.number}: no station track named $planned"
+				}
+				train.plannedStop =
+					PlannedStop(entry.number, planned, entry.minimumDwellSeconds, entry.plannedDepartureSecond, stationTracks)
+			}
 			plannedEntryLog +=
 				EnteredPlannedTrain(entry.number, train.name, train.timetableOriginName, train.timetableDestinationName, time())
 			placeTrain(train)
@@ -586,6 +600,10 @@ class ShuntingLoop(
 		val signalledEntryExitBlocks = station.entryExitBlocks.filter { it.signals.isNotEmpty() }
 
 		innerTrackBlocks.addAll(station.platformTracks.map { it.block })
+		for (track in station.platformTracks) {
+			stationTracks[track.block] = StationTrack(track.name, track.signals)
+			stationTrackSignalNames[track.name] = track.signals.map { it.name }.toSet()
+		}
 		for (entryExit in signalledEntryExitBlocks) {
 			// single() stays a loud failure: direction-aware signals (Issue #1192) may add a
 			// second entry/exit signal, and then this must be decided, not silently picked.
@@ -732,9 +750,22 @@ class ShuntingLoop(
 			)
 		val (destinationName, destinationReachableVia) =
 			destinationReachableViaFor(ownerTrainId, candidateTargets, awaitingRouteExtension)
+		// Issue #1590: the planned-track pick and the planned dwell, read only for a planned train.
+		val plannedOwner =
+			ownerTrainId?.let { owner -> approwedTrains.firstOrNull { it.name == owner } }?.takeIf { it.plannedStop != null }
+		val plannedVia = plannedViaFor(plannedOwner, destinationReachableVia)
+		val ownerAwaitsPlannedDeparture =
+			plannedOwner != null && block in stationTracks && plannedOwner.awaitsPlannedDeparture
 		val blockId = requireNotNull(block.name) { "ShuntingLoop-owned blocks are always named" }
+		// Issue #1590 (Copilot review round): while the owner awaits its planned departure its own-exit wait is
+		// not measured at all, so the clock — rebuilt every tick from the reads above — starts only at the
+		// ready second. Otherwise a blocked own exit would age toward OWN_EXIT_WAIT_BOUND_SECONDS during the
+		// dwell and the first ready tick would hand the departure to another exit instead of holding out.
 		val destinationWaitSeconds =
-			if (ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)) {
+			if (
+				!ownerAwaitsPlannedDeparture &&
+				ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)
+			) {
 				ownExitWaitSeconds("$ownerTrainId@$blockId>${to.name}")
 			} else {
 				null
@@ -753,7 +784,10 @@ class ShuntingLoop(
 				heldRouteEndName = heldRouteEndName,
 				destinationName = destinationName,
 				destinationWaitSeconds = destinationWaitSeconds,
-				destinationReachableVia = destinationReachableVia
+				destinationReachableVia = destinationReachableVia,
+				plannedVia = plannedVia,
+				ownerAwaitsPlannedDeparture = ownerAwaitsPlannedDeparture,
+				ownerReadySecond = if (ownerAwaitsPlannedDeparture) plannedOwner.plannedReadySecond else null
 			)
 		// Issue #1387: the class-A fallback record's per-observation update ([WrongOutFallbackRecorder]).
 		wrongOutFallbackRecorder.observe(observation)
@@ -797,6 +831,19 @@ class ShuntingLoop(
 					.toSet()
 			}
 		return destinationName to destinationReachableVia
+	}
+
+	/**
+	 * Issue #1590 (traffic-simulation-expert ruling, decision 4): the signal candidates of [destinationReachableVia]
+	 * (the switch-legal set) that are signals of [owner]'s planned station track; empty for a train without one.
+	 */
+	private fun plannedViaFor(
+		owner: Train?,
+		destinationReachableVia: Set<String>
+	): Set<String> {
+		val planned = owner?.plannedStop?.plannedTrack ?: return emptySet()
+		if (destinationReachableVia.isEmpty()) return emptySet()
+		return destinationReachableVia intersect stationTrackSignalNames[planned].orEmpty()
 	}
 
 	/**

@@ -58,6 +58,9 @@ internal class RunEndAccounting(
 	/** Planned exit per train, from its queue step; read by its exit for the wrong-exit count. */
 	private val plannedExits: MutableMap<String, String> = mutableMapOf()
 
+	/** The planned stops made so far, in stand order (Issue #1590). */
+	private val stationTrackUses: MutableList<StationTrackUse> = mutableListOf()
+
 	/** Admitted trains that have not exited: the trains on the network. */
 	private val onNetwork: MutableSet<String> = mutableSetOf()
 
@@ -87,6 +90,8 @@ internal class RunEndAccounting(
 				val planned = plannedExits.remove(event.trainId)
 				if (planned != null && planned != event.actualExitInOut) wrongExits++
 			}
+			is TrainJourneyEvent.StoodOnStationTrack ->
+				stationTrackUses += StationTrackUse(event.number, event.trainId, event.plannedTrack, event.usedTrack)
 		}
 	}
 
@@ -179,7 +184,8 @@ internal class RunEndAccounting(
 			refusedEntriesAtRunEnd = ended?.refusedEntries.orEmpty(),
 			wholeHoldingExpiryActs = expiries?.wholeHoldingExpiryActs ?: 0,
 			tailExpiryActs = expiries?.tailExpiryActs ?: 0,
-			requestExpiryActs = expiries?.requestExpiryActs ?: 0
+			requestExpiryActs = expiries?.requestExpiryActs ?: 0,
+			stationTrackUses = stationTrackUses.toList()
 		)
 	}
 

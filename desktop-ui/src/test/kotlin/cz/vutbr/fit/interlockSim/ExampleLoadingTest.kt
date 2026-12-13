@@ -96,7 +96,7 @@ class ExampleLoadingTest : KoinTestBase() {
 			val exampleNames = registry.getAvailableExamples()
 
 			// Assert
-			assertThat(exampleNames).hasSize(10)
+			assertThat(exampleNames).hasSize(12)
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP_AI)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP_SYNC)).isTrue()
@@ -107,6 +107,8 @@ class ExampleLoadingTest : KoinTestBase() {
 			assertThat(exampleNames.contains(ExampleNames.CERVENY_UJEZD_SYNC)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_AI)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI)).isTrue()
 		}
 	}
 
@@ -478,6 +480,8 @@ class ExampleLoadingTest : KoinTestBase() {
 					ExampleNames.MULTI_TRAIN_LOOP,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
 					ExampleNames.SHUNTING_LOOP,
 					ExampleNames.SHUNTING_LOOP_AI,
 					ExampleNames.SHUNTING_LOOP_SYNC,

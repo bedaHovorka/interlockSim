@@ -63,6 +63,18 @@ object PrahaPeakTimetable {
 	 */
 	const val MIN_TRACK_REUSE_GAP_MINUTES: Int = 3
 
+	/** Minimum dwell of a through Os/Sp train in seconds (estimate, domain practice; Issue #1590). */
+	const val MIN_DWELL_THROUGH_OS_SP_SECONDS: Double = 30.0
+
+	/** Minimum dwell of a through R or Ex/EC train in seconds (estimate, domain practice; Issue #1590). */
+	const val MIN_DWELL_THROUGH_LONG_DISTANCE_SECONDS: Double = 120.0
+
+	/** Minimum dwell of a turnaround in seconds (estimate, domain practice; Issue #1590). */
+	const val MIN_DWELL_TURNAROUND_SECONDS: Double = 600.0
+
+	/** The longest planned dwell of the train list in seconds: the term of the idle bound (Issue #1590). */
+	val longestPlannedDwellSeconds: Double get() = trains.maxOf { it.dwellSeconds }
+
 	/** Lower bound of the trains present at once (estimate; scaled by the track-count ratio). */
 	const val TARGET_PRESENT_AT_ONCE_MIN: Int = 5
 
@@ -167,6 +179,20 @@ object PrahaPeakTimetable {
 
 		/** Planned departure from [plannedTrack], seconds after 07:00. */
 		val departureSecond: Double get() = arrivalSecond + dwellSeconds
+
+		/**
+		 * The shortest stand on the station track in seconds (Issue #1590; ruling of the railway-civil-engineer
+		 * with the traffic-simulation-expert, 2026-12-08; estimate, domain practice): [MIN_DWELL_THROUGH_OS_SP_SECONDS]
+		 * for a through Os/Sp, [MIN_DWELL_THROUGH_LONG_DISTANCE_SECONDS] for a through R or Ex/EC,
+		 * [MIN_DWELL_TURNAROUND_SECONDS] for a turnaround. Section 3 of `docs/PRAHA_PEAK_TIMETABLE.md` holds the row.
+		 */
+		val minimumDwellSeconds: Double
+			get() =
+				when {
+					kind == Kind.TURNAROUND -> MIN_DWELL_TURNAROUND_SECONDS
+					category == Category.OS_SP -> MIN_DWELL_THROUGH_OS_SP_SECONDS
+					else -> MIN_DWELL_THROUGH_LONG_DISTANCE_SECONDS
+				}
 
 		/** This train as a [MultiTrainLoop.TrainSpec] (entry, exit, arrival time, length). */
 		fun toTrainSpec(): MultiTrainLoop.TrainSpec = MultiTrainLoop.TrainSpec(entry, exit, arrivalSecond, length)

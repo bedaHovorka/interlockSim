@@ -31,6 +31,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.RunStall
+import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.deleteFile
 import cz.vutbr.fit.interlockSim.util.directoryExists
@@ -104,7 +105,8 @@ class RunRecordJsonWriterTest {
 					routeSearchBudgetExceeded = 0,
 					reservePathCalls = 77
 				),
-			refusedEntriesAtRunEnd = listOf(RefusedEntry("T3", "west_entry_1", EntryRefusalKind.NON_CONTIGUOUS, since = 42.0))
+			refusedEntriesAtRunEnd = listOf(RefusedEntry("T3", "west_entry_1", EntryRefusalKind.NON_CONTIGUOUS, since = 42.0)),
+			stationTrackUses = listOf(StationTrackUse(5, "T1", "k7", "k7"), StationTrackUse(9, "T2", "k1", "k2"))
 		)
 
 	private fun run(
@@ -395,6 +397,12 @@ class RunRecordJsonWriterTest {
 		// Issue #1457 (schema version 14), as RunRecordOutcomes.toRefusedEntryOutcome maps it.
 		assertThat(outcome.getValue("refusedEntriesAtRunEnd").toString())
 			.isEqualTo("""[{"trainId":"T3","inOut":"west_entry_1","kind":"NON_CONTIGUOUS","since":42.0}]""")
+		// Issue #1590 (schema version 25), as RunRecordOutcomes.toStationTrackUseOutcome maps it.
+		assertThat(outcome.getValue("stationTrackUses").toString()).isEqualTo(
+			"""[{"number":5,"trainId":"T1","plannedTrack":"k7","usedTrack":"k7"},""" +
+				"""{"number":9,"trainId":"T2","plannedTrack":"k1","usedTrack":"k2"}]"""
+		)
+		assertThat(outcome.getValue("stationTrackDeviations").jsonPrimitive.long).isEqualTo(1L)
 	}
 
 	/**
@@ -467,7 +475,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(24)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(25)
 	}
 
 	@Test

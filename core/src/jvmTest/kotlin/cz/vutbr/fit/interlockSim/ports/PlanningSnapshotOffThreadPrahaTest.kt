@@ -424,7 +424,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 				when (event) {
 					is TrainJourneyEvent.Queued -> queueOracle += event.trainId to event.entryInOut
 					is TrainJourneyEvent.Admitted -> queueOracle.removeAll { it.first == event.trainId }
-					is TrainJourneyEvent.Exited -> Unit
+					is TrainJourneyEvent.Exited, is TrainJourneyEvent.StoodOnStationTrack -> Unit
 				}
 			}
 		}

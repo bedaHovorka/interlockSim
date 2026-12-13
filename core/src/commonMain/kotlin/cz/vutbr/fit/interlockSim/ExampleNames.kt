@@ -59,4 +59,17 @@ object ExampleNames {
 
 	/** The LLM arm on the Praha hlavni nadrazi Station variant (Issue #1366), twin of [PRAHA_HLAVNI_NADRAZI]; JVM only. */
 	const val PRAHA_HLAVNI_NADRAZI_AI = "prahaHlavniNadraziAI"
+
+	/**
+	 * The rule-based control arm on the Praha Station variant with the peak timetable (Goal 9B SP13.2, Issue #1590):
+	 * the 24 trains of `PrahaPeakTimetable` enter at their planned times under the normal arrival disturbance of the
+	 * seed, stand their planned dwell and are steered to their planned station track. JVM only.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_PEAK = "prahaHlavniNadraziPeak"
+
+	/**
+	 * The LLM arm of [PRAHA_HLAVNI_NADRAZI_PEAK] (Issue #1590); JVM only. R51: no live model drives it before the
+	 * #1593 sign-off; no `aiSweep` cell, no `ollama-test`.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_PEAK_AI = "prahaHlavniNadraziPeakAI"
 }
