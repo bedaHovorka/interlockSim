@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
@@ -119,6 +120,37 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		assertThat(other.map { it.copy(second = 0.0) }.sortedBy { it.number }, name = "seed 4 without the entry time")
 			.isEqualTo(first.map { it.copy(second = 0.0) }.sortedBy { it.number })
 		assertThat(other.map { it.second }, name = "entry times of seed 4").isNotEqualTo(first.map { it.second })
+	}
+
+	/**
+	 * Issue #1644: the run-local name of each planned train finds its timetable number through the loop, for two seeds;
+	 * a name the loop never queued, and every name of a loop without a plan, finds none.
+	 */
+	@Test
+	fun eachQueuedPlannedTrainNameFindsItsTrainNumber() {
+		listOf(3L, 4L).forEach { seed ->
+			val loop =
+				runShuntingLoop(
+					newContext(),
+					END_TIME,
+					plannedArrivals =
+						PlannedArrivals {
+							PlannedEntries.of(
+								PrahaPeakTimetable.trains,
+								ArrivalDisturbance.Normal(seed)
+							)
+						},
+					wireDispatcher = { _, _ -> }
+				)
+			val log = loop.getPlannedEntryLog()
+
+			assertThat(log.size, name = "entered trains of seed $seed").isEqualTo(PrahaPeakTimetable.trains.size)
+			log.forEach { entered ->
+				assertThat(loop.plannedTrainNumberOf(entered.trainName), name = "number of ${entered.trainName}, seed $seed")
+					.isEqualTo(entered.number)
+			}
+			assertThat(loop.plannedTrainNumberOf("Train #0"), name = "a name never queued").isNull()
+		}
 	}
 
 	@Test
