@@ -1,7 +1,8 @@
 # Praha hl.n. peak-hour timetable (Goal 9B SP13.1)
 
 Issue #1489, a subproject leaf of #1447 (Goal 9B SP13, the traffic ramp). Written by the railway-civil-engineer on
-2026-11-26. This document goes with the test data `PrahaPeakTimetable` (`:core-test`, `commonMain`) and its data test
+2026-11-26. This document goes with the timetable value `PrahaPeakTimetable` (`:core`, `commonMain`, package `timetable` since
+#1590; test data in `:core-test` before) and its data test
 `PrahaPeakTimetableDataTest` (`:core`, `commonTest`, JVM and `linuxX64`).
 
 Owner ruling R11 asks for Praha hl.n. with a real peak-hour timetable. The model has 9 station tracks; the real station has
@@ -63,7 +64,7 @@ source reading (the PID booklet lists it with the Vršovice times); it is mapped
 | Dwell, through regional | 1–3 min (estimate, domain practice; issue #1489) | — | 1–3 min |
 | Dwell, through long-distance or R | 3–10 min (estimate, domain practice; issue #1489: longer stops for boarding and a crew change) | — | 4 min |
 | Dwell, terminating turnaround | 15–60 min (estimate, domain practice; issue #1489: about 15 min for a push-pull set or unit, up to an hour for a long-distance set with cleaning) | — | 15–25 min |
-| Reuse gap of one platform track | 2–3 min reoccupation time (estimate, domain practice) | — | at least 3 min (`PrahaPeakTimetable.MIN_TRACK_REUSE_GAP_MINUTES`) |
+| Reuse gap of one station track | 2–3 min reoccupation time (estimate, domain practice) | — | at least 3 min (`PrahaPeakTimetable.MIN_TRACK_REUSE_GAP_MINUTES`) |
 
 The target train count and the presence range are **scaled by the track-count ratio**. The data test checks the count
 against `PrahaPeakTimetable.TARGET_TRAINS_PER_HOUR_MIN`/`TARGET_TRAINS_PER_HOUR_MAX` (20–27) and the peak presence against
@@ -79,11 +80,11 @@ departure from the station track (`PlannedTrain.departureMinute`, entry plus dwe
   #12; for #11 and #12 the line attribution is an estimate);
 - **sourced departure; entry time estimate** — PID booklet 221 gives the departure from Praha hl.n. southbound (the S9
   departures 07:01, 07:21, 07:31, 07:51 and the :46 R49). That sourced time is the "Dep." column; the entry time is that
-  departure minus the dwell, an estimate (#1, #3, #5, #6, #10). The run-in time from the InOut to the platform is not
+  departure minus the dwell, an estimate (#1, #3, #5, #6, #10). The run-in time from the InOut to the station track is not
   modelled. For #1 the dwell is 1 min so that its entry falls inside the window;
 - **estimate** — not read from a timetable: a clock-face offset chosen to spread the arrivals.
 
-Planned station tracks are the names `Station` derives for the platform tracks of the Station variant, `k1`–`k8` from north
+Planned station tracks are the names `Station` derives for the station tracks of the Station variant, `k1`–`k8` from north
 to south (y = 4 … 18); `k9`, the bypass station track (y = 20), is unused. Categories: Os/Sp, R, Ex/EC.
 
 | # | Entry | Dep. | Line | Cat. | Kind | Entry InOut | Exit InOut | Dwell | Track | Time |
@@ -201,21 +202,32 @@ internally inconsistent — its own counts imply 1,093,002 / 1,217,296 ≈ 89.8 
 management-statement figure — and both figures lie inside the 86–93 % band, so the normal-range consistency check holds either
 way. No Správa železnic station-level figure was found.
 
-**Requirements for #1447** (this leaf does not implement the draws):
+**The normal range as drawn** (ruling of the railway-civil-engineer, 2026-12-08, on #1590; estimates, domain practice).
+One draw per train, in train-number order, from one generator: 10 % early, uniform on [−60, 0) s; 75 % uniform on
+[0, 180] s; 15 % uniform on (180, 600] s; whole seconds. About 89 % are within 5 min (0.10 + 0.75 + 0.15 × 120/420 ≈ 0.89;
+ČD above: 88.8–89.8 %). Then per entry InOut the trains keep their planned order (no overtaking on a line track) and enter
+at least 120 s apart; a train that breaks this moves later; no entry before second 0. The smallest planned spacing at one
+entry InOut is 120 s, so the no-disturbance run is untouched. Code: `ArrivalDisturbance.Normal` (the draws),
+`ArrivalDisturbance.None` (no disturbance) and `PlannedEntries.of` (the spacing rules), `:core` package `timetable`.
 
-1. The disturbance draws run on the simulation thread, so one seed gives one event list.
-2. A no-disturbance setting reproduces this timetable exactly.
-3. Every seed still passes the Goal 1B seed rule on the control arm: an accepted seed has every train entered and every
-   train exited, and blind class A = 0 (`goal9b-demands/SP10-praha-llm-dispatcher.md`, narrowed seed rule of the
-   traffic-simulation-expert, 2026-11-17).
+**Requirements for #1447:**
+
+1. The disturbance draws run on the simulation thread, so one seed gives one event list. (Holds: `ShuntingLoop` calls
+   `PlannedArrivals.draw` once, when its generator starts.)
+2. A no-disturbance setting reproduces this timetable exactly. (Holds: `ArrivalDisturbance.None`.)
+3. A seed is accepted only if it passes the Goal 1B seed rule on the control arm; a seed that fails is rejected and
+   reported, never replaced silently (#1448).
 
 ## 7. Who writes what, and what is not here
 
-The test data and this document are the railway-civil-engineer's (format agreed as a typed Kotlin list reusing
-`MultiTrainLoop.TrainSpec`). Production code does not change: no code outside tests reads `PrahaPeakTimetable` yet.
-Timetable-driven arrivals in place of `ExampleRegistry.prahaTraffic`, the dwell on the planned track, and the disturbance
-draws are separate developer work named in #1447. Running the timetable (the #1447 control arm) and any `sim/` change are
-out of scope.
+The train list and this document are the railway-civil-engineer's (format agreed as a typed Kotlin list reusing
+`MultiTrainLoop.TrainSpec`). Since #1590 the list is a production value: `PrahaPeakTimetable` lives in `:core` `commonMain`
+(package `timetable`, ruling of the kotlin-tech-lead, 2026-12-08: a Kotlin value, not a resource) and carries a revision
+constant, `PrahaPeakTimetable.REVISION`, which `PrahaPeakTimetableDataTest` pins to the train list. Production reads it:
+`PlannedEntries.of` turns it and an `ArrivalDisturbance` into the planned entries that a `ShuntingLoop` given
+`PlannedArrivals` queues at their entry InOuts at their entry seconds, in place of its random generator. The low traffic of
+`ExampleRegistry.prahaTraffic` is unchanged. The planned dwell, the idle bound and the peak examples follow in the second
+PR of #1590; the control-arm golden on the peak is #1591.
 
 ## Sources
 

@@ -149,6 +149,8 @@ core/src/
 │   ├── persistence/   - Run JSON writer of a run without an LLM dispatcher (`RunRecordJsonWriter`, Issue #1327)
 │   ├── ports/         - Ports for the dispatcher seam
 │   ├── sim/           - Simulation engine and scenarios (+ collision, conflict, events, metrics)
+│   ├── timetable/     - Planned timetables (`PrahaPeakTimetable`, Issue #1489) and the arrival disturbance
+│   │                    that turns one into planned entries (`ArrivalDisturbance`, `PlannedEntries`, #1590)
 │   ├── util/          - Utilities
 │   └── xml/           - XML model (expect declarations)
 ├── commonTest/kotlin/ - Multiplatform tests

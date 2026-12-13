@@ -11,7 +11,7 @@ package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
 import assertk.assertions.isGreaterThan
-import cz.vutbr.fit.interlockSim.testutil.PrahaPeakTimetable
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
 import kotlin.test.Test
 
 /**

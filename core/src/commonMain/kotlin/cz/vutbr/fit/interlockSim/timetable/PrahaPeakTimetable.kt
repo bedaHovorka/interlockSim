@@ -3,34 +3,44 @@
  *
  * BSc Thesis  2006/2007
  *
- * Railway Interlocking Simulator - Test Suite
+ * Railway Interlocking Simulator
  *
- * Goal 9B SP13.1 (Issue #1489): the peak-hour timetable for Praha hl.n.
+ * Goal 9B SP13.1 (Issue #1489): the peak-hour timetable for Praha hl.n.; production value since
+ * SP13.2 (Issue #1590).
  */
-package cz.vutbr.fit.interlockSim.testutil
+package cz.vutbr.fit.interlockSim.timetable
 
+import cz.vutbr.fit.interlockSim.BuiltinNetworks
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 
 /**
  * The peak-hour timetable for Praha hlavní nádraží (Goal 9B SP13.1, Issue #1489): one weekday hour,
  * 07:00-08:00, derived from the public timetable and scaled down by the track-count ratio, 9 model
- * station tracks against 22 real ones. Written by the railway-civil-engineer as test data; the
- * facts, estimates, sources, the scaling and every simplification are in `docs/PRAHA_PEAK_TIMETABLE.md`.
+ * station tracks against 22 real ones. Written by the railway-civil-engineer; the facts, estimates,
+ * sources, the scaling and every simplification are in `docs/PRAHA_PEAK_TIMETABLE.md`.
  *
  * The timetable is fixed: the train list, planned times, InOut pairs, planned station tracks and
  * categories never change. The arrival disturbance a traffic seed varies (Issue #1447) is applied
  * around it by the code that runs it, not here.
  *
  * It targets the Station variant `praha-hlavni-nadrazi-station.xml`
- * ([NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML]), the network of the Praha examples. The
+ * ([BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH]), the network of the Praha examples. The
  * planned station tracks are the names `cz.vutbr.fit.interlockSim.sim.Station` derives for its
  * platform tracks, `k1` to `k9` in row order (`k9` is the bypass station track, unused here).
  *
- * The data lives in `commonMain` so the data test (`PrahaPeakTimetableDataTest`, `:core`
- * `commonTest`) runs on the JVM and on `linuxX64`, like the `MultiTrainStressSpecsTest` guard.
- * Nothing in production reads it yet; timetable-driven arrivals are developer work named in #1447.
+ * Production reads it since Issue #1590 (ruling of the kotlin-tech-lead, 2026-12-08: a Kotlin value
+ * in `:core` `commonMain`, not a resource): [PlannedEntries.of] turns the train list and an
+ * [ArrivalDisturbance] into the planned entries a `ShuntingLoop` runs. The data test
+ * (`PrahaPeakTimetableDataTest`, `:core` `commonTest`) runs on the JVM and on `linuxX64` and pins
+ * [REVISION] to the train list.
  */
 object PrahaPeakTimetable {
+	/**
+	 * Revision of the train list (Issue #1590). Whoever changes a train bumps it, together with the
+	 * fingerprint `PrahaPeakTimetableDataTest` pins, so a revision always names one train list.
+	 */
+	const val REVISION: Int = 1
+
 	/** Length of every train in meters (simplification: one train length). */
 	const val TRAIN_LENGTH: Double = 40.0
 

@@ -99,7 +99,11 @@ jobs:
       run: ./gradlew test --no-daemon --warning-mode=all --stacktrace
 
     - name: Run integration tests
-      timeout-minutes: 10
+      # 10 was measured dead on 2026-12-13 (Issue #1643): the run for dc3ac45f timed
+      # out at 10m01s with the build inside successful in 10m08s (:core integration
+      # 1222/1222 PASSED, 0 failed). Same 20-minute budget as goal9b-1643-level-16
+      # (c2244bbe), which this branch rides until the change lands on goal-9B.
+      timeout-minutes: 20
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
