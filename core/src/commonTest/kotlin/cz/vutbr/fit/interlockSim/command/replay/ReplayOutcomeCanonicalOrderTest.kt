@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
+import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
 import kotlin.test.Test
 
 /**
@@ -23,7 +24,10 @@ import kotlin.test.Test
  * `Train #12`. The figure sorts them by their canonical names, so two equivalent runs give the same bytes.
  */
 class ReplayOutcomeCanonicalOrderTest {
-	private fun record(refused: List<RefusedEntry>): RunRecord =
+	private fun record(
+		refused: List<RefusedEntry> = emptyList(),
+		stationTrackUses: List<StationTrackUse> = emptyList()
+	): RunRecord =
 		RunRecord(
 			journeysCompleted = 0,
 			trainsEntered = 0,
@@ -48,21 +52,25 @@ class ReplayOutcomeCanonicalOrderTest {
 			endTime = 60.0,
 			endTimeReached = true,
 			classification = RunEndClassification.CUTOFF_WITH_UNFINISHED_JOURNEYS,
-			refusedEntriesAtRunEnd = refused.sortedBy { it.trainId }
+			refusedEntriesAtRunEnd = refused.sortedBy { it.trainId },
+			stationTrackUses = stationTrackUses
 		)
+
+	/** The snapshot whose trains carry the canonical names of [trainNames], in that order. */
+	private fun log(vararg trainNames: String): RailwayLogSnapshot =
+		RailwayLogSnapshot(events = emptyList(), trains = trainNames.toList(), authorCounters = emptyMap())
 
 	/** The figure of a run whose two refused trains were generated first and second under [first] and [second]. */
 	private fun refusedFigure(
 		first: String,
 		second: String
 	): String? {
-		val log = RailwayLogSnapshot(events = emptyList(), trains = listOf(first, second), authorCounters = emptyMap())
 		val refused =
 			listOf(
 				RefusedEntry(first, "west", EntryRefusalKind.NON_CONTIGUOUS, since = 10.0),
 				RefusedEntry(second, "east", EntryRefusalKind.NON_CONTIGUOUS, since = 12.0)
 			)
-		return ReplayOutcome.of(log, record(refused)).figures["refusedEntriesAtRunEnd"]
+		return ReplayOutcome.of(log(first, second), record(refused)).figures["refusedEntriesAtRunEnd"]
 	}
 
 	@Test
@@ -77,11 +85,60 @@ class ReplayOutcomeCanonicalOrderTest {
 	@Test
 	fun `canonical names sort by generation number and not as text`() {
 		val trains = (1..10).map { "Train #${100 + it}" }
-		val log = RailwayLogSnapshot(events = emptyList(), trains = trains, authorCounters = emptyMap())
 		val refused = trains.map { RefusedEntry(it, "west", EntryRefusalKind.NON_CONTIGUOUS, since = 1.0) }
 
-		val figure = ReplayOutcome.of(log, record(refused)).figures["refusedEntriesAtRunEnd"]
+		val figure = ReplayOutcome.of(log(*trains.toTypedArray()), record(refused)).figures["refusedEntriesAtRunEnd"]
 
 		assertThat(figure).isEqualTo((1..10).joinToString { "T$it@west:NON_CONTIGUOUS:1.0" })
+	}
+
+	// ── the station-track figures (Issue #1590, Copilot round) ──────────────
+
+	/**
+	 * Issue #1590 (Copilot review round): `stationTrackUses` and `stationTrackDeviations` belong to the figures
+	 * the replay compares — without them a differing planned station track can never differ. The uses sort by
+	 * the canonical train name, so two equivalent runs give the same bytes however their process-local names
+	 * cross a digit boundary (the same rule the refused entries follow).
+	 */
+	@Test
+	fun `equivalent runs whose train names cross a digit boundary give the same station-track figures`() {
+		val uses =
+			listOf(
+				StationTrackUse(9, "Train #9", "p2", "p3"),
+				StationTrackUse(10, "Train #10", "p4", "p4")
+			)
+
+		val figures = ReplayOutcome.of(log("Train #9", "Train #10"), record(stationTrackUses = uses)).figures
+
+		assertThat(figures["stationTrackUses"]).isEqualTo("T1@p2:p3, T2@p4:p4")
+		assertThat(figures["stationTrackDeviations"]).isEqualTo("1")
+	}
+
+	@Test
+	fun `the station-track uses figure sorts by generation number and not as text`() {
+		val trains = (1..10).map { "Train #${100 + it}" }
+		val uses = trains.mapIndexed { index, name -> StationTrackUse(index + 1, name, "p1", "p2") }
+
+		val figure =
+			ReplayOutcome.of(log(*trains.toTypedArray()), record(stationTrackUses = uses)).figures["stationTrackUses"]
+
+		assertThat(figure).isEqualTo((1..10).joinToString { "T$it@p1:p2" })
+	}
+
+	/** The record of train #1 planned on `p2` and standing on [usedTrack] (Issue #1590). */
+	private fun standsWithUsed(usedTrack: String): RunRecord =
+		record(stationTrackUses = listOf(StationTrackUse(1, "Train #1", "p2", usedTrack)))
+
+	/** Replay can tell two equivalent-looking runs apart by a differing planned station track (Issue #1590). */
+	@Test
+	fun `a differing station track in the replayed record shows as a figures difference`() {
+		val recorded = ReplayOutcome.of(log("Train #1"), standsWithUsed("p3"))
+
+		val replayed = ReplayOutcome.of(log("Train #1"), standsWithUsed("p4"))
+
+		val difference = ReplayComparator.firstDifference(recorded, replayed)
+
+		assertThat(difference?.field).isEqualTo("stationTrackUses")
+		assertThat(difference?.section).isEqualTo(ReplayComparator.FIGURES)
 	}
 }

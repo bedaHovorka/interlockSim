@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
@@ -367,6 +368,9 @@ class RouteRequestAdmissionTest {
 			destinationWaitSeconds = waitSeconds
 		)
 
+	/** The `S12` input of a train that still awaits its planned departure (Issue #1590). */
+	private fun dwellingS12Input() = s12Input(0.0).copy(ownerAwaitsPlannedDeparture = true, ownerReadySecond = 120.0)
+
 	@Test
 	fun `case 3 - another exit is refused while the train holds out for its own exit`() {
 		listOf(0.0, ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS - 0.001).forEach { wait ->
@@ -446,5 +450,71 @@ class RouteRequestAdmissionTest {
 
 		assertThat(refusal!!.pick).isNull()
 		assertThat(refusal.denial.alternatives).isEqualTo(listOf("S2", "S3", "S6", "S7"))
+	}
+
+	// ── target guard: the planned dwell (Issue #1590, Copilot round) ───────────
+
+	/**
+	 * Issue #1590 (Copilot review round): the dwell-only refusal the dispatcher callers run before their
+	 * scope/target filters — those skip InOut targets and EndToEnd requests, which would otherwise bypass
+	 * verdict 1a of [RouteRequestAdmission.admits]: a dwelling train could request its own exit InOut and
+	 * reserve ahead of its track before its ready second.
+	 */
+	@Test
+	fun `the dwell-only refusal refuses an InOut target the next-section rule would never see`() {
+		val input = dwellingS12Input()
+
+		val refusal = RouteRequestAdmission.dwellingRefusal(listOf(input), emptyList(), TRAIN_8, "S12", "S-Vin-1")
+
+		assertThat(refusal?.denial?.code).isEqualTo(DenialCode.TRAIN_DWELLING)
+		assertThat(refusal!!.denial.detail).isEqualTo(
+			"Train #8 awaits its planned departure at 'S12' until second 120; no route to 'S-Vin-1' is set before then"
+		)
+		assertThat(refusal.denial.alternatives).isEmpty()
+		assertThat(refusal.pick).isNull()
+		assertThat(refusal.ahead).isEqualTo(listOf("S-Vin-1", "S-Vin-2"))
+	}
+
+	@Test
+	fun `the dwell-only refusal is inert without a dwelling input facing the origin`() {
+		val dwelling = dwellingS12Input()
+
+		// The ready second has passed: the callers fall through to their own rules.
+		assertThat(
+			RouteRequestAdmission.dwellingRefusal(listOf(s12Input(0.0)), emptyList(), TRAIN_8, "S12", "S-Vin-1")
+		).isNull()
+		// Another train's dwell is not this train's.
+		assertThat(
+			RouteRequestAdmission.dwellingRefusal(listOf(dwelling), emptyList(), "Train #2", "S12", "S-Vin-1")
+		).isNull()
+		// The input must face the origin signal.
+		assertThat(
+			RouteRequestAdmission.dwellingRefusal(listOf(dwelling), emptyList(), TRAIN_8, "S11", "S-Vin-1")
+		).isNull()
+		// Verdict 1a still needs a candidate list: an input without one stays inert (no comparison possible).
+		assertThat(
+			RouteRequestAdmission
+				.dwellingRefusal(listOf(dwelling.copy(candidateTargets = emptyList())), emptyList(), TRAIN_8, "S12", "S-Vin-1")
+		).isNull()
+	}
+
+	@Test
+	fun `the dwell-only refusal reads the outer inputs too`() {
+		val input = dwellingS12Input()
+
+		val refusal = RouteRequestAdmission.dwellingRefusal(emptyList(), listOf(input), TRAIN_8, "S12", "S-Vin-1")
+
+		assertThat(refusal?.denial?.code).isEqualTo(DenialCode.TRAIN_DWELLING)
+	}
+
+	/** The verdict 1a of `admits` precedes the candidacy checks, an InOut target included. */
+	@Test
+	fun `admits refuses a dwelling train even for its own listed exit`() {
+		val input = dwellingS12Input()
+
+		val refusal = admits(input, to = "S-Vin-2")
+
+		assertThat(refusal?.denial?.code).isEqualTo(DenialCode.TRAIN_DWELLING)
+		assertThat(refusal!!.denial.detail).contains("until second 120")
 	}
 }

@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
 import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
@@ -342,6 +343,10 @@ class RequestRouteTool(
 	 * [RejectionCode.TARGET_NOT_NEXT_SECTION] / `DenialCode.TARGET_NOT_TOWARD_OWN_EXIT` for the codes.
 	 * The destination refusal reuses the pick-branch reply byte for byte (ADR §2.7 amendment).
 	 *
+	 * The planned dwell (`TRAIN_DWELLING`, Issue #1590) comes first, before the InOut bypass below: a
+	 * dwelling train must not get its own exit InOut reserved ahead of its track, and the #944
+	 * destination rule passes for exactly that request. The rule itself never sees an InOut target.
+	 *
 	 * Reads the block inputs from one [DispatchLoopSensorPort.snapshot] call, so all inputs come from
 	 * the same tick. Inert when [inOutNames] is empty (every target would look like a Signal), when
 	 * [toEndpointName] is an InOut (the #944 destination rule above governs those), and when no
@@ -352,20 +357,24 @@ class RequestRouteTool(
 		fromEndpointName: String,
 		toEndpointName: String
 	): ToolResult.Error? {
-		if (inOutNames.isEmpty() || toEndpointName in inOutNames) return null
 		val snapshot = sensorPort?.snapshot() ?: return null
-		val denial =
-			NextSectionTargets.refusalDenial(
-				snapshot.innerBlockInputs,
-				snapshot.outerBlockInputs,
-				trainId,
-				fromEndpointName,
-				toEndpointName
-			) ?: return null
-		// TARGET_NOT_NEXT_SECTION keeps its legacy code; TARGET_NOT_TOWARD_OWN_EXIT has none and is
-		// recorded through the typed denial only (Issue #1461), never as TARGET_NOT_NEXT_SECTION.
-		return ToolResult.Error(denial.detail, rejection = RejectionCode.of(denial.code), denial = denial)
+		NextSectionTargets
+			.dwellingDenial(snapshot.innerBlockInputs, snapshot.outerBlockInputs, trainId, fromEndpointName, toEndpointName)
+			?.let { return denialError(it) }
+		if (inOutNames.isEmpty() || toEndpointName in inOutNames) return null
+		NextSectionTargets
+			.refusalDenial(snapshot.innerBlockInputs, snapshot.outerBlockInputs, trainId, fromEndpointName, toEndpointName)
+			?.let { return denialError(it) }
+		return null
 	}
+
+	/**
+	 * The typed denial as one tool error, its legacy rejection code kept beside it: `TARGET_NOT_NEXT_SECTION`
+	 * keeps its legacy code, and so does `TRAIN_DWELLING` (Issue #1590, schema 25); `TARGET_NOT_TOWARD_OWN_EXIT`
+	 * has none and is recorded through the typed denial only (Issue #1461).
+	 */
+	private fun denialError(denial: Denial.Plain) =
+		ToolResult.Error(denial.detail, rejection = RejectionCode.of(denial.code), denial = denial)
 
 	/**
 	 * Refuses a route whose two endpoints are both InOuts — a reservation spanning the station from

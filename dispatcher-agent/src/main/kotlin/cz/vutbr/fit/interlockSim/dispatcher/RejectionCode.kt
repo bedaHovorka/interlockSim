@@ -29,7 +29,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * ## A legacy view of the typed vocabulary (Issue #1464)
  *
  * Every entry is the pre-check [DenialCode] of the same name ([denialCode]); this enum is the schema-13 view
- * that `rejectionsByCode` keeps (#1463 Q6). A pre-check code new in #1464 has no entry here.
+ * that `rejectionsByCode` keeps (#1463 Q6). A pre-check code new in #1464 has no entry here. One later code has one:
+ * [TRAIN_DWELLING] (Issue #1590, traffic-simulation-expert ruling, schema 25).
  */
 enum class RejectionCode {
 	// ── Shape / identity ─────────────────────────────────────────────────────
@@ -192,6 +193,15 @@ enum class RejectionCode {
 	 * layer rejects routes whose origin does not connect to the train's footprint regardless.
 	 */
 	ORIGIN_NOT_AT_TRAIN_POSITION,
+
+	/**
+	 * The train still awaits its planned departure (Issue #1590): a route beyond its departure signal is refused
+	 * until the ready second, max(planned departure, stand + minimum dwell). The planned dwell is a state of the
+	 * train, not a dispatcher command; a proceed aspect does not shorten it. Decided by
+	 * [cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.admits] over
+	 * [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.ownerAwaitsPlannedDeparture].
+	 */
+	TRAIN_DWELLING,
 
 	// ── cancel_route ─────────────────────────────────────────────────────────
 

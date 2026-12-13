@@ -214,6 +214,10 @@ object RouteRequestAdmission {
 	 * 1. **Inert** (`null`) when there is no such input: no comparison is possible (a look-ahead
 	 *    request, a path extended beyond the signal without awaiting an extension, a queued train, an
 	 *    empty snapshot), never "every target is wrong".
+	 * 1a. `TRAIN_DWELLING` when such an input says the train still awaits its planned departure
+	 *    ([BlockInputObservation.ownerAwaitsPlannedDeparture], Issue #1590): nothing is granted before the
+	 *    ready second — also callable on its own, before the callers' scope and target filters
+	 *    ([RouteRequestAdmission.dwellingRefusal]).
 	 * 2. `TARGET_NOT_NEXT_SECTION` when [to] is not among those inputs' candidates (Issue #1378): it is
 	 *    behind the train, sideways, or more than one section away.
 	 * 3. `HOLDING_FOR_OWN_EXIT` when [to] is a station exit other than the train's own while the
@@ -243,11 +247,12 @@ object RouteRequestAdmission {
 		from: String,
 		to: String
 	): TargetRefusal? {
-		val matching =
-			(inner + outer).filter {
-				it.ownerTrainId == trainId && it.towardSemaphoreName == from && it.candidateTargets.isNotEmpty()
-			}
+		val matching = (inner + outer).filter { it.isInputOf(trainId, from) }
 		if (matching.isEmpty()) return null
+		// Verdict 1a scans the already-filtered matches; the standalone dwell entry scans the raw lists once.
+		matching.firstOrNull { it.ownerAwaitsPlannedDeparture }?.let { dwelling ->
+			return dwellingRefusal(dwelling, trainId, from, to)
+		}
 		val ahead =
 			matching
 				.flatMap { it.candidateTargets }
@@ -288,6 +293,55 @@ object RouteRequestAdmission {
 			)
 		}
 		return null
+	}
+
+	/**
+	 * The dwell-only refusal of verdict 1a, callable on its own (Issue #1590, Copilot review round): the first
+	 * input of [trainId] facing [from] that says the train still awaits its planned departure
+	 * ([BlockInputObservation.ownerAwaitsPlannedDeparture], with a non-empty candidate list, [inner] before
+	 * [outer]) refuses any [to] — an InOut exit included, which verdict 1a of [admits] would otherwise never
+	 * see: the dispatcher callers apply their scope and target filters first and skip exactly those requests.
+	 * `null` when no such input exists, so the callers fall through to their own rules.
+	 */
+	fun dwellingRefusal(
+		inner: List<BlockInputObservation>,
+		outer: List<BlockInputObservation>,
+		trainId: String,
+		from: String,
+		to: String
+	): TargetRefusal? =
+		(inner.asSequence() + outer.asSequence())
+			.firstOrNull { it.isInputOf(trainId, from) && it.ownerAwaitsPlannedDeparture }
+			?.let { dwellingRefusal(it, trainId, from, to) }
+
+	/**
+	 * Whether this input is one the rule reads for [trainId] at [from]: owned by the train, facing that signal, with
+	 * a candidate list (an empty list means no comparison is possible). The one definition of "the input of this
+	 * train facing `from`", shared by [admits] and [dwellingRefusal] so the two cannot drift.
+	 */
+	private fun BlockInputObservation.isInputOf(
+		trainId: String,
+		from: String
+	): Boolean = ownerTrainId == trainId && towardSemaphoreName == from && candidateTargets.isNotEmpty()
+
+	/**
+	 * The `TRAIN_DWELLING` refusal (Issue #1590; ruling decision 6): [trainId] still awaits its planned departure
+	 * at [from], so no route beyond it is granted before the ready second, which the reason names once known.
+	 */
+	private fun dwellingRefusal(
+		input: BlockInputObservation,
+		trainId: String,
+		from: String,
+		to: String
+	): TargetRefusal {
+		val ready = input.ownerReadySecond?.let { " until second ${it.toLong()}" } ?: ""
+		return refusal(
+			DenialCode.TRAIN_DWELLING,
+			"$trainId awaits its planned departure at '$from'$ready; no route to '$to' is set before then",
+			pick = null,
+			ahead = input.candidateTargets.map { it.name }.sorted(),
+			alternatives = emptyList()
+		)
 	}
 
 	/**

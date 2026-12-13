@@ -369,6 +369,11 @@ class RequestRouteToolTest {
 			available: Boolean = true
 		) = CandidateTarget(name, SeparatorKind.SEMAPHORE, available)
 
+		/** Train #1's input at `doB1` while it still awaits its planned departure (Issue #1590), exit `A` ahead. */
+		private fun dwellingInput(readySecond: Double = 120.0) =
+			ownedInput(candidates = listOf(inOut("A")))
+				.copy(ownerAwaitsPlannedDeparture = true, ownerReadySecond = readySecond)
+
 		@Test
 		@DisplayName("a Signal target not listed one section ahead is refused, emits nothing, and names the pick")
 		fun signalNotAheadIsRefused() {
@@ -436,6 +441,41 @@ class RequestRouteToolTest {
 
 			assertThat(result).isInstanceOf(ToolResult.Success::class)
 			assertThat(emitted).containsExactly(DispatchAction.RequestRoute("Train #1", "doB1", "A", RouteScope.EndToEnd))
+		}
+
+		/**
+		 * Issue #1590 (Copilot review round): the dwell gate runs before the InOut bypass of the next-section
+		 * guard, so a dwelling train gets no exit route before its ready second — the request shape both this
+		 * tool and [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator] would otherwise leave to the
+		 * destination rule, which passes for the train's own exit.
+		 */
+		@Test
+		@DisplayName("a dwelling train's exit request is refused with TRAIN_DWELLING before its ready second")
+		fun dwellingTrainsExitRequestIsRefused() {
+			val error = errorOf(request(tool(listOf(dwellingInput())), "doB1", "A"))
+
+			assertThat(error.rejection, "rejection code").isEqualTo(RejectionCode.TRAIN_DWELLING)
+			assertThat(error.denial?.code, "denial code").isEqualTo(DenialCode.TRAIN_DWELLING)
+			assertThat(emitted, "emitted actions").isEmpty()
+			assertThat(error.message, "message").isEqualTo(
+				"Train 'Train #1' cannot go from 'doB1' to 'A' yet: Train #1 awaits its planned departure " +
+					"at 'doB1' until second 120; no route to 'A' is set before then. " +
+					"Make no route request for this train until it is ready to depart."
+			)
+		}
+
+		/**
+		 * The guard trusts the input's dwell flag and never re-derives readiness from the ready second: it
+		 * holds neither a clock nor the `Train`, and the shell clears the flag at the ready second. A stale
+		 * flagged input fails closed.
+		 */
+		@Test
+		@DisplayName("a stale flagged input fails closed: the guard never re-derives readiness")
+		fun guardTrustsTheDwellFlag() {
+			val error = errorOf(request(tool(listOf(dwellingInput(readySecond = 1.0))), "doB1", "A"))
+
+			assertThat(error.rejection, "rejection code").isEqualTo(RejectionCode.TRAIN_DWELLING)
+			assertThat(emitted, "emitted actions").isEmpty()
 		}
 
 		@Test
