@@ -183,7 +183,8 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 	).also { it.recordCommandSource(CommandSource(CommandSourceKind.SCRIPTED, planner.name)) }
 
 /**
- * The applier on [loop], reporting to [actionOutcomeSink], its translator and hold port reading [routeTable]. Its own `ActuatorCommandQueue` stays empty: the
+ * The applier on [loop], reporting to [actionOutcomeSink]; its translator and hold port read [routeTable]. Its own
+ * `ActuatorCommandQueue` stays empty: the
  * script's commands are handed in through [DispatchDecisionApplier.applyCommands]. Its executor and hold port come
  * from the shared factory [armCommandExecution] (Issue #1582), as every other arm's: the hold port is the loop's
  * hold evaluator and a produced `SetSwitch` is checked against the live switch reading.
