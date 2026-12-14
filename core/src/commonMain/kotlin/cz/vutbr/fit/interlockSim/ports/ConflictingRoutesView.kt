@@ -73,7 +73,10 @@ data class ConflictingRoutePair(
 	val enforced: Boolean,
 	val lineTrack: Boolean
 ) {
-	/** The pair key `routeA|routeB`. */
+	/**
+	 * The pair key `routeA|routeB`. Its `|` separator inherits the table's own constraint
+	 * (`ConflictingRoutesTable`): a route key may not contain `|`, and the same keys joined by it are the same pair.
+	 */
 	val pairKey: String get() = "$routeA|$routeB"
 }
 

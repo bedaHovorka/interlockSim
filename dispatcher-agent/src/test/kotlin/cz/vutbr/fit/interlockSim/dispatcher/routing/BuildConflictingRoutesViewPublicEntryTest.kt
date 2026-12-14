@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test
 class BuildConflictingRoutesViewPublicEntryTest : DispatcherKoinTestBase() {
 	@Test
 	fun `the public entry builds the conflicting-routes view of a context`() {
-		val context = TestFixtures.newShuntingSimulationContext()
+		val context = TestFixtures.newShuntingSimulationContext().tracked()
 		val routeKeys =
 			buildRouteTable(context)
 				.routes.values
@@ -51,7 +51,7 @@ class BuildConflictingRoutesViewPublicEntryTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `two builds of one context give equal views`() {
-		val context = TestFixtures.newShuntingSimulationContext()
+		val context = TestFixtures.newShuntingSimulationContext().tracked()
 
 		assertThat(buildConflictingRoutesView(context)).isEqualTo(buildConflictingRoutesView(context))
 	}

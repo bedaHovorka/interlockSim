@@ -216,7 +216,7 @@ class PausedClockSpikeHarness private constructor(
 		private const val NANOS_PER_MILLI: Long = 1_000_000L
 
 		/** Default ceiling for [awaitParked]. Generous: a loaded machine parks late. */
-		const val PARK_WAIT_MILLIS: Long = 15_000L
+		const val PARK_WAIT_MILLIS: Long = 10_000L
 
 		/**
 		 * Default speed multiplier for spike runs.
