@@ -23,11 +23,14 @@ import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.isProcessControl
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
+import cz.vutbr.fit.interlockSim.context.watchdog.PREFLIGHT_FAILED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.di.guiModule
 import cz.vutbr.fit.interlockSim.di.interlockSimModule
 import cz.vutbr.fit.interlockSim.di.windowLayoutModule
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.LlmRunPreflight
+import cz.vutbr.fit.interlockSim.dispatcher.PreflightVerdict
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
@@ -35,8 +38,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.AiSweepDriver
+import cz.vutbr.fit.interlockSim.dispatcher.sweep.OllamaSweepPreflight
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGridException
+import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepPreflightFailedException
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
@@ -278,6 +283,8 @@ class Main {
 		name: String,
 		exitAction: ((Int) -> Unit)? = null
 	): RunOutcome {
+		// Issue #1626: the LLM run preflight, on this (worker) thread before the run starts; a failure starts no run.
+		(LlmRunPreflight.check(context.scope) as? PreflightVerdict.Failed)?.let { return refusePreflight(context, it) }
 		val config = context.scope.getOrNull<DispatcherRunConfig>() ?: DispatcherRunConfig.fromProperties()
 		// Issue #1625: the run's FATAL capture counts from here until its run JSON is written, what this thread and the
 		// threads it creates log (ruling D1: bound below).
@@ -310,6 +317,19 @@ class Main {
 				}
 			} // context closed after simulation
 		return outcome
+	}
+
+	/**
+	 * A failed LLM run preflight (Issue #1626): logs [verdict]'s English message, closes [context] without running it
+	 * (no run JSON: no run started) and returns [RunOutcome.PREFLIGHT_FAILED], which `main` turns into exit code 5.
+	 */
+	private fun refusePreflight(
+		context: SimulationContext,
+		verdict: PreflightVerdict.Failed
+	): RunOutcome {
+		logger.error { "${verdict.message} Exiting ${RunOutcome.PREFLIGHT_FAILED.exitCode}; no run started." }
+		context.use { DispatcherRunLifecycle.releaseKoogAgent(it.scope) }
+		return RunOutcome.PREFLIGHT_FAILED
 	}
 
 	/**
@@ -529,15 +549,16 @@ class Main {
 	 * process. Only a sweep that could not be *performed* (unreadable or invalid grid, bad flags)
 	 * exits non-zero. The verdict lives in `report.md`, not in `$?`.
 	 *
-	 * @return `true` if the sweep ran, `false` if the command line or grid file was rejected.
+	 * @return The process exit status: 0 if the sweep ran, 2 if the command line or grid file was rejected, 5
+	 *   ([PREFLIGHT_FAILED_EXIT_CODE]) if the campaign's LLM preflight failed before run 1 (Issue #1626).
 	 */
-	fun runAiSweep(args: Array<String>): Boolean {
+	fun runAiSweep(args: Array<String>): Int {
 		val command =
 			try {
 				AiSweepCommand.parse(args)
 			} catch (e: AiSweepUsageException) {
 				logger.error { "${e.message}\n${AiSweepCommand.USAGE}" }
-				return false
+				return SWEEP_USAGE_EXIT_CODE
 			}
 
 		val grid =
@@ -550,19 +571,28 @@ class Main {
 				}
 			} catch (e: SweepGridException) {
 				logger.error(e) { "Cannot start sweep: ${e.message}" }
-				return false
+				return SWEEP_USAGE_EXIT_CODE
 			} catch (e: IllegalArgumentException) {
 				logger.error(e) { "Cannot start sweep: ${e.message}" }
-				return false
+				return SWEEP_USAGE_EXIT_CODE
 			}
 
-		AiSweepDriver(store = DefaultRunSnapshotStore(command.outputRoot)).run(
-			grid = grid,
-			outputRoot = command.outputRoot,
-			mainClass = CHILD_MAIN_CLASS,
-			dryRun = command.dryRun
-		)
-		return true
+		return try {
+			AiSweepDriver(
+				store = DefaultRunSnapshotStore(command.outputRoot),
+				preflight = OllamaSweepPreflight()
+			).run(
+				grid = grid,
+				outputRoot = command.outputRoot,
+				mainClass = CHILD_MAIN_CLASS,
+				dryRun = command.dryRun
+			)
+			0
+		} catch (e: SweepPreflightFailedException) {
+			// Issue #1626: the campaign's preflight failed before run 1; the driver logged the message.
+			logger.error { "Cannot start sweep: ${e.message}" }
+			PREFLIGHT_FAILED_EXIT_CODE
+		}
 	}
 
 	/**
@@ -821,6 +851,10 @@ private const val CHILD_MAIN_CLASS = "cz.vutbr.fit.interlockSim.MainKt"
 /** Exit status when `aiSweep` was invoked incorrectly or its grid file could not be used. */
 private const val SWEEP_USAGE_EXIT_CODE = 2
 
+/** The `example` outcomes that end the process with their exit code (Issues #847, #1485, #1626). */
+private val EXITING_OUTCOMES =
+	setOf(RunOutcome.TERMINATED_EARLY, RunOutcome.ENGINE_STALLED, RunOutcome.PREFLIGHT_FAILED)
+
 /**
  * The process exit the headless modes install as the run watchdog's exit action (Issue #1485): `exitProcess`, which
  * delegates to `System.exit` and still runs the Koin shutdown hook.
@@ -917,18 +951,16 @@ fun main(args: Array<String>) {
 			// after the run so daemon workers do not outlive main. GUI mode leaves it open
 			// until the window closes (see WindowLifecycle.requestClose).
 			DispatcherRunLifecycle.closeSharedOllamaExecutor()
-			// Issue #1485: a run the engine-liveness trigger of the run watchdog ended exits 3 the same way.
-			if (outcome == RunOutcome.TERMINATED_EARLY || outcome == RunOutcome.ENGINE_STALLED) {
+			// Issue #1485: a run the engine-liveness trigger of the run watchdog ended exits 3 the same way; Issue #1626:
+			// a failed LLM run preflight exits 5.
+			if (outcome in EXITING_OUTCOMES) {
 				exitProcess(outcome.exitCode)
 			}
 		}
 		"exampleGui" -> main.runExampleGui(args)
 		// Issue #847 (SP2c.24): unattended parameter sweep. Non-zero exit means the sweep could
 		// not be performed at all — never that its runs failed, which is a measurement result.
-		"aiSweep" ->
-			if (!main.runAiSweep(args)) {
-				exitProcess(SWEEP_USAGE_EXIT_CODE)
-			}
+		"aiSweep" -> main.runAiSweep(args).takeIf { it != 0 }?.let { exitProcess(it) }
 		// Issue #1482: replay the command stream of a recorded LLM run; 0 byte-equal, 1 different, 2 refused,
 		// 3 stalled (also from the guard's [PROCESS_EXIT] on a kernel that never returns, Issue #1576 review),
 		// 4 failed (Issue #1576).

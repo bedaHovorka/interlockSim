@@ -1,0 +1,155 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.gui
+
+import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
+import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.ExampleRegistry
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.LlmRunPreflight
+import cz.vutbr.fit.interlockSim.dispatcher.PreflightVerdict
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
+import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.koin.core.module.Module
+import org.koin.dsl.module
+import org.koin.test.get
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
+
+/**
+ * The GUI side of the LLM run preflight (Issue #1626), headless: a Start of an LLM run checks off the EDT and, on a
+ * failure, calls the preflight-failure presenter on the EDT with the message and starts no run. The real dialog is
+ * the manual check's.
+ */
+@DisplayName("RunPreflightGate: the GUI preflight (Issue #1626)")
+class RunPreflightGateTest : KoinTestBase() {
+	override fun getTestModule(): Module = testModuleFull
+
+	private val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
+	private val done = CountDownLatch(1)
+
+	private val presenter =
+		PreflightFailurePresenter { message ->
+			events += "present on EDT=${SwingUtilities.isEventDispatchThread()}: $message"
+			done.countDown()
+		}
+
+	private fun llmContext(): DefaultSimulationContext =
+		createExampleContext(
+			get<ExampleRegistry>(),
+			get<SimulationContextFactory>(),
+			"createShuntingLoopAIExample",
+			ExampleNames.SHUNTING_LOOP_AI
+		).tracked()
+
+	private fun startOnEdt(
+		gate: RunPreflightGate,
+		context: DefaultSimulationContext
+	) {
+		SwingUtilities.invokeAndWait {
+			gate.startAfterPreflight(context) {
+				events += "start on EDT=${SwingUtilities.isEventDispatchThread()}"
+				done.countDown()
+			}
+		}
+		assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the gate answered").isTrue()
+	}
+
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `Ollama down at start calls the presenter with the message and starts no run`() {
+		getKoin().loadModules(
+			listOf(
+				module {
+					single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = CLOSED_OLLAMA_ENDPOINT) }
+					single<ModelfileHashSource> { OllamaModelfileHashSource(CLOSED_OLLAMA_ENDPOINT) }
+				}
+			),
+			allowOverride = true
+		)
+
+		startOnEdt(RunPreflightGate(presenter), llmContext())
+
+		assertThat(events.size, name = "one event").isEqualTo(1)
+		assertThat(events.single()).contains("present on EDT=true: LLM preflight failed")
+		assertThat(events.single()).contains("OLLAMA_BASE_URL")
+	}
+
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `the check runs off the EDT and a passed preflight starts the run on the EDT`() {
+		val checkedOnEdt = mutableListOf<Boolean>()
+		val gate =
+			RunPreflightGate(presenter, check = { scope ->
+				checkedOnEdt += SwingUtilities.isEventDispatchThread()
+				LlmRunPreflight.check(scope)
+			})
+
+		startOnEdt(gate, llmContext())
+
+		assertThat(checkedOnEdt, name = "checked on the EDT").containsExactly(false)
+		assertThat(events).containsExactly("start on EDT=true")
+		assertThat(gate.isPending).isFalse()
+	}
+
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a model without tools reaches the presenter, not the run`() {
+		val gate =
+			RunPreflightGate(presenter, check = { PreflightVerdict.Failed("LLM preflight failed: no tools") })
+
+		startOnEdt(gate, llmContext())
+
+		assertThat(events).containsExactly("present on EDT=true: LLM preflight failed: no tools")
+	}
+
+	@Test
+	fun `a rule-based run starts at once, with no preflight`() {
+		val ruleBased =
+			createExampleContext(
+				get<ExampleRegistry>(),
+				get<SimulationContextFactory>(),
+				"createShuntingLoopExample",
+				ExampleNames.SHUNTING_LOOP
+			).tracked()
+		val checks = mutableListOf<Unit>()
+		val gate =
+			RunPreflightGate(presenter, check = {
+				checks += Unit
+				null
+			})
+
+		startOnEdt(gate, ruleBased)
+
+		assertThat(checks, name = "preflight checks").isEmpty()
+		assertThat(events).containsExactly("start on EDT=true")
+	}
+
+	private companion object {
+		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"
+		const val WAIT_SECONDS = 30L
+	}
+}

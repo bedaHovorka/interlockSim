@@ -55,6 +55,9 @@ object OllamaConnectivityChecker {
 	/**
 	 * Decide the connectivity outcome from a model's reported capabilities.
 	 *
+	 * Since Issue #1626 the LLM run preflight (`LlmRunPreflight`) decides the `tools` check of every LLM run with it,
+	 * on the capabilities of the run's one `/api/show` read.
+	 *
 	 * @param capabilities Capabilities of the configured model as reported by Ollama, or
 	 *   `null` if the model is not pulled on the target instance.
 	 */

@@ -725,6 +725,12 @@ class Frame internal constructor(
 		sound: Boolean
 	) = warningPresenter.show(warning, autoPause, sound)
 
+	/** Shows a failed LLM run preflight (Issue #1626); a dialog over this frame, a recording one in tests. */
+	internal var preflightFailurePresenter: PreflightFailurePresenter = PreflightFailurePresenter.dialog(this)
+
+	/** The LLM run preflight of each Start, run off the EDT (Issue #1626). */
+	private val preflightGate = RunPreflightGate({ preflightFailurePresenter.present(it) })
+
 	/** The context each Start runs (Issue #1585, owner ruling R43): a fresh one after Stop. EDT only. */
 	private val freshContexts = FreshContextPerStart()
 
@@ -829,6 +835,11 @@ class Frame internal constructor(
 			logger.warn { "startSimulation ignored: the previous run has not stopped yet" }
 			return
 		}
+		// Issue #1626: so is a Start while the LLM run preflight of the previous one still runs.
+		if (preflightGate.isPending) {
+			logger.warn { "startSimulation ignored: the LLM run preflight is still running" }
+			return
+		}
 		val shown =
 			currentSimulationContext ?: run {
 				logger.warn { "startSimulation called without a SimulationContext — ignoring" }
@@ -846,6 +857,17 @@ class Frame internal constructor(
 			}
 		if (context !== shown) setContext(context)
 		lastRunName = runName
+		// Issue #1626: an LLM run starts only after its preflight passed, checked off the EDT.
+		preflightGate.startAfterPreflight(context) {
+			if (currentSimulationContext === context) launchRun(context, runName)
+		}
+	}
+
+	/** The rest of [startSimulation] for [context], once its LLM run preflight passed (Issue #1626). EDT only. */
+	private fun launchRun(
+		context: SimulationContext,
+		runName: String?
+	) {
 		runWiring.stageRunName(runName)
 
 		// Register collision warning listener BEFORE context.run() is called (Issue #616).

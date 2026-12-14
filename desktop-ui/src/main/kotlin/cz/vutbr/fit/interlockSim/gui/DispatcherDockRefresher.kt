@@ -11,9 +11,12 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherQueueGauge
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LlmReachabilityBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleBoard
+import org.koin.core.scope.Scope
 import javax.swing.Timer
 
 /**
@@ -28,25 +31,43 @@ import javax.swing.Timer
  */
 internal class DispatcherDockRefresher(
 	private val panel: DispatcherControlPanel,
-	intervalMillis: Int = DEFAULT_INTERVAL_MILLIS
+	intervalMillis: Int = DEFAULT_INTERVAL_MILLIS,
+	private val onUnreachable: (since: Double) -> Unit = {}
 ) {
-	private val timer = Timer(intervalMillis) { panel.refreshDockLines() }
+	private val timer = Timer(intervalMillis) { refresh() }
 
-	/** Binds the line to the run of [context] (`null`: no run values) and starts refreshing it. */
+	/** The reachability board of the bound run (Issue #1626), `null` for a run with no LLM. */
+	private var reachabilityBoard: LlmReachabilityBoard? = null
+
+	/** The outages of the bound run already listed in the Warnings tab (Issue #1626). */
+	private var listedOutages = 0
+
+	/**
+	 * Binds the line to the run of [context] (`null`: no run values) and starts refreshing it. Since Issue #1626 it
+	 * also binds the run's reachability board: each new outage calls [onUnreachable] once, with its T.
+	 */
 	fun start(context: SimulationContext?) {
+		val history = context?.scope?.getOrNull<CycleHistory>()
 		bind(
 			context?.scope?.dispatcherRuntimeOrNull()?.queueGauge,
-			context?.scope?.getOrNull<CycleHistory>()?.silentCycleBoard
+			history?.silentCycleBoard,
+			history?.reachabilityBoard?.takeIf { context.scope.isLlmRun() }
 		)
 	}
 
-	/** Binds the line to a run's [gauge] and [board] (either `null`: no such values) and starts refreshing it. */
+	/**
+	 * Binds the line to a run's [gauge], [board] and [reachability] board (each `null`: no such values) and starts
+	 * refreshing it.
+	 */
 	internal fun bind(
 		gauge: DispatcherQueueGauge?,
-		board: SilentCycleBoard?
+		board: SilentCycleBoard?,
+		reachability: LlmReachabilityBoard? = null
 	) {
-		panel.dockSource = { DispatcherDockValues(gauge?.latest, board?.latest) }
-		panel.refreshDockLines()
+		reachabilityBoard = reachability
+		listedOutages = 0
+		panel.dockSource = { DispatcherDockValues(gauge?.latest, board?.latest, reachability?.latest) }
+		refresh()
 		timer.restart()
 	}
 
@@ -56,9 +77,25 @@ internal class DispatcherDockRefresher(
 	 */
 	fun stop() {
 		timer.stop()
+		refresh()
 		val frozen = panel.dockSource?.invoke()
 		panel.dockSource = frozen?.let { values -> { values } }
+		reachabilityBoard = null
 		panel.refreshDockLines()
+	}
+
+	/** Refreshes the line now, as the timer does (a test seam: [stop] is final and freezes the source). */
+	internal fun refreshNow() = refresh()
+
+	private fun refresh() {
+		panel.refreshDockLines()
+		val latest = reachabilityBoard?.latest ?: return
+		// One Warnings entry per outage, also for an outage that began and ended between two refreshes.
+		val since = latest.lastOutageSince ?: return
+		while (listedOutages < latest.outages) {
+			listedOutages++
+			onUnreachable(since)
+		}
 	}
 
 	companion object {
@@ -66,3 +103,6 @@ internal class DispatcherDockRefresher(
 		const val DEFAULT_INTERVAL_MILLIS: Int = 500
 	}
 }
+
+/** Whether this run scope is an LLM run: its model-profile holder started the run's one read (Issue #1626). */
+private fun Scope.isLlmRun(): Boolean = getOrNull<ModelProfileHolder>()?.isStarted == true
