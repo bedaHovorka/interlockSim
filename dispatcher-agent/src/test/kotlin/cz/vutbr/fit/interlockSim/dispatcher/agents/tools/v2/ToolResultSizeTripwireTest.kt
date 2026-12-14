@@ -41,7 +41,8 @@ import org.junit.jupiter.api.Test
  * (the train standing there, with a held route) to every name of the station, with and without the longest route
  * key as `via`, and `cancel_route` and `renew_route` of an unknown id and of a route of an exited owner. Train name
  * `Train #9999`, route ids `R9999`. The maxima are pinned as a tripwire ([MAX_REFUSAL_TOKENS],
- * [MAX_OUTCOME_LINE_TOKENS]); the measured values are recorded in the #1588 PR 2 body.
+ * [MAX_OUTCOME_LINE_TOKENS]); the measured values are recorded in the #1588 PR 2 body. Both are interim limits
+ * until the key alias of #1639 lands (ADR §2.3 ruling).
  */
 class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 	private lateinit var table: RouteTable
@@ -161,10 +162,16 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 		/** ADR part 2 §2.3: a success is at most about 25 tokens. */
 		const val SUCCESS_TOKENS = 25
 
-		/** The measured maximum of a tool refusal (ADR target about 35); a tripwire, see the #1588 PR 2 body. */
+		/**
+		 * The measured maximum of a tool refusal; a tripwire, see the #1588 PR 2 body. An interim limit until #1639
+		 * lands the key alias and tightens it to the ADR §2.3 cap of 35 (agent-architect ruling, 2026-12-13).
+		 */
 		const val MAX_REFUSAL_TOKENS = 265
 
-		/** The measured maximum of a refused outcome line, the call header included; a tripwire. */
+		/**
+		 * The measured maximum of a refused outcome line, the call header included; a tripwire. An interim limit
+		 * until #1639 lands the key alias and tightens it to the ADR §2.3 caps (granted line 40, refused line 50).
+		 */
 		const val MAX_OUTCOME_LINE_TOKENS = 347
 	}
 }

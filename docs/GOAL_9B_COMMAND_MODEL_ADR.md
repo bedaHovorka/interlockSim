@@ -1247,8 +1247,27 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
   - **Measured result sizes (#1588, `ToolResultSizeTripwireTest`, Praha station, longest names):** a success is 11
     tokens; a refusal reaches 265 tokens and an outcome line 347, because a Praha route key spells its switch
     positions (about 60 tokens each, three as alternatives). The 25- and 35-token targets of the result rules
-    hold for successes and for refusals without route keys only; the agent-architect amends these numbers and
-    proposes a short alias for `via` (open, not decided here).
+    hold for successes and for refusals without route keys only.
+  - **Ruled (agent-architect, 2026-12-13, on #1588 PR 2):**
+    - *One V2 variant.* Exactly one `PromptVariant.V2`, selected only by `-Dinterlocksim.dispatcher.promptVariant`;
+      no second variant until the acceptance test asks for one. #1639 moves the ThinkingCap profile to V2 when the
+      surface is complete.
+    - *Action cap.* `renew_route` counts against `maxActionsPerTick` (`SinkHolder.tryEmitCommand`); `no_op` does
+      not. A per-run total cannot size a per-cycle cap, so #1639 adds two per-cycle run-JSON keys: the most LLM
+      renewals in one cycle, and the number of cycles with an `ACTION_LIMIT_EXCEEDED` refusal while a renewal was
+      emitted. The cap is sized at the acceptance test from those keys.
+    - *Key alias (built by #1639).* A route id cannot stand in for a route key: a candidate has no id until it is
+      granted. A station-wide key alias does: `K` + the 1-based index of the key in String order of the distinct
+      route keys of the built `RouteTable` (for example `K412`, about 3 tokens). It is deterministic per table, so
+      replay stays byte-equal. On V2 the model sees and types only the alias: `via`, the `AMBIGUOUS_TARGET`
+      alternatives and the "starts with the route key" detail use it. The translator resolves alias to key at the
+      pre-check; `LowLevelCommand` and `RoutePrecondition` keep the full key. A full key given as `via` is refused
+      `UNKNOWN_ENDPOINT` with the alias alternatives.
+    - *Result caps.* A success at most 25 tokens and a refusal at most 35 stay. An outcome line is at most the body
+      cap + 15 for the call header: a granted line at most 40, a refused line at most 50. All are measured with
+      `PromptTokenEstimate.of` (the #1637 calibration factor comes later). A refusal over its cap gets a shorter
+      detail text; the cap is never raised. The 265/347 maxima above are interim tripwire limits until #1639 lands
+      the alias and tightens `ToolResultSizeTripwireTest` to 25/35/40/50.
 - **Frozen variants keep the 4 old tools: accepted.** They keep their schema text byte for byte, and their
   behaviour too (§2.7). (one amendment: §2.7, #1461)
 
