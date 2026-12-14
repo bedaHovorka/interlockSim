@@ -195,6 +195,37 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	}
 
 	/**
+	 * Fix round 2 of #1587 (Copilot thread EL): the running header is built from the recorded bound, so a stored one
+	 * that is not a usable idle bound is refused before the header comparison is reached — no run could have recorded
+	 * it, and replaying a `[+temperature]`-style corrupt stream would arm the replayed run's watchdog with it.
+	 */
+	@Test
+	fun `a recording whose stored idle bound is not positive and finite is refused before the header comparison`(
+		@TempDir dir: Path
+	) {
+		val stream = CommandStreamRecord.of(recordingOf(runningHeader()))
+		val corrupt = stream.copy(header = stream.header.copy(idleBoundSimSeconds = 0.0))
+		val snapshot =
+			DefaultDispatcherRunRecorder("idle-bound-test", DispatcherArm.LLM_TOOL_CALLING, params)
+				.finish(RunEndCause.NATURAL_COMPLETION)
+				.copy(example = ExampleNames.SHUNTING_LOOP_AI, commandStream = corrupt)
+		val path = DefaultRunSnapshotStore(dir).write(snapshot)
+
+		val result = command().run(path)
+
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message)
+			.isEqualTo(
+				"Replay refused: the recording's idleBoundSimSeconds is 0.0 but the running build has " +
+					"a positive finite idle bound; nothing was compared"
+			)
+		assertThat(
+			(checkNotNull(result.verdict) as ReplayVerdict.Refused).mismatch.field,
+			name = "the refused field is the idle bound"
+		).isEqualTo(ReplayHeader.FIELD_IDLE_BOUND)
+	}
+
+	/**
 	 * The `replay` mode of [Main] takes the recorded bound (Issue #1587): a recording made with the default bound is
 	 * not refused on its header although the configured bound is [BOUND].
 	 */

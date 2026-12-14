@@ -38,10 +38,11 @@ private val logger = KotlinLogging.logger {}
  * @property ollamaEndpoint HTTP endpoint of local Ollama instance (default: `http://localhost:11434`,
  *   overridable via the `OLLAMA_BASE_URL` environment variable — see [default])
  * @property modelName Ollama model tag, e.g. "qwen2.5:7b-instruct" (per GOAL_10_SP3_1_LLM_MODEL_EVALUATION.md).
- *   [default]'s code-fallback constant is [DEFAULT_MODEL_NAME]; see [default] for the full
- *   `-D` property > committed file > code constant precedence (Issue #834, SP2c.11).
- * @property temperature Model sampling temperature (0.0–1.0, default 0.28; see [default] for the
- *   full `-D` property > committed file > code constant precedence, Issue #834, SP2c.11). Chosen after a live
+ *   [default]'s code-fallback constant is [DEFAULT_MODEL_NAME]; see [default] for how the tag names the model
+ *   profile (`-D` model > committed `model` > this constant, Issue #834, SP2c.11; the profile on top, #1587).
+ * @property temperature Model sampling temperature (0.0–1.0, default 0.28; see [default]: the #834 committed-file
+ *   tier is deleted, an LLM run's is its model profile's, with the `-D` of the profile's override, #1587).
+ *   Chosen after a live
  *   incident where the LLM hallucinated a nonexistent endpoint name (`"kA"`/`"kB"`) instead of
  *   copying one from its system prompt's topology. Per `docs/GOAL_10_SP3_1_LLM_MODEL_EVALUATION.md`
  *   §7 (A4), the LLM dispatcher is explicitly **not** this project's reproducibility anchor —
@@ -175,23 +176,26 @@ data class OllamaExecutorConfig(
 		 * or a [fileProperties] key: it is machine configuration (which host has Ollama), not a
 		 * tunable dispatcher default.
 		 *
-		 * [modelName][OllamaExecutorConfig.modelName] and [temperature][OllamaExecutorConfig.temperature]
-		 * resolve from [fileProperties] (committed `dispatcher-defaults.properties`, falling back to
-		 * [DEFAULT_MODEL_NAME]/[DEFAULT_TEMPERATURE] on an absent/malformed entry) — the code-constant
-		 * tier of Issue #834's `-D` property > committed file > code constant precedence. The `-D`
-		 * property tier is applied one layer up, in `DispatcherAgentModule`'s
-		 * `runConfig.model ?: base.modelName` override: [DispatcherRunConfig.fromProperties] reads
-		 * the same keys from `-D` flags only (no file fallback there — see its KDoc "Configuration
-		 * precedence" section for why splitting the file-read here, rather than duplicating it in
-		 * both classes, avoids two competing sources of the same value) and wins when a value is
-		 * given.
+		 * [modelName][OllamaExecutorConfig.modelName] still resolves from [fileProperties], the committed `model` of
+		 * [DispatcherDefaultsResource] — the tag that picks the model profile of the run ([DispatcherAgentModule]
+		 * hands it to [DispatcherModelProfiles.resolve] as `defaultModel`, and the profile's derived tag becomes the
+		 * executor's model name through [forProfile]). The `-D` model override reaches the values the same way, as the
+		 * profile's overrides.
+		 *
+		 * [temperature][OllamaExecutorConfig.temperature] no longer resolves from the committed file since Issue
+		 * #1587: the file carries no temperature (the `DispatcherDefaultsResourceTest` lock pins it), an LLM run's
+		 * temperature is its declared model profile's, and a `-D` temperature reaches that profile's values through
+		 * its overrides ([DispatcherModelProfiles.OVERRIDABLE_KEYS]). The file tier that remains is
+		 * [resolveTemperature] — test-only (the injectable-seam tier of the #834 round: a shipped file with no
+		 * temperature makes it the code constant), never a second source of a run's temperature.
 		 *
 		 * @param env Environment variables to read the [ollamaEndpoint] override from; defaults to
 		 *   the real process environment. Exposed as a parameter so tests can inject a fake map
 		 *   instead of mutating real environment variables.
-		 * @param fileProperties Committed-resource lookup for [modelName]/[temperature], defaulting
+		 * @param fileProperties Committed-resource lookup for [modelName], defaulting
 		 *   to [DispatcherDefaultsResource.shipped]. Injectable so tests can pin the file tier
-		 *   without depending on the real classpath resource's contents.
+		 *   without depending on the real classpath resource's contents; temperature left
+		 *   the committed file in Issue #1587 and is [resolveTemperature]'s test-only tier since then.
 		 */
 		fun default(
 			env: Map<String, String> = System.getenv(),
@@ -208,8 +212,10 @@ data class OllamaExecutorConfig(
 			fileProperties(DispatcherRunConfig.PROP_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL_NAME
 
 		/**
-		 * File-tier resolution for [OllamaExecutorConfig.temperature]; see [default]'s KDoc. A
-		 * present-but-unparseable value is a WARN plus [DEFAULT_TEMPERATURE], mirroring
+		 * File-tier resolution for [OllamaExecutorConfig.temperature]; see [default]'s KDoc — since Issue #1587 a
+		 * test-only tier of a deleted file setting: the shipped file carries no temperature, an LLM run's is its
+		 * model profile's, and this exists for [default]'s injectable-seam tests. A present-but-unparseable value is
+		 * still a WARN plus [DEFAULT_TEMPERATURE], mirroring
 		 * [DispatcherRunConfig]'s "log and fall back, never fail the run" policy for a bad `-D`
 		 * value.
 		 */

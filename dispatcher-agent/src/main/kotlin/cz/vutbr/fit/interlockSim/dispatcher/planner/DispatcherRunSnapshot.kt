@@ -230,7 +230,7 @@ import kotlinx.serialization.Serializable
  * @property modelProfile The derived Ollama tag the LLM run used, its Modelfile hash and its
  *   `num_predict` cap, read from `/api/show` at run start (Issue #1342). `null` for a run with no LLM
  *   (the rule-based arms), a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot, and files before version 15.
- *   Since version 25 (Issue #1587) it also holds the declared model profile's values that [params] does not.
+ *   Since version 26 (Issue #1587) it also holds the declared model profile's values that [params] does not.
  * @property generationCutCycles The cycles of the run whose reply the model profile's `num_predict`
  *   cut (Ollama `done_reason == "length"`, read per cycle by `OllamaReplyObserver`), whatever their
  *   recorded outcome — the owner ruling of the #1342 review round. The no-emission cut ending shows

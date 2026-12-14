@@ -97,8 +97,8 @@ class DispatcherReliabilityReportTest {
 				.filter { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
 		assertThat(outcomeRows).hasSize(2)
 		assertThat(outcomeRows.single { it.contains("| ${ExampleNames.SHUNTING_LOOP} | ") })
-			.contains("| ${ExampleNames.SHUNTING_LOOP} | 1 | ")
+			.contains("| ${ExampleNames.SHUNTING_LOOP} | ${ParameterSweepCellKey.UNRECORDED} | 1 | ")
 		assertThat(outcomeRows.single { it.contains("| ${ExampleNames.CERVENY_UJEZD} | ") })
-			.contains("| ${ExampleNames.CERVENY_UJEZD} | 1 | ")
+			.contains("| ${ExampleNames.CERVENY_UJEZD} | ${ParameterSweepCellKey.UNRECORDED} | 1 | ")
 	}
 }

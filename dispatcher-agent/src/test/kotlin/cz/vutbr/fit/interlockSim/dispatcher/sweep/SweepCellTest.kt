@@ -32,7 +32,8 @@ import org.junit.jupiter.api.Test
  * run's snapshot, and the live recording path is used for one that finishes naturally. If the two
  * ever produced different [RunParameters] for the same cell,
  * [cz.vutbr.fit.interlockSim.dispatcher.planner.RunReportAggregator.appendParameterSweep],
- * which groups runs by `ParameterSweepCellKey` (the parameters and the example, Issue #1333), would
+ * which groups runs by `ParameterSweepCellKey` (the parameters and the example, Issue #1333, and
+ * the recorded model profile, Issue #1587), would
  * split a single grid cell's runs into two report rows, silently
  * halving each row's sample size.
  *

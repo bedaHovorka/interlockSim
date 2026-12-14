@@ -34,7 +34,7 @@ object DispatcherModelLine {
 	const val PROVISIONAL: String = " (provisional)"
 
 	/** The suffix when the measured Modelfile or `num_predict` differs from the profile. */
-	const val MISMATCH: String = " - Ollama reports another Modelfile than the profile expects"
+	const val MISMATCH: String = " - Ollama reports something the profile does not expect (Modelfile or num_predict)"
 
 	/** The line of a run declared with [profile] (`null` = no model), with [match] the measured comparison. */
 	fun of(

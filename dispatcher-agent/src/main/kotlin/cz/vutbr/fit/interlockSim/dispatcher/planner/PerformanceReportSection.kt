@@ -20,7 +20,8 @@ import java.util.Locale
  * networks would be meaningless, so every network has its own row: since Issue #1333 the cells of
  * every Parameter Sweep table are keyed by parameters **and** example ([ParameterSweepCellKey]), and
  * this table renders the same ranked cells, one row each, starting with the same cell-identity
- * columns (the Example column last among them), so a reader can join them to the #895 tables.
+ * columns (the profile of #1587 after the Example column), so a reader can join them to the #895
+ * tables.
  *
  * Wall time is a measurement of the machine, not of the railway: it varies with load and between
  * runs, so the table reports medians and nothing in the gate reads it. Two walls are shown: the
@@ -35,8 +36,8 @@ internal object PerformanceReportSection {
 	/** Goal 1B SP11 budget for a whole campaign (#1158), in wall seconds. Reported against, never asserted. */
 	private const val SP11_TOTAL_BUDGET_SECONDS = 180
 
-	/** Column count of the Performance table: 12 cell-identity columns (Example last) and 9 of its own. */
-	private const val PERFORMANCE_TABLE_COLUMNS = 21
+	/** Column count of the Performance table: 13 cell-identity columns (Profile after Example) and 9 of its own. */
+	private const val PERFORMANCE_TABLE_COLUMNS = 22
 
 	private const val NOT_MEASURED = "n/a"
 
@@ -65,7 +66,7 @@ internal object PerformanceReportSection {
 		sb.appendLine(
 			"| Arm | Model | Temperature | Tick ms | historyN | maxActions | Seed | Timeout s | Prompt Variant | " +
 				"Breaker Threshold | Breaker Cooldown s | " +
-				"Example | Runs | Measured runs | Kernel wall s (median) | Whole-run wall s (median) | " +
+				"Example | Profile | Runs | Measured runs | Kernel wall s (median) | Whole-run wall s (median) | " +
 				"Sim s (median) | Ratio (median) | Max concurrent | Budget exceeded | reservePath calls |"
 		)
 		sb.appendLine("|" + "---|".repeat(PERFORMANCE_TABLE_COLUMNS))

@@ -110,16 +110,71 @@ class DispatcherModelProfilesTest {
 			.isEqualTo(59.5)
 	}
 
+	/**
+	 * Fix round 2 (Copilot thread Es, #1587): the profile checks its own every numeric value, the expected p95 cycle
+	 * latency included — a NaN or Infinity load failure would be caught here, not at the first comparison.
+	 */
+	@Test
+	fun `a p95 cycle latency that is not positive and finite does not load`() {
+		val malformed = listOf("NaN", "Infinity", "-1")
+		malformed.forEach { value ->
+			assertFailure { load("p.tag=m:1\np.expectedP95CycleLatencySeconds=$value\n") }
+				.messageContains("Profile 'p': expectedP95CycleLatencySeconds must be > 0 and finite")
+		}
+		assertThat(load("p.tag=m:1\np.expectedP95CycleLatencySeconds=12\n").byId("p")?.expectedP95CycleLatencySeconds)
+			.isEqualTo(12.0)
+	}
+
+	/**
+	 * Fix round 2 (Copilot thread E_, #1587): `expectedNumPredict` maps to a Modelfile `num_predict` that Ollama
+	 * reports, and `ModelfileHashSource.numPredictOf` reads only a positive one there — `0` and `-1` are Ollama's
+	 * "no cap", so a profile could never match against them.
+	 */
+	@Test
+	fun `a num_predict that is not positive does not load and its omission is the no-cap form`() {
+		assertFailure { load("p.tag=m:1\np.expectedNumPredict=0\n") }
+			.messageContains("Profile 'p': expectedNumPredict must be > 0 or omitted; 'no cap' is an omitted key")
+		assertFailure { load("p.tag=m:1\np.expectedNumPredict=-1\n") }
+			.messageContains("Profile 'p': expectedNumPredict must be > 0 or omitted; 'no cap' is an omitted key")
+		assertThat(load("p.tag=m:1\n").byId("p")?.expectedNumPredict, name = "the omitted key").isNull()
+	}
+
+	/**
+	 * Fix round 2 (Copilot thread E1, #1587): the loader's empty-value filter was a fallback the file never promised,
+	 * so a present empty value is malformed, at the mandatory and at both optional tiers alike — never a silent
+	 * default.
+	 */
+	@Test
+	fun `a present empty value fails the load like a malformed one`() {
+		assertFailure { load("p.tag=\n") }.messageContains("Profile 'p': tag is empty")
+		assertFailure { load("p.tag=m:1\np.temperature=\n") }.messageContains("Profile 'p': temperature is empty")
+		assertFailure { load("p.tag=m:1\np.think=\n") }.messageContains("Profile 'p': think is empty")
+	}
+
 	@Test
 	fun `a -D lead time at or above the TTL loads with a warning, as an override`() {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val packageLogger = LoggerFactory.getLogger(DispatcherModelProfiles::class.java.packageName) as LogbackLogger
+		packageLogger.addAppender(appender)
 		val profile =
-			shipped.resolve(
-				DEFAULT_TAG,
-				flags(DispatcherRunConfig.PROP_MODEL to THINKING_CAP_TAG, DispatcherModelProfiles.PROP_WARNING_LEAD_TIME to "90")
-			)
+			try {
+				shipped.resolve(
+					DEFAULT_TAG,
+					flags(
+						DispatcherRunConfig.PROP_MODEL to THINKING_CAP_TAG,
+						DispatcherModelProfiles.PROP_WARNING_LEAD_TIME to "90"
+					)
+				)
+			} finally {
+				packageLogger.detachAppender(appender)
+			}
 
 		assertThat(profile.warningLeadTimeSimSeconds).isEqualTo(90.0)
 		assertThat(profile.overrides).containsExactly("warningLeadTimeSimSeconds")
+		val warning = appender.list.single { it.level == Level.WARN }.formattedMessage
+		assertThat(warning)
+			.contains("warningLeadTimeSimSeconds=90.0 is not below the route TTL of 60.0 s; a warning that early")
+		assertThat(warning.contains("load"), name = "it loaded, it is not a load failure: $warning").isFalse()
 	}
 
 	@Test

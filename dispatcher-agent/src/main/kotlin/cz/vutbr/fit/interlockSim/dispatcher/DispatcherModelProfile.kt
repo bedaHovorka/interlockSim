@@ -94,6 +94,17 @@ data class DispatcherModelProfile(
 		require(circuitBreakerCooldownSeconds > 0 && circuitBreakerCooldownSeconds.isFinite()) {
 			"Profile '$id': circuitBreakerCooldownSeconds must be > 0 and finite"
 		}
+		require(
+			expectedP95CycleLatencySeconds == null ||
+				(expectedP95CycleLatencySeconds > 0 && expectedP95CycleLatencySeconds.isFinite())
+		) {
+			"Profile '$id': expectedP95CycleLatencySeconds must be > 0 and finite"
+		}
+		// A non-positive one is Ollama's own "no cap" (`ModelfileHashSource.numPredictOf` reports none for it), so a
+		// declared cap of 0 or -1 could never match what Ollama reports: the omission is the one no-cap form.
+		require(expectedNumPredict == null || expectedNumPredict > 0) {
+			"Profile '$id': expectedNumPredict must be > 0 or omitted; 'no cap' is an omitted key"
+		}
 		require(idleBoundSimSeconds > 0 && idleBoundSimSeconds.isFinite()) {
 			"Profile '$id': idleBoundSimSeconds must be > 0 and finite"
 		}

@@ -31,7 +31,10 @@ private val logger = KotlinLogging.logger {}
  * ([ROUTE_TTL_SIM_SECONDS]). A `-D` override of the lead time at or above the TTL gives one WARN instead.
  */
 class DispatcherModelProfiles private constructor(
-	/** The profiles by id, in file order of their ids. */
+	/**
+	 * The profiles by id, in the sorted order of their ids ([load] sorts the file's property names, whatever the
+	 * file's own key order).
+	 */
 	val profiles: Map<String, DispatcherModelProfile>
 ) {
 	/** The profile with [id], or `null`. */
@@ -195,7 +198,16 @@ class DispatcherModelProfiles private constructor(
 			id: String,
 			values: Map<String, String>
 		): DispatcherModelProfile {
-			fun raw(key: String): String? = values[key]?.takeIf { it.isNotEmpty() }
+			/**
+			 * The value of [key], `null` when the profile declares none. A present empty value is malformed, the same
+			 * malformed tier a garbage value is (fix round 2, Copilot thread E1, #1587): the loader used to filter it
+			 * away silently, so `<profileId>.temperature=` fell back to the code tier without saying so.
+			 */
+			fun raw(key: String): String? {
+				val value = values[key] ?: return null
+				require(value.isNotBlank()) { "Profile '$id': $key is empty" }
+				return value
+			}
 
 			fun <T> parsed(
 				key: String,

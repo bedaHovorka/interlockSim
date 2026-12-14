@@ -24,6 +24,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
@@ -126,6 +128,16 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 					effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>(), traffic.longestPlannedDwellSeconds)
 				)
 			)
+		// Fix round 2 of #1587 (Copilot thread FI, recommendation): the wiring consumes the profile's knobs — the
+		// breaker of the published LLM planner and the action cap of the per-context SinkHolder are its values.
+		val profile = scope.get<DispatcherModelProfile>()
+		val adapter = checkNotNull(scope.publishedOrNull<MeasuringPlanAdapter>()) { "no LLM planner" }.inner
+		assertThat(adapter.circuitBreaker.field("failureThreshold"), name = "the wired breaker threshold")
+			.isEqualTo(profile.circuitBreakerFailureThreshold)
+		assertThat(adapter.circuitBreaker.field("cooldownSeconds"), name = "the wired breaker cooldown")
+			.isEqualTo(profile.circuitBreakerCooldownSeconds)
+		assertThat(scope.get<SinkHolder>().maxActionsPerTick, name = "the wired action cap")
+			.isEqualTo(profile.maxActionsPerTick)
 	}
 
 	/**

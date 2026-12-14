@@ -217,4 +217,14 @@ class DispatcherModelLineTest {
 					DispatcherModelLine.PROVISIONAL
 			)
 	}
+
+	/**
+	 * Fix round 2 of #1587 (reviewer Minor 4): `matches` fails on the Modelfile hash and on `num_predict`,
+	 * so the suffix it adds to the line says both, not the Modelfile alone.
+	 */
+	@Test
+	fun `the mismatch suffix names the Modelfile or num_predict`() {
+		assertThat(DispatcherModelLine.MISMATCH)
+			.isEqualTo(" - Ollama reports something the profile does not expect (Modelfile or num_predict)")
+	}
 }
