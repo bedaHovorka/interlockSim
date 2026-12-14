@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.context.navigation
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 
@@ -204,4 +205,45 @@ fun interface ApproachLockedPathRelease {
 	 */
 	fun releaseRouteChain(routeId: Long): RouteChainRelease =
 		throw UnsupportedOperationException("releaseRouteChain is not supported by this service")
+
+	/**
+	 * Remember the dispatcher's by-train cancel of [trainId] that [releasePathDetailed] just deferred, so the kernel
+	 * completes it by itself (Issue #1664, the time release -- *časové rušení závěru* -- under approach locking).
+	 * Only the command executor registers, after a deferred `ReleaseTrainRoutes`; the sweeper's and the expiry's
+	 * deferrals keep their own retries.
+	 *
+	 * The completion runs at the start of the next expiry call after the booking window has ended: it runs the same
+	 * detailed release again, so the window and the approach-lock check are unchanged, and it frees the head under
+	 * [author] (ADR row C7), never as a counted automatic. A route granted to the train after the deferral, or a
+	 * deferred block the train has entered, voids it; a re-issued cancel of a pending one keeps the first entry.
+	 *
+	 * @return `true` when a new entry was made; `false` when the train holds nothing or an entry is already pending.
+	 *   The default remembers nothing.
+	 * @since Issue #1664
+	 */
+	fun rememberDeferredTrainCancel(
+		trainId: String,
+		author: ActionAuthor?
+	): Boolean = false
+
+	/**
+	 * [rememberDeferredTrainCancel] for a cancel by route id ([releaseRouteChain]; `ReleaseRoute`, `EmergencyCancel`):
+	 * the completion releases the chain of [routeId] again.
+	 *
+	 * @return `true` when a new entry was made; `false` for a route that is not live or a train with an entry
+	 *   already pending. The default remembers nothing.
+	 * @since Issue #1664
+	 */
+	fun rememberDeferredRouteCancel(
+		routeId: Long,
+		author: ActionAuthor?
+	): Boolean = false
+
+	/**
+	 * Every deferred cancel the kernel has completed by itself so far, in completion order (Issue #1664): a read-only
+	 * record of the time releases, each with the author of the cancel it finished. The default has none.
+	 *
+	 * @since Issue #1664
+	 */
+	fun completedDeferredCancels(): List<CompletedDeferredCancel> = emptyList()
 }

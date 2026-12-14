@@ -16,6 +16,8 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.EmergencyRouteState
+import cz.vutbr.fit.interlockSim.ports.EmergencyWorld
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.ReleasedRouteState
@@ -42,6 +44,29 @@ class NetworkCommandExecutorTest {
 	) : NetworkActuatorPort {
 		val calls = mutableListOf<String>()
 
+		/** The block ids every release reports as kept (Issue #1664); empty: nothing deferred. */
+		var deferredIds: List<String> = emptyList()
+
+		/** The refusal every release reports (an untrimmable PathInfo, Issue #1258); `null`: none. */
+		var refusal: Denial? = null
+
+		/** Every deferred-cancel registration (Issue #1664), with its author. */
+		val registrations = mutableListOf<String>()
+
+		override fun registerDeferredTrainCancel(
+			trainName: String,
+			author: ActionAuthor?
+		) {
+			registrations += "train($trainName, $author)"
+		}
+
+		override fun registerDeferredRouteCancel(
+			routeId: String,
+			author: ActionAuthor?
+		) {
+			registrations += "route($routeId, $author)"
+		}
+
 		override fun requestRoute(
 			trainName: String,
 			fromEndpointName: String,
@@ -65,14 +90,15 @@ class NetworkCommandExecutorTest {
 
 		override fun releaseRouteDetailed(trainName: String): RouteRelease {
 			calls += "releaseRouteDetailed($trainName)"
-			return RouteRelease(anyReleased = true, deferredBlockIds = emptyList())
+			return RouteRelease(anyReleased = true, deferredBlockIds = deferredIds, refused = refusal)
 		}
 
 		override fun releaseRouteById(routeId: String): RouteRelease {
 			calls += "releaseRouteById($routeId)"
 			return RouteRelease(
 				anyReleased = releaseByIdState == ReleasedRouteState.LIVE,
-				deferredBlockIds = emptyList(),
+				deferredBlockIds = if (releaseByIdState == ReleasedRouteState.LIVE) deferredIds else emptyList(),
+				refused = refusal,
 				routeState = releaseByIdState
 			)
 		}
@@ -177,6 +203,74 @@ class NetworkCommandExecutorTest {
 
 		assertThat(port.calls).containsExactly("releaseRouteById(R2)")
 		assertThat(result).isInstanceOf<CommitResult.RouteReleased>()
+	}
+
+	@Test
+	fun `a deferred ReleaseTrainRoutes is registered with its author for the kernel to complete`() {
+		port.deferredIds = listOf("k1")
+
+		executor().execute(LowLevelCommand.ReleaseTrainRoutes("T2", ActionAuthor.OPERATOR, 0L), 1L, 1L)
+
+		assertThat(port.registrations).containsExactly("train(T2, OPERATOR)")
+	}
+
+	@Test
+	fun `a deferred ReleaseRoute is registered with its author for the kernel to complete`() {
+		port.deferredIds = listOf("k1")
+
+		executor().execute(LowLevelCommand.ReleaseRoute("R2", author, 0L), 1L, 1L)
+
+		assertThat(port.registrations).containsExactly("route(R2, LLM)")
+	}
+
+	@Test
+	fun `a deferred emergency cancel is registered with its author for the kernel to complete`() {
+		port.deferredIds = listOf("k1")
+		val world = OneRouteWorld()
+
+		NetworkCommandExecutor(port, admitted::add, lifecycle, null, world)
+			.executeEmergency(LowLevelCommand.EmergencyCancel("R3", author, 0L), 1L)
+
+		assertThat(port.calls).containsExactly("releaseRouteById(R3)")
+		assertThat(port.registrations).containsExactly("route(R3, LLM)")
+	}
+
+	@Test
+	fun `a release that freed everything, was refused or found no live route registers nothing`() {
+		executor().execute(LowLevelCommand.ReleaseTrainRoutes("T2", author, 0L), 1L, 1L)
+		executor().execute(LowLevelCommand.ReleaseRoute("R2", author, 0L), 1L, 1L)
+		port.deferredIds = listOf("k1")
+		port.refusal = Denial.Plain(DenialCode.RELEASE_REFUSED, "untrimmable")
+		executor().execute(LowLevelCommand.ReleaseTrainRoutes("T2", author, 0L), 1L, 1L)
+		executor().execute(LowLevelCommand.ReleaseRoute("R2", author, 0L), 1L, 1L)
+		port.refusal = null
+		port.releaseByIdState = ReleasedRouteState.ENTERED
+		executor().execute(LowLevelCommand.ReleaseRoute("R2", author, 0L), 1L, 1L)
+
+		assertThat(port.registrations).isEmpty()
+	}
+
+	/** One live, unentered route `R3` of `T3` from signal `S`; every write succeeds. */
+	private class OneRouteWorld : EmergencyWorld {
+		override fun route(routeId: String): EmergencyRouteState? = EmergencyRouteState("T3", "S", entered = false)
+
+		override fun nextSignalOf(train: String): String? = "S"
+
+		override fun emergencyStop(
+			signal: String,
+			train: String
+		): Boolean = true
+
+		override fun liftEmergencyStop(startName: String): Boolean = false
+
+		override fun relatchEmergencyStop(startName: String) = Unit
+
+		override fun announce(
+			train: String,
+			signal: String,
+			author: ActionAuthor?,
+			what: String
+		) = Unit
 	}
 
 	@Test

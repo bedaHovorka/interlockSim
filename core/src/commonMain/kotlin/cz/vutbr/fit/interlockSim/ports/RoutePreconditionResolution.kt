@@ -94,7 +94,8 @@ internal class RoutePreconditionResolver(
 				fromName = precondition.fromName,
 				sections = sections,
 				switches = switches,
-				sectionsMustBeFree = recheck.replacesRouteId != null
+				sectionsMustBeFree = recheck.replacesRouteId != null,
+				replacesRouteId = recheck.replacesRouteId?.let(RouteIds::parse)
 			)
 		)
 	}

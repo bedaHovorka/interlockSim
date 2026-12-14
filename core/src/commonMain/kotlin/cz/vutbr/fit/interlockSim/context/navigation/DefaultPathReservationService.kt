@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.context.navigation
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.RouteFinder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.PreconditionChanged
@@ -176,6 +177,13 @@ class DefaultPathReservationService(
 		)
 
 	/**
+	 * The dispatcher cancels approach locking deferred, which the kernel completes by itself (Issue #1664).
+	 * `internal` so tests can read whether an entry is pending.
+	 */
+	internal val deferredCancels =
+		DeferredCancelTable(registry, releaser::releasePathDetailed, releaser::releaseRouteChain, releaser::chainIdsOf)
+
+	/**
 	 * The one kernel-side reservation expiry (Issue #1174): the TTL, the candidate query and the
 	 * release policy live in [DefaultReservationExpiry]; the service stays the single facade and
 	 * exposes the trigger through [ReservationExpiry] (the #1152 allow-list keeps `ShuntingLoop`
@@ -189,7 +197,8 @@ class DefaultPathReservationService(
 			ttlSimSeconds = reservationTtlSimSeconds,
 			expiryRelease = releaser::releasePathDetailed,
 			expiryClocks = expiryClocks,
-			actObservers = expiryActObservers
+			actObservers = expiryActObservers,
+			completeDeferredCancels = deferredCancels::complete
 		)
 
 	/**
@@ -317,7 +326,12 @@ class DefaultPathReservationService(
 	): PathReservationService.ReservationResult {
 		announceRouteRequest(trainId)
 		expireStaleReservations(exceptTrainId = trainId)
-		return reservePath(trainId, start, target, DEFAULT_MAX_PATH_DEPTH, topologicalPaths = null, planned = planned)
+		val result = reservePath(trainId, start, target, DEFAULT_MAX_PATH_DEPTH, topologicalPaths = null, planned = planned)
+		// Reroute exemption (Issue #1664): the replacement of a cancelled route is the second half of the same act.
+		val replaced = planned.replacesRouteId
+		val granted = (result as? PathReservationService.ReservationResult.Success)?.routeId
+		if (replaced != null && granted != null) deferredCancels.noteReplacement(trainId, replaced, granted)
+		return result
 	}
 
 	/**
@@ -882,6 +896,21 @@ class DefaultPathReservationService(
 
 	/** See [RouteReleaser.releaseRouteChain] (Issue #1469 PR-B). */
 	override fun releaseRouteChain(routeId: Long): RouteChainRelease = releaser.releaseRouteChain(routeId)
+
+	/** See [DeferredCancelTable.rememberTrainCancel] (Issue #1664). */
+	override fun rememberDeferredTrainCancel(
+		trainId: String,
+		author: ActionAuthor?
+	): Boolean = deferredCancels.rememberTrainCancel(trainId, author)
+
+	/** See [DeferredCancelTable.rememberRouteCancel] (Issue #1664). */
+	override fun rememberDeferredRouteCancel(
+		routeId: Long,
+		author: ActionAuthor?
+	): Boolean = deferredCancels.rememberRouteCancel(routeId, author)
+
+	/** See [DeferredCancelTable.completed] (Issue #1664). */
+	override fun completedDeferredCancels(): List<CompletedDeferredCancel> = deferredCancels.completed()
 
 	/** See [PathReservationService.hasClearedSignals]; answered by [ClearedSignalLedger.hasClearedSignals]. */
 	override fun hasClearedSignals(trainId: String): Boolean = signalLedger.hasClearedSignals(trainId)
@@ -1469,8 +1498,11 @@ class DefaultPathReservationService(
 	 */
 	internal fun expireStaleReservations(exceptTrainId: String): Int = expiry.expireStale(exceptTrainId)
 
-	/** See [RouteReleaser.unregister]. */
-	override fun unregister(trainId: String): List<DynamicTrackBlock> = releaser.unregister(trainId)
+	/** See [RouteReleaser.unregister]; the train's pending deferred cancel goes with it (Issue #1664). */
+	override fun unregister(trainId: String): List<DynamicTrackBlock> {
+		deferredCancels.forget(trainId)
+		return releaser.unregister(trainId)
+	}
 
 	/** See [RouteReleaser.unregisterBlock]. */
 	override fun unregisterBlock(

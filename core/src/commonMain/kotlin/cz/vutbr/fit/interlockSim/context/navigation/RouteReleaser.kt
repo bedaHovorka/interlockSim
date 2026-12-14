@@ -161,6 +161,12 @@ internal class RouteReleaser(
 	}
 
 	/**
+	 * The ids of the chain [releaseRouteChain] would take for route [id] ([chainOf]); empty when [id] is no live
+	 * route. Pure read (reroute exemption of Issue #1664).
+	 */
+	fun chainIdsOf(id: Long): List<Long> = registry.heldRoute(id)?.let { route -> chainOf(route).map { it.id } }.orEmpty()
+
+	/**
 	 * [route], then every later route of the same train that starts where the previous one ends, repeated
 	 * (ruling R3.1 step 2). Later = granted after (the previous route id <) on top of the endpoint
 	 * adjacency: ids rise in grant order among live routes, so every legitimate chain -- production
