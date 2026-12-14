@@ -14,7 +14,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
-import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
+import cz.vutbr.fit.interlockSim.ports.TrainMotionState
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.util.currentSimulationTimeOrNull
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -30,8 +31,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * - every call of the rule-based planner ([ProbingPlanner]): the decisions it returns per control tick and the
  *   observation it read (which trains stand, where, whether in a station dwell; the own-exit waits);
- * - every control step on the simulation thread ([attach]): whether some train has actionable work
- *   ([ShuntingLoop.hasActionableWork], the predicate of the idle-work trigger);
+ * - every control step on the simulation thread ([attach]): whether some train has actionable work, read after the
+ *   wired control step ([ShuntingLoop.hasActionableWork], the predicate of the idle-work trigger, in its order);
  * - the WARN and ERROR lines of the simulation package ([StallLogCapture]): the 60 s stall WARNs and the
  *   180 s error stops of `Train.waitForPathOrReportStall`, each with the simulated second it was logged at.
  *
@@ -56,7 +57,11 @@ internal class PrahaPeakControlRunProbe {
 		val candidates: String = ""
 	)
 
-	/** The state of a standing train (the rule-based arm holds no train, so [HELD] never shows). */
+	/**
+	 * The state of a standing train (the rule-based arm holds no train, so [HELD] never shows). [DWELLING] asks the
+	 * snapshot's sampled motion state ([TrainMotionState.STATION_DWELL], Issue #1472), so a train stopped on its
+	 * approach stays [NEITHER] and its wait stays in the ready-train summaries.
+	 */
 	enum class WaitState(
 		val label: String
 	) {
@@ -66,7 +71,7 @@ internal class PrahaPeakControlRunProbe {
 		QUEUED("queued, not admitted")
 	}
 
-	/** One control step: its simulated second and whether some train had actionable work. */
+	/** One control step: its simulated second and whether some train had actionable work, read after the wired step ran. */
 	data class StepSample(
 		val simTime: Double,
 		val actionable: Boolean
@@ -79,7 +84,12 @@ internal class PrahaPeakControlRunProbe {
 		val signal: String,
 		val destination: String,
 		val waitSeconds: Double,
-		/** Whether the owner still awaited its planned departure (it stood in its planned dwell). */
+		/**
+		 * Whether the owner still awaited its planned departure (it stood in its planned dwell). Structurally
+		 * always `false`: per the Issue #1590 rule the shell measures no own-exit wait at all while the flag
+		 * holds, so a row exists only when the owner is ready — see [longestReadyOwnExitWait]. Kept until the
+		 * open own-exit ruling decides the report shape.
+		 */
 		val ownerDwelling: Boolean
 	)
 
@@ -92,7 +102,9 @@ internal class PrahaPeakControlRunProbe {
 
 	val planTicks: MutableList<PlanTick> = CopyOnWriteArrayList()
 	val standSamples: MutableList<StandSample> = CopyOnWriteArrayList()
-	val stepSamples: MutableList<StepSample> = CopyOnWriteArrayList()
+
+	/** One sample per control step; O(1) appends, one per step of every run ([ConcurrentLinkedQueue]). */
+	val stepSamples: MutableCollection<StepSample> = ConcurrentLinkedQueue()
 	val ownExitWaits: MutableList<OwnExitWait> = CopyOnWriteArrayList()
 	val loggedLines: MutableList<LoggedLine> = CopyOnWriteArrayList()
 
@@ -109,20 +121,21 @@ internal class PrahaPeakControlRunProbe {
 			PlanTick(time, decisions.filterNot { it is DispatchDecision.NoAction }.map { it::class.simpleName ?: "?" })
 		val inputs = observation.innerBlockInputs + observation.outerBlockInputs
 		// The rule-based arm's observation carries train positions, not perceptions: the signal a standing train
-		// faces is the input it approaches, and a train in its planned dwell owns a station-track input that awaits
-		// the planned departure.
+		// faces is the input it approaches.
 		for (position in observation.snapshot.trainPositions) {
 			if (position.velocity != 0.0) continue
-			val own = inputs.filter { it.ownerTrainId == position.trainId }
-			val facing = own.firstOrNull { it.isApproachingThisInput }
+			val facing =
+				inputs.firstOrNull { it.ownerTrainId == position.trainId && it.isApproachingThisInput }
 			val location =
 				when {
 					position.frontSectionName == null -> "entry InOut (not entered)"
 					facing != null -> facing.towardSemaphoreName
 					else -> "section ${position.frontSectionName}"
 				}
-			val dwelling = own.any { it.ownerAwaitsPlannedDeparture }
-			val state = if (dwelling) WaitState.DWELLING else WaitState.NEITHER
+			// The sample's motion state is the actual dwell; see [WaitState] (the awaiting flag stays read only
+			// for the own-exit waits below).
+			val state =
+				if (position.state == TrainMotionState.STATION_DWELL) WaitState.DWELLING else WaitState.NEITHER
 			val candidates =
 				facing?.candidateTargets.orEmpty().joinToString(" ") { "${it.name}(${if (it.available) "free" else "busy"})" }
 			standSamples += StandSample(time, position.trainId, location, state, candidates)
@@ -147,29 +160,43 @@ internal class PrahaPeakControlRunProbe {
 	}
 
 	/**
-	 * Wraps the control-step listener the wiring set on [loop], so each step first records whether some train has
-	 * actionable work. Call after the example is built and before it runs.
+	 * Wraps the control-step listener the wiring set on [loop] in a [PostStepWorkRecorder] — its class KDoc keeps
+	 * the order contract. Call after the example is built and before it runs.
 	 */
 	fun attach(loop: ShuntingLoop) {
 		val wired = checkNotNull(loop.controlStepListener) { "the example wired no control-step listener" }
+		val sink = stepSamples
 		loop.controlStepListener =
-			ControlStepListener {
-				stepSamples += StepSample(currentSimulationTimeOrNull() ?: Double.NaN, loop.hasActionableWork())
-				wired.onControlStep()
-			}
+			PostStepWorkRecorder(wired, { loop.hasActionableWork() }) { sink += it }
 	}
 
-	/** A planner that returns what [delegate] returns and records each call in [probe]. */
+	/** A planner that returns what the delegated planner returns and records each call in [probe]. */
 	class ProbingPlanner(
 		private val delegate: DispatcherPlanner,
 		private val probe: () -> PrahaPeakControlRunProbe?
-	) : DispatcherPlanner {
-		override val capabilities: PlannerCapabilities get() = delegate.capabilities
-
+	) : DispatcherPlanner by delegate {
 		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
 			val decisions = delegate.plan(observation)
 			probe()?.onPlan(observation, decisions)
 			return decisions
+		}
+	}
+
+	/**
+	 * Wraps a [delegate] control step and records the actionable work ([actionableWork]) it leaves, once the
+	 * delegate ran — the order the idle-work trigger reads the predicate in (`IdleWorkWatchdogStep` wraps its
+	 * listener the same way). A read before the step could replay an actionable state the step already resolved,
+	 * for example the approval that drained the queue. The recording goes to [record] with the simulated second
+	 * (`NaN` when the call runs outside a simulation, the unit-test path).
+	 */
+	class PostStepWorkRecorder(
+		private val delegate: ControlStepListener,
+		private val actionableWork: () -> Boolean,
+		private val record: (StepSample) -> Unit
+	) : ControlStepListener {
+		override fun onControlStep() {
+			delegate.onControlStep()
+			record(StepSample(currentSimulationTimeOrNull() ?: Double.NaN, actionableWork()))
 		}
 	}
 
@@ -314,7 +341,12 @@ internal class PrahaPeakControlRunProbe {
 	/** The longest own-exit wait of the run, or `null` when no train waited for its own exit. */
 	fun longestOwnExitWait(): OwnExitWait? = ownExitWaits.maxByOrNull { it.waitSeconds }
 
-	/** The longest own-exit wait read while the owner no longer awaited its planned departure (a ready train). */
+	/**
+	 * The longest own-exit wait read while the owner no longer awaited its planned departure (a ready train).
+	 * Structurally equal to [longestOwnExitWait]: the shell records a wait only for a ready owner (see
+	 * [OwnExitWait.ownerDwelling]), so the filter removes nothing. Kept while the open own-exit ruling is
+	 * pending; the report should collapse the two columns when that ruling lands.
+	 */
 	fun longestReadyOwnExitWait(): OwnExitWait? =
 		ownExitWaits.filterNot { it.ownerDwelling }.maxByOrNull { it.waitSeconds }
 
@@ -330,7 +362,11 @@ internal class PrahaPeakControlRunProbe {
 
 		private const val SECONDS_PER_MINUTE = 60.0
 
-		/** The [p]-th percentile (nearest rank) of [values]; 0 for an empty list. */
+		/**
+		 * The [p]-th percentile (nearest rank) of [values]; 0 for an empty list. Test-side convention: the
+		 * production top-level `nearestRankPercentile` in `LatencyPercentiles.kt` (:dispatcher-agent,
+		 * internal) returns `null` instead — absence is not zero — and that copy is unreachable from here.
+		 */
 		fun percentile(
 			values: List<Int>,
 			p: Double
