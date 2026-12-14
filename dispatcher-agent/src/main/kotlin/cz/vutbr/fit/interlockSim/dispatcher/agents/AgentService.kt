@@ -63,10 +63,9 @@ interface AgentService {
 	 *   ("Active (approved) trains right now: n / cap"). [KoogAgentFactory] always passes the value
 	 *   of the station it runs on (Issue #1155); the default, vyhybna's 2, serves only agents built
 	 *   outside a run (tests, tooling), like the two defaults above.
-	 * @param messageParts The cycle message's parts (Issue #1639): the tool surface it names (Issue #1588) and the
-	 *   budgets its dynamic parts are cut to, calibrated with the model profile's factor (Issue #1637), and the V2
-	 *   tool inputs it reads to name the `via` of an ambiguous NEXT SECTION (ruling D2 on #1639). The default is the
-	 *   default surface's budget without V2 inputs.
+	 * @param messageParts The cycle message's parts (Issue #1249): the prompt budget (Issue #1588, #1637), the V2
+	 *   YOUR ROUTES block, and the V2 tool inputs it reads to name the `via` of an ambiguous NEXT SECTION (ruling D2
+	 *   on #1639). The default is the default surface's budget, a block that flags nothing and no V2 inputs.
 	 *
 	 * @return A configured Koog agent, ready for dispatch decisions
 	 *

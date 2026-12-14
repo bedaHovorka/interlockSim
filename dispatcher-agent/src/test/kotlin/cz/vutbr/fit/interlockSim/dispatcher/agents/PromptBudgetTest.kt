@@ -43,6 +43,16 @@ class PromptBudgetTest {
 	}
 
 	@Test
+	fun `V2 splits 3,000 tokens between the train list and YOUR ROUTES at the hand-built peak, V1 is unchanged`() {
+		// Issue #1249, agent-architect ruling D1: YOUR ROUTES took 300 of the train list's 2,000; the totals stay.
+		assertThat(PromptBudget.budgetOf(ToolSurface.V2, PromptPart.TRAINS)).isEqualTo(1_700)
+		assertThat(PromptBudget.budgetOf(ToolSurface.V2, PromptPart.YOUR_ROUTES)).isEqualTo(1_300)
+		assertThat(PromptBudget.totalOf(ToolSurface.V2)).isEqualTo(8_100L)
+		assertThat(PromptBudget.budgetOf(ToolSurface.V1, PromptPart.TRAINS)).isEqualTo(2_400)
+		assertThat(PromptBudget.totalOf(ToolSurface.V1)).isEqualTo(12_400L)
+	}
+
+	@Test
 	fun `the budgets plus num_predict of every shipped profile stay below its num_ctx`() {
 		DispatcherModelProfiles.shipped.profiles.values.forEach { profile ->
 			val surface = profile.promptVariant.toolSurface

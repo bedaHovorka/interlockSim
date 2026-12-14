@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PreparedEntryJourney
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesSources
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
@@ -433,6 +434,11 @@ val dispatcherAgentModule: Module =
 					v2InputsProvider = { publishedOrNull<V2ToolInputs>() },
 					// Issue #1637: the profile's calibration factor of the prompt budget.
 					promptTokenFactor = get<DispatcherModelProfile>().promptTokenFactor,
+					// Issue #1249: the profile's warning lead time of the V2 YOUR ROUTES block.
+					routeWarningLeadSimSeconds = YourRoutesSources.warningLeadOf(get<DispatcherModelProfile>()),
+					// Issue #1249 (ruling D3): the orphan sweeper's deadline, published by the wiring layer
+					// (ExampleRegistry.wireDispatcherAgent) after this factory is resolved.
+					routeDeadlineSourceProvider = { YourRoutesSources.deadlineSourceOf(this) },
 					// Issue #1301: the structural worked example runs the reservation target query,
 					// which must not run on the dispatcher thread once the simulation runs. The example
 					// setup resolves this factory while it builds the run (ExampleRegistry's

@@ -31,7 +31,15 @@ package cz.vutbr.fit.interlockSim.ports
  *   since the held blocks begin at the train's rearmost block on it. Neither end of the route is listed
  *   ([fromName] and [toName] are); an unnamed point is left out. The far-side rule of `hold_train` reads them
  *   (Issue #1483): such a point is ahead of the train's tail.
- * @since Issue #1469 (Goal 9B); [innerPointNames] since Issue #1483
+ * @property setAtSimTime The simulated second the route was set (`HeldRoute.setAtSimTime`); a renewal never changes it
+ *   (Issue #1589).
+ * @property renewals How many times the route was renewed (`HeldRoute.renewals`, Issue #1589).
+ * @property expiresAtSimTime The simulated second at which the kernel reservation expiry acts on the holding of
+ *   [trainId] when nothing else happens (`ExpiryDeadlineQuery`, Issue #1249). The clocks are per train, so every
+ *   route of one owner carries the same value; `null` when no expiry clock runs (a hold is live on the owner, or
+ *   it is not judged).
+ * @since Issue #1469 (Goal 9B); [innerPointNames] since Issue #1483; [setAtSimTime], [renewals] and
+ *   [expiresAtSimTime] since Issue #1249
  */
 data class RouteReading(
 	val routeId: String,
@@ -40,5 +48,8 @@ data class RouteReading(
 	val toName: String,
 	val sectionIds: List<String>,
 	val entered: Boolean,
-	val innerPointNames: List<String> = emptyList()
+	val innerPointNames: List<String> = emptyList(),
+	val setAtSimTime: Double = 0.0,
+	val renewals: Int = 0,
+	val expiresAtSimTime: Double? = null
 )

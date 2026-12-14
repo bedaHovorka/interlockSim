@@ -321,8 +321,8 @@ import kotlinx.serialization.Serializable
  *   (`ACTION_LIMIT_EXCEEDED`) while the LLM emitted a renewal (Issue #1639); `null` as [maxLlmRenewalsInOneCycle]
  * @property promptPartCuts the cycles whose message cut a dynamic prompt part to its token budget, by `PromptPart`
  *   name, every part with a cut rule present (`CYCLE_HISTORY`, `OUTCOME_LINES`, `TRAINS`; Issue #1637; files of
- *   schema 47 written before the history cut lack `CYCLE_HISTORY`). `null` for a run with no LLM arm and for files
- *   before schema 47
+ *   schema 47 written before the history cut lack `CYCLE_HISTORY`; `YOUR_ROUTES` since schema 48, Issue #1249).
+ *   `null` for a run with no LLM arm and for files before schema 47
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -655,15 +655,25 @@ data class DispatcherRunSnapshot(
 		 *   and the snapshot gained [promptPartCuts]. All default to `null`, so every version 1-46 file still decodes;
 		 *   a replay refuses a version 46 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 48 (Issue #1249), the YOUR ROUTES block of the V2 cycle message: [promptPartCuts] gained the key
+		 *   `YOUR_ROUTES`. Every version 1-47 file still decodes (the map simply lacks the key); a replay refuses a
+		 *   version 47 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 47
+		const val CURRENT_SCHEMA_VERSION: Int = 48
 
 		/**
 		 * Schema version that introduced the prompt-token figures of [ollamaReplyStats] and [promptPartCuts]
 		 * (Issue #1637). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES].
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET: Int = 47
+
+		/**
+		 * Schema version that added `YOUR_ROUTES` to [promptPartCuts] (Issue #1249). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES: Int = 48
 
 		/**
 		 * Schema version that introduced [maxLlmRenewalsInOneCycle] and [actionLimitCyclesWithRenewal] (Issue #1639).

@@ -44,7 +44,7 @@ enum class PromptPart(
 	/** The active trains with their NEXT SECTION clause and the queued trains; cut by [PromptBudget.fitLines]. */
 	TRAINS(false),
 
-	/** The YOUR ROUTES block of V2 (#1249; reserved here, rendered by that leaf). */
+	/** The YOUR ROUTES block of V2 (`YourRoutesBlock`, #1249); cut by [PromptBudget.fitLines]. */
 	YOUR_ROUTES(false),
 
 	/**
@@ -56,7 +56,7 @@ enum class PromptPart(
 
 	companion object {
 		/** The dynamic parts that have a cut rule; the run JSON counts their cuts. */
-		val CUT_PARTS: List<PromptPart> = listOf(CYCLE_HISTORY, OUTCOME_LINES, TRAINS)
+		val CUT_PARTS: List<PromptPart> = listOf(CYCLE_HISTORY, OUTCOME_LINES, TRAINS, YOUR_ROUTES)
 	}
 }
 
@@ -179,7 +179,9 @@ class PromptBudget(
 				PromptPart.CYCLE_FRAME to 250
 			)
 
-		// V2: no route block and no worked examples in the system prompt; YOUR ROUTES (#1249) is reserved. With the
+		// V2: no route block and no worked examples in the system prompt. YOUR ROUTES (#1249) took 300 of the trains'
+		// 2,000: at the hand-built peak (24 trains, one route each, PromptPeakCheckTest) the block is 1,051 / 1,171 /
+		// 1,231 tokens and the train list 1,399 / 1,483 / 1,479 on vyhybna / Červený Újezd / Praha. With the
 		// ThinkingCap profile's num_predict of 8,192 the sum (8,100) leaves 92 tokens of its 16,384 num_ctx.
 		private val V2_BUDGETS: Map<PromptPart, Int> =
 			mapOf(
@@ -190,8 +192,8 @@ class PromptBudget(
 				PromptPart.CYCLE_HISTORY to 300,
 				PromptPart.OUTCOME_LINES to 800,
 				PromptPart.SKIPPED_TRAINS to 150,
-				PromptPart.TRAINS to 2_000,
-				PromptPart.YOUR_ROUTES to 1_000,
+				PromptPart.TRAINS to 1_700,
+				PromptPart.YOUR_ROUTES to 1_300,
 				PromptPart.CYCLE_FRAME to 250
 			)
 
