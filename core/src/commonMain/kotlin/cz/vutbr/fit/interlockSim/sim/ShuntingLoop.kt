@@ -568,6 +568,8 @@ class ShuntingLoop(
 	private fun queueGeneratedTrain(train: Train) {
 		// Issue #1580: the train reads this loop's hold table for the hold-aware stall horizon.
 		train.holdEvaluatorSource = { holdEvaluator }
+		// Issue #1675: the train asks this loop's stall deferral at its 180 s horizon; null unless armed.
+		train.stallDeferralSource = { stallDeferral }
 		unapprowedTrains.addLast(train)
 		trainsEnteredCount++
 		blockTransitionsByTrain[train.name] = 0
@@ -1066,6 +1068,33 @@ class ShuntingLoop(
 	 * before `context.run()`; `null` (no hold port) holds nothing. Read on the simulation thread only.
 	 */
 	var holdEvaluator: TrainHoldEvaluator? = null
+
+	/** The stall deferral of Issue #1675, or `null` (the 180 s stop of Issue #943); see [installStallDeferral]. */
+	private var stallDeferral: StallDeferral? = null
+
+	/**
+	 * Arms the stall deferral of Issue #1675 for a run with planned entries and a planned dwell: a train's wait that a
+	 * train ahead backs ([PlannedRunStallDeferral]) is not stopped at 180 s but re-checked every 60 s, up to
+	 * [StallDeferral.hardBoundFor] of [longestPlannedDwellSeconds], the longest planned dwell of the run's train list.
+	 * A no-op without planned entries or with no positive dwell, so every other run keeps the 180 s stop byte for
+	 * byte. Call it before `context.run()`, on the thread that builds the context.
+	 */
+	fun installStallDeferral(longestPlannedDwellSeconds: Double) {
+		if (plannedArrivals == null || longestPlannedDwellSeconds <= 0.0) return
+		val routing = env.getRoutingServices()
+		stallDeferral =
+			PlannedRunStallDeferral(
+				hardBoundSeconds = StallDeferral.hardBoundFor(longestPlannedDwellSeconds),
+				trains = { approwedTrains },
+				held = { holdEvaluator?.isHeld(it) == true },
+				targetQuery = reservationTargetQuery,
+				navigator = routing.getTopologyNavigator(),
+				registry = registry
+			)
+	}
+
+	/** The hard bound of a deferred wait (Issue #1675); `null` while no stall deferral is armed. */
+	val stallDeferralBoundSeconds: Double? get() = stallDeferral?.hardBoundSeconds
 
 	/** Clause (c) of [hasActionableWork] (ADR part 1b O4): whether a held train has no route ahead. */
 	private fun heldWithoutRoute(): Boolean = holdEvaluator?.hasHeldTrainWithoutRoute() == true

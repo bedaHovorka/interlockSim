@@ -439,6 +439,14 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 				}
 			}
 			appendLine()
+			appendLine("## Deferred 180 s stops and stops at the hard bound (Issue #1675)")
+			appendLine()
+			for (run in runs) {
+				(run.probe.stallDeferrals() + run.probe.boundStops()).forEach {
+					appendLine("- ${run.label} at ${it.simTime?.let { t -> "%.0f".format(t) } ?: "?"} s [${it.level}]: ${it.message}")
+				}
+			}
+			appendLine()
 			appendLine("## Decisions of the rule dispatcher")
 			appendLine()
 			appendLine(

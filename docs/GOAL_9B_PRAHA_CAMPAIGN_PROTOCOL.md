@@ -21,6 +21,11 @@ peak golden (seed 4) ends by the 180 s error stop of `Train.waitForPathOrReportS
 measurement, #1655 re-measure, result comment of 2026-12-12 on #1447). The owner kept the 180 s horizon. So R12
 applies, said plainly:
 
+> Since #1675 (owner decision O4 of 2026-12-14, the stall deferral: a wait backed by a train that progresses on its
+> own is not stopped at 180 s, up to 180 s + the longest planned dwell) peak seed 4 completes its 24 trains, and its
+> golden row is re-pinned. R12 was decided on the old outcome and stays as the owner decided: the 16-train level stays
+> the exit level, and the peak pair keeps no exit bar.
+
 **Goal 9B exits at the 16-train level of the #1489 timetable (R46), not at the scaled peak of 24 trains.**
 
 Both campaigns of this protocol run the 16-train level. They are separate campaigns: each has its own identity binding
@@ -68,7 +73,7 @@ control-arm golden and its `ExitPassBars` entry.
 | Level | Trains | Control example | LLM example | Control-arm golden | `ExitPassBars` entry | Role |
 |---|---|---|---|---|---|---|
 | 16-train level, `PrahaPeakTimetable.Level.LEVEL_16` | 16: #1-#12, #13, #16, #18, #23 | `prahaHlavniNadraziLevel16` | `prahaHlavniNadraziLevel16AI` | `PrahaLevel16ControlArmGoldenTest` (no disturbance + seeds 0-9, 5400 s) | `prahaHlavniNadraziLevel16`: bar **8**; the LLM example reads it through `ExitPassBars.LLM_TWINS` | the level of the #1447 LLM arm (R46) **and** of the exit campaign (R12) |
-| scaled peak, `PrahaPeakTimetable.Level.PEAK` | 24 | `prahaHlavniNadraziPeak` | `prahaHlavniNadraziPeakAI` | `PrahaPeakControlArmGoldenTest` (no disturbance + seeds 0-9, 5400 s; seed 4 pinned `TERMINATED_EARLY`) | none: the pair stays in `EXCLUDED_FROM_EXIT_BARS` of `ExitPassBarsTest` | no campaign; only the R51 shakedown run |
+| scaled peak, `PrahaPeakTimetable.Level.PEAK` | 24 | `prahaHlavniNadraziPeak` | `prahaHlavniNadraziPeakAI` | `PrahaPeakControlArmGoldenTest` (no disturbance + seeds 0-9, 5400 s; seed 4 pinned `TERMINATED_EARLY` until #1675, `NATURAL_COMPLETION` since) | none: the pair stays in `EXCLUDED_FROM_EXIT_BARS` of `ExitPassBarsTest` | no campaign; only the R51 shakedown run |
 
 Both levels run the Station variant `praha-hlavni-nadrazi-station.xml` and the same timetable revision
 ([section 10](#10-timetable-identity)).
