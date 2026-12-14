@@ -183,6 +183,24 @@ class PausedClockSpikeHarness private constructor(
 		return tick
 	}
 
+	/**
+	 * Blocks until the simulation thread has recorded a park, or [timeoutMillis] expires.
+	 *
+	 * Setting [SimulationRunner.isPaused] does not stop the thread at once: it parks only when it
+	 * next reaches `awaitIfPaused`, so a tick can still finish after the flag is set. Wait for the
+	 * park before reading the tick that must stay frozen. This does not clear the park record, so
+	 * a park that already happened still counts.
+	 *
+	 * @return true if the thread parked in time
+	 */
+	fun awaitParked(timeoutMillis: Long = PARK_WAIT_MILLIS): Boolean {
+		val deadline = System.nanoTime() + timeoutMillis * NANOS_PER_MILLI
+		while (controller.simTimeAtPark == null && System.nanoTime() < deadline) {
+			Thread.sleep(POLL_MILLIS)
+		}
+		return controller.simTimeAtPark != null
+	}
+
 	companion object {
 		private val logger = KotlinLogging.logger {}
 
@@ -196,6 +214,9 @@ class PausedClockSpikeHarness private constructor(
 		const val STOP_JOIN_MILLIS: Long = 5_000L
 
 		private const val NANOS_PER_MILLI: Long = 1_000_000L
+
+		/** Default ceiling for [awaitParked]. Generous: a loaded machine parks late. */
+		const val PARK_WAIT_MILLIS: Long = 15_000L
 
 		/**
 		 * Default speed multiplier for spike runs.
