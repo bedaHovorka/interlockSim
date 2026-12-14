@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.persistence.StalledRun
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -140,7 +141,17 @@ internal class RunRecordPersistence(
 			!claim.compareAndSet(CLAIM_FREE, CLAIM_RUN) && claim.value != CLAIM_RUN -> PersistOutcome.AlreadyWritten
 			else -> {
 				val twin = NativeExampleRegistry.jvmTwinOf(example)
-				val run = RecordedRun(record, runId, twin, endTime.toDouble(), processFailure, engineRetryBound, watchdogStop)
+				val run =
+					RecordedRun(
+						record,
+						runId,
+						twin,
+						endTime.toDouble(),
+						processFailure,
+						engineRetryBound,
+						watchdogStop,
+						NATIVE_TRAFFIC
+					)
 				PersistOutcome.Written(RunRecordJsonWriter.write(runsRoot, run, timestamp))
 			}
 		}
@@ -170,11 +181,18 @@ internal class RunRecordPersistence(
 				NativeExampleRegistry.jvmTwinOf(example),
 				simTime,
 				metrics.latestSnapshot(),
-				metrics.capacityShownToDispatcher()
+				metrics.capacityShownToDispatcher(),
+				NATIVE_TRAFFIC
 			)
 		return RunRecordJsonWriter.writeEngineStalled(runsRoot, run, timestamp)
 	}
 }
+
+/**
+ * The traffic of every native run (Issue #1641): each native loop is a `ShuntingLoop` built with its default seed 0
+ * and no timetable (`NativeExampleRegistry`, `sim` mode), the generator traffic its JVM `*Sync` twin publishes.
+ */
+private val NATIVE_TRAFFIC: TrafficIdentity = TrafficIdentity.generator(0L)
 
 private const val CLAIM_FREE = 0
 private const val CLAIM_STALL = 1

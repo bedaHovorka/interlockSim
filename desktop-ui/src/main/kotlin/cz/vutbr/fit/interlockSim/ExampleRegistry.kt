@@ -87,6 +87,7 @@ import cz.vutbr.fit.interlockSim.sim.ThreeTrainLoop
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import cz.vutbr.fit.interlockSim.util.Resources
 import cz.vutbr.fit.interlockSim.util.Util
 import org.koin.core.parameter.parametersOf
@@ -140,7 +141,12 @@ class ExampleRegistry {
 		val switchLegalPairsOnly: Boolean = false,
 		val plannedArrivals: PlannedArrivals? = null,
 		val longestPlannedDwellSeconds: Double = 0.0,
-		val trainPlan: TrainPlan = TrainPlan.EMPTY
+		val trainPlan: TrainPlan = TrainPlan.EMPTY,
+		/**
+		 * The traffic identity the run JSON records (Issue #1641): generator traffic of [seed] by default; a timetable
+		 * traffic names its revision, level and disturbance range. Published by [installTrainPlan].
+		 */
+		val identity: TrafficIdentity = TrafficIdentity.generator(seed)
 	) {
 		/**
 		 * The seed of the loop's random generator: [seed], except with [plannedArrivals] (Issue #1590), where the
@@ -381,6 +387,8 @@ class ExampleRegistry {
 		val endTime = requireEndTimeArg(args)
 		return withExampleContext(factory, xmlPath) {
 			val loop = ShuntingLoop(this, endTime)
+			// Issue #1641: the loop runs with ShuntingLoop's default seed, the seed of LoopTraffic.DEFAULT.
+			scope.publish(LoopTraffic.DEFAULT.identity)
 			wireSynchronousDispatcher(this, loop)
 			setMainProcess(loop)
 		}

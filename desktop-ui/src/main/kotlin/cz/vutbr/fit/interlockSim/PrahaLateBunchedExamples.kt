@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.timetable.LateAndBunched
 import cz.vutbr.fit.interlockSim.timetable.PlannedEntries
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import cz.vutbr.fit.interlockSim.timetable.trainPlanOf
 
 /**
@@ -32,7 +33,8 @@ internal fun prahaLevel16LateBunchedTraffic(seed: Long): LoopTraffic =
 		maxTrains = null,
 		plannedArrivals = PlannedArrivals { PlannedEntries.ofLateAndBunched(LateAndBunched(seed)) },
 		longestPlannedDwellSeconds = LateAndBunched.LEVEL.longestPlannedDwellSeconds,
-		trainPlan = trainPlanOf(LateAndBunched.LEVEL.trains)
+		trainPlan = trainPlanOf(LateAndBunched.LEVEL.trains),
+		identity = TrafficIdentity.lateAndBunched(LateAndBunched(seed))
 	)
 
 /** The late-and-bunched traffic of the command line [args]: the seed `args[3]` (default 0). */
