@@ -236,7 +236,7 @@ class NetworkCommandExecutorTest {
 	}
 
 	@Test
-	fun `a release that freed everything, was refused or found no live route registers nothing`() {
+	fun `a release that freed everything or was refused or found no live route registers nothing`() {
 		executor().execute(LowLevelCommand.ReleaseTrainRoutes("T2", author, 0L), 1L, 1L)
 		executor().execute(LowLevelCommand.ReleaseRoute("R2", author, 0L), 1L, 1L)
 		port.deferredIds = listOf("k1")
