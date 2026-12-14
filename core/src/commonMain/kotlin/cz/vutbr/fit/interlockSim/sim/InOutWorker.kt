@@ -192,6 +192,8 @@ class InOutWorker(
 				val result =
 					pathReservationService
 						.reservePathToAnyNextSemaphore(trainId, inOut, next)
+				// Issue #1645: one entry attempt of the train, whatever the answer; record only.
+				emitRunAccountingEvent(RunAccountingEvent.EntryAttempted(trainId, time()))
 
 				// Handle reservation result
 				when (result) {

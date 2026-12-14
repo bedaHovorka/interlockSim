@@ -116,6 +116,10 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		assertThat(railway.expiredHoldingCount, name = "expired holdings").isEqualTo(0L)
 		assertThat(railway.stationTrackUses?.size, name = "planned stops listed").isEqualTo(PrahaPeakTimetable.trains.size)
 		assertThat(railway.stationTrackDeviations, name = "station-track deviations").isEqualTo(0L)
+		// Issue #1645: every train entered at its first attempt and no train reached a cap.
+		assertThat(railway.entryAttemptsByTrain, name = "entry attempts per train")
+			.isEqualTo((1..PrahaPeakTimetable.trains.size).associate { "T$it" to 1L })
+		assertThat(railway.capHits, name = "cap hits").isEqualTo(emptyList())
 	}
 
 	@Test
@@ -133,6 +137,10 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 
 		assertThat(snapshot.example, name = "example").isEqualTo(example)
 		assertThat(snapshot.endCause, name = "end cause").isNotNull()
+		// Issue #1645: the LLM twin's run JSON records the attempts by run ordinal, and no cap hit.
+		val attempts = checkNotNull(snapshot.railwayOutcome.entryAttemptsByTrain) { "entryAttemptsByTrain recorded" }
+		assertThat(attempts.keys.toList(), name = "keys").isEqualTo((1..attempts.size).map { "T$it" })
+		assertThat(snapshot.railwayOutcome.capHits, name = "cap hits").isEqualTo(emptyList())
 	}
 
 	@Test
