@@ -291,4 +291,63 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 		assertThat(run.recorded.last().outcome).isEqualTo(TickOutcome.LLM_ACTIONS)
 		assertThat(run.history.skippedTrainsNote.renderPromptBlock()).isEmpty()
 	}
+
+	@Test
+	@DisplayName("a silent cycle puts its cause, time and the note's train count on the dock's board (#1624)")
+	fun silentCycleBoard() {
+		val run = run(silentAgent())
+		assertThat(run.history.silentCycleBoard.latest, name = "no silent cycle yet").isNull()
+
+		run.planOnce(observationAt(42.0))
+
+		assertThat(run.history.silentCycleBoard.latest)
+			.isEqualTo(LastSilentCycle(SilentCycleCause.NO_TOOL_CALL, 42.0, skippedTrains = 1))
+		assertThat(
+			run.history.silentCycleBoard.latest
+				?.skippedTrains,
+			name = "k = the trains of the note"
+		).isEqualTo(run.history.skippedTrainsNote.trainCount)
+	}
+
+	@Test
+	@DisplayName("an open-breaker skip keeps the note's trains and shows BREAKER_OPEN on the board (#1624)")
+	fun breakerOpenBoard() {
+		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
+		val run = run(throwingAgent(), circuitBreaker = breaker)
+
+		run.planOnce(observationAt(0.0))
+		assertThat(
+			run.history.silentCycleBoard.latest
+				?.cause,
+			name = "an exception cycle"
+		).isEqualTo(SilentCycleCause.EXCEPTION)
+		run.planOnce(observationAt(1.0))
+
+		assertThat(run.history.silentCycleBoard.latest)
+			.isEqualTo(LastSilentCycle(SilentCycleCause.BREAKER_OPEN, 1.0, skippedTrains = 1))
+	}
+
+	@Test
+	@DisplayName("an acting cycle leaves the last silent cycle on the board (#1624)")
+	fun actingCycleKeepsTheBoard() {
+		val sinkHolder = SinkHolder()
+		var acting = false
+		val agent =
+			mockk<KoogDispatchAgent>().also {
+				coEvery { it.decideAsync(any()) } coAnswers {
+					if (acting) sinkHolder.emit(DispatchAction.RequestRoute(TRAIN, "zB", "doA1"))
+					emptyList()
+				}
+			}
+		val run = run(agent, sinkHolder = sinkHolder)
+		run.planOnce(observationAt(3.0))
+		acting = true
+
+		run.planOnce(observationAt(4.0))
+
+		assertThat(
+			run.history.silentCycleBoard.latest
+				?.simTime
+		).isEqualTo(3.0)
+	}
 }

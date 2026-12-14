@@ -16,7 +16,11 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 @Timeout(LOW_LEVEL_QUEUE_CONCURRENCY_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 class LowLevelCommandQueueConcurrencyTest {
@@ -56,5 +60,49 @@ class LowLevelCommandQueueConcurrencyTest {
 				.containsExactly(*(0L until batchesPerProducer.toLong()).toList().toTypedArray())
 		}
 		assertThat(queue.approximateSize() == 0, name = "queue empty after the last drain").isTrue()
+	}
+
+	/**
+	 * Issue #1624 (ruling D5, test 2): the published counters are read by a third thread while the producers post,
+	 * without waiting on the lock; once the producers are done they match the locked figures and the head batch.
+	 */
+	@Test
+	fun `the published counters match the queue at quiescence and are read while producers post`() {
+		val queue = LowLevelCommandQueue()
+		val start = CountDownLatch(1)
+		val readerStop = AtomicBoolean(false)
+		val reads = AtomicLong(0L)
+		val reader =
+			thread(name = "counter-reader", isDaemon = true) {
+				while (!readerStop.get()) {
+					check(queue.waitingCommands >= 0)
+					check(queue.oldestObservedTick >= LowLevelCommandQueue.NONE)
+					reads.incrementAndGet()
+				}
+			}
+		val posters =
+			(0 until producers).map { p ->
+				thread(name = "counter-producer-$p", isDaemon = true) {
+					start.await()
+					repeat(batchesPerProducer) { b ->
+						queue.post(batchOf(p, b).copy(observedTick = 10L + b, snapshotTick = 10L + b))
+					}
+				}
+			}
+		start.countDown()
+		posters.forEach { it.join(TimeUnit.SECONDS.toMillis(30)) }
+		readerStop.set(true)
+		reader.join(TimeUnit.SECONDS.toMillis(30))
+
+		assertThat(reader.isAlive, name = "reader ended").isEqualTo(false)
+		assertThat(reads.get() > 0L, name = "the reader read during the posts").isTrue()
+		assertThat(queue.waitingCommands).isEqualTo(queue.approximateSize())
+		assertThat(queue.waitingCommands).isEqualTo(producers * batchesPerProducer * commandsPerBatch)
+		val publishedOldest = queue.oldestObservedTick
+		val head = queue.drain().first()
+		assertThat(publishedOldest, name = "published O = head O").isEqualTo(head.observedTick)
+		assertThat(head.observedTick, name = "head O").isEqualTo(10L)
+		assertThat(queue.waitingCommands, name = "after the drain").isEqualTo(0)
+		assertThat(queue.oldestObservedTick, name = "after the drain").isEqualTo(LowLevelCommandQueue.NONE)
 	}
 }

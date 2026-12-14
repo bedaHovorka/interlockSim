@@ -58,6 +58,9 @@ class SkippedTrainsNote {
 			)
 	}
 
+	/** The number of trains the note names now (Issue #1624: the dock's "k trains skipped"). */
+	val trainCount: Int get() = state.trainIds.size
+
 	/** The note as a cycle-message block, or the empty string when every offered train had a route request accepted. */
 	fun renderPromptBlock(): String {
 		val current = state

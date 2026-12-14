@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.RunHandOff
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -270,6 +271,15 @@ class RoutingHandOff(
 
 	/** The number of batches of the current run handed over and not yet taken; a hint only. */
 	fun pendingBatches(): Int = synchronized(lock) { inbox.pending() }
+
+	/**
+	 * The commands handed over and not yet taken by the routing thread (Issue #1624): published inside the inbox
+	 * lock, read without any lock. The dispatcher dock's "high n".
+	 */
+	val waitingCommands: Int get() = inbox.waitingCommands
+
+	/** The observed tick O of the oldest batch not yet taken, [RoutingInbox.NONE] when none waits (Issue #1624). */
+	val oldestObservedTick: Long get() = inbox.oldestObservedTick
 }
 
 /**
@@ -287,17 +297,47 @@ class RoutingInbox internal constructor() {
 	private val batches = LinkedBlockingQueue<HighLevelCycleBatch>()
 	private val lock = Any()
 	private var outstanding = 0
+	private var waiting = 0
+	private val publishedWaiting = AtomicInteger(0)
+	private val publishedOldest = AtomicLong(NONE)
+
+	/**
+	 * The commands of the batches not yet taken (Issue #1624, ruling D5): published inside [lock] by every [put] and
+	 * [take], read without it.
+	 */
+	internal val waitingCommands: Int get() = publishedWaiting.get()
+
+	/** The observed tick O of the oldest batch not yet taken, [NONE] when none waits; published like [waitingCommands]. */
+	internal val oldestObservedTick: Long get() = publishedOldest.get()
 
 	/** Dispatcher thread: hands [batch] over; it is outstanding until settled. */
 	internal fun put(batch: HighLevelCycleBatch) {
 		synchronized(lock) {
 			outstanding++
 			batches.put(batch)
+			waiting += batch.entries.size
+			publishLocked()
 		}
 	}
 
-	/** Routing thread only: the next batch, waiting until one arrives. */
-	fun take(): HighLevelCycleBatch = batches.take()
+	/**
+	 * Routing thread only: the next batch, waiting until one arrives. The wait is outside the lock; the counters are
+	 * then published again under it from the queue's actual head, so the last writer is always right.
+	 */
+	fun take(): HighLevelCycleBatch {
+		val batch = batches.take()
+		synchronized(lock) {
+			waiting -= batch.entries.size
+			publishLocked()
+		}
+		return batch
+	}
+
+	/** Publishes the counters; the caller holds [lock]. */
+	private fun publishLocked() {
+		publishedWaiting.set(waiting)
+		publishedOldest.set(batches.peek()?.observedTick ?: NONE)
+	}
 
 	/** The batches handed over and not yet taken. */
 	internal fun pending(): Int = batches.size
@@ -321,4 +361,9 @@ class RoutingInbox internal constructor() {
 	 * [queuedBatches], the batches posted and not drained, read under the lock [settle] posts under.
 	 */
 	internal fun undrained(queuedBatches: () -> Int): Int = synchronized(lock) { outstanding + queuedBatches() }
+
+	companion object {
+		/** [oldestObservedTick] when no batch waits. */
+		const val NONE: Long = -1L
+	}
 }

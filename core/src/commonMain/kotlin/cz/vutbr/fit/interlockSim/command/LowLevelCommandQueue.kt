@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.command
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 
@@ -53,12 +54,28 @@ data class LowLevelBatch(
  * Nothing is wired into a run yet: until #1483 removes `ActuatorCommandQueue`, an arm drains exactly one
  * of the two queues (#1480 wires this one).
  *
+ * - **Published counters** (Issue #1624, ruling D5): [waitingCommands] and [oldestObservedTick] are written inside the
+ *   lock, after each post and drain, and read without it: a single atomic load that never waits on a producer. The
+ *   dispatcher dock's gauge reads them at the control step; nothing in a simulation, planner or drain decision
+ *   reads them.
+ *
  * @since Issue #1478 (Goal 9B SP5.5)
  */
 class LowLevelCommandQueue {
 	private val lock = SynchronizedObject()
 	private val pending = ArrayDeque<LowLevelBatch>()
 	private var commandCount = 0
+	private val publishedCount = atomic(0)
+	private val publishedOldest = atomic(NONE)
+
+	/** The queued commands (not batches), published by the last post or drain; read without the lock (Issue #1624). */
+	val waitingCommands: Int get() = publishedCount.value
+
+	/**
+	 * The observed tick O of the oldest queued batch, [NONE] when the queue is empty; published by the last post or
+	 * drain and read without the lock (Issue #1624).
+	 */
+	val oldestObservedTick: Long get() = publishedOldest.value
 
 	/** Enqueues [batch] whole, behind every batch posted before it. A copy of its command list is kept. */
 	fun post(batch: LowLevelBatch) {
@@ -66,6 +83,7 @@ class LowLevelCommandQueue {
 		synchronized(lock) {
 			pending.addLast(owned)
 			commandCount += owned.commands.size
+			publishLocked()
 		}
 	}
 
@@ -78,6 +96,7 @@ class LowLevelCommandQueue {
 				val taken = pending.toList()
 				pending.clear()
 				commandCount = 0
+				publishLocked()
 				taken
 			}
 		}
@@ -90,4 +109,15 @@ class LowLevelCommandQueue {
 	 * run end. Exact on the thread that drains, between two drains.
 	 */
 	fun pendingBatches(): Int = synchronized(lock) { pending.size }
+
+	/** Publishes the counters from the queue's state; the caller holds the lock. */
+	private fun publishLocked() {
+		publishedCount.value = commandCount
+		publishedOldest.value = pending.firstOrNull()?.observedTick ?: NONE
+	}
+
+	companion object {
+		/** [oldestObservedTick] of an empty queue. */
+		const val NONE: Long = -1L
+	}
 }

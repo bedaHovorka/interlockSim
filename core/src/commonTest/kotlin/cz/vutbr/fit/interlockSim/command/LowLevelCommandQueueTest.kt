@@ -92,4 +92,46 @@ class LowLevelCommandQueueTest {
 			LowLevelBatch(cycleId = 4L, observedTick = 5L, snapshotTick = 3L, commands = emptyList())
 		}.isInstanceOf(IllegalArgumentException::class)
 	}
+
+	// Issue #1624 (ruling D5): the lock-free published counters beside the lock.
+
+	private fun observed(
+		cycleId: Long,
+		observedTick: Long,
+		vararg commands: LowLevelCommand
+	): LowLevelBatch =
+		LowLevelBatch(cycleId, observedTick = observedTick, snapshotTick = observedTick, commands = commands.toList())
+
+	@Test
+	fun `an empty queue publishes no waiting command and no oldest observed tick`() {
+		val queue = LowLevelCommandQueue()
+
+		assertThat(queue.waitingCommands).isZero()
+		assertThat(queue.oldestObservedTick).isEqualTo(LowLevelCommandQueue.NONE)
+	}
+
+	@Test
+	fun `the published counters follow the posts and the head batch's observed tick`() {
+		val queue = LowLevelCommandQueue()
+
+		queue.post(observed(1L, 4L, admit("T1"), admit("T2")))
+		queue.post(observed(2L, 6L, admit("T3")))
+
+		assertThat(queue.waitingCommands, name = "waiting").isEqualTo(queue.approximateSize())
+		assertThat(queue.waitingCommands).isEqualTo(3)
+		assertThat(queue.oldestObservedTick, name = "O of the head batch").isEqualTo(4L)
+	}
+
+	@Test
+	fun `a drain publishes an empty queue again`() {
+		val queue = LowLevelCommandQueue()
+		queue.post(observed(1L, 4L, admit("T1")))
+
+		queue.drain()
+
+		assertThat(queue.waitingCommands).isZero()
+		assertThat(queue.oldestObservedTick).isEqualTo(LowLevelCommandQueue.NONE)
+		queue.post(observed(2L, 9L, admit("T2")))
+		assertThat(queue.oldestObservedTick, name = "the next head after the drain").isEqualTo(9L)
+	}
 }
