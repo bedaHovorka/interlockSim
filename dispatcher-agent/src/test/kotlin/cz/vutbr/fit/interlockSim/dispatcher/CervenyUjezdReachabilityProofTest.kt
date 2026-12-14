@@ -10,10 +10,11 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import assertk.assertThat
-import assertk.assertions.containsAtLeast
+import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThanOrEqualTo
+import assertk.assertions.isLessThan
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
@@ -176,25 +177,37 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 		val replay = run(ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, recorded)).run
 		assertThat(CleanRunRule.violations(replay.snapshot), name = "violations of the full replay").isEmpty()
 
-		// Remove the admission of the first train and keep everything else: the route set for it at its entry is
-		// never travelled, so an automatic reclaims it and the run is no longer clean.
-		val (admissionTick, admission) =
+		// Remove train 1's first route hop and keep everything else (ruling of the #1584a / #1657 fork, 2026-12-14):
+		// train 1 is admitted and enters, then stands at the first signal it approaches at STOP for the rest of the
+		// run, because the dispatcher never sets its departure route. An admitted train still on the network at the
+		// end time makes every ending non-natural. The old variant (drop the admission, so the route set at the
+		// entry is never travelled and expires as C1) is gone: #1657 refuses that route at translation.
+		val firstHop =
 			recorded.entries
 				.sortedBy { it.key }
-				.firstNotNullOf { (tick, commands) ->
-					commands.firstOrNull { it is ScriptedCommand.ApproveTrain && it.ordinal == 1 }?.let { tick to it }
+				.firstNotNullOf { (_, commands) ->
+					commands.firstOrNull { it is ScriptedCommand.ReservePath && it.ordinal == 1 }
 				}
-		val withoutAdmission =
-			recorded.mapValues { (tick, commands) -> if (tick == admissionTick) commands - admission else commands }
-		val broken = run(ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, withoutAdmission)).run
+		// One dispatcher decision: every copy of the same (ordinal, from, to) triple goes (a re-emission after a
+		// refused attempt would be one).
+		val copies = recorded.values.sumOf { commands -> commands.count { it == firstHop } }
+		val withoutFirstHop = recorded.mapValues { (_, commands) -> commands.filter { it != firstHop } }
+		val broken = run(ScriptedPlanner.fixedList(ScriptedPlannerScripts.CERVENY_UJEZD_PERFECT, withoutFirstHop)).run
 
-		// The route set at the entry for the train that was never admitted stays un-entered: the kernel's TTL
-		// releases the whole holding (row C1), an EXPIRY act no LLM command preceded.
-		assertThat(broken.snapshot.countedAutomatics?.get(CountedAutomatic.EXPIRY_WHOLE_HOLDING.name), name = "C1 row")
-			.isEqualTo(1L)
-		assertThat(CleanRunRule.isClean(broken.snapshot), name = "clean without one command").isEqualTo(false)
+		assertThat(firstHop, name = "train 1's first hop").isEqualTo(ScriptedCommand.ReservePath(1, "homeE1", "w33"))
+		assertThat(copies, name = "copies of the first hop").isEqualTo(1)
+		// Measured (deterministic): train 1 waits at homeE1 at STOP; its later hop w33 -> west_entry_1 is refused by
+		// the kernel's contiguity check (not granted, so no C1 expiry), and after 180 s of waiting with no route
+		// extension the train's process fails fatally, which ends the run before its end time.
+		assertThat(broken.snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.TERMINATED_EARLY)
 		assertThat(CleanRunRule.violations(broken.snapshot), name = "violations without one command")
-			.containsAtLeast(CleanRunRule.Violation.COUNTED_AUTHOR_ACTED)
+			.containsExactly(CleanRunRule.Violation.NOT_NATURAL_COMPLETION)
+		assertThat(CleanRunRule.isClean(broken.snapshot), name = "clean without one command").isEqualTo(false)
+		// Keeps #1657 visible: no route of train 1 is granted ahead of it and left to expire (row C1).
+		assertThat(broken.snapshot.countedAutomatics, name = "counted automatics")
+			.isEqualTo(CountedAutomatic.entries.associate { it.name to 0L })
+		assertThat(broken.railwayOutcome.trainsExited, name = "trains exited")
+			.isLessThan(broken.railwayOutcome.trainsEntered)
 	}
 
 	private companion object {
