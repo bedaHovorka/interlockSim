@@ -35,7 +35,10 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -66,9 +69,12 @@ class SilentLlmRunCiTwinTest : KoinTestBase() {
 	private val silentAgent: KoogDispatchAgent =
 		mockk<KoogDispatchAgent>(relaxUnitFun = true).also { coEvery { it.decideAsync(any()) } returns emptyList() }
 
-	/** No warm-up and no Ollama call: the factory serves the silent agent at once. */
+	/** No warm-up and no Ollama call: the factory serves the silent agent at once; its wiring check passes. */
 	private val silentAgentFactory: KoogAgentFactory =
-		mockk<KoogAgentFactory>().also { coEvery { it.createAgent(any()) } returns silentAgent }
+		mockk<KoogAgentFactory>().also {
+			coEvery { it.createAgent(any()) } returns silentAgent
+			every { it.checkWiring() } just Runs
+		}
 
 	@BeforeEach
 	fun overrideTheAgentAndTheIdleBound() {

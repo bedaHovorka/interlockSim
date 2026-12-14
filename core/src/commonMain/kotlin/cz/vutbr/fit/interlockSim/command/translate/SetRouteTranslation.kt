@@ -16,9 +16,14 @@ import cz.vutbr.fit.interlockSim.ports.RoutePrecondition
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 
 /** At most this many alternatives in a refusal (ADR part 2 §2.3, result rules). */
 internal const val MAX_ALTERNATIVES: Int = 3
+
+/** The verdicts of [RouteRequestAdmission.admits] a V2 `set_route` takes over (#1588; `TRAIN_DWELLING` #1590). */
+private val ADMISSION_CODES =
+	setOf(DenialCode.HOLDING_FOR_OWN_EXIT, DenialCode.TARGET_NOT_TOWARD_OWN_EXIT, DenialCode.TRAIN_DWELLING)
 
 /**
  * The V2 `set_route(train, target, via?)` and `reroute(train, target, via?)` translations (ADR part 2 §2.3,
@@ -47,6 +52,13 @@ internal class SetRouteTranslation(
 		via: String?
 	): Outcome {
 		if (!view.isKnown(train)) return refused(DenialCode.UNKNOWN_TRAIN, "Unknown train '$train'")
+		if (!view.isKnownName(target) && view.isSectionId(target)) {
+			return refused(
+				DenialCode.ENDPOINT_IS_BLOCK_ID,
+				"'$target' is a track section; name a signal, a station track or the train's exit"
+			)
+		}
+		heldRouteRefusal(train, target)?.let { return it }
 		val origins = view.originsOf(train)
 		if (origins.isEmpty()) {
 			return refused(
@@ -54,7 +66,104 @@ internal class SetRouteTranslation(
 				"No route of train '$train' can start where it is now: it is moving and holds no route"
 			)
 		}
-		return planFrom(origins, train, target, via)
+		otherExitRefusal(origins, train, target)?.let { return it }
+		val planned = planFrom(origins, train, target, via)
+		val setRoute = (planned as? Outcome.Commands)?.commands?.singleOrNull() as? LowLevelCommand.SetRoute
+		return setRoute?.let { admissionRefusal(train, it) ?: differentTargetRefusal(train, it) } ?: planned
+	}
+
+	/**
+	 * `ROUTE_ALREADY_HELD_TO_SAME_TARGET` (#1488 O-h, ADR part 2 §2.3): a live route of [train] already ends at
+	 * [target], or crosses the station track [target].
+	 */
+	private fun heldRouteRefusal(
+		train: String,
+		target: String
+	): Outcome? {
+		val held =
+			view.routesOf(train).firstOrNull { route ->
+				route.toName == target ||
+					view.elementaryEntries().any {
+						it.stationTrackName == target && it.fromName == route.fromName && it.toName == route.toName
+					}
+			} ?: return null
+		return refused(
+			DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
+			"Train '$train' already holds route ${held.routeId} to $target",
+			alternatives = listOf(held.routeId)
+		)
+	}
+
+	/**
+	 * `ROUTE_HELD_TO_DIFFERENT_TARGET`: [train] holds an unentered live route from the start signal of [planned]
+	 * to another target. One start signal sets one route; the model cancels or reroutes first.
+	 */
+	private fun differentTargetRefusal(
+		train: String,
+		planned: LowLevelCommand.SetRoute
+	): Outcome? {
+		val held =
+			view.routesOf(train).firstOrNull { !it.entered && it.fromName == planned.fromName } ?: return null
+		return refused(
+			DenialCode.ROUTE_HELD_TO_DIFFERENT_TARGET,
+			"Train '$train' holds route ${held.routeId} from ${held.fromName} to ${held.toName}; cancel it first",
+			alternatives = listOf(held.routeId)
+		)
+	}
+
+	/**
+	 * `TARGET_NOT_TRAIN_DESTINATION`: [target] is a station exit other than [train]'s own, and no input of the
+	 * train at its origin lists it one section ahead (the other exit track of its own line, which
+	 * [RouteRequestAdmission.admits] judges, Issue #1299).
+	 */
+	private fun otherExitRefusal(
+		origins: List<String>,
+		train: String,
+		target: String
+	): Outcome? {
+		val exit = view.exitOf(train)
+		if (exit == null || target == exit || !view.isInOut(target)) return null
+		val inputs = view.snapshot.innerBlockInputs + view.snapshot.outerBlockInputs
+		if (RouteRequestAdmission.listsStationExit(inputs, train, origins, target)) return null
+		return refused(
+			DenialCode.TARGET_NOT_TRAIN_DESTINATION,
+			"Train '$train' runs to $exit, not to $target",
+			alternatives = listOf(exit)
+		)
+	}
+
+	/**
+	 * `HOLDING_FOR_OWN_EXIT` and `TARGET_NOT_TOWARD_OWN_EXIT` of [RouteRequestAdmission.admits] (Issue #1461) for
+	 * the [planned] route, and its `TRAIN_DWELLING` (Issue #1590 decision 6): a train in its planned dwell gets no
+	 * route beyond its departure signal before the ready second, the same verdict V1's `NextSectionTargets` gives;
+	 * the rule's own detail (it names the ready second once known) is kept. Its `TARGET_NOT_NEXT_SECTION` verdict
+	 * is not taken: the route table decides reachability here.
+	 */
+	private fun admissionRefusal(
+		train: String,
+		planned: LowLevelCommand.SetRoute
+	): Outcome? {
+		val refusal =
+			RouteRequestAdmission.admits(
+				view.snapshot.innerBlockInputs,
+				view.snapshot.outerBlockInputs,
+				train,
+				planned.fromName,
+				planned.toName
+			) ?: return null
+		if (refusal.denial.code !in ADMISSION_CODES) return null
+		return Outcome.Refused(
+			refusal.denial.copy(
+				detail =
+					when (refusal.denial.code) {
+						DenialCode.HOLDING_FOR_OWN_EXIT ->
+							"Train '$train' waits for its own exit ${refusal.denial.alternatives.firstOrNull()}"
+						DenialCode.TRAIN_DWELLING -> refusal.denial.detail
+						else -> "${planned.toName} does not lead toward the exit of train '$train'"
+					},
+				alternatives = refusal.denial.alternatives.take(MAX_ALTERNATIVES)
+			)
+		)
 	}
 
 	/**

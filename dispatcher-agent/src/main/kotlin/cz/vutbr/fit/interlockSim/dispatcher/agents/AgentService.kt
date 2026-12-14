@@ -76,7 +76,8 @@ interface AgentService {
 		systemPrompt: String? = null,
 		cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 		outcomeFeed: AppliedOutcomeFeed? = null,
-		stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
+		stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,
+		toolSurface: ToolSurface = ToolSurface.DEFAULT
 	): KoogDispatchAgent
 }
 

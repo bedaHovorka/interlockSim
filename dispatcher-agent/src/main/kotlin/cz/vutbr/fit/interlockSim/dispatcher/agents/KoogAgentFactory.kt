@@ -16,12 +16,14 @@ import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelPrewarmer
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -140,8 +142,31 @@ class KoogAgentFactory(
 	 * logged at ERROR level. The correct wiring computes it — the
 	 * [cz.vutbr.fit.interlockSim.dispatcher.di.dispatcherAgentModule] KoogAgentFactory binding.
 	 */
-	internal val preparedEntryJourney: PreparedEntryJourney? = null
+	internal val preparedEntryJourney: PreparedEntryJourney? = null,
+	/**
+	 * The V2 tools' pre-check inputs (Issue #1588): the route table built at wiring and the published snapshot,
+	 * declared by the wiring layer after this factory is resolved, so read lazily, like [stationCapacityProvider].
+	 * Read only for a [ToolSurface.V2] variant; such a factory without them fails [checkWiring], which the wiring
+	 * layer calls before the run starts (the lazy [createAgent] would only give silent cycles).
+	 */
+	private val v2InputsProvider: () -> V2ToolInputs? = { null }
 ) {
+	/** The V2 tools' inputs; [checkWiring] has failed the run start before a V2 factory gets here without them. */
+	private fun v2Inputs(): V2ToolInputs =
+		checkNotNull(v2InputsProvider()) {
+			"A ${ToolSurface.V2} prompt variant needs the route table built at wiring (V2ToolInputs); none was declared"
+		}
+
+	/**
+	 * Fails at wiring, before the run starts, when this factory's arm is mis-wired ([checkAgentWiring]): a
+	 * [ToolSurface.V2] variant without the published [V2ToolInputs] or without a [RoutingHandOff] as its emission
+	 * poster (Issue #1588). The wiring layer calls it after it has published the V2 inputs; [createAgent] runs
+	 * lazily on the first cycle, where a failure would only become a silent cycle.
+	 *
+	 * @throws IllegalStateException when the arm is mis-wired
+	 */
+	fun checkWiring() = checkAgentWiring(promptVariant.toolSurface, v2InputsProvider(), emissionPoster)
+
 	companion object {
 		private val logger = KotlinLogging.logger {}
 
@@ -189,6 +214,7 @@ class KoogAgentFactory(
 				PromptVariant.BASELINE -> buildBaselineSystemPrompt(maxActions, stationCapacity)
 				PromptVariant.REVISED, PromptVariant.REVISED_STRUCTURAL ->
 					buildRevisedSystemPrompt(maxActions, stationCapacity)
+				PromptVariant.V2 -> V2SystemPrompt.build(maxActions, stationCapacity)
 			}
 
 		/**
@@ -200,7 +226,7 @@ class KoogAgentFactory(
 		 */
 		internal fun workedExampleSourceOf(variant: PromptVariant): WorkedExampleSource =
 			when (variant) {
-				PromptVariant.BASELINE, PromptVariant.REVISED -> WorkedExampleSource.ALPHABETICAL
+				PromptVariant.BASELINE, PromptVariant.REVISED, PromptVariant.V2 -> WorkedExampleSource.ALPHABETICAL
 				PromptVariant.REVISED_STRUCTURAL -> WorkedExampleSource.STRUCTURAL
 			}
 
@@ -575,6 +601,8 @@ class KoogAgentFactory(
 	 */
 	suspend fun createAgent(context: DefaultSimulationContext): KoogDispatchAgent =
 		coroutineScope {
+			// A factory built outside the wiring layer is checked here too, so a V2 command is never dropped.
+			checkWiring()
 			// Preload the model before the dispatch timeout window; started here, awaited below.
 			// Dispatchers.IO ensures this actually starts now (not merely queued) even when the
 			// caller is on a single-threaded runBlocking dispatcher — see KDoc above.
@@ -624,29 +652,42 @@ class KoogAgentFactory(
 					// the two apart).
 					emissionPoster.postAll(decisions, ActionAuthor.LLM)
 				}
+			// Issue #1588: a V2 tool's command goes to the hand-off as it is, with author LLM. A V2 factory has a
+			// RoutingHandOff ([checkWiring], called at wiring and again at the start of this function).
+			val commandPoster = emissionPoster as? RoutingHandOff
+			sinkHolder.commandSink = { command -> commandPoster?.postCommands(listOf(command), ActionAuthor.LLM) }
 
 			// Assemble the four-tool actuator surface for this context. Both ports are passed through so
 			// the actuator tools can pre-validate train ids in-turn: perceptionPort supplies the active
 			// trains, dispatchLoopSensorPort the queued ones. Both are existing internal ports —
 			// reusing them adds no LLM-facing query tool, and ActuatorToolSurface.assertExactly below
 			// still holds the surface at four.
+			val surface = promptVariant.toolSurface
 			val tools =
-				toolRegistry.assembleAllTools(
-					validEndpointNames,
-					sinkHolder,
-					perceptionPort,
-					dispatchLoopSensorPort,
-					topology.blocks.map { it.name }.toSet(),
-					topology.inOuts.toSet()
-				)
+				when (surface) {
+					ToolSurface.V1 ->
+						toolRegistry.assembleAllTools(
+							validEndpointNames,
+							sinkHolder,
+							perceptionPort,
+							dispatchLoopSensorPort,
+							topology.blocks.map { it.name }.toSet(),
+							topology.inOuts.toSet()
+						)
+					ToolSurface.V2 -> toolRegistry.assembleV2Tools(v2Inputs(), sinkHolder, perceptionPort, dispatchLoopSensorPort)
+				}
 			// Assert the surface on the REAL tools, before decoration — the decorator is transparent
-			// (it forwards name/description/parameters) but asserting first keeps the four-tool contract
-			// checked against what the registry actually built.
-			ActuatorToolSurface.assertExactly(tools)
+			// (it forwards name/description/parameters) but asserting first keeps the surface's contract
+			// checked against what the registry actually built (Issue #1588: assertExactly(tools, version)).
+			ToolSurface.assertExactly(tools, surface)
 			val instrumentedTools = tools.map { tool -> RejectionRecordingTool(tool, ::recordRejection) }
 
 			// Serialize static topology into the system prompt once.
-			val topologyPrompt = StationTopologySerializer.toPromptText(topology, examples)
+			val topologyPrompt =
+				when (surface) {
+					ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples)
+					ToolSurface.V2 -> V2SystemPrompt.topologyText(topology)
+				}
 			// Budget is read from this factory's own sinkHolder, not a hardcoded literal — see
 			// buildSystemPrompt's KDoc for why that is safe. The topology half is variant-independent
 			// on purpose (#834 AC: StationTopologySerializer is untouched by the prompt rebuild) except
@@ -670,7 +711,8 @@ class KoogAgentFactory(
 					systemPrompt = systemPrompt,
 					cycleHistory = cycleHistory,
 					outcomeFeed = outcomeFeed,
-					stationCapacity = stationCapacity
+					stationCapacity = stationCapacity,
+					toolSurface = surface
 				)
 
 			logger.debug { "KoogAgentFactory: created agent with ${instrumentedTools.size} tools (SP2c.6 4-tool surface)" }

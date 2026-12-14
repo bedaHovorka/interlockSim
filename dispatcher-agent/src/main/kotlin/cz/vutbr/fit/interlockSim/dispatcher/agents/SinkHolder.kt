@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import java.util.concurrent.CopyOnWriteArrayList
@@ -85,6 +86,17 @@ class SinkHolder(
 	@Volatile
 	var current: EmittedActionSink = initial
 
+	/**
+	 * Where a V2 tool's [HighLevelCommand] goes (Issue #1588): the LLM arm's high-level hand-off, installed by
+	 * `KoogAgentFactory` next to [current]. The hand-off carries the command as it is; no [DispatchAction] stands
+	 * for it.
+	 */
+	@Volatile
+	var commandSink: (HighLevelCommand) -> Unit = {}
+
+	/** V2 commands emitted this cycle, in emission order (Issue #1588); cleared by [resetCycleEmissionCount]. */
+	private val commandsThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
+
 	private val emissionCount = AtomicInteger(0)
 
 	/** Non-NoOp emissions accepted so far this cycle; the quantity [maxActionsPerTick] bounds. */
@@ -154,6 +166,30 @@ class SinkHolder(
 		}
 	}
 
+	/**
+	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588). It shares the
+	 * cap and the counters with [tryEmit]: a `renew_route` counts against the cap like every other action (open
+	 * point of #1588, recommendation recorded in its PR); a [HighLevelCommand.NoOp] never does.
+	 *
+	 * @return `true` if the command was emitted, `false` if the per-cycle cap refused it
+	 */
+	fun tryEmitCommand(command: HighLevelCommand): Boolean {
+		if (command !is HighLevelCommand.NoOp) {
+			while (true) {
+				val currentCount = actionCount.get()
+				if (currentCount >= maxActionsPerTick) return false
+				if (actionCount.compareAndSet(currentCount, currentCount + 1)) break
+			}
+		}
+		commandSink(command)
+		emissionCount.incrementAndGet()
+		commandsThisCycle.add(command)
+		return true
+	}
+
+	/** V2 commands emitted since the last [resetCycleEmissionCount], in emission order (Issue #1588). */
+	fun emittedCommandsThisCycle(): List<HighLevelCommand> = commandsThisCycle.toList()
+
 	/** `true` iff [emit] was called at least once since the last [resetCycleEmissionCount]. */
 	fun actedThisCycle(): Boolean = emissionCount.get() > 0
 
@@ -168,5 +204,6 @@ class SinkHolder(
 		emissionCount.set(0)
 		actionCount.set(0)
 		emittedThisCycle.clear()
+		commandsThisCycle.clear()
 	}
 }

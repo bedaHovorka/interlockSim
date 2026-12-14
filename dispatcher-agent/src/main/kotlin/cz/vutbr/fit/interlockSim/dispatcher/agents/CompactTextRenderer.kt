@@ -271,6 +271,9 @@ class CompactTextRenderer : ObservationRenderer {
 						.takeIf { it.isNotEmpty() }
 						?.joinToString("; ", prefix = " — changed: ")
 						.orEmpty()
+
+			// Issue #1588: the one line of a V2 tool call, headed by the call as the model made it.
+			is AppliedOutcome.CommandOutcome -> "${outcome.call} : ${CommandOutcomeText.of(outcome)}"
 		}
 
 	// ── Section 8: CURRENT STATE ──────────────────────────────────────────────────────────

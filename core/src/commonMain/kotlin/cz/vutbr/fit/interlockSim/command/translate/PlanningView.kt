@@ -65,6 +65,12 @@ internal class PlanningView(
 	/** The InOut names of the network: the ends of the table's through pairs, in table order. */
 	private fun inOutNames(): Set<String> = inOutNamesOf(routeTable)
 
+	/** Whether [name] is a station exit or entry (an InOut of the route table). */
+	fun isInOut(name: String): Boolean = name in inOutNames()
+
+	/** Whether [name] is the id of a track section some route of the table holds (Issue #1588). */
+	fun isSectionId(name: String): Boolean = elementaryEntries().any { name in it.sectionIds }
+
 	/**
 	 * Whether the route table knows [name]: an InOut (the through pair keys, tabled even when the pair's
 	 * lookup is [RouteLookup.NoRoute] or [RouteLookup.BudgetExceeded]), a signal or InOut an elementary

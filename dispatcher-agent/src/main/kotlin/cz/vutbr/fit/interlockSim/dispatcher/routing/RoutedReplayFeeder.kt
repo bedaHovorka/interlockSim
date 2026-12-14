@@ -26,7 +26,8 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
  * on the simulation thread and before the applier drains, [feed] posts the batches the recording drained at this
  * tick ([CommandStreamReplayer]: translated again against the kept snapshot N, or the recorded commands of a stale
  * batch) to [pipeline]'s low-level queue, each command registered with a parent decision rebuilt from its
- * recorded high-level command. The applier's routed drain then carries them out exactly as in the live run.
+ * recorded high-level command (Issue #1588: the command itself). The applier's routed drain then carries them out
+ * exactly as in the live run.
  *
  * @param recording the recorded stream
  * @param pipeline the replay run's routed pipeline, whose queue the applier drains
@@ -49,24 +50,24 @@ class RoutedReplayFeeder(
 
 	/**
 	 * Posts the batches the recording drained at [snapshot]'s tick; call it before the applier's drain. A batch with
-	 * a command no decision maps to (a hold or a V2 command, Issue #1483) stops the replay with
+	 * a command the routed drain cannot carry out ([hasRoutedForm]: a hold or a reroute, Issue #1483) stops the
+	 * replay with
 	 * [ReplayFailure.NoRoutedForm] before anything of it is posted, never with an exception on the simulation thread.
 	 */
 	fun feed(snapshot: DispatchLoopSnapshot) {
 		if (noRoutedForm != null) return
 		for (due in replayer.dueAt(snapshot)) {
-			val decisions = due.parents.map { it.toDispatchDecision() }
-			val missing = decisions.indexOfFirst { it == null }
+			val missing = due.parents.indexOfFirst { !it.hasRoutedForm() }
 			if (missing >= 0) {
 				noRoutedForm = ReplayFailure.NoRoutedForm(due.batch.cycleId, snapshot.tick, due.parents[missing].toString())
 				return
 			}
 			due.batch.commands.forEachIndexed { index, command ->
-				val decision = checkNotNull(decisions[index])
+				val parent = due.parents[index]
 				val author = command.author ?: ActionAuthor.LLM
 				val correlation =
 					CommandCorrelationMap.CommandAndTick(CommandId(++commandIds), due.batch.cycleId, author, REPLAY_REASON)
-				pipeline.ledger.register(command, RoutedDecision(decision, correlation))
+				pipeline.ledger.register(command, RoutedDecision(parent, correlation))
 			}
 			pipeline.queue.post(due.batch)
 		}
@@ -95,3 +96,15 @@ fun HighLevelCommand.toDispatchDecision(): DispatchDecision? =
 		is HighLevelCommand.HoldTrain,
 		is HighLevelCommand.ReleaseHold -> null
 	}
+
+/**
+ * Whether the routed drain can carry this recorded parent out (Issue #1588): a V1 command (it has a
+ * [toDispatchDecision]) or one of the V2 commands built so far, `set_route`, `cancel_route` by id and
+ * `renew_route`. `reroute`, `hold_train` and `release_hold` have no live producer on the LLM arm yet; a recording
+ * that holds one stops the replay with [ReplayFailure.NoRoutedForm].
+ */
+internal fun HighLevelCommand.hasRoutedForm(): Boolean =
+	toDispatchDecision() != null ||
+		this is HighLevelCommand.SetRoute ||
+		(this is HighLevelCommand.CancelRoute && !emergency) ||
+		this is HighLevelCommand.RenewRoute

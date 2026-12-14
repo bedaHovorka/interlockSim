@@ -1233,6 +1233,22 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
   - `ToolSurface { V1, V2 }` replaces `ALLOWED_NAMES`, and the check becomes `assertExactly(tools, version)`.
   - `BASELINE`, `REVISED` and `REVISED_STRUCTURAL` map to V1. A new SP11 variant maps to V2.
   - The run JSON records the surface version (#1476).
+  - **Built (#1588 PR 2), V2 under construction** (ruling of the agent-architect, 2026-12-08): `ToolSurface { V1, V2 }`
+    is derived from the prompt variant (`PromptVariant.toolSurface`; the model profile stores the variant only,
+    #1587), and `ActuatorToolSurface.ALLOWED_NAMES` is `ToolSurface.V1`'s view. V2 holds the five tools built so
+    far: `approve_train` (the V1 tool), `set_route(train, target, via?)`, `cancel_route(route)`, `renew_route(route)`
+    and `no_op` (the V1 tool). Only `-Dinterlocksim.dispatcher.promptVariant=V2` selects the one V2 variant, the
+    minimum; no shipped profile does. The run JSON records `toolSurface` and `toolNames` (schema 45).
+    The hand-off carries `HighLevelCommand` (`RoutedDecision.command`; a V1 decision keeps its decision view); a V2
+    tool emits through `SinkHolder.tryEmitCommand`, which shares the per-cycle cap: a `renew_route` counts against
+    `maxActionsPerTick`. Each V2 call gets one outcome line (`AppliedOutcome.CommandOutcome`), headed by the call
+    with the model's own arguments; a granted `set_route` names its route id, a `cancel_route` in approach reads
+    "signal at STOP, release deferred".
+  - **Measured result sizes (#1588, `ToolResultSizeTripwireTest`, Praha station, longest names):** a success is 11
+    tokens; a refusal reaches 265 tokens and an outcome line 347, because a Praha route key spells its switch
+    positions (about 60 tokens each, three as alternatives). The 25- and 35-token targets of the result rules
+    hold for successes and for refusals without route keys only; the agent-architect amends these numbers and
+    proposes a short alias for `via` (open, not decided here).
 - **Frozen variants keep the 4 old tools: accepted.** They keep their schema text byte for byte, and their
   behaviour too (§2.7). (one amendment: §2.7, #1461)
 
@@ -1630,7 +1646,8 @@ it arrives, and is refused with `STALE_SNAPSHOT` when D−N > K (requirement 1).
   latency-breach key; the `emergencyPostedTick` key.
 - **P4 → #1469:** the per-route block sets, the per-registry id counter and the per-route approach-locked
   release.
-- **P5 → owner:** whether the time form of `hold_train` returns for the LLM, as a V3 surface.
+- **P5 → closed by owner ruling R19:** the LLM keeps the give-way form of `hold_train` only; the time form does not
+  return, and no V3 surface is planned for it (corrected in #1588 PR 2).
 - **P6 → future leaf (OPERATOR, MANUAL only):** *nouzové rušení závěru* as a low-level command, done only after a
   person has checked that the track is free, with one count per act on a *počítadlo nouzových obsluh* counter.
   It is never an LLM tool.

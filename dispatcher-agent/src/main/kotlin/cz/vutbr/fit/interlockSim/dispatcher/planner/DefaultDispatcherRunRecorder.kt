@@ -14,6 +14,8 @@ import cz.vutbr.fit.interlockSim.command.replay.CommandStreamFigures
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
@@ -677,7 +679,17 @@ class DefaultDispatcherRunRecorder(
 			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause),
 			// Issue #1635: present for an LLM arm (a measured zero when no reply came), absent for the others.
 			ollamaReplyStats = if (arm in LLM_ARMS) ollamaReplyStats.snapshot() else null
-		).withDenialFigures().withCommandStream()
+		).withDenialFigures().withCommandStream().withToolSurface()
+	}
+
+	/**
+	 * [this] with the tool surface the LLM was given (Issue #1588), derived from the run's prompt variant (one
+	 * source); unchanged (both keys `null`) for an arm with no LLM.
+	 */
+	private fun DispatcherRunSnapshot.withToolSurface(): DispatcherRunSnapshot {
+		if (arm !in LLM_ARMS) return this
+		val surface = PromptVariant.parse(params.promptVariant)?.toolSurface ?: ToolSurface.DEFAULT
+		return copy(toolSurface = surface.name, toolNames = surface.toolNames)
 	}
 
 	/**
