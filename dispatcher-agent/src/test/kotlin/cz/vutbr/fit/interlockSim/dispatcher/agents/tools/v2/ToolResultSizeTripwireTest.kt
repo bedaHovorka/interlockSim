@@ -195,7 +195,32 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 						tickIndex = 1L
 					)
 				)
-		val successTokens = PromptTokenEstimate.of(ACCEPTED)
+		// Issue #1639 row (b): the emergency results are successes too.
+		val successTokens = listOf(ACCEPTED, EMERGENCY_POSTED, EMERGENCY_ENTERED).maxOf { PromptTokenEstimate.of(it) }
+		val longest = names.maxBy { PromptTokenEstimate.of(it) }
+		// A route ends at a signal or an exit: the break and the stop are the longest route targets of the station.
+		val longestSignal =
+			table.routes.values
+				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+				.map { it.toName }
+				.maxBy { PromptTokenEstimate.of(it) }
+		val chainCall = "set_route($TRAIN, ${CommandOutcomeText.echo(longestSignal)})"
+		val brokenChain =
+			"$chainCall: " +
+				CommandOutcomeText.ofParent(
+					AppliedOutcome.ParentOutcome(
+						commandType = "set_route",
+						trainId = TRAIN,
+						applied = false,
+						denial = RouteRequestResult.Conflict(longest, OTHER_TRAIN).denial,
+						stillChanged = emptyList(),
+						id = CommandId(2L),
+						tickIndex = 1L,
+						call = chainCall,
+						firstRefusedTo = longestSignal,
+						standsAt = longestSignal
+					)
+				)
 		println(
 			"ToolResultSizeTripwireTest: success $successTokens, refusal body ${PromptTokenEstimate.of(maxBody)} " +
 				"($maxBody), call header ${PromptTokenEstimate.of(maxCall)} ($maxCall), refused line " +
@@ -208,6 +233,11 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 		assertThat(PromptTokenEstimate.of(maxCall), name = "call header").isLessThanOrEqualTo(MAX_CALL_HEADER_TOKENS)
 		assertThat(PromptTokenEstimate.of(maxRefused), name = "refused line").isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
 		assertThat(PromptTokenEstimate.of(granted), name = "granted line").isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
+		println("ToolResultSizeTripwireTest: broken-chain line ${PromptTokenEstimate.of(brokenChain)} ($brokenChain)")
+		assertThat(
+			PromptTokenEstimate.of(brokenChain),
+			name = "broken-chain line"
+		).isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
 	}
 
 	/**

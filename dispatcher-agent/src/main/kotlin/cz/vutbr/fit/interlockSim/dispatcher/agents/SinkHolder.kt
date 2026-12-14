@@ -97,7 +97,13 @@ class SinkHolder(
 	/** V2 commands emitted this cycle, in emission order (Issue #1588); cleared by [resetCycleEmissionCount]. */
 	private val commandsThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
 
+	/** Emergency commands posted this cycle (KTL B2); cleared by [resetCycleEmissionCount]. */
+	private val emergenciesThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
+
 	private val emissionCount = AtomicInteger(0)
+
+	/** Actions the per-cycle cap refused this cycle (Issue #1639); cleared by [resetCycleEmissionCount]. */
+	private val capRefusals = AtomicInteger(0)
 
 	/** Non-NoOp emissions accepted so far this cycle; the quantity [maxActionsPerTick] bounds. */
 	private val actionCount = AtomicInteger(0)
@@ -157,6 +163,7 @@ class SinkHolder(
 		while (true) {
 			val currentCount = actionCount.get()
 			if (currentCount >= maxActionsPerTick) {
+				capRefusals.incrementAndGet()
 				return false
 			}
 			if (actionCount.compareAndSet(currentCount, currentCount + 1)) {
@@ -201,7 +208,10 @@ class SinkHolder(
 		if (counted) {
 			while (true) {
 				val currentCount = actionCount.get()
-				if (currentCount >= maxActionsPerTick) return CommandEmission.CAP_EXCEEDED
+				if (currentCount >= maxActionsPerTick) {
+					capRefusals.incrementAndGet()
+					return CommandEmission.CAP_EXCEEDED
+				}
 				if (actionCount.compareAndSet(currentCount, currentCount + 1)) break
 			}
 		}
@@ -214,8 +224,25 @@ class SinkHolder(
 		return CommandEmission.EMITTED
 	}
 
+	/**
+	 * Records an emergency command a V2 tool posted to the emergency channel this cycle (`cancel_route` with
+	 * `emergency`, KTL B2): outside the per-cycle cap and the emission count, only for the cycle history.
+	 */
+	fun recordEmergency(command: HighLevelCommand) {
+		emergenciesThisCycle.add(command)
+	}
+
+	/** The emergency commands recorded since the last [resetCycleEmissionCount], in posting order (KTL B2). */
+	fun emergenciesThisCycle(): List<HighLevelCommand> = emergenciesThisCycle.toList()
+
 	/** V2 commands emitted since the last [resetCycleEmissionCount], in emission order (Issue #1588). */
 	fun emittedCommandsThisCycle(): List<HighLevelCommand> = commandsThisCycle.toList()
+
+	/** The `renew_route` commands emitted since the last [resetCycleEmissionCount] (Issue #1639). */
+	fun renewalsThisCycle(): Int = commandsThisCycle.count { it is HighLevelCommand.RenewRoute }
+
+	/** Whether the per-cycle cap refused an action since the last [resetCycleEmissionCount] (Issue #1639). */
+	fun capRefusedThisCycle(): Boolean = capRefusals.get() > 0
 
 	/** `true` iff [emit] was called at least once since the last [resetCycleEmissionCount]. */
 	fun actedThisCycle(): Boolean = emissionCount.get() > 0
@@ -233,6 +260,8 @@ class SinkHolder(
 		emittedThisCycle.clear()
 		commandsThisCycle.clear()
 		lastCommandEmission = null
+		emergenciesThisCycle.clear()
+		capRefusals.set(0)
 	}
 }
 

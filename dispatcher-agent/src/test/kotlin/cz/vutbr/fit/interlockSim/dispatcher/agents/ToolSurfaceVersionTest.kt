@@ -61,7 +61,7 @@ class ToolSurfaceVersionTest {
 		val v1 = PromptTokenEstimate.of(schemaOf(registry.assembleAllTools(setOf("A", "S1"), SinkHolder())))
 		val v2 =
 			PromptTokenEstimate.of(
-				schemaOf(registry.assembleV2Tools(V2ToolInputs(RouteTable.EMPTY) { DispatchLoopSnapshot.EMPTY }, SinkHolder()))
+				schemaOf(registry.assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder()))
 			)
 		println("ToolSurfaceVersionTest: tool-schema estimate V1 $v1 tokens, V2 $v2 tokens")
 
@@ -82,7 +82,7 @@ class ToolSurfaceVersionTest {
 	@Test
 	fun `V2 expects the eight tools of the ADR and the V2 variant maps to it`() {
 		val v2 =
-			registry.assembleV2Tools(V2ToolInputs(RouteTable.EMPTY) { DispatchLoopSnapshot.EMPTY }, SinkHolder())
+			registry.assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder())
 
 		assertThat(PromptVariant.V2.toolSurface).isEqualTo(ToolSurface.V2)
 		assertThat(v2.map { it.name })

@@ -206,6 +206,9 @@ import kotlin.time.TimeSource
  * @param emergencyQueue The arm's emergency queue (Issue #1484): a cycle that hit its deadline, failed or was cut
  *                       after its tool posted an emergency command there is an acting cycle, not a silent one (see
  *                       "An emergency post is the cycle's act"). `null`: no emergency channel, nothing changes.
+ * @param emergencyQueueSource Where the arm's emergency queue is read when [emergencyQueue] is `null` (Issue #1639):
+ *                       the production LLM planner is built before the applier that owns the queue, so it reads
+ *                       the queue the wiring published, at each cycle. Defaults to no queue.
  *
  * ## An emergency post is the cycle's act (Issue #1484; traffic-simulation-expert ruling on `TIMEOUT_WITH_EMERGENCY`)
  *
@@ -233,7 +236,8 @@ class KoogAgentPlanAdapter(
 	private val cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 	val circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker(),
 	private val nextSectionOfferCounter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE,
-	private val emergencyQueue: EmergencyCommandQueue? = null
+	private val emergencyQueue: EmergencyCommandQueue? = null,
+	private val emergencyQueueSource: () -> EmergencyCommandQueue? = { null }
 ) : DispatcherPlanner {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -557,7 +561,8 @@ class KoogAgentPlanAdapter(
 		observation: DispatchObservation
 	): List<DispatchDecision> =
 		when {
-			sinkHolder.actedThisCycle() || decisions.isNotEmpty() ->
+			// KTL B2: an emergency post of the cycle is an action, as on the failure paths.
+			sinkHolder.actedThisCycle() || decisions.isNotEmpty() || postedEmergencyThisCycle() ->
 				reportActedCycle(decisions, latencyMs, observation)
 
 			isIdleStation(observation) ->
@@ -827,14 +832,18 @@ class KoogAgentPlanAdapter(
 	private var emergencyPostMark: Long = 0L
 
 	/** How many `LLM` posts the emergency queue has accepted so far; 0 without a queue. */
-	private fun acceptedLlmEmergencyPosts(): Long = emergencyQueue?.acceptedPostsBy(ActionAuthor.LLM) ?: 0L
+	private fun acceptedLlmEmergencyPosts(): Long =
+		(emergencyQueue ?: emergencyQueueSource())?.acceptedPostsBy(ActionAuthor.LLM) ?: 0L
 
 	/** Whether a tool of the cycle in progress posted an emergency command the queue accepted (Issue #1484). */
 	private fun postedEmergencyThisCycle(): Boolean = acceptedLlmEmergencyPosts() > emergencyPostMark
 
-	/** This cycle's V2 tool calls as the model made them (Issue #1588), for the cycle history. */
+	/**
+	 * This cycle's V2 tool calls as the model made them (Issue #1588), for the cycle history: the cycle's commands, then
+	 * its emergency posts (KTL B2), which are outside the per-cycle cap.
+	 */
 	private fun v2CallsThisCycle(): List<String> =
-		sinkHolder.emittedCommandsThisCycle().mapNotNull(CommandOutcomeText::callOf)
+		(sinkHolder.emittedCommandsThisCycle() + sinkHolder.emergenciesThisCycle()).mapNotNull(CommandOutcomeText::callOf)
 
 	/**
 	 * The emitted actions the skipped NEXT SECTION offers are counted from (Issue #1588): a V2 `set_route` acts on
@@ -1011,7 +1020,9 @@ class KoogAgentPlanAdapter(
 				nextSectionOffers = nextSectionOffers,
 				nextSectionOffersFailed = nextSectionOffersFailed,
 				generationCut = generationCut,
-				ollamaReplies = cycleReplies?.replyFacts ?: emptyList()
+				ollamaReplies = cycleReplies?.replyFacts ?: emptyList(),
+				llmRenewals = sinkHolder.renewalsThisCycle(),
+				actionLimitRefused = sinkHolder.capRefusedThisCycle()
 			)
 		)
 		cycleHistory.record(simTime, outcome, sinkHolder.emittedActionsThisCycle(), v2CallsThisCycle())

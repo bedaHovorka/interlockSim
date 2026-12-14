@@ -56,8 +56,14 @@ internal class ParentOutcomeTally {
 		when {
 			// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
 			report.gateOpen == false -> Unit
-			denial == null -> changedBy(commit.command, commit.result)?.let(report.stillChanged::add)
-			report.denial == null -> report.denial = denial
+			denial == null -> {
+				changedBy(commit.command, commit.result)?.let(report.stillChanged::add)
+				(commit.command as? LowLevelCommand.SetRoute)?.let { report.standsAt = it.toName }
+			}
+			report.denial == null -> {
+				report.denial = denial
+				report.firstRefusedTo = (commit.command as? LowLevelCommand.SetRoute)?.toName
+			}
 		}
 		if (report.seen < report.parts) return null
 		open.remove(parent)
@@ -110,6 +116,12 @@ internal class ParentReport(
 
 	/** What the carried-out parts changed, in drain order, from their success stamps. */
 	val stillChanged: MutableList<String> = mutableListOf()
+
+	/** The target of the last route a part set (Issue #1639: where the train of a broken chain stands), or `null`. */
+	var standsAt: String? = null
+
+	/** The target of the first refused route part (Issue #1639: the route where a chain broke), or `null`. */
+	var firstRefusedTo: String? = null
 
 	/** Whether the gate dropped the parent: nothing of it is reported. */
 	val gateDropped: Boolean get() = gateOpen == false

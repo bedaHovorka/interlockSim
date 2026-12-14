@@ -456,7 +456,13 @@ sealed interface AppliedOutcome {
 		 * The V2 tool call the parent stands for, with the model's own arguments (Issue #1639, e.g.
 		 * `reroute(Train 5, k5)`); `null` for a parent with a V1 decision. A line with a call is headed by it.
 		 */
-		val call: String? = null
+		val call: String? = null,
+		/**
+		 * For a refused multi-route `set_route` (Issue #1639): the target of the first refused route, and the signal
+		 * where the train stands (the end of the last granted route); `null` when no route part was refused or set.
+		 */
+		val firstRefusedTo: String? = null,
+		val standsAt: String? = null
 	) : AppliedOutcome
 
 	/**

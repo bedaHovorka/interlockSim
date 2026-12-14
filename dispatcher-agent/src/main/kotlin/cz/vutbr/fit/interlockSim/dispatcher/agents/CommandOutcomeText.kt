@@ -57,12 +57,16 @@ object CommandOutcomeText {
 		when (command) {
 			is HighLevelCommand.SetRoute -> call("set_route", command.train, command.target, command.via?.let { "via $it" })
 			is HighLevelCommand.Reroute -> call("reroute", command.train, command.target, command.via?.let { "via $it" })
-			is HighLevelCommand.CancelRoute -> call("cancel_route", command.routeId)
+			is HighLevelCommand.CancelRoute ->
+				call("cancel_route", command.routeId, EMERGENCY_ARG.takeIf { command.emergency })
 			is HighLevelCommand.RenewRoute -> call("renew_route", command.routeId)
 			is HighLevelCommand.HoldTrain -> call("hold_train", command.train, command.forTrain, command.clearOf)
 			is HighLevelCommand.ReleaseHold -> call("release_hold", command.train)
 			else -> null
 		}
+
+	/** How a call header shows `emergency = true` of `cancel_route` (KTL B2). */
+	private const val EMERGENCY_ARG = "emergency"
 
 	private fun call(
 		tool: String,
@@ -113,6 +117,12 @@ object CommandOutcomeText {
 		val header = outcome.call?.let { PromptTokenEstimate.of(it) + 1 } ?: 0
 		val parts = outcome.stillChanged
 		val denial = outcome.denial
+		val brokenChain = outcome.firstRefusedTo?.let { refusedTo -> outcome.standsAt?.let { refusedTo to it } }
+		if (denial != null && brokenChain != null) {
+			// Issue #1639: a chain that broke names the route refused and where the train stops; the kernel's detail
+			// would not fit the refused-line cap with long names (ADR part 2 §2.3), so the code and class stand alone.
+			return "${head(denial)} — to ${brokenChain.first} not set, stops at ${brokenChain.second}."
+		}
 		return when {
 			denial == null ->
 				if (parts.isEmpty()) "applied." else fitted("applied — ", parts, MAX_GRANTED_LINE_TOKENS - header)
@@ -178,7 +188,7 @@ object CommandOutcomeText {
 		denial: Denial,
 		cap: Int
 	): String {
-		val head = "REFUSED (${denial.code.name}, ${denial.denialClass.name})"
+		val head = head(denial)
 		if (denial is Denial.Stale) return "$head — planned on an older state of the station; plan it again."
 		var alternatives = denial.alternatives.take(MAX_ALTERNATIVES)
 		var detail = detailOf(denial)
@@ -203,6 +213,8 @@ object CommandOutcomeText {
 	 */
 	private fun detailOf(denial: Denial): String =
 		if (denial is Denial.PreconditionChanged) PreconditionChangedText.tailOf(denial.detail) else denial.detail
+
+	private fun head(denial: Denial): String = "REFUSED (${denial.code.name}, ${denial.denialClass.name})"
 
 	private fun body(
 		head: String,

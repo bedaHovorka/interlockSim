@@ -25,6 +25,9 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
  */
 internal const val NOT_IN_RUN: String = "no such train in the run"
 
+/** The longest multi-route chain a `set_route` plans (Issue #1639): more routes are refused as not reachable. */
+internal const val MAX_CHAIN_ROUTES: Int = 4
+
 /** At most this many alternatives in a refusal (ADR part 2 §2.3, result rules). */
 internal const val MAX_ALTERNATIVES: Int = 3
 
@@ -77,7 +80,8 @@ internal class SetRouteTranslation(
 		}
 		otherExitRefusal(origins, train, target)?.let { return it }
 		val planned = planFrom(origins, train, target, via)
-		val setRoute = (planned as? Outcome.Commands)?.commands?.singleOrNull() as? LowLevelCommand.SetRoute
+		// The checks of the start signal judge the first route; a later route of a chain starts where it ends.
+		val setRoute = (planned as? Outcome.Commands)?.commands?.firstOrNull() as? LowLevelCommand.SetRoute
 		return setRoute?.let { admissionRefusal(train, it) ?: differentTargetRefusal(train, it) } ?: planned
 	}
 
@@ -208,12 +212,10 @@ internal class SetRouteTranslation(
 			.filterIsInstance<LowLevelCommand.SetRoute>()
 			.firstNotNullOfOrNull { admissionRefusal(train, it) }
 			?.let { return it }
+		// Only the first route of the replacement waits on the cancellation; a later one waits on the route before it.
 		val replacement =
-			set.commands.map { command ->
-				when (command) {
-					is LowLevelCommand.SetRoute -> command.copy(afterReleaseOf = unentered.routeId)
-					else -> command
-				}
+			set.commands.mapIndexed { index, command ->
+				if (index == 0 && command is LowLevelCommand.SetRoute) command.copy(afterReleaseOf = unentered.routeId) else command
 			}
 		return Outcome.Commands(listOf(LowLevelCommand.ReleaseRoute(unentered.routeId, author, parentSeq)) + replacement)
 	}
@@ -229,6 +231,7 @@ internal class SetRouteTranslation(
 		}
 		val fromOrigins = view.routesFrom(origins)
 		val candidates = fromOrigins.filter { it.toName == target || it.stationTrackName == target }
+		if (candidates.isEmpty()) chainTo(origins, train, target, via)?.let { return it }
 		if (candidates.isEmpty()) {
 			if (view.searchInconclusive(origins, target)) {
 				return refused(
@@ -273,6 +276,114 @@ internal class SetRouteTranslation(
 			else -> Outcome.Commands(listOf(setRouteOf(train, chosen.single())))
 		}
 	}
+
+	/**
+	 * A multi-route `set_route` (Issue #1639; traffic-simulation-expert ruling 2026-12-12): when no single route from
+	 * an origin reaches [target], the chains of route-table routes that do, each route starting at the signal where
+	 * the one before it ends, at most [MAX_CHAIN_ROUTES] long. `null` when no chain reaches it (the caller refuses).
+	 *
+	 * - `via` names the first route of the chain by its key alias;
+	 * - several first routes left: `AMBIGUOUS_TARGET` with their aliases;
+	 * - one first route, several ways on after it: `AMBIGUOUS_TARGET` naming the signal where it ends, so the
+	 *   dispatcher sets the chain route by route (no tie is broken by cost);
+	 * - one chain of a train whose planned stop is pending, with a route after its first station-track route:
+	 *   `TRAIN_DWELLING` ([plannedStopRefusal]);
+	 * - one chain: one `SetRoute` per route in travel order, each after the first linked to the route before it
+	 *   ([LowLevelCommand.SetRoute.afterSetRouteOf]); the drain carries a later route out only after the one before
+	 *   it was granted.
+	 */
+	private fun chainTo(
+		origins: List<String>,
+		train: String,
+		target: String,
+		via: String?
+	): Outcome? {
+		val chains = chainsFrom(origins, target)
+		if (chains.isEmpty()) return null
+		val viaKey = via?.let { view.routeTable.keyOfAlias(it) }
+		val chosen = if (via == null) chains else chains.filter { viaKey != null && it.first().routeKey == viaKey }
+		val firstKeys = chains.mapNotNull { it.first().routeKey }.distinct().sorted()
+		val firstRoutes = chosen.map { it.first() }.distinct()
+		return when {
+			chosen.isEmpty() ->
+				refused(
+					DenialCode.UNKNOWN_ENDPOINT,
+					if (viaKey == null) "via takes a key alias" else "no route there starts with this alias",
+					alternatives = firstKeys.map { view.routeTable.aliasOf(it) }.take(MAX_ALTERNATIVES)
+				)
+			firstRoutes.size > 1 ->
+				refused(
+					DenialCode.AMBIGUOUS_TARGET,
+					"${firstRoutes.size} routes; pick one as via",
+					alternatives = firstKeys.map { view.routeTable.aliasOf(it) }.take(MAX_ALTERNATIVES)
+				)
+			chosen.size > 1 ->
+				refused(
+					DenialCode.AMBIGUOUS_TARGET,
+					"several ways on; set the route to the next signal first",
+					alternatives = listOf(firstRoutes.single().toName)
+				)
+			else -> plannedStopRefusal(train, chosen.single()) ?: Outcome.Commands(chainCommands(train, chosen.single()))
+		}
+	}
+
+	/**
+	 * `TRAIN_DWELLING` for the [chain] of a train whose planned stop is still pending
+	 * ([PlanningView.awaitsPlannedDeparture]; #1678 chain ruling of the traffic-simulation-expert, 2026-12-15): the
+	 * train stands on the first station track it reaches, so its chain ends at the first route that crosses one. A
+	 * route after it would be the departure route, locked through the approach and the dwell (a through route for a
+	 * stopping train). `null` when the train has no pending stop or the chain ends at that route.
+	 */
+	private fun plannedStopRefusal(
+		train: String,
+		chain: List<RouteTableEntry>
+	): Outcome? {
+		if (!view.awaitsPlannedDeparture(train)) return null
+		val stop = chain.indexOfFirst { it.stationTrackName != null }
+		if (stop < 0 || stop == chain.lastIndex) return null
+		val entry = chain[stop]
+		return refused(
+			DenialCode.TRAIN_DWELLING,
+			"stops on ${entry.stationTrackName} first; set the route to ${entry.toName}",
+			alternatives = listOf(entry.toName)
+		)
+	}
+
+	/**
+	 * The route-table chains from [origins] to [target], in table order; a chain never visits a signal twice and never
+	 * runs on past an exit other than [target].
+	 */
+	private fun chainsFrom(
+		origins: List<String>,
+		target: String
+	): List<List<RouteTableEntry>> {
+		val chains = mutableListOf<List<RouteTableEntry>>()
+
+		fun extend(chain: List<RouteTableEntry>) {
+			val last = chain.last()
+			if (last.toName == target || last.stationTrackName == target) {
+				chains += chain
+				return
+			}
+			// A route out by another exit ends the chain: the routes from there lead back into the station (KTL B1).
+			if (chain.size == MAX_CHAIN_ROUTES || view.isInOut(last.toName)) return
+			val visited = chain.map { it.fromName }.toSet() + last.toName
+			view.routeTable
+				.entriesFrom(last.toName)
+				.filter { it.toName !in visited }
+				.forEach { extend(chain + it) }
+		}
+		view.routesFrom(origins).forEach { extend(listOf(it)) }
+		return chains
+	}
+
+	private fun chainCommands(
+		train: String,
+		chain: List<RouteTableEntry>
+	): List<LowLevelCommand> =
+		chain.mapIndexed { index, entry ->
+			setRouteOf(train, entry).copy(afterSetRouteOf = chain.getOrNull(index - 1)?.routeKey)
+		}
 
 	private fun setRouteOf(
 		train: String,

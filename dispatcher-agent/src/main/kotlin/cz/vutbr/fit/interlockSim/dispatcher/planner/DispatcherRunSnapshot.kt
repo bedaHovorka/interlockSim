@@ -314,6 +314,11 @@ import kotlinx.serialization.Serializable
  * @property toolNames the exact tool names of [toolSurface], in assembly order (Issue #1588); a report never pools
  *   runs whose tool names differ: [RunReportAggregator.aggregateByArm] keys an arm's report by them (a run of an LLM
  *   arm without them counts as V1), and the Parameter Sweep cells are split by the prompt variant they derive from
+ * @property maxLlmRenewalsInOneCycle the most `renew_route` commands the LLM emitted in one cycle (Issue #1639); with
+ *   [actionLimitCyclesWithRenewal] it sizes the per-cycle action cap at the acceptance test. `null` for a run with
+ *   no LLM arm and for files before schema 46
+ * @property actionLimitCyclesWithRenewal the cycles in which the per-cycle cap refused a call
+ *   (`ACTION_LIMIT_EXCEEDED`) while the LLM emitted a renewal (Issue #1639); `null` as [maxLlmRenewalsInOneCycle]
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -411,7 +416,9 @@ data class DispatcherRunSnapshot(
 	 */
 	val dispatcherJoinTimeoutSeconds: Double? = null,
 	val toolSurface: String? = null,
-	val toolNames: List<String>? = null
+	val toolNames: List<String>? = null,
+	val maxLlmRenewalsInOneCycle: Long? = null,
+	val actionLimitCyclesWithRenewal: Long? = null
 ) {
 	companion object {
 		/**
@@ -634,9 +641,19 @@ data class DispatcherRunSnapshot(
 		 *   [toolNames]. Both default to `null`, so every version 1-44 file still decodes; a replay refuses a
 		 *   version 44 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 46 (Issue #1639), the per-cycle renewal figures: the snapshot gained [maxLlmRenewalsInOneCycle]
+		 *   and [actionLimitCyclesWithRenewal]. Both default to `null`, so every version 1-45 file still decodes; a
+		 *   replay refuses a version 45 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 45
+		const val CURRENT_SCHEMA_VERSION: Int = 46
+
+		/**
+		 * Schema version that introduced [maxLlmRenewalsInOneCycle] and [actionLimitCyclesWithRenewal] (Issue #1639).
+		 * Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES: Int = 46
 
 		/**
 		 * Schema version that introduced [toolSurface] and [toolNames] (Issue #1588). Pinned, in the style of

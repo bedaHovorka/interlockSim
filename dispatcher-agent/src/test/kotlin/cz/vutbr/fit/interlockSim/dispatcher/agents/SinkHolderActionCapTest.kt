@@ -15,6 +15,7 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -145,5 +146,22 @@ class SinkHolderActionCapTest {
 		// Both must therefore equal the cap exactly — never cap+1.
 		assertThat(accepted.get()).isEqualTo(cap)
 		assertThat(holder.actionsThisCycle()).isEqualTo(cap)
+	}
+
+	@Test
+	fun `the holder counts this cycle's renewals and whether the cap refused a call, until the cycle reset`() {
+		// Issue #1639: the per-cycle inputs of maxLlmRenewalsInOneCycle and actionLimitCyclesWithRenewal.
+		val holder = SinkHolder(EmittedActionSink { }, maxActionsPerTick = 2)
+
+		holder.tryEmitCommand(HighLevelCommand.RenewRoute("R1"))
+		holder.tryEmitCommand(HighLevelCommand.RenewRoute("R2"))
+		val refused = holder.tryEmitCommand(HighLevelCommand.RenewRoute("R3"))
+
+		assertThat(refused).isFalse()
+		assertThat(holder.renewalsThisCycle()).isEqualTo(2)
+		assertThat(holder.capRefusedThisCycle()).isTrue()
+		holder.resetCycleEmissionCount()
+		assertThat(holder.renewalsThisCycle()).isEqualTo(0)
+		assertThat(holder.capRefusedThisCycle()).isFalse()
 	}
 }
