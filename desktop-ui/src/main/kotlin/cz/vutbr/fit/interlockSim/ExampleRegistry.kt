@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
@@ -752,7 +753,8 @@ class ExampleRegistry {
 		factory: SimulationContextFactory,
 		args: Array<String>,
 		xmlPath: String,
-		traffic: LoopTraffic = LoopTraffic.DEFAULT
+		traffic: LoopTraffic = LoopTraffic.DEFAULT,
+		scripted: ScriptedLlmSource? = null
 	): SimulationContext {
 		val endTime = requireEndTimeArg(args)
 		return withExampleContext(factory, xmlPath) {
@@ -769,6 +771,17 @@ class ExampleRegistry {
 					plannedArrivals = traffic.plannedArrivals
 				)
 			installTrainPlan(traffic, loop)
+			if (scripted != null) {
+				// Issue #1641: the scripted twin of this wiring; no model, no Koog adapter (test seam).
+				wireScriptedLlmArm(
+					this,
+					loop,
+					scripted,
+					StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
+				)
+				setMainProcess(loop)
+				return@withExampleContext
+			}
 			// Issue #873 (R8 resolution): KoogAgentPlanAdapter is async (isAsynchronous=true);
 			// ThrottlingSimulationController provides the required pacing for
 			// assertPlannerPacingCompatible without `:desktop-ui`.
@@ -794,8 +807,7 @@ class ExampleRegistry {
 				this,
 				loop,
 				pacingController,
-				plannerOverride = aiPlanner,
-				plannerTickSource = koogAdapter,
+				plannerOverride = PlannerOverride(aiPlanner, tickSource = koogAdapter),
 				stream = StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
 			)
 			// Issue #847 cleanup pass: declare under the SimulationController supertype so
@@ -911,8 +923,7 @@ class ExampleRegistry {
 				this,
 				loop,
 				scope.get<DelegatingSimulationController>(),
-				plannerOverride = aiPlanner,
-				plannerTickSource = koogAdapter,
+				plannerOverride = PlannerOverride(aiPlanner, tickSource = koogAdapter),
 				stream = StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
 			)
 			setMainProcess(loop)
@@ -1025,8 +1036,8 @@ class ExampleRegistry {
 	 * sync (speed multiplier, pause).
 	 *
 	 * [plannerOverride] allows callers to supply a specific [DispatcherPlanner] instance
-	 * instead of resolving the Koin binding.  Pass a
-	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] here for the
+	 * instead of resolving the Koin binding (a [PlannerOverride], since Issue #1641 with its tick source and routed
+	 * author).  Pass a [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] here for the
 	 * AI-dispatcher examples (SP2b.9, Issue #566); leave `null` for all rule-based examples
 	 * (falls back to the Koin [DispatcherPlanner] factory, given [loop]'s capacity — Issue #1303).
 	 *
@@ -1034,15 +1045,13 @@ class ExampleRegistry {
 	 *   [DispatcherModeState] + [SemiAutoApprovalGateway] passed to applier in Issue #806 (SP2b.6 follow-up);
 	 *   [plannerOverride] added in Issue #566 (SP2b.9)
 	 */
-	private fun wireDispatcherAgent(
+	internal fun wireDispatcherAgent(
 		context: DefaultSimulationContext,
 		loop: ShuntingLoop,
 		controller: SimulationController,
-		plannerOverride: DispatcherPlanner? = null,
-		// SP2c.20 follow-up (#843): the un-wrapped KoogAgentPlanAdapter behind plannerOverride
-		// (when plannerOverride is a MeasuringPlanAdapter wrapping one), so AgentLoopDriver can
-		// attribute each cycle correctly via addTickListener. null for rule-based examples.
-		plannerTickSource: KoogAgentPlanAdapter? = null,
+		// SP2c.20 follow-up (#843) and Issue #1641: the planner with its tick source and routed author (see
+		// PlannerOverride). null for rule-based examples.
+		plannerOverride: PlannerOverride? = null,
 		// Issue #907: when true, the sim thread blocks on a per-tick semaphore between
 		// driverSignal.signal() and applier.onControlStep(), ensuring the driver's decisions for
 		// tick N are in the queue before onControlStep() drains it. This closes the OS-scheduler
@@ -1076,7 +1085,9 @@ class ExampleRegistry {
 		// (e.g. KoogAgentPlanAdapter for AI examples) instead of the Koin binding. Issue #1303: the
 		// binding is a factory that takes the capacity explicitly, so each context plans with its
 		// own station's cap and never reads another context's declared StationCapacity.
-		val planner = plannerOverride ?: context.scope.get<DispatcherPlanner> { parametersOf(stationCapacity) }
+		val planner = plannerOverride?.planner ?: context.scope.get<DispatcherPlanner> { parametersOf(stationCapacity) }
+		val plannerTickSource = plannerOverride?.tickSource
+		val routedPlannerAuthor = plannerOverride?.routedAuthor
 		// SP2b.4 (Issue #559): scoped mode state that gates decisions per operator selection.
 		// Null-tolerant: if the dispatcher-agent module is not loaded the applier falls back to
 		// its pre-SP2b.4 behaviour (apply everything without consulting the mode state).
@@ -1101,7 +1112,7 @@ class ExampleRegistry {
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the ActuatorCommandQueue. Its cycles go
 		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
 		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
-		val offThreadArm = plannerTickSource != null || replay != null
+		val offThreadArm = plannerTickSource != null || replay != null || routedPlannerAuthor != null
 		// Issue #1588 (R44): the arm's route table, built here before run() and before the routing thread starts.
 		val routeTable = armRouteTableOf(context, offThreadArm)
 		val routed = if (offThreadArm) routedPipelineOf(context, loop, routeTable) else null
@@ -1175,7 +1186,8 @@ class ExampleRegistry {
 				// cycle whose plan() call outlived the simulation discard its stale decision
 				// instead of posting it and pacing against a controller for a dead run.
 				isSimActive = loop::isSimActive,
-				cycleHandOff = routed?.handOff
+				cycleHandOff = routed?.handOff,
+				plannerAuthor = routedPlannerAuthor ?: ActionAuthor.RULE_BASED
 			)
 		// Issue #1032: declared in scope so ExampleRegistryDriverLoopWiringTest can pin the
 		// wiring above — drop `isSimActive = loop::isSimActive` and the driver reverts to its
