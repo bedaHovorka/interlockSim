@@ -12,42 +12,64 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2
 import assertk.assertThat
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelBatch
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
+import cz.vutbr.fit.interlockSim.dispatcher.changedBy
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadNetworkContext
+import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.NO_HOLD_TO_RELEASE
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RouteReading
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
+import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.PreconditionChangedText
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import org.junit.jupiter.api.Test
 
 /**
- * The length of every V2 tool result and outcome line on the station with the longest names (Issue #1588; ADR
- * part 2 §2.3: a success at most about 25 tokens, a refusal at most about 35, at most three alternatives), measured
- * with [PromptTokenEstimate.of].
+ * The length of every V2 tool result and outcome line on the station with the longest names (Issues #1588, #1639;
+ * ADR part 2 §2.3 with the amendment of 2026-12-14), measured with [PromptTokenEstimate.of]: a success at most 25
+ * tokens, a refusal body at most 35 with one to three alternatives when the row has any, a call header at most 30, a
+ * granted line at most 55 and a refused line at most 65 (the call header included).
  *
- * The refusals are the translator's own: every `set_route` from every signal of `praha-hlavni-nadrazi-station.xml`
- * (the train standing there, with a held route) to every name of the station, with and without the longest route
- * key as `via`, and `cancel_route` and `renew_route` of an unknown id and of a route of an exited owner. Train name
- * `Train #9999`, route ids `R9999`. The maxima are pinned as a tripwire ([MAX_REFUSAL_TOKENS],
- * [MAX_OUTCOME_LINE_TOKENS]); the measured values are recorded in the #1588 PR 2 body. Both are interim limits
- * until the key alias of #1639 lands (ADR §2.3 ruling).
+ * The refusals are the translator's own: every `set_route` and `reroute` from every signal of
+ * `praha-hlavni-nadrazi-station.xml` (the train standing there, with a held route) to every name of the station,
+ * without `via`, with the longest key alias and with the longest full route key as `via`; every `hold_train` with
+ * every name as `clear_of` (`S_60_20` among them), and the `hold_train`, `reroute`, `cancel_route` and
+ * `renew_route` rows of unknown, unadmitted, entered and exited trains and routes. Worst-case names: trains
+ * `Train #9999` and `Train #9994`, route ids `R9999`. The measured maxima are recorded in the #1639 PR body.
+ *
+ * An echoed argument over 8 tokens is cut to at most 6 tokens and `…` ([CommandOutcomeText.echo], amendment 2): a
+ * character cut does not bound tokens, because the estimate counts every digit and punctuation mark (a 15-character
+ * section id is 13 tokens), and with the 24-character cut the call header measured 43 and the refused line 71.
  */
 class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 	private lateinit var table: RouteTable
 	private lateinit var signals: List<String>
 	private lateinit var names: List<String>
+	private lateinit var longestAlias: String
 	private lateinit var longestKey: String
 
 	private fun buildPraha() {
@@ -61,7 +83,8 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 				entries.flatMap { listOfNotNull(it.fromName, it.toName, it.stationTrackName) + it.sectionIds } +
 					table.throughRoutes.keys.flatMap { listOf(it.fromName, it.toName) }
 			).distinct()
-		longestKey = entries.mapNotNull { it.routeKey }.maxBy { it.length }
+		longestAlias = table.keyAliases.values.maxBy { it.length }
+		longestKey = table.keyAliases.keys.maxBy { it.length }
 	}
 
 	private fun snapshot(standingAt: String): DispatchLoopSnapshot {
@@ -85,6 +108,7 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 			)
 		val held = RouteReading(ROUTE, TRAIN, standingAt, names.maxBy { it.length }, listOf("x"), entered = false)
 		val exited = RouteReading(EXITED_ROUTE, "Train #9998", standingAt, standingAt, listOf("y"), entered = false)
+		val entered = RouteReading(ENTERED_ROUTE, OTHER_TRAIN, standingAt, standingAt, listOf("x"), entered = true)
 		return DispatchLoopSnapshot(
 			queuedTrains = listOf(QueuedTrainObservation("Train #9997", "A", "B")),
 			innerBlockInputs = emptyList(),
@@ -96,82 +120,261 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 					semaphores = emptyList(),
 					blocks = emptyList(),
 					trainPositions = emptyList(),
-					timetables = listOf(TimetableReading(TRAIN, "A", perception.destinationInOutName, 0.0, 0.0)),
-					trainPerceptions = listOf(perception),
-					routes = listOf(held, exited)
+					timetables =
+						listOf(
+							TimetableReading(TRAIN, "A", perception.destinationInOutName, 0.0, 0.0),
+							TimetableReading(OTHER_TRAIN, "A", perception.destinationInOutName, 0.0, 0.0)
+						),
+					trainPerceptions = listOf(perception, perception.copy(trainId = OTHER_TRAIN)),
+					routes = listOf(held, exited, entered)
 				)
 		)
 	}
 
 	private fun commands(): List<HighLevelCommand> =
 		names.flatMap { target ->
-			listOf(HighLevelCommand.SetRoute(TRAIN, target), HighLevelCommand.SetRoute(TRAIN, target, longestKey))
+			listOf(
+				HighLevelCommand.SetRoute(TRAIN, target),
+				HighLevelCommand.SetRoute(TRAIN, target, longestAlias),
+				HighLevelCommand.SetRoute(TRAIN, target, longestKey),
+				HighLevelCommand.Reroute(TRAIN, target),
+				HighLevelCommand.Reroute(TRAIN, target, longestAlias),
+				HighLevelCommand.Reroute(TRAIN, target, longestKey),
+				HighLevelCommand.HoldTrain(TRAIN, OTHER_TRAIN, target),
+				HighLevelCommand.HoldTrain(OTHER_TRAIN, TRAIN, target)
+			)
 		} +
 			listOf(
 				HighLevelCommand.SetRoute("Train #9996", names.first()),
 				HighLevelCommand.CancelRoute("R9990"),
 				HighLevelCommand.RenewRoute("R9990"),
-				HighLevelCommand.RenewRoute(EXITED_ROUTE)
+				HighLevelCommand.RenewRoute(EXITED_ROUTE),
+				HighLevelCommand.CancelRoute(ENTERED_ROUTE),
+				HighLevelCommand.HoldTrain(TRAIN, TRAIN, names.first()),
+				HighLevelCommand.HoldTrain("Train #9997", TRAIN, names.first()),
+				HighLevelCommand.HoldTrain(TRAIN, "Train #9995", names.first()),
+				HighLevelCommand.HoldTrain(TRAIN, OTHER_TRAIN, "Nowhere #9999"),
+				HighLevelCommand.Reroute("Train #9996", names.first()),
+				HighLevelCommand.Reroute(OTHER_TRAIN, names.first())
 			)
 
 	@Test
-	fun `every V2 result and outcome line stays within its measured maximum`() {
+	fun `every V2 result and outcome line stays within its cap`() {
 		buildPraha()
-		val refusals = mutableListOf<Pair<HighLevelCommand, String>>()
+		val refusals = mutableListOf<Pair<HighLevelCommand, Denial>>()
 		for (signal in signals) {
 			val snapshot = snapshot(signal)
 			for (command in commands()) {
-				CommandTranslator.preCheck(snapshot, table, command)?.let {
-					assertThat(it.denial.alternatives.size, name = "alternatives").isLessThanOrEqualTo(3)
-					refusals += command to CommandOutcomeText.refusal(it.denial)
-				}
+				CommandTranslator.preCheck(snapshot, table, command)?.let { refusals += command to it.denial }
 			}
 		}
 		assertThat(refusals).isNotEmpty()
-		val maxRefusal = refusals.maxBy { PromptTokenEstimate.of(it.second) }
-		val maxLine =
-			refusals.maxOf { (command, text) -> PromptTokenEstimate.of("${CommandOutcomeText.callOf(command)}: $text") }
+		val bodies = refusals.map { (command, denial) -> Triple(command, denial, CommandOutcomeText.refusal(denial)) }
+		bodies.forEach { (_, denial, body) ->
+			val shown = body.substringAfter("; try: ", "").split(", ").filter { it.isNotEmpty() }
+			assertThat(shown.size, name = "alternatives of $body").isLessThanOrEqualTo(3)
+			if (denial.alternatives.isNotEmpty()) assertThat(shown, name = "alternatives of $body").isNotEmpty()
+		}
+		val maxBody = bodies.maxBy { PromptTokenEstimate.of(it.third) }.third
+		val calls = refusals.map { checkNotNull(CommandOutcomeText.callOf(it.first)) }
+		val maxCall = calls.maxBy { PromptTokenEstimate.of(it) }
+		val maxRefused =
+			bodies.map { (command, _, body) -> "${CommandOutcomeText.callOf(command)}: $body" }.maxBy {
+				PromptTokenEstimate.of(it)
+			}
+		val grantedCall = "set_route($TRAIN, ${CommandOutcomeText.echo(names.maxBy { it.length })}, via $longestAlias)"
 		val granted =
-			CommandOutcomeText.of(
-				AppliedOutcome.CommandOutcome(
-					"set_route($TRAIN, ${names.maxBy { it.length }}, via $longestKey)",
-					applied = true,
-					denial = null,
-					routeId = ROUTE,
-					id = CommandId(1L),
-					tickIndex = 1L
+			"$grantedCall: " +
+				CommandOutcomeText.of(
+					AppliedOutcome.CommandOutcome(
+						grantedCall,
+						applied = true,
+						denial = null,
+						routeId = ROUTE,
+						id = CommandId(1L),
+						tickIndex = 1L
+					)
 				)
-			)
 		val successTokens = PromptTokenEstimate.of(ACCEPTED)
 		println(
-			"ToolResultSizeTripwireTest: success $successTokens, refusal ${PromptTokenEstimate.of(maxRefusal.second)} " +
-				"(${maxRefusal.second}), outcome line $maxLine, granted line ${PromptTokenEstimate.of(granted)}, " +
-				"longest route key '$longestKey', ${refusals.size} refusals"
+			"ToolResultSizeTripwireTest: success $successTokens, refusal body ${PromptTokenEstimate.of(maxBody)} " +
+				"($maxBody), call header ${PromptTokenEstimate.of(maxCall)} ($maxCall), refused line " +
+				"${PromptTokenEstimate.of(maxRefused)} ($maxRefused), granted line ${PromptTokenEstimate.of(granted)} " +
+				"($granted), longest key alias '$longestAlias', ${refusals.size} refusals"
 		)
 
 		assertThat(successTokens, name = "tool success").isLessThanOrEqualTo(SUCCESS_TOKENS)
-		assertThat(PromptTokenEstimate.of(maxRefusal.second), name = "tool refusal").isLessThanOrEqualTo(MAX_REFUSAL_TOKENS)
-		assertThat(maxLine, name = "outcome line").isLessThanOrEqualTo(MAX_OUTCOME_LINE_TOKENS)
+		assertThat(PromptTokenEstimate.of(maxBody), name = "refusal body").isLessThanOrEqualTo(MAX_REFUSAL_TOKENS)
+		assertThat(PromptTokenEstimate.of(maxCall), name = "call header").isLessThanOrEqualTo(MAX_CALL_HEADER_TOKENS)
+		assertThat(PromptTokenEstimate.of(maxRefused), name = "refused line").isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
+		assertThat(PromptTokenEstimate.of(granted), name = "granted line").isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
 	}
 
+	/**
+	 * The drain-time refusals (Issue #1639, KTL review B5): the kernel's re-check and the port's name resolution
+	 * ([PreconditionChangedText], every tail on every Praha section, switch, route key and signal), the replacement
+	 * of a reroute the real [LowLevelDrain] does not carry out, the `release_hold` refusal of the hold port and a
+	 * reroute parent whose release kept the longest Praha route in the approach lock. Each is measured as the line
+	 * the model reads: the worst-case call header, the body, and for a reroute the released route.
+	 */
+	@Test
+	fun `every drain-time V2 refusal and parent line stays within its cap`() {
+		buildPraha()
+		val entries = table.routes.values.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+		val longestName = names.maxBy { it.length }
+		val longestSignal = signals.maxBy { it.length }
+		val text = PreconditionChangedText
+		val tails =
+			entries.flatMap { it.sectionIds }.distinct().flatMap {
+				listOf(text.approachLock(it), text.sectionHeld(it, OTHER_TRAIN), text.unknownSection(it))
+			} +
+				entries.flatMap { it.switchSettings }.distinctBy { it.switchName }.flatMap {
+					val other = RailSwitch.Conf.entries.first { conf -> conf != it.conf }
+					listOf(
+						text.switchClaimed(it.switchName, OTHER_TRAIN, other, it.conf),
+						text.switchLocked(it.switchName, other, it.conf),
+						text.unknownSwitch(it.switchName)
+					)
+				} +
+				table.keyAliases.keys.map { text.notARoute(it, longestName, longestName) } +
+				text.notARoute(null, longestName, longestName) +
+				signals.flatMap { listOf(text.originNotContiguous(it, TRAIN), text.originDiffers(it, longestSignal)) }
+		val denials =
+			tails.map {
+				Denial.PreconditionChanged(
+					DenialCode.PRECONDITION_CHANGED,
+					text.detail(DRAIN_N, DRAIN_D, it),
+					conflictAt = ConflictElement(ConflictKind.SECTION, "x"),
+					n = DRAIN_N,
+					d = DRAIN_D
+				)
+			} + notCarriedDenials() + Denial.Plain(DenialCode.NO_ROUTE_HELD, NO_HOLD_TO_RELEASE)
+		val setCall = checkNotNull(CommandOutcomeText.callOf(HighLevelCommand.SetRoute(TRAIN, longestName, longestAlias)))
+		val rerouteCall =
+			checkNotNull(CommandOutcomeText.callOf(HighLevelCommand.Reroute(TRAIN, longestName, longestAlias)))
+		val releaseHoldCall = checkNotNull(CommandOutcomeText.callOf(HighLevelCommand.ReleaseHold(TRAIN)))
+		val longestRoute = entries.maxBy { PromptTokenEstimate.of(it.sectionIds.joinToString(", ")) }
+		val keptRelease =
+			checkNotNull(
+				changedBy(
+					LowLevelCommand.ReleaseRoute(ROUTE, ActionAuthor.LLM, 0L),
+					CommitResult.RouteReleased(RouteRelease(anyReleased = true, longestRoute.sectionIds))
+				)
+			)
+		val routeSet =
+			checkNotNull(
+				changedBy(
+					LowLevelCommand.SetRoute(
+						train = TRAIN,
+						fromName = longestSignal,
+						toName = entries.maxBy { it.toName.length }.toName,
+						routeKey = longestKey,
+						precondition = null,
+						countsBlockTransition = false,
+						author = ActionAuthor.LLM,
+						parentSeq = 0L
+					),
+					CommitResult.RouteRequested(RouteRequestResult.Reserved(TRAIN, 1))
+				)
+			)
+		val bodies = denials.map { CommandOutcomeText.refusal(it) }
+		val refusedLines =
+			denials.flatMap { denial ->
+				listOf(
+					"$setCall: ${CommandOutcomeText.of(commandOutcome(setCall, denial))}",
+					"$releaseHoldCall: ${CommandOutcomeText.of(commandOutcome(releaseHoldCall, denial))}",
+					"$rerouteCall: ${CommandOutcomeText.ofParent(parentOutcome(rerouteCall, denial, listOf(keptRelease)))}"
+				)
+			}
+		val grantedParent =
+			"$rerouteCall: ${CommandOutcomeText.ofParent(parentOutcome(rerouteCall, null, listOf(keptRelease, routeSet)))}"
+		val maxBody = bodies.maxBy { PromptTokenEstimate.of(it) }
+		val maxRefused = refusedLines.maxBy { PromptTokenEstimate.of(it) }
+		println(
+			"ToolResultSizeTripwireTest (drain time): refusal body ${PromptTokenEstimate.of(maxBody)} ($maxBody), " +
+				"refused line ${PromptTokenEstimate.of(maxRefused)} ($maxRefused), granted reroute line " +
+				"${PromptTokenEstimate.of(grantedParent)} ($grantedParent), ${denials.size} refusals"
+		)
+
+		assertThat(PromptTokenEstimate.of(maxBody), name = "drain-time refusal body")
+			.isLessThanOrEqualTo(MAX_REFUSAL_TOKENS)
+		assertThat(PromptTokenEstimate.of(maxRefused), name = "drain-time refused line")
+			.isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
+		assertThat(PromptTokenEstimate.of(grantedParent), name = "granted reroute line")
+			.isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
+	}
+
+	/** The `NOT CARRIED` denials of the real [LowLevelDrain]: a refused cancellation and none before the set half. */
+	private fun notCarriedDenials(): List<Denial> {
+		val replacement =
+			LowLevelCommand.SetRoute(
+				train = TRAIN,
+				fromName = "S",
+				toName = "T",
+				routeKey = longestKey,
+				precondition = null,
+				countsBlockTransition = false,
+				afterReleaseOf = ROUTE,
+				author = ActionAuthor.LLM,
+				parentSeq = 1L
+			)
+		val refusedRelease =
+			CommitResult.RouteReleased(
+				RouteRelease(false, emptyList(), refused = Denial.Plain(DenialCode.RELEASE_REFUSED, "refused"))
+			)
+		return listOf(listOf(LowLevelCommand.ReleaseRoute(ROUTE, ActionAuthor.LLM, 0L), replacement), listOf(replacement))
+			.map { commands ->
+				val queue = LowLevelCommandQueue()
+				queue.post(LowLevelBatch(1L, DRAIN_N, DRAIN_N, commands))
+				val commits = LowLevelDrain(queue, { _, _, _ -> refusedRelease }).drainAt(DRAIN_N)
+				(commits.last().result as CommitResult.NotCarried).denial
+			}
+	}
+
+	private fun commandOutcome(
+		call: String,
+		denial: Denial
+	) = AppliedOutcome.CommandOutcome(call, applied = false, denial = denial, id = CommandId(1L), tickIndex = 1L)
+
+	private fun parentOutcome(
+		call: String,
+		denial: Denial?,
+		stillChanged: List<String>
+	) = AppliedOutcome.ParentOutcome(
+		commandType = "Reroute",
+		trainId = TRAIN,
+		applied = denial == null,
+		denial = denial,
+		stillChanged = stillChanged,
+		id = CommandId(1L),
+		tickIndex = 1L,
+		call = call
+	)
+
 	private companion object {
+		/** A realistic late snapshot and drain tick of a long Praha run: five digits each. */
+		const val DRAIN_N = 99_998L
+		const val DRAIN_D = 99_999L
+
 		const val TRAIN = "Train #9999"
 		const val ROUTE = "R9999"
 		const val EXITED_ROUTE = "R9998"
+		const val ENTERED_ROUTE = "R9997"
+		const val OTHER_TRAIN = "Train #9994"
 
-		/** ADR part 2 §2.3: a success is at most about 25 tokens. */
+		/** ADR part 2 §2.3: a success is at most 25 tokens. */
 		const val SUCCESS_TOKENS = 25
 
-		/**
-		 * The measured maximum of a tool refusal; a tripwire, see the #1588 PR 2 body. An interim limit until #1639
-		 * lands the key alias and tightens it to the ADR §2.3 cap of 35 (agent-architect ruling, 2026-12-13).
-		 */
-		const val MAX_REFUSAL_TOKENS = 265
+		/** ADR part 2 §2.3 (amendment of 2026-12-14): a refusal body is at most 35 tokens; never raised. */
+		const val MAX_REFUSAL_TOKENS = 35
 
-		/**
-		 * The measured maximum of a refused outcome line, the call header included; a tripwire. An interim limit
-		 * until #1639 lands the key alias and tightens it to the ADR §2.3 caps (granted line 40, refused line 50).
-		 */
-		const val MAX_OUTCOME_LINE_TOKENS = 347
+		/** ADR part 2 §2.3: the echoed call header is at most 30 tokens (an argument over 24 characters is cut). */
+		const val MAX_CALL_HEADER_TOKENS = 30
+
+		/** ADR part 2 §2.3: a granted outcome line, call header included, is at most 55 tokens. */
+		const val MAX_GRANTED_LINE_TOKENS = 55
+
+		/** ADR part 2 §2.3: a refused outcome line, call header included, is at most 65 tokens. */
+		const val MAX_REFUSED_LINE_TOKENS = 65
 	}
 }

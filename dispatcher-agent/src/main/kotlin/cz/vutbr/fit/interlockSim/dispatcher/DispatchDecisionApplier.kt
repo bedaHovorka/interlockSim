@@ -691,7 +691,8 @@ class DispatchDecisionApplier(
 				denial = denial,
 				stillChanged = report.stillChanged.toList(),
 				id = it.id,
-				tickIndex = it.tickIndex
+				tickIndex = it.tickIndex,
+				call = parent.command?.takeIf { parent.decision == null }?.let(CommandOutcomeText::callOf)
 			)
 		}
 		if (denial == null) parent.decision?.let { onDecisionApplied?.onDecisionApplied(it) }

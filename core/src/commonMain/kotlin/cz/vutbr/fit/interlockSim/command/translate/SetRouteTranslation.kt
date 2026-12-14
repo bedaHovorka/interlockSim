@@ -13,10 +13,17 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.ports.RoutePrecondition
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
+
+/**
+ * The detail of an `UNKNOWN_TRAIN` refusal. A V2 refusal detail never repeats a call argument (ADR part 2 §2.3,
+ * amendment of 2026-12-14): the outcome line echoes the call, so the detail names only new facts.
+ */
+internal const val NOT_IN_RUN: String = "no such train in the run"
 
 /** At most this many alternatives in a refusal (ADR part 2 §2.3, result rules). */
 internal const val MAX_ALTERNATIVES: Int = 3
@@ -32,8 +39,10 @@ private val ADMISSION_CODES =
  * - the origin is worked out from the snapshot ([PlanningView.originsOf]); no V2 command names one;
  * - the candidates are the elementary routes from an origin that end at [target] or cross the station
  *   track [target];
- * - `via` picks the candidate with that route key; without it exactly one candidate must remain, else the
- *   command is refused `AMBIGUOUS_TARGET` with at most three keys in key order. No tie is broken by cost;
+ * - `via` picks the candidate whose route key has that key alias ([RouteTable.keyAliases], Issue #1639); without
+ *   it exactly one candidate must remain, else the command is refused `AMBIGUOUS_TARGET` with at most three key
+ *   aliases in key order. A full key given as `via` names no alias and is refused `UNKNOWN_ENDPOINT` with the
+ *   aliases. No tie is broken by cost;
  * - the planned route carries its [RoutePrecondition], which the kernel re-checks at the drain (#1465).
  *
  * Only elementary routes (one route from the origin) are planned here; a target further on is refused
@@ -51,11 +60,11 @@ internal class SetRouteTranslation(
 		target: String,
 		via: String?
 	): Outcome {
-		if (!view.isKnown(train)) return refused(DenialCode.UNKNOWN_TRAIN, "Unknown train '$train'")
+		if (!view.isKnown(train)) return refused(DenialCode.UNKNOWN_TRAIN, NOT_IN_RUN)
 		if (!view.isKnownName(target) && view.isSectionId(target)) {
 			return refused(
 				DenialCode.ENDPOINT_IS_BLOCK_ID,
-				"'$target' is a track section; name a signal, a station track or the train's exit"
+				"a track section; name a signal, station track or exit"
 			)
 		}
 		heldRouteRefusal(train, target)?.let { return it }
@@ -63,7 +72,7 @@ internal class SetRouteTranslation(
 		if (origins.isEmpty()) {
 			return refused(
 				DenialCode.ORIGIN_NOT_AT_TRAIN_POSITION,
-				"No route of train '$train' can start where it is now: it is moving and holds no route"
+				"moving and holding no route: no route can start where it is"
 			)
 		}
 		otherExitRefusal(origins, train, target)?.let { return it }
@@ -89,7 +98,7 @@ internal class SetRouteTranslation(
 			} ?: return null
 		return refused(
 			DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
-			"Train '$train' already holds route ${held.routeId} to $target",
+			"already held as ${held.routeId}",
 			alternatives = listOf(held.routeId)
 		)
 	}
@@ -106,7 +115,7 @@ internal class SetRouteTranslation(
 			view.routesOf(train).firstOrNull { !it.entered && it.fromName == planned.fromName } ?: return null
 		return refused(
 			DenialCode.ROUTE_HELD_TO_DIFFERENT_TARGET,
-			"Train '$train' holds route ${held.routeId} from ${held.fromName} to ${held.toName}; cancel it first",
+			"${held.routeId} holds this signal; cancel it",
 			alternatives = listOf(held.routeId)
 		)
 	}
@@ -127,7 +136,7 @@ internal class SetRouteTranslation(
 		if (RouteRequestAdmission.listsStationExit(inputs, train, origins, target)) return null
 		return refused(
 			DenialCode.TARGET_NOT_TRAIN_DESTINATION,
-			"Train '$train' runs to $exit, not to $target",
+			"its exit is $exit",
 			alternatives = listOf(exit)
 		)
 	}
@@ -157,9 +166,9 @@ internal class SetRouteTranslation(
 				detail =
 					when (refusal.denial.code) {
 						DenialCode.HOLDING_FOR_OWN_EXIT ->
-							"Train '$train' waits for its own exit ${refusal.denial.alternatives.firstOrNull()}"
+							"waits for its own exit ${refusal.denial.alternatives.firstOrNull()}"
 						DenialCode.TRAIN_DWELLING -> refusal.denial.detail
-						else -> "${planned.toName} does not lead toward the exit of train '$train'"
+						else -> "the route there does not lead toward its exit"
 					},
 				alternatives = refusal.denial.alternatives.take(MAX_ALTERNATIVES)
 			)
@@ -169,24 +178,25 @@ internal class SetRouteTranslation(
 	/**
 	 * `reroute(train, target, via?)` (ADR part 2 §2.3): cancel the train's live, unentered route, then set
 	 * one to the new target. The set half is the replacement of the cancel: it carries
-	 * [LowLevelCommand.SetRoute.afterReleaseOf], so the drain carries it out only when the cancellation
-	 * completed at the same drain (deferred or refused, the replacement is not carried out).
+	 * [LowLevelCommand.SetRoute.afterReleaseOf], so the drain carries it out only when the cancellation went
+	 * through at the same drain (refused, the replacement is not carried out; deferred in the approach lock, the
+	 * kernel grants it only if it needs none of the locked sections, Issue #1639).
 	 */
 	fun reroute(command: HighLevelCommand.Reroute): Outcome {
 		val train = command.train
-		if (!view.isKnown(train)) return refused(DenialCode.UNKNOWN_TRAIN, "Unknown train '$train'")
+		if (!view.isKnown(train)) return refused(DenialCode.UNKNOWN_TRAIN, NOT_IN_RUN)
 		val routes = view.routesOf(train)
 		val unentered =
 			routes.firstOrNull { !it.entered }
 				?: return if (routes.isEmpty()) {
-					refused(DenialCode.NO_ROUTE_HELD, "Train '$train' holds no route to reroute")
+					refused(DenialCode.NO_ROUTE_HELD, "holds no route to reroute")
 				} else {
-					refused(DenialCode.TRAIN_ON_RESERVED_BLOCK, "Train '$train' has entered every route it holds")
+					refused(DenialCode.TRAIN_ON_RESERVED_BLOCK, "has entered every route it holds")
 				}
 		if (routes.last().toName == command.target) {
 			return refused(
 				DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
-				"Train '$train' already holds a route to ${command.target}"
+				"its held route already ends there"
 			)
 		}
 		val set = planFrom(listOf(unentered.fromName), train, command.target, command.via)
@@ -207,37 +217,51 @@ internal class SetRouteTranslation(
 		target: String,
 		via: String?
 	): Outcome {
-		if (!view.isKnownName(target)) return refused(DenialCode.UNKNOWN_ENDPOINT, "Unknown target '$target'")
+		if (!view.isKnownName(target)) {
+			return refused(DenialCode.UNKNOWN_ENDPOINT, "no signal, station track or exit has this name")
+		}
 		val fromOrigins = view.routesFrom(origins)
 		val candidates = fromOrigins.filter { it.toName == target || it.stationTrackName == target }
 		if (candidates.isEmpty()) {
 			if (view.searchInconclusive(origins, target)) {
 				return refused(
 					DenialCode.ROUTE_SEARCH_INCONCLUSIVE,
-					"The route search from ${origins.joinToString()} to $target ran over its budget"
+					"the route search from ${origins.joinToString()} ran over its budget"
 				)
 			}
 			val ahead = fromOrigins.map { it.toName }.distinct().sorted()
 			return refused(
 				DenialCode.TARGET_NOT_NEXT_SECTION,
-				"No route from ${origins.joinToString()} reaches $target; the targets one route ahead are listed",
+				"no route from ${origins.joinToString()}; next targets",
 				alternatives = ahead.take(MAX_ALTERNATIVES)
 			)
 		}
-		val keys = candidates.mapNotNull { it.routeKey }.distinct().sorted()
-		val chosen = if (via == null) candidates else candidates.filter { it.routeKey == via }
+		// Only a refusal lists the aliases: a plan that goes through reads none.
+		val aliases = {
+			candidates
+				.mapNotNull { it.routeKey }
+				.distinct()
+				.sorted()
+				.map { view.routeTable.aliasOf(it) }
+		}
+		val viaKey = via?.let { view.routeTable.keyOfAlias(it) }
+		val chosen = if (via == null) candidates else candidates.filter { viaKey != null && it.routeKey == viaKey }
 		return when {
 			chosen.isEmpty() ->
 				refused(
 					DenialCode.UNKNOWN_ENDPOINT,
-					"No route to $target starts with the route key '$via'",
-					alternatives = keys.take(MAX_ALTERNATIVES)
+					when {
+						viaKey != null -> "no route there starts with this alias"
+						RouteTable.isKeyAliasShaped(checkNotNull(via)) -> "unknown key alias"
+						else -> "via takes a key alias"
+					},
+					alternatives = aliases().take(MAX_ALTERNATIVES)
 				)
 			chosen.size > 1 ->
 				refused(
 					DenialCode.AMBIGUOUS_TARGET,
-					"${chosen.size} routes reach $target; name one with via",
-					alternatives = keys.take(MAX_ALTERNATIVES)
+					"${chosen.size} routes; pick one as via",
+					alternatives = aliases().take(MAX_ALTERNATIVES)
 				)
 			else -> Outcome.Commands(listOf(setRouteOf(train, chosen.single())))
 		}

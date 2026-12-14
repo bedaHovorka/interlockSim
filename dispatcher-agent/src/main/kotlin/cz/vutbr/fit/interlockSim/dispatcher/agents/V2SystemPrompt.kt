@@ -41,8 +41,9 @@ object V2SystemPrompt {
 					"reply ends the tick, and nothing carries forward except what you actually called a tool for."
 			)
 			appendLine(
-				"The only tools are approve_train, set_route, cancel_route, renew_route and no_op. Signals and " +
-					"switches change only as a side effect of setting or cancelling a route."
+				"The only tools are approve_train, set_route, reroute, cancel_route, renew_route, hold_train, " +
+					"release_hold and no_op. Signals and switches change only as a side effect of setting or " +
+					"cancelling a route, or of holding a train."
 			)
 			appendLine(
 				"Copy every train name verbatim from the cycle message and every target name character-for-" +
@@ -74,6 +75,11 @@ object V2SystemPrompt {
 				"- Call cancel_route with a route id only for a route that is no longer needed and that its " +
 					"train has not entered. Call renew_route with a route id only for a route a train still needs " +
 					"while it waits. A REFUSED call changed nothing and needs no cancel_route."
+			)
+			appendLine(
+				"- Call reroute only to send a train whose route it has not entered to another target. Call " +
+					"hold_train to keep a train at its signal until another train has passed a point (clear_of); " +
+					"the hold ends by itself then, or by release_hold."
 			)
 			appendLine(
 				"- Otherwise — none of the steps above applied — call no_op once and then reply. That is the " +

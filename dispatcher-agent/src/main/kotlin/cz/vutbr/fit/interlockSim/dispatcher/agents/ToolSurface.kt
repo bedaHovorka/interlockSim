@@ -15,10 +15,9 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
  * - [V1] is today's four actuators (`approve_train`, `request_route`, `cancel_route` by train, `no_op`), byte for
  *   byte. [PromptVariant.BASELINE], [PromptVariant.REVISED] and [PromptVariant.REVISED_STRUCTURAL] map to it, and
  *   it stays the default surface.
- * - [V2] is the ADR's eight-tool set, **under construction** (ruling of the agent-architect, 2026-12-08): until
- *   the leaf "the other V2 tools" merges it holds the five built so far, `approve_train`, `set_route`,
- *   `cancel_route` by route id, `renew_route` and `no_op`. Only [PromptVariant.V2] maps to it, and only
- *   `-Dinterlocksim.dispatcher.promptVariant` selects that variant: no shipped profile does.
+ * - [V2] is the ADR's eight-tool set: `approve_train`, `set_route`, `reroute`, `cancel_route` by route id,
+ *   `renew_route`, `hold_train`, `release_hold` and `no_op` (Issues #1588, #1639). Only [PromptVariant.V2] maps to
+ *   it, and only `-Dinterlocksim.dispatcher.promptVariant` selects that variant.
  *
  * One source: the surface is derived from the prompt variant ([PromptVariant.toolSurface]); the model profile
  * stores the variant only (#1587). The run JSON records the surface and its tool names (`toolSurface`,
@@ -33,8 +32,19 @@ enum class ToolSurface(
 	/** Today's four actuators. */
 	V1(listOf("approve_train", "request_route", "cancel_route", "no_op")),
 
-	/** The V2 tools built so far (under construction; the ADR's full set is eight). */
-	V2(listOf("approve_train", "set_route", "cancel_route", "renew_route", "no_op"));
+	/** The ADR's eight V2 tools (Issue #1639). */
+	V2(
+		listOf(
+			"approve_train",
+			"set_route",
+			"reroute",
+			"cancel_route",
+			"renew_route",
+			"hold_train",
+			"release_hold",
+			"no_op"
+		)
+	);
 
 	/**
 	 * Asserts that [tools] are exactly this surface's tools, by name, and nothing else.

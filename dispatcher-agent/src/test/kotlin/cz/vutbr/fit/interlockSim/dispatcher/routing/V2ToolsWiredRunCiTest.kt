@@ -11,13 +11,17 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
@@ -45,6 +49,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
@@ -56,6 +61,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.cellsOfType
@@ -74,7 +80,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.mockwebserver.Dispatcher as MockDispatcher
 
 /**
@@ -88,6 +96,13 @@ import okhttp3.mockwebserver.Dispatcher as MockDispatcher
  * (#1572); a `set_route` whose precondition changed between N and D (a section of the planned route is taken by
  * another train before the post) is refused `PRECONDITION_CHANGED` at commit. No live Ollama is called; it runs
  * alone with `CI=true OLLAMA_BASE_URL=http://127.0.0.1:9` too.
+ *
+ * **Reading the hold port off the simulation thread.** `DefaultTrainLifecyclePort.isHeld` is simulation-thread
+ * only (a plain map). The scripted model reads it in [nextCall], on the MockWebServer thread inside a cycle, and
+ * the tests read it after `V2Run.start` returns. Both rely on the lock-step happens-before: in a cycle the
+ * simulation thread is parked in [RoutedLockStep.step], which it entered after its drain and leaves only after the
+ * cycle is over, both under the lock-step's lock, so every write of the port happens-before the read and none
+ * runs beside it; `V2Run.start` returns only when the run is over. Without [RoutedLockStep] these reads would race.
  */
 class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 	private lateinit var server: MockWebServer
@@ -231,6 +246,133 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		).isTrue()
 	}
 
+	@Test
+	fun `hold_train then release_hold reach the drain from the model and the held train leaves after the release`() {
+		val run = wire(holds = true)
+		val holdPort = checkNotNull(run.execution).holdPort
+		val heldRef = AtomicReference<String?>(null)
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active = snapshot.snapshot.trainPerceptions.map { it.trainId }
+			val held = heldRef.get()
+			val hold = if (held == null && active.size >= 2) run.validHold() else null
+			val holdDone = run.stampsOf(HighLevelCommand.HoldTrain::class.java).any { it.result == CommitResult.Held }
+			val released = run.stampsOf(HighLevelCommand.ReleaseHold::class.java).isNotEmpty()
+			val mover = active.firstOrNull { it != held || released }?.let { it to run.nextHopTarget(it) }
+			when {
+				hold != null -> {
+					heldRef.set(hold.train)
+					toolCall("hold_train", """{"train":"${hold.train}","for_train":"${hold.forTrain}","clear_of":"${hold.clearOf}"}""")
+				}
+				held != null && holdDone && !released -> toolCall("release_hold", """{"train":"$held"}""")
+				queued != null && active.size < 2 -> toolCall("approve_train", """{"trainId":"$queued"}""")
+				mover?.second != null -> toolCall("set_route", """{"train":"${mover.first}","target":"${mover.second}"}""")
+				else -> null
+			}
+		}
+
+		run.start()
+
+		val train = checkNotNull(heldRef.get()) { "the scripted model found no valid hold" }
+		val holdStamps = run.stampsOf(HighLevelCommand.HoldTrain::class.java)
+		val releaseStamps = run.stampsOf(HighLevelCommand.ReleaseHold::class.java)
+		assertThat(holdStamps.map { it.result }, name = "hold results").isEqualTo(listOf(CommitResult.Held))
+		assertThat(releaseStamps.size, name = "release stamps").isEqualTo(1)
+		(holdStamps + releaseStamps).forEach { stamp ->
+			assertThat(stamp.command.author, name = "author").isEqualTo(ActionAuthor.LLM)
+			assertThat(stamp.observedTick <= stamp.snapshotTick && stamp.snapshotTick <= stamp.drainTick, name = "O<=N<=D")
+				.isTrue()
+		}
+		val releasedAt = releaseStamps.single().drainTick
+		assertThat(
+			run.stampsOf(HighLevelCommand.SetRoute::class.java).any {
+				(it.parent as HighLevelCommand.SetRoute).train == train &&
+					it.drainTick > releasedAt &&
+					(it.result as? CommitResult.RouteRequested)?.result is RouteRequestResult.Reserved
+			},
+			name = "the held train gets a route after the release"
+		).isTrue()
+		assertThat(holdPort.isHeld(train), name = "still held at the end").isEqualTo(false)
+		run.outcomesPerParent().forEach { (id, count) -> assertThat(count, name = "outcomes of $id").isEqualTo(1) }
+	}
+
+	@Test
+	fun `a hold ends by itself once for_train has cleared clear_of, with no release_hold`() {
+		val run = wire(holds = true)
+		val holdPort = checkNotNull(run.execution).holdPort
+		val heldRef = AtomicReference<String?>(null)
+		val heldSeen = AtomicBoolean(false)
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active = snapshot.snapshot.trainPerceptions.map { it.trainId }
+			val held = heldRef.get()
+			val hold = if (held == null && active.size >= 2) run.validHold() else null
+			held?.let { if (holdPort.isHeld(it)) heldSeen.set(true) }
+			val holdEnded = heldSeen.get() && held?.let { !holdPort.isHeld(it) } == true
+			val mover = active.firstOrNull { it != held || holdEnded }?.let { it to run.nextHopTarget(it) }
+			when {
+				hold != null -> {
+					heldRef.set(hold.train)
+					toolCall("hold_train", """{"train":"${hold.train}","for_train":"${hold.forTrain}","clear_of":"${hold.clearOf}"}""")
+				}
+				queued != null && active.size < 2 -> toolCall("approve_train", """{"trainId":"$queued"}""")
+				mover?.second != null -> toolCall("set_route", """{"train":"${mover.first}","target":"${mover.second}"}""")
+				else -> null
+			}
+		}
+
+		run.start()
+
+		val train = checkNotNull(heldRef.get()) { "the scripted model found no valid hold" }
+		assertThat(run.stampsOf(HighLevelCommand.HoldTrain::class.java).map { it.result }, name = "hold results")
+			.isEqualTo(listOf(CommitResult.Held))
+		assertThat(run.stampsOf(HighLevelCommand.ReleaseHold::class.java).size, name = "release_hold calls").isEqualTo(0)
+		assertThat(heldSeen.get(), name = "the hold was in force").isTrue()
+		assertThat(holdPort.isHeld(train), name = "the hold ended by itself").isEqualTo(false)
+	}
+
+	@Test
+	fun `a hold the model never releases ends the run by the idle bound with the train still held`() {
+		val run = wire(holds = true)
+		val holdPort = checkNotNull(run.execution).holdPort
+		val heldRef = AtomicReference<String?>(null)
+		val heldAtLastCycle = AtomicBoolean(false)
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active = snapshot.snapshot.trainPerceptions.map { it.trainId }
+			val held = heldRef.get()
+			if (held != null) heldAtLastCycle.set(holdPort.isHeld(held))
+			// The for_train is a queued train that is never admitted, so the hold never ends by itself.
+			val hold = if (held == null && active.size == 1) run.validHold(forQueued = true) else null
+			when {
+				hold != null -> {
+					heldRef.set(hold.train)
+					toolCall("hold_train", """{"train":"${hold.train}","for_train":"${hold.forTrain}","clear_of":"${hold.clearOf}"}""")
+				}
+				active.isEmpty() && held == null && queued != null -> toolCall("approve_train", """{"trainId":"$queued"}""")
+				else -> null
+			}
+		}
+
+		val failure = runCatching { run.start() }.exceptionOrNull()
+
+		checkNotNull(heldRef.get()) { "the scripted model found no valid hold" }
+		assertThat(run.stampsOf(HighLevelCommand.HoldTrain::class.java).map { it.result }, name = "hold results")
+			.isEqualTo(listOf(CommitResult.Held))
+		assertThat(heldAtLastCycle.get(), name = "still held at the last cycle").isTrue()
+		assertThat(generateSequence(failure) { it.cause }.any { it is DispatcherIdleException }, name = "end: $failure")
+			.isTrue()
+		assertThat(
+			run.loop
+				.latestDispatchLoopSnapshot()
+				.snapshot.simTime,
+			name = "no 180 s errorStop first"
+		).isGreaterThan(IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS)
+	}
+
 	/** One wired, not yet started V2 run. */
 	private inner class V2Run(
 		val loop: ShuntingLoop,
@@ -240,6 +382,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		private val inputs: V2ToolInputs,
 		private val intrusion: Intrusion?,
 		private val executor: OllamaSimpleExecutor,
+		val execution: ArmCommandExecution?,
 		private val runSimulation: () -> Unit
 	) {
 		fun start() {
@@ -267,6 +410,28 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 					) == null
 				}
 		}
+
+		/**
+		 * The first `hold_train(train, forTrain, clearOf)` among the active trains that passes the translator's
+		 * pre-check on the published snapshot, or `null`.
+		 */
+		fun validHold(forQueued: Boolean = false): HighLevelCommand.HoldTrain? {
+			val snapshot = inputs.snapshot()
+			val active = snapshot.snapshot.trainPerceptions.map { it.trainId }
+			val others = if (forQueued) snapshot.queuedTrains.map { it.trainId } else active
+			val points =
+				inputs.routeTable.routes.values
+					.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+					.flatMap { listOfNotNull(it.toName, it.stationTrackName) }
+					.distinct()
+			return active
+				.flatMap { train -> others.filter { it != train }.map { train to it } }
+				.flatMap { (train, forTrain) -> points.map { HighLevelCommand.HoldTrain(train, forTrain, it) } }
+				.firstOrNull { CommandTranslator.preCheck(snapshot, inputs.routeTable, it) == null }
+		}
+
+		/** The stamps of the parents of [type], in drain order. */
+		fun stampsOf(type: Class<*>) = pipeline.stamps.stamps().filter { type.isInstance(it.parent) }
 
 		fun commandOutcomes(): List<AppliedOutcome.CommandOutcome> =
 			outcomes.filterIsInstance<AppliedOutcome.CommandOutcome>()
@@ -303,7 +468,10 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		}
 	}
 
-	private fun wire(intrude: Boolean = false): V2Run {
+	private fun wire(
+		intrude: Boolean = false,
+		holds: Boolean = false
+	): V2Run {
 		val context = TestFixtures.newShuntingSimulationContext().tracked()
 		context.getInOuts()
 		val loop = ShuntingLoop(context, END_TIME)
@@ -376,17 +544,37 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 				cycleHandOff = pipeline.handOff
 			)
 		val outcomes = CopyOnWriteArrayList<AppliedOutcome>()
+		val actuator = DefaultNetworkActuatorPort(env = context)
+		// Issue #1639: the hold tools need the arm's hold port, built as the production LLM arm builds it.
+		val execution =
+			if (holds) {
+				armCommandExecution(
+					context,
+					routeTable,
+					actuator,
+					ArmLoopHooks(
+						admitTrain = loop::approveQueuedTrain,
+						approvedTrains = loop::getApprovedTrains,
+						snapshotSource = loop::latestDispatchLoopSnapshot,
+						installHoldEvaluator = { loop.holdEvaluator = it }
+					),
+					idleWatchdogStepArmed = false
+				)
+			} else {
+				null
+			}
 		val applier =
 			DispatchDecisionApplier(
 				queue = oldQueue,
-				networkActuator = DefaultNetworkActuatorPort(env = context),
+				networkActuator = actuator,
 				onApproveTrain = { loop.approveQueuedTrain(it) },
 				activeTrainCountProvider = { loop.getApprovedTrains().size },
 				maxConcurrentTrains = loop.stationCapacity,
 				snapshotSource = loop::latestDispatchLoopSnapshot,
 				routed = pipeline,
 				routeTable = routeTable,
-				outcomeSink = AppliedOutcomeSink { outcomes += it }
+				outcomeSink = AppliedOutcomeSink { outcomes += it },
+				commandExecution = execution
 			)
 		loop.controlStepListener =
 			ControlStepListener {
@@ -401,7 +589,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 			).run()
 		}
 		context.setMainProcess(loop)
-		return V2Run(loop, pipeline, runtime, outcomes, inputs, intrusion, executor) { context.run() }
+		return V2Run(loop, pipeline, runtime, outcomes, inputs, intrusion, executor, execution) { context.run() }
 	}
 
 	private companion object {

@@ -1267,7 +1267,43 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
       cap + 15 for the call header: a granted line at most 40, a refused line at most 50. All are measured with
       `PromptTokenEstimate.of` (the #1637 calibration factor comes later). A refusal over its cap gets a shorter
       detail text; the cap is never raised. The 265/347 maxima above are interim tripwire limits until #1639 lands
-      the alias and tightens `ToolResultSizeTripwireTest` to 25/35/40/50.
+      the alias and tightens `ToolResultSizeTripwireTest` to 25/35/40/50. *(The line caps of this bullet are
+      replaced by the amendments below.)*
+  - **Amendment 1 (agent-architect, 2026-12-14, after the #1639 measurement).** The alias alone left refusals at
+    up to 51 tokens and lines at up to 78, because the header `REFUSED (CODE, CLASS) — ` costs 13-15 tokens and
+    Praha names are long. The class stays in the header (it tells the model whether to replan or wait), and the
+    tripwire keeps the worst-case names (`Train #9999`, `(60,20)-(61,20)`).
+    - *Refusal body ≤ 35 tokens:* the header, the detail and the alternatives (`CommandOutcomeText.refusal`).
+    - *The detail never repeats a call argument* (`train`, `target`, `via`, `for_train`, `clear_of`); it names
+      only new facts (`already held as R17`, `R17 blocks for_train`, `its exit is N-Lib-1`).
+    - *Alternatives:* at most 3, in their fixed order; dropped from the end while the body is over 35, at least 1
+      kept when the row has any. A row still over 35 with one left gets a shorter detail.
+    - *Outcome line = echoed call + body:* call header ≤ 30 tokens, granted line ≤ 55, refused line ≤ 65, the
+      header included. The +15 rule (40/50) is withdrawn.
+  - **Amendment 2 (2026-12-14): the echo cut counts tokens.** An echoed argument over 8 tokens is cut to its
+    longest prefix of at most 6 tokens and `…` (`CommandOutcomeText.echo`). A character cut does not bound tokens:
+    the estimate counts every digit and punctuation mark, so the 15 characters of `(60,20)-(61,20)` are 13 tokens
+    and 20 characters of a route key about 14; with a 24-to-20-character cut the header measured 43 and the
+    refused line 71.
+  - **Built (#1639 row (a)):** the key alias (`RouteTable.keyAliases`, `keyOfAlias`; resolved in
+    `SetRouteTranslation`), the amended details and caps, and the tools `reroute(train, target, via?)`,
+    `hold_train(train, for_train, clear_of)` and `release_hold(train)`; `ToolSurface.V2` lists the eight tool
+    names. Measured on Praha with the worst-case names: success 11, refusal body 35, call header 27, refused line
+    63, granted line 35. `ToolResultSizeTripwireTest` pins 25/35/30/55/65.
+    - *`reroute` atomicity:* in one drain the old route is released, then the new one set. A set half refused
+      at D leaves the released route released (the signal shows STOP) and nothing is set again; the one outcome
+      line of the call (`AppliedOutcome.ParentOutcome.call`, `CommandOutcomeText.ofParent`) names the released
+      route and the refusal (`RerouteAtomicityTest`).
+    - *`reroute` under approach locking* (traffic-simulation-expert ruling, round 2, 2026-12-12): a release
+      deferred in the approach lock (*přibližovací závěr*) no longer holds the replacement back
+      (`LowLevelDrain`); the replacement reaches the kernel with `RouteRecheck.replacesRouteId`, and every
+      planned section must then be FREE (`PlannedRoute.sectionsMustBeFree`), not merely free or the train's
+      own. A section the approach lock still holds refuses it `PRECONDITION_CHANGED` at D with that section as
+      the conflict; a replacement that needs none of the locked sections is granted in the same drain. Nothing
+      is set later by itself (`RerouteApproachLockRecheckTest`). A switch is covered by the sections it joins.
+    - *Hold tools on the wired LLM arm:* `hold_train` then `release_hold`, a hold that ends by itself when
+      `for_train` has cleared `clear_of`, and a hold never released that ends the run `DISPATCHER_IDLE` by the
+      hold clock (`V2ToolsWiredRunCiTest`).
 - **Frozen variants keep the 4 old tools: accepted.** They keep their schema text byte for byte, and their
   behaviour too (§2.7). (one amendment: §2.7, #1461)
 

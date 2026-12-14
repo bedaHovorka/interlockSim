@@ -456,6 +456,7 @@ class KoogDispatchAgentImpl(
 
 	/** The line of a parent of several low-level commands (Issue #1572): applied, or its first refusal. */
 	private fun renderParentOutcome(outcome: AppliedOutcome.ParentOutcome): String {
+		outcome.call?.let { return "$it: ${CommandOutcomeText.ofParent(outcome)}" }
 		val head = "${outcome.commandType} for \"${outcome.trainId}\": "
 		val denial = outcome.denial
 		if (outcome.applied || denial == null) return head + "applied."

@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.ports.denial.PreconditionChangedText
 import cz.vutbr.fit.interlockSim.util.sectionIdsOf
 import io.github.oshai.kotlinlogging.KotlinLogging
 
@@ -65,14 +66,14 @@ internal class RoutePreconditionResolver(
 		if (precondition.fromName != fromEndpointName) {
 			return refuse(
 				ConflictElement(ConflictKind.ENDPOINT, precondition.fromName),
-				"precondition origin '${precondition.fromName}' differs from the request origin '$fromEndpointName'"
+				PreconditionChangedText.originDiffers(precondition.fromName, fromEndpointName)
 			)
 		}
 		val sections =
 			precondition.sectionIds.map { id ->
 				val block =
 					blockBySectionId[id]
-						?: return refuse(ConflictElement(ConflictKind.SECTION, id), "section id $id is unknown")
+						?: return refuse(ConflictElement(ConflictKind.SECTION, id), PreconditionChangedText.unknownSection(id))
 				PlannedSection(id, block)
 			}
 		val switches =
@@ -81,7 +82,7 @@ internal class RoutePreconditionResolver(
 					switchByName[setting.switchName]
 						?: return refuse(
 							ConflictElement(ConflictKind.SWITCH, setting.switchName, required = setting.conf),
-							"switch ${setting.switchName} is unknown"
+							PreconditionChangedText.unknownSwitch(setting.switchName)
 						)
 				PlannedSwitch(setting.switchName, switch, setting.conf)
 			}
@@ -92,7 +93,8 @@ internal class RoutePreconditionResolver(
 				routeKey = precondition.routeKey,
 				fromName = precondition.fromName,
 				sections = sections,
-				switches = switches
+				switches = switches,
+				sectionsMustBeFree = recheck.replacesRouteId != null
 			)
 		)
 	}
@@ -107,7 +109,7 @@ internal class RoutePreconditionResolver(
 	): RouteRequestResult.PreconditionChanged {
 		val n = recheck.precondition.snapshotTick
 		val d = recheck.drainTick
-		val detail = "Precondition changed between tick $n and tick $d: $tail"
+		val detail = PreconditionChangedText.detail(n, d, tail)
 		logger.info {
 			"requestRoute: precondition of '$trainName' ($fromEndpointName → $toEndpointName) fails closed: $detail"
 		}
