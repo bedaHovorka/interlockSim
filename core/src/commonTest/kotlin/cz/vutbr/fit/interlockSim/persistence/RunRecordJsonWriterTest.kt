@@ -163,6 +163,20 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
+	fun `a run without a horizon that the host knows ended early terminated early - Issue 1625`() {
+		val run = run(requestedEndTime = null).copy(endedEarly = true)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+	}
+
+	@Test
+	fun `a process failure wins over an early end the host knows - Issue 1625`() {
+		val run = run(processFailure = FAILURE).copy(endedEarly = true)
+
+		assertThat(RunRecordJsonWriter.endCause(run)).isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
+	}
+
+	@Test
 	fun `a run that reached its horizon with no train out starved`() {
 		val run = run(record(trainsExited = 0))
 
@@ -570,7 +584,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(49)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(50)
 	}
 
 	@Test
@@ -633,6 +647,64 @@ class RunRecordJsonWriterTest {
 
 		assertThat(json.getValue("trafficSeed").jsonPrimitive.long).isEqualTo(0L)
 		RunRecordJsonWriter.TIMETABLE_KEYS.forEach { key ->
+			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
+		}
+	}
+
+	@Test
+	fun `a run without an in-run FATAL capture writes both FATAL capture keys as null and never zero - Issue 1625`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		RunRecordJsonWriter.FATAL_CAPTURE_KEYS.forEach { key ->
+			assertThat(json.containsKey(key), name = "key $key").isTrue()
+			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
+		}
+	}
+
+	@Test
+	fun `a run with an in-run FATAL capture writes its count and its first message - Issue 1625`() {
+		val message = "SimulationException[FATAL]: Fault injected into process T-fault at time 5.0"
+		val json =
+			parse(
+				RunRecordJsonWriter.snapshotJson(
+					run().copy(capturedFatalSimExceptionCount = 0L, capturedFatalSimExceptionFirstMessage = null)
+				)
+			)
+		val failed =
+			parse(
+				RunRecordJsonWriter.snapshotJson(
+					run().copy(capturedFatalSimExceptionCount = 2L, capturedFatalSimExceptionFirstMessage = message)
+				)
+			)
+
+		assertThat(json.getValue("capturedFatalSimExceptionCount").jsonPrimitive.long, name = "clean count").isEqualTo(0L)
+		assertThat(failed.getValue("capturedFatalSimExceptionCount").jsonPrimitive.long, name = "count").isEqualTo(2L)
+		assertThat(failed.getValue("capturedFatalSimExceptionFirstMessage").jsonPrimitive.content, name = "first")
+			.isEqualTo(message)
+	}
+
+	@Test
+	fun `the minimal engine-stall JSON writes both FATAL capture keys as null - Issue 1625`() {
+		val latest =
+			MetricsSnapshot(
+				time = 42.0,
+				conflictCount = 0,
+				completedTrains = 0,
+				throughput = 0.0,
+				totalWaitSeconds = 0.0,
+				averageWaitSeconds = 0.0,
+				occupiedBlocks = 0,
+				totalBlocks = 0,
+				utilization = 0.0
+			)
+		val json =
+			parse(
+				RunRecordJsonWriter.engineStalledJson(
+					StalledRun("native-run-1", ExampleNames.CERVENY_UJEZD, simTime = 42.0, latest, capacityShownToDispatcher = 2)
+				)
+			)
+
+		RunRecordJsonWriter.FATAL_CAPTURE_KEYS.forEach { key ->
 			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
 		}
 	}

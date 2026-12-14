@@ -43,7 +43,9 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * rule", and ADR part 1 §3.4 counts only `kind = LLM` in LLM campaigns. A run outside that scope
  * ([CommandSourceKind.RULE_BASED], [CommandSourceKind.NONE], or a #1476-schema file with no source) is
  * never judged clean, [Violation.NO_COMMAND_SOURCE]: a run with zero dispatcher actions has no evidence
- * about its authors, so leaving it out fails closed.
+ * about its authors, so leaving it out fails closed. The JVM `sim` mode's run JSON (Issue #1625, owner ruling R39)
+ * has the source [CommandSourceKind.NONE], so the rule judges no `sim` run. The in-run FATAL count of schema 50
+ * is no clause of the rule either.
  *
  * ## Decided here: open point O3 of #1475
  *

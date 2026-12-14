@@ -88,8 +88,12 @@ class MainEngineStallExitTest : KoinTestBase() {
 
 	@Test
 	@DisplayName("a sim run the engine-liveness trigger ends calls the injected exit action with 3")
-	fun simRunStallCallsTheExitActionWithThree() {
+	fun simRunStallCallsTheExitActionWithThree(
+		@TempDir runsRoot: Path
+	) {
 		val context = multiTrainLoopContext().tracked()
+		// Issue #1625: a sim run writes its run JSON; keep it out of the working directory.
+		context.scope.declare(DispatcherRunConfig(runsRoot = runsRoot.toString()))
 		val stuck = FaultInjectionProcessFixture.stuckAt(STALL_AT)
 		context.setMainProcess(StallStartingMainProcess(stuck))
 		val fakeNanos = AtomicLong(0L)
@@ -109,7 +113,7 @@ class MainEngineStallExitTest : KoinTestBase() {
 		System.setProperty(graceProperty, HUGE_GRACE_SECONDS)
 		val outcome =
 			try {
-				get<Main>().runSimulationContext(context) { exits += it }
+				get<Main>().runSimulationContext(context, exitAction = { exits += it })
 			} finally {
 				if (previousGrace == null) System.clearProperty(graceProperty) else System.setProperty(graceProperty, previousGrace)
 			}

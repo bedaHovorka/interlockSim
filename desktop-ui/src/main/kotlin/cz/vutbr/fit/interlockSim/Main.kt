@@ -128,10 +128,11 @@ class Main {
 					}
 				// Only use context.use if it's a different instance from raw
 				// (to avoid double-close when rawContext is already a SimulationContext)
+				val runName = SimRunPersistence.runName(args.getOrNull(1))
 				if (context === raw) {
-					runSimulationContext(context, exitAction)
+					runSimulationContext(context, exitAction, runName)
 				} else {
-					context.use { runSimulationContext(it, exitAction) } // context closed
+					context.use { runSimulationContext(it, exitAction, runName) } // context closed
 				}
 			} // rawContext closed
 		} catch (e: ContextCreationException) {
@@ -149,21 +150,35 @@ class Main {
 	 * with the [DispatcherRunConfig] settings (Issue #1485, ruling R8). A run that trigger ended calls [exitAction]
 	 * with [ENGINE_STALLED_EXIT_CODE], also when the cancelled run returned within the grace period, and is
 	 * [RunOutcome.ENGINE_STALLED]. Any other failure propagates.
+	 *
+	 * Issue #1625 (owner ruling R39): the run's FATAL capture starts before the run, and the run JSON is written
+	 * after it -- for a natural end and for a failed run, before a failure propagates ([SimRunPersistence], filed
+	 * under [runName]).
 	 */
 	internal fun runSimulationContext(
 		context: SimulationContext,
-		exitAction: ((Int) -> Unit)?
+		exitAction: ((Int) -> Unit)?,
+		runName: String? = null
 	): RunOutcome {
 		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { }
 		context.addReportTypes(*ReportType.values())
-		return try {
-			runWithDispatcher(context.scope.dispatcherRuntimeOrNull(), joinBoundOf(context)) { context.run() }
-			RunOutcome.COMPLETED
-		} catch (e: EngineStalledException) {
-			logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
-			exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
-			RunOutcome.ENGINE_STALLED
-		}
+		RunFatalCapture.startIn(context.scope)
+		// Ruling D1 of #1625: the run and its run-JSON write run bound to the run's capture.
+		val outcome =
+			RunFatalCapture.boundTo(RunFatalCapture.of(context.scope)) {
+				try {
+					runWithDispatcher(context.scope.dispatcherRuntimeOrNull(), joinBoundOf(context)) { context.run() }
+					RunOutcome.COMPLETED
+				} catch (e: EngineStalledException) {
+					logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
+					RunOutcome.ENGINE_STALLED
+				} finally {
+					SimRunPersistence.persist(context, runName)
+				}
+			}
+		// After the run JSON: the exit action ends the process (Issue #1625).
+		if (outcome == RunOutcome.ENGINE_STALLED) exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
+		return outcome
 	}
 
 	/**
@@ -251,6 +266,10 @@ class Main {
 		exitAction: ((Int) -> Unit)? = null
 	): RunOutcome {
 		val config = context.scope.getOrNull<DispatcherRunConfig>() ?: DispatcherRunConfig.fromProperties()
+		// Issue #1625: the run's FATAL capture counts from here until its run JSON is written, what this thread and the
+		// threads it creates log (ruling D1: bound below).
+		RunFatalCapture.startIn(context.scope)
+		val capture = RunFatalCapture.of(context.scope)
 		armEngineWatchdog(context, config, exitAction, headlessEngineStallSink(context, name))
 		val reporter = TextReporter(Verbosity.DEFAULT)
 		context.addPropertyChangeListener(reporter)
@@ -266,7 +285,9 @@ class Main {
 		val outcome =
 			context.use {
 				try {
-					runAndReport(it, controller, reporter, simTimeTracker, requestedEndTime, name)
+					RunFatalCapture.boundTo(capture) {
+						runAndReport(it, controller, reporter, simTimeTracker, requestedEndTime, name)
+					}
 				} finally {
 					// Issue #1072: release the cached Koog agent before the context/scope closes so
 					// agent workers do not outlive the run -- also when the run threw (Issue #1361). The

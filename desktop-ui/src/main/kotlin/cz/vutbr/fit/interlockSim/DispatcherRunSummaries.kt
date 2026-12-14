@@ -202,6 +202,8 @@ object DispatcherRunSummaries {
 				?: return Persisted(null, effectiveCause, outcome)
 		// Issue #1641: the traffic the run ran, published by the wiring (null for a run that published none).
 		val traffic = scope.publishedOrNull<TrafficIdentity>()
+		// Issue #1625: the run's FATAL capture, read when the snapshot is labelled -- right before the write.
+		val fatalCapture = RunFatalCapture.of(scope)
 		// Everything the run end needs is read from the scope here: a handed-off write runs after the scope closed.
 		val end =
 			RunEnd(
@@ -215,6 +217,7 @@ object DispatcherRunSummaries {
 							processFailure = processFailure,
 							dispatcherJoinTimeoutSeconds = dispatcherJoinTimeoutSeconds
 						).withTraffic(traffic)
+						.withFatalCapture(fatalCapture)
 				},
 				metrics = scope.getOrNull<MetricsCollectionService>(),
 				sweeper = scope.publishedOrNull<OrphanReservationSweeper>(),
@@ -425,6 +428,7 @@ object DispatcherRunSummaries {
 						example = example,
 						dispatcherJoinTimeoutSeconds = dispatcherJoinTimeoutSeconds
 					).withTraffic(scope.publishedOrNull<TrafficIdentity>())
+					.withFatalCapture(RunFatalCapture.of(scope))
 			)
 		} catch (e: IOException) {
 			logger.error(e) { "Failed to persist the stalled run ${recorder.runId}" }
@@ -548,6 +552,20 @@ object DispatcherRunSummaries {
 		scope: Scope,
 		snapshot: DispatcherRunSnapshot
 	): DispatcherRunSnapshot = if (wiresDispatcher(scope)) snapshot else withoutDispatcher(snapshot)
+
+	/**
+	 * This snapshot with the in-run FATAL count of [capture] (Issue #1625), read now; unchanged (both fields `null`,
+	 * not measured) without a capture.
+	 */
+	private fun DispatcherRunSnapshot.withFatalCapture(capture: RunFatalCapture?): DispatcherRunSnapshot =
+		if (capture == null) {
+			this
+		} else {
+			copy(
+				capturedFatalSimExceptionCount = capture.count,
+				capturedFatalSimExceptionFirstMessage = capture.firstMessage
+			)
+		}
 
 	/** [snapshot] under [DispatcherArm.NO_DISPATCHER] (see [withDispatcherArm]). */
 	private fun withoutDispatcher(snapshot: DispatcherRunSnapshot): DispatcherRunSnapshot =
