@@ -101,7 +101,11 @@ class OrphanReservationSweeperActObserverTest {
 		return sweeper
 	}
 
-	private fun recording(acts: MutableList<Act>) = SweepActObserver { owner, row, simTime -> acts += Act(owner, row, simTime) }
+	private fun recording(acts: MutableList<Act>) =
+		SweepActObserver { owner, row, simTime ->
+			acts +=
+				Act(owner, row, simTime)
+		}
 
 	private val staleTicks: List<Tick>
 		get() {

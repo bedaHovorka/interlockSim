@@ -17,8 +17,11 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.DispatcherRunSummaries
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
@@ -26,6 +29,7 @@ import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolution
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
@@ -51,6 +55,7 @@ import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
 import org.koin.core.scope.Scope
 import org.koin.mp.KoinPlatformTools
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 import cz.vutbr.fit.interlockSim.context.SimulationContext as SimContext
@@ -249,6 +254,89 @@ class SimulationRunWiringTest : KoinTestBase() {
 		} finally {
 			unmockkObject(DispatcherRunSummaries)
 		}
+	}
+
+	// ── Issue #1622: the run end reaches the operator display ──
+
+	private val runEndNotices = mutableListOf<CollisionWarning.RunNotice>()
+
+	private val displayedWiring: SimulationRunWiring by lazy {
+		SimulationRunWiring(
+			dispatcherControlPanel,
+			dashboardPanel,
+			conflictResolutionPanel,
+			null,
+			RunEndDisplay(dashboardPanel, { runEndNotices += it })
+		)
+	}
+
+	private fun dashboardText(name: String): String {
+		var text = ""
+		SwingUtilities.invokeAndWait { text = dashboardPanel.textOf(name) }
+		return text
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("finishRun shows the persisted end cause and snapshot on the dashboard (Issue #1622)")
+	fun finishRunShowsTheRunEnd() {
+		SwingUtilities.invokeAndWait { displayedWiring.onRunning(context, runner) }
+		val snapshot =
+			RunHealthTextTest.llmSnapshot(RunEndCause.DISPATCHER_IDLE, mapOf(CountedAutomatic.SWEEP_STALE to 1L))
+
+		mockkObject(DispatcherRunSummaries)
+		try {
+			every { DispatcherRunSummaries.finishAndPersist(any(), any(), any(), any(), any()) } returns
+				DispatcherRunSummaries.Persisted(null, RunEndCause.DISPATCHER_IDLE, RailwayOutcome.UNMEASURED, snapshot = snapshot)
+			SwingUtilities.invokeAndWait { displayedWiring.finishRun(RunEndCause.DISPATCHER_IDLE) }
+		} finally {
+			unmockkObject(DispatcherRunSummaries)
+		}
+
+		assertThat(dashboardText(MetricsDashboardPanel.FAILURE_NAME)).isEqualTo("Failed: dispatcher idle")
+		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run not clean: 0 expiries, 1 sweeps")
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a manual stop's deferred snapshot updates the dashboard when it arrives (Issue #1622)")
+	fun deferredSnapshotUpdatesTheDashboard() {
+		SwingUtilities.invokeAndWait { displayedWiring.onRunning(context, runner) }
+		val pending = CompletableFuture<DispatcherRunSnapshot?>()
+
+		mockkObject(DispatcherRunSummaries)
+		try {
+			every { DispatcherRunSummaries.finishAndPersist(any(), any(), any(), any(), any()) } returns
+				DispatcherRunSummaries.Persisted(
+					null,
+					RunEndCause.MANUAL_STOP,
+					RailwayOutcome.UNMEASURED,
+					CompletableFuture(),
+					pendingSnapshot = pending
+				)
+			SwingUtilities.invokeAndWait { displayedWiring.finishRun(RunEndCause.MANUAL_STOP) }
+		} finally {
+			unmockkObject(DispatcherRunSummaries)
+		}
+		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run: –")
+
+		pending.complete(RunHealthTextTest.llmSnapshot(RunEndCause.MANUAL_STOP))
+		flushEDT()
+
+		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run not clean: 0 expiries, 0 sweeps")
+		assertThat(dashboardText(MetricsDashboardPanel.FAILURE_NAME)).isEqualTo("")
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("an engine stall shows its watchdog line without a snapshot (Issue #1622)")
+	fun engineStallShowsItsLine() {
+		SwingUtilities.invokeAndWait { displayedWiring.onRunning(context, runner) }
+
+		SwingUtilities.invokeAndWait { displayedWiring.finishRun(RunEndCause.ENGINE_STALLED, stalledAt = 12.0) }
+
+		assertThat(dashboardText(MetricsDashboardPanel.FAILURE_NAME)).isEqualTo("Failed: engine stalled (watchdog)")
+		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run: –")
 	}
 
 	@Test

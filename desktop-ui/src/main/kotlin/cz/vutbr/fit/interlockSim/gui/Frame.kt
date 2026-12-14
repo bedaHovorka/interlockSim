@@ -195,7 +195,10 @@ class Frame internal constructor(
 			dispatcherControlPanel = dispatcherControlPanel,
 			dashboardPanel = metricsDashboardPanel,
 			conflictResolutionPanel = conflictResolutionPanel,
-			dialogOwner = this
+			dialogOwner = this,
+			// Issue #1622: the run-health lines and the run notices; a notice is WARNING only (no pause, no sound).
+			runEndDisplay =
+				RunEndDisplay(metricsDashboardPanel, { warningPresenter.show(it, autoPause = false, sound = false) })
 		)
 
 	// ── Collision Response settings (Goal 3 SP6) ──────────────────────────────
@@ -400,9 +403,11 @@ class Frame internal constructor(
 							// SimulationController.lastRunEnd -- the monitor thread is the only STOPPED
 							// publisher (Issue #1586), so each run reaches this branch once.
 							try {
-								runWiring.finishRun(runEndCause, processFailure, stalledAt, joinTimeoutSeconds)?.let {
-									statusBar.setStarvedIndicator(it == RunEndCause.STARVED)
-								}
+								runWiring
+									.finishRun(runEndCause, processFailure, stalledAt, joinTimeoutSeconds, finalPacedTime)
+									?.let {
+										statusBar.setStarvedIndicator(it == RunEndCause.STARVED)
+									}
 							} finally {
 								// Issue #1585 (ruling F4): a stopped run with a kept recipe can be started again; only here
 								// (Issue #1586). Then what waited for this STOPPED: a replaced context's close, a close.
@@ -856,6 +861,9 @@ class Frame internal constructor(
 
 		// Register conflict-detected listener to drive ConflictResolutionPanel (Goal 9 SP5).
 		runWiring.wireConflictResolution(context)
+
+		// Issue #1622: the counted-act observers, installed before run(), and a cleared run-health display.
+		runWiring.prepareRun(context)
 
 		// Clear any stale warnings from a previous run.
 		warningPanel.clearWarnings()

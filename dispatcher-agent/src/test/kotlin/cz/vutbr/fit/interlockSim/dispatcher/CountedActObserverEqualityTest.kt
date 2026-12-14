@@ -60,6 +60,7 @@ class CountedActObserverEqualityTest : DispatcherKoinTestBase() {
 		wireSweeper: Boolean
 	): Pair<ScriptedQueueRun, Map<String, Long>> {
 		val observed = mutableMapOf<String, Long>()
+
 		fun count(row: CountedAutomatic) {
 			observed[row.name] = (observed[row.name] ?: 0L) + 1L
 		}
@@ -80,8 +81,15 @@ class CountedActObserverEqualityTest : DispatcherKoinTestBase() {
 		observed: Map<String, Long>
 	) {
 		val counted = assertThat(run.snapshot.countedAutomatics).isNotNull()
-		val sweepAndExpiryRows = CountedAutomatic.entries.filter { it.name.startsWith("EXPIRY") || it.name.startsWith("SWEEP") }
-		counted.transform { rows -> sweepAndExpiryRows.associate { it.name to (rows[it.name] ?: 0L) } }
+		val sweepAndExpiryRows =
+			CountedAutomatic.entries.filter {
+				it.name.startsWith(
+					"EXPIRY"
+				) ||
+					it.name.startsWith("SWEEP")
+			}
+		counted
+			.transform { rows -> sweepAndExpiryRows.associate { it.name to (rows[it.name] ?: 0L) } }
 			.isEqualTo(sweepAndExpiryRows.associate { it.name to (observed[it.name] ?: 0L) })
 	}
 

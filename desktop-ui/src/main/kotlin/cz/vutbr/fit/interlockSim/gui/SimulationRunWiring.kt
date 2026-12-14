@@ -49,7 +49,9 @@ internal class SimulationRunWiring(
 	private val dashboardPanel: MetricsDashboardPanel,
 	private val conflictResolutionPanel: ConflictResolutionPanel,
 	/** Owner for the modal dialogs; today [Frame] itself (SemiAutoApprovalDialog needs it). */
-	private val dialogOwner: Frame?
+	private val dialogOwner: Frame?,
+	/** The operator display of the run's counted acts and its end (Issue #1622); `null` shows nothing. */
+	private val runEndDisplay: RunEndDisplay? = null
 ) {
 	private val logger = KotlinLogging.logger {}
 
@@ -100,6 +102,14 @@ internal class SimulationRunWiring(
 	/** Stages the name the next run shall record (example name or XML file's name, Issue #1328). */
 	fun stageRunName(name: String?) {
 		startedRunName = name
+	}
+
+	/**
+	 * Before [context] runs (Issue #1622): clear the operator display and install its act observers on the
+	 * context, so every counted act of the run reaches the Warnings tab.
+	 */
+	fun prepareRun(context: SimulationContext) {
+		runEndDisplay?.runStarting(context)
 	}
 
 	/**
@@ -183,12 +193,15 @@ internal class SimulationRunWiring(
 	 *   sink writes ([DispatcherRunSummaries.persistEngineStall]) records the stall time instead.
 	 * @param dispatcherJoinTimeoutSeconds The join bound when the join of the dispatcher thread at the run's end timed
 	 *   out (Issue #1586), recorded in the run JSON; `null` when the join completed or the run had no dispatcher thread.
+	 * @param runEndTime The simulated time the run reached, stamped on the run-end notices (Issue #1622); `null` when
+	 *   unknown (0 is shown).
 	 */
 	fun finishRun(
 		runEndCause: RunEndCause,
 		processFailure: ProcessFailure? = null,
 		stalledAt: Double? = null,
-		dispatcherJoinTimeoutSeconds: Double? = null
+		dispatcherJoinTimeoutSeconds: Double? = null,
+		runEndTime: Double? = null
 	): RunEndCause? {
 		// Log the dispatcher's final PlannerMetricsSnapshot for the run that just
 		// ended (captured at RUNNING time). Null for every example except
@@ -206,9 +219,11 @@ internal class SimulationRunWiring(
 		// completion over a railway that achieved nothing becomes STARVED — and hands
 		// it back so the verdict reaches the user instead of only the log file.
 		val runScope = wiredRunScope
+		val endTime = runEndTime ?: stalledAt ?: 0.0
 		val persistedEndCause: RunEndCause? =
 			if (runScope != null && stalledAt != null) {
 				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName, dispatcherJoinTimeoutSeconds)
+				runEndDisplay?.runEnded(RunEndCause.ENGINE_STALLED, null, endTime, final = true)
 				RunEndCause.ENGINE_STALLED
 			} else if (runScope != null) {
 				val persisted =
@@ -219,12 +234,14 @@ internal class SimulationRunWiring(
 						processFailure,
 						dispatcherJoinTimeoutSeconds
 					)
+				showRunEnd(persisted, endTime)
 				persisted.endCause
 			} else {
 				// No scope captured: fall back to the recorder alone so the run is still
 				// finished and summarised.
 				wiredRunRecorder?.finish(runEndCause)
 				wiredRunRecorder?.logFinalSummary()
+				runEndDisplay?.runEnded(runEndCause, null, endTime, final = true)
 				null
 			}
 		// #1096 review: release the cached Koog agent AFTER persistence, through
@@ -237,6 +254,23 @@ internal class SimulationRunWiring(
 		wiredRunScope = null
 		wiredRunName = null
 		return persistedEndCause
+	}
+
+	/**
+	 * Hands the run end [persisted] recorded to the operator display (Issue #1622): its end cause and snapshot now; a
+	 * manual stop's handed-off run end delivers its snapshot again on the EDT when it completes, and only then lists
+	 * the run-end notices. A failed hand-off shows nothing more (its failure is logged where it happened).
+	 */
+	private fun showRunEnd(
+		persisted: DispatcherRunSummaries.Persisted,
+		endTime: Double
+	) {
+		val display = runEndDisplay ?: return
+		val pending = persisted.pendingSnapshot
+		display.runEnded(persisted.endCause, persisted.snapshot, endTime, final = pending == null)
+		pending?.thenAccept { snapshot ->
+			SwingUtilities.invokeLater { display.runEnded(persisted.endCause, snapshot, endTime, final = true) }
+		}
 	}
 
 	/**
