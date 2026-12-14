@@ -55,6 +55,9 @@ internal class SimulationRunWiring(
 ) {
 	private val logger = KotlinLogging.logger {}
 
+	// Issue #1624: the dispatcher-dock line, refreshed from the run's published values from RUNNING to STOPPED.
+	private val dockRefresher = DispatcherDockRefresher(dispatcherControlPanel)
+
 	// Decision-listener hub wired to the active context's Koin scope (Issue #561, SP2b.6).
 	// Held so the STOPPED transition can detach the sink and stop the sim thread from
 	// pushing applied decisions into a stale panel.
@@ -145,6 +148,8 @@ internal class SimulationRunWiring(
 		startedRunName = null
 		// Wire DispatcherControlPanel with DispatcherModeState from the active context (Issue #561)
 		wireDispatcherControlPanel(runner)
+		// Issue #1624: the queue and last-cycle lines read the run's published values on a Swing timer.
+		dockRefresher.start(context)
 		// Issue #675: start the dashboard on this run's metrics service (read only through
 		// its cross-thread-safe latestSnapshot / latestOpenContentions).
 		context?.scope?.let { runScope ->
@@ -172,6 +177,8 @@ internal class SimulationRunWiring(
 		wiredSemiAutoGateway = null
 		dispatcherControlPanel.modeState = null
 		dispatcherControlPanel.clearRationale()
+		// Issue #1624: the dock line keeps the run's last values; nothing refreshes it until the next run.
+		dockRefresher.stop()
 	}
 
 	/**

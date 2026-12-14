@@ -1010,6 +1010,18 @@ and its report lists the runs whose two counts differ; the in-run count is expec
 a FATAL logged as a throwable), so only an in-run count below the scan is marked a discrepancy. By owner ruling R39 the JVM `sim` mode writes a run JSON too,
 with command source `NONE`, which `CleanRunRule` does not judge.
 
+**Queue depths and the dispatcher-dock line (#1624, SP10.8; run JSON schema 51).** `LowLevelCommandQueue`, `EmergencyCommandQueue` and the `RoutingInbox` of `RoutingHandOff` publish
+their waiting commands (and the observed tick O of the oldest waiting batch) as atomics written inside their existing
+locks and read without them (ruling B of 2026-12-14). The `DispatcherQueueGauge` of the context's `DispatcherRuntime`
+samples them once per control step on the simulation thread, after the lock-step barrier and the replay feeder and
+just before the drain, so a sample counts the commands waiting at that drain and a replay samples what its recording
+sampled; nothing in a run decision reads them. The run JSON records `queueDepthHighDistribution`,
+`queueDepthLowDistribution` and `queueOldestAgeMax` for a run with the routing thread, `null` otherwise; a routed run
+in which no batch ever waited at a sample records `queueOldestAgeMax` 0 (measured, nothing waited), never `null`. The
+`DispatcherControlPanel` shows "Queues: high n / low m (+E e), oldest a steps" and "Last cycle: silent (CAUSE) at T,
+k trains skipped" (the `SilentCycleBoard` of the per-context `CycleHistory`) from those published values on a Swing
+timer; it never calls a queue.
+
 ---
 
 ### 1b.6 Rule for the SP6 reachability proof
