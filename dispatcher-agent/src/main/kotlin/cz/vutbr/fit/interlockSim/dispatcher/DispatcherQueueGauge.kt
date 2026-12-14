@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingInbox
 import java.util.concurrent.ConcurrentHashMap
@@ -127,3 +128,11 @@ class DispatcherQueueGauge {
 	private fun distribution(depths: Map<Int, AtomicLong>): Map<String, Long> =
 		depths.toSortedMap().entries.associateTo(LinkedHashMap()) { (depth, steps) -> depth.toString() to steps.get() }
 }
+
+/** [this] with the run's queue [figures] (Issue #1624): the three schema-51 keys, `null` when not measured. */
+fun DispatcherRunSnapshot.withQueueDepths(figures: QueueDepthFigures): DispatcherRunSnapshot =
+	copy(
+		queueDepthHighDistribution = figures.highDistribution,
+		queueDepthLowDistribution = figures.lowDistribution,
+		queueOldestAgeMax = figures.oldestAgeMax
+	)

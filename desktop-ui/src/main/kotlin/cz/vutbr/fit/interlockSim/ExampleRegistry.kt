@@ -1253,6 +1253,8 @@ class ExampleRegistry {
 				runtime.awaitControlStep()
 				// Issue #1482: a replay posts the recording's batches of this tick before the drain.
 				replayFeeder?.feed(loop.latestDispatchLoopSnapshot())
+				// Issue #1624 (ruling D6): the dock's queue figures, after the feeder and just before the drain.
+				runtime.sampleQueues(loop.latestDispatchLoopSnapshot().tick)
 				withDispatcherModeSampled(capture) { applier.onControlStep() }
 				// After the applier, so a route requested this tick is not judged stale before it
 				// has had a single tick to be travelled.
@@ -1376,7 +1378,9 @@ class ExampleRegistry {
 			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step, and the
 			// executor with the switch reading it refuses a produced SetSwitch on (#1480), from one factory (#1582).
 			// Issue #1580: the hold clock only where the step is not wrapped in the idle-work step.
-			commandExecution = publishedAgentArmCommandExecution(context, loop, actuatorPort, routeTable, idleWatchdogStepArmed),
+			commandExecution =
+				publishedAgentArmCommandExecution(context, loop, actuatorPort, routeTable, idleWatchdogStepArmed)
+					.also { attachQueueGauge(context, routed, it.emergencyQueue) },
 			onDecisionApplied = decisionListener,
 			modeState = context.scope.getOrNull<DispatcherModeState>(),
 			semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },

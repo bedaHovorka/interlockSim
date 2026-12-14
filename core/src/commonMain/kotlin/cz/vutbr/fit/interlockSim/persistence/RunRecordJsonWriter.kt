@@ -176,13 +176,20 @@ object RunRecordJsonWriter {
 		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 50
+	const val SCHEMA_VERSION: Int = 51
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
 	 * timetable; `trafficSeed` is the fourth key of the identity. The JVM `DispatcherRunSnapshot` spells them alike.
 	 */
 	val TIMETABLE_KEYS: List<String> = listOf("timetableRevision", "timetableLevel", "disturbanceRange")
+
+	/**
+	 * The keys of the dispatcher queue depths (Issue #1624, schema 51): `null` for a run without the
+	 * routing thread, so `null` in every file this writer produces.
+	 */
+	val QUEUE_DEPTH_KEYS: List<String> =
+		listOf("queueDepthHighDistribution", "queueDepthLowDistribution", "queueOldestAgeMax")
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -501,6 +508,8 @@ object RunRecordJsonWriter {
 			// Schema 50 (Issue #1625): the in-run FATAL capture, null when not measured.
 			put("capturedFatalSimExceptionCount", run.capturedFatalSimExceptionCount)
 			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
+			// Schema 51 (Issue #1624): a run without the routing thread has no queue depths.
+			putAbsent(*QUEUE_DEPTH_KEYS.toTypedArray())
 		}
 	}
 
@@ -578,6 +587,7 @@ object RunRecordJsonWriter {
 			putAbsent("dispatcherJoinTimeoutSeconds", "pacingRateDistribution", "secondsAtMinimumSpeed")
 			put("capturedFatalSimExceptionCount", run.capturedFatalSimExceptionCount)
 			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
+			putAbsent(*QUEUE_DEPTH_KEYS.toTypedArray())
 		}
 	}
 
