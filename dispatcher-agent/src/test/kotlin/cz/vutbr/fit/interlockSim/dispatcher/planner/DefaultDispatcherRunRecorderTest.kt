@@ -22,6 +22,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.dispatcher.PacingFigures
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import org.junit.jupiter.api.AfterEach
@@ -70,6 +71,20 @@ class DefaultDispatcherRunRecorderTest {
 			arm = DispatcherArm.RULE_BASED,
 			params = defaultParams
 		)
+
+	@Test
+	fun `a paced run records its pacing figures and a run without pacing records none - Issue 1618`() {
+		val unpaced = recorder()
+		assertThat(unpaced.finish(RunEndCause.NATURAL_COMPLETION).pacingRateDistribution).isNull()
+		assertThat(unpaced.snapshot().secondsAtMinimumSpeed).isNull()
+
+		val paced = recorder()
+		paced.recordPacing { PacingFigures(mapOf("0.10" to 3L, "0.40" to 1L), secondsAtMinimumSpeed = 6.0) }
+		val snapshot = paced.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.pacingRateDistribution).isEqualTo(mapOf("0.10" to 3L, "0.40" to 1L))
+		assertThat(snapshot.secondsAtMinimumSpeed).isEqualTo(6.0)
+	}
 
 	@Test
 	fun `runId is preserved`() {

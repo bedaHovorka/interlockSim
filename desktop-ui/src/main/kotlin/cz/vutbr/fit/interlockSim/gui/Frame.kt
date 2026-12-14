@@ -156,7 +156,12 @@ class Frame internal constructor(
 	 * the shown time live there; [Frame] keeps only the wiring and the test delegates.
 	 */
 	private val clock: SimulationClock =
-		SimulationClock(controlPanel, pacedTime = { simulationController.runner?.pacedSimulationTime() ?: 0.0 })
+		SimulationClock(
+			controlPanel,
+			pacedTime = { simulationController.runner?.pacedSimulationTime() ?: 0.0 },
+			// Issue #1618: the dispatcher's pacing of an LLM run, beside the user's speed; hidden after the run.
+			onRefresh = { statusBar.updatePacingIndicator(simulationController.runner?.activePacing) }
+		)
 
 	/** The current run's time tracker; owned by [clock], kept as a test seam. */
 	internal val simulationTimeTracker: SimulationTimeTracker?

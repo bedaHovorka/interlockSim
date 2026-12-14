@@ -47,13 +47,16 @@ import kotlin.math.roundToLong
  *
  * @param initialSpeedMultiplier Initial wall-clock speed multiplier (1.0 = real-time,
  *   2.0 = twice as fast). Must be in [[MIN_SPEED]..[MAX_SPEED]].
+ * @param sleeper Sleeps the given milliseconds; [platformSleep] by default, a test records instead (Issue #1618).
  * @throws IllegalArgumentException if [initialSpeedMultiplier] is outside the valid range.
  *
  * @since Issue #873 (SP2c.26 follow-up I2 — headless pacing controller)
  */
 class ThrottlingSimulationController(
-	initialSpeedMultiplier: Double = DEFAULT_SPEED
-) : SimulationController {
+	initialSpeedMultiplier: Double = DEFAULT_SPEED,
+	private val sleeper: (Long) -> Unit = ::platformSleep
+) : SimulationController,
+	RateThrottle {
 	@kotlin.concurrent.Volatile
 	private var speedMultiplierBacking: Double
 
@@ -87,10 +90,18 @@ class ThrottlingSimulationController(
 	 * Zero or negative deltas are a no-op.
 	 */
 	override fun throttle(simDeltaSeconds: Double) {
+		throttleAt(simDeltaSeconds, speedMultiplierBacking)
+	}
+
+	/** The throttle at [speedMultiplier] instead of [speedMultiplier] of this controller (Issue #1618, [RateThrottle]). */
+	override fun throttleAt(
+		simDeltaSeconds: Double,
+		speedMultiplier: Double
+	) {
 		if (simDeltaSeconds <= 0.0) return
-		val sleepMs = (simDeltaSeconds / speedMultiplierBacking * MILLIS_PER_SECOND).roundToLong()
+		val sleepMs = (simDeltaSeconds / speedMultiplier * MILLIS_PER_SECOND).roundToLong()
 		if (sleepMs > 0) {
-			platformSleep(sleepMs)
+			sleeper(sleepMs)
 		}
 	}
 

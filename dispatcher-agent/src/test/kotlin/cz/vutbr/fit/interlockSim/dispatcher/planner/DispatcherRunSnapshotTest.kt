@@ -205,11 +205,16 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the YOUR ROUTES cut`() {
+	fun `the current schema version is the one introducing the pacing figures`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
+		// Issue #1618: the pacing figures follow #1249's YOUR_ROUTES cut.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING).isEqualTo(49)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES + 1)
 		// Issue #1249: the YOUR_ROUTES key of promptPartCuts follows #1637's prompt budget.
-		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES).isEqualTo(48)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET + 1)
 		// Issue #1637: the prompt tokens and the part cuts follow #1639's renewal cycles.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES + 1)
@@ -369,13 +374,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1249 made the last bump (the YOUR_ROUTES cut);
+	 * stored shape, with its KDoc history entry. Issue #1618 made the last bump (the pacing figures);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the YOUR ROUTES cut`() {
+	fun `the run JSON schema stays at the version of the pacing figures`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */

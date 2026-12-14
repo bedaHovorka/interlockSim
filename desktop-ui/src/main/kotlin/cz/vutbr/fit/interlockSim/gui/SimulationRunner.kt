@@ -13,14 +13,18 @@ import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.FirstRunEnd
 import cz.vutbr.fit.interlockSim.context.HostRunEnd
+import cz.vutbr.fit.interlockSim.context.RateThrottle
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
 import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherPacing
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
@@ -48,15 +52,21 @@ import kotlin.concurrent.withLock
  *    [speedMultiplier] is `@Volatile`; [isPaused] and step-request flags are
  *    guarded by [lock].
  *  - [throttle] and [awaitIfPaused] are called from the simulation thread, via the
- *    [SimulationContext.run] `beforeEvent` hook, and from the dispatcher drivers' own threads
- *    ([cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver] paces the wall budget it has left;
- *    see the core `SimulationController` threading contract). Only a caller that has an
+ *    [SimulationContext.run] `beforeEvent` hook, and from a dispatcher driver's own thread
+ *    ([cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] paces the wall budget it has left; the
+ *    [cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver] applies no rate since Issue #1618; see the core
+ *    `SimulationController` threading contract). Only a caller that has an
  *    authoritative engine timestamp on its own thread publishes a paced gap (issue #1421, PR
  *    #1430 review).
+ *  - An LLM run (Issue #1618) runs the simulation thread on a [PacingSimulationController] around this runner when
+ *    its context publishes a [DispatcherPacing]: the run is throttled through [throttleAt] at the paced rate, and
+ *    [speedMultiplier], the user's speed, is never written by it. The pacing controller is [activePacing] for the
+ *    run's duration and is cleared in a `finally`.
  */
 class SimulationRunner(
 	private val context: SimulationContext
-) : SimulationController {
+) : SimulationController,
+	RateThrottle {
 	private val pcs = PropertyChangeSupport(this)
 	private val lifecycleLock = Any()
 
@@ -378,14 +388,27 @@ class SimulationRunner(
 	 */
 	@Suppress("TooGenericExceptionCaught") // rethrown: only recorded here
 	private fun runRecordingItsEnd(end: FirstRunEnd) {
+		// Issue #1618: an LLM run's simulation thread runs on the pacing controller; restored in the finally below.
+		val pacing = dispatcherPacingOf(context)?.let { PacingSimulationController(this, this, it) }
+		activePacing = pacing
 		try {
-			context.run(controller = this)
+			context.run(controller = pacing ?: this)
 		} catch (t: Throwable) {
 			end.record(HostRunEnd.ended(if (t is InterruptedException) null else RunFailureEnd.failureOf(t)))
 			throw t
+		} finally {
+			activePacing = null
 		}
 		end.record(HostRunEnd.ended(null))
 	}
+
+	/**
+	 * The pacing controller of the running LLM run (Issue #1618), `null` before and after the run and for every other
+	 * arm. Read by the status bar's pacing indicator; safe from any thread.
+	 */
+	@Volatile
+	var activePacing: PacingSimulationController? = null
+		private set
 
 	/**
 	 * The GUI variant of the run watchdog's engine-liveness trigger (Issue #1485, ruling R5 and R8): the
@@ -538,8 +561,20 @@ class SimulationRunner(
 	 */
 	@Throws(InterruptedException::class)
 	override fun throttle(simDeltaSeconds: Double) {
+		throttleAt(simDeltaSeconds, speedMultiplierBacking)
+	}
+
+	/**
+	 * [throttle] at [speedMultiplier] instead of the user's [speedMultiplier] (Issue #1618, [RateThrottle]): the pacing
+	 * controller of an LLM run applies its rate here, so the paced gap the GUI clock follows stays exact.
+	 */
+	@Throws(InterruptedException::class)
+	override fun throttleAt(
+		simDeltaSeconds: Double,
+		speedMultiplier: Double
+	) {
 		if (simDeltaSeconds <= 0.0) return
-		val speed = speedMultiplierBacking
+		val speed = speedMultiplier
 		val sleepMs = Math.round(simDeltaSeconds / speed * MILLIS_PER_SECOND)
 		// Publish the gap before sleeping through it, so the GUI clock can follow it (Issue
 		// #1421). Published only with an authoritative engine timestamp on the calling thread:
@@ -599,6 +634,10 @@ class SimulationRunner(
 		private val logger = KotlinLogging.logger {}
 	}
 }
+
+/** The [DispatcherPacing] an LLM example published in [context] (Issue #1618), else `null`; guarded as below. */
+private fun dispatcherPacingOf(context: SimulationContext): DispatcherPacing? =
+	runCatching { (context as? DefaultSimulationContext)?.scope?.publishedOrNull<DispatcherPacing>() }.getOrNull()
 
 /**
  * The [DispatcherRuntime] published in [context]'s scope (Issue #1585), or `null`: a context without one, or a test

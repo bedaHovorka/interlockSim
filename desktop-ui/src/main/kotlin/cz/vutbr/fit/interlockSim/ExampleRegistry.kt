@@ -37,6 +37,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
+import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -808,10 +809,10 @@ class ExampleRegistry {
 			// whose comparison is the whole point of A4. Override with what this example actually
 			// runs, so the per-run JSON identifies its own arm and parameters.
 			declareLlmToolCallingRecorder(scope, koogAdapter.circuitBreaker)
-			val pacingController =
-				ThrottlingSimulationController(
-					initialSpeedMultiplier = PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER
-				)
+			// Issue #1618: the R10 pacing controller paces the simulation thread at the smaller of this throttle's
+			// speed (the user's speed of a headless run) and the rate the dispatcher's p95 cycle latency allows.
+			val throttle = ThrottlingSimulationController(PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER)
+			val pacingController = PacingSimulationController(throttle, throttle, wireLlmPacing(scope, koogAdapter))
 			wireDispatcherAgent(
 				this,
 				loop,
@@ -928,6 +929,8 @@ class ExampleRegistry {
 			// name, silently merging the two arms whose comparison is the whole point of A4.
 			// Override with what this example actually runs, mirroring createShuntingLoopAIExample.
 			declareLlmToolCallingRecorder(scope, koogAdapter.circuitBreaker)
+			// Issue #1618: published for the SimulationRunner, which runs the simulation thread on the pacing controller.
+			wireLlmPacing(scope, koogAdapter)
 			wireDispatcherAgent(
 				this,
 				loop,

@@ -38,6 +38,19 @@ class ThrottlingSimulationControllerTest {
 	}
 
 	@Test
+	fun `throttleAt sleeps at the given rate and throttle at the controller's own speed - Issue 1618`() {
+		val slept = mutableListOf<Long>()
+		val controller = ThrottlingSimulationController(initialSpeedMultiplier = 2.0, sleeper = { slept += it })
+
+		controller.throttleAt(2.0, 0.4)
+		controller.throttle(2.0)
+		controller.throttleAt(0.0, 0.4)
+
+		assertThat(slept).isEqualTo(listOf(5_000L, 1_000L))
+		assertThat(controller.speedMultiplier, name = "the controller's own speed is untouched").isEqualTo(2.0)
+	}
+
+	@Test
 	fun `isPaused returns false`() {
 		val controller = ThrottlingSimulationController()
 		assertThat(controller.isPaused()).isFalse()

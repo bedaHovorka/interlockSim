@@ -435,6 +435,7 @@ class CleanRunRuleTest {
 		).forEach { assertThat(it.sinceSchema, name = it.name).isEqualTo(SCHEMA_OF_1635) }
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES).isEqualTo(SCHEMA_OF_1635)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT).isEqualTo(SCHEMA_OF_1586)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1618)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -594,6 +595,9 @@ class CleanRunRuleTest {
 
 		/** Issue #1586: the join time-out of the dispatcher thread. */
 		const val SCHEMA_OF_1586 = 44
+
+		/** Issue #1618: the pacing figures. */
+		const val SCHEMA_OF_1618 = 49
 
 		/** Every cause of the current schema at zero, with [counts] laid over it. */
 		fun causes(vararg counts: Pair<SilentCycleCause, Long>): Map<String, Long> =

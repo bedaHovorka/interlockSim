@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import assertk.assertThat
 import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
@@ -26,7 +27,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.CONTROL_STEP
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.SelfPacedSimClock
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.SleepingPacingRecorder
-import cz.vutbr.fit.interlockSim.dispatcher.testutil.assertThrottleArgsWithinBound
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.runProcessedCycles
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
@@ -85,11 +85,9 @@ import kotlin.concurrent.thread
  * length for the rest of the run (the Červený Újezd campaign run r02: actions 58 sim s apart after
  * one 30 s timeout).
  *
- * Besides the same 1 / 0 counts, they pin every throttle argument after the runaway, and their sum,
- * as sim time no machine load can move: at most one control step per cycle in polling mode; in
- * signal mode one more step for the driver's wake-up lag after a signal (see
- * [AgentLoopDriver]'s `awaitFreshSnapshot`), which at speed [SIM_SPEED] is half a second of wall
- * clock. The old code gives about 20 per cycle. The sim-time periods between cycles hold real wall
+ * Besides the same 1 / 0 counts, they pin that the driver thread throttles nothing at all (Issue #1618: only
+ * the simulation thread applies a rate; the #1340 bound was one control step per cycle, the pre-#1340 code
+ * about 20 per cycle). The sim-time periods between cycles hold real wall
  * time (HTTP, scheduling), so they are printed, never asserted. This part of the measurement
  * changed production code (the driver's PACE step); the adapter and its fallback did not change.
  */
@@ -122,9 +120,6 @@ class ForcedRunawayCostTest {
 		 * control step is half a second of wall clock.
 		 */
 		const val SIM_SPEED = 4.0
-
-		/** Signal mode: one control step of the driver's wake-up lag on top of the polling bound. */
-		const val SIGNAL_LAG_STEPS = 1
 	}
 
 	private val observation =
@@ -275,7 +270,6 @@ class ForcedRunawayCostTest {
 				val periods = ticks.map { it.simTime }.zipWithNext { a, b -> b - a }
 				val fallbackCycles = outcomes.count { it == RUNAWAY }
 				val breakerOpenings = adapter.circuitBreaker.openCount
-				val perCycleBound = CONTROL_STEP * (1 + if (signalled) SIGNAL_LAG_STEPS else 0)
 				println(
 					"Issue #1340 driver level (${if (signalled) "signal" else "polling"} mode): forced runaway " +
 						"on cycle $RUNAWAY_CYCLE of $CYCLES (cycle timeout ${CYCLE_TIMEOUT.toMillis()} ms, " +
@@ -288,8 +282,8 @@ class ForcedRunawayCostTest {
 				assertThat(outcomes[RUNAWAY_CYCLE - 1], "the runaway cycle").isEqualTo(RUNAWAY)
 				assertThat(fallbackCycles, "fallback cycles").isEqualTo(1)
 				assertThat(breakerOpenings, "circuit-breaker openings").isEqualTo(0L)
-				// PACE never sleeps again for the sim time the runaway already spent on the wall clock.
-				assertThrottleArgsWithinBound(pacing.throttleDeltas, perCycleBound, 1)
+				// Issue #1618: PACE applies no rate on the driver thread, so nothing the runaway spent is slept again.
+				assertThat(pacing.throttleDeltas, "driver-thread throttle arguments").isEmpty()
 			} finally {
 				closeAdapterChain(adapter, agent, publisher, executor)
 			}
