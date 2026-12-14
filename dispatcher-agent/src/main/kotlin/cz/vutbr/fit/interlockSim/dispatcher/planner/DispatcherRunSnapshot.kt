@@ -319,6 +319,9 @@ import kotlinx.serialization.Serializable
  *   no LLM arm and for files before schema 46
  * @property actionLimitCyclesWithRenewal the cycles in which the per-cycle cap refused a call
  *   (`ACTION_LIMIT_EXCEEDED`) while the LLM emitted a renewal (Issue #1639); `null` as [maxLlmRenewalsInOneCycle]
+ * @property promptPartCuts the cycles whose message cut a dynamic prompt part to its token budget, by `PromptPart`
+ *   name, every part with a cut rule present (`OUTCOME_LINES`, `TRAINS`; Issue #1637). `null` for a run with no LLM
+ *   arm and for files before schema 47
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -418,7 +421,8 @@ data class DispatcherRunSnapshot(
 	val toolSurface: String? = null,
 	val toolNames: List<String>? = null,
 	val maxLlmRenewalsInOneCycle: Long? = null,
-	val actionLimitCyclesWithRenewal: Long? = null
+	val actionLimitCyclesWithRenewal: Long? = null,
+	val promptPartCuts: Map<String, Long>? = null
 ) {
 	companion object {
 		/**
@@ -645,9 +649,20 @@ data class DispatcherRunSnapshot(
 		 *   and [actionLimitCyclesWithRenewal]. Both default to `null`, so every version 1-45 file still decodes; a
 		 *   replay refuses a version 45 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 47 (Issue #1637), prompt tokens and the prompt budget: [ollamaReplyStats] gained
+		 *   `promptEvalCount` (p50, p95, max of `prompt_eval_count`), `contextShiftCalls` and `maxPromptPlusEvalCount`,
+		 *   and the snapshot gained [promptPartCuts]. All default to `null`, so every version 1-46 file still decodes;
+		 *   a replay refuses a version 46 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 46
+		const val CURRENT_SCHEMA_VERSION: Int = 47
+
+		/**
+		 * Schema version that introduced the prompt-token figures of [ollamaReplyStats] and [promptPartCuts]
+		 * (Issue #1637). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET: Int = 47
 
 		/**
 		 * Schema version that introduced [maxLlmRenewalsInOneCycle] and [actionLimitCyclesWithRenewal] (Issue #1639).

@@ -207,7 +207,10 @@ class DefaultDispatcherRunRecorder(
 	private val cappedCyclesWithRenewal = AtomicLong(0L)
 
 	// Issue #1635: eval_count and the thinking/content lengths of every /api/chat reply, per run and per cause.
-	private val ollamaReplyStats = OllamaReplyStatsAccumulator()
+	private val replyStatsAccumulator = OllamaReplyStatsAccumulator()
+
+	// Issue #1637: the cycles whose message cut a dynamic prompt part, per part.
+	private val promptPartCutCounter = PromptPartCutCounter()
 
 	// ── Latency tracking ─────────────────────────────────────────────────────
 
@@ -338,7 +341,8 @@ class DefaultDispatcherRunRecorder(
 		if (record.generationCut) generationCutCycles.incrementAndGet()
 		maxRenewalsPerCycle.accumulateAndGet(record.llmRenewals.toLong(), ::maxOf)
 		if (record.actionLimitRefused && record.llmRenewals > 0) cappedCyclesWithRenewal.incrementAndGet()
-		ollamaReplyStats.record(record.ollamaReplies, SilentCycleCause.of(record.outcome, record.timeoutNoOpCause))
+		replyStatsAccumulator.record(record.ollamaReplies, SilentCycleCause.of(record.outcome, record.timeoutNoOpCause))
+		promptPartCutCounter.record(record.promptCuts)
 		record.latencyMs?.let { latencySamplesMs.add(it) }
 		record.silentNonIdleCycleIndex?.let { silentNonIdleCycleIndices.add(it) }
 		updateOfferState(record)
@@ -683,10 +687,21 @@ class DefaultDispatcherRunRecorder(
 			generationCutCycles = generationCutCycles.get(),
 			commandSource = commandSource.get() ?: CommandSource.forArm(arm, params.model),
 			countedAutomatics = counted,
-			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause),
-			// Issue #1635: present for an LLM arm (a measured zero when no reply came), absent for the others.
-			ollamaReplyStats = if (arm in LLM_ARMS) ollamaReplyStats.snapshot() else null
-		).withDenialFigures().withCommandStream().withToolSurface().withRenewalCycles()
+			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause)
+		).withDenialFigures().withCommandStream().withToolSurface().withRenewalCycles().withOllamaReplyStats()
+	}
+
+	/**
+	 * [this] with the Ollama reply stats and the prompt-part cuts: present for an LLM arm (a measured zero when no
+	 * reply came, Issue #1635), absent for the others. The context shifts of Issue #1637 are counted against the
+	 * `num_ctx` of the run's own model profile, [DispatcherRunSnapshot.modelProfile].
+	 */
+	private fun DispatcherRunSnapshot.withOllamaReplyStats(): DispatcherRunSnapshot {
+		if (arm !in LLM_ARMS) return this
+		return copy(
+			ollamaReplyStats = replyStatsAccumulator.snapshot(modelProfile?.numCtx),
+			promptPartCuts = promptPartCutCounter.snapshot()
+		)
 	}
 
 	/**

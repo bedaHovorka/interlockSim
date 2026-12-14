@@ -72,6 +72,21 @@ from `ticksByOutcome`/`timeoutNoOpByCause` keys is the table in the `SilentCycle
 never breaks a clean run (`CleanRunRule`). `ollamaReplyStats` holds `eval_count` and the thinking and
 content lengths of the run's `/api/chat` replies (p50, p95, max per run; sums per cause).
 
+## Prompt tokens and the prompt budget (Issue #1637, schema 47)
+
+The run JSON keys: `ollamaReplyStats.promptEvalCount` (p50, p95, max of each call's `prompt_eval_count`, read
+from Ollama's own reply by `OllamaReplyObserver`, never through a proxy), `ollamaReplyStats.contextShiftCalls`
+(calls with `prompt_eval_count + eval_count >= num_ctx` of the run's profile; absent without a profile),
+`ollamaReplyStats.maxPromptPlusEvalCount` (the largest such sum), and `promptPartCuts` (cycles whose message cut
+a dynamic part, by part: `OUTCOME_LINES`, `TRAINS`). `PromptBudget` holds the token budget of every prompt
+part (`PromptPart`) for V1 and V2 in one place; the budgets plus the profile's `expectedNumPredict` stay below
+its `numCtx` or the profile does not load. A static part over its budget fails the run start at wiring
+(`KoogAgentFactory.checkWiring`); the train list and the outcome lines are cut from their end and end with one
+"… n more … not shown" line.
+Tokens are `PromptTokenEstimate` times the profile's `promptTokenFactor` (with `promptTokenFactorSource` and
+`promptTokenFactorProvisional`; both shipped factors are provisional until measured). `PromptPeakCheck` checks
+rendered cycle messages against `num_ctx` without a model (`PromptPeakCheckTest`, the hand-built worst case).
+
 ## Configuration
 
 `src/main/resources/cz/vutbr/fit/interlockSim/dispatcher/dispatcher-defaults.properties`

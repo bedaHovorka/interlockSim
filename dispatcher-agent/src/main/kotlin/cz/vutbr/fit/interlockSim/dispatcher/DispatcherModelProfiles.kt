@@ -27,8 +27,9 @@ private val logger = KotlinLogging.logger {}
  *
  * Unlike `dispatcher-defaults.properties`, a broken profile file is not a WARN: a shipped profile that does not
  * load stops the LLM run (the rule-based arms never read it). It fails to load when a value is malformed, when it
- * names a tool mode this build does not have, or when its lead time is not below the route TTL
- * ([ROUTE_TTL_SIM_SECONDS]). A `-D` override of the lead time at or above the TTL gives one WARN instead.
+ * names a tool mode this build does not have, when its lead time is not below the route TTL
+ * ([ROUTE_TTL_SIM_SECONDS]), or when its `num_ctx` cannot hold the prompt budget of its surface plus its
+ * `num_predict` (`PromptBudget.fits`, Issue #1637; checked again after the `-D` overrides). A `-D` override of the lead time at or above the TTL gives one WARN instead.
  */
 class DispatcherModelProfiles private constructor(
 	/**
@@ -81,6 +82,8 @@ class DispatcherModelProfiles private constructor(
 			overrides += KEY_MODEL
 		}
 		profile = applyOverrides(profile, properties, overrides)
+		// Issue #1637: a -D prompt variant can change the surface, and with it the budget.
+		check(profile.promptBudgetFits) { profile.promptBudgetMisfit() }
 		profile.warningLeadTimeSimSeconds?.let { lead ->
 			if (KEY_WARNING_LEAD_TIME in overrides && lead >= ROUTE_TTL_SIM_SECONDS) {
 				logger.warn {
@@ -124,6 +127,9 @@ class DispatcherModelProfiles private constructor(
 		private const val KEY_IDLE_BOUND = "idleBoundSimSeconds"
 		private const val KEY_WARNING_LEAD_TIME = "warningLeadTimeSimSeconds"
 		private const val KEY_PROVISIONAL = "provisional"
+		private const val KEY_TOKEN_FACTOR = "promptTokenFactor"
+		private const val KEY_TOKEN_FACTOR_SOURCE = "promptTokenFactorSource"
+		private const val KEY_TOKEN_FACTOR_PROVISIONAL = "promptTokenFactorProvisional"
 
 		/** Every key a profile may carry. */
 		val PROFILE_KEYS: Set<String> =
@@ -145,7 +151,10 @@ class DispatcherModelProfiles private constructor(
 				KEY_P95,
 				KEY_IDLE_BOUND,
 				KEY_WARNING_LEAD_TIME,
-				KEY_PROVISIONAL
+				KEY_PROVISIONAL,
+				KEY_TOKEN_FACTOR,
+				KEY_TOKEN_FACTOR_SOURCE,
+				KEY_TOKEN_FACTOR_PROVISIONAL
 			)
 
 		/** The profile keys a `-D` flag (`interlocksim.dispatcher.<key>`) overrides. */
@@ -221,37 +230,45 @@ class DispatcherModelProfiles private constructor(
 			require(lead == null || lead < ROUTE_TTL_SIM_SECONDS) {
 				"Profile '$id': the warning lead time $lead s is not below the route TTL of $ROUTE_TTL_SIM_SECONDS s"
 			}
-			return DispatcherModelProfile(
-				id = id,
-				tag = tag,
-				derivedTag = raw(KEY_DERIVED_TAG) ?: tag,
-				expectedModelfileSha256 = raw(KEY_EXPECTED_SHA),
-				expectedNumPredict = parsed(KEY_EXPECTED_NUM_PREDICT, String::toIntOrNull),
-				think = parsed(KEY_THINK, String::toBooleanStrictOrNull),
-				numCtx = parsed(KEY_NUM_CTX, String::toLongOrNull) ?: DEFAULT_NUM_CTX,
-				temperature = parsed(KEY_TEMPERATURE, String::toFloatOrNull) ?: DEFAULT_TEMPERATURE,
-				toolMode = toolMode,
-				promptVariant = parsed(KEY_PROMPT_VARIANT, PromptVariant::parse) ?: DispatcherRunConfig.DEFAULT_PROMPT_VARIANT,
-				inferenceTimeoutSeconds =
-					parsed(KEY_INFERENCE_TIMEOUT, String::toLongOrNull) ?: DispatcherRunConfig.DEFAULT_INFERENCE_TIMEOUT_SECONDS,
-				maxAgentIterations = parsed(KEY_MAX_AGENT_ITERATIONS, String::toIntOrNull) ?: DEFAULT_MAX_AGENT_ITERATIONS,
-				maxActionsPerTick =
-					parsed(
-						KEY_MAX_ACTIONS,
-						String::toIntOrNull
-					) ?: DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK,
-				circuitBreakerFailureThreshold =
-					parsed(KEY_BREAKER_THRESHOLD, String::toIntOrNull)
-						?: DispatcherRunConfig.DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
-				circuitBreakerCooldownSeconds =
-					parsed(KEY_BREAKER_COOLDOWN, String::toDoubleOrNull)
-						?: DispatcherRunConfig.DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
-				expectedP95CycleLatencySeconds = parsed(KEY_P95, String::toDoubleOrNull),
-				idleBoundSimSeconds =
-					parsed(KEY_IDLE_BOUND, String::toDoubleOrNull) ?: DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
-				warningLeadTimeSimSeconds = lead,
-				provisional = parsed(KEY_PROVISIONAL, String::toBooleanStrictOrNull) ?: false
-			)
+			val profile =
+				DispatcherModelProfile(
+					id = id,
+					tag = tag,
+					derivedTag = raw(KEY_DERIVED_TAG) ?: tag,
+					expectedModelfileSha256 = raw(KEY_EXPECTED_SHA),
+					expectedNumPredict = parsed(KEY_EXPECTED_NUM_PREDICT, String::toIntOrNull),
+					think = parsed(KEY_THINK, String::toBooleanStrictOrNull),
+					numCtx = parsed(KEY_NUM_CTX, String::toLongOrNull) ?: DEFAULT_NUM_CTX,
+					temperature = parsed(KEY_TEMPERATURE, String::toFloatOrNull) ?: DEFAULT_TEMPERATURE,
+					toolMode = toolMode,
+					promptVariant = parsed(KEY_PROMPT_VARIANT, PromptVariant::parse) ?: DispatcherRunConfig.DEFAULT_PROMPT_VARIANT,
+					inferenceTimeoutSeconds =
+						parsed(KEY_INFERENCE_TIMEOUT, String::toLongOrNull) ?: DispatcherRunConfig.DEFAULT_INFERENCE_TIMEOUT_SECONDS,
+					maxAgentIterations = parsed(KEY_MAX_AGENT_ITERATIONS, String::toIntOrNull) ?: DEFAULT_MAX_AGENT_ITERATIONS,
+					maxActionsPerTick =
+						parsed(
+							KEY_MAX_ACTIONS,
+							String::toIntOrNull
+						) ?: DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK,
+					circuitBreakerFailureThreshold =
+						parsed(KEY_BREAKER_THRESHOLD, String::toIntOrNull)
+							?: DispatcherRunConfig.DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+					circuitBreakerCooldownSeconds =
+						parsed(KEY_BREAKER_COOLDOWN, String::toDoubleOrNull)
+							?: DispatcherRunConfig.DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+					expectedP95CycleLatencySeconds = parsed(KEY_P95, String::toDoubleOrNull),
+					idleBoundSimSeconds =
+						parsed(KEY_IDLE_BOUND, String::toDoubleOrNull) ?: DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
+					warningLeadTimeSimSeconds = lead,
+					provisional = parsed(KEY_PROVISIONAL, String::toBooleanStrictOrNull) ?: false,
+					promptTokenFactor =
+						parsed(KEY_TOKEN_FACTOR, String::toDoubleOrNull) ?: DispatcherModelProfile.DEFAULT_PROMPT_TOKEN_FACTOR,
+					promptTokenFactorSource =
+						raw(KEY_TOKEN_FACTOR_SOURCE) ?: DispatcherModelProfile.DEFAULT_PROMPT_TOKEN_FACTOR_SOURCE,
+					promptTokenFactorProvisional = parsed(KEY_TOKEN_FACTOR_PROVISIONAL, String::toBooleanStrictOrNull) ?: true
+				)
+			require(profile.promptBudgetFits) { profile.promptBudgetMisfit() }
+			return profile
 		}
 
 		/** Applies the `-D` flag of each [OVERRIDABLE_KEYS] key that parses, recording its key in [overrides]. */

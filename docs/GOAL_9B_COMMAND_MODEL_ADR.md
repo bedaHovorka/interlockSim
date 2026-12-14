@@ -1330,6 +1330,16 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
     - *Profiles:* the provisional ThinkingCap profile runs `V2`; the default profile stays V1 through Order 9.
     - *Run JSON (schema 46):* `maxLlmRenewalsInOneCycle` and `actionLimitCyclesWithRenewal`, the
       per-cycle figures the action cap is sized from at the acceptance test (ruling (b)).
+  - **Built (#1637, SP11.6): prompt tokens and the prompt budget.** Each `/api/chat` reply's `prompt_eval_count`
+    is recorded with its `eval_count` (`OllamaReplyFacts`); the run JSON (schema 47) gains
+    `ollamaReplyStats.promptEvalCount` (p50, p95, max), `contextShiftCalls`, `maxPromptPlusEvalCount` and
+    `promptPartCuts`. `PromptBudget` holds the budget of every `PromptPart` for V1 and V2 (V2 reserves YOUR
+    ROUTES for #1249); budgets plus `num_predict` stay below `num_ctx` at profile load. Static parts over budget
+    fail at wiring; the train list and the outcome lines are cut from their end with one "left out" line (the
+    agent-architect decision of the issue). Tokens are `PromptTokenEstimate.of` times the profile's
+    `promptTokenFactor`, provisional 1.0 on both shipped profiles until the Phase 5 measurement.
+    `PromptPeakCheck` checks the hand-built worst case in CI (24 trains at once on every station, both surfaces)
+    and is run once on the #1591 control-run messages before the R51 shakedown.
 - **Frozen variants keep the 4 old tools: accepted.** They keep their schema text byte for byte, and their
   behaviour too (§2.7). (one amendment: §2.7, #1461)
 

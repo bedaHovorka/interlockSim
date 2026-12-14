@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -62,6 +63,11 @@ class KoogDispatchAgentImpl(
 	/** Which tools the cycle message names (Issue #1588): on [ToolSurface.V2] a NEXT SECTION is a `set_route` target. */
 	private val toolSurface: ToolSurface = ToolSurface.DEFAULT,
 	/**
+	 * The budgets the dynamic parts of the cycle message are cut to (Issue #1637): the train list and the outcome
+	 * lines. A part within its budget renders byte for byte as before.
+	 */
+	private val promptBudget: PromptBudget = PromptBudget(toolSurface),
+	/**
 	 * What the V2 tools pre-check against (ruling D2 on #1639): on [ToolSurface.V2] a NEXT SECTION whose target more
 	 * than one route reaches names the resolver's route as `via` ([V2NextHopVia]); `null` offers no `via`.
 	 */
@@ -83,7 +89,7 @@ class KoogDispatchAgentImpl(
 	internal val builtAgent: AIAgent<String, String> get() = aiAgent
 
 	override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> {
-		val userPrompt = buildUserPrompt(observation)
+		val userPrompt = buildUserPrompt(observation, currentCoroutineContext()[CyclePromptCuts])
 		val finalText = aiAgent.run(userPrompt)
 		logger.debug {
 			"KoogDispatchAgentImpl.decideAsync: simTime=${observation.snapshot.simTime}, " +
@@ -184,7 +190,10 @@ class KoogDispatchAgentImpl(
 	 * (where a train owns at most one eligible input per tick — see [NextHopResolver]'s KDoc for
 	 * that domain invariant and the accepted synthetic-data divergence).
 	 */
-	private fun buildUserPrompt(observation: DispatchObservation): String =
+	private fun buildUserPrompt(
+		observation: DispatchObservation,
+		cuts: CyclePromptCuts?
+	): String =
 		buildString {
 			// Lost-in-the-middle: history first, current state last — closest to generation.
 			// Empty string when historyN = 0, so the disabled arm renders nothing at all rather
@@ -195,7 +204,7 @@ class KoogDispatchAgentImpl(
 			// call renders nothing for it. Placed after history, before current state, per the
 			// same lost-in-the-middle ordering above. Renders the empty string when outcomeFeed
 			// is unwired or nothing was published (see renderAppliedOutcomesBlock).
-			append(renderAppliedOutcomesBlock(outcomeFeed?.drainSince(0L) ?: emptyList()))
+			append(renderAppliedOutcomesBlock(outcomeFeed?.drainSince(0L) ?: emptyList(), cuts))
 			// Issue #1413: the trains with no accepted route request in the previous cycle although their NEXT SECTION was
 			// offered; empty when there are none. A fact and a count, never a cause.
 			append(cycleHistory.skippedTrainsNote.renderPromptBlock())
@@ -212,13 +221,7 @@ class KoogDispatchAgentImpl(
 			// in this method's KDoc: TrainPositionReading.frontSectionName is a *block* name, and
 			// rendering it here got it copied straight back as a request_route endpoint. The NEXT
 			// SECTION clause added here uses signal/InOut names only — see renderActiveTrainLine.
-			observation.snapshot.trainPositions.forEach {
-				appendLine(renderActiveTrainLine(it.trainId, observation, nextHopOutcomes.getValue(it.trainId)))
-			}
-			appendLine("Queued (unapproved) trains: ${observation.unapprovedTrains.size}")
-			observation.unapprovedTrains.forEach {
-				appendLine(renderQueuedTrainLine(it.trainId))
-			}
+			appendTrainLists(observation, nextHopOutcomes, cuts)
 			// Constrains the *data* the model may name, and keeps the switch/signal side-effect
 			// rule. It deliberately makes no claim about which tools exist: that belongs in the
 			// system prompt (KoogAgentFactory), which is built alongside the tool surface and
@@ -247,6 +250,31 @@ class KoogDispatchAgentImpl(
 					"and no further tool calls."
 			)
 		}
+
+	/**
+	 * Appends the active-train lines, the queued count and the queued-train lines, cut to the
+	 * [PromptPart.TRAINS] budget (Issue #1637): active trains first, in snapshot order, then queued ones; a cut
+	 * keeps the longest prefix that fits and ends the list with the left-out line. The queued count line is part
+	 * of [PromptPart.CYCLE_FRAME] and stays. A cut is recorded on [cuts] with the active trains it left out.
+	 */
+	private fun StringBuilder.appendTrainLists(
+		observation: DispatchObservation,
+		nextHopOutcomes: Map<String, NextHopOutcome>,
+		cuts: CyclePromptCuts?
+	) {
+		val activeIds = observation.snapshot.trainPositions.map { it.trainId }
+		val activeLines = activeIds.map { renderActiveTrainLine(it, observation, nextHopOutcomes.getValue(it)) }
+		val queuedLines = observation.unapprovedTrains.map { renderQueuedTrainLine(it.trainId) }
+		val fitted = promptBudget.fitLines(PromptPart.TRAINS, activeLines + queuedLines) { "… $it more trains not shown" }
+		val shown = if (fitted.cut) fitted.lines.dropLast(1) else fitted.lines
+		shown.take(activeLines.size).forEach { appendLine(it) }
+		appendLine("Queued (unapproved) trains: ${observation.unapprovedTrains.size}")
+		shown.drop(activeLines.size).forEach { appendLine(it) }
+		if (fitted.cut) {
+			appendLine(fitted.lines.last())
+			cuts?.record(PromptPart.TRAINS, activeIds.drop(shown.size))
+		}
+	}
 
 	/**
 	 * Renders one active train's row in the current-state train list, appending the NEXT SECTION
@@ -377,11 +405,20 @@ class KoogDispatchAgentImpl(
 	 *   [CycleHistory.renderPromptBlock] for the same reason: the two arms of a comparison must
 	 *   differ by the presence of the block, never by a stray header line.
 	 */
-	private fun renderAppliedOutcomesBlock(outcomes: List<AppliedOutcome>): String {
+	private fun renderAppliedOutcomesBlock(
+		outcomes: List<AppliedOutcome>,
+		cuts: CyclePromptCuts?
+	): String {
 		if (outcomes.isEmpty()) return ""
+		// Issue #1637: cut to the OUTCOME_LINES budget from the end, ending with the left-out line.
+		val fitted =
+			promptBudget.fitLines(PromptPart.OUTCOME_LINES, outcomes.map { "- ${renderAppliedOutcome(it)}" }) {
+				"… $it more outcome lines not shown"
+			}
+		if (fitted.cut) cuts?.record(PromptPart.OUTCOME_LINES)
 		return buildString {
 			appendLine("OUTCOMES OF YOUR PREVIOUS ACTIONS (since your last cycle):")
-			outcomes.forEach { outcome -> appendLine("- ${renderAppliedOutcome(outcome)}") }
+			fitted.lines.forEach { appendLine(it) }
 		}
 	}
 
