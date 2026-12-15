@@ -52,7 +52,8 @@ data class ThroughRouteCapacity private constructor(
 			pairs
 				.filterKeys { it.fromName == entryName }
 				.values
-				.flatMapTo(mutableSetOf()) { it.reachableStationTracks }
+				.flatMap { it.reachableStationTracks }
+				.toSet()
 		return stationTracks.map { it.name }.filter { it in reached }
 	}
 
