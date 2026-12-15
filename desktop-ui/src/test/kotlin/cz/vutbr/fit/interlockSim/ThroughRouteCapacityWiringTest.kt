@@ -84,6 +84,20 @@ class ThroughRouteCapacityWiringTest : KoinTestBase() {
 	}
 
 	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a generator-based Praha example holds the value with k9 counted as a platform`() {
+		// Ruling decision 1 (issue #1640): the no-platform set comes from the plan; a traffic with TrainPlan.EMPTY
+		// has an empty set, so the generator-based Praha station records k9 as a passenger-stop track. The pin keeps
+		// that provenance explicit: the recorded passenger-stop figures are exact for the timetable traffics (the
+		// campaign tables) and degraded to this shape for the EMPTY-plan traffics, by ruling.
+		val capacity = capacityOf(ExampleNames.PRAHA_HLAVNI_NADRAZI)
+
+		assertThat(capacity.trainLengthMetres, name = "the generator train length").isEqualTo(40.0)
+		assertThat(capacity.pairOf("N-Bypass", "S-Bypass"), name = "k9 without a timetable counts as a platform")
+			.isEqualTo(PairCapacity(listOf("k9"), passengerStopCapacity = 1, usableCapacity = 1))
+	}
+
+	@Test
 	@Tag("integration-test")
 	@Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	fun `the peak control arm records the capacity of the pair its first train used`(

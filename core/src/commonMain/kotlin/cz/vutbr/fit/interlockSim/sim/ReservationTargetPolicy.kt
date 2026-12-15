@@ -36,9 +36,13 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  *    wait bound here: the kernel's stall horizon stays the safety net. When no candidate reaches the exit, step 4
  *    applies as before.
  * 0. **The usable length** (Issue #1640, a hard filter): every signal candidate in
- *    [BlockInputObservation.tooShortVia] — a station track shorter than the train — is dropped from the candidates,
- *    from the reachable signals and from the planned signals before any step below, so no step picks it, prefers it
- *    or waits for it. With an empty set (every shipped network) every pick is unchanged.
+ *    [BlockInputObservation.tooShortVia] — a station track shorter than the train — is dropped from the candidates
+ *    before any step below, so no step picks it, prefers it or waits for it. The reachable and planned sets stay as
+ *    the shell reports them: every step reads them only against the filtered candidates, so the drop alone keeps a
+ *    too-short track out, and a planned train whose planned track is itself too short keeps its step-3b gate
+ *    (non-empty plannedVia) and waits for a usable track that reaches the exit instead of taking a non-reaching one
+ *    (issue #1640 review round; the traffic-simulation-expert ruling's reason sentence applies the drop to the sets
+ *    only where the candidates carry it). With an empty set (every shipped network) every pick is unchanged.
  * 4. **Otherwise the fixed order** (also once the wait reaches the bound, and whenever the shell
  *    reports no wait): station exits first, then signals; within one kind the
  *    interlocking's search order ([BlockInputObservation.candidateTargets] is already in that
@@ -121,7 +125,9 @@ object ReservationTargetPolicy {
 	 *   (Issue #1655): then a track that reaches the own exit is waited for instead of the fixed order.
 	 *   Empty (the default) keeps every other order.
 	 * @param tooShortVia The signal candidates that lead onto a station track shorter than the train (Issue #1640):
-	 *   dropped before every step. Empty (the default) changes no pick.
+	 *   dropped before every step. Empty (the default) changes no pick. The reachable and planned sets are NOT
+	 *   filtered against it: the gates read them raw, and the candidate list is what keeps a too-short track
+	 *   unpicked, unpreferred and never waited for.
 	 * @return The available exit named [destinationName] if there is one; `null` while the train
 	 *   waits for that exit below [OWN_EXIT_WAIT_BOUND_SECONDS]; otherwise the first available
 	 *   signal in [destinationReachableVia]; `null` while a planned train waits for a track that
@@ -136,26 +142,18 @@ object ReservationTargetPolicy {
 		plannedVia: Set<String> = emptySet(),
 		tooShortVia: Set<String> = emptySet()
 	): CandidateTarget? {
-		if (tooShortVia.isNotEmpty()) {
-			return pick(
-				usable(candidates, tooShortVia),
-				destinationName,
-				destinationWaitSeconds,
-				destinationReachableVia - tooShortVia,
-				plannedVia - tooShortVia
-			)
-		}
+		val filtered = usable(candidates, tooShortVia)
 		val ownExit =
 			destinationName?.let { destination ->
-				candidates.firstOrNull { it.kind == SeparatorKind.IN_OUT && it.name == destination && it.available }
+				filtered.firstOrNull { it.kind == SeparatorKind.IN_OUT && it.name == destination && it.available }
 			}
 		return when {
 			ownExit != null -> ownExit
-			holdsOutForOwnExit(candidates, destinationName, destinationWaitSeconds) -> null
+			holdsOutForOwnExit(filtered, destinationName, destinationWaitSeconds) -> null
 			else ->
-				towardPlannedTrack(candidates, plannedVia)
-					?: towardOwnExit(candidates, destinationName, destinationReachableVia)
-					?: fixedOrderUnlessHoldingOut(candidates, destinationName, destinationReachableVia, plannedVia)
+				towardPlannedTrack(filtered, plannedVia)
+					?: towardOwnExit(filtered, destinationName, destinationReachableVia)
+					?: fixedOrderUnlessHoldingOut(filtered, destinationName, destinationReachableVia, plannedVia)
 		}
 	}
 
@@ -299,8 +297,8 @@ object ReservationTargetPolicy {
 		holdsOutForReachingTrack(
 			usable(input.candidateTargets, input.tooShortVia),
 			input.destinationName,
-			input.destinationReachableVia - input.tooShortVia,
-			input.plannedVia - input.tooShortVia
+			input.destinationReachableVia,
+			input.plannedVia
 		)
 
 	/**

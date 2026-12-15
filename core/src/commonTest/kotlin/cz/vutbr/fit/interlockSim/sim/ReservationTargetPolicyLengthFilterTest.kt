@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.testutil.inOutCandidate
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidate
@@ -82,6 +83,28 @@ class ReservationTargetPolicyLengthFilterTest {
 			.isEqualTo(semaphoreCandidate("S0", true))
 		val input = observation(candidates, reachable = setOf("S1"), planned = setOf("S1"), tooShort = setOf("S1"))
 		assertThat(ReservationTargetPolicy.isHoldingOutForReachingTrack(input)).isFalse()
+	}
+
+	@Test
+	fun `a planned train whose planned track is too short waits for the usable reaching track`() {
+		// S1 is the planned and reaching track but too short; S2 is usable and reaching but busy; S0 is free and
+		// usable but does not reach the exit. The pick waits (Issue #1640 review round): falling back to S0 would
+		// put a timetabled train on a track that cannot reach its own exit (Issue #1655), and S1 is never taken.
+		val candidates =
+			listOf(semaphoreCandidate("S0", true), semaphoreCandidate("S1", false), semaphoreCandidate("S2", false))
+
+		val pick =
+			ReservationTargetPolicy.pick(
+				candidates,
+				destinationName = DESTINATION,
+				destinationReachableVia = setOf("S1", "S2"),
+				plannedVia = setOf("S1"),
+				tooShortVia = setOf("S1")
+			)
+		assertThat(pick, name = "waits for the busy usable reaching track S2").isNull()
+
+		val input = observation(candidates, reachable = setOf("S1", "S2"), planned = setOf("S1"), tooShort = setOf("S1"))
+		assertThat(ReservationTargetPolicy.isHoldingOutForReachingTrack(input), name = "holds out for S2").isTrue()
 	}
 
 	@Test

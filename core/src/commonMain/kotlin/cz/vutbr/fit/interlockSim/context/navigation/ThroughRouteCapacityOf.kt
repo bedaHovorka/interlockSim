@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException
 import cz.vutbr.fit.interlockSim.ports.RoutePair
 import cz.vutbr.fit.interlockSim.ports.StationTrackLength
 import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
@@ -36,6 +37,7 @@ fun throughRouteCapacityOf(
 	val platformTracks = Station.from(environment).platformTracks
 	val stationTracks =
 		platformTracks.map { StationTrackLength(it.name, it.usableLengthMetres, it.name !in noPlatformStationTracks) }
+	val navigator = environment.getRoutingServices().getTopologyNavigator()
 	val legal = SwitchLegalPairs(environment)
 	val finder = environment.getRouteFinder()
 	val inOuts = environment.getInOuts().toList()
@@ -45,6 +47,19 @@ fun throughRouteCapacityOf(
 			.associate { (from, to) ->
 				val reached =
 					if (legal.accepts(from, to)) {
+						// Fail fast on an over-budget pair (issue #1640 review round; issue #1466 owner ruling O8): the
+						// finder would otherwise answer the empty list of an inconclusive search and the pair would be
+						// published as a definite 0/0. The probe warms the same cache entry the finder reads.
+						when (val search = navigator.routeSearch(from.staticRef, to.staticRef, DEFAULT_MAX_PATH_DEPTH)) {
+							is RouteSearch.Completed -> Unit
+							is RouteSearch.BudgetExceeded ->
+								throw RouteSearchBudgetExceededException(
+									start = from.name,
+									target = to.name,
+									nodeBudget = search.nodeBudget,
+									expandedNodes = search.expandedNodes
+								)
+						}
 						val routes = finder.findRoutes(from.staticRef, to.staticRef, environment, maxRoutes = Int.MAX_VALUE)
 						platformTracks
 							.filter { track ->
