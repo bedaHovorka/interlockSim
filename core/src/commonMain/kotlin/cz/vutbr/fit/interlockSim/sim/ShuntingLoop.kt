@@ -1087,6 +1087,7 @@ class ShuntingLoop(
 				hardBoundSeconds = StallDeferral.hardBoundFor(longestPlannedDwellSeconds),
 				trains = { approwedTrains },
 				held = { holdEvaluator?.isHeld(it) == true },
+				inputs = { latestObservation.innerBlockInputs + latestObservation.outerBlockInputs },
 				targetQuery = reservationTargetQuery,
 				navigator = routing.getTopologyNavigator(),
 				registry = registry

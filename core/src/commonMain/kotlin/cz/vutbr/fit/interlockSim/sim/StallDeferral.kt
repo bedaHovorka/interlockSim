@@ -44,15 +44,18 @@ internal interface StallDeferral {
 		/**
 		 * Whether a train progresses on its own (Issue #1675, traffic-simulation-expert ruling): it needs nothing
 		 * from another train or from the dispatcher to move on. That is a train in its planned or commanded dwell
-		 * ([dwelling]) or a running train (no [stand]); never a [held] train (a hold ends only by a dispatcher
-		 * command, ADR part 2 §2.5) and never a [terminated] one.
+		 * ([dwelling]) or a running train: no [stand] mark and [moving] (a positive velocity). A train that stands
+		 * without a mark (a stop no [FrontStand] names, such as a mid-block standstill, or an approved train still
+		 * waiting for its entry) does not progress (kotlin-tech-lead review of #1680). Never a [held] train (a hold
+		 * ends only by a dispatcher command, ADR part 2 §2.5) and never a [terminated] one.
 		 */
 		fun progresses(
 			stand: FrontStand?,
+			moving: Boolean,
 			dwelling: Boolean,
 			held: Boolean,
 			terminated: Boolean
-		): Boolean = !terminated && !held && (dwelling || stand == null)
+		): Boolean = !terminated && !held && (dwelling || (stand == null && moving))
 	}
 }
 

@@ -49,7 +49,9 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 		arrivals: PlannedArrivals,
 		deferral: Boolean,
 		endTime: Long = LATE_BUNCHED_HORIZON,
-		stallFirstTrain: Boolean = false
+		stallFirstTrain: Boolean = false,
+		longestDwell: Double = LateAndBunched.LEVEL.longestPlannedDwellSeconds,
+		holdEveryTrainNotInAPathWait: Boolean = false
 	): Run {
 		val ctx: DefaultSimulationContext =
 			CommonTestFixtures.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get()).tracked()
@@ -59,11 +61,29 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 		val nav = if (stallFirstTrain) FirstTrainOwnershipConflict(realNav).navigation else realNav
 		val env = NavigationDecoratingContext(ctx, nav) { errors += it.message.orEmpty() }
 		val loop = ShuntingLoop(env, endTime, plannedArrivals = arrivals)
-		if (deferral) loop.installStallDeferral(LateAndBunched.LEVEL.longestPlannedDwellSeconds)
+		if (deferral) loop.installStallDeferral(longestDwell)
 		wireSynchronousDispatcher(env, loop)
+		if (holdEveryTrainNotInAPathWait) loop.holdEvaluator = HoldEveryTrainNotInAPathWait(loop)
 		ctx.setMainProcess(loop)
 		ctx.run()
 		return Run(ctx.lastRunEndTime, errors)
+	}
+
+	/**
+	 * A hold table that reports every approved train as held unless its front waits for a path: every train that could
+	 * back a wait is held, while no waiter's own stall horizon is skipped.
+	 */
+	private class HoldEveryTrainNotInAPathWait(
+		private val loop: ShuntingLoop
+	) : TrainHoldEvaluator {
+		override fun evaluateHolds() = Unit
+
+		override fun hasHeldTrainWithoutRoute(): Boolean = false
+
+		override fun isHeld(trainId: String): Boolean =
+			loop.getApprovedTrains().any { it.name == trainId && it.frontStand != FrontStand.PATH_WAIT }
+
+		override fun holdEndedAt(trainId: String): Double? = null
 	}
 
 	private fun lateAndBunched(seed: Long) = PlannedArrivals { PlannedEntries.ofLateAndBunched(LateAndBunched(seed)) }
@@ -91,6 +111,25 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 	}
 
 	@Test
+	fun `a deferred wait still backed at the hard bound stops there and names the bound`() {
+		val run = run(lateAndBunched(20L), deferral = true, longestDwell = SHORT_DWELL)
+
+		val message = run.errors.single()
+		assertThat(message, name = "error stop").contains("after $SHORT_BOUND s of waiting")
+		assertThat(message, name = "error stop")
+			.contains("The trains ahead still progressed, but the wait passed the bound of $SHORT_BOUND s.")
+	}
+
+	@Test
+	fun `a wait whose only backers are held stops at 180 s as without the deferral`() {
+		val plain = run(lateAndBunched(20L), deferral = false)
+		val held = run(lateAndBunched(20L), deferral = true, holdEveryTrainNotInAPathWait = true)
+
+		assertThat(held.errors.single(), name = "error stop").contains("after 180 s of waiting")
+		assertThat(held.endTime, name = "stop second").isEqualTo(plain.endTime)
+	}
+
+	@Test
 	fun `a wait whose trains ahead stop progressing ends the run and names the wait-for cycle`() {
 		val run = run(lateAndBunched(13L), deferral = true)
 
@@ -115,6 +154,10 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 	private companion object {
 		const val LATE_BUNCHED_HORIZON = 7200L
 		const val PEAK_HORIZON = 5400L
+
+		/** A longest dwell that puts the hard bound at the first 60 s re-check: 180 s + 60 s. */
+		const val SHORT_DWELL = 60.0
+		const val SHORT_BOUND = 240
 
 		/** The wait length of a stall stop message. */
 		val WAITED = Regex("after (\\d+) s of waiting")

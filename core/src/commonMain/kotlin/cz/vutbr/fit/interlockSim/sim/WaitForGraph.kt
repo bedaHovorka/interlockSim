@@ -118,11 +118,12 @@ internal class WaitForGraph {
 		held: Set<String> = emptySet()
 	): Map<String, String> {
 		val backers: Map<String, String> = progressing.filter { it !in held }.associateWith { it }
+		val alternativesOf: Map<String, List<Set<String>>> = routes
 		var backed: Map<String, String> = emptyMap()
 		do {
 			val known = backed
 			val round =
-				routes.filterKeys { it !in known && it !in held }.mapNotNull { (waiter, alternatives) ->
+				alternativesOf.filterKeys { it !in known && it !in held }.mapNotNull { (waiter, alternatives) ->
 					alternatives
 						.firstOrNull { route -> route.isNotEmpty() && route.all { it in backers || it in known } }
 						?.let { route -> waiter to route.first().let { backers[it] ?: known.getValue(it) } }

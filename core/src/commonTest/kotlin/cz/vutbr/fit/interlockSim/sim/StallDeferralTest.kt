@@ -96,11 +96,11 @@ class StallDeferralTest {
 	@Test
 	fun runningOrDwellingTrainProgressesOnItsOwn() {
 		assertThat(
-			StallDeferral.progresses(stand = null, dwelling = false, held = false, terminated = false),
+			StallDeferral.progresses(stand = null, moving = true, dwelling = false, held = false, terminated = false),
 			name = "running"
 		).isEqualTo(true)
 		assertThat(
-			StallDeferral.progresses(stand = FrontStand.PATH_WAIT, dwelling = true, held = false, terminated = false),
+			StallDeferral.progresses(FrontStand.PATH_WAIT, moving = false, dwelling = true, held = false, terminated = false),
 			name = "dwelling (a dwell outranks a stand flag)"
 		).isEqualTo(true)
 	}
@@ -108,13 +108,21 @@ class StallDeferralTest {
 	@Test
 	fun standingHeldOrTerminatedTrainDoesNotProgress() {
 		for (stand in FrontStand.entries) {
-			assertThat(StallDeferral.progresses(stand, dwelling = false, held = false, terminated = false), name = "$stand")
-				.isEqualTo(false)
+			val progresses = StallDeferral.progresses(stand, moving = true, dwelling = false, held = false, terminated = false)
+			assertThat(progresses, name = "$stand").isEqualTo(false)
 		}
-		assertThat(StallDeferral.progresses(stand = null, dwelling = true, held = true, terminated = false), name = "held")
+		assertThat(StallDeferral.progresses(null, moving = true, dwelling = true, held = true, terminated = false), "held")
 			.isEqualTo(false)
-		assertThat(StallDeferral.progresses(stand = null, dwelling = false, held = false, terminated = true), name = "gone")
+		assertThat(StallDeferral.progresses(null, moving = true, dwelling = false, held = false, terminated = true), "gone")
 			.isEqualTo(false)
+	}
+
+	@Test
+	fun standingTrainWithoutAStandMarkDoesNotProgress() {
+		assertThat(
+			StallDeferral.progresses(stand = null, moving = false, dwelling = false, held = false, terminated = false),
+			name = "stands with no mark (an unmarked stop, e.g. a mid-block standstill)"
+		).isEqualTo(false)
 	}
 
 	private companion object {
