@@ -18,7 +18,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.testutil.CLOSED_OLLAMA_ENDPOINT
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
@@ -43,7 +45,10 @@ import java.util.concurrent.TimeUnit
  * - the same two for the 16-train level of Issue #1643 (`prahaHlavniNadraziLevel16`, `prahaHlavniNadraziLevel16AI`).
  *
  * R51: no live model may drive the peak. The Ollama endpoint of this test's Koin module is a closed local port, so the
- * LLM run never reaches a model, whatever `OLLAMA_BASE_URL` the machine sets.
+ * LLM run never reaches a model, whatever `OLLAMA_BASE_URL` the machine sets. The binding goes into
+ * [getOverrideModule] (the last module of the Koin list), because a binding inside the test module itself loses the
+ * load order to `dispatcherAgentModule`'s duplicate (`closedOllamaEndpointModule`'s KDoc);
+ * [runAndRead] asserts the resolved endpoint before every run.
  */
 @Tag("integration-test")
 @DisplayName("Praha peak arms (#1590): the control run ends naturally, the LLM run records its end")
@@ -54,16 +59,12 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 
 		/** A short horizon for the LLM run: only its recorded end cause is asserted. */
 		const val SHORT_HORIZON = "60"
-
-		/** A closed local port: no model answers there (R51). */
-		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"
 	}
 
-	override fun getTestModule(): Module =
-		module {
-			includes(testModuleFull)
-			single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = CLOSED_OLLAMA_ENDPOINT) }
-		}
+	override fun getTestModule(): Module = module { includes(testModuleFull) }
+
+	/** R51: the closed Ollama port wins over whatever the included modules bind. */
+	override fun getOverrideModule(): Module = closedOllamaEndpointModule
 
 	/** Runs the context [build] makes as `example` mode does, with [runsRoot] as the runs root; returns its run JSON. */
 	private fun runAndRead(
@@ -72,6 +73,9 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		endTime: String,
 		build: () -> DefaultSimulationContext
 	): DispatcherRunSnapshot {
+		// R51 tripwire: no run of this class may reach a live model (Issue #1643 review round).
+		assertThat(get<OllamaExecutorConfig>().ollamaEndpoint, name = "closed ollama endpoint")
+			.isEqualTo(CLOSED_OLLAMA_ENDPOINT)
 		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
 		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
 		try {
