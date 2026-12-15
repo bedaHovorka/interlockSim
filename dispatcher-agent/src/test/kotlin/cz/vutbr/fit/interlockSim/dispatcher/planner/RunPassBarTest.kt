@@ -241,15 +241,15 @@ class RunPassBarTest {
 		/** The constant `trainsExited >= 6` rule the #895 verdicts were read against. */
 		private const val OLD_BAR_895 = 6L
 
-		/** Gate cell of the Decision Hygiene table: the Example column, then Runs, Passing, Gate. */
-		private const val GATE_COLUMN = 14
+		/** Gate cell of the Decision Hygiene table: the Example column, the Profile cell, then Runs, Passing, Gate. */
+		private const val GATE_COLUMN = 15
 
 		/** Gate cell of the Arm Comparison table: Arm, Runs, Passing, Gate. */
 		private const val ARM_GATE_COLUMN = 3
 
-		private const val OWN_EXITS_COLUMN = 23
-		private const val EXIT_BAR_COLUMN = 24
-		private const val OUTCOMES_COLUMNS = 25
+		private const val OWN_EXITS_COLUMN = 24
+		private const val EXIT_BAR_COLUMN = 25
+		private const val OUTCOMES_COLUMNS = 26
 
 		/** Wrong exits cell of the Railway Outcomes table: two columns before Exits by own InOut. */
 		private const val WRONG_EXITS_COLUMN = OWN_EXITS_COLUMN - 2

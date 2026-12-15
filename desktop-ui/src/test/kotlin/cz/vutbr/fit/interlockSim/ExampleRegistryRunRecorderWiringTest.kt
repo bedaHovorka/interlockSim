@@ -18,6 +18,7 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
@@ -200,7 +201,12 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 			release.countDown()
 			val snapshot = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>()).snapshot()
 			assertThat(snapshot.modelProfile, "$factoryMethod first snapshot profile")
-				.isEqualTo(ModelProfileRecord(snapshot.params.model, TEST_MODELFILE_SHA256, numPredict = null))
+				.isEqualTo(
+					// Issue #1587: the measured read joined with the run's declared model profile.
+					context.scope.get<DispatcherModelProfile>().recordOf(
+						ModelProfileRecord(snapshot.params.model, TEST_MODELFILE_SHA256, numPredict = null)
+					)
+				)
 		}
 	}
 
@@ -235,7 +241,13 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 		val snapshot = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>()).snapshot()
 
 		assertThat(snapshot.modelProfile)
-			.isEqualTo(ModelProfileRecord(snapshot.params.model, modelfileSha256 = null, numPredict = null))
+			.isEqualTo(
+				// Issue #1587: joined with the declared profile; an absent read has no profileMatch.
+				context.scope.get<DispatcherModelProfile>().recordOf(
+					ModelProfileRecord(snapshot.params.model, modelfileSha256 = null, numPredict = null)
+				)
+			)
+		assertThat(snapshot.modelProfile?.profileMatch, "not measured").isNull()
 	}
 
 	@Test

@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+import cz.vutbr.fit.interlockSim.command.replay.HeaderMismatch
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
@@ -31,9 +32,16 @@ import java.nio.file.Path
 
 /**
  * The `replay <run.json>` mode (Issue #1482): replays the command stream a run of an LLM example recorded in its run
- * JSON (`commandStream`, since schema 22; the running schema is 24, Issue #1484) with no dispatcher thread and no routing thread, and compares the railway outcome
- * byte for byte. The header is checked against the running build first (the build, the platform and the effective
- * idle bound of [runConfig] included, Issue #1575); a mismatch refuses the replay and nothing is compared.
+ * JSON (`commandStream`, since schema 22; the running schema is `RunRecordJsonWriter.SCHEMA_VERSION`) with no
+ * dispatcher thread and no routing thread, and compares the railway outcome byte for byte.
+ *
+ * The header is checked against the running build first ([ReplayHeader.firstMismatch], Issue #1575); a mismatch
+ * refuses the replay and nothing is compared. The checked idle bound is the recording's one, not the running build's
+ * (ruling F3 of Issue #1587): the replay runs with a stored bound as it stands, a `-D` or profile bound on the
+ * running side does not take part, and only the absence of a stored bound is refused through the header — a stored
+ * one that is not a positive finite number is already refused before [run] builds the running header from it, since
+ * no run could have recorded one.
+ *
  * A recording replays only on the platform and build that made it, and only of a run that reached its end time
  * or ended by the simulation's own rules ([REPLAYABLE_END_CAUSES]).
  * Exit codes: [EXIT_EQUAL], [EXIT_DIFFERENT], [EXIT_REFUSED], [EXIT_FAILED] (Issue #1576), and
@@ -68,8 +76,20 @@ internal class ReplayCommand(
 				is Read.Accepted -> read
 			}
 		val recording = input.recording
+		// Fix round 2 of #1587 (Copilot thread EL): the running header is built from the recorded bound below, so a
+		// stored one that is not a usable idle bound is refused first; the idle bound a run can record is what
+		// IdleWorkWatchdog.boundFor can arm, always positive and finite (its constructor refuses the rest).
+		recording.header.idleBoundSimSeconds
+			?.takeIf { !(it > 0.0 && it.isFinite()) }
+			?.let { return idleBoundRefusal(it) }
 		val running =
-			registry.runningReplayHeaderOf(input.example, recording.header.seed, runConfig)
+			// Issue #1587 (ruling F3): a replay takes the recorded idle bound; a -D or profile bound is ignored on replay.
+			// A recording without one is still refused (the running side then names the configured bound).
+			registry.runningReplayHeaderOf(
+				input.example,
+				recording.header.seed,
+				recording.header.idleBoundSimSeconds ?: effectiveIdleBoundSimSeconds(runConfig)
+			)
 				?: return refused("'${input.example}' is not an LLM example")
 		recording.header.firstMismatch(running)?.let { return Result(it.message, EXIT_REFUSED, ReplayVerdict.Refused(it)) }
 		(earlyEndRefusal(input.endCause, recording) ?: dispatcherModeRefusal(recording))?.let { return refused(it) }
@@ -280,5 +300,23 @@ internal class ReplayCommand(
 			if (ReplayHeader.isPinnedBuild(build)) verdictMessage else "$verdictMessage\n${ReplayHeader.UNPINNED_BUILD_CAVEAT}"
 
 		private fun refused(reason: String): Result = Result("Replay refused: $reason", EXIT_REFUSED)
+
+		/**
+		 * The refusal of a recording whose stored [ReplayHeader.idleBoundSimSeconds] is not a positive finite number
+		 * (fix round 2 of Issue #1587, Copilot thread EL): the replay runs with a stored bound as it stands (ruling
+		 * F3), so the stored value must be a bound a run could have been armed with — and the running build's always is,
+		 * whatever its configured and dwell terms are, which is what the mismatch's running cell says. Same
+		 * [HeaderMismatch] verdict and field shape as every other refusal from a header field
+		 * ([ReplayHeader.firstMismatch]).
+		 */
+		private fun idleBoundRefusal(recorded: Double): Result {
+			val mismatch =
+				HeaderMismatch(
+					ReplayHeader.FIELD_IDLE_BOUND,
+					recorded = recorded.toString(),
+					running = "a positive finite idle bound"
+				)
+			return Result(mismatch.message, EXIT_REFUSED, ReplayVerdict.Refused(mismatch))
+		}
 	}
 }

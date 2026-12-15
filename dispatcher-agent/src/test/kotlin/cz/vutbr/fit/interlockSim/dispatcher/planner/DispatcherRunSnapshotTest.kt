@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the planned stops`() {
+	fun `the current schema version is the one introducing the declared model profile`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
+		// Issue #1587: the declared model profile follows #1590's planned stops.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS + 1)
 		// Issue #1590: the planned stops follow #1484's emergency channel.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL + 1)
@@ -271,15 +274,71 @@ class DispatcherRunSnapshotTest {
 	}
 
 	/**
+	 * Fix round 2 (#1587, reviewer Minor 7): a full record survives the round trip through the writer and the reader
+	 * with every declared value in place — the strip recipe above is not free to lose one.
+	 */
+	@Test
+	fun `serialization round-trips the declared model profile record`() {
+		val profile =
+			ModelProfileRecord(
+				tag = "qwen2.5:7b-capped",
+				modelfileSha256 = "ab".repeat(32),
+				numPredict = 2048,
+				profileId = "qwen25-7b-instruct",
+				think = true,
+				numCtx = 16_384L,
+				toolMode = "INLINED_TOOL_CALLS",
+				maxAgentIterations = 20,
+				expectedP95CycleLatencySeconds = 36.0,
+				idleBoundSimSeconds = 450.0,
+				warningLeadTimeSimSeconds = 45.0,
+				profileMatch = true,
+				profileOverrides = listOf("temperature")
+			)
+		val snap = snapshotWith().copy(modelProfile = profile)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+
+		assertThat(json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded).modelProfile).isEqualTo(profile)
+	}
+
+	/**
+	 * A version 25 file has a model profile record with the measured part only (Issue #1342 wrote it before Issue
+	 * #1587 declared the values): it loads with the declared keys absent — the measured part kept — the same way a
+	 * file before schema 15 has no record at all. The minus-new-keys recipe of `Schema13RunRecordLoadsTest`.
+	 */
+	@Test
+	fun `a version-25 model profile without the declared keys loads with them absent`() {
+		val measured = ModelProfileRecord(tag = "qwen2.5:7b-capped", modelfileSha256 = "ab".repeat(32), numPredict = 2048)
+		val current =
+			json
+				.parseToJsonElement(
+					json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(modelProfile = measured))
+				).jsonObject
+		val legacyProfile = JsonObject(current.getValue("modelProfile").jsonObject - DECLARED_PROFILE_KEYS)
+		val legacy =
+			JsonObject(
+				current +
+					("schemaVersion" to JsonPrimitive(SCHEMA_VERSION_WITH_PLANNED_STOPS)) +
+					("modelProfile" to legacyProfile)
+			)
+
+		val decoded = json.decodeFromJsonElement(DispatcherRunSnapshot.serializer(), legacy)
+
+		assertThat(decoded.schemaVersion, name = "schema").isEqualTo(SCHEMA_VERSION_WITH_PLANNED_STOPS)
+		assertThat(decoded.modelProfile, name = "the measured part kept").isEqualTo(measured)
+	}
+
+	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
 	 * stored shape, with its KDoc history entry. Issue #1572 made the last bump (the refusals at translation);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the planned stops`() {
+	fun `the run JSON schema stays at the version of the declared model profile`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
 	}
 
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */
@@ -751,6 +810,24 @@ class DispatcherRunSnapshotTest {
 
 		/** The owner ruling on #1342's review round added the generation-cut counter. */
 		private const val SCHEMA_VERSION_WITH_GENERATION_CUT: Int = 16
+
+		/** The version the planned stops of #1590 reached, one below the record's declared keys (#1587). */
+		private const val SCHEMA_VERSION_WITH_PLANNED_STOPS: Int = 25
+
+		/** The keys schema 26 (Issue #1587) added to the model profile record; a version 25 record has none of them. */
+		private val DECLARED_PROFILE_KEYS: Set<String> =
+			setOf(
+				"profileId",
+				"think",
+				"numCtx",
+				"toolMode",
+				"maxAgentIterations",
+				"expectedP95CycleLatencySeconds",
+				"idleBoundSimSeconds",
+				"warningLeadTimeSimSeconds",
+				"profileMatch",
+				"profileOverrides"
+			)
 
 		private val json =
 			Json {

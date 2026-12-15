@@ -58,7 +58,7 @@ import java.util.Locale
  * | Author Attribution | [ActionAuthor] × arm |
  * | Skipped NEXT SECTION Offers | per arm, offered hops the LLM left unrequested on fallback-skipping cycles |
  * | Latency | arm × tick period, p50/p95/max and deadline-miss count |
- * | Parameter Sweep | one row per cell: [RunParameters] and example ([ParameterSweepCellKey], Issue #1333) |
+ * | Parameter Sweep | one row per cell: [RunParameters], example and profile ([ParameterSweepCellKey]) |
  *
  * @param store Used to load per-run JSON snapshots for the Gradle task entry point.
  *
@@ -139,10 +139,10 @@ class RunReportAggregator(
 		const val EXIT_BAR_NOT_MEASURED = "exit bar not measured"
 
 		/** Column count of the Parameter Sweep "Decision Hygiene" table (for its separator row). */
-		private const val HYGIENE_TABLE_COLUMNS = 25
+		private const val HYGIENE_TABLE_COLUMNS = 26
 
 		/** Column count of the Parameter Sweep "Railway Outcomes" table (for its separator row). */
-		private const val OUTCOMES_TABLE_COLUMNS = 25
+		private const val OUTCOMES_TABLE_COLUMNS = 26
 
 		/**
 		 * Column headers of the "Arm Comparison" table — the single source for both its header row
@@ -765,6 +765,14 @@ class RunReportAggregator(
 	 * gate's run-count minimum where the pooled row did not. Arm Comparison still pools the examples
 	 * of an arm.
 	 *
+	 * ## Why the model profile is part of the cell (Issue #1587)
+	 *
+	 * The same shape one level down: two runs with equal parameters that declared different model
+	 * profiles never ran one configuration — their `think`, breaker and idle-bound values differ —
+	 * and pooling them reported medians of a configuration that was never run ([ParameterSweepCellKey]).
+	 * A snapshot whose record is absent keys like its parameters alone, so every file before schema
+	 * 15 keeps its old cell, as does one whose record carries the measured part only (before schema 26).
+	 *
 	 * ## Why two tables (Issue #834, SP2c.11, Task 5)
 	 *
 	 * #834's acceptance criterion requires success/invalid-action/no-op/repair-success rate,
@@ -804,7 +812,7 @@ class RunReportAggregator(
 		sb.appendLine("## Parameter Sweep")
 		sb.appendLine()
 		sb.appendLine(
-			"> One row per distinct parameter cell and example. `Runs`/`Passing`/`Gate` are that cell's own."
+			"> One row per distinct parameter cell, example and model profile. `Runs`/`Passing`/`Gate` are that cell's own."
 		)
 		sb.appendLine()
 
@@ -819,8 +827,9 @@ class RunReportAggregator(
 
 	/**
 	 * The Parameter Sweep cells of [reports], ranked: every arm's runs grouped by
-	 * [ParameterSweepCellKey] (Issue #1333) and each group aggregated alone, ordered by summed
-	 * [RailwayOutcome.trainsExited] descending (unmeasured last), then by parameters and example.
+	 * [ParameterSweepCellKey] (Issue #1333, the model profile of #1587 among its fields) and each
+	 * group aggregated alone, ordered by summed [RailwayOutcome.trainsExited] descending (unmeasured
+	 * last), then by parameters, example and profile.
 	 *
 	 * An arm with no snapshots still yields a placeholder cell: [aggregate] fills its `params` with
 	 * the default RunParameters (rule-based arm, unset seed), its example is unnamed and its railway
@@ -832,7 +841,13 @@ class RunReportAggregator(
 		reports
 			.flatMap { report ->
 				if (report.snapshots.isEmpty()) {
-					listOf(ParameterSweepCell(ParameterSweepCellKey(report.params, null), report, RailwayOutcome.UNMEASURED))
+					listOf(
+						ParameterSweepCell(
+							ParameterSweepCellKey(report.params, null),
+							report,
+							RailwayOutcome.UNMEASURED
+						)
+					)
 				} else {
 					report.snapshots
 						.groupBy(ParameterSweepCellKey::of)
@@ -844,6 +859,8 @@ class RunReportAggregator(
 				compareByDescending<ParameterSweepCell> { it.outcome.trainsExited ?: Long.MIN_VALUE }
 					.thenBy { it.key.params.toString() }
 					.thenBy(nullsLast()) { it.key.example }
+					.thenBy(nullsLast()) { it.key.profileId }
+					.thenBy { it.key.profileOverrides.joinToString(",") }
 			)
 
 	private fun appendHygieneTable(
@@ -854,7 +871,7 @@ class RunReportAggregator(
 		sb.appendLine()
 		sb.appendLine(
 			"| Arm | Model | Temperature | Tick ms | historyN | maxActions | Seed | Timeout s | Prompt Variant | " +
-				"Breaker Threshold | Breaker Cooldown s | Example | " +
+				"Breaker Threshold | Breaker Cooldown s | Example | Profile | " +
 				"Runs | Passing | Gate | LLM Success | Invalid-action rate | No-op rate | " +
 				"Repair-success rate † | validAt1 | correctAt1 | p50 latency ms | p95 latency ms | " +
 				"C7 clean | RULE_FALLBACK ticks |"
@@ -896,7 +913,7 @@ class RunReportAggregator(
 		sb.appendLine()
 		sb.appendLine(
 			"| Arm | Model | Temperature | Tick ms | historyN | maxActions | Seed | Timeout s | Prompt Variant | " +
-				"Breaker Threshold | Breaker Cooldown s | Example | " +
+				"Breaker Threshold | Breaker Cooldown s | Example | Profile | " +
 				"Runs | Journeys completed | Trains entered | Trains exited (authoritative) | Max concurrent | " +
 				"Block transitions | Conflicts | Failed reservations | Unresolved at run end | Wrong exits | Cutoff runs | " +
 				"Exits by own InOut | Exit bar (per run) |"
@@ -1105,8 +1122,9 @@ class RunReportAggregator(
 	/**
 	 * Shared cell-identity columns rendered identically, in the same order, in every Parameter
 	 * Sweep table — the join key a reader uses to match a cell's hygiene row to its outcomes and
-	 * performance rows without guessing: the arm, the [RunParameters] and, last, the example
-	 * (Issue #1333), escaped because it is free text (a GUI run can be named after its XML file).
+	 * performance rows without guessing: the arm, the [RunParameters], the example (Issue #1333)
+	 * and the row's model profile ([ParameterSweepCellKey.profileLabel], Issue #1587), escaped
+	 * because they are free text (a GUI run can be named after its XML file).
 	 */
 	private fun paramsRowPrefix(cell: ParameterSweepCell): String {
 		val r = cell.report
@@ -1122,7 +1140,8 @@ class RunReportAggregator(
 			"| ${p.promptVariant} " +
 			"| ${p.circuitBreakerFailureThreshold} " +
 			"| ${p.circuitBreakerCooldownSeconds} " +
-			"| ${mdEscapeCell(cell.key.exampleLabel)} "
+			"| ${mdEscapeCell(cell.key.exampleLabel)} " +
+			"| ${mdEscapeCell(cell.key.profileLabel)} "
 	}
 
 	// ── Statistics helpers ────────────────────────────────────────────────────

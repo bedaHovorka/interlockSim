@@ -240,6 +240,8 @@ internal class SimulationRunWiring(
 		// DefaultSimulationContext implementations created by DefaultSimulationContextFactory.
 		val simContext = runner?.simulationContext
 		val context = simContext as? DefaultSimulationContext
+		// Owner ruling R52 (Issue #1587): the model line, from the start of the run.
+		DispatcherModelLine.bind(dispatcherControlPanel, context)
 		if (context == null) {
 			logger.debug {
 				"Context type ${simContext?.let { it::class.simpleName }} is not DefaultSimulationContext; " +

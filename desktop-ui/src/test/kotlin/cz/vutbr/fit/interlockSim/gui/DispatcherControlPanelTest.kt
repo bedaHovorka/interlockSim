@@ -15,6 +15,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import assertk.fail
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
@@ -283,6 +284,45 @@ class DispatcherControlPanelTest {
 
 			val indicator = findIndicator()
 			assertThat(indicator.foreground.rgb).isEqualTo(java.awt.Color.RED.rgb)
+		}
+	}
+
+	// ── Model-line width (fix round 2 of Issue #1587, Copilot thread EY) ──────
+
+	/**
+	 * The model row is one FlowLayout row of the panel the side dock shows at [SideDock.DOCK_WIDTH] (320 px); a long
+	 * line kept its JLabel's natural width and pushed the row (the panel's widest row) past the dock. HTML-wrapped at
+	 * a width under the dock's, the label stays inside it and takes the extra height of a second line instead.
+	 *
+	 * The long line is the real worst case: a provisional profile whose measured part does not match.
+	 */
+	@Test
+	fun `a long model line wraps inside the dock width instead of widening the row`() {
+		val longLine =
+			DispatcherModelLine.of(
+				checkNotNull(DispatcherModelProfiles.shipped.byId("thinkingcap-qwen-dispatcher")),
+				match = false
+			)
+		SwingUtilities.invokeAndWait {
+			val dockPanel = DispatcherControlPanel()
+			dockPanel.showModel(longLine)
+
+			// The single-line reference: the same text without the wrap, as the label had it before.
+			val reference = JLabel(longLine)
+			val modelLabel =
+				findAllComponents(dockPanel, JLabel::class.java)
+					.firstOrNull { it.text.contains("Model") }
+					?: fail("Component finder: model label not found in DispatcherControlPanel")
+
+			dockPanel.setSize(SideDock.DOCK_WIDTH, dockPanel.preferredSize.height)
+			dockPanel.doLayout()
+
+			assertThat(modelLabel.preferredSize.width <= SideDock.DOCK_WIDTH, name = "label width fits the dock").isTrue()
+			assertThat(
+				modelLabel.preferredSize.height > reference.preferredSize.height,
+				name = "the line takes a second row"
+			).isTrue()
+			assertThat(dockPanel.modelText, name = "the plain line stays readable").isEqualTo(longLine)
 		}
 	}
 }
