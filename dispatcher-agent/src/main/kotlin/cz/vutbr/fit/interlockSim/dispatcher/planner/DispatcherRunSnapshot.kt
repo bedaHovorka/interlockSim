@@ -552,7 +552,8 @@ data class DispatcherRunSnapshot(
 		 * - Version 36 (Issue #1645; provisional, the join of chains X and Y renumbers it), the retry caps:
 		 *   [RailwayOutcome] gained [RailwayOutcome.entryAttemptsByTrain] (the entry attempts each train used, keyed
 		 *   by its run ordinal `T<n>`) and [RailwayOutcome.capHits] (the trains that reached a count bound, with the
-		 *   bound). Both default to `null`, so an older file decodes and reads them as not recorded.
+		 *   bound). Both default to `null`, so an older file decodes and reads them as not recorded; a replay refuses
+		 *   a version 26 recording (`ReplayHeader`, schema mismatch).
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
