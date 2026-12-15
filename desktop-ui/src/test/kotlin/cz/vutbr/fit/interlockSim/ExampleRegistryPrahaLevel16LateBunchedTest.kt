@@ -18,9 +18,11 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -117,17 +119,17 @@ class ExampleRegistryPrahaLevel16LateBunchedTest : KoinTestBase() {
 
 	@Test
 	fun `the AI replay header records the bound of the longest planned dwell of the level`() {
-		val config = get<DispatcherRunConfig>()
-		val header =
-			checkNotNull(
-				get<ExampleRegistry>().runningReplayHeaderOf(
-					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI,
-					0L,
-					config
-				)
-			)
+		// Issue #1587: the live run's bound comes from its declared model profile, plus the planned dwell.
+		val ctx =
+			createExampleContextFromMap(
+				get<ExampleRegistry>().examples,
+				get(),
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI
+			).tracked()
+		val header = checkNotNull(ctx.scope.publishedOrNull<CommandStreamCapture>()) { "no command stream capture" }.header
+		val profile = ctx.scope.get<DispatcherModelProfile>()
 
 		assertThat(header.idleBoundSimSeconds, name = "header idle bound")
-			.isEqualTo(IdleWorkWatchdog.boundFor(config.idleBoundSimSeconds, Level.LEVEL_16.longestPlannedDwellSeconds))
+			.isEqualTo(IdleWorkWatchdog.boundFor(profile.idleBoundSimSeconds, Level.LEVEL_16.longestPlannedDwellSeconds))
 	}
 }

@@ -78,13 +78,11 @@ class IdleBoundPrahaDwellTripwireTest : KoinTestBase() {
 	/** Issue #1642: the late-and-bunched AI example runs the same 16 trains, so it takes the same bound term. */
 	@Test
 	fun `the late-and-bunched AI idle bound covers the longest planned dwell of the level`() {
-		val configured = get<DispatcherRunConfig>().idleBoundSimSeconds
+		val (armed, profileBound) = boundsOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI)
 		val dwell = PrahaPeakTimetable.Level.LEVEL_16.longestPlannedDwellSeconds
 
-		assertThat(
-			boundOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI),
-			name = "prahaHlavniNadraziLevel16LateBunchedAI idle bound"
-		).isEqualTo(IdleWorkWatchdog.boundFor(configured, dwell))
+		assertThat(armed, name = "prahaHlavniNadraziLevel16LateBunchedAI idle bound")
+			.isEqualTo(IdleWorkWatchdog.boundFor(profileBound, dwell))
 	}
 
 	@Test
