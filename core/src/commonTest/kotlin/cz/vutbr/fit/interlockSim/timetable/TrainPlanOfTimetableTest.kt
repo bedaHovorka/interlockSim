@@ -95,4 +95,27 @@ class TrainPlanOfTimetableTest {
 		assertThat(TrainPlan.EMPTY.noPlatformStationTracks, name = "no-platform tracks").isEmpty()
 		assertThat(TrainPlan.EMPTY.rowOf(1), name = "row of train 1").isNull()
 	}
+
+	/**
+	 * Issue #1644 review: the plan keeps copies of what it is built from, so a caller that retains a mutable map or
+	 * set cannot change plan state behind the holder's back after the init check ran — [TrainPlan.rowOf] keeps the
+	 * row the check validated, and a later mutation can never make a key and its row disagree.
+	 */
+	@Test
+	fun thePlanKeepsCollectionsItsCallerCannotChange() {
+		val source =
+			mutableMapOf(3 to expectedReading(PrahaPeakTimetable.trains[2]), 1 to expectedReading(PrahaPeakTimetable.trains[0]))
+		val noPlatform = mutableSetOf("k9")
+		val plan = TrainPlan(source, noPlatform)
+
+		assertThat(plan.rowOf(1), name = "row before the caller mutates the source")
+			.isEqualTo(expectedReading(PrahaPeakTimetable.trains[0]))
+
+		source.clear()
+		noPlatform.clear()
+
+		assertThat(plan.rowOf(1), name = "row after the caller cleared the source")
+			.isEqualTo(expectedReading(PrahaPeakTimetable.trains[0]))
+		assertThat(plan.noPlatformStationTracks, name = "no-platform set is a copy").isEqualTo(setOf("k9"))
+	}
 }

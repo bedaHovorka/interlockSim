@@ -554,9 +554,11 @@ class ShuntingLoop(
 				train.plannedStop =
 					PlannedStop(entry.number, planned, entry.minimumDwellSeconds, entry.plannedDepartureSecond, stationTracks)
 			}
+			// The name -> number map is published before the entry, so a reader that pairs getPlannedEntryLog()
+			// with plannedTrainNumberOf is never halfway behind: the map never misses a queued train.
+			plannedTrainNumbers = plannedTrainNumbers + (train.name to entry.number)
 			plannedEntryLog +=
 				EnteredPlannedTrain(entry.number, train.name, train.timetableOriginName, train.timetableDestinationName, time())
-			plannedTrainNumbers = plannedTrainNumbers + (train.name to entry.number)
 			placeTrain(train)
 			trains.add(train)
 		}

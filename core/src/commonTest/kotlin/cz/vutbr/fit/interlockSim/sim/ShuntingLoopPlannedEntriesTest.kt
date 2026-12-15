@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.sim
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
@@ -162,6 +163,22 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 			ShuntingLoop(ctx, END_TIME, plannedArrivals = PlannedArrivals { emptyList() }).usesPlannedArrivals,
 			name = "loop with planned arrivals"
 		).isTrue()
+	}
+
+	/**
+	 * Issue #1644: on a real generator run the loop queues its trains through the generator, so every train name the
+	 * loop actually moved looks up nothing in the plan map (`TrainPlanHolder.rowOf` finds no row for any of them,
+	 * either — the holder reads the same map through the loop).
+	 */
+	@Test
+	fun aGeneratorRunMovesTrainsThePlanLookupNeverFinds() {
+		val loop = runShuntingLoop(newContext(), END_TIME, wireDispatcher = { _, _ -> })
+		val names = loop.getAllBlockTransitions().keys.toList()
+
+		assertThat(names, name = "trains the generator moved").isNotEmpty()
+		names.forEach { name ->
+			assertThat(loop.plannedTrainNumberOf(name), name = "plan row of $name").isNull()
+		}
 	}
 
 	@Test

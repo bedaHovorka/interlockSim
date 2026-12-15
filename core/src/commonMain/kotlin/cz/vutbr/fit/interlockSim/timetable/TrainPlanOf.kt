@@ -22,11 +22,13 @@ import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable.PlannedTrain
  *
  * Called at wiring, once per context, before `run()`; the plan is then passed on as a value.
  */
-fun trainPlanOf(trains: List<PlannedTrain>): TrainPlan =
-	TrainPlan(
+fun trainPlanOf(trains: List<PlannedTrain>): TrainPlan {
+	require(trains.map { it.number }.distinct().size == trains.size) { "Planned train numbers must be unique" }
+	return TrainPlan(
 		trains.sortedBy { it.number }.associate { it.number to it.toReading() },
 		PrahaPeakTimetable.NO_PLATFORM_STATION_TRACKS
 	)
+}
 
 private fun PlannedTrain.toReading(): PlannedTrainReading =
 	PlannedTrainReading(
