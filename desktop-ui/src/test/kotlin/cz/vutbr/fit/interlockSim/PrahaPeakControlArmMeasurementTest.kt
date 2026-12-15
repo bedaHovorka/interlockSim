@@ -230,19 +230,21 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		return numbers.entries.associate { (id, number) -> number to (admitted[id] to exited[id]) }
 	}
 
-	@Suppress("LongMethod")
 	private fun lateBunchedReport(
 		late: List<Measured>,
 		normal: List<Measured>,
 		reference: Measured
-	): String =
+	): String {
+		val draws = SEEDS.associateWith { LateAndBunched(it).draw() }
+		return drawsTable(draws) + sideBySideTable(late, normal) + delayTable(late, reference, draws)
+	}
+
+	private fun drawsTable(draws: Map<Long, LateAndBunched.Draw>): String =
 		buildString {
-			val trains = PrahaPeakTimetable.Level.LEVEL_16.trains
 			appendLine("## Draws per seed (Issue #1642, option B)")
 			appendLine()
 			appendLine("| seed | bunch (InOut: trains, added s) | late group (train: s) | long-late (train: s) |")
 			appendLine("|---|---|---|---|")
-			val draws = SEEDS.associateWith { LateAndBunched(it).draw() }
 			for ((seed, draw) in draws) {
 				val bunch =
 					draw.bunch?.let { "${it.entry}: ${it.trainNumbers.joinToString(",")} (+${it.addedSeconds.joinToString(",")})" }
@@ -253,6 +255,13 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			appendLine()
 			appendLine("Seeds with no valid bunch: ${draws.count { it.value.bunch == null }} of ${draws.size}")
 			appendLine()
+		}
+
+	private fun sideBySideTable(
+		late: List<Measured>,
+		normal: List<Measured>
+	): String =
+		buildString {
 			appendLine("## Side by side with the normal range of the level (same seeds, $LATE_BUNCHED_HORIZON s)")
 			appendLine()
 			appendLine(
@@ -265,6 +274,14 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 				appendLine("| ${SEEDS[i]} | ${sideBySideCells(l)} | ${sideBySideCells(n)} |")
 			}
 			appendLine()
+		}
+
+	private fun delayTable(
+		late: List<Measured>,
+		reference: Measured,
+		draws: Map<Long, LateAndBunched.Draw>
+	): String =
+		buildString {
 			appendLine("## Delay figures per train")
 			appendLine()
 			appendLine(
@@ -274,6 +291,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 					"exit second of the same train in the no-disturbance run at $LATE_BUNCHED_HORIZON s."
 			)
 			appendLine()
+			val trains = PrahaPeakTimetable.Level.LEVEL_16.trains
 			val referenceTimes = timesOf(reference)
 			val summary = mutableListOf<String>()
 			appendLine("| seed | train | drawn s | entry s | knock-on s | admitted s | exit s |")
