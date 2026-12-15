@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ParameterSweepCellKey
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.exceptions.PathSeparatorChangeException
 import cz.vutbr.fit.interlockSim.exceptions.TrackOperationException
@@ -549,7 +550,8 @@ class AiSweepDriverTest {
 				.filter { it.startsWith("| ${DispatcherArm.LLM_TOOL_CALLING} ") }
 		assertThat(hygieneRows).hasSize(2)
 		for (example in examples) {
-			assertThat(hygieneRows.single { it.contains("| $example | ") }, example).contains("| $example | 2 | ")
+			assertThat(hygieneRows.single { it.contains("| $example | ") }, example)
+				.contains("| $example | ${ParameterSweepCellKey.UNRECORDED} | 2 | ")
 		}
 		assertThat(report).contains("| ${DispatcherArm.LLM_TOOL_CALLING} | 4 |")
 	}

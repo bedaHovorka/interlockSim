@@ -12,7 +12,10 @@ package cz.vutbr.fit.interlockSim
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
@@ -25,88 +28,100 @@ import org.junit.jupiter.api.Test
  * Unit tests for [ExampleRegistry.llmRunParameters] (Issue #834, SP2c.11), the LLM arm's real
  * `RunParameters`-recording site (`createShuntingLoopAIExample`/`createShuntingLoopAIGuiExample`).
  *
- * Constructs [OllamaExecutorConfig]/[DispatcherRunConfig] directly rather than through Koin —
- * both are plain data classes, so the exact mapping the LLM examples wire in
- * [ExampleRegistry.createShuntingLoopAIExample] can be exercised without a live simulation
- * context or Ollama.
+ * Since Issue #1587 the model-dependent values come from the run's declared [DispatcherModelProfile];
+ * `tickPeriodMs` and `historyN` stay values of [DispatcherRunConfig]. Both are plain data classes, so
+ * the exact mapping the LLM examples wire can be exercised without a live simulation context or Ollama.
  *
  * @since Issue #834 (SP2c.11 — inferenceTimeoutSeconds/promptVariant threading)
  */
-@DisplayName("SP2c.11 — ExampleRegistry.llmRunParameters: inferenceTimeoutSeconds threading (#834)")
+@DisplayName("ExampleRegistry.llmRunParameters records the declared model profile (#834, #1587)")
 class ExampleRegistryLlmRunParametersTest {
 	private val registry = ExampleRegistry()
+	private val defaultProfile = checkNotNull(DispatcherModelProfiles.shipped.byTag(DEFAULT_TAG))
 
 	@Test
-	@DisplayName("inferenceTimeoutSeconds is carried through from DispatcherRunConfig")
-	fun carriesInferenceTimeoutFromRunConfig() {
-		val params =
-			registry.llmRunParameters(
-				OllamaExecutorConfig(),
-				DispatcherRunConfig(inferenceTimeoutSeconds = 90L)
-			)
+	@DisplayName("inferenceTimeoutSeconds is carried through from the profile")
+	fun carriesInferenceTimeoutFromProfile() {
+		val params = registry.llmRunParameters(defaultProfile.copy(inferenceTimeoutSeconds = 90L), DispatcherRunConfig())
 
 		assertThat(params.inferenceTimeoutSeconds).isEqualTo(90L)
 	}
 
 	/**
-	 * Issue #1058: the breaker knobs are part of the run's identity the same way
-	 * [ExampleRegistry.llmRunParameters]' other copied fields are — a run whose breaker opened
-	 * after 2 failures is a different experiment from one that opened after 8, and a report
-	 * must be able to tell them apart from the run JSON alone.
+	 * Issue #1058: the breaker knobs are part of the run's identity — a run whose breaker opened
+	 * after 2 failures is a different experiment from one that opened after 8.
 	 */
 	@Test
-	@DisplayName("circuit-breaker knobs are carried through from DispatcherRunConfig (#1058)")
-	fun carriesCircuitBreakerKnobsFromRunConfig() {
+	@DisplayName("circuit-breaker knobs are carried through from the profile (#1058)")
+	fun carriesCircuitBreakerKnobsFromProfile() {
 		val params =
 			registry.llmRunParameters(
-				OllamaExecutorConfig(),
-				DispatcherRunConfig(
-					circuitBreakerFailureThreshold = 5,
-					circuitBreakerCooldownSeconds = 120.0
-				)
+				defaultProfile.copy(circuitBreakerFailureThreshold = 5, circuitBreakerCooldownSeconds = 120.0),
+				DispatcherRunConfig()
 			)
 
 		assertThat(params.circuitBreakerFailureThreshold).isEqualTo(5)
 		assertThat(params.circuitBreakerCooldownSeconds).isEqualTo(120.0)
 	}
 
-	/**
-	 * Task 11 (#834) replaced the untracked-variant placeholder with the real seam: an LLM run
-	 * now records the name of the [PromptVariant] its `KoogAgentFactory` was actually built
-	 * with. An unconfigured run gets [PromptVariant.DEFAULT], which is BASELINE — so the JSON
-	 * says "this run used the baseline prompt" rather than "a prompt was used, unknown which".
-	 */
 	@Test
-	@DisplayName("promptVariant records the run config's variant, not the untracked-variant sentinel")
-	fun promptVariantRecordsTheConfiguredVariant() {
-		val params = registry.llmRunParameters(OllamaExecutorConfig(), DispatcherRunConfig())
+	@DisplayName("the default profile records its REVISED prompt, not the untracked-variant sentinel")
+	fun promptVariantRecordsTheProfileVariant() {
+		val params = registry.llmRunParameters(defaultProfile, DispatcherRunConfig())
 
-		assertThat(params.promptVariant).isEqualTo(PromptVariant.DEFAULT.name)
+		assertThat(params.promptVariant).isEqualTo(PromptVariant.REVISED.name)
 		assertThat(params.promptVariant).isNotEqualTo(RunParameters.DEFAULT_PROMPT_VARIANT)
 	}
 
 	@Test
-	@DisplayName("a non-default promptVariant is carried through from DispatcherRunConfig")
-	fun carriesNonDefaultPromptVariantFromRunConfig() {
-		val params =
-			registry.llmRunParameters(
-				OllamaExecutorConfig(),
-				DispatcherRunConfig(promptVariant = PromptVariant.REVISED)
+	@DisplayName("a profile whose every value differs is seen in the recorded parameters")
+	fun everyProfileValueReachesTheRunParameters() {
+		val profile =
+			DispatcherModelProfile(
+				id = "other",
+				tag = "other:1",
+				derivedTag = "other-capped:1",
+				expectedModelfileSha256 = "abc",
+				expectedNumPredict = 1000,
+				think = false,
+				numCtx = 8192L,
+				temperature = 0.6f,
+				toolMode = ToolMode.INLINED_TOOL_CALLS,
+				promptVariant = PromptVariant.REVISED_STRUCTURAL,
+				inferenceTimeoutSeconds = 45L,
+				maxAgentIterations = 9,
+				maxActionsPerTick = 2,
+				circuitBreakerFailureThreshold = 5,
+				circuitBreakerCooldownSeconds = 90.0,
+				expectedP95CycleLatencySeconds = 12.0,
+				idleBoundSimSeconds = 222.0,
+				warningLeadTimeSimSeconds = 33.0
 			)
 
-		assertThat(params.promptVariant).isEqualTo("REVISED")
+		val params = registry.llmRunParameters(profile, DispatcherRunConfig(tickPeriodMs = 250L, historyN = 5))
+
+		assertThat(params)
+			.isEqualTo(
+				RunParameters(
+					tickPeriodMs = 250L,
+					historyN = 5,
+					temperature = 0.6f.toDouble(),
+					maxActionsPerTick = 2,
+					model = "other-capped:1",
+					seed = null,
+					inferenceTimeoutSeconds = 45L,
+					promptVariant = "REVISED_STRUCTURAL",
+					circuitBreakerFailureThreshold = 5,
+					circuitBreakerCooldownSeconds = 90.0
+				)
+			)
 	}
 
 	/**
 	 * Agreement with [SweepCell.runParameters]: an LLM cell's abort snapshot must match what the
 	 * live LLM example would record for the equivalent settings, or an aborted sweep run groups
-	 * into a different report cell than its completed siblings.
-	 *
-	 * The live path is built from [DispatcherRunConfig.fromProperties] + [OllamaExecutorConfig.default]
-	 * (the same file-tier resolution the abort path now uses for an omitted axis, review finding #7,
-	 * Issue #834), with the cell's pinned axes applied as overrides. Building the live path from code
-	 * defaults instead would only agree on the one configuration where the committed file happens to
-	 * equal the code constants — exactly the blind spot the previous test had.
+	 * into a different report cell than its completed siblings. The live path is the forked child's
+	 * own resolution: the shipped profiles under exactly the cell's `-D` flags.
 	 */
 	@Test
 	@DisplayName("SweepCell.runParameters() agrees with the live LLM path for an equivalent cell")
@@ -114,7 +129,7 @@ class ExampleRegistryLlmRunParametersTest {
 		val cell =
 			SweepCell(
 				example = ExampleNames.SHUNTING_LOOP_AI,
-				model = "qwen2.5:7b-instruct",
+				model = DEFAULT_TAG,
 				temperature = 0.5,
 				tickPeriodMs = 250L,
 				historyN = 5,
@@ -122,34 +137,15 @@ class ExampleRegistryLlmRunParametersTest {
 				inferenceTimeoutSeconds = 90L
 			)
 
-		// The live path is the forked child's own resolution, and the child inherits no parent -D
-		// flags — so for an omitted axis it resolves file > code. fromProperties(properties = { null })
-		// mirrors that; the abort path (SweepCell.runParameters) uses the same call.
-		val baseRunConfig = DispatcherRunConfig.fromProperties(properties = { null })
-
-		val fromAbortPath = cell.runParameters()
-		val fromLivePath =
-			registry.llmRunParameters(
-				OllamaExecutorConfig(modelName = cell.model!!, temperature = cell.temperature!!.toFloat()),
-				DispatcherRunConfig(
-					tickPeriodMs = cell.tickPeriodMs,
-					historyN = cell.historyN,
-					maxActionsPerTick = cell.maxActionsPerTick,
-					inferenceTimeoutSeconds = 90L,
-					promptVariant = baseRunConfig.promptVariant
-				)
-			)
-
-		assertThat(fromAbortPath).isEqualTo(fromLivePath)
+		assertThat(cell.runParameters()).isEqualTo(livePathOf(cell))
+		assertThat(cell.runParameters().inferenceTimeoutSeconds).isEqualTo(90L)
+		assertThat(cell.runParameters().temperature).isEqualTo(0.5f.toDouble())
 	}
 
 	/**
 	 * The omitted-axis case (review finding #7, Issue #834): an LLM cell that pins *none* of
 	 * model/temperature/inferenceTimeoutSeconds/promptVariant must still agree with the live path,
-	 * because both resolve every omitted axis through the same file-tier resolution
-	 * ([DispatcherRunConfig.fromProperties] + [OllamaExecutorConfig.default]). The previous test
-	 * could not detect this — it pinned model and temperature, the only configuration where the old
-	 * hardcoded `""`/`0.0`/`PromptVariant.DEFAULT` abort path coincidentally agreed with the live path.
+	 * because both resolve every omitted axis through the same profile.
 	 */
 	@Test
 	@DisplayName("agreement holds for an LLM cell that omits model, temperature, timeout and promptVariant")
@@ -166,31 +162,26 @@ class ExampleRegistryLlmRunParametersTest {
 				promptVariant = null
 			)
 
-		val baseExecutor = OllamaExecutorConfig.default()
-		// Mirrors the forked child (no parent -D inheritance) — see agreesWithLiveLlmPath above.
-		val baseRunConfig = DispatcherRunConfig.fromProperties(properties = { null })
-
-		val fromAbortPath = cell.runParameters()
-		val fromLivePath =
-			registry.llmRunParameters(
-				OllamaExecutorConfig(modelName = baseExecutor.modelName, temperature = baseExecutor.temperature),
-				DispatcherRunConfig(
-					tickPeriodMs = cell.tickPeriodMs,
-					historyN = cell.historyN,
-					maxActionsPerTick = cell.maxActionsPerTick,
-					inferenceTimeoutSeconds = baseRunConfig.inferenceTimeoutSeconds,
-					promptVariant = baseRunConfig.promptVariant
-				)
-			)
-
-		assertThat(fromAbortPath).isEqualTo(fromLivePath)
+		assertThat(cell.runParameters()).isEqualTo(livePathOf(cell))
+		assertThat(cell.runParameters().promptVariant).isEqualTo(PromptVariant.REVISED.name)
 	}
 
 	@Test
-	@DisplayName("a null (default) inferenceTimeoutSeconds records KoogAgentPlanAdapter's own default")
+	@DisplayName("the default profile records KoogAgentPlanAdapter's own default inference timeout")
 	fun defaultInferenceTimeoutMatchesAdapterDefault() {
-		val params = registry.llmRunParameters(OllamaExecutorConfig(), DispatcherRunConfig())
+		val params = registry.llmRunParameters(defaultProfile, DispatcherRunConfig())
 
 		assertThat(params.inferenceTimeoutSeconds).isEqualTo(KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS)
+	}
+
+	/** What the forked child of [cell] records: its profile from the cell's `-D` flags, its run config's ticks. */
+	private fun livePathOf(cell: SweepCell): RunParameters {
+		val flags = cell.systemProperties(runId = "r", runsRoot = "out")
+		val profile = DispatcherModelProfiles.shipped.resolve(OllamaExecutorConfig.default().modelName, flags::get)
+		return registry.llmRunParameters(profile, DispatcherRunConfig.fromProperties(properties = flags::get))
+	}
+
+	private companion object {
+		const val DEFAULT_TAG = "qwen2.5:7b-instruct"
 	}
 }

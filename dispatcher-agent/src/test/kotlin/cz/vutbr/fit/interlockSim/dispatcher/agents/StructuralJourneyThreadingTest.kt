@@ -20,7 +20,8 @@ import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetCandidate
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.di.dispatcherAgentModule
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -59,14 +60,14 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @DisplayName("Issue #1301 — the structural journey is computed before the run, never in plan()")
 class StructuralJourneyThreadingTest : DispatcherKoinTestBase() {
-	/** The run config the Koin binding reads; set before the factory is resolved. */
-	private var runConfig = DispatcherRunConfig()
+	/** The declared model profile the Koin binding reads (Issue #1587); set before the factory is resolved. */
+	private var profile = checkNotNull(DispatcherModelProfiles.shipped.byTag("qwen2.5:7b-instruct"))
 
 	override fun getTestModules(): List<Module> =
 		listOf(
 			dispatcherAgentModule,
 			commonCoreTestModule,
-			module { single<DispatcherRunConfig> { runConfig } }
+			module { single<DispatcherModelProfile> { profile } }
 		)
 
 	private val vyhybnaJourney = EntryJourney("A", SignalId("zA"), SignalId("doB1"), "B")
@@ -169,7 +170,7 @@ class StructuralJourneyThreadingTest : DispatcherKoinTestBase() {
 	@Test
 	@DisplayName("the Koin KoogAgentFactory binding prepares the journey when the run is REVISED_STRUCTURAL")
 	fun koinBindingPreparesTheJourney() {
-		runConfig = DispatcherRunConfig(promptVariant = PromptVariant.REVISED_STRUCTURAL)
+		profile = profile.copy(promptVariant = PromptVariant.REVISED_STRUCTURAL)
 		loadShuntingLoopContext().use { context ->
 			val factory = context.scope.get<KoogAgentFactory>()
 
@@ -180,7 +181,7 @@ class StructuralJourneyThreadingTest : DispatcherKoinTestBase() {
 	@Test
 	@DisplayName("the Koin KoogAgentFactory binding prepares nothing (no query) for REVISED")
 	fun koinBindingPreparesNothingForRevised() {
-		runConfig = DispatcherRunConfig(promptVariant = PromptVariant.REVISED)
+		profile = profile.copy(promptVariant = PromptVariant.REVISED)
 		loadShuntingLoopContext().use { context ->
 			assertThat(context.scope.get<KoogAgentFactory>().preparedEntryJourney).isNull()
 		}

@@ -26,7 +26,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
  * Nothing in this codebase claims [REVISED] is an improvement on its own — the sweep does. The
  * sweep has now run (#834; evidence restated in docs/GOAL_10_SP2C14_RELIABILITY_REPORT.md §12.1),
  * REVISED ships as the committed default
- * through `dispatcher-defaults.properties` (`interlocksim.dispatcher.promptVariant=REVISED`), and
+ * through the model profile (`dispatcher-model-profiles.properties`, `<profileId>.promptVariant=REVISED`,
+ * Issue #1587), and
  * [DEFAULT] stays [BASELINE] only as the parse-failure safety net, not the shipped default.
  *
  * @since Issue #834 (SP2c.11 — prompt rebuild as a swept parameter)

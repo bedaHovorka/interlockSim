@@ -42,6 +42,13 @@ private val logger = KotlinLogging.logger {}
  *
  * ## Configuration precedence (Issue #834, SP2c.11)
  *
+ * Since Issue #1587 an LLM run takes its model-dependent values ([temperature], [maxActionsPerTick],
+ * [inferenceTimeoutSeconds], [promptVariant], the breaker knobs and [idleBoundSimSeconds]) from its declared
+ * [DispatcherModelProfile] (`-D` > profile > code); the fields stay here for the rule-based arms' run record, whose
+ * committed-file tier no longer carries them, so they resolve `-D` > code. [model] keeps its committed key
+ * ([DispatcherDefaultsResource]): `-D` picks a model over the committed one, and whichever tag results names the
+ * profile the run resolves ([DispatcherModelProfiles.resolve]).
+ *
  * [tickPeriodMs], [historyN], [maxActionsPerTick], [inferenceTimeoutSeconds] and [promptVariant]
  * each resolve in this order:
  *
@@ -60,11 +67,11 @@ private val logger = KotlinLogging.logger {}
  * failure handling, and [parseOrDefault] for the shared value-level handling).
  *
  * [model] and [temperature] deliberately do **not** gain this file tier here: they are `null`
- * unless a `-D` flag names them, and their file-backed code-fallback resolution lives in
- * [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig.default] instead (wired
- * together in `DispatcherAgentModule`'s `runConfig.model ?: base.modelName` override). Reading the
- * same file from two places for the same key would be a second, competing source of the same
- * value; routing both through the single `default()` call keeps there being exactly one.
+ * unless a `-D` flag names them. A `-D` [model] names the tag whose profile resolves
+ * ([DispatcherModelProfiles.resolve]; the file-tier fallback tag is the `model` that
+ * [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig.default] reads, one source per
+ * key), and the [temperature] is not live anywhere — an LLM run's is its profile's, and reaching it
+ * through this value would be a second, competing source of the profile's.
  *
  * @property model Ollama model tag; `null` keeps [executor.OllamaExecutorConfig]'s default.
  * @property temperature Sampling temperature; `null` keeps the executor default.
@@ -109,8 +116,10 @@ private val logger = KotlinLogging.logger {}
  *   breaker OPEN with no probe, ever.
  * @property idleBoundSimSeconds The idle bound of the run watchdog's idle-work trigger (Issue #1485, trigger 2),
  *   in simulated seconds: a run in which some train has actionable work and no command is carried out for
- *   longer ends as `DISPATCHER_IDLE`. Defaults to [DEFAULT_IDLE_BOUND_SIM_SECONDS]; the #1445 model profile
- *   later replaces it. A non-positive or non-finite value is rejected like any malformed value.
+ *   longer ends as `DISPATCHER_IDLE`. Defaults to [DEFAULT_IDLE_BOUND_SIM_SECONDS]. An LLM run takes its bound
+ *   from its declared model profile ([DispatcherModelProfile], Issue #1587), where the same `-D` flag still wins;
+ *   this value is the running side of a replay header check whose recording carries no bound. A non-positive or
+ *   non-finite value is rejected like any malformed value.
  * @property watchdogEngineLiveness Whether the run watchdog's engine-liveness trigger (Issue #1485, trigger 1) is
  *   armed; the off switch exists for debugger sessions, where a breakpoint freezes simulated time.
  * @property watchdogMargin Factor on the run's pace in trigger 1's budget (ruling R1: 1.5).

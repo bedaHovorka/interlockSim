@@ -21,7 +21,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
@@ -140,7 +140,11 @@ class ArmRouteTableWiringTest : KoinTestBase() {
 	fun `a replay reads the one built table in its routed pipeline and its feeder`() {
 		val header =
 			checkNotNull(
-				get<ExampleRegistry>().runningReplayHeaderOf(ExampleNames.SHUNTING_LOOP_AI, 0L, get<DispatcherRunConfig>())
+				get<ExampleRegistry>().runningReplayHeaderOf(
+					ExampleNames.SHUNTING_LOOP_AI,
+					0L,
+					effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
+				)
 			)
 		val recording =
 			CommandStreamRecording(
