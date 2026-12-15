@@ -78,7 +78,7 @@ Both levels run the Station variant `praha-hlavni-nadrazi-station.xml` and the s
 |---|---|
 | bar | 8 own-InOut exits (half of the fewest, rounded up: ceil(16 / 2)) |
 | horizon | 5400 s |
-| provenance | Issue #1643 on PR #1660 head `f63c6b4b` (branch `goal9b-1643-level-16`) |
+| provenance | Issue #1643 on PR #1667 (branch `goal9b-1643-level-16`), pre-rebase commit `f63c6b4b`; re-measured unchanged by #1675 |
 | run count | 11 (the golden set: no disturbance + normal-range seeds 0-9) |
 | raw figures | 16/16 entered/exited, 0 wrong exits, `NATURAL_COMPLETION` on all 11; cross-check over seeds 0-29: 16 own-InOut exits on all 31 runs |
 
@@ -322,6 +322,9 @@ after each run, and each run's command stream (#1482), so a failed run can be re
 
 `prompt_eval_count` comes from the run JSON, never from a proxy. It is not in the run JSON today; the token-count leaf
 of #1445 (#1637) adds it. **That leaf is a precondition of the campaigns, not of this document.**
+
+The same leaf records the prompt parts it cut per cycle (`promptPartCuts`, the parts `TRAINS` and `OUTCOME_LINES`). A
+run with a `TRAINS` cut hid trains from the model in at least one cycle: it is reported apart, beside the verdict.
 
 No measurement layer stands between the dispatcher and Ollama (`docs/goal9b-demands/SP10-praha-llm-dispatcher.md`,
 "Rule for later campaigns").
