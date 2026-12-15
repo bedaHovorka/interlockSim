@@ -70,20 +70,16 @@ class DispatcherDefaultsResource private constructor(
 		 * (rather than re-deriving it separately in each consumer) so [parse]'s unknown-key filter
 		 * has a single source of truth. Deliberately excludes [DispatcherRunConfig.PROP_RUN_ID] and
 		 * [DispatcherRunConfig.PROP_RUNS_ROOT]: those two are always per-run identifiers/paths, never
-		 * a "default" a committed file could sensibly ship.
+		 * a "default" a committed file could sensibly ship. The model-dependent keys (temperature, action cap,
+		 * inference timeout, prompt variant, breaker, idle bound) are values of the model profile since Issue
+		 * #1587 (`dispatcher-model-profiles.properties`, [DispatcherModelProfiles]): in this file they are
+		 * unrecognized keys.
 		 */
 		val RECOGNIZED_KEYS: Set<String> =
 			setOf(
 				DispatcherRunConfig.PROP_MODEL,
-				DispatcherRunConfig.PROP_TEMPERATURE,
 				DispatcherRunConfig.PROP_TICK_PERIOD_MS,
 				DispatcherRunConfig.PROP_HISTORY_N,
-				DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK,
-				DispatcherRunConfig.PROP_INFERENCE_TIMEOUT_SECONDS,
-				DispatcherRunConfig.PROP_PROMPT_VARIANT,
-				DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
-				DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
-				DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS,
 				DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS,
 				DispatcherRunConfig.PROP_WATCHDOG_MARGIN,
 				DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS,

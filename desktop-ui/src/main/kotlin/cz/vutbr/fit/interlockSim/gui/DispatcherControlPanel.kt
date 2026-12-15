@@ -35,9 +35,12 @@ import javax.swing.JPanel
  * ┌──────────────────────────────┐
  * │ Mode: [AUTO ▼]  ● Active     │
  * │ [Why this route?]            │
+ * │ Model: <tag> - profile <id>  │
  * └──────────────────────────────┘
  * ```
- * Two rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421).
+ * Rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421). The model row (owner ruling
+ * R52, Issue #1587) names the model of an LLM run from its start, HTML-wrapped at [MODEL_TEXT_WIDTH] so its text
+ * cannot push the panel past the dock; see [DispatcherModelLine].
  *
  * **Integration:**
  * - Direct-constructed by [Frame] (one panel per main window); not Koin-injected.
@@ -71,6 +74,19 @@ class DispatcherControlPanel : JPanel() {
 
 	/** "Why this route?" button to display rationale for last decision. */
 	private val whyButton: JButton = JButton("Why this route?")
+
+	/** The model line (R52, Issue #1587): set by [showModel], [DispatcherModelLine.NO_MODEL] until a run names one. */
+	private val modelLabel: JLabel = JLabel(DispatcherModelLine.NO_MODEL)
+
+	/**
+	 * The plain (unwrapped) line of the model row, what [showModel] received: [modelText] reads it, so the label's
+	 * wrapped HTML never leaves [DispatcherModelLine]'s plain line.
+	 */
+	private var shownModelLine: String = DispatcherModelLine.NO_MODEL
+
+	/** The plain text of the model line, for tests and accessibility. */
+	val modelText: String
+		get() = shownModelLine
 
 	/** Holds the last decision's rationale for display on button click. */
 	private var lastDecisionRationale: List<String> = emptyList()
@@ -173,9 +189,36 @@ class DispatcherControlPanel : JPanel() {
 		activeIndicator.foreground = Color.GRAY
 		headerPanel.add(activeIndicator)
 
+		val modelRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4))
+		modelRow.isOpaque = false
+		modelRow.add(modelLabel)
+
 		add(headerPanel)
 		add(buttonRow)
+		add(modelRow)
 	}
+
+	/**
+	 * Shows [line] as the model line (R52, Issue #1587); [DispatcherModelLine] builds it.
+	 *
+	 * The label keeps the row's [FlowLayout] width within the side dock (fix round 2 of Issue #1587): the text is set
+	 * HTML-wrapped at [MODEL_TEXT_WIDTH] points, so a long line takes a second row instead of pushing its
+	 * [SideDock.DOCK_WIDTH]-wide panel wider than the dock, and the tooltip keeps the whole plain line as before.
+	 *
+	 * Must be called from the EDT.
+	 */
+	fun showModel(line: String) {
+		shownModelLine = line
+		modelLabel.text = MODEL_LINE_TAG + htmlEscaped(line) + MODEL_LINE_END
+		modelLabel.toolTipText = line
+	}
+
+	/** Escapes [text] for the label's HTML wrapper: the ampersand and the angle brackets. */
+	private fun htmlEscaped(text: String): String =
+		text
+			.replace("&", "&amp;")
+			.replace("<", "&lt;")
+			.replace(">", "&gt;")
 
 	/**
 	 * Updates the UI to reflect a new effective mode.
@@ -233,5 +276,20 @@ class DispatcherControlPanel : JPanel() {
 	 */
 	fun clearRationale() {
 		lastDecisionRationale = emptyList()
+	}
+
+	companion object {
+		/**
+		 * The width the wrapped model line may take, in pixels: the dock width ([SideDock.DOCK_WIDTH]) minus the
+		 * margins the row's FlowLayout and the label's insets keep between them, so the wrapped line stays within the
+		 * one 320-px row the dock gives the panel (fix round 2 of Issue #1587).
+		 */
+		private const val MODEL_TEXT_WIDTH: Int = SideDock.DOCK_WIDTH - 20
+
+		/** The HTML wrapper of the model line ([showModel]): a fixed-width div, so a long line wraps. */
+		private const val MODEL_LINE_TAG: String = "<html><div style='width:$MODEL_TEXT_WIDTH'>"
+
+		/** The HTML wrapper's end. */
+		private const val MODEL_LINE_END: String = "</div></html>"
 	}
 }

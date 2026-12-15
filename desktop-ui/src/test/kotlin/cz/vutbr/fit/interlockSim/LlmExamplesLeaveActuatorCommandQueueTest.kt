@@ -21,9 +21,11 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
@@ -115,10 +117,27 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		// Issue #1482: the run records its command stream from the same pipeline, with the build's replay header.
 		val capture = checkNotNull(scope.publishedOrNull<CommandStreamCapture>()) { "no command stream capture" }
 		assertThat(capture.pipeline, name = "capture pipeline").isSameInstanceAs(pipeline)
+		// Issue #1587: the live bound is the declared profile's; Issue #1590: plus the traffic's longest planned dwell.
+		val registry = get<ExampleRegistry>()
+		val traffic = checkNotNull(registry.replayTargetOf(exampleName, capture.header.seed)).second
 		assertThat(capture.header, name = "replay header")
 			.isEqualTo(
-				get<ExampleRegistry>().runningReplayHeaderOf(exampleName, capture.header.seed, get<DispatcherRunConfig>())
+				registry.runningReplayHeaderOf(
+					exampleName,
+					capture.header.seed,
+					effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>(), traffic.longestPlannedDwellSeconds)
+				)
 			)
+		// Fix round 2 of #1587 (Copilot thread FI, recommendation): the wiring consumes the profile's knobs — the
+		// breaker of the published LLM planner and the action cap of the per-context SinkHolder are its values.
+		val profile = scope.get<DispatcherModelProfile>()
+		val adapter = checkNotNull(scope.publishedOrNull<MeasuringPlanAdapter>()) { "no LLM planner" }.inner
+		assertThat(adapter.circuitBreaker.field("failureThreshold"), name = "the wired breaker threshold")
+			.isEqualTo(profile.circuitBreakerFailureThreshold)
+		assertThat(adapter.circuitBreaker.field("cooldownSeconds"), name = "the wired breaker cooldown")
+			.isEqualTo(profile.circuitBreakerCooldownSeconds)
+		assertThat(scope.get<SinkHolder>().maxActionsPerTick, name = "the wired action cap")
+			.isEqualTo(profile.maxActionsPerTick)
 	}
 
 	/**
