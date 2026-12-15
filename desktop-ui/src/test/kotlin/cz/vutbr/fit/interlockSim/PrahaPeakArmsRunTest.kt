@@ -191,7 +191,10 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 			runAndRead(runsRoot, example, SHORT_HORIZON) {
 				factory(get(), arrayOf("example", example, SHORT_HORIZON)) as DefaultSimulationContext
 			}
-		println("#1642 level-16 late-and-bunched LLM run without Ollama: end cause ${snapshot.endCause}, ${snapshot.railwayOutcome}")
+		println(
+			"#1642 level-16 late-and-bunched LLM run without Ollama: end cause ${snapshot.endCause}, " +
+				"${snapshot.railwayOutcome}"
+		)
 
 		assertThat(snapshot.example, name = "example").isEqualTo(example)
 		assertThat(snapshot.endCause, name = "end cause").isNotNull()
