@@ -125,7 +125,11 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 		val plain = run(lateAndBunched(20L), deferral = false)
 		val held = run(lateAndBunched(20L), deferral = true, holdEveryTrainNotInAPathWait = true)
 
-		assertThat(held.errors.single(), name = "error stop").contains("after 180 s of waiting")
+		// The deferral is armed and the wait is unbacked at the horizon: the stop carries the wait-for cycle
+		// the graph reports, at the same second the plain (no-deferral) run stopped at.
+		val message = held.errors.single()
+		assertThat(message, name = "error stop").contains("after 180 s of waiting")
+		assertThat(message, name = "error stop").contains("No train ahead can progress: wait-for cycle")
 		assertThat(held.endTime, name = "stop second").isEqualTo(plain.endTime)
 	}
 
