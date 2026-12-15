@@ -27,6 +27,9 @@ const val CLOSED_OLLAMA_ENDPOINT: String = "http://127.0.0.1:9"
  * (`dispatcherAgentModule` binds the config too) wins the load order over a definition the test
  * module binds itself, and only the last list entry takes the type back.
  */
-val closedOllamaEndpointModule: Module = module {
-	single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = CLOSED_OLLAMA_ENDPOINT) }
-}
+val closedOllamaEndpointModule: Module =
+	module {
+		single<OllamaExecutorConfig> {
+			OllamaExecutorConfig(ollamaEndpoint = CLOSED_OLLAMA_ENDPOINT)
+		}
+	}
