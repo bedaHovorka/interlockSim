@@ -157,10 +157,14 @@ object ReservationTargetPolicy {
 
 	/**
 	 * Issue #1655 (traffic-simulation-expert ruling on #1591, section 2): whether [pick] denies now so a train with a
-	 * planned station track ([plannedVia] non-empty) waits for a track from which its own exit is reachable — at
-	 * least one signal candidate is in [destinationReachableVia] and none of them is available. Not when the own exit
-	 * is itself a station-exit candidate (the #1278/#1299 rules decide), and never for a train without a planned
-	 * track, so every other example keeps its pick.
+	 * non-empty [plannedVia] waits for a track from which its own exit is reachable — at least one signal candidate is
+	 * in [destinationReachableVia] and none of them is available. Not when the own exit is itself a station-exit
+	 * candidate (the #1278/#1299 rules decide), and never with an empty [plannedVia], so every other example keeps its
+	 * pick.
+	 *
+	 * The gate is [plannedVia], not the planned track as such: the shell sets it to the planned track's signals that
+	 * are also in [destinationReachableVia] (`ShuntingLoop.plannedViaFor`). A timetabled train whose planned track is
+	 * not a reaching candidate at this input therefore has an empty [plannedVia] and keeps the fixed order (step 4).
 	 */
 	private fun holdsOutForReachingTrack(
 		candidates: List<CandidateTarget>,

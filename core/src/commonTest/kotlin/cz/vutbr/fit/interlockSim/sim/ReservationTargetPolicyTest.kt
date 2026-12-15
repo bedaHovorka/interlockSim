@@ -464,8 +464,27 @@ class ReservationTargetPolicyTest {
 					plannedVia = emptySet()
 				),
 				name = row.label
-			).isEqualTo(ReservationTargetPolicy.pick(row.candidates, DESTINATION, null, row.reachable))
+			).isEqualTo(pickWithoutPlan(row.candidates, row.reachable))
 		}
+	}
+
+	/**
+	 * The pick of the rules before Issue #1590, written out on its own (kotlin-tech-lead review of #1660): the
+	 * available own exit; else, while the own exit is not a station-exit candidate, the first available signal from
+	 * which it is reachable (Issue #1387); else the first available candidate, station exits before signals.
+	 */
+	private fun pickWithoutPlan(
+		candidates: List<CandidateTarget>,
+		reachable: Set<String>
+	): CandidateTarget? {
+		val exits = candidates.filter { it.kind == SeparatorKind.IN_OUT }
+		exits.firstOrNull { it.name == DESTINATION && it.available }?.let { return it }
+		if (exits.none { it.name == DESTINATION }) {
+			candidates
+				.firstOrNull { it.kind == SeparatorKind.SEMAPHORE && it.available && it.name in reachable }
+				?.let { return it }
+		}
+		return (exits + candidates.filter { it.kind == SeparatorKind.SEMAPHORE }).firstOrNull { it.available }
 	}
 
 	@Test
