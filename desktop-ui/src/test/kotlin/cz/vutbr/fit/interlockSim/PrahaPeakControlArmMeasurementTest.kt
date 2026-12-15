@@ -64,6 +64,8 @@ import kotlin.math.ceil
  *
  * Issue #1643 measures the 16-train level ([PrahaPeakTimetable.Level.LEVEL_16], example `prahaHlavniNadraziLevel16`)
  * the same way, in its own test method; its report goes to `build/reports/peak-control-arm/level16-measurements.md`.
+ * Issue #1642 measures the late-and-bunched arm on the level (`prahaHlavniNadraziLevel16LateBunched`) the same way,
+ * in its own test method; its report goes to `build/reports/peak-control-arm/level16-late-bunched-measurements.md`.
  *
  * The report goes to the console and to `build/reports/peak-control-arm/measurements.md`. The only assertion is
  * that each run produced a run JSON and a probe record: the figures are findings for the traffic-simulation-expert
@@ -114,7 +116,8 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		val classB: Int,
 		val probe: PrahaPeakControlRunProbe,
 		val wallSeconds: Double,
-		val journeys: List<TrainJourneyEvent>
+		val journeys: List<TrainJourneyEvent>,
+		val entryNumbers: Map<String, Int>
 	)
 
 	private fun measure(
@@ -168,7 +171,8 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			loop.getWrongOutClassB(),
 			probe,
 			wall,
-			journeys.toList()
+			journeys.toList(),
+			loop.getPlannedEntryLog().associate { it.trainName to it.number }
 		)
 	}
 
@@ -219,15 +223,16 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			"${r.expiredHoldingCount}/${r.expiredTailCount}/${r.staleReleaseCount}"
 	}
 
-	/** Per train number of [run]: its admission second and its exit second. */
+	/**
+	 * Per train number of [run]: its admission second and its exit second. The number map comes from the loop's
+	 * planned-entry log, not from a standing event: a train admitted but stalled at a home signal — the runs seeds
+	 * 13 and 20 end by the 180 s stop exactly so — never stands on a station track, and it is exactly the train
+	 * whose lateness the report must show.
+	 */
 	private fun timesOf(run: Measured): Map<Int, Pair<Double?, Double?>> {
-		val numbers =
-			run.journeys
-				.filterIsInstance<TrainJourneyEvent.StoodOnStationTrack>()
-				.associate { it.trainId to it.number }
 		val admitted = run.journeys.filterIsInstance<TrainJourneyEvent.Admitted>().associate { it.trainId to it.time }
 		val exited = run.journeys.filterIsInstance<TrainJourneyEvent.Exited>().associate { it.trainId to it.time }
-		return numbers.entries.associate { (id, number) -> number to (admitted[id] to exited[id]) }
+		return run.entryNumbers.entries.associate { (id, number) -> number to (admitted[id] to exited[id]) }
 	}
 
 	private fun lateBunchedReport(
@@ -286,7 +291,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			appendLine()
 			appendLine(
 				"Drawn = the lateness the range drew; entry = the entry second after the spacing minus the planned " +
-					"arrival; knock-on = entry minus max(0, planned + drawn) - planned (the order-keeping and spacing of " +
+					"arrival; knock-on = entry - (max(0, planned + drawn) - planned) (the order-keeping and spacing of " +
 					"#1590); admitted = the admission second minus the planned arrival; exit = the exit second minus the " +
 					"exit second of the same train in the no-disturbance run at $LATE_BUNCHED_HORIZON s."
 			)

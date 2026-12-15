@@ -179,4 +179,21 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		assertThat(snapshot.example, name = "example").isEqualTo(example)
 		assertThat(snapshot.endCause, name = "end cause").isNotNull()
 	}
+
+	@Test
+	@Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `the level-16 late-and-bunched LLM example with Ollama unreachable ends with a recorded end cause`(
+		@TempDir runsRoot: Path
+	) {
+		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI
+		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
+		val snapshot =
+			runAndRead(runsRoot, example, SHORT_HORIZON) {
+				factory(get(), arrayOf("example", example, SHORT_HORIZON)) as DefaultSimulationContext
+			}
+		println("#1642 level-16 late-and-bunched LLM run without Ollama: end cause ${snapshot.endCause}, ${snapshot.railwayOutcome}")
+
+		assertThat(snapshot.example, name = "example").isEqualTo(example)
+		assertThat(snapshot.endCause, name = "end cause").isNotNull()
+	}
 }
