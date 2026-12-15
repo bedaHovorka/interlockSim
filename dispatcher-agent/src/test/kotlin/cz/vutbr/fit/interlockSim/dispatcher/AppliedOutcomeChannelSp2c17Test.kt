@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
@@ -90,7 +91,8 @@ class AppliedOutcomeChannelSp2c17Test {
 				networkActuator = networkActuator,
 				onApproveTrain = { },
 				correlationMap = correlationMap,
-				outcomeSink = outcomeSink
+				outcomeSink = outcomeSink,
+				routeTable = RouteTable.EMPTY
 			)
 		return queue to applier
 	}
@@ -211,7 +213,8 @@ class AppliedOutcomeChannelSp2c17Test {
 					networkActuator = networkActuator,
 					onApproveTrain = { admittedTrains.add(it) },
 					correlationMap = correlationMap,
-					outcomeSink = outcomeSink
+					outcomeSink = outcomeSink,
+					routeTable = RouteTable.EMPTY
 				)
 			correlationMap.newCycle()
 			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-102")), ActionAuthor.LLM)
@@ -289,7 +292,8 @@ class AppliedOutcomeChannelSp2c17Test {
 					networkActuator = networkActuator,
 					onApproveTrain = { },
 					correlationMap = emptyCorrelationMap,
-					outcomeSink = outcomeSink
+					outcomeSink = outcomeSink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			// Post directly to the queue (bypasses correlationMap.register)
@@ -754,7 +758,8 @@ class AppliedOutcomeChannelSp2c17Test {
 					onApproveTrain = { },
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
-					modeState = manualState
+					modeState = manualState,
+					routeTable = RouteTable.EMPTY
 				)
 
 			correlationMap.newCycle()

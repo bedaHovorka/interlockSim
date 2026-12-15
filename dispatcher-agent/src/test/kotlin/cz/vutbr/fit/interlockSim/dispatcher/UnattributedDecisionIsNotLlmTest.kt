@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
@@ -71,7 +72,8 @@ class UnattributedDecisionIsNotLlmTest {
 						ActionOutcomeSink {
 							outcomes.add(it)
 						}
-					)
+					),
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)

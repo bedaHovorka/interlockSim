@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
@@ -59,7 +60,8 @@ class DuplicateSkipNotCarriedOutTest {
 				outcomeSink = channel,
 				actionOutcomeSink = { fixture.actionOutcomes += it },
 				snapshotSource = fixture::published,
-				routed = fixture.pipeline
+				routed = fixture.pipeline,
+				routeTable = RouteTable.EMPTY
 			)
 		val decision = DispatchDecision.RequestRoute("T1", "A", "B")
 		val first = LowLevelCommand.RequestTrainRoute("T1", "A", "B", ActionAuthor.LLM, 0L)
@@ -100,7 +102,8 @@ class DuplicateSkipNotCarriedOutTest {
 				onApproveTrain = {},
 				onBlockTransition = { transitions++ },
 				onFailedReservation = { train, _ -> failed += train },
-				actionOutcomeSink = { outcomes += it }
+				actionOutcomeSink = { outcomes += it },
+				routeTable = RouteTable.EMPTY
 			)
 
 		queue.postAll(

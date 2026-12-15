@@ -833,18 +833,77 @@ val armCommandExecutionFactoryCheck by tasks.registering(Test::class) {
     }
 }
 
+// ===========================================
+// Empty route table tripwire task (Issue #1588; cloned from armCommandExecutionFactoryCheck, #1582)
+// ===========================================
+// EmptyRouteTableTripwireTest scans the main source trees of every module; those trees are otherwise no
+// input of :core:jvmTest.
+
+val emptyRouteTableCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description =
+        "Run EmptyRouteTableTripwireTest (Issue #1588) with the main source trees it scans as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.EmptyRouteTableTripwireTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        kotlin
+            .jvm()
+            .compilations["test"]
+            .output.classesDirs
+    classpath = kotlin.jvm().compilations["test"].runtimeDependencyFiles
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(anchorSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("emptyRouteTableScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(
+            file("${layout.buildDirectory.get()}/test-results/emptyRouteTableCheck"),
+        )
+        html.required.set(true)
+        html.outputLocation.set(
+            file("${layout.buildDirectory.get()}/reports/tests/emptyRouteTableCheck"),
+        )
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.DocLineAnchorTripwireTest")
     filter.excludeTestsMatching("*.DtMaxSingleSiteTripwireTest")
     filter.excludeTestsMatching("*.SwitchBlindListingCallersTest")
     filter.excludeTestsMatching("*.NoCrossThreadSimulationStopArchitectureTest")
     filter.excludeTestsMatching("*.ArmCommandExecutionFactoryArchitectureTest")
+    filter.excludeTestsMatching("*.EmptyRouteTableTripwireTest")
     finalizedBy(
         docLineAnchorCheck,
         dtMaxSingleSiteCheck,
         navListingCallersCheck,
         crossThreadStopCheck,
         armCommandExecutionFactoryCheck,
+        emptyRouteTableCheck,
     )
 }
 
@@ -855,6 +914,7 @@ tasks.named("check") {
         navListingCallersCheck,
         crossThreadStopCheck,
         armCommandExecutionFactoryCheck,
+        emptyRouteTableCheck,
     )
 }
 

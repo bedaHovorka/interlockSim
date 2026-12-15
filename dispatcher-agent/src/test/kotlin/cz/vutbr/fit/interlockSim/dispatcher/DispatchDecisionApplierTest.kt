@@ -31,6 +31,7 @@ import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -76,7 +77,7 @@ class DispatchDecisionApplierTest {
 		capacity: Int = ActuatorCommandQueue.DEFAULT_CAPACITY
 	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
 		val queue = ActuatorCommandQueue(capacity)
-		val applier = DispatchDecisionApplier(queue, networkActuator, onApproveTrain)
+		val applier = DispatchDecisionApplier(queue, networkActuator, onApproveTrain, routeTable = RouteTable.EMPTY)
 		return queue to applier
 	}
 
@@ -396,7 +397,8 @@ class DispatchDecisionApplierTest {
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = onApproveTrain,
-					onBlockTransition = { transitionCount++ }
+					onBlockTransition = { transitionCount++ },
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zB", "doA1")), ActionAuthor.LLM)
@@ -556,7 +558,7 @@ class DispatchDecisionApplierTest {
 			val callbackThread = AtomicReference<Thread>()
 			val trackingCallback: (String) -> Unit = { callbackThread.set(Thread.currentThread()) }
 			val queue = ActuatorCommandQueue()
-			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback)
+			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback, routeTable = RouteTable.EMPTY)
 			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			val callerThread = Thread.currentThread()
@@ -605,7 +607,7 @@ class DispatchDecisionApplierTest {
 				RouteRequestResult.Reserved("T1", 1)
 
 			val queue = ActuatorCommandQueue()
-			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback)
+			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback, routeTable = RouteTable.EMPTY)
 
 			// Simulate driver thread posting — must not cause any mutation
 			queue.postAll(
@@ -683,7 +685,8 @@ class DispatchDecisionApplierTest {
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = onApproveTrain,
-					actionOutcomeSink = ActionOutcomeSink { outcomes += it }
+					actionOutcomeSink = ActionOutcomeSink { outcomes += it },
+					routeTable = RouteTable.EMPTY
 				)
 			queue.postAll(listOf(decision), ActionAuthor.LLM)
 
@@ -822,7 +825,8 @@ class DispatchDecisionApplierTest {
 					queue,
 					networkActuator,
 					onApproveTrain,
-					onFailedReservation = { trainId, result -> failures.add(trainId to result) }
+					onFailedReservation = { trainId, result -> failures.add(trainId to result) },
+					routeTable = RouteTable.EMPTY
 				)
 			every { networkActuator.requestRoute("Train #1", "A", "B") } returns refused
 			every { networkActuator.requestRoute("Train #2", "A", "B") } returns

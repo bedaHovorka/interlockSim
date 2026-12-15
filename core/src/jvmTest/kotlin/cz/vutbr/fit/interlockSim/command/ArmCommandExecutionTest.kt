@@ -16,6 +16,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isSameInstanceAs
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
@@ -106,7 +107,7 @@ class ArmCommandExecutionTest : KoinTestBase() {
 		val arms: List<(DefaultSimulationContext, ShuntingLoop) -> Unit> =
 			listOf(
 				{ context, loop -> wireSynchronousDispatcher(context, loop) },
-				{ context, loop -> wireInlineCommandSource(context, loop, { emptyList() }) },
+				{ context, loop -> wireInlineCommandSource(context, loop, { emptyList() }, buildRouteTable(context)) },
 				{ context, loop -> wireLaggedCommandSource(context, loop, { emptyList() }, lag = 1) }
 			)
 		arms.forEachIndexed { index, wire ->
