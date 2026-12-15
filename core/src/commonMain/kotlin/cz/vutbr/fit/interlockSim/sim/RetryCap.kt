@@ -17,7 +17,9 @@ package cz.vutbr.fit.interlockSim.sim
  * `NoTopologicalPath` and are named here without being sized from releases (traffic-simulation-expert ruling,
  * 2026-12-14).
  *
- * @property limit The default value of the bound.
+ * @property limit The default value of the bound. For [MAX_ENTRY_ATTEMPTS] that is
+ *   `MultiTrainLoop.DEFAULT_MAX_ENTRY_ATTEMPTS`, not a loop's configured `maxEntryAttempts`: a loop built with
+ *   another cap (tests) is not described by [limit] or [reportThreshold].
  * @since Issue #1645 (Goal 9B SP13.7)
  */
 enum class RetryCap(
@@ -33,8 +35,8 @@ enum class RetryCap(
 	MAX_MID_JOURNEY_NO_PATH_RETRIES(Train.MAX_MID_JOURNEY_NO_PATH_RETRIES);
 
 	/**
-	 * The count above which the #1447 LLM arm reports a train to the traffic-simulation-expert: half the cap. A
-	 * train above it came close to a cap that means a deadlock, not lateness.
+	 * The count above which the #1447 LLM arm reports a train to the traffic-simulation-expert: half the default cap
+	 * ([limit]). A train above it came close to a cap that means a deadlock, not lateness.
 	 */
 	val reportThreshold: Int get() = limit / 2
 }
