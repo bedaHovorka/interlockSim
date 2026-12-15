@@ -28,6 +28,8 @@ import cz.vutbr.fit.interlockSim.objects.cells.NodeCell
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
+import cz.vutbr.fit.interlockSim.ports.ConflictType
+import cz.vutbr.fit.interlockSim.ports.ModelStatus
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
@@ -243,6 +245,25 @@ class ConflictingRoutesTableTest : CommonKoinTestBase() {
 		val vyhybna = load(NetworkResources.VYHYBNA_XML).table
 		assertThat(alternativeCounts(vyhybna).values.all { it == 1 }, name = "vyhybna").isTrue()
 		assertThat(alternativeCounts(cu).values.all { it == 1 }, name = "Červený Újezd").isTrue()
+	}
+
+	/**
+	 * The Station variant `praha-hlavni-nadrazi-station.xml`, the network of `prahaHlavniNadrazi`,
+	 * `prahaHlavniNadraziAI` and the #1489 timetable (Issue #1592, open point O-f of #1488). The pins
+	 * above are for the `:core-test` fixture; these are for the runtime asset. Second derivation: an
+	 * independent script over the XML geometry, outside the repository (PR of #1592).
+	 */
+	@Test
+	fun stationVariantOfPrahaIsPinned() {
+		val station = load(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML).table
+		assertThat(station.routes.size, name = "Praha Station routes").isEqualTo(STATION_ROUTES)
+		assertThat(station.rows.size, name = "Praha Station pairs").isEqualTo(STATION_PAIRS)
+		assertThat(histogram(station), name = "Praha Station histogram").isEqualTo(STATION_HISTOGRAM)
+		val alternatives = alternativeCounts(station).filterValues { it > 1 }
+		assertThat(alternatives.size, name = "Praha Station (from, to) pairs with alternative routes: $alternatives")
+			.isEqualTo(STATION_ALTERNATIVE_PAIRS)
+		assertThat(station.crossingSectionPairs, name = "Praha Station crossing section pairs").isEmpty()
+		assertThat(station.rows.filter { !it.enforced }, name = "Praha Station unenforced rows").isEmpty()
 	}
 
 	@Test
@@ -547,6 +568,15 @@ class ConflictingRoutesTableTest : CommonKoinTestBase() {
 		const val PRAHA_PAIRS = 1224
 		const val PRAHA_ALTERNATIVE_PAIRS = 32
 		const val TWO_LEG_SWITCH = "SW90"
+
+		/**
+		 * The Station variant of Praha (Issue #1592), second-derived by an independent script over the XML
+		 * geometry (109 sections, 0 crossing section pairs); the same script reproduces every pin above.
+		 */
+		const val STATION_ROUTES = 143
+		const val STATION_PAIRS = 2100
+		val STATION_HISTOGRAM = mapOf("a,b" to 930, "a,b,d" to 930, "a,d" to 240)
+		const val STATION_ALTERNATIVE_PAIRS = 44
 
 		/** Vyhybna pairs the hand table marks as no conflict: successors and different-tracks entries. */
 		val NON_CONFLICT_PAIRS =
