@@ -113,7 +113,9 @@ object ReservationTargetPolicy {
 	 *   reachable (Issue #1387); an available one is preferred when the own exit is not itself a
 	 *   station-exit candidate. Empty (the default) keeps the order of steps 1, 2 and 4.
 	 * @param plannedVia The signal candidates of the train's planned station track (Issue #1590): the first
-	 *   available one is taken before step 3, never waited for. Empty (the default) keeps every other order.
+	 *   available one is taken before step 3, never waited for. Being non-empty is also the gate of step 3b
+	 *   (Issue #1655): then a track that reaches the own exit is waited for instead of the fixed order.
+	 *   Empty (the default) keeps every other order.
 	 * @return The available exit named [destinationName] if there is one; `null` while the train
 	 *   waits for that exit below [OWN_EXIT_WAIT_BOUND_SECONDS]; otherwise the first available
 	 *   signal in [destinationReachableVia]; `null` while a planned train waits for a track that

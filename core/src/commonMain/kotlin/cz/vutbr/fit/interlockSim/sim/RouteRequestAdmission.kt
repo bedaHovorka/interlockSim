@@ -227,10 +227,12 @@ object RouteRequestAdmission {
 	 * 3. `HOLDING_FOR_OWN_EXIT` when [to] is a station exit other than the train's own while the
 	 *    input holds out for its blocked own exit ([ReservationTargetPolicy.isHoldingOutForOwnExit],
 	 *    the [ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS] wait of Issue #1299).
-	 * 3b. `HOLDING_FOR_OWN_EXIT` ([TargetRefusal.heldForReachingTrack]) when [to] is not a signal from which the own
-	 *    exit is reachable while the input holds out for such a track
+	 * 3b. `HOLDING_FOR_OWN_EXIT` ([TargetRefusal.heldForReachingTrack]) when [to] cannot reach the own exit while the
+	 *    input holds out for a track that can
 	 *    ([ReservationTargetPolicy.isHoldingOutForReachingTrack], Issue #1655: a planned train whose tracks toward
 	 *    its exit are all busy); the alternatives are those busy tracks. A busy track toward the exit is admitted.
+	 *    In the live callers [to] is a signal there; a direct reader (the V2 `set_route` tools) may also name an
+	 *    InOut, which this verdict refuses the same way when the own exit is not itself a candidate.
 	 * 4. `TARGET_NOT_TOWARD_OWN_EXIT` when the input's eligible pick `e`
 	 *    ([ReservationTargetPolicy.eligibleTarget]) leads toward the train's own exit and [to] does not;
 	 *    the alternative is `[e]`. "Toward" means the own exit itself as a station-exit candidate, or a
@@ -240,7 +242,7 @@ object RouteRequestAdmission {
 	 * 5. Admitted otherwise, including a listed but unavailable [to] (the kernel answers it) and
 	 *    every request while "toward" cannot be decided.
 	 *
-	 * Verdicts 3 and 4 read the input that lists [to] (the first in that order; on real data a train
+	 * Verdicts 3, 3b and 4 read the input that lists [to] (the first in that order; on real data a train
 	 * has at most one such input per tick). The pick itself is always admitted (pinned by
 	 * `NextSectionTargetsAcceptRuleBasedPicksTest`), so the guard never blocks the move the control
 	 * arm would make.

@@ -63,7 +63,9 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
  * which both callers leave to the #944 destination rule, so neither shows it to a model; it gets
  * its own sentence here for completeness. Its Issue #1655 form concerns a Signal target and is shown: a planned
  * train whose station tracks toward its own exit are all busy waits for one, so a track that cannot reach the exit
- * is refused, and the reply names the busy tracks and asks for no request.
+ * is refused, and the reply names the busy tracks and asks for no request. (A direct reader of
+ * [RouteRequestAdmission.admits], such as a V2 `set_route` tool, can also refuse an InOut target through this
+ * verdict; the live callers never hand one in.)
  *
  * One shared entry point so the live tool (`RequestRouteTool`) and the reference validator
  * ([ActionValidator]) cannot drift apart — both emit the text of [refusal] verbatim.
