@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
@@ -31,6 +32,10 @@ import kotlin.test.Test
  *
  * **Tripwire, not a benchmark:** a build must stay at or below [BUILD_TRIPWIRE_MILLIS] (about 16 times
  * the 105–122 ms measured for the #1471 ruling). The counts are pinned.
+ *
+ * Issue #1588 (PR 1): production builds the table of the Station variant (`praha-hlavni-nadrazi-station.xml`, the
+ * network of the Praha examples) through the public entry [buildRouteTable] at wiring; its counts and build time are
+ * recorded and pinned the same way, beside the `:core-test` fixture's.
  */
 @Tag("integration-test")
 class PrahaRouteTableBuildBudgetTest : CommonKoinTestBase() {
@@ -41,6 +46,9 @@ class PrahaRouteTableBuildBudgetTest : CommonKoinTestBase() {
 
 		/** Elementary pairs, entries and sections; through pairs, found pairs, entries and sections. */
 		val PINNED_COUNTS = listOf(91, 132, 764, 110, 30, 216, 3_428)
+
+		/** The same counts for the Station variant that production builds (Issue #1588). */
+		val PINNED_STATION_COUNTS = listOf(81, 143, 961, 110, 30, 216, 3_212)
 	}
 
 	private fun counts(table: RouteTable): List<Int> {
@@ -62,23 +70,43 @@ class PrahaRouteTableBuildBudgetTest : CommonKoinTestBase() {
 
 	@Test
 	fun thePrahaRouteTableBuildsWithinTheTripwire() {
+		measureRounds("Praha route table (#1471)", NetworkResources.PRAHA_HLAVNI_NADRAZI_XML, PINNED_COUNTS) {
+			RouteTableBuilder.build(it)
+		}
+	}
+
+	@Test
+	fun theStationVariantThatProductionBuildsBuildsWithinTheTripwire() {
+		measureRounds(
+			"Praha Station variant route table (#1588)",
+			NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML,
+			PINNED_STATION_COUNTS
+		) { buildRouteTable(it) }
+	}
+
+	private fun measureRounds(
+		label: String,
+		xml: String,
+		pinned: List<Int>,
+		build: (DefaultSimulationContext) -> RouteTable
+	) {
 		val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
 		assertThat(threads.isThreadAllocatedMemorySupported, name = "thread allocation measurement").isTrue()
 		threads.isThreadAllocatedMemoryEnabled = true
 		val threadId = Thread.currentThread().threadId()
 
 		repeat(ROUNDS) { round ->
-			val ctx = CommonTestFixtures.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_XML, get()).tracked()
+			val ctx = CommonTestFixtures.parseSimulationContext(xml, get()).tracked()
 			ctx.getInOuts()
 			val bytesBefore = threads.getThreadAllocatedBytes(threadId)
 			val start = System.nanoTime()
-			val table = RouteTableBuilder.build(ctx)
+			val table = build(ctx)
 			val millis = (System.nanoTime() - start) / NANOS_PER_MILLI
 			val bytes = threads.getThreadAllocatedBytes(threadId) - bytesBefore
 			val counts = counts(table)
 			// stdout, not the logger: test logging is WARN-only, and the numbers belong in the JUnit XML.
 			println(
-				"Praha route table (#1471) round $round: build ${"%.1f".format(java.util.Locale.ROOT, millis)} ms, " +
+				"$label round $round: build ${"%.1f".format(java.util.Locale.ROOT, millis)} ms, " +
 					"allocated $bytes B; elementary pairs/entries/sections ${counts.subList(0, 3)}, " +
 					"through pairs/found/entries/sections ${counts.subList(3, 7)}"
 			)
@@ -86,7 +114,7 @@ class PrahaRouteTableBuildBudgetTest : CommonKoinTestBase() {
 				millis,
 				name = "round $round build millis (tripwire)"
 			).isLessThanOrEqualTo(BUILD_TRIPWIRE_MILLIS.toDouble())
-			assertThat(counts, name = "round $round counts").isEqualTo(PINNED_COUNTS)
+			assertThat(counts, name = "round $round counts").isEqualTo(pinned)
 		}
 	}
 }

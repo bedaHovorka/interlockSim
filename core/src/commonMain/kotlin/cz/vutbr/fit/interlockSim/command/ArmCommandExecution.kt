@@ -102,7 +102,8 @@ class ArmLoopHooks(
  * Simulation thread only, like the executor and the port it builds; call it at wiring, before the first run.
  *
  * @param env the simulation context: the hold port's environment and run-end hook, and the switch reading
- * @param routeTable the #1471 route table the hold port reads (empty until a producer builds one)
+ * @param routeTable the #1471 route table the hold port and the V2 translations read (`buildRouteTable` at
+ *   wiring, Issue #1588; the rule-based arms pass the empty table, R44)
  * @param actuator the network actuator the executor and the hold port share
  * @param loop the loop callbacks: admission, the active trains, the published snapshot and the hold-evaluator hook
  * @param idleWatchdogStepArmed whether the arm wraps its control step in the idle-work step

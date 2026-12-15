@@ -90,8 +90,8 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  * @param maxActionsPerTick Maximum number of non-[DispatchAction.NoOp] valid actions allowed
  *   in one [validateBatch] call. Defaults to `3`.
  * @param routeTable The frozen route table of the network (Issue #1471), read only for a queued
- *   train's first offered entry route ([RouteTable.firstOfferedEntryRoute], Issue #1415). The
- *   default, [RouteTable.EMPTY], offers none, so a route from the train's entry InOut stays
+ *   train's first offered entry route ([RouteTable.firstOfferedEntryRoute], Issue #1415). It has no
+ *   default (Issue #1588): [RouteTable.EMPTY] offers none, so with it a route from the train's entry InOut stays
  *   [RejectionCode.TRAIN_NOT_ADMITTED] (fail closed); a route from any other origin is refused
  *   [RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION] whatever the table holds (when `inOutNames` is set).
  *
@@ -102,7 +102,7 @@ class ActionValidator(
 	private val blockIds: Set<String>,
 	private val maxActionsPerTick: Int = DEFAULT_MAX_ACTIONS_PER_TICK,
 	private val inOutNames: Set<String> = emptySet(),
-	private val routeTable: RouteTable = RouteTable.EMPTY
+	private val routeTable: RouteTable
 ) {
 	companion object {
 		/** Default per-tick action limit used when [maxActionsPerTick] is not specified. */

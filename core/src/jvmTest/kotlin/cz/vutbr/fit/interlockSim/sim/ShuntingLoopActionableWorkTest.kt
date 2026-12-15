@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -96,7 +97,7 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 		// so clause (b) does not count it; once the train-lifecycle port holds it, the hold table does.
 		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
 		val loop = singleTrackLoop(context)
-		val port = DefaultTrainLifecyclePort(context, loop)
+		val port = DefaultTrainLifecyclePort(context, loop, routeTable = { RouteTable.EMPTY })
 		loop.holdEvaluator = port
 		val reservations = context.getRoutingServices().getPathReservationService()
 		var train: Train? = null

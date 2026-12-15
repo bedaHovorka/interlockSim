@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isGreaterThan
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.wireInlineCommandSource
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
@@ -72,7 +73,13 @@ class InlineCommandTimingTest : KoinTestBase() {
 		val context = loadVyhybnaContext()
 		context.getInOuts()
 		val loop = ShuntingLoop(context, ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME)
-		wireInlineCommandSource(context, loop, ScriptedPlannerScripts.shuntingLoopTwoTrains(), commitObserver = commits::add)
+		wireInlineCommandSource(
+			context,
+			loop,
+			ScriptedPlannerScripts.shuntingLoopTwoTrains(),
+			buildRouteTable(context),
+			commitObserver = commits::add
+		)
 		context.setMainProcess(loop)
 		context.run()
 

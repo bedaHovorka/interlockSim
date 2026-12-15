@@ -49,6 +49,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -89,7 +90,8 @@ class DispatchTickLoopTest {
 	private val validEndpoints = setOf("A", "B", "doA1", "doB1")
 	private val blockIds = setOf("kA", "kB", "kC")
 
-	private val validator = ActionValidator(validEndpointNames = validEndpoints, blockIds = blockIds)
+	private val validator =
+		ActionValidator(validEndpointNames = validEndpoints, blockIds = blockIds, routeTable = RouteTable.EMPTY)
 	private val annotator = AffordanceAnnotator(validator, ActionCandidateEnumerator())
 
 	// ── Fakes for the three external seams ────────────────────────────────────────────────

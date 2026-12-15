@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DefaultSimulationProcessFactory
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -119,7 +120,8 @@ class LiftedStackFixture(
 				onBlockTransition = loop::incrementBlockTransition,
 				onFailedReservation = loop::incrementFailedReservation,
 				correlationMap = correlationMap,
-				actionOutcomeSink = actionOutcomeSink
+				actionOutcomeSink = actionOutcomeSink,
+				routeTable = RouteTable.EMPTY
 			)
 		val driver =
 			AgentLoopDriver(

@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.CandidateTarget
 import cz.vutbr.fit.interlockSim.sim.SeparatorKind
@@ -44,7 +45,8 @@ class ActionValidatorRouteScopeTest {
 	private val validator =
 		ActionValidator(
 			validEndpointNames = setOf("A", "B", "C"),
-			blockIds = setOf("kA", "kB")
+			blockIds = setOf("kA", "kB"),
+			routeTable = RouteTable.EMPTY
 		)
 
 	/** Train T1 is RUNNING and declared for destination B (in the trains list). */
@@ -140,7 +142,8 @@ class ActionValidatorRouteScopeTest {
 			ActionValidator(
 				validEndpointNames = setOf("A", "B", "C"),
 				blockIds = setOf("kA", "kB"),
-				inOutNames = setOf("B")
+				inOutNames = setOf("B"),
+				routeTable = RouteTable.EMPTY
 			)
 
 		/** T1's input facing A lists only B one section ahead. */

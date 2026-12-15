@@ -37,6 +37,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationPro
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -171,7 +172,8 @@ object StaleTailReclaimHarness {
 				networkActuator = actuatorPort,
 				onApproveTrain = loop::approveQueuedTrain,
 				onBlockTransition = loop::incrementBlockTransition,
-				onFailedReservation = loop::incrementFailedReservation
+				onFailedReservation = loop::incrementFailedReservation,
+				routeTable = RouteTable.EMPTY
 			)
 
 		val driverSignal = DefaultSnapshotSignal()

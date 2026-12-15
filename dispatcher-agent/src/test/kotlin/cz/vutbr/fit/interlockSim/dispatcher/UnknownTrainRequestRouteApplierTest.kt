@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -62,7 +63,8 @@ class UnknownTrainRequestRouteApplierTest : DispatcherKoinTestBase() {
 				onApproveTrain = {},
 				correlationMap = correlationMap,
 				outcomeSink = outcomeChannel,
-				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
+				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
+				routeTable = RouteTable.EMPTY
 			)
 		var heldDuringRun: List<String>? = null
 		loop.controlStepListener =

@@ -16,6 +16,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
@@ -77,7 +78,8 @@ class DispatchDecisionApplierSemiAutoGatewayTest {
 				onApproveTrain = onApproveTrain,
 				trainLifecyclePort = trainLifecyclePort,
 				modeState = state,
-				semiAutoApprover = gateway::approve
+				semiAutoApprover = gateway::approve,
+				routeTable = RouteTable.EMPTY
 			)
 		return queue to applier
 	}

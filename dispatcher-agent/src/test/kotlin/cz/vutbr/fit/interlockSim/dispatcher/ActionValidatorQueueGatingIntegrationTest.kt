@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import io.mockk.spyk
 import io.mockk.verify
 import org.junit.jupiter.api.DisplayName
@@ -43,7 +44,8 @@ class ActionValidatorQueueGatingIntegrationTest {
 	private val validator =
 		ActionValidator(
 			validEndpointNames = setOf("A", "B", "C"),
-			blockIds = setOf("kA", "kB", "kC")
+			blockIds = setOf("kA", "kB", "kC"),
+			routeTable = RouteTable.EMPTY
 		)
 
 	/** A spy wrapping a real [ActuatorCommandQueue] so we can verify `postAll` calls. */

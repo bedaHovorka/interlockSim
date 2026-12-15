@@ -15,6 +15,7 @@ import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
@@ -66,7 +67,8 @@ class DispatchDecisionApplierDecisionListenerTest {
 				networkActuator = networkActuator,
 				onApproveTrain = onApproveTrain,
 				modeState = modeState,
-				onDecisionApplied = listener
+				onDecisionApplied = listener,
+				routeTable = RouteTable.EMPTY
 			)
 		return queue to applier
 	}

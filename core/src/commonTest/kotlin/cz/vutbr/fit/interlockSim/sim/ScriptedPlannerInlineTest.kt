@@ -19,6 +19,7 @@ import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
@@ -66,7 +67,8 @@ class ScriptedPlannerInlineTest : CommonKoinTestBase() {
 			HighLevelCommandSource { observation ->
 				onCall(loop)
 				source.commandsAt(observation)
-			}
+			},
+			buildRouteTable(context)
 		)
 		context.setMainProcess(loop)
 		context.run()

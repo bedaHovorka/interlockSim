@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
@@ -57,7 +58,7 @@ class EmergencyStopNextDrainTest : CommonKoinTestBase() {
 					observation.snapshot.routes.single { it.fromName == "zB" && it.trainId == planner.generatedTrains.nameOf(1) }
 				scripted + HighLevelCommand.CancelRoute(route.routeId, emergency = true)
 			}
-		wireInlineCommandSource(context, loop, source) { commit ->
+		wireInlineCommandSource(context, loop, source, buildRouteTable(context)) { commit ->
 			if (commit.command is LowLevelCommand.EmergencyCancel) {
 				emergency = commit
 				zbAfterDrain = zB.signal

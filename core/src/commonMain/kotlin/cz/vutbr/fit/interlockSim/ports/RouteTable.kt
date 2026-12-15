@@ -27,12 +27,16 @@ package cz.vutbr.fit.interlockSim.ports
  * must fail closed.
  *
  * **Publication contract.** The table holds values only (names, ids, enums, numbers) and is
- * immutable. It is built on the simulation thread, by an explicit call, once per context, before
- * the routing thread starts; the consumer holds it in a `val` of an object constructed on the
- * simulation thread before `Thread.start`, which gives the happens-before edge. Never build it
- * lazily: a lazy initialiser could run first on the routing thread and walk the thread-confined
- * navigator there. A published table comes only from `RouteTableBuilder.build`; a table built by
- * hand (tests, [EMPTY]) must never be published to the routing thread.
+ * immutable. It is built at wiring, on the thread that builds the context, by an explicit call
+ * (`buildRouteTable` in `context.navigation`, Issue #1588), once per context, before `run()` and
+ * before any dispatcher or routing thread starts; never in a kDisco process or a control step. The
+ * consumer holds it in a `val` of an object constructed on that thread before the `Thread.start` of
+ * the routing thread (or of a thread that runs the simulation), which gives the happens-before edge.
+ * Never build it lazily (and never by a lazy Koin
+ * `scoped` get): a lazy initialiser could run first on the routing thread and walk the thread-confined
+ * navigator there. A published table comes only from `buildRouteTable`; a table built by hand
+ * (tests, [EMPTY]) must never be published to the routing thread. [EMPTY] is the table of the
+ * rule-based arms (owner ruling R44), which send no V2 command and no hold.
  *
  * Read-only by contract: the constructor is `internal` and the maps are never exposed as mutable, but
  * do not downcast the returned collections to mutable types.

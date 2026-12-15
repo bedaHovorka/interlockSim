@@ -294,7 +294,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 		val loop = ShuntingLoop(context, endTime = 0L)
 		context.setMainProcess(loop)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-		val lifecycle = DefaultTrainLifecyclePort(context, loop, actuator = actuatorPort)
+		val lifecycle = DefaultTrainLifecyclePort(context, loop, actuator = actuatorPort, routeTable = { RouteTable.EMPTY })
 		val executor = NetworkCommandExecutor(actuatorPort, loop::approveQueuedTrain, lifecycle)
 		val results = mutableListOf<CommitResult>()
 
