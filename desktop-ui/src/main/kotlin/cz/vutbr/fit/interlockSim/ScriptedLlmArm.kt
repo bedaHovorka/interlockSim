@@ -44,6 +44,12 @@ internal class ScriptedLlmSource(
  * command source is `SCRIPTED` with the script name (#1474 Q2, as the #1479 adapter records it), and the planner is
  * synchronous, so the driver runs lock-stepped with the simulation thread ([NoOpSimulationController], the barrier of
  * Issue #907) instead of being paced against a model's latency.
+ *
+ * The barrier orders driver-before-drain but does not wait for the routing thread to post the batch, so the checks
+ * that read the routed stream are written lag-tolerant (O<=N<=D and invariants, never tick-exact values). Seeded
+ * delay coverage of the routed path lives in `:dispatcher-agent` (`RoutedLockStep`, `RoutedRecordReplayDelayTest`);
+ * tick-exact stream facts for this twin would need a scripted-only routing-completion handshake at the chain X+Y
+ * join.
  */
 internal fun ExampleRegistry.wireScriptedLlmArm(
 	context: DefaultSimulationContext,

@@ -16,10 +16,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
+import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -47,14 +50,12 @@ import java.util.concurrent.TimeUnit
 class TrafficIdentityRunJsonTest : KoinTestBase() {
 	private companion object {
 		const val HORIZON = "30"
-		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"
 	}
 
-	override fun getTestModule(): Module =
-		module {
-			includes(testModuleFull)
-			single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = CLOSED_OLLAMA_ENDPOINT) }
-		}
+	override fun getTestModule(): Module = module { includes(testModuleFull) }
+
+	/** R51: the closed Ollama port wins over whatever the included modules bind (as in [PrahaPeakArmsRunTest]). */
+	override fun getOverrideModule(): Module = closedOllamaEndpointModule
 
 	private fun runAndRead(
 		runsRoot: Path,
@@ -188,5 +189,34 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 			}
 
 		assertIdentity(snapshot, 0L, null, null)
+	}
+
+	/**
+	 * The #1641 review round: a replay publishes the traffic identity of the recording's seed, not the default
+	 * generator's — the replay target derives its [TrafficIdentity] from the replay header's seed (`replayTargetOf`'s
+	 * generator branches copy the default traffic with the recorded seed), so a recording whose header carries a
+	 * nonzero seed replays with a matching `trafficSeed` instead of the default's 0.
+	 */
+	@Test
+	@Timeout(value = 240, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `a replay of the generator LLM twin publishes the recorded seed as the traffic identity`(
+		@TempDir runsRoot: Path
+	) {
+		val example = ExampleNames.CERVENY_UJEZD_AI
+		val snapshot = registered(runsRoot, example)
+		assertIdentity(snapshot, 0L, null, null)
+		val stream = checkNotNull(snapshot.commandStream) { "the LLM arm records its stream" }
+		val recording = stream.toRecording()
+		val reseeded = recording.copy(header = recording.header.copy(seed = 5L))
+
+		val replay = get<ExampleRegistry>().replayContext(get(), example, reseeded) as DefaultSimulationContext
+		try {
+			assertThat(
+				replay.scope.publishedOrNull<TrafficIdentity>(),
+				name = "replay traffic identity carries the recorded seed"
+			).isEqualTo(TrafficIdentity.generator(5L))
+		} finally {
+			replay.close()
+		}
 	}
 }

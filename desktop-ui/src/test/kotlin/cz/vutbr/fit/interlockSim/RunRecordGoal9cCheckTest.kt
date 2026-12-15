@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TEST_MODELFILE_SHA256
+import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
@@ -89,9 +90,6 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		/** A short horizon for the model-identity case: only the identity is asserted. */
 		const val MODEL_HORIZON = "60"
 
-		/** A closed local port: no model answers there (R51). */
-		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"
-
 		const val SCRIPT_NAME = "goal9c-record-check"
 
 		/** An endpoint name no Praha network element has: its route request is refused. */
@@ -105,11 +103,10 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		val REQUIRED_KINDS = setOf("ApproveTrain", "ReservePath", "RequestRoute", "CancelTrainRoutes")
 	}
 
-	override fun getTestModule(): Module =
-		module {
-			includes(testModuleFull)
-			single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = CLOSED_OLLAMA_ENDPOINT) }
-		}
+	override fun getTestModule(): Module = module { includes(testModuleFull) }
+
+	/** R51: the closed Ollama port wins over whatever the included modules bind (as in [PrahaPeakArmsRunTest]). */
+	override fun getOverrideModule(): Module = closedOllamaEndpointModule
 
 	/**
 	 * The scripted source: the rule-based planner's decisions, plus one `request_route` in place of the first
@@ -203,6 +200,7 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 
 		assertThat(snapshot.commandSource, name = "command source")
 			.isEqualTo(CommandSource(CommandSourceKind.SCRIPTED, SCRIPT_NAME))
+		assertThat(snapshot.params.model, name = "recorded model").isEqualTo("scripted:$SCRIPT_NAME")
 		assertPerCommand(snapshot, stream, emitted)
 		assertPerRun(snapshot, stream, seed)
 		assertPerTrain(snapshot, stream)
