@@ -65,6 +65,18 @@ data class CapHitOutcome(
 )
 
 /**
+ * The capacity of one through route the run's trains used, as the run JSON persists it
+ * (`RunRecord.throughRouteCapacityUsed`, schema version 38 provisional, Issue #1640).
+ *
+ * @since Issue #1640 (Goal 9B SP13.8)
+ */
+@Serializable
+data class ThroughRouteCapacityUseOutcome(
+	val passengerStopCapacity: Long,
+	val usableCapacity: Long
+)
+
+/**
  * One planned stop of the run as the run JSON persists it (`RunRecord.stationTrackUses`, schema version 25,
  * Issue #1590): the train's running number and name, its planned and its used station track.
  *
@@ -119,7 +131,11 @@ fun RunRecord.toRailwayOutcome(): RailwayOutcome =
 		stationTrackUses = stationTrackUses.map { it.toStationTrackUseOutcome() },
 		stationTrackDeviations = stationTrackDeviations.toLong(),
 		entryAttemptsByTrain = entryAttemptsByTrain.mapValues { it.value.toLong() },
-		capHits = capHits.map { CapHitOutcome(train = it.train, cap = it.cap.name) }
+		capHits = capHits.map { CapHitOutcome(train = it.train, cap = it.cap.name) },
+		throughRouteCapacityUsed =
+			throughRouteCapacityUsed?.mapValues { (_, use) ->
+				ThroughRouteCapacityUseOutcome(use.passengerStopCapacity.toLong(), use.usableCapacity.toLong())
+			}
 	)
 
 /**

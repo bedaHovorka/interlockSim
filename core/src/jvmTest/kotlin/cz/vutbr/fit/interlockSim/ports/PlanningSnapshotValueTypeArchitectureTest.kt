@@ -200,6 +200,29 @@ class PlanningSnapshotValueTypeArchitectureTest {
 		assertThat(reached, name = "reachable data classes").doesNotContain(PlannedTrainReading::class)
 	}
 
+	/** The capacity per through route of Issue #1640 holds values only (#1467 §2). */
+	@Test
+	fun theThroughRouteCapacityReachesOnlyValueTypes() {
+		val walk = walk(ThroughRouteCapacity::class)
+
+		assertThat(walk.violations, name = "non-value types in the capacity").isEmpty()
+		assertThat(walk.reached, name = "classes reachable from ThroughRouteCapacity").containsExactlyInAnyOrder(
+			ThroughRouteCapacity::class,
+			StationTrackLength::class,
+			RoutePair::class,
+			PairCapacity::class
+		)
+	}
+
+	/** Issue #1640: the capacity per through route is never part of the per-tick snapshot. */
+	@Test
+	fun theDispatchLoopSnapshotDoesNotReachTheThroughRouteCapacity() {
+		val reached = walk(DispatchLoopSnapshot::class).reached
+
+		assertThat(reached, name = "reachable data classes").doesNotContain(ThroughRouteCapacity::class)
+		assertThat(reached, name = "reachable data classes").doesNotContain(PairCapacity::class)
+	}
+
 	/** Proves the sealed branch walks every subtype: a sealed reading with a live-block subtype. */
 	@Test
 	fun aSealedReadingWithALiveSubtypeIsRejected() {

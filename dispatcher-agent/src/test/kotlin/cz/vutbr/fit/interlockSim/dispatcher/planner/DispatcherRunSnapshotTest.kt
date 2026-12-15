@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the traffic identity`() {
+	fun `the current schema version is the one introducing the through-route capacity`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY)
+		// Issue #1640: provisional 38, right after #1641's traffic identity; the join renumbers it.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY + 1)
 		// Issue #1641: provisional 37; the join of chains X and Y renumbers it (chain Y merges after chain X).
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS + 1)
@@ -341,9 +344,22 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the traffic identity`() {
+	fun `the run JSON schema stays at the version of the through-route capacity`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY)
+	}
+
+	/** Issue #1640 (schema version 38, provisional): the capacity per through route survives the JSON round trip. */
+	@Test
+	fun `serialization round-trips the capacity per through route`() {
+		val used = linkedMapOf("N-Lib-2>S-Vrs-3" to ThroughRouteCapacityUseOutcome(1L, 1L))
+		val snap =
+			snapshotWith().copy(railwayOutcome = RailwayOutcome(throughRouteCapacityUsed = used))
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+
+		assertThat(decoded.railwayOutcome.throughRouteCapacityUsed).isEqualTo(used)
 	}
 
 	/** Issue #1641 (schema version 37, provisional): the four traffic keys survive the JSON round trip. */

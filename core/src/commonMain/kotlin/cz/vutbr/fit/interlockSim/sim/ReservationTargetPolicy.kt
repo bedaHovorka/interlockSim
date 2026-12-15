@@ -35,6 +35,10 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  *    waits and is reconsidered next tick — instead of step 4 putting it on a track that cannot reach its exit. No
  *    wait bound here: the kernel's stall horizon stays the safety net. When no candidate reaches the exit, step 4
  *    applies as before.
+ * 0. **The usable length** (Issue #1640, a hard filter): every signal candidate in
+ *    [BlockInputObservation.tooShortVia] — a station track shorter than the train — is dropped from the candidates,
+ *    from the reachable signals and from the planned signals before any step below, so no step picks it, prefers it
+ *    or waits for it. With an empty set (every shipped network) every pick is unchanged.
  * 4. **Otherwise the fixed order** (also once the wait reaches the bound, and whenever the shell
  *    reports no wait): station exits first, then signals; within one kind the
  *    interlocking's search order ([BlockInputObservation.candidateTargets] is already in that
@@ -116,6 +120,8 @@ object ReservationTargetPolicy {
 	 *   available one is taken before step 3, never waited for. Being non-empty is also the gate of step 3b
 	 *   (Issue #1655): then a track that reaches the own exit is waited for instead of the fixed order.
 	 *   Empty (the default) keeps every other order.
+	 * @param tooShortVia The signal candidates that lead onto a station track shorter than the train (Issue #1640):
+	 *   dropped before every step. Empty (the default) changes no pick.
 	 * @return The available exit named [destinationName] if there is one; `null` while the train
 	 *   waits for that exit below [OWN_EXIT_WAIT_BOUND_SECONDS]; otherwise the first available
 	 *   signal in [destinationReachableVia]; `null` while a planned train waits for a track that
@@ -127,8 +133,18 @@ object ReservationTargetPolicy {
 		destinationName: String? = null,
 		destinationWaitSeconds: Double? = null,
 		destinationReachableVia: Set<String> = emptySet(),
-		plannedVia: Set<String> = emptySet()
+		plannedVia: Set<String> = emptySet(),
+		tooShortVia: Set<String> = emptySet()
 	): CandidateTarget? {
+		if (tooShortVia.isNotEmpty()) {
+			return pick(
+				usable(candidates, tooShortVia),
+				destinationName,
+				destinationWaitSeconds,
+				destinationReachableVia - tooShortVia,
+				plannedVia - tooShortVia
+			)
+		}
 		val ownExit =
 			destinationName?.let { destination ->
 				candidates.firstOrNull { it.kind == SeparatorKind.IN_OUT && it.name == destination && it.available }
@@ -281,11 +297,25 @@ object ReservationTargetPolicy {
 	 */
 	fun isHoldingOutForReachingTrack(input: BlockInputObservation): Boolean =
 		holdsOutForReachingTrack(
-			input.candidateTargets,
+			usable(input.candidateTargets, input.tooShortVia),
 			input.destinationName,
-			input.destinationReachableVia,
-			input.plannedVia
+			input.destinationReachableVia - input.tooShortVia,
+			input.plannedVia - input.tooShortVia
 		)
+
+	/**
+	 * Issue #1640: [candidates] without the signal candidates in [tooShortVia] (station tracks shorter than the
+	 * train). An InOut is never dropped. The one place the length filter is applied.
+	 */
+	private fun usable(
+		candidates: List<CandidateTarget>,
+		tooShortVia: Set<String>
+	): List<CandidateTarget> =
+		if (tooShortVia.isEmpty()) {
+			candidates
+		} else {
+			candidates.filterNot { it.kind == SeparatorKind.SEMAPHORE && it.name in tooShortVia }
+		}
 
 	/** Sort key for [pick]: exits first. Explicit so the order does not hang on enum declaration order. */
 	private val SeparatorKind.rank: Int
@@ -312,5 +342,5 @@ object ReservationTargetPolicy {
  */
 fun BlockInputObservation.chosenTargetName(): String? =
 	ReservationTargetPolicy
-		.pick(candidateTargets, destinationName, destinationWaitSeconds, destinationReachableVia, plannedVia)
+		.pick(candidateTargets, destinationName, destinationWaitSeconds, destinationReachableVia, plannedVia, tooShortVia)
 		?.name

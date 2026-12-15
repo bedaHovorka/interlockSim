@@ -69,6 +69,8 @@ import cz.vutbr.fit.interlockSim.sim.RetryCap
  * @property entryAttemptsByTrain The entry attempts each queued train used (Issue #1645), keyed by its ordinal
  *   `T<n>` in queue order, written in that order; 0 for a train never tried.
  * @property capHits The trains that reached a count bound, by ordinal then bound (Issue #1645); empty when none.
+ * @property throughRouteCapacityUsed The capacity per through route of each timetable pair the run's trains were
+ *   queued for (Issue #1640), keyed `entry>exit` in key order; `null` when no capacity was recorded (`:fast-sim`).
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEndSummary(
@@ -102,7 +104,22 @@ data class RunEndSummary(
 	val requestExpiryActs: Int = 0,
 	val stationTrackUses: List<StationTrackUse> = emptyList(),
 	val entryAttemptsByTrain: Map<String, Int> = emptyMap(),
-	val capHits: List<CapHit> = emptyList()
+	val capHits: List<CapHit> = emptyList(),
+	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUse>? = null
+)
+
+/**
+ * The capacity of one through route a run's trains used (Issue #1640): of the station tracks a switch-legal route of
+ * the pair reaches, those usable for the run's train length ([usableCapacity]) and those of them with a platform
+ * ([passengerStopCapacity]). Next to `topologyCapacity` it reads "4 tracks in the station, 1 for this route".
+ *
+ * @property passengerStopCapacity usable reachable station tracks with a platform
+ * @property usableCapacity all usable reachable station tracks
+ * @since Issue #1640 (Goal 9B SP13.8)
+ */
+data class ThroughRouteCapacityUse(
+	val passengerStopCapacity: Int,
+	val usableCapacity: Int
 )
 
 /**

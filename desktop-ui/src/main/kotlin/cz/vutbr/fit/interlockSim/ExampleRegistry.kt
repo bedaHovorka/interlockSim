@@ -78,6 +78,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.Generator
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
@@ -147,7 +148,9 @@ class ExampleRegistry {
 		 * The traffic identity of a timetable traffic (Issue #1641): its revision, level and disturbance range; `null`
 		 * for generator traffic, whose [identity] follows [seed].
 		 */
-		val identityOverride: TrafficIdentity? = null
+		val identityOverride: TrafficIdentity? = null,
+		/** The train length of the traffic (Issue #1640), for the capacity per through route; generator trains are 40 m. */
+		val trainLengthMetres: Double = Generator.TRAIN_LENGTH_METRES
 	) {
 		/**
 		 * The traffic identity the run JSON records (Issue #1641): [identityOverride], else generator traffic of [seed]

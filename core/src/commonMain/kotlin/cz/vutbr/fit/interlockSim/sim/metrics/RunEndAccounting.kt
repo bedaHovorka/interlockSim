@@ -11,6 +11,8 @@ package cz.vutbr.fit.interlockSim.sim.metrics
 
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
+import cz.vutbr.fit.interlockSim.ports.RoutePair
+import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RetryCap
@@ -71,6 +73,12 @@ internal class RunEndAccounting(
 	/** Issue #1645: the bounds reached, per train name, in the order they were reached. */
 	private val capsReached: MutableList<Pair<String, RetryCap>> = mutableListOf()
 
+	/** Issue #1640: the capacity per through route installed at wiring, or `null` (`:fast-sim`, no wiring). */
+	private var throughRouteCapacity: ThroughRouteCapacity? = null
+
+	/** Issue #1640: the timetable pair (entry, planned exit) of every queued train, each once. */
+	private val usedTimetablePairs: MutableSet<RoutePair> = mutableSetOf()
+
 	/** Admitted trains that have not exited: the trains on the network. */
 	private val onNetwork: MutableSet<String> = mutableSetOf()
 
@@ -90,6 +98,7 @@ internal class RunEndAccounting(
 				trainsEntered++
 				ordinals.getOrPut(event.trainId) { ordinals.size + 1 }
 				plannedExits[event.trainId] = event.plannedExit
+				usedTimetablePairs += RoutePair(event.entryInOut, event.plannedExit)
 			}
 			is TrainJourneyEvent.Admitted -> {
 				onNetwork += event.trainId
@@ -160,6 +169,14 @@ internal class RunEndAccounting(
 	}
 
 	/**
+	 * The capacity per through route of the run (Issue #1640), recorded once at wiring, before the run starts. Without
+	 * it the summary's [RunEndSummary.throughRouteCapacityUsed] is `null`.
+	 */
+	fun recordThroughRouteCapacity(capacity: ThroughRouteCapacity) {
+		throughRouteCapacity = capacity
+	}
+
+	/**
 	 * The capacity recorded by [recordCapacity], or `null`. Written once at wiring time, before the run
 	 * starts, so any thread that starts or follows the run reads it without the map copies [summary] makes.
 	 */
@@ -206,8 +223,25 @@ internal class RunEndAccounting(
 			requestExpiryActs = expiries?.requestExpiryActs ?: 0,
 			stationTrackUses = stationTrackUses.toList(),
 			entryAttemptsByTrain = entryAttemptsByOrdinal(),
-			capHits = capHits()
+			capHits = capHits(),
+			throughRouteCapacityUsed = throughRouteCapacityUsed()
 		)
+	}
+
+	/**
+	 * Issue #1640: the capacity of each timetable pair the run's trains were queued for, keyed `entry>exit` in key
+	 * order; a pair the value does not hold (an InOut it does not know) reads 0/0. `null` without a recorded value.
+	 */
+	private fun throughRouteCapacityUsed(): Map<String, ThroughRouteCapacityUse>? {
+		val capacity = throughRouteCapacity ?: return null
+		return usedTimetablePairs
+			.associate { pair ->
+				val figures = capacity.pairOf(pair.fromName, pair.toName)
+				"${pair.fromName}$PAIR_SEPARATOR${pair.toName}" to
+					ThroughRouteCapacityUse(figures?.passengerStopCapacity ?: 0, figures?.usableCapacity ?: 0)
+			}.entries
+			.sortedBy { it.key }
+			.associate { it.key to it.value }
 	}
 
 	/** Issue #1645: every queued train by its ordinal `T<n>`, in queue order, with its attempts (0 if never tried). */
@@ -246,5 +280,8 @@ internal class RunEndAccounting(
 
 		/** The prefix of an ordinal train name; equal to `RailwayEventLog.TRAIN_PREFIX` (a test pins it). */
 		internal const val TRAIN_PREFIX: String = "T"
+
+		/** Issue #1640: the separator of an `entry>exit` key of [RunEndSummary.throughRouteCapacityUsed]. */
+		internal const val PAIR_SEPARATOR: String = ">"
 	}
 }
