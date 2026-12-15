@@ -40,7 +40,7 @@ internal fun prahaPeakTraffic(
 		plannedArrivals = PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) },
 		longestPlannedDwellSeconds = PrahaPeakTimetable.longestPlannedDwellSeconds,
 		trainPlan = trainPlanOf(PrahaPeakTimetable.trains),
-		identity = TrafficIdentity.timetable(seed, PrahaPeakTimetable.Level.PEAK, disturbance)
+		identityOverride = TrafficIdentity.timetable(seed, PrahaPeakTimetable.Level.PEAK, disturbance)
 	)
 
 /**
@@ -63,7 +63,7 @@ internal fun prahaLevel16Traffic(
 		plannedArrivals = PlannedArrivals { PlannedEntries.ofLevel(level, disturbance) },
 		longestPlannedDwellSeconds = level.longestPlannedDwellSeconds,
 		trainPlan = trainPlanOf(level.trains),
-		identity = TrafficIdentity.timetable(seed, level, disturbance)
+		identityOverride = TrafficIdentity.timetable(seed, level, disturbance)
 	)
 }
 

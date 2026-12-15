@@ -34,7 +34,7 @@ internal fun prahaLevel16LateBunchedTraffic(seed: Long): LoopTraffic =
 		plannedArrivals = PlannedArrivals { PlannedEntries.ofLateAndBunched(LateAndBunched(seed)) },
 		longestPlannedDwellSeconds = LateAndBunched.LEVEL.longestPlannedDwellSeconds,
 		trainPlan = trainPlanOf(LateAndBunched.LEVEL.trains),
-		identity = TrafficIdentity.lateAndBunched(LateAndBunched(seed))
+		identityOverride = TrafficIdentity.lateAndBunched(LateAndBunched(seed))
 	)
 
 /** The late-and-bunched traffic of the command line [args]: the seed `args[3]` (default 0). */

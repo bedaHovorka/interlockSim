@@ -144,11 +144,17 @@ class ExampleRegistry {
 		val longestPlannedDwellSeconds: Double = 0.0,
 		val trainPlan: TrainPlan = TrainPlan.EMPTY,
 		/**
-		 * The traffic identity the run JSON records (Issue #1641): generator traffic of [seed] by default; a timetable
-		 * traffic names its revision, level and disturbance range. Published by [installTrainPlan].
+		 * The traffic identity of a timetable traffic (Issue #1641): its revision, level and disturbance range; `null`
+		 * for generator traffic, whose [identity] follows [seed].
 		 */
-		val identity: TrafficIdentity = TrafficIdentity.generator(seed)
+		val identityOverride: TrafficIdentity? = null
 	) {
+		/**
+		 * The traffic identity the run JSON records (Issue #1641): [identityOverride], else generator traffic of [seed]
+		 * (derived, so a `copy(seed = …)` records its own seed). Published by [installTrainPlan].
+		 */
+		val identity: TrafficIdentity get() = identityOverride ?: TrafficIdentity.generator(seed)
+
 		/**
 		 * The seed of the loop's random generator: [seed], except with [plannedArrivals] (Issue #1590), where the
 		 * generator does not run and [seed] is the traffic seed of the arrival disturbance.
