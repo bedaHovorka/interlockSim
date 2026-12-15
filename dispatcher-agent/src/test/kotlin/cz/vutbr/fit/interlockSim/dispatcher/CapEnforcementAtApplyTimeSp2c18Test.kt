@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.WorkingMemory
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListener
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -104,7 +105,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				activeTrainCountProvider = { liveActiveCount.get() },
 				maxConcurrentTrains = maxConcurrentTrains,
 				correlationMap = correlationMap,
-				outcomeSink = outcomeSink
+				outcomeSink = outcomeSink,
+				routeTable = RouteTable.EMPTY
 			)
 		return queue to applier
 	}
@@ -411,8 +413,9 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { trainId -> admittedTrains.add(trainId) }
+					onApproveTrain = { trainId -> admittedTrains.add(trainId) },
 					// no activeTrainCountProvider — pre-SP2c.18 behaviour
+					routeTable = RouteTable.EMPTY
 				)
 
 			// Even if the "logical" count would exceed the default cap, no apply-time check runs
@@ -648,7 +651,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 					activeTrainCountProvider = { liveActiveCount.get() },
 					maxConcurrentTrains = 3,
 					correlationMap = correlationMap,
-					outcomeSink = outcomeSink
+					outcomeSink = outcomeSink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-blocked")), ActionAuthor.LLM)
@@ -691,7 +695,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 					maxConcurrentTrains = 2,
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
-					onDecisionApplied = DispatchDecisionListener { fired.add(it) }
+					onDecisionApplied = DispatchDecisionListener { fired.add(it) },
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(
@@ -729,7 +734,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 					maxConcurrentTrains = 2,
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
-					onDecisionApplied = DispatchDecisionListener { fired.add(it) }
+					onDecisionApplied = DispatchDecisionListener { fired.add(it) },
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
@@ -751,7 +757,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 					networkActuator = networkActuator,
 					onApproveTrain = { },
 					activeTrainCountProvider = { liveActiveCount.get() },
-					maxConcurrentTrains = 0
+					maxConcurrentTrains = 0,
+					routeTable = RouteTable.EMPTY
 				)
 			}
 		}

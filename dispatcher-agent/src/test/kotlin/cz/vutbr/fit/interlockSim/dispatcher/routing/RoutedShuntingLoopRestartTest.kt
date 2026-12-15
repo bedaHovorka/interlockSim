@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
@@ -65,7 +66,8 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 		object : RoutingThreadHooks {
 			override fun afterPost(batch: LowLevelBatch) = lockStep.hooks.afterPost(batch)
 		}
-	private val pipeline = RoutedPipeline(snapshotSource = { loop.latestDispatchLoopSnapshot() }, hooks = hooks)
+	private val pipeline =
+		RoutedPipeline(snapshotSource = { loop.latestDispatchLoopSnapshot() }, hooks = hooks, routeTable = RouteTable.EMPTY)
 	private val oldQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
 
 	/** The drain's commit observer: the capture's, in the capture test (Issue #1482, fix round 1). */
@@ -80,7 +82,8 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 			maxConcurrentTrains = loop.stationCapacity,
 			snapshotSource = { loop.latestDispatchLoopSnapshot() },
 			commitObserver = { commitObserver(it) },
-			routed = pipeline
+			routed = pipeline,
+			routeTable = RouteTable.EMPTY
 		)
 	}
 

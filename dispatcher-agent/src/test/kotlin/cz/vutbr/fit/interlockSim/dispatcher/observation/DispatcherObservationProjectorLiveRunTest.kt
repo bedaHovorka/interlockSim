@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -101,7 +102,8 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 					networkActuator = actuatorPort,
 					onApproveTrain = loop::approveQueuedTrain,
 					onBlockTransition = loop::incrementBlockTransition,
-					onFailedReservation = loop::incrementFailedReservation
+					onFailedReservation = loop::incrementFailedReservation,
+					routeTable = RouteTable.EMPTY
 				)
 			val driver =
 				AgentLoopDriver(

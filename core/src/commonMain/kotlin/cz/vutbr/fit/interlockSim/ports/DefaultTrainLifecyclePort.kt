@@ -98,12 +98,14 @@ class DefaultTrainLifecyclePort internal constructor(
 	 * for the far-side check, and [actuator] for the signal writes. Its hold state is per run of [env]
 	 * ([forgetRun] at every `RunEnded`).
 	 *
-	 * @param routeTable the #1471 route table of the far-side rule; empty until a producer builds it
+	 * @param routeTable the #1471 route table of the far-side rule: the table built at wiring by
+	 *   [cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable] on an arm that can hold, the empty table on a
+	 *   rule-based arm (Issue #1588, owner ruling R44); no default hides the choice
 	 */
 	constructor(
 		env: SimulationEnvironment,
 		loop: ShuntingLoop,
-		routeTable: () -> RouteTable = { RouteTable.EMPTY },
+		routeTable: () -> RouteTable,
 		actuator: NetworkActuatorPort = DefaultNetworkActuatorPort(env)
 	) : this(
 		EnvHoldWorld(env, loop::getApprovedTrains, actuator),

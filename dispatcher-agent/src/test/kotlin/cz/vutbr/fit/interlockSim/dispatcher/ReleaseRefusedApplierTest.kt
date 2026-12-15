@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -64,7 +65,8 @@ class ReleaseRefusedApplierTest {
 				onApproveTrain = {},
 				correlationMap = correlationMap,
 				outcomeSink = outcomeSink,
-				actionOutcomeSink = ActionOutcomeSink { actionOutcomes += it }
+				actionOutcomeSink = ActionOutcomeSink { actionOutcomes += it },
+				routeTable = RouteTable.EMPTY
 			)
 		correlationMap.newCycle()
 		queue.postAll(listOf(DispatchDecision.ReleaseRoute("T-087")), ActionAuthor.LLM)

@@ -282,7 +282,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 				maxTrains = TRAINS,
 				switchLegalPairsOnly = true
 			)
-		wireSynchronousDispatcher(ctx, loop, routeTable = routeTable)
+		wireSynchronousDispatcher(ctx, loop)
 		val recorded = ConcurrentHashMap<Long, Recorded>()
 		val comparator = PlanningSnapshotLiveComparator(ctx, loop)
 		val reader = ReaderProbe(loop, routeTable, recorded)

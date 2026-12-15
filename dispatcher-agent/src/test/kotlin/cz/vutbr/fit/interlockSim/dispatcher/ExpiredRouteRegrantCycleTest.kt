@@ -37,6 +37,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
@@ -375,7 +376,8 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 				if (decision is DispatchDecision.ReservePath) {
 					record.appliedReservePaths += currentSimulationTime() to decision
 				}
-			}
+			},
+			routeTable = RouteTable.EMPTY
 		)
 
 	/** Record every block reservation, and evict the applier's duplicate guard on every release. */

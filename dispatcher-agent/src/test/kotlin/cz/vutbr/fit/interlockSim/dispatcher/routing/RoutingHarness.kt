@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.mockk
 import java.util.concurrent.CopyOnWriteArrayList
@@ -74,7 +75,8 @@ class RoutingHarness(
 						hooks.afterPost(batch)
 						posted.release()
 					}
-				}
+				},
+			routeTable = RouteTable.EMPTY
 		)
 
 	val applier =
@@ -85,7 +87,8 @@ class RoutingHarness(
 			outcomeSink = outcomes,
 			actionOutcomeSink = { actionOutcomes += it },
 			snapshotSource = ::published,
-			routed = pipeline
+			routed = pipeline,
+			routeTable = RouteTable.EMPTY
 		)
 
 	init {

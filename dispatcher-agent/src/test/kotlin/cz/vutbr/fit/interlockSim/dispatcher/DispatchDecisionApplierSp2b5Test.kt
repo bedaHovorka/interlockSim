@@ -19,6 +19,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.toRationaleLogSuffix
 import io.mockk.mockk
@@ -131,7 +132,7 @@ class DispatchDecisionApplierSp2b5Test {
 		private fun makeApplier(): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
 			val queue = ActuatorCommandQueue()
 			val networkActuator: NetworkActuatorPort = mockk(relaxed = true)
-			val applier = DispatchDecisionApplier(queue, networkActuator, { })
+			val applier = DispatchDecisionApplier(queue, networkActuator, { }, routeTable = RouteTable.EMPTY)
 			return queue to applier
 		}
 

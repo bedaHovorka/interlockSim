@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
@@ -59,7 +60,8 @@ class ManualMultiPartParentTest {
 			trainLifecyclePort = port,
 			modeState = DispatcherModeState(DispatcherMode.MANUAL),
 			snapshotSource = fixture::published,
-			routed = fixture.pipeline
+			routed = fixture.pipeline,
+			routeTable = RouteTable.EMPTY
 		)
 
 	/** Posts one parent of [author] with two parts, the second ending the hold of T1, and drains it. */

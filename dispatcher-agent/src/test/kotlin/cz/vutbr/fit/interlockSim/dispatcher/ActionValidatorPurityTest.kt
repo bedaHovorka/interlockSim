@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -43,7 +44,8 @@ class ActionValidatorPurityTest {
 	private val validator =
 		ActionValidator(
 			validEndpointNames = setOf("A", "B", "C", "sigA"),
-			blockIds = setOf("kA", "kB", "kC")
+			blockIds = setOf("kA", "kB", "kC"),
+			routeTable = RouteTable.EMPTY
 		)
 
 	// ── Constructor-shape tests ────────────────────────────────────────────────

@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.RepeatedTest
@@ -72,7 +73,11 @@ import java.util.concurrent.atomic.AtomicLong
 @Timeout(10, unit = TimeUnit.MINUTES)
 class DispatchTickLoopStabilityHeavyTest {
 	private val validator =
-		ActionValidator(validEndpointNames = setOf("A", "B", "doA1"), blockIds = setOf("kA", "kB"))
+		ActionValidator(
+			validEndpointNames = setOf("A", "B", "doA1"),
+			blockIds = setOf("kA", "kB"),
+			routeTable = RouteTable.EMPTY
+		)
 	private val annotator = AffordanceAnnotator(validator, ActionCandidateEnumerator())
 
 	private val lastCommandId = AtomicLong(0L)

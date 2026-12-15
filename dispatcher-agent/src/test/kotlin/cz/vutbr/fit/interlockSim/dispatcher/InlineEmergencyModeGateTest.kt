@@ -62,7 +62,8 @@ class InlineEmergencyModeGateTest : DispatcherKoinTestBase() {
 				commandExecution = execution,
 				modeState = modeState,
 				snapshotSource = loop::latestDispatchLoopSnapshot,
-				commitObserver = { commits += it }
+				commitObserver = { commits += it },
+				routeTable = RouteTable.EMPTY
 			)
 		val accepted =
 			EmergencyPoster(

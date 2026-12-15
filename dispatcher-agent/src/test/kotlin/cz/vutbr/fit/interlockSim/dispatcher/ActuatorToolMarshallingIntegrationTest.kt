@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
@@ -78,7 +79,8 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 				networkActuator = actuatorPort,
 				onApproveTrain = {},
 				onBlockTransition = {},
-				onFailedReservation = { _, _ -> }
+				onFailedReservation = { _, _ -> },
+				routeTable = RouteTable.EMPTY
 			)
 
 		// Publish a snapshot on the sim (test) thread so the projection has data.
