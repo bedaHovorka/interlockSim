@@ -32,7 +32,7 @@ import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
  * in `:core` `commonMain`, not a resource): [PlannedEntries.of] turns the train list and an
  * [ArrivalDisturbance] into the planned entries a `ShuntingLoop` runs. The data test
  * (`PrahaPeakTimetableDataTest`, `:core` `commonTest`) runs on the JVM and on `linuxX64` and pins
- * [REVISION] to the train list.
+ * [REVISION] to the train list and the level lists.
  */
 object PrahaPeakTimetable {
 	/**

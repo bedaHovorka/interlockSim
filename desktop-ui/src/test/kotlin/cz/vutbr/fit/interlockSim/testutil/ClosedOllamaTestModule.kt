@@ -5,7 +5,7 @@
  *
  * Railway Interlocking Simulator - Test Suite
  *
- * Bedrich Hovorka
+ * R51 test module: the closed Ollama port of an LLM-arm test (Issue #1643 review round)
  */
 package cz.vutbr.fit.interlockSim.testutil
 

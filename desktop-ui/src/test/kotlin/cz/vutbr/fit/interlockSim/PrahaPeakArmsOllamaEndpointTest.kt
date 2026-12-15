@@ -5,7 +5,7 @@
  *
  * Railway Interlocking Simulator - Test Suite
  *
- * Bedrich Hovorka
+ * R51 tripwire: PrahaPeakArmsRunTest resolves the closed Ollama port (Issue #1643 review round)
  */
 package cz.vutbr.fit.interlockSim
 

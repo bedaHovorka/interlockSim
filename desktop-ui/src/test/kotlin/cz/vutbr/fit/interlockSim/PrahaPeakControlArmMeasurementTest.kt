@@ -66,7 +66,7 @@ import kotlin.math.ceil
  * ruling on #1591, not a gate.
  */
 @Tag("heavy-test")
-@DisplayName("Praha peak control arm (#1591): the measurement of waits, decisions per tick and exit-bar figures")
+@DisplayName("Praha peak and level-16 control arms (#1591, #1643): waits, decisions and exit-bar figures")
 class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 	private var currentProbe: PrahaPeakControlRunProbe? = null
 
@@ -312,15 +312,15 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			appendLine()
 			appendLine("## Idle-work trigger replayed (planner decision = command carried out)")
 			appendLine()
-			val peakBound = IdleWorkWatchdog.boundFor(DEFAULT_IDLE_BOUND, level.longestPlannedDwellSeconds)
+			val levelBound = IdleWorkWatchdog.boundFor(DEFAULT_IDLE_BOUND, level.longestPlannedDwellSeconds)
 			appendLine(
 				"| run | actionable steps | longest idle s (ends at) | fires at bound $DEFAULT_IDLE_BOUND s | " +
-					"fires at bound $peakBound s |"
+					"fires at bound $levelBound s |"
 			)
 			appendLine("|---|---|---|---|---|")
 			for (run in runs) {
 				val low = run.probe.idleReplay(DEFAULT_IDLE_BOUND)
-				val peak = run.probe.idleReplay(peakBound)
+				val peak = run.probe.idleReplay(levelBound)
 				appendLine(
 					"| ${run.label} | ${run.probe.stepSamples.count { it.actionable }}/${run.probe.stepSamples.size} | " +
 						"${"%.0f".format(low.longestIdleSeconds)} (${"%.0f".format(low.longestIdleEndsAt)}) | " +

@@ -111,7 +111,8 @@ class PrahaLevel16ControlArmGoldenTest : KoinTestBase() {
 
 		/**
 		 * The golden values, one row per run: no disturbance and the seeds 0 to 9 of the normal range, recorded on the
-		 * PR #1667 pre-rebase commit f63c6b4b with the #1643 level (traffic-simulation-expert choice of the seeds: the set of the
+		 * PR #1667 pre-rebase tip bfa322b6 (PR #1660 head f63c6b4b with the #1643 level; traffic-simulation-expert
+		 * choice of the seeds: the set of the
 		 * peak golden, inside its CI budget). Every run completes the 16 trains naturally; the 31-run measurement
 		 * (no disturbance + seeds 0-29) has no 180 s error stop. Never re-recorded without a traffic-simulation-expert
 		 * ruling in the PR that changes them.
