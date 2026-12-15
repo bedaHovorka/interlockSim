@@ -28,13 +28,6 @@ Both campaigns of this protocol run the 16-train level. They are separate campai
 
 ---
 
-# Part A: the judging part
-
-The judging part is sections 3 to 8. It may get a dated amendment, with its reason and the sign-offs of both reviewers
-(traffic-simulation-expert, qa-engineer), only until the first wired run of a live model (any tag, campaign or not) on a
-#1489 example. After that run nothing in the judging part changes. The shakedown run of R51 does not count as that run
-([section 2](#2-the-freeze-rule)).
-
 ## 2. The freeze rule
 
 Ruling of the traffic-simulation-expert on a condition of the qa-engineer, 2026-12-08:
@@ -55,9 +48,17 @@ Ruling of the traffic-simulation-expert on a condition of the qa-engineer, 2026-
 7. **Exception (owner ruling R51):** one shakedown run of the peak LLM example `prahaHlavniNadraziPeakAI` on
    `qwen2.5:7b-instruct` is allowed before the sign-off. Only interface facts are read from it: wall time, prompt size
    against `num_ctx`, end cause. Its railway outcome (exits, waits, clean verdict) is not read and not reported. The run
-   is listed as a non-campaign run, is never pooled, and does not freeze the judging part.
+   is listed as a non-campaign run, is never pooled, and does not freeze the judging part. It waits for #1637
+   ([section 14](#14-non-campaign-runs)), so its prompt size is always measured.
 
 Appending a row to [section 14](#14-non-campaign-runs) is not an amendment.
+
+# Part A: the judging part
+
+The judging part is sections 3 to 8. It may get a dated amendment, with its reason and the sign-offs of both reviewers
+(traffic-simulation-expert, qa-engineer), only until the first wired run of a live model (any tag, campaign or not) on a
+#1489 example. After that run nothing in the judging part changes. The shakedown run of R51 does not count as that run
+([section 2](#2-the-freeze-rule)).
 
 ## 3. The levels
 
@@ -190,7 +191,8 @@ The rule of #1448, unchanged, fixed before any outcome is seen:
 Owner ruling R50: the rule holds for every campaign of Orders 7-11. A 10-run wiring campaign is void when it needs more
 than 2 reruns. The rule also holds for the 3-run sets and the 20-trial sets (for example the V2 check of R47): the same
 signals, the same jar, the originals kept. The void bound of such a set is the traffic-simulation-expert's ruling in
-the review of this document, recorded in the sign-off on #1448.
+the review of this document, recorded in the sign-off on #1448: a 3-run set is void at more than 1 rerun, a 20-trial
+set at more than 3 reruns — the campaign bound.
 
 A failed preflight check of [section 11](#11-the-machine-state-preflight) before a run means the run does not start;
 after a run it is a recorded signal of this rule.
@@ -236,7 +238,8 @@ pass it; it does not fix them.
 
 The timetable is a Kotlin value in the jar, not a file. Its identity is the revision constant
 `PrahaPeakTimetable.REVISION` (2 since #1643; one revision covers the rows and the levels), pinned by
-`PrahaPeakTimetableDataTest` and `PrahaLevel16DataTest`, together with the jar's sha256 and `Build-Commit`
+`PrahaPeakTimetableDataTest` (whose fingerprint covers the level lists; `PrahaLevel16DataTest` pins the level's rows),
+together with the jar's sha256 and `Build-Commit`
 ([section 9](#9-the-identity-part-bound-per-campaign)). The disturbance parameters are those of
 [section 5](#5-the-range-of-the-seed-the-normal-range-r45), read from the bound jar.
 
@@ -300,7 +303,10 @@ timeout --signal=TERM <perRunTimeoutSeconds> \
     **estimated** from the #992 census: 11-17 cycles per 600 simulated seconds, so at most 17 x 9 = 153 cycles in
     5400 s.
 
-  A run that the timeout kills is recorded as `TIMEOUT_ABORT`, a failed run, never absent and never infrastructure.
+  A run that the timeout kills leaves no run JSON: `RunEndCause.TIMEOUT_ABORT` is produced by the sweep and grid
+  drivers only, and this harness calls `java -jar` directly, so the killed JVM persists nothing (and `replay
+  <run.json>` is impossible for that run by the same facts). The campaign report writes it as `TIMEOUT_ABORT` — a
+  failed run of the pass rule, never infrastructure — with its seed and run number read from the supervisor's log.
   Example with the provisional profile values (**estimate**): (a) 5400 / 0.417 = 12 950 s; (b) 153 x 36 s = 5508 s;
   2 x 12 950 = 25 900 s, rounded up to 27 000 s (7.5 h). The binding records the computed value.
 
@@ -323,7 +329,8 @@ after each run, and each run's command stream (#1482), so a failed run can be re
 `prompt_eval_count` comes from the run JSON, never from a proxy. It is not in the run JSON today; the token-count leaf
 of #1445 (#1637) adds it. **That leaf is a precondition of the campaigns, not of this document.**
 
-The same leaf records the prompt parts it cut per cycle (`promptPartCuts`, the parts `TRAINS` and `OUTCOME_LINES`). A
+The same leaf records the prompt parts it cut per cycle (the cut keys and parts #1637 adds; its issue marks the
+per-call key names "Names to confirm", so the binding cites #1637's keys as it binds them). A
 run with a `TRAINS` cut hid trains from the model in at least one cycle: it is reported apart, beside the verdict.
 
 No measurement layer stands between the dispatcher and Ollama (`docs/goal9b-demands/SP10-praha-llm-dispatcher.md`,
@@ -339,7 +346,10 @@ No measurement layer stands between the dispatcher and Ollama (`docs/goal9b-dema
 
 - every dispatching command was the LLM's;
 - no safety-net automatic acted;
-- the trains left by their timetabled InOut.
+- at least the bar's count of trains (8 of 16) left by their timetabled InOut; wrong exits among the rest are reported
+  figures, never gated ([section 6](#6-reported-figures-never-a-pass-rule)).
+
+Cleanliness alone proves nothing about exit correctness beyond the bar's count, and nothing about throughput.
 
 **A clean run does not prove:**
 
@@ -360,8 +370,11 @@ amendment ([section 2](#2-the-freeze-rule)).
 |---|---|---|---|---|
 | - | `prahaHlavniNadraziPeakAI` | `qwen2.5:7b-instruct` | the R51 shakedown (not run yet) | interface facts only: wall time, prompt size against `num_ctx`, end cause |
 
-For the shakedown run, the prompt size is read from the run JSON once #1637 records `prompt_eval_count`. If the run is
-made before that, the prompt size is "not measured"; it is never measured through a proxy.
+The single shakedown run of R51 waits for #1637: it runs only once #1637 is in the bound jar and after that leaf's
+X+Y-merge peak check (the rendered #1591 control messages read from its run JSON, prompt size from its keys) has
+produced its artifacts — that check is a condition of the #1593 sign-off, which one R51 run cannot skip. The shakedown
+reads its prompt size from its run JSON's `prompt_eval_count`, never through a proxy. An infrastructure-failed
+shakedown run is rerun under [section 7](#7-the-infrastructure-rerun-rule); both runs stay listed rows of the table.
 
 ## Sources
 

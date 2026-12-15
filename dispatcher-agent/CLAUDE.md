@@ -187,7 +187,7 @@ up. The low-traffic bars were measured at 600 s (`CONTROL_ARM_HORIZON_SECONDS`);
 the bar of the Praha 16-train level (`prahaHlavniNadraziLevel16`, #1643) was
 measured at 5400 s, its own horizon. The Praha peak pair has no bar (owner
 decision R12 of 2026-12-12); the campaigns on the Praha timetable follow
-[../docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md](../docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md). `shuntingLoop`, `shuntingLoopAI` and a run without `example` keep the #895
+[the Praha campaign protocol](../docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md). `shuntingLoop`, `shuntingLoopAI` and a run without `example` keep the #895
 bar `MIN_TRAINS_EXITED` = 6 — an unnamed file (before schema 13, e.g. an SP5-era
 `cervenyUjezd` file) is judged as the #895 network whatever it ran, with its
 wrong exits subtracted; an LLM example uses its twin's bar. Wrong exits
