@@ -97,7 +97,11 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		/** An endpoint name no Praha network element has: its route request is refused. */
 		const val UNKNOWN_ENDPOINT = "NoSuchSignal"
 
-		/** The command kinds the script must emit, so no per-command assertion passes on an empty kind. */
+		/**
+		 * The command kinds the script must emit, so no per-command assertion passes on an empty kind. Join checklist
+		 * (chain X+Y, kotlin-tech-lead review of #1687): once the V2 tools of #1639 are in the base, `RecordCheckScript`
+		 * and this set gain `HoldTrain`, `ReleaseHold`, `RenewRoute` and the emergency cancel.
+		 */
 		val REQUIRED_KINDS = setOf("ApproveTrain", "ReservePath", "RequestRoute", "CancelTrainRoutes")
 	}
 
