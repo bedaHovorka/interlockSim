@@ -79,6 +79,8 @@ class PausedClockResumeOnFailureTest : IntegrationKoinTestBase() {
 
 			runCatching { runBlocking { tickLoop.runTick() } }
 
+			// The pause takes effect only when the sim thread next parks; a tick can finish before that.
+			assertThat(harness.awaitParked()).isTrue()
 			val tickAfterFailure = harness.latest().tick
 			Thread.sleep(OBSERVATION_MILLIS)
 

@@ -120,10 +120,7 @@ class PausedClockSimTimeInvarianceTest : IntegrationKoinTestBase() {
 		timeoutMillis: Long = PARK_WAIT_MILLIS
 	) {
 		harness.controller.clearParkRecord()
-		val deadline = System.nanoTime() + timeoutMillis * NANOS_PER_MILLI
-		while (harness.controller.simTimeAtPark == null && System.nanoTime() < deadline) {
-			Thread.sleep(PausedClockSpikeHarness.POLL_MILLIS)
-		}
+		harness.awaitParked(timeoutMillis)
 	}
 
 	companion object {
@@ -142,6 +139,5 @@ class PausedClockSimTimeInvarianceTest : IntegrationKoinTestBase() {
 		private const val TICK_PERIOD_SIM_SECONDS: Double = 1.0
 
 		private const val PARK_WAIT_MILLIS: Long = 5_000L
-		private const val NANOS_PER_MILLI: Long = 1_000_000L
 	}
 }

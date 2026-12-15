@@ -164,6 +164,22 @@ class PlanningSnapshotValueTypeArchitectureTest {
 			.containsExactlyInAnyOrder(*EXPECTED_ROUTE_TABLE_TYPES.toTypedArray())
 	}
 
+	/** The conflicting-routes view of Issue #1592 holds values only: names, ids, enums and flags. */
+	@Test
+	fun theConflictingRoutesViewReachesOnlyValueTypes() {
+		val walk = walk(ConflictingRoutesView::class)
+
+		assertThat(walk.violations, name = "non-value types in the conflicting-routes view").isEmpty()
+	}
+
+	@Test
+	fun theConflictingRoutesViewWalkReachesExactlyTheReviewedTypes() {
+		val walk = walk(ConflictingRoutesView::class)
+
+		assertThat(walk.reached, name = "classes reachable from ConflictingRoutesView")
+			.containsExactlyInAnyOrder(*EXPECTED_CONFLICT_VIEW_TYPES.toTypedArray())
+	}
+
 	/** Proves the sealed branch walks every subtype: a sealed reading with a live-block subtype. */
 	@Test
 	fun aSealedReadingWithALiveSubtypeIsRejected() {
@@ -251,7 +267,8 @@ class PlanningSnapshotValueTypeArchitectureTest {
 		/**
 		 * The named enums of spec §2, plus [SeparatorKind]: the existing `sim` observation enum
 		 * of [CandidateTarget] (Issue #1152), already a plain value; and [TrainMotionState], the
-		 * state of a train-sample reading (Issue #1472).
+		 * state of a train-sample reading (Issue #1472); [ConflictType] and [ModelStatus], the enums of the
+		 * conflicting-routes view (Issue #1592).
 		 */
 		val ALLOWED_ENUMS: Set<KClass<*>> =
 			setOf(
@@ -259,7 +276,9 @@ class PlanningSnapshotValueTypeArchitectureTest {
 				TrackFacility.State::class,
 				RailSwitch.Conf::class,
 				SeparatorKind::class,
-				TrainMotionState::class
+				TrainMotionState::class,
+				ConflictType::class,
+				ModelStatus::class
 			)
 
 		val COLLECTION_CLASSES: Set<KClass<*>> = setOf(List::class, Set::class, Map::class)
@@ -297,5 +316,9 @@ class PlanningSnapshotValueTypeArchitectureTest {
 				SectionCost::class,
 				SwitchSetting::class
 			)
+
+		/** The value types of the conflicting-routes view (Issue #1592); never part of the per-tick snapshot. */
+		val EXPECTED_CONFLICT_VIEW_TYPES: List<KClass<*>> =
+			listOf(ConflictingRoutesView::class, ConflictingRoutePair::class, SectionCrossing::class)
 	}
 }
