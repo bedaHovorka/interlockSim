@@ -66,13 +66,13 @@ class IdleBoundPrahaDwellTripwireTest : KoinTestBase() {
 	/** Issue #1643: the 16-train level keeps train 18 (25 min), so its AI example takes the peak's bound term. */
 	@Test
 	fun `the level-16 AI idle bound covers the longest planned dwell of the level`() {
-		val configured = get<DispatcherRunConfig>().idleBoundSimSeconds
+		val (armed, profileBound) = boundsOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI)
 		val dwell = PrahaPeakTimetable.Level.LEVEL_16.longestPlannedDwellSeconds
 
 		assertThat(dwell, name = "longest planned dwell of the level")
 			.isEqualTo(PrahaPeakTimetable.longestPlannedDwellSeconds)
-		assertThat(boundOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI), name = "prahaHlavniNadraziLevel16AI idle bound")
-			.isEqualTo(IdleWorkWatchdog.boundFor(configured, dwell))
+		assertThat(armed, name = "prahaHlavniNadraziLevel16AI idle bound")
+			.isEqualTo(IdleWorkWatchdog.boundFor(profileBound, dwell))
 	}
 
 	@Test
