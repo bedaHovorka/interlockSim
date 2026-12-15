@@ -132,7 +132,7 @@ internal object ExitPassBars {
 					BAR_PRAHA_LEVEL_16,
 					ExitBarSource(
 						PRAHA_TIMETABLE_HORIZON_SECONDS,
-						"Issue #1643 on PR #1660 head f63c6b4b (branch goal9b-1643-level-16)",
+						"Issue #1643 on PR #1667 (branch goal9b-1643-level-16), pre-rebase commit f63c6b4b",
 						MEASURE_1643_RUNS,
 						"rule_based arm, PrahaLevel16ControlArmGoldenTest runs (no disturbance + seeds 0-9): " +
 							"16/16 entered/exited, 0 wrong exits, NATURAL_COMPLETION on all 11; ceil(16 / 2) = 8. " +

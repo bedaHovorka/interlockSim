@@ -93,7 +93,12 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		)
 	}
 
-	/** Issue #1643: two runs of one seed of the 16-train level give equal entry lists. */
+	/**
+	 * Issue #1643: two runs of one seed of the 16-train level give equal entry lists. The entry list is the one seeded
+	 * input of a run (one `Random` draws it before the first train enters); everything after it is the deterministic
+	 * kernel, so equal entry lists give equal event lists. The per-seed outcome of whole control runs, the event list's
+	 * observable result, is pinned by `PrahaLevel16ControlArmGoldenTest`.
+	 */
 	@Test
 	fun oneSeedOfTheLevel16GivesOneEntryList() {
 		val level = PrahaPeakTimetable.Level.LEVEL_16
