@@ -74,6 +74,9 @@ class EligibleTargetTableTest {
 		const val HELD_END = "S2"
 		const val OTHER = "S3"
 
+		/** The busy reaching candidate of the Issue #1655 row; not the held route end of the #1244 rows (`S2`). */
+		const val BUSY_REACHING = "S5"
+
 		val ROWS: List<Row> =
 			TrackFacility.State.entries.flatMap { state ->
 				(0 until 16).flatMap { bits ->
@@ -155,5 +158,21 @@ class EligibleTargetTableTest {
 		val row = Row(TrackFacility.State.OCCUPIED, true, false, false, false, PickClass.OTHER)
 
 		assertThat(ReservationTargetPolicy.eligibleTarget(row.input)).isEqualTo(OTHER)
+	}
+
+	@Test
+	fun `a planned train whose tracks toward its own exit are all busy is not eligible - Issue 1655`() {
+		val row = Row(TrackFacility.State.OCCUPIED, true, false, false, false, PickClass.OTHER)
+		val holding =
+			row.input.copy(
+				candidateTargets = listOf(semaphoreCandidate(OTHER, true), semaphoreCandidate(BUSY_REACHING, false)),
+				destinationName = "N-Lib-2",
+				destinationReachableVia = setOf(BUSY_REACHING),
+				plannedVia = setOf(BUSY_REACHING)
+			)
+
+		assertThat(ReservationTargetPolicy.eligibleTarget(holding), name = "holding out").isEqualTo(null)
+		assertThat(ReservationTargetPolicy.eligibleTarget(holding.copy(plannedVia = emptySet())), name = "no plan")
+			.isEqualTo(OTHER)
 	}
 }
