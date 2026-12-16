@@ -59,6 +59,12 @@ import java.nio.file.Path
  * @property perRunTimeoutSeconds Wall-clock budget for one run before the driver kills it and
  *   records [cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause.TIMEOUT_ABORT].
  * @property axes The swept dimensions.
+ * @property campaign Whether this grid is a campaign (the identity part of #1593, Issue #1636): a campaign refuses,
+ *   before its first run, a cell that names a profile and overrides a value the profile owns
+ *   ([SweepGridCheck]). An exploratory grid (`false`, the default) runs such a cell, and the child records the
+ *   overridden keys with `profileMatch=false`.
+ * @property poolOverSeeds Whether the report may pool the runs of one cell over its seeds (Issue #1636): it then
+ *   gives one line per seed and one pooled line marked as such; without it no line pools seeds.
  *
  * @since Issue #847 (SP2c.24 — headless N-run sweep driver and parameter grid)
  */
@@ -67,7 +73,9 @@ data class SweepGrid(
 	val endTimeSeconds: Long = DEFAULT_END_TIME_SECONDS,
 	val repeat: Int = DEFAULT_REPEAT,
 	val perRunTimeoutSeconds: Long = DEFAULT_PER_RUN_TIMEOUT_SECONDS,
-	val axes: SweepAxes = SweepAxes()
+	val axes: SweepAxes = SweepAxes(),
+	val campaign: Boolean = false,
+	val poolOverSeeds: Boolean = false
 ) {
 	init {
 		require(endTimeSeconds > 0) { "endTimeSeconds must be > 0, was $endTimeSeconds" }
@@ -143,16 +151,16 @@ data class SweepGrid(
  * through [cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.promptVariant] into
  * [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory] (Issue #834).
  *
- * There is no `seed` axis yet. SP2c.27 (Issue #850) and #894 established that Koog 1.1.1's `OllamaClient` is `final`
- * with `internal` DTOs and provides no path to seed the Ollama sampler from the tool-calling path, so a seed column
- * there would claim a reproducibility guarantee the runs cannot have. The JSON-plan mode (Issue #1632,
- * `ToolMode.JSON_PLAN`) is the seeded path: it sends the run's sampling seed
- * ([cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.samplingSeed]) as `options.seed` and records it as
- * `params.seed`; its axis is Issue #1636. Even there a seed makes one *message* repeatable (same message, seed, jar,
- * model digest, `num_ctx` and `OLLAMA_NUM_PARALLEL=1`), not a wired *run*: the observations a run shows the model
- * depend on cycle latency and pacing, so a run is repeatable only where its observation sequence is (a lock-stepped
- * run). P8's guarantee for a free-running run stays scoped to the prompt half: same recorded snapshot sequence ⇒
- * byte-identical prompt sequence.
+ * Two seed axes exist since Issue #1636, named apart. [llmSeed] is the LLM sampling seed: SP2c.27 (Issue #850) and
+ * #894 established that Koog 1.1.1's `OllamaClient` provides no path to seed the Ollama sampler from the tool-calling
+ * path, so the axis works only in the JSON-plan mode (Issue #1632, `ToolMode.JSON_PLAN`), which sends the run's
+ * sampling seed ([cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.samplingSeed]) as `options.seed` and records
+ * it as `params.seed`; a grid that sets it on another cell is refused. Even there a seed makes one *message*
+ * repeatable (same message, seed, jar, model digest, `num_ctx` and `OLLAMA_NUM_PARALLEL=1`), not a wired *run*: the
+ * observations a run shows the model depend on cycle latency and pacing, so a run is repeatable only where its
+ * observation sequence is (a lock-stepped run). P8's guarantee for a free-running run stays scoped to the prompt
+ * half: same recorded snapshot sequence ⇒ byte-identical prompt sequence. [trafficSeed] is the generator seed of
+ * the example's arrivals (`ReplayHeader.seed`).
  */
 @kotlinx.serialization.Serializable
 data class SweepAxes(
@@ -161,7 +169,12 @@ data class SweepAxes(
 	val temperature: List<Double> = listOf(-1.0),
 	val tickPeriodMs: List<Long> = listOf(DispatcherRunConfig.DEFAULT_TICK_PERIOD_MS),
 	val historyN: List<Int> = listOf(DispatcherRunConfig.DEFAULT_HISTORY_N),
-	val maxActionsPerTick: List<Int> = listOf(DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK),
+	/**
+	 * Per-cycle cap on actions, or the [UNSET_MAX_ACTIONS_PER_TICK] sentinel (the default). A cell without a profile
+	 * runs an unset axis with [DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK] and passes it, as before Issue
+	 * #1636; a profile cell leaves it unset, so the profile's own value runs and is no override.
+	 */
+	val maxActionsPerTick: List<Int> = listOf(UNSET_MAX_ACTIONS_PER_TICK),
 	/**
 	 * Per-cycle LLM inference deadline in seconds, or the [UNSET_INFERENCE_TIMEOUT_SECONDS]
 	 * sentinel meaning "leave [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter]'s
@@ -187,7 +200,25 @@ data class SweepAxes(
 	 *
 	 * @since Issue #834 (SP2c.11)
 	 */
-	val promptVariant: List<String> = listOf("")
+	val promptVariant: List<String> = listOf(""),
+	/**
+	 * Model profile ids of Issue #1587, or the empty string meaning "no profile named": the model tag picks the
+	 * profile as before. A cell names either a profile or a model, never both ([SweepGridCheck]). The child gets
+	 * `-Dinterlocksim.dispatcher.profile=<id>`. Since Issue #1636.
+	 */
+	val profile: List<String> = listOf(""),
+	/**
+	 * LLM sampling seeds (`-Dinterlocksim.dispatcher.samplingSeed`, recorded as `params.seed`), or `null` meaning
+	 * "unset". Only a cell whose effective tool mode is `JSON_PLAN` takes one (Issue #1632); any other is refused
+	 * before the first run ([SweepGridCheck]). Since Issue #1636.
+	 */
+	val llmSeed: List<Long?> = listOf(null),
+	/**
+	 * Traffic seeds (the generator seed `example` takes as its fourth argument, written as `ReplayHeader.seed`), or
+	 * `null` meaning "no fourth argument". Only the examples in [TRAFFIC_SEED_EXAMPLES] take one; any other is
+	 * refused before the first run ([SweepGridCheck]). Since Issue #1636.
+	 */
+	val trafficSeed: List<Long?> = listOf(null)
 ) {
 	init {
 		require(example.isNotEmpty()) { "axes.example must not be empty" }
@@ -201,7 +232,12 @@ data class SweepAxes(
 		require(example.all { it.isNotBlank() }) { "axes.example must not contain a blank name" }
 		require(tickPeriodMs.all { it >= 0 }) { "axes.tickPeriodMs values must be >= 0" }
 		require(historyN.all { it >= 0 }) { "axes.historyN values must be >= 0" }
-		require(maxActionsPerTick.all { it >= 1 }) { "axes.maxActionsPerTick values must be >= 1" }
+		require(maxActionsPerTick.all { it == UNSET_MAX_ACTIONS_PER_TICK || it >= 1 }) {
+			"axes.maxActionsPerTick values must be >= 1"
+		}
+		require(profile.isNotEmpty()) { "axes.profile must not be empty" }
+		require(llmSeed.isNotEmpty()) { "axes.llmSeed must not be empty" }
+		require(trafficSeed.isNotEmpty()) { "axes.trafficSeed must not be empty" }
 		// Issue #893 review (Copilot): only the UNSET sentinel (-1) means "omitted axis". Any
 		// other non-positive value is a configuration mistake that `cells()`'s `takeIf { it > 0 }`
 		// would otherwise silently collapse to `null` — indistinguishable from an omitted axis
@@ -232,23 +268,31 @@ data class SweepAxes(
 	fun cells(): List<SweepCell> {
 		val timeoutAndVariant: List<Pair<Long, String>> =
 			inferenceTimeoutSeconds.flatMap { timeout -> promptVariant.map { variant -> timeout to variant } }
+		val profileAndSeeds: List<Triple<String, Long?, Long?>> =
+			profile.flatMap { id -> llmSeed.flatMap { llm -> trafficSeed.map { traffic -> Triple(id, llm, traffic) } } }
 		return example.flatMap { exampleName ->
 			model.flatMap { modelName ->
 				temperature.flatMap { temp ->
 					tickPeriodMs.flatMap { period ->
 						historyN.flatMap { history ->
 							maxActionsPerTick.flatMap { maxActions ->
-								timeoutAndVariant.map { (timeout, variantName) ->
-									SweepCell(
-										example = exampleName,
-										model = modelName.takeIf { it.isNotBlank() },
-										temperature = temp.takeIf { it >= 0.0 },
-										tickPeriodMs = period,
-										historyN = history,
-										maxActionsPerTick = maxActions,
-										inferenceTimeoutSeconds = timeout.takeIf { it > 0 },
-										promptVariant = PromptVariant.parse(variantName)
-									)
+								timeoutAndVariant.flatMap { (timeout, variantName) ->
+									profileAndSeeds.map { (profileId, llm, traffic) ->
+										val namedProfile = profileId.takeIf { it.isNotBlank() }
+										SweepCell(
+											example = exampleName,
+											model = modelName.takeIf { it.isNotBlank() },
+											temperature = temp.takeIf { it >= 0.0 },
+											tickPeriodMs = period,
+											historyN = history,
+											maxActionsPerTick = maxActionsOf(maxActions, namedProfile),
+											inferenceTimeoutSeconds = timeout.takeIf { it > 0 },
+											promptVariant = PromptVariant.parse(variantName),
+											profile = namedProfile,
+											llmSeed = llm,
+											trafficSeed = traffic
+										)
+									}
 								}
 							}
 						}
@@ -258,8 +302,22 @@ data class SweepAxes(
 		}
 	}
 
+	/** A cell without a profile runs the unset cap as the production default; a profile cell leaves it unset. */
+	private fun maxActionsOf(
+		value: Int,
+		profileId: String?
+	): Int? =
+		when {
+			value != UNSET_MAX_ACTIONS_PER_TICK -> value
+			profileId == null -> DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK
+			else -> null
+		}
+
 	companion object {
 		const val DEFAULT_EXAMPLE: String = "shuntingLoopAI"
+
+		/** Marks "no maxActionsPerTick axis value" (Issue #1636) — mirrors [temperature]'s `-1.0` sentinel. */
+		const val UNSET_MAX_ACTIONS_PER_TICK: Int = -1
 
 		/** Marks "no inferenceTimeoutSeconds axis value" — mirrors [temperature]'s `-1.0` sentinel. */
 		const val UNSET_INFERENCE_TIMEOUT_SECONDS: Long = -1L

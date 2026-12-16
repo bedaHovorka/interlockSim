@@ -226,7 +226,7 @@ class SweepCellTest {
 				DispatcherRunConfig(
 					tickPeriodMs = cell.tickPeriodMs,
 					historyN = cell.historyN,
-					maxActionsPerTick = cell.maxActionsPerTick,
+					maxActionsPerTick = checkNotNull(cell.maxActionsPerTick),
 					inferenceTimeoutSeconds = 90L
 				)
 			)
@@ -245,7 +245,7 @@ class SweepCellTest {
 				DispatcherRunConfig(
 					tickPeriodMs = cell.tickPeriodMs,
 					historyN = cell.historyN,
-					maxActionsPerTick = cell.maxActionsPerTick
+					maxActionsPerTick = checkNotNull(cell.maxActionsPerTick)
 				)
 			)
 

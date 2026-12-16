@@ -200,9 +200,30 @@ shipped default — or `REVISED_STRUCTURAL`, REVISED's instructions with worked 
 from the station's structure, Issue #1301; `V2`, the eight V2 tools `approve_train`, `set_route`
 (also multi-route chains), `reroute`, `cancel_route` by route id (with `emergency`), `renew_route`,
 `hold_train`, `release_hold` and `no_op(reason?)`, Issues #1588 and #1639, selected by `-D` or by the
-ThinkingCap profile); there is no
-`seed` axis yet: the pinned Koog version has no path to Ollama's `seed` option on
-the tool-calling path, and the JSON-plan mode's seed axis is Issue #1636. An axis omitted from a grid keeps its default — the example below omits
+ThinkingCap profile).
+
+**Profile and seed axes (Issue #1636).** `profile` names model profile ids of #1587
+(the child gets `-Dinterlocksim.dispatcher.profile=<id>`); a cell names a profile or a
+`model`, never both. A profile cell that also sets an axis the profile owns
+(`temperature`, `maxActionsPerTick`, `inferenceTimeoutSeconds`, `promptVariant`) is a
+profile override: an exploratory grid runs it and the child records the keys in
+`profileOverrides` with `profileMatch=false`; a grid with `"campaign": true` refuses it
+before the first run, except `promptVariant` on the default profile (R47). `llmSeed` is
+the LLM sampling seed (`-Dinterlocksim.dispatcher.samplingSeed`, recorded as
+`params.seed`): only a cell whose effective tool mode is `JSON_PLAN` takes one (the
+pinned Koog version has no seed on the tool-calling path; the tool-mode axis is #1631's).
+`trafficSeed` is the generator seed passed as the fourth `example` argument
+(`ReplayHeader.seed`); only the examples in `TRAFFIC_SEED_EXAMPLES` take one (vyhybna,
+Červený Újezd and Praha, rule-based and LLM arm; not the `*Sync` twins). `SweepGridCheck`
+refuses, each with its own message and before the first run (a dry run too): a profile
+with a model, an unknown or unloadable profile, a sampling seed off `JSON_PLAN`, a traffic
+seed on an example without one, and two cells whose run ids collide after sanitising.
+The run id gains `_pr-`, `_ls-` and `_ts-` parts only when they are set, so older grids
+keep their ids and resume as before. The report splits rows by profile, `toolNames`,
+sampling seed and the traffic seed the run JSON records (today the LLM examples' replay
+header; the rule-based arm's top-level traffic-seed key comes with #1641); with
+`"poolOverSeeds": true` it adds one line per seed group marked `pooled over n seed sets`.
+An axis omitted from a grid keeps its default — the example below omits
 `inferenceTimeoutSeconds` and `promptVariant` on purpose.
 
 ```jsonc

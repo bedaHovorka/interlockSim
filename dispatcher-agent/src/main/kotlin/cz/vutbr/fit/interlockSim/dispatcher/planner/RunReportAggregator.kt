@@ -395,7 +395,10 @@ class RunReportAggregator(
 	 *
 	 * Contains the seven sections specified in SP2c.23 (Issue #846).
 	 */
-	fun renderMarkdown(reports: List<ArmReport>): String {
+	fun renderMarkdown(
+		reports: List<ArmReport>,
+		poolOverSeeds: Boolean = false
+	): String {
 		val sb = StringBuilder()
 		val ts = REPORT_TS_FMT.format(Instant.now())
 
@@ -413,7 +416,7 @@ class RunReportAggregator(
 		appendAuthorAttribution(sb, reports)
 		appendSkippedNextSectionOffers(sb, reports)
 		appendLatency(sb, reports)
-		appendParameterSweep(sb, reports)
+		appendParameterSweep(sb, reports, poolOverSeeds)
 
 		return sb.toString()
 	}
@@ -903,7 +906,8 @@ class RunReportAggregator(
 	 */
 	private fun appendParameterSweep(
 		sb: StringBuilder,
-		reports: List<ArmReport>
+		reports: List<ArmReport>,
+		poolOverSeeds: Boolean
 	) {
 		sb.appendLine("## Parameter Sweep")
 		sb.appendLine()
@@ -912,7 +916,10 @@ class RunReportAggregator(
 		)
 		sb.appendLine()
 
-		val ranked = parameterSweepCells(reports)
+		val cells = parameterSweepCells(reports)
+		// Issue #1636: a grid that pools over seeds adds its pooled lines after the per-seed ones.
+		val ranked =
+			if (poolOverSeeds) cells + pooledSeedCells(cells, ::aggregate, ::aggregateRailwayOutcome) else cells
 
 		appendParameterSweepLegend(sb)
 		appendHygieneTable(sb, ranked)
@@ -957,6 +964,12 @@ class RunReportAggregator(
 					.thenBy(nullsLast()) { it.key.example }
 					.thenBy(nullsLast()) { it.key.profileId }
 					.thenBy { it.key.profileOverrides.joinToString(",") }
+					.thenBy(nullsFirst()) { it.key.trafficSeed }
+					.thenBy {
+						it.key.toolNames
+							?.joinToString(",")
+							.orEmpty()
+					}
 			)
 
 	private fun appendHygieneTable(
@@ -1231,7 +1244,7 @@ class RunReportAggregator(
 			"| ${p.tickPeriodMs} " +
 			"| ${p.historyN} " +
 			"| ${p.maxActionsPerTick} " +
-			"| ${p.seed ?: "unset"} " +
+			"| ${cell.key.seedLabel} " +
 			"| ${p.inferenceTimeoutSeconds} " +
 			"| ${p.promptVariant} " +
 			"| ${p.circuitBreakerFailureThreshold} " +

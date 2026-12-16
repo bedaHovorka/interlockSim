@@ -431,11 +431,26 @@ class DispatcherModelProfilesTest {
 					expectedP95CycleLatencySeconds = 12.0,
 					idleBoundSimSeconds = 222.0,
 					warningLeadTimeSimSeconds = 33.0,
-					profileMatch = true,
+					// Issue #1636: an overridden profile is not the profile as declared, whatever Ollama reports.
+					profileMatch = false,
 					profileOverrides = listOf("temperature"),
 					minimumPacedSpeed = 0.25
 				)
 			)
+	}
+
+	@Test
+	fun `a run without overrides matches when the measured part does`() {
+		val profile = differentProfile()
+
+		assertThat(profile.recordOf(ModelProfileRecord(profile.derivedTag, "abc", 1000)).profileMatch).isEqualTo(true)
+	}
+
+	@Test
+	fun `an override makes the record not match even when the read did not measure`() {
+		val profile = differentProfile().copy(overrides = listOf("promptVariant"))
+
+		assertThat(profile.recordOf(ModelProfileRecord(profile.derivedTag, null, null)).profileMatch).isEqualTo(false)
 	}
 
 	companion object {

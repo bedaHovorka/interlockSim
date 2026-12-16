@@ -33,16 +33,36 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *   file before schema version 13), rendered as [UNNAMED]. Only [of] normalizes a blank name to
  *   `null`; the constructor itself trusts the caller.
  *
+ * @property toolNames [DispatcherRunSnapshot.toolNames] (Issue #1588): part of the key since Issue #1636, so runs
+ *   with different tool surfaces never pool; `null` for a run without an LLM tool surface.
+ * @property trafficSeed The run's traffic seed where the run JSON records one (Issue #1636): today the replay header
+ *   of an LLM example's command stream (`ReplayHeaderRecord.seed`); `null` otherwise. Part of the key, so runs of
+ *   different traffic seeds never pool, and shown after the example.
+ * @property pooledSeedSets For a pooled line of a grid that pools over seeds (Issue #1636): the number of distinct
+ *   (sampling seed, traffic seed) pairs it pools; `null` for every ordinary row.
+ *
  * @since Issue #1333 (Goal 6)
  */
 internal data class ParameterSweepCellKey(
 	val params: RunParameters,
 	val example: String?,
 	val profileId: String? = null,
-	val profileOverrides: List<String> = emptyList()
+	val profileOverrides: List<String> = emptyList(),
+	val toolNames: List<String>? = null,
+	val trafficSeed: Long? = null,
+	val pooledSeedSets: Int? = null
 ) {
-	/** The Example cell of the row. */
-	val exampleLabel: String get() = example ?: UNNAMED
+	/** The Example cell of the row, with the traffic seed when the run recorded one (Issue #1636). */
+	val exampleLabel: String
+		get() = (example ?: UNNAMED) + (trafficSeed?.let { " (traffic seed $it)" } ?: "")
+
+	/** The Seed cell of the row: the sampling seed, or the pooled mark of a pooled line (Issue #1636). */
+	val seedLabel: String
+		get() = pooledSeedSets?.let { "pooled over $it seed sets" } ?: params.seed?.toString() ?: "unset"
+
+	/** This key without its seeds: the key of the pooled line it belongs to (Issue #1636). */
+	val withoutSeeds: ParameterSweepCellKey
+		get() = copy(params = params.copy(seed = null), trafficSeed = null)
 
 	/** The Profile cell of the row: [UNRECORDED] when the run recorded no model profile (Issue #1587). */
 	val profileLabel: String
@@ -63,7 +83,9 @@ internal data class ParameterSweepCellKey(
 				snapshot.params,
 				snapshot.example?.takeIf { it.isNotBlank() },
 				snapshot.modelProfile?.profileId,
-				snapshot.modelProfile?.profileOverrides.orEmpty()
+				snapshot.modelProfile?.profileOverrides.orEmpty(),
+				snapshot.toolNames,
+				snapshot.commandStream?.header?.seed
 			)
 	}
 }
@@ -79,3 +101,23 @@ internal data class ParameterSweepCell(
 	val report: ArmReport,
 	val outcome: RailwayOutcome
 )
+
+/**
+ * The pooled lines of a grid that pools over seeds (Issue #1636; qa-engineer, decided): for each group of [cells] that
+ * differ only in their seeds and hold more than one seed set, one line aggregated over all the group's runs by
+ * [aggregate] and [outcomeOf], its key marked by [ParameterSweepCellKey.pooledSeedSets]. A group with one seed set
+ * gets none: there is nothing to pool.
+ */
+internal fun pooledSeedCells(
+	cells: List<ParameterSweepCell>,
+	aggregate: (List<DispatcherRunSnapshot>) -> ArmReport,
+	outcomeOf: (List<DispatcherRunSnapshot>) -> RailwayOutcome
+): List<ParameterSweepCell> =
+	cells
+		.filter { it.report.snapshots.isNotEmpty() }
+		.groupBy { it.report.arm to it.key.withoutSeeds }
+		.filterValues { it.size > 1 }
+		.map { (group, members) ->
+			val runs = members.flatMap { it.report.snapshots }
+			ParameterSweepCell(group.second.copy(pooledSeedSets = members.size), aggregate(runs), outcomeOf(runs))
+		}
