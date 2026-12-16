@@ -119,6 +119,11 @@ data class AcceptanceRunFile(
 		cells.forEach { cell ->
 			val loaded = runCatching { cell.profile(profiles) }
 			require(loaded.isSuccess) { "Cell ${cell.id} does not load: ${loaded.exceptionOrNull()?.message}" }
+			// V1 is frozen: the acceptance test runs on the V2 surface only (agent-architect, agreed).
+			require(loaded.getOrThrow().promptVariant.toolSurface == ToolSurface.V2) {
+				"Cell ${cell.id} runs the prompt variant ${loaded.getOrThrow().promptVariant} of the V1 surface; the " +
+					"acceptance test runs on V2 only"
+			}
 		}
 		require(baseToolMode in toolModes) { "The base tool mode $baseToolMode is not a tool mode of the grid" }
 		corpora.forEach { example ->

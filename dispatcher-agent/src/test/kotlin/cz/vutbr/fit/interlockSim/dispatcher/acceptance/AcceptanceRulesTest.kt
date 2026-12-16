@@ -147,19 +147,21 @@ class AcceptanceRulesTest {
 		}.messageContains("does not load")
 		assertFailure { AcceptanceRunFile(listOf(profile), listOf(inlined), inlined, perfCycles = 50).check() }
 			.messageContains("perfCycles")
+		assertFailure { AcceptanceRunFile(listOf("qwen25-7b-instruct"), listOf(inlined), inlined).check() }
+			.messageContains("V2 only")
 	}
 
 	@Test
 	fun `two models get a base cell each`() {
 		val run =
 			AcceptanceRunFile(
-				listOf("qwen25-7b-instruct", "thinkingcap-qwen-dispatcher"),
+				listOf("thinkingcap-qwen-dispatcher", "thinkingcap-qwen-dispatcher-b"),
 				listOf(ToolMode.INLINED_TOOL_CALLS),
 				ToolMode.INLINED_TOOL_CALLS
 			)
 
 		assertThat(run.cellsOf(CellScope.BASE).map { it.id }).isEqualTo(
-			listOf("qwen25-7b-instruct/INLINED_TOOL_CALLS", "thinkingcap-qwen-dispatcher/INLINED_TOOL_CALLS")
+			listOf("thinkingcap-qwen-dispatcher/INLINED_TOOL_CALLS", "thinkingcap-qwen-dispatcher-b/INLINED_TOOL_CALLS")
 		)
 	}
 }
