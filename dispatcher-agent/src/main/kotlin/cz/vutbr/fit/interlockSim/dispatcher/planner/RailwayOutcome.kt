@@ -140,7 +140,8 @@ import kotlinx.serialization.Serializable
  *   (`RunRecord.throughRouteCapacityUsed`, schema version 38 provisional, Issue #1640), keyed `entry>exit` in key
  *   order; `null` in older files and when no value was recorded (a native run).
  *
- * The renewal figures (schema version 27, Issue #1589) are `null` in older files: *not measured*. A renewal is not a
+ * The renewal figures (schema version 39, the join renumbered it, Issue #1589) are `null` in
+ * older files: *not measured*. A renewal is not a
  * counted automatic; these figures are its evidence (no cap).
  *
  * @property routeRenewals Route renewals carried out in the run (`RunRecord.routeRenewals`).

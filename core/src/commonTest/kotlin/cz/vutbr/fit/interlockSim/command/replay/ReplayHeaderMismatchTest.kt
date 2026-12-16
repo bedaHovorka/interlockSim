@@ -79,7 +79,8 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 
 	/**
 	 * Issue #1572 (schema 23): a schema-22 recording, whose skipped duplicates carry the old `NotCarried` word, is
-	 * refused before any command is compared; it must be recorded again under the running schema (38 since #1640).
+	 * refused before any command is compared; it must be recorded again under the running schema (39 here, the join
+	 * renumbered it; later rows bump it further).
 	 */
 	@Test
 	fun `a schema-22 recording is refused naming the schema version`() {
