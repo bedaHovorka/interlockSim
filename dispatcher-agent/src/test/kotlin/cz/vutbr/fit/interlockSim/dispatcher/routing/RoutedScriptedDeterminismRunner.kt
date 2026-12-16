@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
@@ -27,7 +28,6 @@ import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
-import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
 import kotlinx.serialization.json.Json
@@ -111,7 +111,7 @@ class RoutedScriptedDeterminismRunner(
 	private fun vyhybnaRuleScript(): ScriptedPlanner {
 		val rule = RuleBasedDispatcher(RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS)
 		return ScriptedPlanner.ruleDriven(SCRIPT_NAME) { observation, _ ->
-			rule.decide(observation.toDispatchObservation()).mapNotNull { it.toHighLevelCommand() }
+			rule.decide(observation.toDispatchObservation()).filterNot { it is HighLevelCommand.NoOp }
 		}
 	}
 

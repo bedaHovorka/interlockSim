@@ -9,21 +9,17 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
-import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
-import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
-import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
-import cz.vutbr.fit.interlockSim.util.cellsOfType
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -33,15 +29,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Tests the SP1.7 tool-driven [DispatchDecision] branches ([DispatchDecision.SetSignalAspect],
- * [DispatchDecision.SetSwitchPosition], [DispatchDecision.ReleaseRoute],
- * [DispatchDecision.RequestRoute]) added to [applyDecision] to fix the exhaustiveness gap that
- * broke the `:core` build (Issue #774 follow-up).
+ * Tests the V1 route commands ([HighLevelCommand.CancelTrainRoutes], [HighLevelCommand.RequestRoute]) through the
+ * synchronous wiring's [applyDecision] (Issue #774 follow-up). The tool-driven signal and switch decisions of SP1.7
+ * had no producer and retired with the decision type (Issue #1634): a switch moves only by `SetSwitch` (MANUAL),
+ * a signal clears only with a route.
  *
- * [RuleBasedDispatcher.decide] never emits these four subtypes today, so a full
+ * [RuleBasedDispatcher.decide] never emits these commands, so a full
  * [wireSynchronousDispatcher] run cannot reach them — each test instead drives a real
  * [ShuntingLoop.controlStepListener] that calls the wiring's `applyDecision` directly with a fabricated
- * decision, keeping every actuator-port call on the kDisco simulation thread as required by
+ * command, keeping every actuator-port call on the kDisco simulation thread as required by
  * [DefaultNetworkActuatorPort]'s thread-safety contract.
  *
  * @since Issue #774 (SP1.7 — Goal 10 threading contract), build-fix follow-up
@@ -54,14 +50,13 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 	 * translator, the low-level queue and the drain) against the tick's published snapshot.
 	 */
 	private fun applyDecision(
-		decision: DispatchDecision,
+		command: HighLevelCommand,
 		loop: ShuntingLoop,
 		context: DefaultSimulationContext,
 		actuatorPort: DefaultNetworkActuatorPort
 	) = applyDecision(
-		decision,
+		command,
 		loop,
-		actuatorPort,
 		// One pipeline per loop, as a wiring builds it (Issue #1582: building one installs a hold port).
 		pipelines.getOrPut(loop) { inlinePipeline(loop, context, actuatorPort, RouteTable.EMPTY) {} },
 		loop.latestDispatchLoopSnapshot(),
@@ -69,92 +64,6 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 	)
 
 	private val pipelines = IdentityHashMap<ShuntingLoop, InlineCommandPipeline>()
-
-	private fun switchConf(
-		context: DefaultSimulationContext,
-		switchName: String
-	): RailSwitch.Conf =
-		context
-			.getRailWayNetGrid()
-			.cellsOfType<DynamicRailSwitch>()
-			.first { it.name == switchName }
-			.conf
-
-	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	fun `SetSignalAspect applies the requested aspect to a real semaphore`() {
-		val context = loadVyhybnaContext()
-		context.getInOuts()
-		val loop = ShuntingLoop(context, endTime = 0L)
-		context.setMainProcess(loop)
-		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-		val perceptionPort = DefaultNetworkPerceptionPort(env = context, activeTrains = { emptyList() })
-
-		loop.controlStepListener =
-			ControlStepListener {
-				applyDecision(DispatchDecision.SetSignalAspect("zA", Signal.S40), loop, context, actuatorPort)
-			}
-		context.run()
-
-		assertThat(perceptionPort.signalAspect("zA")?.signal).isEqualTo(Signal.S40)
-	}
-
-	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	fun `SetSignalAspect on an unknown semaphore does not throw`() {
-		val context = loadVyhybnaContext()
-		context.getInOuts()
-		val loop = ShuntingLoop(context, endTime = 0L)
-		context.setMainProcess(loop)
-		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-
-		loop.controlStepListener =
-			ControlStepListener {
-				applyDecision(DispatchDecision.SetSignalAspect("doesNotExist", Signal.FREE), loop, context, actuatorPort)
-			}
-		context.run()
-	}
-
-	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	fun `SetSwitchPosition applies the requested position to a real switch`() {
-		val context = loadVyhybnaContext()
-		context.getInOuts()
-		val loop = ShuntingLoop(context, endTime = 0L)
-		context.setMainProcess(loop)
-		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-
-		val target =
-			if (switchConf(context, "vA") == RailSwitch.Conf.MAIN) RailSwitch.Conf.BRANCH else RailSwitch.Conf.MAIN
-		loop.controlStepListener =
-			ControlStepListener {
-				applyDecision(DispatchDecision.SetSwitchPosition("vA", target), loop, context, actuatorPort)
-			}
-		context.run()
-
-		assertThat(switchConf(context, "vA")).isEqualTo(target)
-	}
-
-	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	fun `SetSwitchPosition on an unknown switch does not throw`() {
-		val context = loadVyhybnaContext()
-		context.getInOuts()
-		val loop = ShuntingLoop(context, endTime = 0L)
-		context.setMainProcess(loop)
-		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-
-		loop.controlStepListener =
-			ControlStepListener {
-				applyDecision(
-					DispatchDecision.SetSwitchPosition("doesNotExist", RailSwitch.Conf.BRANCH),
-					loop,
-					context,
-					actuatorPort
-				)
-			}
-		context.run()
-	}
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
@@ -167,7 +76,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.ReleaseRoute("ghostTrain"), loop, context, actuatorPort)
+				applyDecision(HighLevelCommand.CancelTrainRoutes("ghostTrain"), loop, context, actuatorPort)
 			}
 		context.run()
 	}
@@ -209,10 +118,10 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 		val released = AtomicBoolean(false)
 		val trains =
 			withTwoQueuedTrains(loop) { first, second ->
-				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, context, actuatorPort)
+				applyDecision(HighLevelCommand.RequestRoute(first, "A", "zA"), loop, context, actuatorPort)
 				// The second train competes for the same route while the first still holds it ->
 				// the Conflict branch must be logged, not thrown.
-				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, context, actuatorPort)
+				applyDecision(HighLevelCommand.RequestRoute(second, "A", "zA"), loop, context, actuatorPort)
 				released.set(actuatorPort.releaseRoute(first))
 			}
 		context.run()
@@ -236,8 +145,8 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 
 		val trains =
 			withTwoQueuedTrains(loop) { first, second ->
-				applyDecision(DispatchDecision.RequestRoute(first, "A", "zA"), loop, context, actuatorPort)
-				applyDecision(DispatchDecision.RequestRoute(second, "A", "zA"), loop, context, actuatorPort)
+				applyDecision(HighLevelCommand.RequestRoute(first, "A", "zA"), loop, context, actuatorPort)
+				applyDecision(HighLevelCommand.RequestRoute(second, "A", "zA"), loop, context, actuatorPort)
 				actuatorPort.releaseRoute(first)
 			}
 		context.run()
@@ -272,7 +181,7 @@ class SynchronousDispatcherWiringTest : KoinTestBase() {
 		val released = AtomicBoolean(true)
 		loop.controlStepListener =
 			ControlStepListener {
-				applyDecision(DispatchDecision.RequestRoute("phantom", "A", "zA"), loop, context, actuatorPort)
+				applyDecision(HighLevelCommand.RequestRoute("phantom", "A", "zA"), loop, context, actuatorPort)
 				released.set(actuatorPort.releaseRoute("phantom"))
 			}
 		context.run()

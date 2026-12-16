@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
@@ -61,5 +62,6 @@ class RuleBasedPlanAdapter(
 	 * Callers may freely use this inside a coroutine — the underlying call is non-suspending
 	 * and finishes in constant time.
 	 */
-	override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> = dispatcher.decide(observation)
+	override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> =
+		dispatcher.decide(observation).mapNotNull { it.toDispatchDecision() }
 }

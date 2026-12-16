@@ -32,6 +32,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
+import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -125,7 +126,7 @@ class Sp2c21MetricsRecorderTest {
 		every { inner.capabilities } returns mockk(relaxed = true)
 		coEvery { inner.plan(any()) } returns innerDecisions
 		val oracle = mockk<Dispatcher>()
-		every { oracle.decide(any()) } returns oracleDecisions
+		every { oracle.decide(any()) } returns oracleDecisions.mapNotNull { it.toHighLevelCommand() }
 		return Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 	}
 
@@ -198,7 +199,7 @@ class Sp2c21MetricsRecorderTest {
 				decisionList
 			}
 			val oracle = mockk<Dispatcher>()
-			every { oracle.decide(any()) } returns decisionList
+			every { oracle.decide(any()) } returns decisionList.mapNotNull { it.toHighLevelCommand() }
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 
 			repeat(5) { runBlocking { rec.plan(observation) } }
@@ -218,7 +219,7 @@ class Sp2c21MetricsRecorderTest {
 			every { inner.capabilities } returns mockk(relaxed = true)
 			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
 			val oracle = mockk<Dispatcher>()
-			every { oracle.decide(any()) } returns listOf(DispatchDecision.NoAction)
+			every { oracle.decide(any()) } returns listOf(HighLevelCommand.NoOp())
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 
 			val n = 100
@@ -381,7 +382,7 @@ class Sp2c21MetricsRecorderTest {
 			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
 			val oracle = mockk<Dispatcher>()
 			every { oracle.decide(any()) } returns
-				listOf(DispatchDecision.ApproveTrain("T1"))
+				listOf(HighLevelCommand.ApproveTrain("T1"))
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 
 			runBlocking { rec.plan(observation) }
@@ -396,7 +397,7 @@ class Sp2c21MetricsRecorderTest {
 			every { inner.capabilities } returns mockk(relaxed = true)
 			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
 			val oracle = mockk<Dispatcher>()
-			every { oracle.decide(any()) } returns listOf(DispatchDecision.NoAction)
+			every { oracle.decide(any()) } returns listOf(HighLevelCommand.NoOp())
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 
 			runBlocking { rec.plan(observation) }
@@ -598,7 +599,7 @@ class Sp2c21MetricsRecorderTest {
 			every { inner.capabilities } returns mockk(relaxed = true)
 			coEvery { inner.plan(any()) } returns expectedDecisions
 			val oracle = mockk<Dispatcher>()
-			every { oracle.decide(any()) } returns listOf(DispatchDecision.NoAction)
+			every { oracle.decide(any()) } returns listOf(HighLevelCommand.NoOp())
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 
 			val result = runBlocking { rec.plan(observation) }
@@ -614,7 +615,7 @@ class Sp2c21MetricsRecorderTest {
 			every { inner.capabilities } returns mockk(relaxed = true)
 			coEvery { inner.plan(any()) } returns expectedDecisions
 			val oracle = mockk<Dispatcher>()
-			every { oracle.decide(any()) } returns listOf(DispatchDecision.NoAction)
+			every { oracle.decide(any()) } returns listOf(HighLevelCommand.NoOp())
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 
 			repeat(2) { callResults.add(runBlocking { rec.plan(observation) }) }

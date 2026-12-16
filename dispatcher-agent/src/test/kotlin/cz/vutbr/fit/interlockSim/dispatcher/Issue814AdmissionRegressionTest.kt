@@ -15,8 +15,10 @@ import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
+import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.LiftedStackFixture
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -156,7 +158,8 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 		protected fun routingOnly(observation: DispatchObservation): List<DispatchDecision> =
 			RuleBasedDispatcher()
 				.decide(observation)
-				.filterNot { it is DispatchDecision.ApproveTrain }
+				.filterNot { it is HighLevelCommand.ApproveTrain }
+				.mapNotNull { it.toDispatchDecision() }
 	}
 
 	/**

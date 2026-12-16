@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationServic
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationExpired
 import cz.vutbr.fit.interlockSim.context.navigation.onReservationExpired
+import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.ExpiredRouteQuarantine
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
@@ -432,7 +433,10 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 						loop.getInnerBlockInputs(),
 						loop.getOuterBlockInputs()
 					)
-				stack.queue.postAll(dispatcher.decide(observation), ActionAuthor.RULE_BASED)
+				stack.queue.postAll(
+					dispatcher.decide(observation).mapNotNull { it.toDispatchDecision() },
+					ActionAuthor.RULE_BASED
+				)
 				applier.onControlStep()
 				scenario.holdAfterTheDispatcher()
 				recordHeldTrain(scenario.hold, stack.registry, record)

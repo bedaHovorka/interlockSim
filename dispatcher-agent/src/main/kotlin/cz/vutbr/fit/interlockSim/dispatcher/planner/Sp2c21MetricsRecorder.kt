@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
@@ -378,7 +379,7 @@ class Sp2c21MetricsRecorder(
 		val llmKinds = llmDecisions.map { normaliseDecision(it) }.toSortedSet().toList()
 
 		return try {
-			val oracleDecisions = oracle.decide(observation)
+			val oracleDecisions = oracle.decide(observation).mapNotNull { it.toDispatchDecision() }
 			val oracleKinds = oracleDecisions.map { normaliseDecision(it) }.toSortedSet().toList()
 
 			val llmSet = llmKinds.toSet()

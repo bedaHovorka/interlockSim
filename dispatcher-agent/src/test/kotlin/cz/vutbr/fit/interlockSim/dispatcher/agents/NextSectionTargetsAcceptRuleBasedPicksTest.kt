@@ -12,13 +12,13 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.NextSectionTargets
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadNetworkContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * No-false-positive pin for the Issue #1378 next-section rule: on every control step of a live
- * `vyhybna.xml` run, every target the rule-based oracle reserves ([DispatchDecision.ReservePath]) and
+ * `vyhybna.xml` run, every target the rule-based oracle reserves ([HighLevelCommand.ReservePath]) and
  * every hop the prompt's NEXT SECTION line offers ([NextHopOutcome.Hop]) passes [NextSectionTargets].
  *
  * The rule refuses a Signal target that is not listed one section ahead of the train. Should it ever
@@ -108,8 +108,8 @@ class NextSectionTargetsAcceptRuleBasedPicksTest : DispatcherKoinTestBase() {
 				val requests =
 					oracle
 						.decide(observation)
-						.filterIsInstance<DispatchDecision.ReservePath>()
-						.map { Triple(it.trainId, it.fromSemaphoreName, it.toTargetName) } +
+						.filterIsInstance<HighLevelCommand.ReservePath>()
+						.map { Triple(it.train, it.fromSemaphoreName, it.toTargetName) } +
 						hopsOf(observation).map { (trainId, hop) -> Triple(trainId, hop.fromSignalName, hop.toTargetName) }
 				for ((trainId, from, to) in requests) {
 					requestsChecked++
