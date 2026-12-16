@@ -18,13 +18,14 @@ The `aiSweep` mode is documented in
 and never runs in CI.
 
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
-example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`) recorded in its
+example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
+`prahaHlavniNadraziLevel16AI`) recorded in its
 run JSON (the stream since schema 22; the running schema is 26, and a recording of another schema is refused), with no
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The effective
 idle bound `idleBoundSimSeconds` of the idle-work trigger (Issue #1575) is recorded in the header: a
-live LLM run takes it from its model profile (Issue #1587) and, on `prahaHlavniNadraziPeakAI`, from the peak
+live LLM run takes it from its model profile (Issue #1587) and, on `prahaHlavniNadraziPeakAI` and `prahaHlavniNadraziLevel16AI` (Issue #1643), from the
 timetable's longest planned dwell of 1500 s (Issue #1590), both through `IdleWorkWatchdog.boundFor`; a replay is
 armed with the recorded bound, never a profile's; a recording that carries no bound is refused. The build pin is
 exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>`, which pins a

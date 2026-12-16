@@ -72,4 +72,18 @@ object ExampleNames {
 	 * #1593 sign-off; no `aiSweep` cell, no `ollama-test`.
 	 */
 	const val PRAHA_HLAVNI_NADRAZI_PEAK_AI = "prahaHlavniNadraziPeakAI"
+
+	/**
+	 * The rule-based control arm on the Praha Station variant with the 16-train level of the peak timetable (Goal 9B
+	 * SP13.4, Issue #1643): the [PRAHA_HLAVNI_NADRAZI_PEAK] wiring with the 16 trains of
+	 * `PrahaPeakTimetable.Level.LEVEL_16`. Since the owner decision of 2026-12-12 (R12) the thinner timetable and the
+	 * exit level of #1593 and #1448. JVM only.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16 = "prahaHlavniNadraziLevel16"
+
+	/**
+	 * The LLM arm of [PRAHA_HLAVNI_NADRAZI_LEVEL_16] (Issue #1643); JVM only. R51: no live model drives it before the
+	 * #1593 sign-off; not in the GUI map, no `aiSweep` cell, no `ollama-test`.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI = "prahaHlavniNadraziLevel16AI"
 }
