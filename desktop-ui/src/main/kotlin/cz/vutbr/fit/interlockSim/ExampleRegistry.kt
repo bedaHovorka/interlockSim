@@ -253,6 +253,10 @@ class ExampleRegistry {
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI to { f, a -> createPrahaPeakAIExample(f, a) },
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16 to { f, a -> createPrahaLevel16Example(f, a) },
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI to { f, a -> createPrahaLevel16AIExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED to
+				{ f, a -> createPrahaLevel16LateBunchedExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI to
+				{ f, a -> createPrahaLevel16LateBunchedAIExample(f, a) },
 			ExampleNames.MULTI_TRAIN_LOOP to ::createMultiTrainLoopExample,
 			ExampleNames.THREE_TRAIN_LOOP to ::createThreeTrainLoopExample
 		)
@@ -271,10 +275,12 @@ class ExampleRegistry {
 			ExampleNames.CERVENY_UJEZD_AI to ::createCervenyUjezdAIGuiExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI to ::createPrahaHlavniNadraziGuiExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI to ::createPrahaHlavniNadraziAIGuiExample,
-			// Issues #1590, #1643: the LLM arms of the peak and the 16-train level stay out of the GUI before the
-			// #1593 sign-off (R51, owner point O2).
+			// Issues #1590, #1643, #1642: the LLM arms of the peak, the 16-train level and its late-and-bunched range
+			// stay out of the GUI before the #1593 sign-off (R51, owner point O2).
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK to { f, a -> createPrahaPeakGuiExample(f, a) },
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16 to { f, a -> createPrahaLevel16GuiExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED to
+				{ f, a -> createPrahaLevel16LateBunchedGuiExample(f, a) },
 			ExampleNames.MULTI_TRAIN_LOOP to ::createMultiTrainLoopGuiExample,
 			ExampleNames.THREE_TRAIN_LOOP to ::createThreeTrainLoopGuiExample
 		)
@@ -291,7 +297,8 @@ class ExampleRegistry {
 			ExampleNames.CERVENY_UJEZD_AI,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI
 		)
 
 	/**
@@ -1420,6 +1427,8 @@ class ExampleRegistry {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaPeakTraffic(seed, ArrivalDisturbance.Normal(seed))
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI ->
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16Traffic(seed, ArrivalDisturbance.Normal(seed))
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI ->
+				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16LateBunchedTraffic(seed)
 			else -> null
 		}
 

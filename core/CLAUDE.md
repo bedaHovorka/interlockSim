@@ -156,7 +156,8 @@ core/src/
 │   ├── ports/         - Ports for the dispatcher seam
 │   ├── sim/           - Simulation engine and scenarios (+ collision, conflict, events, metrics)
 │   ├── timetable/     - Planned timetables (`PrahaPeakTimetable`, Issue #1489) and the arrival disturbance
-│   │                    that turns one into planned entries (`ArrivalDisturbance`, `PlannedEntries`, #1590)
+│   │                    that turns one into planned entries (`ArrivalDisturbance`, `PlannedEntries`, #1590;
+│   │                    the late-and-bunched range `LateAndBunched`, #1642)
 │   ├── util/          - Utilities
 │   └── xml/           - XML model (expect declarations)
 ├── commonTest/kotlin/ - Multiplatform tests
