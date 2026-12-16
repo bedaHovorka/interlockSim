@@ -111,6 +111,13 @@ class Station private constructor(
 	) {
 		/** The first InOut of an entry/exit block; `null` for a platform track. */
 		val inOut: DynamicInOut? get() = inOuts.firstOrNull()
+
+		/**
+		 * The usable length (*užitečná délka koleje*, Issue #1640) of a platform track: the length of its block between
+		 * the two bounding signals. No fouling-point or overrun margin is modelled. The one definition that
+		 * `ShuntingLoop`'s length filter and `ThroughRouteCapacity` both read.
+		 */
+		val usableLengthMetres: Double get() = block.length()
 	}
 
 	/** All station blocks: platform tracks first, then entry/exit blocks. */

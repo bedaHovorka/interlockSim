@@ -82,6 +82,23 @@ class PlannedRunStallDeferralTest {
 	}
 
 	@Test
+	fun plannedTrainHoldingOutSkipsATooShortReachingTrack() {
+		val input =
+			input(
+				listOf(signal("S-2", false), signal("S-5", false)),
+				destinationName = "N-Lib-2",
+				destinationReachableVia = setOf("S-2", "S-5"),
+				plannedVia = setOf("S-2"),
+				tooShortVia = setOf("S-2")
+			)
+
+		assertThat(PlannedRunStallDeferral.grantsTarget(input, "S-2", SeparatorKind.SEMAPHORE), name = "too short")
+			.isEqualTo(false)
+		assertThat(PlannedRunStallDeferral.grantsTarget(input, "S-5", SeparatorKind.SEMAPHORE), name = "usable")
+			.isEqualTo(true)
+	}
+
+	@Test
 	fun waiterPastItsOwnExitBoundMayTakeEveryCandidate() {
 		val input =
 			input(
@@ -111,6 +128,7 @@ class PlannedRunStallDeferralTest {
 		destinationWaitSeconds: Double? = null,
 		destinationReachableVia: Set<String> = emptySet(),
 		plannedVia: Set<String> = emptySet(),
+		tooShortVia: Set<String> = emptySet(),
 		blockId: String = "k1",
 		approaching: Boolean = true,
 		owner: String = "Train #1"
@@ -126,7 +144,8 @@ class PlannedRunStallDeferralTest {
 		destinationName = destinationName,
 		destinationWaitSeconds = destinationWaitSeconds,
 		destinationReachableVia = destinationReachableVia,
-		plannedVia = plannedVia
+		plannedVia = plannedVia,
+		tooShortVia = tooShortVia
 	)
 
 	private fun inOut(

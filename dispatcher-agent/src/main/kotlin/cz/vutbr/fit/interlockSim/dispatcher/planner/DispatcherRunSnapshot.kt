@@ -570,10 +570,20 @@ data class DispatcherRunSnapshot(
 		 *   traffic identity: [trafficSeed], [timetableRevision], [timetableLevel] and [disturbanceRange]. All four
 		 *   default to `null`, so an older file decodes and reads them as not recorded; a replay refuses a version 36
 		 *   recording (`ReplayHeader`, schema mismatch).
+		 * - Version 38 (Issue #1640; provisional, the join renumbers it, after #1641), the capacity per through route:
+		 *   [RailwayOutcome] gained [RailwayOutcome.throughRouteCapacityUsed] (per timetable pair `entry>exit` the
+		 *   trains used, the usable and the passenger-stop capacity). It defaults to `null`, so an older file decodes
+		 *   and reads it as not recorded; a replay refuses a version 37 recording (`ReplayHeader`, schema mismatch).
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 37
+		const val CURRENT_SCHEMA_VERSION: Int = 38
+
+		/**
+		 * Schema version that introduced [RailwayOutcome.throughRouteCapacityUsed] (Issue #1640). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY: Int = 38
 
 		/**
 		 * Schema version that introduced [trafficSeed], [timetableRevision], [timetableLevel] and [disturbanceRange]

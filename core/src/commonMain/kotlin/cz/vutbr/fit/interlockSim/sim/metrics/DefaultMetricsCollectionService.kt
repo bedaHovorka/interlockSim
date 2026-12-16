@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
 import cz.vutbr.fit.interlockSim.context.navigation.OpenContention
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.sim.TrainJourneyEvent
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.sim.onTrainJourneyEvent
@@ -318,6 +319,9 @@ class DefaultMetricsCollectionService(
 		shownToDispatcher: Int,
 		topologyCapacity: Int
 	) = runEndAccounting.recordCapacity(shownToDispatcher, topologyCapacity)
+
+	override fun recordThroughRouteCapacity(capacity: ThroughRouteCapacity) =
+		runEndAccounting.recordThroughRouteCapacity(capacity)
 
 	// ── Internal event handler (internal for test access) ────────────────────
 

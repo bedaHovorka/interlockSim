@@ -136,6 +136,9 @@ import kotlinx.serialization.Serializable
  *   36 provisional, Issue #1645), keyed by the run ordinal `T<n>` in ordinal order; `null` in older files.
  * @property capHits The trains that reached a count bound, with the bound (`RunRecord.capHits`, Issue #1645), by train
  *   ordinal then bound; an empty list when none; `null` in older files.
+ * @property throughRouteCapacityUsed The capacity per through route of each timetable pair the trains used
+ *   (`RunRecord.throughRouteCapacityUsed`, schema version 38 provisional, Issue #1640), keyed `entry>exit` in key
+ *   order; `null` in older files and when no value was recorded (a native run).
  *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
@@ -174,7 +177,8 @@ data class RailwayOutcome(
 	val stationTrackUses: List<StationTrackUseOutcome>? = null,
 	val stationTrackDeviations: Long? = null,
 	val entryAttemptsByTrain: Map<String, Long>? = null,
-	val capHits: List<CapHitOutcome>? = null
+	val capHits: List<CapHitOutcome>? = null,
+	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUseOutcome>? = null
 ) {
 	companion object {
 		/**

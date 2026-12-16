@@ -21,6 +21,9 @@ import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.command.replay.RailwayEventLog
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
+import cz.vutbr.fit.interlockSim.ports.RoutePair
+import cz.vutbr.fit.interlockSim.ports.StationTrackLength
+import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
@@ -232,6 +235,46 @@ class RunEndAccountingTest {
 		assertThat(summary().capacityShownToDispatcher).isEqualTo(2)
 		assertThat(accounting.capacityShown()).isEqualTo(2)
 		assertThat(summary().topologyCapacity).isEqualTo(4)
+	}
+
+	@Test
+	fun `no through-route capacity is written when none was recorded - Issue 1640`() {
+		queue("T1", entry = "A", plannedExit = "B")
+
+		assertThat(summary().throughRouteCapacityUsed).isNull()
+	}
+
+	@Test
+	fun `the through-route capacity of every timetable pair the trains used is kept once by pair - Issue 1640`() {
+		accounting.recordThroughRouteCapacity(
+			ThroughRouteCapacity.of(
+				trainLengthMetres = 40.0,
+				stationTracks =
+					listOf(StationTrackLength("k1", 100.0, true), StationTrackLength("k2", 100.0, false)),
+				reach =
+					mapOf(
+						RoutePair("B", "A") to listOf("k1"),
+						RoutePair("A", "B") to listOf("k1", "k2"),
+						RoutePair("A", "A2") to emptyList()
+					)
+			)
+		)
+		queue("T1", entry = "B", plannedExit = "A")
+		queue("T2", entry = "A", plannedExit = "B")
+		queue("T3", entry = "A", plannedExit = "B")
+		queue("T4", entry = "A", plannedExit = "A2")
+		queue("T5", entry = "X", plannedExit = "Y")
+
+		assertThat(summary().throughRouteCapacityUsed).isEqualTo(
+			mapOf(
+				"A>A2" to ThroughRouteCapacityUse(passengerStopCapacity = 0, usableCapacity = 0),
+				"A>B" to ThroughRouteCapacityUse(passengerStopCapacity = 1, usableCapacity = 2),
+				"B>A" to ThroughRouteCapacityUse(passengerStopCapacity = 1, usableCapacity = 1),
+				"X>Y" to ThroughRouteCapacityUse(passengerStopCapacity = 0, usableCapacity = 0)
+			)
+		)
+		assertThat(summary().throughRouteCapacityUsed!!.keys.toList(), name = "sorted by key")
+			.containsExactly("A>A2", "A>B", "B>A", "X>Y")
 	}
 
 	@Test

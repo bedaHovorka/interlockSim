@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.throughRouteCapacityOf
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.ports.TrainPlanHolder
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -25,6 +26,8 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
  *
  * It publishes the traffic's [ExampleRegistry.LoopTraffic.identity] for the run JSON (Issue #1641).
  *
+ * It builds, publishes and records the capacity per through route of Issue #1640 for every arm.
+ *
  * It also arms the stall deferral of Issue #1675 with the traffic's longest planned dwell
  * ([ShuntingLoop.installStallDeferral]): the same term the idle bound takes, over the train list the run runs. A
  * traffic without planned entries or with no planned dwell arms nothing.
@@ -37,4 +40,17 @@ internal fun DefaultSimulationContext.installTrainPlan(
 	// Issue #1641: the run end copies the traffic identity into the run JSON (DispatcherRunSummaries).
 	scope.publish(traffic.identity)
 	loop.installStallDeferral(traffic.longestPlannedDwellSeconds)
+	installThroughRouteCapacity(traffic)
+}
+
+/**
+ * Issue #1640 (traffic-simulation-expert ruling, fork A): builds the capacity per through route of this context with
+ * the one builder every arm uses ([throughRouteCapacityOf]), for the traffic's train length and the no-platform station
+ * tracks of its plan, publishes it into the scope and records it for the run record. Never derived from an arm's
+ * route table, so the value does not depend on the arm; no control arm reads it, and no prompt shows it (Order 8).
+ */
+private fun DefaultSimulationContext.installThroughRouteCapacity(traffic: ExampleRegistry.LoopTraffic) {
+	val capacity = throughRouteCapacityOf(this, traffic.trainLengthMetres, traffic.trainPlan.noPlatformStationTracks)
+	scope.publish(capacity)
+	getMetricsServices().getMetricsCollectionService().recordThroughRouteCapacity(capacity)
 }

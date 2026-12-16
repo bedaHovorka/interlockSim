@@ -168,6 +168,8 @@ class RunRecordPersistenceTest {
 			assertThat(attemptKeys.isNotEmpty(), "entry attempts recorded").isEqualTo(true)
 			assertThat(attemptKeys).isEqualTo((1..attemptKeys.size).map { "T$it" })
 			assertThat(record.capHits, "cap hits").isEqualTo(emptyList())
+			// Issue #1640: the native run builds no capacity per through route, so the record and the JSON hold null.
+			assertThat(record.throughRouteCapacityUsed, "through-route capacity").isEqualTo(null)
 			val expected =
 				RunRecordJsonWriter.snapshotJson(
 					// Issue #1641: a native run records the generator traffic of seed 0, as its JVM twin does.

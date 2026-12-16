@@ -45,6 +45,23 @@ class WrongOutFallbackRecorderTest {
 	}
 
 	@Test
+	fun `a length exclusion is not a busy-track fallback`() {
+		// S1 reaches the own exit but is too short; S2 is free and usable but does not reach it. The fixed order
+		// picks S2, and no record is written: the classification keeps the usable reaching tracks (issue #1640),
+		// and that set is empty here — the fallback was a length exclusion, not a busy-track one.
+		val recorder = WrongOutFallbackRecorder()
+		recorder.observe(
+			input(
+				candidates = listOf(semaphoreCandidate("S2", true), semaphoreCandidate("S1", false)),
+				reachable = setOf("S1"),
+				tooShort = setOf("S1")
+			)
+		)
+
+		assertThat(recorder.remove("Train #1"), name = "no busy fallback record").isNull()
+	}
+
+	@Test
 	fun `a busy observation without any pick records nothing`() {
 		val recorder = WrongOutFallbackRecorder()
 		recorder.observe(
@@ -150,6 +167,7 @@ class WrongOutFallbackRecorderTest {
 			candidates: List<CandidateTarget>,
 			reachable: Set<String> = emptySet(),
 			awaiting: Boolean = false,
+			tooShort: Set<String> = emptySet(),
 			ownerTrainId: String? = "Train #1"
 		): BlockInputObservation =
 			BlockInputObservation(
@@ -163,7 +181,8 @@ class WrongOutFallbackRecorderTest {
 				awaitingRouteExtension = awaiting,
 				candidateTargets = candidates,
 				destinationName = "N-Vys-2",
-				destinationReachableVia = reachable
+				destinationReachableVia = reachable,
+				tooShortVia = tooShort
 			)
 	}
 }

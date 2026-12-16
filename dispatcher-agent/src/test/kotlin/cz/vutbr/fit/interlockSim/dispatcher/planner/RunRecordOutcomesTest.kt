@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunEndSummary
 import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunStall
 import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
+import cz.vutbr.fit.interlockSim.sim.metrics.ThroughRouteCapacityUse
 import cz.vutbr.fit.interlockSim.sim.metrics.toRunRecord
 import org.junit.jupiter.api.Test
 
@@ -122,6 +123,36 @@ class RunRecordOutcomesTest {
 
 		assertThat(outcome.entryAttemptsByTrain).isEqualTo(null)
 		assertThat(outcome.capHits).isEqualTo(null)
+	}
+
+	/** Issue #1640 (schema version 38, provisional): the capacity per through route of the timetable pairs used. */
+	@Test
+	fun `the used through-route capacity is persisted per timetable pair`() {
+		val used =
+			linkedMapOf(
+				"N-Lib-1>S-Vin" to ThroughRouteCapacityUse(passengerStopCapacity = 1, usableCapacity = 2),
+				"N-Vys-2>S-Bypass" to ThroughRouteCapacityUse(passengerStopCapacity = 1, usableCapacity = 1)
+			)
+
+		val outcome =
+			checkNotNull(ended.copy(throughRouteCapacityUsed = used).toRunRecord()).toRailwayOutcome()
+
+		assertThat(outcome.throughRouteCapacityUsed, name = "capacity per pair")
+			.isEqualTo(
+				linkedMapOf(
+					"N-Lib-1>S-Vin" to ThroughRouteCapacityUseOutcome(passengerStopCapacity = 1, usableCapacity = 2),
+					"N-Vys-2>S-Bypass" to ThroughRouteCapacityUseOutcome(passengerStopCapacity = 1, usableCapacity = 1)
+				)
+			)
+	}
+
+	/** Issue #1640: a file of an older schema has no capacity key; it reads as not recorded, not refused. */
+	@Test
+	fun `an older run JSON without the capacity key reads it as not recorded`() {
+		val outcome =
+			checkNotNull(ended.copy(throughRouteCapacityUsed = null).toRunRecord()).toRailwayOutcome()
+
+		assertThat(outcome.throughRouteCapacityUsed).isEqualTo(null)
 	}
 
 	/** Issue #1590 (schema version 25): the planned stops are persisted per train with the deviation count. */

@@ -151,7 +151,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 37
+	const val SCHEMA_VERSION: Int = 38
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -683,7 +683,35 @@ object RunRecordJsonWriter {
 			}
 			put("stationTrackDeviations", record.stationTrackDeviations.toLong())
 			putRetryCaps(record)
+			putThroughRouteCapacityUsed(record)
 		}
+
+	/**
+	 * Issue #1640 (schema version 38, provisional), as RunRecordOutcomes maps it: the capacity per through route of
+	 * each timetable pair the trains used, keyed `entry>exit` in key order; `null` when none was recorded (a native
+	 * run builds no value).
+	 */
+	private fun JsonObjectBuilder.putThroughRouteCapacityUsed(record: RunRecord) {
+		val used = record.throughRouteCapacityUsed
+		if (used == null) {
+			put("throughRouteCapacityUsed", JsonNull)
+			return
+		}
+		put(
+			"throughRouteCapacityUsed",
+			buildJsonObject {
+				used.forEach { (pair, use) ->
+					put(
+						pair,
+						buildJsonObject {
+							put("passengerStopCapacity", use.passengerStopCapacity.toLong())
+							put("usableCapacity", use.usableCapacity.toLong())
+						}
+					)
+				}
+			}
+		)
+	}
 
 	/**
 	 * Issue #1645 (schema version 36, provisional), as RunRecordOutcomes maps it: the entry attempts per train, keyed

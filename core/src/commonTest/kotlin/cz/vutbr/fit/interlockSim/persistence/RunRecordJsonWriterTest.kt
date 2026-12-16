@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.RunStall
 import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
+import cz.vutbr.fit.interlockSim.sim.metrics.ThroughRouteCapacityUse
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
 import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
@@ -76,7 +77,9 @@ class RunRecordJsonWriterTest {
 	private fun record(
 		trainsExited: Int = 3,
 		endTime: Double = 600.0,
-		capacityShownToDispatcher: Int? = 4
+		capacityShownToDispatcher: Int? = 4,
+		throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUse>? =
+			linkedMapOf("A>B" to ThroughRouteCapacityUse(1, 2), "N-Lib-2>S-Vrs-3" to ThroughRouteCapacityUse(1, 1))
 	): RunRecord =
 		RunRecord(
 			journeysCompleted = trainsExited,
@@ -113,7 +116,8 @@ class RunRecordJsonWriterTest {
 			refusedEntriesAtRunEnd = listOf(RefusedEntry("T3", "west_entry_1", EntryRefusalKind.NON_CONTIGUOUS, since = 42.0)),
 			stationTrackUses = listOf(StationTrackUse(5, "T1", "k7", "k7"), StationTrackUse(9, "T2", "k1", "k2")),
 			entryAttemptsByTrain = linkedMapOf("T1" to 1, "T2" to 3, "T10" to 1),
-			capHits = listOf(CapHit("T2", RetryCap.MAX_ENTRY_ATTEMPTS))
+			capHits = listOf(CapHit("T2", RetryCap.MAX_ENTRY_ATTEMPTS)),
+			throughRouteCapacityUsed = throughRouteCapacityUsed
 		)
 
 	private fun run(
@@ -415,6 +419,26 @@ class RunRecordJsonWriterTest {
 		assertThat(outcome.getValue("capHits").toString()).isEqualTo("""[{"train":"T2","cap":"MAX_ENTRY_ATTEMPTS"}]""")
 	}
 
+	@Test
+	fun `the railway outcome carries the capacity per through route the trains used - Issue 1640`() {
+		val outcome = parse(RunRecordJsonWriter.snapshotJson(run())).getValue("railwayOutcome").jsonObject
+
+		assertThat(outcome.getValue("throughRouteCapacityUsed").toString()).isEqualTo(
+			"""{"A>B":{"passengerStopCapacity":1,"usableCapacity":2},""" +
+				""""N-Lib-2>S-Vrs-3":{"passengerStopCapacity":1,"usableCapacity":1}}"""
+		)
+	}
+
+	@Test
+	fun `a record without a through-route capacity writes it as null - Issue 1640`() {
+		val outcome =
+			parse(RunRecordJsonWriter.snapshotJson(run(record(throughRouteCapacityUsed = null))))
+				.getValue("railwayOutcome")
+				.jsonObject
+
+		assertThat(outcome.getValue("throughRouteCapacityUsed")).isEqualTo(JsonNull)
+	}
+
 	/**
 	 * Issue #1342 (schema 16): a run without an LLM dispatcher made no LLM calls, so the
 	 * generation-cut counter is a measured zero — the same figure a JVM recorder publishes for the
@@ -485,7 +509,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(37)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(38)
 	}
 
 	@Test
