@@ -10,8 +10,9 @@
  *     :dispatcher-agent (circular), and :fast-sim must not pull in LLM framework
  *     transitive dependencies.
  *
- *   - [DispatchDecision][cz.vutbr.fit.interlockSim.sim.DispatchDecision] also
- *     lives in :core (moved there by Issue #729 / SP0.7) for the same reason.
+ *   - The command model the Dispatcher seam returns,
+ *     [HighLevelCommand][cz.vutbr.fit.interlockSim.command.HighLevelCommand], also lives in
+ *     :core for the same reason (the decision type it replaced retired in Issue #1634).
  *
  *   - This module is the designated home for:
  *       • SP1 (Issues #546–#551): Koog + Koin agent runtime, Ollama executor

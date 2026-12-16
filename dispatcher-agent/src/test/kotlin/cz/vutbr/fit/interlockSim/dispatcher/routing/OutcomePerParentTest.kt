@@ -19,6 +19,7 @@ import assertk.assertions.prop
 import assertk.assertions.single
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
@@ -32,7 +33,6 @@ import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -82,7 +82,7 @@ class OutcomePerParentTest {
 	@Test
 	fun `a parent with two routed commands is reported once as applied, ungated at the drain in SEMI_AUTO`() {
 		val applier = applier(mode = DispatcherMode.SEMI_AUTO)
-		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
+		val parent = fixture.parent(HighLevelCommand.ApproveTrain("T1"))
 		fixture.post(admit("T1") to parent, admit("T2") to parent)
 
 		fixture.drain(applier)
@@ -107,7 +107,7 @@ class OutcomePerParentTest {
 					)
 			}
 		val applier = applier(actuator)
-		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
+		val parent = fixture.parent(HighLevelCommand.ApproveTrain("T1"))
 		fixture.post(
 			admit("T1") to parent,
 			LowLevelCommand.SetSwitch("vA", RailSwitch.Conf.BRANCH, ActionAuthor.LLM, 0L) to parent,
@@ -131,7 +131,7 @@ class OutcomePerParentTest {
 				every { requestRoute("T1", "A", "B") } returns RouteRequestResult.Reserved("T1", 1)
 			}
 		val applier = applier(actuator)
-		val parent = fixture.parent(DispatchDecision.RequestRoute("T1", "A", "B"))
+		val parent = fixture.parent(HighLevelCommand.RequestRoute("T1", "A", "B"))
 		fixture.post(
 			LowLevelCommand.ReleaseRoute("R1", ActionAuthor.LLM, 0L) to parent,
 			LowLevelCommand.SetRoute(
@@ -158,7 +158,7 @@ class OutcomePerParentTest {
 	@Test
 	fun `a second admission part is refused at the live cap and the parent carries the cap denial`() {
 		val applier = applier(activeTrainCountProvider = { admitted.size }, maxConcurrentTrains = 1)
-		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
+		val parent = fixture.parent(HighLevelCommand.ApproveTrain("T1"))
 		fixture.post(admit("T1") to parent, admit("T2") to parent)
 
 		fixture.drain(applier)
@@ -176,7 +176,7 @@ class OutcomePerParentTest {
 	@Test
 	fun `a parent the MANUAL mode drops is stamped NotCarried part by part and reported nowhere`() {
 		val applier = applier(mode = DispatcherMode.MANUAL)
-		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
+		val parent = fixture.parent(HighLevelCommand.ApproveTrain("T1"))
 		fixture.post(admit("T1") to parent, admit("T2") to parent)
 
 		fixture.drain(applier)
@@ -190,7 +190,7 @@ class OutcomePerParentTest {
 	@Test
 	fun `a stale batch reports its parent once`() {
 		val applier = applier()
-		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
+		val parent = fixture.parent(HighLevelCommand.ApproveTrain("T1"))
 		fixture.post(admit("T1") to parent, admit("T2") to parent)
 
 		fixture.drain(applier, steps = 3)
@@ -208,10 +208,10 @@ class OutcomePerParentTest {
 	fun `every parent of a drain is reported exactly once, a parent cut short included`() {
 		val actuator = mockk<NetworkActuatorPort>(relaxed = true)
 		val applier = applier(actuator)
-		val whole = fixture.parent(DispatchDecision.ApproveTrain("T1"), reason = "whole")
-		val single = fixture.parent(DispatchDecision.ApproveTrain("T3"), reason = "single")
-		val refused = fixture.parent(DispatchDecision.ApproveTrain("T4"), reason = "refused")
-		val cut = fixture.parent(DispatchDecision.ApproveTrain("T6"), reason = "cut")
+		val whole = fixture.parent(HighLevelCommand.ApproveTrain("T1"), reason = "whole")
+		val single = fixture.parent(HighLevelCommand.ApproveTrain("T3"), reason = "single")
+		val refused = fixture.parent(HighLevelCommand.ApproveTrain("T4"), reason = "refused")
+		val cut = fixture.parent(HighLevelCommand.ApproveTrain("T6"), reason = "cut")
 		// The cut parent has a third part that never reaches the drain: registered, never posted.
 		fixture.pipeline.ledger.register(admit("T8"), cut)
 		fixture.post(

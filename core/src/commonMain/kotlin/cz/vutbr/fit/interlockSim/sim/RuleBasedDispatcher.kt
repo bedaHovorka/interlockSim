@@ -80,7 +80,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * conflict risk, fewest switch movements) is implemented by [CandidatePathRuleEngine]
  * (SP2b.2, Issue #557). That engine consumes candidates from Goal 2 pathfinding,
  * optionally attaches a conflict-risk weight (conflict-aware selection), and ranks them.
- * `PathCommandTranslator` (SP2b.3, Issue #558), which turned the selected [PathCandidate] into
+ * The SP2b.3 path-command translator (Issue #558), which turned the selected [PathCandidate] into
  * switch and signal commands, was deleted in Issue #1480 (command-model ADR part 2 §2.4): this
  * dispatcher's decisions reach the ports through the command translator
  * (`command.translate.CommandTranslator`), and switches move only inside the reservation.

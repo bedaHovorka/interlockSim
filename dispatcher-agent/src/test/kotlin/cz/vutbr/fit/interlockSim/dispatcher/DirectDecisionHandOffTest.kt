@@ -21,7 +21,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import io.mockk.every
 import io.mockk.spyk
 import org.junit.jupiter.api.Test
@@ -40,8 +40,8 @@ class DirectDecisionHandOffTest {
 	fun `posted decisions drain once, in post order, and are registered with their author and reason`() {
 		val correlationMap = CommandCorrelationMap()
 		val handOff = DirectDecisionHandOff(correlationMap)
-		val first = DispatchDecision.ApproveTrain("T1")
-		val second = DispatchDecision.ApproveTrain("T2")
+		val first = HighLevelCommand.ApproveTrain("T1")
+		val second = HighLevelCommand.ApproveTrain("T2")
 
 		assertThat(handOff.postAll(listOf(first, second), ActionAuthor.RULE_BASED, "rule")).isTrue()
 
@@ -85,7 +85,7 @@ class DirectDecisionHandOffTest {
 				}
 			}
 		handOff = DirectDecisionHandOff(correlationMap)
-		val first = DispatchDecision.ApproveTrain("T1")
+		val first = HighLevelCommand.ApproveTrain("T1")
 
 		assertThat(handOff.postAll(listOf(first), ActionAuthor.RULE_BASED, "rule"), name = "first post").isTrue()
 
@@ -101,7 +101,7 @@ class DirectDecisionHandOffTest {
 	@Test
 	fun `without a correlation map the hand-over still accepts and drains`() {
 		val handOff = DirectDecisionHandOff()
-		val decision = DispatchDecision.ApproveTrain("T1")
+		val decision = HighLevelCommand.ApproveTrain("T1")
 
 		assertThat(handOff.postAll(listOf(decision), ActionAuthor.RULE_BASED, "rule")).isTrue()
 
@@ -115,7 +115,7 @@ class DirectDecisionHandOffTest {
 		assertThat(handOff.approximateSize(), name = "before any post").isEqualTo(0)
 
 		handOff.postAll(
-			listOf(DispatchDecision.ApproveTrain("T1"), DispatchDecision.ApproveTrain("T2")),
+			listOf(HighLevelCommand.ApproveTrain("T1"), HighLevelCommand.ApproveTrain("T2")),
 			ActionAuthor.RULE_BASED,
 			"rule"
 		)
@@ -137,7 +137,7 @@ class DirectDecisionHandOffTest {
 	@Test
 	fun `a non-empty post to the routed arm's channel throws and names the count and author`() {
 		assertFailure {
-			NoDecisionChannel.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "cycle")
+			NoDecisionChannel.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, "cycle")
 		}.all {
 			isInstanceOf<IllegalStateException>()
 			messageContains("1 decision(s) by LLM")
@@ -157,7 +157,7 @@ class DirectDecisionHandOffTest {
 		val handOff = DirectDecisionHandOff(correlationMap)
 		val start = CountDownLatch(1)
 		val producersDone = AtomicBoolean(false)
-		val drained = mutableListOf<DispatchDecision>()
+		val drained = mutableListOf<HighLevelCommand>()
 		val producers =
 			(0 until PRODUCERS).map { producer ->
 				Thread {
@@ -165,7 +165,7 @@ class DirectDecisionHandOffTest {
 					repeat(POSTS_PER_PRODUCER) { post ->
 						val first = post * BATCH_SIZE
 						val batch =
-							(first until first + BATCH_SIZE).map { DispatchDecision.ApproveTrain("P$producer-$it") }
+							(first until first + BATCH_SIZE).map { HighLevelCommand.ApproveTrain("P$producer-$it") }
 						check(handOff.postAll(batch, ActionAuthor.RULE_BASED, "producer $producer"))
 					}
 				}.apply { start() }
@@ -190,7 +190,7 @@ class DirectDecisionHandOffTest {
 		assertThat(producersFinished, name = "every producer finished").isTrue()
 		assertThat(consumer.isAlive, name = "the consumer finished").isFalse()
 		val total = PRODUCERS * POSTS_PER_PRODUCER * BATCH_SIZE
-		val names = drained.map { (it as DispatchDecision.ApproveTrain).trainName }
+		val names = drained.map { (it as HighLevelCommand.ApproveTrain).train }
 		assertThat(names.size, name = "drained == posted").isEqualTo(total)
 		assertThat(names.toSet().size, name = "no decision drained twice").isEqualTo(total)
 		(0 until PRODUCERS).forEach { producer ->

@@ -9,10 +9,11 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
-import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
+import cz.vutbr.fit.interlockSim.dispatcher.extractTrainId
+import cz.vutbr.fit.interlockSim.dispatcher.recordedKind
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -94,24 +95,23 @@ class Sp2c21MetricsRecorder(
 		private val logger = KotlinLogging.logger {}
 
 		/**
-		 * Normalises a [DispatchDecision] to a canonical string key for order-insensitive
+		 * Normalises a [HighLevelCommand] to a canonical string key for order-insensitive
 		 * comparison between the LLM and oracle outputs.
 		 *
-		 * Format: `kind|trainId|from|to` where absent fields are empty strings.
-		 * [DispatchDecision.rationale] is intentionally excluded — it differs by construction
-		 * between the LLM and rule-based oracle and must never influence the comparison.
+		 * Format: `kind|trainId|from|to` where absent fields are empty strings. The V1 kinds keep the
+		 * names the retired decision type gave them (`NoAction`, `ReleaseRoute`; Issue #1634).
 		 */
-		fun normaliseDecision(decision: DispatchDecision): String =
+		fun normaliseDecision(decision: HighLevelCommand): String =
 			when (decision) {
-				is DispatchDecision.ApproveTrain -> "ApproveTrain|${decision.trainId}||"
-				is DispatchDecision.ReservePath ->
-					"ReservePath|${decision.trainId}|${decision.fromSemaphoreName}|${decision.toTargetName}"
-				is DispatchDecision.NoAction -> "NoAction|||"
-				is DispatchDecision.SetSignalAspect -> "SetSignalAspect||${decision.semaphoreName}|"
-				is DispatchDecision.SetSwitchPosition -> "SetSwitchPosition||${decision.switchName}|"
-				is DispatchDecision.ReleaseRoute -> "ReleaseRoute|${decision.trainName}||"
-				is DispatchDecision.RequestRoute ->
-					"RequestRoute|${decision.trainName}|${decision.fromEndpointName}|${decision.toEndpointName}"
+				is HighLevelCommand.ApproveTrain -> "ApproveTrain|${decision.train}||"
+				is HighLevelCommand.ReservePath ->
+					"ReservePath|${decision.train}|${decision.fromSemaphoreName}|${decision.toTargetName}"
+				is HighLevelCommand.NoOp -> "NoAction|||"
+				is HighLevelCommand.CancelTrainRoutes -> "ReleaseRoute|${decision.train}||"
+				is HighLevelCommand.RequestRoute ->
+					"RequestRoute|${decision.train}|${decision.fromName}|${decision.toName}"
+				// A V2 command: its recorded kind and train (no producer reaches this recorder yet).
+				else -> "${decision.recordedKind()}|${decision.extractTrainId()}||"
 			}
 	}
 
@@ -196,7 +196,7 @@ class Sp2c21MetricsRecorder(
 	 * [OracleVerdict.DIVERGES_SAFE]; [OracleVerdict.DIVERGES_UNSAFE] is resolved at snapshot
 	 * time by checking whether the tick also had a hard apply failure.
 	 */
-	override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+	override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 		val thisTick = tickIndex.getAndIncrement()
 
 		val startNs = System.nanoTime()
@@ -373,13 +373,13 @@ class Sp2c21MetricsRecorder(
 	 */
 	private fun runShadowOracle(
 		observation: DispatchObservation,
-		llmDecisions: List<DispatchDecision>,
+		llmDecisions: List<HighLevelCommand>,
 		thisTick: Long
 	): OracleComparison {
 		val llmKinds = llmDecisions.map { normaliseDecision(it) }.toSortedSet().toList()
 
 		return try {
-			val oracleDecisions = oracle.decide(observation).mapNotNull { it.toDispatchDecision() }
+			val oracleDecisions = oracle.decide(observation)
 			val oracleKinds = oracleDecisions.map { normaliseDecision(it) }.toSortedSet().toList()
 
 			val llmSet = llmKinds.toSet()

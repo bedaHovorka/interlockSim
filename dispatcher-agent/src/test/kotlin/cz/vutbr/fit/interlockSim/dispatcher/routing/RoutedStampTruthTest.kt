@@ -13,8 +13,8 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
-import assertk.assertions.isNull
 import assertk.assertions.prop
 import assertk.assertions.single
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
@@ -23,12 +23,12 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.isDecisionFamily
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -64,7 +64,7 @@ class RoutedStampTruthTest {
 	)
 
 	private fun admit(train: String): Pair<LowLevelCommand, RoutedDecision> =
-		LowLevelCommand.AdmitTrain(train, ActionAuthor.LLM, 0L) to fixture.parent(DispatchDecision.ApproveTrain(train))
+		LowLevelCommand.AdmitTrain(train, ActionAuthor.LLM, 0L) to fixture.parent(HighLevelCommand.ApproveTrain(train))
 
 	@Test
 	fun `with one free slot the second of two routed approvals is refused CAP_EXCEEDED_APPLY and not stamped Done`() {
@@ -141,7 +141,7 @@ class RoutedStampTruthTest {
 				every { requestRoute("T1", "A", "B") } returns RouteRequestResult.Reserved("T1", 2)
 			}
 		val applier = applier(actuator = actuator)
-		val decision = DispatchDecision.RequestRoute("T1", "A", "B")
+		val decision = HighLevelCommand.RequestRoute("T1", "A", "B")
 		val first = LowLevelCommand.RequestTrainRoute("T1", "A", "B", ActionAuthor.LLM, 0L)
 		val duplicate = first.copy(parentSeq = 1L)
 		fixture.post(first to fixture.parent(decision), duplicate to fixture.parent(decision))
@@ -164,8 +164,8 @@ class RoutedStampTruthTest {
 	 */
 	@Test
 	fun `a hold has no routed decision form, so no routed hold reaches the applier`() {
-		assertThat(HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "S1").toDispatchDecision(), name = "hold")
-			.isNull()
-		assertThat(HighLevelCommand.ReleaseHold("T1").toDispatchDecision(), name = "release").isNull()
+		assertThat(HighLevelCommand.HoldTrain("T1", forTrain = "T2", clearOf = "S1").isDecisionFamily(), name = "hold")
+			.isFalse()
+		assertThat(HighLevelCommand.ReleaseHold("T1").isDecisionFamily(), name = "release").isFalse()
 	}
 }

@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
@@ -25,7 +26,6 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
 import io.mockk.coEvery
@@ -57,7 +57,7 @@ class StaleOriginRefusalAfterSilentCycleTest {
 		const val CYCLE_SIM_TIME = 100.0
 
 		/** What the rule fallback asked on the cycle observation before #1413: the train approaches zB on kB. */
-		val STALE_REQUEST = DispatchDecision.ReservePath(TRAIN, "zB", "doA1")
+		val STALE_REQUEST = HighLevelCommand.ReservePath(TRAIN, "zB", "doA1")
 	}
 
 	private val trainOnKb =
@@ -150,7 +150,7 @@ class StaleOriginRefusalAfterSilentCycleTest {
 		}
 
 	/** One driver cycle: plan, then post the returned decisions as `AgentLoopDriver.runCycle` does. */
-	private fun runCycle(planAdapter: KoogAgentPlanAdapter): List<DispatchDecision> {
+	private fun runCycle(planAdapter: KoogAgentPlanAdapter): List<HighLevelCommand> {
 		val decisions = runBlocking { planAdapter.plan(cycleObservation) }
 		val outcome = lastOutcome
 		commandQueue.postAll(decisions, outcome?.toActionAuthor ?: ActionAuthor.LLM, outcome?.name ?: "")

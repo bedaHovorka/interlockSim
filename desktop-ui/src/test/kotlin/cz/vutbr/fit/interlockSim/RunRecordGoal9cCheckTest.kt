@@ -20,6 +20,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
@@ -35,9 +36,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RecordedCommandRecord
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TEST_MODELFILE_SHA256
 import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
@@ -131,23 +130,23 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		private var unknownEndpointRefusedWithConflict = false
 		private var released = false
 
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			val decisions = rules.plan(observation).map(::askOnce).toMutableList()
 			val present =
 				observation.snapshot.trainPositions
 					.map { it.trainId }
 					.toSet()
 			if (present.isNotEmpty() && askUnknownEndpointAgain()) {
-				decisions += DispatchDecision.RequestRoute(present.first(), UNKNOWN_ENDPOINT, UNKNOWN_ENDPOINT)
+				decisions += HighLevelCommand.RequestRoute(present.first(), UNKNOWN_ENDPOINT, UNKNOWN_ENDPOINT)
 				unknownEndpointAsks++
 			}
 			val left = seen - present
 			if (!released && left.isNotEmpty()) {
-				decisions += DispatchDecision.ReleaseRoute(left.first())
+				decisions += HighLevelCommand.CancelTrainRoutes(left.first())
 				released = true
 			}
 			seen += present
-			decisions.mapNotNull { it.toHighLevelCommand() }.forEach { emittedKinds += it::class.simpleName!! }
+			decisions.forEach { emittedKinds += it::class.simpleName!! }
 			emittedKinds -= "NoOp"
 			return decisions
 		}
@@ -168,10 +167,10 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 			return !unknownEndpointRefusedWithConflict && denials.size == unknownEndpointAsks
 		}
 
-		private fun askOnce(decision: DispatchDecision): DispatchDecision {
-			if (asked || decision !is DispatchDecision.ReservePath) return decision
+		private fun askOnce(decision: HighLevelCommand): HighLevelCommand {
+			if (asked || decision !is HighLevelCommand.ReservePath) return decision
 			asked = true
-			return DispatchDecision.RequestRoute(decision.trainId, decision.fromSemaphoreName, decision.toTargetName)
+			return HighLevelCommand.RequestRoute(decision.train, decision.fromSemaphoreName, decision.toTargetName)
 		}
 	}
 

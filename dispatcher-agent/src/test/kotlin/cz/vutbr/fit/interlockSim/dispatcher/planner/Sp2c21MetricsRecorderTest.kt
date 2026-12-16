@@ -24,15 +24,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.bareDenial
 import cz.vutbr.fit.interlockSim.dispatcher.recordedAs
-import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
-import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
-import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -119,14 +115,14 @@ class Sp2c21MetricsRecorderTest {
 
 	/** Build a recorder with a stub inner planner and an oracle. */
 	private fun recorder(
-		innerDecisions: List<DispatchDecision> = listOf(DispatchDecision.NoAction),
-		oracleDecisions: List<DispatchDecision> = listOf(DispatchDecision.NoAction)
+		innerDecisions: List<HighLevelCommand> = listOf(HighLevelCommand.NoOp()),
+		oracleDecisions: List<HighLevelCommand> = listOf(HighLevelCommand.NoOp())
 	): Sp2c21MetricsRecorder {
 		val inner = mockk<DispatcherPlanner>()
 		every { inner.capabilities } returns mockk(relaxed = true)
 		coEvery { inner.plan(any()) } returns innerDecisions
 		val oracle = mockk<Dispatcher>()
-		every { oracle.decide(any()) } returns oracleDecisions.mapNotNull { it.toHighLevelCommand() }
+		every { oracle.decide(any()) } returns oracleDecisions
 		return Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 	}
 
@@ -192,14 +188,14 @@ class Sp2c21MetricsRecorderTest {
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
 			val delays = listOf(10L, 20L, 30L, 40L, 50L)
-			val decisionList = listOf(DispatchDecision.NoAction)
+			val decisionList = listOf(HighLevelCommand.NoOp())
 			var callIdx = 0
 			coEvery { inner.plan(any()) } coAnswers {
 				Thread.sleep(delays[callIdx++])
 				decisionList
 			}
 			val oracle = mockk<Dispatcher>()
-			every { oracle.decide(any()) } returns decisionList.mapNotNull { it.toHighLevelCommand() }
+			every { oracle.decide(any()) } returns decisionList
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 
 			repeat(5) { runBlocking { rec.plan(observation) } }
@@ -217,7 +213,7 @@ class Sp2c21MetricsRecorderTest {
 		fun `no reservoir sampling — every sample is kept`() {
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
-			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { inner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 			val oracle = mockk<Dispatcher>()
 			every { oracle.decide(any()) } returns listOf(HighLevelCommand.NoOp())
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
@@ -379,7 +375,7 @@ class Sp2c21MetricsRecorderTest {
 			val queue = DirectDecisionHandOff()
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
-			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { inner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 			val oracle = mockk<Dispatcher>()
 			every { oracle.decide(any()) } returns
 				listOf(HighLevelCommand.ApproveTrain("T1"))
@@ -395,7 +391,7 @@ class Sp2c21MetricsRecorderTest {
 		fun `oracle is called exactly once per plan call`() {
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
-			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { inner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 			val oracle = mockk<Dispatcher>()
 			every { oracle.decide(any()) } returns listOf(HighLevelCommand.NoOp())
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
@@ -409,8 +405,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `AGREES verdict when LLM and oracle produce same normalised action set`() {
 			val rec =
 				recorder(
-					innerDecisions = listOf(DispatchDecision.NoAction),
-					oracleDecisions = listOf(DispatchDecision.NoAction)
+					innerDecisions = listOf(HighLevelCommand.NoOp()),
+					oracleDecisions = listOf(HighLevelCommand.NoOp())
 				)
 			runBlocking { rec.plan(observation) }
 
@@ -423,8 +419,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `DIVERGES_SAFE when LLM differs from oracle but no hard failure`() {
 			val rec =
 				recorder(
-					innerDecisions = listOf(DispatchDecision.ApproveTrain("T1")),
-					oracleDecisions = listOf(DispatchDecision.NoAction)
+					innerDecisions = listOf(HighLevelCommand.ApproveTrain("T1")),
+					oracleDecisions = listOf(HighLevelCommand.NoOp())
 				)
 			runBlocking { rec.plan(observation) }
 			rec.onTick(TickRecord(TickOutcome.LLM_ACTIONS, 0.0), 0L)
@@ -440,8 +436,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `DIVERGES_UNSAFE when LLM differs from oracle AND tick had CONFLICT failure`() {
 			val rec =
 				recorder(
-					innerDecisions = listOf(DispatchDecision.ApproveTrain("T1")),
-					oracleDecisions = listOf(DispatchDecision.NoAction)
+					innerDecisions = listOf(HighLevelCommand.ApproveTrain("T1")),
+					oracleDecisions = listOf(HighLevelCommand.NoOp())
 				)
 			runBlocking { rec.plan(observation) }
 			rec.onTick(TickRecord(TickOutcome.LLM_ACTIONS, 0.0), 0L)
@@ -458,8 +454,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `DIVERGES_UNSAFE when LLM differs from oracle AND tick had NO_ROUTE_EXISTS failure`() {
 			val rec =
 				recorder(
-					innerDecisions = listOf(DispatchDecision.ApproveTrain("T1")),
-					oracleDecisions = listOf(DispatchDecision.NoAction)
+					innerDecisions = listOf(HighLevelCommand.ApproveTrain("T1")),
+					oracleDecisions = listOf(HighLevelCommand.NoOp())
 				)
 			runBlocking { rec.plan(observation) }
 			rec.onTick(TickRecord(TickOutcome.LLM_ACTIONS, 0.0), 0L)
@@ -475,8 +471,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `DIVERGES_SAFE divergence with ALL_PATHS_BLOCKED does not become UNSAFE`() {
 			val rec =
 				recorder(
-					innerDecisions = listOf(DispatchDecision.ApproveTrain("T1")),
-					oracleDecisions = listOf(DispatchDecision.NoAction)
+					innerDecisions = listOf(HighLevelCommand.ApproveTrain("T1")),
+					oracleDecisions = listOf(HighLevelCommand.NoOp())
 				)
 			runBlocking { rec.plan(observation) }
 			rec.onTick(TickRecord(TickOutcome.LLM_ACTIONS, 0.0), 0L)
@@ -493,8 +489,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `comparison is order-insensitive on normalised kinds`() {
 			// LLM returns [ApproveTrain, NoAction], oracle returns [NoAction, ApproveTrain]
 			// → the normalised sets are equal → AGREES
-			val trainDecision = DispatchDecision.ApproveTrain("T1")
-			val noAction = DispatchDecision.NoAction
+			val trainDecision = HighLevelCommand.ApproveTrain("T1")
+			val noAction = HighLevelCommand.NoOp()
 			val rec =
 				recorder(
 					innerDecisions = listOf(trainDecision, noAction),
@@ -510,8 +506,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `oracleAgreementAt1 = 1_0 when all ticks agree`() {
 			val rec =
 				recorder(
-					innerDecisions = listOf(DispatchDecision.NoAction),
-					oracleDecisions = listOf(DispatchDecision.NoAction)
+					innerDecisions = listOf(HighLevelCommand.NoOp()),
+					oracleDecisions = listOf(HighLevelCommand.NoOp())
 				)
 			repeat(3) { runBlocking { rec.plan(observation) } }
 
@@ -522,8 +518,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `oracleAgreementAt1 = 0_0 when all ticks diverge`() {
 			val rec =
 				recorder(
-					innerDecisions = listOf(DispatchDecision.ApproveTrain("T1")),
-					oracleDecisions = listOf(DispatchDecision.NoAction)
+					innerDecisions = listOf(HighLevelCommand.ApproveTrain("T1")),
+					oracleDecisions = listOf(HighLevelCommand.NoOp())
 				)
 			repeat(3) { runBlocking { rec.plan(observation) } }
 
@@ -534,7 +530,7 @@ class Sp2c21MetricsRecorderTest {
 		fun `ORACLE_UNAVAILABLE does not count toward oracleCallableTicks`() {
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
-			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { inner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 			val oracle = mockk<Dispatcher>()
 			every { oracle.decide(any()) } throws RuntimeException("oracle exploded")
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
@@ -560,7 +556,7 @@ class Sp2c21MetricsRecorderTest {
 
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
-			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { inner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 
 			val rec1 = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
 			val rec2 = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)
@@ -592,8 +588,8 @@ class Sp2c21MetricsRecorderTest {
 		fun `decisions from inner planner are forwarded unchanged`() {
 			val expectedDecisions =
 				listOf(
-					DispatchDecision.ApproveTrain("T99"),
-					DispatchDecision.NoAction
+					HighLevelCommand.ApproveTrain("T99"),
+					HighLevelCommand.NoOp()
 				)
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
@@ -609,8 +605,8 @@ class Sp2c21MetricsRecorderTest {
 
 		@Test
 		fun `plan called twice with same inner — same decisions returned both times`() {
-			val expectedDecisions = listOf(DispatchDecision.NoAction)
-			val callResults = mutableListOf<List<DispatchDecision>>()
+			val expectedDecisions = listOf(HighLevelCommand.NoOp())
+			val callResults = mutableListOf<List<HighLevelCommand>>()
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
 			coEvery { inner.plan(any()) } returns expectedDecisions
@@ -632,7 +628,7 @@ class Sp2c21MetricsRecorderTest {
 	inner class NormaliseDecision {
 		@Test
 		fun `ApproveTrain normalises to ApproveTrain pipe trainId`() {
-			val key = Sp2c21MetricsRecorder.normaliseDecision(DispatchDecision.ApproveTrain("T1"))
+			val key = Sp2c21MetricsRecorder.normaliseDecision(HighLevelCommand.ApproveTrain("T1"))
 			assertThat(key).isEqualTo("ApproveTrain|T1||")
 		}
 
@@ -640,14 +636,14 @@ class Sp2c21MetricsRecorderTest {
 		fun `ReservePath normalises with all fields`() {
 			val key =
 				Sp2c21MetricsRecorder.normaliseDecision(
-					DispatchDecision.ReservePath("T1", "semA", "semB")
+					HighLevelCommand.ReservePath("T1", "semA", "semB")
 				)
 			assertThat(key).isEqualTo("ReservePath|T1|semA|semB")
 		}
 
 		@Test
 		fun `NoAction normalises with empty fields`() {
-			val key = Sp2c21MetricsRecorder.normaliseDecision(DispatchDecision.NoAction)
+			val key = Sp2c21MetricsRecorder.normaliseDecision(HighLevelCommand.NoOp())
 			assertThat(key).isEqualTo("NoAction|||")
 		}
 
@@ -655,7 +651,7 @@ class Sp2c21MetricsRecorderTest {
 		fun `RequestRoute normalises with all fields`() {
 			val key =
 				Sp2c21MetricsRecorder.normaliseDecision(
-					DispatchDecision.RequestRoute("T1", "from", "to")
+					HighLevelCommand.RequestRoute("T1", "from", "to")
 				)
 			assertThat(key).isEqualTo("RequestRoute|T1|from|to")
 		}
@@ -664,10 +660,10 @@ class Sp2c21MetricsRecorderTest {
 		fun `rationale is excluded from normalisation`() {
 			val withRationale =
 				Sp2c21MetricsRecorder.normaliseDecision(
-					DispatchDecision.ApproveTrain("T1", rationale = listOf("some reason"))
+					HighLevelCommand.ApproveTrain("T1")
 				)
 			val withoutRationale =
-				Sp2c21MetricsRecorder.normaliseDecision(DispatchDecision.ApproveTrain("T1"))
+				Sp2c21MetricsRecorder.normaliseDecision(HighLevelCommand.ApproveTrain("T1"))
 			assertThat(withRationale).isEqualTo(withoutRationale)
 		}
 
@@ -680,26 +676,16 @@ class Sp2c21MetricsRecorderTest {
 		}
 
 		@Test
-		fun `SetSignalAspect normalises to SetSignalAspect pipe semaphoreName`() {
-			val key =
-				Sp2c21MetricsRecorder.normaliseDecision(
-					DispatchDecision.SetSignalAspect("semA", Signal.STOP)
-				)
-			assertThat(key).isEqualTo("SetSignalAspect||semA|")
-		}
-
-		@Test
-		fun `SetSwitchPosition normalises to SetSwitchPosition pipe switchName`() {
-			val key =
-				Sp2c21MetricsRecorder.normaliseDecision(
-					DispatchDecision.SetSwitchPosition("swA", RailSwitch.Conf.MAIN)
-				)
-			assertThat(key).isEqualTo("SetSwitchPosition||swA|")
+		fun `a V2 command normalises to its recorded kind and train`() {
+			// Issue #1634: the signal and switch decisions retired with the decision type; the oracle compares
+			// commands now, and a V2 command keys by its recorded kind and its train.
+			val key = Sp2c21MetricsRecorder.normaliseDecision(HighLevelCommand.SetRoute("T1", target = "B"))
+			assertThat(key).isEqualTo("SetRoute|T1||")
 		}
 
 		@Test
 		fun `ReleaseRoute normalises to ReleaseRoute pipe trainName`() {
-			val key = Sp2c21MetricsRecorder.normaliseDecision(DispatchDecision.ReleaseRoute("T1"))
+			val key = Sp2c21MetricsRecorder.normaliseDecision(HighLevelCommand.CancelTrainRoutes("T1"))
 			assertThat(key).isEqualTo("ReleaseRoute|T1||")
 		}
 	}
@@ -752,7 +738,7 @@ class Sp2c21MetricsRecorderTest {
 		fun `oracle throwing during plan() yields ORACLE_UNAVAILABLE and does not affect the returned decisions`() {
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
-			val llmDecisions = listOf(DispatchDecision.NoAction)
+			val llmDecisions = listOf(HighLevelCommand.NoOp())
 			coEvery { inner.plan(any()) } returns llmDecisions
 			val oracle = mockk<Dispatcher>()
 			every { oracle.decide(any()) } throws IllegalStateException("oracle boom")
@@ -770,7 +756,7 @@ class Sp2c21MetricsRecorderTest {
 		fun `ORACLE_UNAVAILABLE ticks are excluded from oracleAgreementAt1 denominator`() {
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)
-			coEvery { inner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { inner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 			val oracle = mockk<Dispatcher>()
 			every { oracle.decide(any()) } throws IllegalStateException("oracle boom")
 			val rec = Sp2c21MetricsRecorder(inner = inner, oracle = oracle)

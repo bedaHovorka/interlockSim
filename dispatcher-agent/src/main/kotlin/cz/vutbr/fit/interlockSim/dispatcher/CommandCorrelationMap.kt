@@ -10,13 +10,13 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Monotonic, opaque identifier issued at queue-post time for every [DispatchDecision]
+ * Monotonic, opaque identifier issued at queue-post time for every [HighLevelCommand]
  * that is registered here ([register]; a rule-based arm's [DirectDecisionHandOff] posts register them).
  *
  * The value is an ever-increasing [Long] per [CommandCorrelationMap] instance (one per
@@ -31,13 +31,13 @@ value class CommandId(
 )
 
 /**
- * Identity-keyed side map that correlates a [DispatchDecision] instance (posted by the
+ * Identity-keyed side map that correlates a [HighLevelCommand] instance (posted by the
  * driver thread) with the [CommandId] and tick index assigned at post time, so the sim
  * thread can attribute the applied outcome back to the originating agent cycle.
  *
  * ## Why identity, not `equals`
  *
- * [DispatchDecision] subtypes are Kotlin data classes. Two equal-valued instances posted
+ * [HighLevelCommand] subtypes are Kotlin data classes. Two equal-valued instances posted
  * in different ticks would share a `HashMap` entry if keyed by `equals`, causing
  * tick N+1's route request to overwrite tick N's entry and make one of them
  * unattributable. [IdentityHashMap] keys on JVM object reference (`===`), so each
@@ -68,7 +68,7 @@ class CommandCorrelationMap(
 
 	// IdentityHashMap: reference-equality keying prevents equal-valued instances from
 	// colliding. Synchronised for driver-thread register / sim-thread correlate access.
-	private val map: MutableMap<DispatchDecision, CommandAndTick> =
+	private val map: MutableMap<HighLevelCommand, CommandAndTick> =
 		Collections.synchronizedMap(IdentityHashMap())
 
 	/**
@@ -123,7 +123,7 @@ class CommandCorrelationMap(
 	 * [author] is required (Issue #1477); [reason] defaults to `""`.
 	 */
 	fun register(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String = ""
 	) {
@@ -143,7 +143,7 @@ class CommandCorrelationMap(
 	 *
 	 * Called on the **kDisco simulation thread** from [DispatchDecisionApplier].
 	 */
-	fun correlate(decision: DispatchDecision): CommandAndTick? {
+	fun correlate(decision: HighLevelCommand): CommandAndTick? {
 		val result = map.remove(decision)
 		if (result == null) {
 			_unattributedApplies.incrementAndGet()

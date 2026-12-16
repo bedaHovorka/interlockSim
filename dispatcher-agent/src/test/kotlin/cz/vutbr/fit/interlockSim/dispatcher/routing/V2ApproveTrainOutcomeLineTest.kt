@@ -28,7 +28,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.mockk
@@ -38,9 +37,10 @@ import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
 /**
- * A routed V2 `approve_train` (Issue #1630 review): V2 reuses the V1 tool, so its parent carries a V1 decision and the
- * V2 call ([RoutedDecision.v2Call]). What came of it reaches the next cycle message as the one V2 outcome line headed
- * by the call; the same V1 decision keeps its V1 outcome, so the V1 text stays byte-equal. The parent reaches the
+ * A routed V2 `approve_train` (Issue #1630 review): V2 reuses the V1 tool, so its parent carries the decision-family
+ * [HighLevelCommand.ApproveTrain] and the V2 call ([RoutedDecision.v2Call]). What came of it reaches the next cycle
+ * message as the one V2 outcome line headed by the call; the same command without a V2 call keeps its V1 outcome, so
+ * the V1 text stays byte-equal. The parent reaches the
  * routed drain through an approved SEMI_AUTO row.
  */
 @DisplayName("A routed V2 approve_train reads as its V2 outcome line, a V1 one as before (Issue #1630)")
@@ -80,7 +80,6 @@ class V2ApproveTrainOutcomeLineTest {
 			RoutedDecision(
 				HighLevelCommand.ApproveTrain("T1"),
 				CommandCorrelationMap.CommandAndTick(CommandId(1L), 0L, ActionAuthor.LLM),
-				DispatchDecision.ApproveTrain("T1"),
 				v2Call
 			)
 		val command = LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L)

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -92,7 +93,7 @@ interface AgentService {
  * Represents a single agent instance capable of deciding dispatch actions:
  * - Analyzes a [DispatchObservation] (network state, train positions, signals)
  * - Invokes domain tools to query the network or propose actuations
- * - Returns a list of [DispatchDecision]s for the simulation applier
+ * - Returns a list of [HighLevelCommand]s for the simulation applier
  *
  * ## Lifecycle
  *
@@ -130,7 +131,7 @@ fun interface KoogDispatchAgent {
 	 *
 	 * @since Issue #547 (SP1.2 — skeleton); full implementation in Issue #551 (SP1.6)
 	 */
-	suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision>
+	suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand>
 
 	/**
 	 * Release resources held by this agent instance (Issue #1072).
@@ -153,7 +154,6 @@ fun interface KoogDispatchAgent {
 
 // Re-export domain types for convenience (defined in :core)
 typealias DispatchObservation = cz.vutbr.fit.interlockSim.sim.DispatchObservation
-typealias DispatchDecision = cz.vutbr.fit.interlockSim.sim.DispatchDecision
 
 /**
  * A [KoogDispatchAgent] whose failed cycle `KoogAgentPlanAdapter` does not run again (Issue #1632): the adapter's

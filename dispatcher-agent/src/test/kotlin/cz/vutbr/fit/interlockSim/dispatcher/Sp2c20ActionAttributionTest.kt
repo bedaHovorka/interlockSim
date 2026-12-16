@@ -23,6 +23,7 @@ import assertk.assertions.isZero
 import ch.qos.logback.classic.Level
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
@@ -35,7 +36,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TimeoutNoOpCause
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
@@ -263,7 +263,7 @@ class Sp2c20ActionAttributionTest {
 			// Clear any log events from setup
 			appender.list.clear()
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// The sink was called exactly once (one ApproveTrain decision)
@@ -293,7 +293,7 @@ class Sp2c20ActionAttributionTest {
 					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(0)
@@ -313,7 +313,7 @@ class Sp2c20ActionAttributionTest {
 					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep() // must not throw
 		}
 
@@ -340,7 +340,7 @@ class Sp2c20ActionAttributionTest {
 					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(1)
@@ -374,7 +374,7 @@ class Sp2c20ActionAttributionTest {
 					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(1)
@@ -574,7 +574,7 @@ class Sp2c20ActionAttributionTest {
 		fun unattributedIsZeroWhenAllRegistered() {
 			val map = CommandCorrelationMap()
 			map.newCycle()
-			val decisions = listOf(DispatchDecision.ApproveTrain("T-1"))
+			val decisions = listOf(HighLevelCommand.ApproveTrain("T-1"))
 			map.register(decisions, ActionAuthor.LLM)
 			map.correlate(decisions[0]) // evict
 			assertThat(map.unattributedApplies).isZero()
@@ -585,7 +585,7 @@ class Sp2c20ActionAttributionTest {
 		fun unattributedIncrementsOnMissingEntry() {
 			val map = CommandCorrelationMap()
 			// Correlate a decision that was never registered
-			val decision = DispatchDecision.ApproveTrain("T-orphan")
+			val decision = HighLevelCommand.ApproveTrain("T-orphan")
 			map.correlate(decision)
 			assertThat(map.unattributedApplies).isGreaterThanOrEqualTo(1L)
 		}
@@ -595,7 +595,7 @@ class Sp2c20ActionAttributionTest {
 		fun commandAndTickCarriesAuthorAndReason() {
 			val map = CommandCorrelationMap()
 			map.newCycle()
-			val decision = DispatchDecision.ApproveTrain("T-1")
+			val decision = HighLevelCommand.ApproveTrain("T-1")
 			map.register(listOf(decision), ActionAuthor.RULE_FALLBACK, "test reason")
 			val entry = map.correlate(decision)
 			assertThat(entry).isNotNull()

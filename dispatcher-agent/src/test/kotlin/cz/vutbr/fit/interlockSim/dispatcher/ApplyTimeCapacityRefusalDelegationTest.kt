@@ -16,6 +16,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.ksimulantenbande.kdisco.Process
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
@@ -23,7 +24,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.onRunAccountingEvent
@@ -216,7 +216,7 @@ class ApplyTimeCapacityRefusalDelegationTest : DispatcherKoinTestBase() {
 		}
 
 		private fun post(trainId: String) {
-			queue.postAll(listOf(DispatchDecision.ApproveTrain(trainId)), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain(trainId)), ActionAuthor.LLM)
 		}
 	}
 

@@ -9,12 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 
 /**
- * Observer notified by the dispatcher decision-applier whenever a
- * [DispatchDecision] is actually applied on the kDisco simulation thread.
+ * Observer notified by the dispatcher decision-applier whenever a dispatcher's
+ * [HighLevelCommand] is actually applied on the kDisco simulation thread (a command of the
+ * retired decision type until Issue #1634; the listener keeps its name).
  *
  * ## Purpose (SP2b.6 — Goal 10, Issue #561)
  *
@@ -24,10 +26,10 @@ import kotlinx.atomicfu.locks.synchronized
  * (`:dispatcher-agent` `DispatchDecisionApplier`) must push every applied
  * decision to the GUI panel. This interface is the seam: the applier holds a
  * `DispatchDecisionListener?` and calls [onDecisionApplied] for each applied,
- * non-`NoAction` decision; a `:desktop-ui` wiring attaches a sink that forwards
+ * non-`no_op` command; a `:desktop-ui` wiring attaches a sink that forwards
  * the decision (on the EDT) to the panel.
  *
- * Living in `:core` `commonMain` (alongside [DispatchDecision] and
+ * Living in `:core` `commonMain` (alongside [HighLevelCommand] and
  * [DispatcherModeState]) lets both `:dispatcher-agent` (the applier) and
  * `:desktop-ui` (the GUI wiring) depend on it without creating a module edge.
  *
@@ -43,11 +45,11 @@ import kotlinx.atomicfu.locks.synchronized
  */
 fun interface DispatchDecisionListener {
 	/**
-	 * Called on the simulation thread for each applied, non-`NoAction`
-	 * [DispatchDecision]. Dropped decisions (e.g. under `DispatcherMode.MANUAL`)
-	 * and `NoAction` do not trigger this callback.
+	 * Called on the simulation thread for each applied [HighLevelCommand] other than
+	 * [HighLevelCommand.NoOp]. Dropped commands (e.g. under `DispatcherMode.MANUAL`)
+	 * and `no_op` do not trigger this callback.
 	 */
-	fun onDecisionApplied(decision: DispatchDecision)
+	fun onDecisionApplied(decision: HighLevelCommand)
 }
 
 /**
@@ -67,7 +69,7 @@ fun interface DispatchDecisionListener {
  *
  * [sink] is guarded by an internal [kotlinx.atomicfu.locks.SynchronizedObject]
  * lock, mirroring [DispatcherModeState]: the applier reads it on the sim thread
- * and the GUI writes it on the EDT. [DispatchDecision] instances are immutable,
+ * and the GUI writes it on the EDT. [HighLevelCommand] instances are immutable,
  * so a last-writer-wins snapshot of the sink reference is safe.
  *
  * @since Issue #561 (SP2b.6 — Goal 10)
@@ -80,7 +82,7 @@ class DispatchDecisionListenerHub : DispatchDecisionListener {
 	 * The current sink, or `null` when no GUI is attached. Guarded by [lock].
 	 * The sink is responsible for any thread dispatch it needs (e.g. EDT).
 	 */
-	private var sink: ((DispatchDecision) -> Unit)? = null
+	private var sink: ((HighLevelCommand) -> Unit)? = null
 
 	/**
 	 * Installs [sink] as the active forwarder, replacing any previous one.
@@ -88,7 +90,7 @@ class DispatchDecisionListenerHub : DispatchDecisionListener {
 	 * Pass `null` to detach (e.g. when a simulation stops, so the sim thread can
 	 * no longer push into a stale panel).
 	 */
-	fun setSink(sink: ((DispatchDecision) -> Unit)?) {
+	fun setSink(sink: ((HighLevelCommand) -> Unit)?) {
 		synchronized(lock) {
 			this.sink = sink
 		}
@@ -99,7 +101,7 @@ class DispatchDecisionListenerHub : DispatchDecisionListener {
 	 *
 	 * Called on the kDisco simulation thread by the decision-applier.
 	 */
-	override fun onDecisionApplied(decision: DispatchDecision) {
+	override fun onDecisionApplied(decision: HighLevelCommand) {
 		val current = synchronized(lock) { sink }
 		current?.invoke(decision)
 	}

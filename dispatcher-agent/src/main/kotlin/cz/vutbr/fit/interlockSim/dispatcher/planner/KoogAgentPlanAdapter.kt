@@ -28,7 +28,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -329,7 +328,7 @@ class KoogAgentPlanAdapter(
 		abstract val latencyMs: Long
 
 		data class Success(
-			val decisions: List<DispatchDecision>,
+			val decisions: List<HighLevelCommand>,
 			override val latencyMs: Long
 		) : InferenceAttempt()
 
@@ -406,7 +405,7 @@ class KoogAgentPlanAdapter(
 	 * @param observation Read-only snapshot of the current railway network state.
 	 * @return Non-null list of decisions; empty on every silent ending.
 	 */
-	override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+	override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 		// Zero the per-cycle emission counter at the start of EVERY cycle — LLM attempt, breaker
 		// skip, or agent-creation failure — so actedThisCycle()/emittedActionsThisCycle() reflect
 		// only this cycle (#1058 review round). Without this, a cycle cancelled mid-inference
@@ -486,7 +485,7 @@ class KoogAgentPlanAdapter(
 	private suspend fun planWithAgent(
 		a: KoogDispatchAgent,
 		observation: DispatchObservation
-	): List<DispatchDecision> {
+	): List<HighLevelCommand> {
 		// Advance the correlation-map cycle counter before the LLM cycle so every decision
 		// posted by actuator tools during decideAsync receives the correct tick index.
 		correlationCycles.advance()
@@ -565,10 +564,10 @@ class KoogAgentPlanAdapter(
 	 * @param latencyMs Elapsed time of whichever attempt succeeded, from [attemptInference]'s mark.
 	 */
 	private fun handleSuccess(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		latencyMs: Long,
 		observation: DispatchObservation
-	): List<DispatchDecision> =
+	): List<HighLevelCommand> =
 		when {
 			// KTL B2: an emergency post of the cycle is an action, as on the failure paths.
 			sinkHolder.actedThisCycle() || decisions.isNotEmpty() || postedEmergencyThisCycle() ->
@@ -595,7 +594,7 @@ class KoogAgentPlanAdapter(
 	 * under the current KoogDispatchAgentImpl: decideAsync posts every decision through actuator
 	 * tools and returns an empty list, so `decisions` is always empty here. It is kept as a
 	 * defensive guard against a future decideAsync that returns decisions directly (the
-	 * contract allows it — `plan` returns `List<DispatchDecision>`); if that ever ships, this
+	 * contract allows it — `plan` returns `List<HighLevelCommand>`); if that ever ships, this
 	 * disjunct is what makes those decisions count instead of an empty plan. Do not
 	 * reason about it as a live path today.
 	 *
@@ -606,10 +605,10 @@ class KoogAgentPlanAdapter(
 	 * with the failure path ([outcomeFromEmissions]) so the two cannot drift apart.
 	 */
 	private fun reportActedCycle(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		latencyMs: Long,
 		observation: DispatchObservation
-	): List<DispatchDecision> {
+	): List<HighLevelCommand> {
 		val outcome = outcomeFromEmissions()
 		logger.debug {
 			"KoogAgentPlanAdapter: LLM cycle acted via tools " +
@@ -628,7 +627,7 @@ class KoogAgentPlanAdapter(
 	private fun reportIdleStationNoOp(
 		latencyMs: Long,
 		observation: DispatchObservation
-	): List<DispatchDecision> {
+	): List<HighLevelCommand> {
 		logger.debug {
 			"KoogAgentPlanAdapter: LLM cycle produced no decisions and no tool emissions on " +
 				"an idle station (no active or queued trains) — reporting LLM_NO_OP " +
@@ -646,7 +645,7 @@ class KoogAgentPlanAdapter(
 	private fun reportAllMovingSilent(
 		latencyMs: Long,
 		observation: DispatchObservation
-	): List<DispatchDecision> {
+	): List<HighLevelCommand> {
 		logger.debug {
 			"KoogAgentPlanAdapter: LLM cycle produced no decisions and no tool emissions while all " +
 				"trains move with a path ahead — reporting LLM_SILENT_ALL_MOVING " +
@@ -671,7 +670,7 @@ class KoogAgentPlanAdapter(
 	private fun reportNoToolCallCycle(
 		latencyMs: Long,
 		observation: DispatchObservation
-	): List<DispatchDecision> {
+	): List<HighLevelCommand> {
 		logger.debug {
 			"KoogAgentPlanAdapter: LLM cycle produced no decisions and no tool emissions on a busy station — " +
 				"an answer with no tool call, nothing acts (simTime=${observation.snapshot.simTime})"
@@ -714,7 +713,7 @@ class KoogAgentPlanAdapter(
 		exception: Throwable?,
 		timedOut: Boolean = false,
 		silentWarnMessage: () -> String
-	): List<DispatchDecision> {
+	): List<HighLevelCommand> {
 		circuitBreaker.recordFailure(observation.snapshot.simTime)
 		val emergencyPosted = postedEmergencyThisCycle()
 		if (sinkHolder.actedThisCycle() || emergencyPosted) {
@@ -795,7 +794,7 @@ class KoogAgentPlanAdapter(
 	private fun reportCutCycle(
 		attempt: InferenceAttempt,
 		observation: DispatchObservation
-	): List<DispatchDecision> {
+	): List<HighLevelCommand> {
 		val simTime = observation.snapshot.simTime
 		circuitBreaker.recordFailure(simTime)
 		val emergencyPosted = postedEmergencyThisCycle()

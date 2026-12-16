@@ -31,7 +31,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -69,7 +68,7 @@ class EndedRunHandOffTest {
 		val inbox = handOff.openRun()
 		handOff.endRun()
 
-		val accepted = handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "late")
+		val accepted = handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, "late")
 
 		assertThat(accepted, name = "post accepted").isFalse()
 		assertThat(handOff.refusedPosts, name = "refused posts").isEqualTo(1L)
@@ -82,10 +81,10 @@ class EndedRunHandOffTest {
 	fun `a cycle handed over after the end of its run is dropped, counted and logged`() {
 		val handOff = RoutingHandOff()
 		handOff.openRun()
-		handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "collected before the end")
+		handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, "collected before the end")
 		handOff.endRun()
 
-		val batch = handOff.handOverCycle(7L, listOf(DispatchDecision.ApproveTrain("T2")), ActionAuthor.LLM, "")
+		val batch = handOff.handOverCycle(7L, listOf(HighLevelCommand.ApproveTrain("T2")), ActionAuthor.LLM, "")
 
 		assertThat(batch, name = "batch handed over").isNull()
 		assertThat(handOff.refusedPosts, name = "refused posts").isEqualTo(1L)
@@ -153,7 +152,7 @@ class EndedRunHandOffTest {
 			assertThat(run.closed, name = "routing run closed").isTrue()
 			assertThat(pipeline.handOff.isRunEnded, name = "hand-off run ended").isTrue()
 			assertThat(
-				pipeline.handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, ""),
+				pipeline.handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, ""),
 				name = "post after the end"
 			).isFalse()
 			assertFailure { pipeline.start() }.isInstanceOf(IllegalStateException::class)
@@ -168,7 +167,7 @@ class EndedRunHandOffTest {
 		val handOff = DirectDecisionHandOff(correlationMap)
 		handOff.endRun()
 
-		val accepted = handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.RULE_BASED, "late")
+		val accepted = handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.RULE_BASED, "late")
 
 		assertThat(accepted, name = "post accepted").isFalse()
 		assertThat(handOff.refusedPosts, name = "refused posts").isEqualTo(1L)
@@ -181,7 +180,7 @@ class EndedRunHandOffTest {
 	fun `a post before the end is accepted and none is counted`() {
 		val handOff = DirectDecisionHandOff()
 
-		val accepted = handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.RULE_BASED, "")
+		val accepted = handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.RULE_BASED, "")
 
 		assertThat(accepted, name = "post accepted").isTrue()
 		assertThat(handOff.refusedPosts, name = "refused posts").isEqualTo(0L)

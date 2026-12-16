@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.LiftedStackFixture
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -47,7 +48,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * multiple ticks before the driver is scheduled, the driver can read a stale
  * observation in which [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.pathAlreadyExtendedBeyond]
  * is still `false` for a hop that was already successfully reserved. The driver then
- * issues a second [DispatchDecision.ReservePath] for the same hop. Even though
+ * issues a second [HighLevelCommand.ReservePath] for the same hop. Even though
  * [DispatchDecisionApplier]'s duplicate-suppression guard prevents re-applying the
  * same `(trainId, from, to)` triple, two *different* trains can legitimately arrive
  * at the same block in the same draining window, producing a [ConflictDetectedEvent].

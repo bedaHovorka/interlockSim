@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
@@ -25,7 +26,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -76,7 +76,7 @@ class UnattributedDecisionIsNotLlmTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 		applier.onControlStep()
 		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
 

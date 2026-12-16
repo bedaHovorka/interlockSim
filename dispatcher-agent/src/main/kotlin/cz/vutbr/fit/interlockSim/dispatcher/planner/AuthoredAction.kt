@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 
 /**
  * Attribution metadata attached to every dispatching action (SP2c.20, Issue #843, Principle P7).
@@ -28,7 +29,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * ## Unattributed applies (`tickIndex = -1`)
  *
  * When the correlation map cannot find a registered entry for an applied
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecision] (entry was evicted, reused across ticks, or
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand] (entry was evicted, reused across ticks, or
  * never registered), [author] is `null`, [tickIndex] is set to `-1` and the action is counted as an
  * `unattributedApply` in the metrics. This is never swallowed silently, and the action is never
  * credited to [ActionAuthor.LLM] or any other author (Issue #1477).

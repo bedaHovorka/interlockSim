@@ -21,8 +21,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 
 /*
- * How the routed drain names a parent in its reports (Issue #1588): a V1 parent by its decision, exactly as before,
- * a V2 parent (no decision) by its command ([recordedAs]).
+ * How the routed drain names a parent in its reports (Issue #1588): by its command, a V1 parent with the wire names of
+ * the retired decision type ([recordedAs], Issue #1634), a V2 parent by its own command name.
  */
 
 /**
@@ -31,28 +31,19 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * V1 parent, whose outcome keeps its V1 text.
  */
 internal fun RoutedDecision.v2CallOf(): String? =
-	v2Call ?: command?.takeIf { decision == null }?.let(CommandOutcomeText::callOf)
+	v2Call ?: command.takeIf { decision == null }?.let(CommandOutcomeText::callOf)
 
 /** The tool name of this parent's command. */
-internal fun RoutedDecision.commandTypeName(): String =
-	decision?.commandTypeName() ?: command?.recordedAs()?.second?.command
-		?: command?.let { it::class.simpleName }.orEmpty()
+internal fun RoutedDecision.commandTypeName(): String = command.commandTypeName()
 
 /** The train this parent names, or an empty string (a route-id command names none). */
-internal fun RoutedDecision.trainIdOf(): String =
-	decision?.extractTrainId() ?: command
-		?.recordedAs()
-		?.second
-		?.trainId
-		.orEmpty()
+internal fun RoutedDecision.trainIdOf(): String = command.extractTrainId()
 
 /** The decision kind the run record names this parent by. */
-internal fun RoutedDecision.recordedKindOf(): String =
-	decision?.recordedKind() ?: command?.recordedAs()?.first ?: command?.let { it::class.simpleName } ?: "Unknown"
+internal fun RoutedDecision.recordedKindOf(): String = command.recordedKind()
 
 /** The subject the run record names this parent by. */
-internal fun RoutedDecision.subjectOf(): ActionSubject =
-	decision?.subject() ?: command?.recordedAs()?.second ?: ActionSubject(commandTypeName(), trainIdOf())
+internal fun RoutedDecision.subjectOf(): ActionSubject = command.subject()
 
 /**
  * The outcome line of a carried-out V2 [command] that came to [result] (Issue #1588): its denial, if any; for a

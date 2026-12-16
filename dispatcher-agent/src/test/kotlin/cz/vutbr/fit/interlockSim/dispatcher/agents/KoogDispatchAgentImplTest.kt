@@ -586,7 +586,7 @@ class KoogDispatchAgentImplTest {
 
 	@Test
 	fun `decideAsync passes a prompt that does not offer a direct set-switches-or-signals action`() {
-		// SP2b.9 review follow-up (PR #811 Minor #1): the SetSignalAspect/SetSwitchPosition tools
+		// SP2b.9 review follow-up (PR #811 Minor #1): the set-signal and set-switch tools
 		// were removed (the LLM may not mutate switches/signals outside the reservation flow), so
 		// the per-cycle user prompt must not instruct the LLM to "set switches/signals" as a
 		// direct actuator action — that would contradict the system prompt and invite the LLM to

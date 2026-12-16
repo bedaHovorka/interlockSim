@@ -18,6 +18,7 @@ import assertk.assertions.prop
 import assertk.assertions.single
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
@@ -27,7 +28,6 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -74,8 +74,8 @@ class RoutedDrainSeamTest {
 				parentSeq = 1L
 			)
 		fixture.post(
-			release to fixture.parent(DispatchDecision.ReleaseRoute("T1")),
-			replacement to fixture.parent(DispatchDecision.RequestRoute("T1", "A", "B"))
+			release to fixture.parent(HighLevelCommand.CancelTrainRoutes("T1")),
+			replacement to fixture.parent(HighLevelCommand.RequestRoute("T1", "A", "B"))
 		)
 
 		fixture.drain(applier)
@@ -95,7 +95,7 @@ class RoutedDrainSeamTest {
 			mockk<NetworkActuatorPort>(relaxed = true) { every { setSwitchPosition(any(), any()) } returns true }
 		val applier = applier(actuator)
 		val setSwitch = LowLevelCommand.SetSwitch("vA", RailSwitch.Conf.BRANCH, ActionAuthor.LLM, 0L)
-		fixture.post(setSwitch to fixture.parent(DispatchDecision.SetSwitchPosition("vA", RailSwitch.Conf.BRANCH)))
+		fixture.post(setSwitch to fixture.parent(HighLevelCommand.SetRoute("T1", target = "B")))
 
 		fixture.drain(applier)
 
@@ -116,7 +116,7 @@ class RoutedDrainSeamTest {
 	@Test
 	fun `a parent with two routed commands carries out both and reports one outcome`() {
 		val applier = applier(mockk(relaxed = true))
-		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
+		val parent = fixture.parent(HighLevelCommand.ApproveTrain("T1"))
 		fixture.post(
 			LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L) to parent,
 			LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 1L) to parent

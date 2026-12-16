@@ -14,7 +14,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.PreconditionChangedText
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 
 /**
  * The text of a V2 tool call's outcome line and of its tool results (Issue #1588; ADR part 2 §2.3): the call as the
@@ -71,8 +70,8 @@ object CommandOutcomeText {
 	 * The V2 tool call a V2 tool posted as the V1 [decision] (Issue #1630): `approve_train`, which V2 reuses from V1;
 	 * `null` for any other decision.
 	 */
-	fun v2CallOf(decision: DispatchDecision): String? =
-		(decision as? DispatchDecision.ApproveTrain)?.let { call("approve_train", it.trainId) }
+	fun v2CallOf(decision: HighLevelCommand): String? =
+		(decision as? HighLevelCommand.ApproveTrain)?.let { call("approve_train", it.train) }
 
 	/** How a call header shows `emergency = true` of `cancel_route` (KTL B2). */
 	private const val EMERGENCY_ARG = "emergency"

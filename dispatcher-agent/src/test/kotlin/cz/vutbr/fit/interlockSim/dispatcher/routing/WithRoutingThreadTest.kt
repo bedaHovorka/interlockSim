@@ -20,11 +20,11 @@ import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
@@ -80,7 +80,7 @@ class WithRoutingThreadTest {
 			val ended = pipeline.current
 			val refused =
 				RoutedDecision(
-					DispatchDecision.ApproveTrain("REFUSED"),
+					HighLevelCommand.ApproveTrain("REFUSED"),
 					CommandCorrelationMap.CommandAndTick(CommandId(Long.MAX_VALUE), 0L, ActionAuthor.LLM, "")
 				)
 			ended.ledger.refuse(refused, Denial.Plain(DenialCode.DROPPED_INVALID, "pending refusal of the ended run"), 1L)
@@ -119,7 +119,7 @@ class WithRoutingThreadTest {
 	fun `a hand-off whose run ended hands nothing over and opens no second run`() {
 		val handOff = RoutingHandOff()
 		handOff.openRun()
-		handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "")
+		handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, "")
 		handOff.endRun()
 
 		val batch = handOff.handOverCycle(0L, emptyList(), ActionAuthor.LLM, "")

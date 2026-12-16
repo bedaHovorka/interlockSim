@@ -14,6 +14,7 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,7 @@ class DispatchDecisionListenerHubTest {
 	@Test
 	fun noSink_onDecisionApplied_isNoOp() {
 		val hub = DispatchDecisionListenerHub()
-		val decision = DispatchDecision.ApproveTrain("T1")
+		val decision = HighLevelCommand.ApproveTrain("T1")
 
 		// Must not throw.
 		hub.onDecisionApplied(decision)
@@ -49,26 +50,26 @@ class DispatchDecisionListenerHubTest {
 	@Test
 	fun setSink_forwardsDecisions() {
 		val hub = DispatchDecisionListenerHub()
-		val received = mutableListOf<DispatchDecision>()
+		val received = mutableListOf<HighLevelCommand>()
 		hub.setSink { received.add(it) }
 
-		hub.onDecisionApplied(DispatchDecision.ApproveTrain("T1"))
+		hub.onDecisionApplied(HighLevelCommand.ApproveTrain("T1"))
 		// Issue #1483: the second decision was a HoldTrain; a hold is no longer a decision (it is the low-level
 		// hold), so a second non-admission decision stands in for it.
-		hub.onDecisionApplied(DispatchDecision.ReleaseRoute("T2"))
+		hub.onDecisionApplied(HighLevelCommand.CancelTrainRoutes("T2"))
 
-		assertThat(received.map { it::class.simpleName }).containsExactly("ApproveTrain", "ReleaseRoute")
+		assertThat(received.map { it::class.simpleName }).containsExactly("ApproveTrain", "CancelTrainRoutes")
 	}
 
 	@Test
 	fun setSink_replacesPreviousSink() {
 		val hub = DispatchDecisionListenerHub()
-		val first = mutableListOf<DispatchDecision>()
-		val second = mutableListOf<DispatchDecision>()
+		val first = mutableListOf<HighLevelCommand>()
+		val second = mutableListOf<HighLevelCommand>()
 		hub.setSink { first.add(it) }
 		hub.setSink { second.add(it) }
 
-		hub.onDecisionApplied(DispatchDecision.ApproveTrain("T1"))
+		hub.onDecisionApplied(HighLevelCommand.ApproveTrain("T1"))
 
 		assertThat(first).isEmpty()
 		assertThat(second.map { it::class.simpleName }).containsExactly("ApproveTrain")
@@ -77,11 +78,11 @@ class DispatchDecisionListenerHubTest {
 	@Test
 	fun setSinkNull_detachesForwarder() {
 		val hub = DispatchDecisionListenerHub()
-		val received = mutableListOf<DispatchDecision>()
+		val received = mutableListOf<HighLevelCommand>()
 		hub.setSink { received.add(it) }
 		hub.setSink(null)
 
-		hub.onDecisionApplied(DispatchDecision.ApproveTrain("T1"))
+		hub.onDecisionApplied(HighLevelCommand.ApproveTrain("T1"))
 
 		assertThat(received).isEmpty()
 	}
@@ -92,7 +93,7 @@ class DispatchDecisionListenerHubTest {
 			val hub = DispatchDecisionListenerHub()
 			// Synchronized list (KMP-clean; java.util.concurrent is unavailable on native).
 			val lock = SynchronizedObject()
-			val received = mutableListOf<DispatchDecision>()
+			val received = mutableListOf<HighLevelCommand>()
 
 			withTimeout(5.seconds) {
 				val jobs =
@@ -101,7 +102,7 @@ class DispatchDecisionListenerHubTest {
 							if (i % 2 == 0) {
 								hub.setSink { synchronized(lock) { received.add(it) } }
 							} else {
-								hub.onDecisionApplied(DispatchDecision.ApproveTrain("T$i"))
+								hub.onDecisionApplied(HighLevelCommand.ApproveTrain("T$i"))
 							}
 						}
 					}
@@ -110,8 +111,8 @@ class DispatchDecisionListenerHubTest {
 
 			// No exception thrown and the hub is still usable afterward.
 			hub.setSink { synchronized(lock) { received.add(it) } }
-			hub.onDecisionApplied(DispatchDecision.ApproveTrain("final"))
-			assertThat(received.any { it is DispatchDecision.ApproveTrain }).isTrue()
+			hub.onDecisionApplied(HighLevelCommand.ApproveTrain("final"))
+			assertThat(received.any { it is HighLevelCommand.ApproveTrain }).isTrue()
 			assertThat(received.isEmpty()).isFalse()
 		}
 	}

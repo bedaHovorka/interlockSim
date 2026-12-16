@@ -9,11 +9,11 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.dispatcher.SnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -76,9 +76,9 @@ class RoutedLockStep(
 		toolActions: () -> Int = { 0 }
 	): DispatcherPlanner =
 		object : DispatcherPlanner by inner {
-			override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> =
+			override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> =
 				inner.plan(observation).also { decisions ->
-					val handsOver = decisions.any { it !is DispatchDecision.NoAction } || toolActions() > 0
+					val handsOver = decisions.any { it !is HighLevelCommand.NoOp } || toolActions() > 0
 					if (handsOver) update { handedBatches++ }
 				}
 		}

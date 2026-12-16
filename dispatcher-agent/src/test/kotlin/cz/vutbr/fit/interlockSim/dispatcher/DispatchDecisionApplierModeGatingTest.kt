@@ -13,13 +13,13 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit
  * - [DispatcherMode.SEMI_AUTO] — call the approver; apply on `true`, drop on `false`;
  *   drop with a warning when no approver is wired.
  * - [DispatcherMode.MANUAL] — drop every actuating decision;
- *   [DispatchDecision.NoAction] still flows through as a no-op.
+ *   [HighLevelCommand.NoOp()] still flows through as a no-op.
  * - Mode changes take effect immediately for the next drained decision.
  *
  * @since Issue #559 (SP2b.4 — Goal 10)
@@ -99,9 +99,9 @@ class DispatchDecisionApplierModeGatingTest {
 		val (queue, applier) = makeApplier(modeState = null)
 		queue.postAll(
 			listOf(
-				DispatchDecision.ApproveTrain("T1"),
-				DispatchDecision.ReservePath("T1", "zA", "doA1"),
-				DispatchDecision.NoAction
+				HighLevelCommand.ApproveTrain("T1"),
+				HighLevelCommand.ReservePath("T1", "zA", "doA1"),
+				HighLevelCommand.NoOp()
 			),
 			ActionAuthor.LLM
 		)
@@ -126,8 +126,8 @@ class DispatchDecisionApplierModeGatingTest {
 			val (queue, applier) = makeApplier(modeState = state)
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
+					HighLevelCommand.ApproveTrain("T1"),
+					HighLevelCommand.ReservePath("T1", "zA", "doA1")
 				),
 				ActionAuthor.LLM
 			)
@@ -145,7 +145,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun auto_allowsNoAction() {
 			val state = DispatcherModeState() // defaults to AUTO
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 
 			// Must not throw and must not touch any actuator — NoAction is a no-op
 			// regardless of mode and bypasses the mode gate in all three modes.
@@ -167,7 +167,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_dropsApproveTrain() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -179,7 +179,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_dropsReservePath() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -201,7 +201,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_allowsNoAction() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 
 			// Must not throw and must not touch any actuator.
 			applier.onControlStep()
@@ -223,8 +223,8 @@ class DispatchDecisionApplierModeGatingTest {
 		private fun postTwo(queue: DirectDecisionHandOff) =
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
+					HighLevelCommand.ApproveTrain("T1"),
+					HighLevelCommand.ReservePath("T1", "zA", "doA1")
 				),
 				ActionAuthor.LLM
 			)
@@ -303,7 +303,7 @@ class DispatchDecisionApplierModeGatingTest {
 		@DisplayName("SEMI_AUTO holds no row for NoAction (bypass)")
 		fun semiAuto_noAction_holdsNoRow() {
 			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
-			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -323,12 +323,12 @@ class DispatchDecisionApplierModeGatingTest {
 			val state = DispatcherModeState()
 			val (queue, applier) = makeApplier(modeState = state)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).containsExactly("T1")
 
 			state.setOverride(DispatcherMode.MANUAL)
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T2")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// T2 must be dropped; approved list still contains only T1.
@@ -341,12 +341,12 @@ class DispatchDecisionApplierModeGatingTest {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).isEmpty()
 
 			state.clearOverride()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T2")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).containsExactly("T2")
 		}

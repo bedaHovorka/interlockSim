@@ -10,7 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  */
 fun interface DecisionSource {
 	/** Every decision handed over and not taken yet, in hand-over order. Simulation thread only. */
-	fun drain(): List<DispatchDecision>
+	fun drain(): List<HighLevelCommand>
 }
 
 /**
@@ -55,7 +55,7 @@ class DirectDecisionHandOff(
 	private val correlationMap: CommandCorrelationMap? = null
 ) : DecisionChannel,
 	RunHandOff {
-	private val pending = ConcurrentLinkedQueue<DispatchDecision>()
+	private val pending = ConcurrentLinkedQueue<HighLevelCommand>()
 	private val endedRun = EndedRunRefusals("direct decision hand-off")
 
 	/** Makes a post and the run's end atomic against each other, as in `RoutingHandOff` (kotlin-tech-lead F3). */
@@ -74,7 +74,7 @@ class DirectDecisionHandOff(
 	 * ended, then refuses (returns `false`), counts and logs the post and registers nothing.
 	 */
 	override fun postAll(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String
 	): Boolean {
@@ -96,8 +96,8 @@ class DirectDecisionHandOff(
 	 */
 	fun approximateSize(): Int = pending.size
 
-	override fun drain(): List<DispatchDecision> {
-		val taken = mutableListOf<DispatchDecision>()
+	override fun drain(): List<HighLevelCommand> {
+		val taken = mutableListOf<HighLevelCommand>()
 		var next = pending.poll()
 		while (next != null) {
 			taken += next
@@ -118,7 +118,7 @@ class DirectDecisionHandOff(
  */
 object NoDecisionChannel : DecisionChannel {
 	override fun postAll(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String
 	): Boolean {
@@ -129,5 +129,5 @@ object NoDecisionChannel : DecisionChannel {
 		return true
 	}
 
-	override fun drain(): List<DispatchDecision> = emptyList()
+	override fun drain(): List<HighLevelCommand> = emptyList()
 }

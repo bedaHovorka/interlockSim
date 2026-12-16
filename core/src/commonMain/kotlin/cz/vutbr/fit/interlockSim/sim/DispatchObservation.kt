@@ -181,7 +181,7 @@ data class QueuedTrainObservation(
  *   An empty list (or one with no available candidate) therefore means *"no
  *   forward-reservation target applies"*, not *"the search found nothing"* — the two are
  *   indistinguishable to a dispatcher, and both call for the same response (no reservation
- *   for this input on this tick), namely [DispatchDecision.NoAction]: the train waits and is
+ *   for this input on this tick), namely [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp]: the train waits and is
  *   reconsidered next tick. Dispatcher implementations — including future LLM-backed ones —
  *   must not read an empty list as evidence that the track ahead is occupied.
  */
@@ -199,7 +199,7 @@ data class BlockInputObservation(
 	 * The name of the separator at which [ownerTrainId]'s stored route currently ends, resolved only when
 	 * [awaitingRouteExtension] (Issue #1244); `null` otherwise, `null` when [ownerTrainId] has no stored route
 	 * (no PathInfo), and `null` when the end has no route-endpoint name. A `null` never matches a pick, so the
-	 * guard it feeds stays silent. A [DispatchDecision.ReservePath] to this very name re-grants the route the
+	 * guard it feeds stays silent. A [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ReservePath] to this very name re-grants the route the
 	 * train already holds: the kernel changes no block and only re-clears the start signal, which fights the
 	 * reservation expiry's deferral (STOP) every tick. A dispatcher must not request it.
 	 */
@@ -319,7 +319,8 @@ internal fun ReservationTargetCandidate.toCandidateTarget(): CandidateTarget =
 			)
 	}
 
-/** The route-endpoint name of a separator, as [CandidateTarget.name] and [DispatchDecision.ReservePath] spell it. */
+/** The route-endpoint name of a separator, as [CandidateTarget.name] and
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ReservePath] spell it. */
 internal fun DynamicPathSeparator.routeEndpointName(): String? =
 	when (this) {
 		is DynamicInOut -> name

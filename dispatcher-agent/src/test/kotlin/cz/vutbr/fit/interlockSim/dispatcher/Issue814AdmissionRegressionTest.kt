@@ -18,10 +18,8 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
-import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.LiftedStackFixture
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -136,7 +134,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 			val toAdmit = observation.unapprovedTrains.take(freeSlots)
 			if (toAdmit.isEmpty()) return
 			forcedAdmissions.addAndGet(toAdmit.size)
-			queue.postAll(toAdmit.map { DispatchDecision.ApproveTrain(it.trainId) }, ActionAuthor.SAFETY_NET)
+			queue.postAll(toAdmit.map { HighLevelCommand.ApproveTrain(it.trainId) }, ActionAuthor.SAFETY_NET)
 		}
 	}
 
@@ -155,11 +153,10 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 			)
 
 		/** Routing-only decisions from the rule-based dispatcher, with admissions stripped out. */
-		protected fun routingOnly(observation: DispatchObservation): List<DispatchDecision> =
+		protected fun routingOnly(observation: DispatchObservation): List<HighLevelCommand> =
 			RuleBasedDispatcher()
 				.decide(observation)
 				.filterNot { it is HighLevelCommand.ApproveTrain }
-				.mapNotNull { it.toDispatchDecision() }
 	}
 
 	/**
@@ -170,7 +167,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 		queue: DirectDecisionHandOff,
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			cycles.incrementAndGet()
 			val decisions = routingOnly(observation)
 			safetyNet?.run(observation)
@@ -188,14 +185,14 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	) : ScriptedPlanner(queue) {
 		private var admittedOnce = false
 
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			cycles.incrementAndGet()
-			val decisions = mutableListOf<DispatchDecision>()
+			val decisions = mutableListOf<HighLevelCommand>()
 			if (!admittedOnce) {
 				observation.unapprovedTrains.firstOrNull()?.let {
 					admittedOnce = true
 					plannerAdmissions.incrementAndGet()
-					decisions += DispatchDecision.ApproveTrain(it.trainId)
+					decisions += HighLevelCommand.ApproveTrain(it.trainId)
 				}
 			}
 			decisions += routingOnly(observation)
@@ -222,16 +219,16 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
 		/** First route ever proposed for each train — replayed forever, as a stateless LLM would. */
-		private val firstRouteByTrain = mutableMapOf<String, DispatchDecision.ReservePath>()
+		private val firstRouteByTrain = mutableMapOf<String, HighLevelCommand.ReservePath>()
 
 		val staleReRequests = AtomicInteger(0)
 
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			cycles.incrementAndGet()
 			val routing = routingOnly(observation)
 
-			routing.filterIsInstance<DispatchDecision.ReservePath>().forEach { reservation ->
-				firstRouteByTrain.putIfAbsent(reservation.trainId, reservation)
+			routing.filterIsInstance<HighLevelCommand.ReservePath>().forEach { reservation ->
+				firstRouteByTrain.putIfAbsent(reservation.train, reservation)
 			}
 
 			// Replay every previously-granted route for trains that are still active. Each replay

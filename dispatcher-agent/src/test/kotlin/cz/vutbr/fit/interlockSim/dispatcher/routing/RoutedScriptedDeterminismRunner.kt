@@ -23,7 +23,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.finishScriptedRun
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -137,8 +136,8 @@ class RoutedScriptedDeterminismRunner(
 				)
 
 			// RoutedLockStep parks the sim thread in step() for this whole cycle: the latest snapshot is its tick.
-			override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> =
-				scripted.commandsAt(loop.latestDispatchLoopSnapshot()).mapNotNull { it.toDispatchDecision() }
+			override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> =
+				scripted.commandsAt(loop.latestDispatchLoopSnapshot())
 		}
 
 	private companion object {

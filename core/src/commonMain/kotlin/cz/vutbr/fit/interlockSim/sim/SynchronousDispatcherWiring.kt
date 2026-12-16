@@ -288,7 +288,7 @@ internal fun applyTrainDecisions(
 
 /**
  * Issue #1304: tell the run-end accounting about a `RequestRoute` grant or refusal. Only the event is
- * emitted -- the loop's own counters stay untouched, as documented for `DispatchDecision.RequestRoute`.
+ * emitted -- the loop's own counters stay untouched, as documented for `HighLevelCommand.RequestRoute`.
  */
 private fun announceRouteRequest(
 	trainId: String,
@@ -335,7 +335,7 @@ private const val SYNC_LOG_PREFIX = "wireSynchronousDispatcher"
  *   reservation by kind (#1304), as `DispatchDecisionApplier` does too (ADR part 2 §2.4);
  * - a V1 route request, or a V2 `SetRoute`: the result is logged and announced to the run-end accounting
  *   (#1304), and the block-transition counter is left alone, as documented for
- *   `DispatchDecision.RequestRoute`;
+ *   `HighLevelCommand.RequestRoute`;
  * - a by-train release: its log lines;
  * - a hold on an arm without a train-lifecycle port: ignored with a warning.
  */

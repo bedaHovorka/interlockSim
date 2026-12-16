@@ -12,12 +12,12 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
@@ -47,7 +47,7 @@ class AgentLoopDriverPlannerAuthorTest {
 
 	private val planner: DispatcherPlanner =
 		mockk(relaxed = true) {
-			coEvery { plan(any<DispatchObservation>()) } returns listOf(DispatchDecision.ApproveTrain("T1"))
+			coEvery { plan(any<DispatchObservation>()) } returns listOf(HighLevelCommand.ApproveTrain("T1"))
 		}
 
 	private fun driver(plannerAuthor: ActionAuthor?) =

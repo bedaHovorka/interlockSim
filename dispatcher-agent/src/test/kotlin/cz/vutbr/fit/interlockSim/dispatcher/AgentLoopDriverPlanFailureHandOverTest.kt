@@ -16,12 +16,12 @@ import assertk.assertions.hasMessage
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
@@ -58,10 +58,10 @@ class AgentLoopDriverPlanFailureHandOverTest {
 			coEvery { plan(any<DispatchObservation>()) } answers {
 				cycle++
 				if (cycle == 1) {
-					handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "tool")
+					handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, "tool")
 					throw failure
 				}
-				listOf(DispatchDecision.ApproveTrain("T2"))
+				listOf(HighLevelCommand.ApproveTrain("T2"))
 			}
 		}
 	}
@@ -87,10 +87,10 @@ class AgentLoopDriverPlanFailureHandOverTest {
 		val next = inbox.take()
 		assertThat(failing.observedTick, name = "failing cycle's O").isEqualTo(1L)
 		assertThat(failing.entries.map { it.decision }, name = "failing cycle's batch")
-			.containsExactly(DispatchDecision.ApproveTrain("T1"))
+			.containsExactly(HighLevelCommand.ApproveTrain("T1"))
 		assertThat(next.observedTick, name = "next cycle's O").isEqualTo(2L)
 		assertThat(next.entries.map { it.decision }, name = "next cycle's batch")
-			.containsExactly(DispatchDecision.ApproveTrain("T2"))
+			.containsExactly(HighLevelCommand.ApproveTrain("T2"))
 	}
 
 	@Test
@@ -103,7 +103,7 @@ class AgentLoopDriverPlanFailureHandOverTest {
 		val next = inbox.take()
 		assertThat(next.observedTick, name = "next cycle's O").isEqualTo(2L)
 		assertThat(next.entries.map { it.decision }, name = "next cycle's batch")
-			.containsExactly(DispatchDecision.ApproveTrain("T2"))
+			.containsExactly(HighLevelCommand.ApproveTrain("T2"))
 		assertThat(handOff.pendingBatches(), name = "batches left").isEqualTo(0)
 	}
 }

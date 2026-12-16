@@ -18,6 +18,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import assertk.assertions.message
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
@@ -25,7 +26,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.assertPlannerPacingCompatible
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -431,7 +431,7 @@ class ExampleLoadingTest : KoinTestBase() {
 							maxSpeedMultiplier = PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER
 						)
 
-					override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+					override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> = emptyList()
 				}
 			// Must not throw — ThrottlingSimulationController is a real pacing controller, not NoOp
 			assertPlannerPacingCompatible(asyncPlanner, ThrottlingSimulationController())
@@ -452,7 +452,7 @@ class ExampleLoadingTest : KoinTestBase() {
 							maxSpeedMultiplier = PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER
 						)
 
-					override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+					override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> = emptyList()
 				}
 			assertFailure {
 				assertPlannerPacingCompatible(asyncPlanner, NoOpSimulationController)

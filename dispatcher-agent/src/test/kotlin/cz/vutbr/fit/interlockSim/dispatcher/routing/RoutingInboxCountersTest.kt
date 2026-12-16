@@ -14,8 +14,8 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.QueueDepth
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CountDownLatch
@@ -36,7 +36,7 @@ class RoutingInboxCountersTest {
 	private fun handOver(
 		tick: Long,
 		vararg trains: String
-	) = handOff.handOverCycle(tick, trains.map { DispatchDecision.ApproveTrain(it) }, ActionAuthor.LLM, "")
+	) = handOff.handOverCycle(tick, trains.map { HighLevelCommand.ApproveTrain(it) }, ActionAuthor.LLM, "")
 
 	@Test
 	fun `an empty hand-off publishes nothing waiting`() {

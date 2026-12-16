@@ -11,7 +11,6 @@ package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertFailure
 import assertk.assertThat
-import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
@@ -25,18 +24,13 @@ import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
 /**
- * Unit tests for [DispatchDecision] subtypes introduced or extended in SP2b.1
- * (Issue #556 — Goal 10): the hold, now the low-level `Hold` (Issue #1483), and the
- * [DispatchDecision.rationale] property on all subtypes.
- *
- * The goal of this class is to verify:
- * 1. The low-level hold's construction, properties, and `init` validation.
- * 2. [DispatchDecision.rationale] is accessible on every subtype (defaults to empty list).
- * 3. Backward compatibility: existing subtypes still construct correctly without `rationale`.
+ * Unit tests for the SP2b.1 hold (Issue #556 — Goal 10), now the low-level `Hold` (Issue #1483): its
+ * construction, properties, and `init` validation. The decision-side rationale cases retired with the decision
+ * type (Issue #1634).
  *
  * @since Issue #556 (SP2b.1 — Goal 10); rationale changed to List in Issue #560 (SP2b.5)
  */
-@DisplayName("DispatchDecision — SP2b.1 HoldTrain + rationale (Issue #556)")
+@DisplayName("SP2b.1 hold, now the low-level Hold (Issue #556, #1483)")
 @Timeout(10, unit = TimeUnit.SECONDS)
 class DispatchDecisionSp2b1Test {
 	// ── The low-level hold (was HoldTrain; Issue #1483) ───────────────────────
@@ -113,88 +107,4 @@ class DispatchDecisionSp2b1Test {
 	}
 
 	// ── rationale property on existing subtypes ────────────────────────────────
-
-	@Nested
-	@DisplayName("rationale property on existing subtypes (backward compatibility)")
-	inner class RationaleOnExistingSubtypes {
-		@Test
-		@DisplayName("ApproveTrain without rationale has empty rationale list (backward compat)")
-		fun approveTrain_defaultRationaleIsEmpty() {
-			val decision = DispatchDecision.ApproveTrain("T1")
-			assertThat(decision.rationale).isEmpty()
-		}
-
-		@Test
-		@DisplayName("ApproveTrain with rationale stores the rationale list")
-		fun approveTrain_withRationale_rationaleStored() {
-			val decision =
-				DispatchDecision.ApproveTrain(
-					"T1",
-					rationale = listOf("Main track free; admitting first queued train")
-				)
-			assertThat(decision.rationale).isEqualTo(listOf("Main track free; admitting first queued train"))
-		}
-
-		@Test
-		@DisplayName("NoAction has empty rationale list")
-		fun noAction_rationaleIsEmpty() {
-			assertThat(DispatchDecision.NoAction.rationale).isEmpty()
-		}
-
-		@Test
-		@DisplayName("ReservePath has empty rationale list (not LLM-facing)")
-		fun reservePath_rationaleIsEmpty() {
-			val decision = DispatchDecision.ReservePath("T1", "zA", "nextSep")
-			assertThat(decision.rationale).isEmpty()
-		}
-
-		@Test
-		@DisplayName("SetSignalAspect without rationale has empty rationale list (backward compat)")
-		fun setSignalAspect_defaultRationaleIsEmpty() {
-			val decision =
-				DispatchDecision.SetSignalAspect(
-					"zA",
-					cz.vutbr.fit.interlockSim.objects.cells.Signal.FREE
-				)
-			assertThat(decision.rationale).isEmpty()
-		}
-
-		@Test
-		@DisplayName("SetSwitchPosition without rationale has empty rationale list (backward compat)")
-		fun setSwitchPosition_defaultRationaleIsEmpty() {
-			val decision =
-				DispatchDecision.SetSwitchPosition(
-					"vA",
-					cz.vutbr.fit.interlockSim.objects.cells.RailSwitch.Conf.MAIN
-				)
-			assertThat(decision.rationale).isEmpty()
-		}
-
-		@Test
-		@DisplayName("ReleaseRoute without rationale has empty rationale list (backward compat)")
-		fun releaseRoute_defaultRationaleIsEmpty() {
-			val decision = DispatchDecision.ReleaseRoute("T1")
-			assertThat(decision.rationale).isEmpty()
-		}
-
-		@Test
-		@DisplayName("RequestRoute without rationale has empty rationale list (backward compat)")
-		fun requestRoute_defaultRationaleIsEmpty() {
-			val decision = DispatchDecision.RequestRoute("T1", "A", "B")
-			assertThat(decision.rationale).isEmpty()
-		}
-
-		@Test
-		@DisplayName("RequestRoute with rationale stores the rationale list")
-		fun requestRoute_withRationale_rationaleStored() {
-			val decision =
-				DispatchDecision.RequestRoute(
-					trainName = "T1",
-					fromEndpointName = "A",
-					toEndpointName = "B",
-					rationale = listOf("Shortest free path from A to B chosen")
-				)
-			assertThat(decision.rationale).isEqualTo(listOf("Shortest free path from A to B chosen"))
-		}
-	}
 }

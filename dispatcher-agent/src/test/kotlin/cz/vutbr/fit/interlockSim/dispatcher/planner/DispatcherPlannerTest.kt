@@ -16,9 +16,9 @@ import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
 import assertk.fail
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
@@ -146,7 +146,7 @@ class DispatcherPlannerTest {
 		fun planWithEmptyObservationReturnsNoAction() {
 			val decisions = runBlocking { adapter.plan(emptyObservation()) }
 			assertThat(decisions.size).isGreaterThan(0)
-			assertThat(decisions.contains(DispatchDecision.NoAction)).isTrue()
+			assertThat(decisions.contains(HighLevelCommand.NoOp())).isTrue()
 		}
 
 		@Test
@@ -176,7 +176,7 @@ class DispatcherPlannerTest {
 						maxSpeedMultiplier = PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER
 					)
 
-				override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+				override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> = emptyList()
 			}
 		private val syncPlanner: DispatcherPlanner = RuleBasedPlanAdapter(RuleBasedDispatcher())
 		private val realController: SimulationController = mockk()

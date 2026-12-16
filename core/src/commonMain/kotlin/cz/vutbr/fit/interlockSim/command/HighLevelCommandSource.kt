@@ -28,7 +28,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
  *
  * The commands are [HighLevelCommand]s (ADR part 2 §2.7). #1478 moved this interface from `ports` to
  * the `command` package, next to [ActionAuthor] and the command types, and re-typed it from
- * `DispatchDecision`. Its list goes to the translator directly, with no high-level hand-off (#1480
+ * the retired dispatcher decision type (itself gone since #1634). Its list goes to the translator directly, with no high-level hand-off (#1480
  * wires that).
  *
  * @since Issue #1479 (Goal 9B SP5.6)
