@@ -13,7 +13,6 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
-import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ThroughRouteCapacityUseOutcome
@@ -21,6 +20,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.ports.PairCapacity
 import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
 import cz.vutbr.fit.interlockSim.testutil.createExampleContextFromMap
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
@@ -45,14 +45,12 @@ import java.util.concurrent.TimeUnit
 class ThroughRouteCapacityWiringTest : KoinTestBase() {
 	private companion object {
 		const val HORIZON = "600"
-		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"
 	}
 
-	override fun getTestModule(): Module =
-		module {
-			includes(testModuleFull)
-			single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = CLOSED_OLLAMA_ENDPOINT) }
-		}
+	override fun getTestModule(): Module = module { includes(testModuleFull) }
+
+	/** R51: the closed Ollama port wins over whatever the included modules bind (as in [PrahaPeakArmsRunTest]). */
+	override fun getOverrideModule(): Module = closedOllamaEndpointModule
 
 	private fun capacityOf(name: String): ThroughRouteCapacity {
 		val context = createExampleContextFromMap(get<ExampleRegistry>().examples, get(), name).tracked()
