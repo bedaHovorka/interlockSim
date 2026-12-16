@@ -61,6 +61,34 @@ class JsonPlanAgentServiceTest {
 		assertThat((service as JsonPlanAgentService).seed).isEqualTo(5L)
 	}
 
+	private val v2Tools =
+		ToolGroupRegistry().assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder())
+
+	@Test
+	fun `the answer text names every schema tool with its arguments, one source with the schema (ruling 4a)`() {
+		val text = JsonPlanAgentService.answerText(3, v2Tools)
+		val toolLines = text.lines().filter { it.startsWith("- ") }
+
+		v2Tools.forEach { tool ->
+			val line = toolLines.single { it.startsWith("- ${tool.name}(") }
+			assertThat(line, name = tool.name).contains(tool.description)
+			tool.parameters.forEach { parameter ->
+				val marked = if (parameter.required) parameter.name else "${parameter.name}?"
+				assertThat(line, name = "${tool.name} ${parameter.name}").contains(marked)
+				assertThat(line, name = "${tool.name} ${parameter.name} meaning").contains(parameter.description)
+			}
+		}
+		assertThat(toolLines.size).isEqualTo(v2Tools.size)
+	}
+
+	@Test
+	fun `the answer text maps the surface prompt's plain-text sentence and no_op step onto the answer (ruling 4b)`() {
+		val text = JsonPlanAgentService.answerText(3, v2Tools)
+
+		assertThat(text).contains("the short plain-text sentence the steps above ask for is your reason")
+		assertThat(text).contains("call no_op once means an actions list of just no_op, or an empty actions list")
+	}
+
 	@Test
 	fun `the JSON-plan agent sends the answer format in the system prompt and its closing line last`() {
 		val server = MockWebServer()
@@ -94,7 +122,7 @@ class JsonPlanAgentServiceTest {
 			val messages = body["messages"]!!.jsonArray.map { it.jsonObject["content"]!!.jsonPrimitive.content }
 			assertThat(body["model"]!!.jsonPrimitive.content).isEqualTo("derived:1")
 			assertThat(messages.first()).startsWith("SURFACE PROMPT")
-			assertThat(messages.first()).contains(JsonPlanAgentService.answerText(3))
+			assertThat(messages.first()).contains(JsonPlanAgentService.answerText(3, tools))
 			assertThat(messages.last().trimEnd()).endsWith(JsonPlanAgentService.CLOSING_LINE)
 		} finally {
 			server.shutdown()

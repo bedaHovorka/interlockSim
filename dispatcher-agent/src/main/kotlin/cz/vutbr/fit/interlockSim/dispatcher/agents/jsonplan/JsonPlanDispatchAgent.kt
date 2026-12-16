@@ -58,7 +58,8 @@ import kotlinx.serialization.json.JsonObject
  *
  * @param config the endpoint, the derived tag, temperature, `num_ctx` and `think` of the run's profile
  * @param tools the surface's tools (V2), as instrumented by `KoogAgentFactory`
- * @param systemPrompt the system message, with the JSON-plan answer text ([JsonPlanAgentService.ANSWER_TEXT])
+ * @param systemPrompt the system message, with the JSON-plan answer text and tool list
+ *   ([JsonPlanAgentService.answerText])
  * @param renderer the cycle message, with the JSON-plan closing line
  * @param seed the run's sampling seed, sent as `options.seed`
  * @param maxActions the per-cycle action cap: the schema's `maxItems`

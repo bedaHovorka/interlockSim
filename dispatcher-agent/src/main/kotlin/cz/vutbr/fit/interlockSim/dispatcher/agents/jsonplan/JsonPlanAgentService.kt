@@ -23,9 +23,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 /**
  * The [AgentService] of the JSON-plan mode (Issue #1632): builds a [JsonPlanDispatchAgent] where the tool-calling
  * mode's `DefaultAgentService` builds a Koog `AIAgent`. `KoogAgentFactory` hands it the same assembled tools, system
- * prompt, history, outcome feed and cycle-message parts; this service adds the answer format to the system prompt
- * ([answerText]) and the JSON-plan closing line to the cycle message. Selected per run by the profile's tool mode
- * ([agentServiceFor], in the scoped `KoogAgentFactory` binding of `DispatcherAgentModule`).
+ * prompt, history, outcome feed and cycle-message parts; this service adds the answer format and the tool list to the
+ * system prompt ([answerText]) and the JSON-plan closing line to the cycle message. Selected per run by the profile's
+ * tool mode ([agentServiceFor], in the scoped `KoogAgentFactory` binding of `DispatcherAgentModule`).
  *
  * @param config the run's executor configuration (the profile's tag, temperature, `num_ctx`, `think`, timeout)
  * @param seed the run's sampling seed (`DispatcherRunConfig.samplingSeed`)
@@ -43,17 +43,47 @@ class JsonPlanAgentService(
 
 		/**
 		 * The answer format, appended to the surface's system prompt: in this mode "call a tool" means "list it as an
-		 * action", and the answer ends the tick.
+		 * action", and the answer ends the tick. Ruling 4 of #1632: `format` constrains the decoding but is not shown
+		 * to the model, so the text names every tool with its arguments (one line per tool, [toolLine]), built from
+		 * the same [tools] the schema is built from ([JsonPlanSchema.of]), so the two cannot drift; and it maps the
+		 * surface prompt's plain-text sentence and its `no_op` step onto the answer.
 		 */
-		fun answerText(maxActions: Int): String =
-			"ANSWER FORMAT: in this run you make no tool calls. You answer every tick with one JSON object " +
-				"{\"reason\": \"...\", \"actions\": [...]}. Each action is one of the tools named above, written as " +
-				"{\"action\": \"<tool>\"} with that tool's arguments beside it, for example " +
-				"{\"action\": \"set_route\", \"train\": \"<train>\", \"target\": \"<target>\"}. Where the steps above " +
-				"say call a tool, list it as an action; list at most $maxActions actions. They are carried out in your " +
-				"order after the answer, a cancel_route with emergency true first; their results and outcomes come in " +
-				"the next cycle message. When no action is needed, give an empty actions list. Your answer ends the " +
-				"tick; its reason is the short sentence the steps above ask for."
+		fun answerText(
+			maxActions: Int,
+			tools: List<DomainTool>
+		): String =
+			buildString {
+				appendLine(
+					"ANSWER FORMAT: in this run you make no tool calls. You answer every tick with one JSON object " +
+						"{\"reason\": \"...\", \"actions\": [...]}. Each action is one of the tools below, written " +
+						"as {\"action\": \"<tool>\"} with that tool's arguments beside it, for example " +
+						"{\"action\": \"set_route\", \"train\": \"<train>\", \"target\": \"<target>\"}. Where the " +
+						"steps above say call a tool, list it as an action; list at most $maxActions actions. They are " +
+						"carried out in your order after the answer, a cancel_route with emergency true first; their " +
+						"results and outcomes come in the next cycle message."
+				)
+				appendLine(
+					"Your answer ends the tick: the short plain-text sentence the steps above ask for is your reason, " +
+						"and call no_op once means an actions list of just no_op, or an empty actions list."
+				)
+				appendLine("The tools (an argument with ? may be left out):")
+				tools.forEach { appendLine(toolLine(it)) }
+			}.trimEnd('\n')
+
+		/** One tool's line: `- name(arg, opt?): description Arguments: arg: meaning; opt: meaning.` */
+		private fun toolLine(tool: DomainTool): String {
+			val signature =
+				tool.parameters.joinToString(", ", prefix = "${tool.name}(", postfix = ")") {
+					if (it.required) it.name else "${it.name}?"
+				}
+			val arguments =
+				if (tool.parameters.isEmpty()) {
+					""
+				} else {
+					" Arguments: " + tool.parameters.joinToString("; ") { "${it.name}: ${it.description}" } + "."
+				}
+			return "- $signature: ${tool.description}$arguments"
+		}
 	}
 
 	override suspend fun createDispatchAgent(
@@ -68,7 +98,7 @@ class JsonPlanAgentService(
 		JsonPlanDispatchAgent(
 			config = config.copy(modelName = modelName),
 			tools = tools,
-			systemPrompt = listOfNotNull(systemPrompt, answerText(maxActions)).joinToString("\n\n"),
+			systemPrompt = listOfNotNull(systemPrompt, answerText(maxActions, tools)).joinToString("\n\n"),
 			renderer =
 				CycleMessageRenderer(
 					cycleHistory = cycleHistory,
