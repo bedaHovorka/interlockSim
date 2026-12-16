@@ -13,6 +13,7 @@ import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsExactly
+import assertk.assertions.doesNotContain
 import assertk.assertions.hasMessage
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -223,7 +224,7 @@ class DispatcherModelProfilesTest {
 	}
 
 	@Test
-	fun `a -D tool mode overrides the profile's after the -D prompt variant (Issue 1632)`() {
+	fun `a -D tool mode sets the run's mode after the -D prompt variant and is no override (Issues 1632 and 1631)`() {
 		val profile =
 			shipped.resolve(
 				DEFAULT_TAG,
@@ -234,7 +235,23 @@ class DispatcherModelProfilesTest {
 			)
 
 		assertThat(profile.toolMode).isEqualTo(ToolMode.JSON_PLAN)
-		assertThat(profile.overrides).isEqualTo(listOf("promptVariant", "toolMode"))
+		assertThat(profile.overrides).isEqualTo(listOf("promptVariant"))
+	}
+
+	@Test
+	fun `a -D tool mode alone keeps a V2 profile unoverridden so the run keeps profileMatch (Issue 1631)`() {
+		val profile =
+			shipped.resolve(
+				DEFAULT_TAG,
+				flags(
+					DispatcherModelProfiles.PROP_PROFILE to "thinkingcap-qwen-dispatcher",
+					DispatcherModelProfiles.PROP_TOOL_MODE to "NATIVE_TOOL_RESULTS"
+				)
+			)
+
+		assertThat(profile.toolMode).isEqualTo(ToolMode.NATIVE_TOOL_RESULTS)
+		assertThat(profile.overrides).isEqualTo(emptyList())
+		assertThat(DispatcherModelProfiles.OVERRIDABLE_KEYS).doesNotContain("toolMode")
 	}
 
 	@Test

@@ -104,6 +104,7 @@ class DispatcherModelProfiles private constructor(
 			overrides += KEY_MODEL
 		}
 		profile = applyOverrides(profile, properties, overrides)
+		profile = applyToolMode(profile, properties)
 		// Issue #1637: a -D prompt variant can change the surface, and with it the budget.
 		check(profile.promptBudgetFits) { profile.promptBudgetMisfit() }
 		profile.warningLeadTimeSimSeconds?.let { lead ->
@@ -125,8 +126,9 @@ class DispatcherModelProfiles private constructor(
 		const val PROP_PROFILE: String = "${DispatcherRunConfig.PREFIX}profile"
 
 		/**
-		 * The `-D` override of the tool mode (Issue #1632): how a run selects the JSON-plan mode, applied after the
-		 * prompt variant, so `-D...promptVariant=V2 -D...toolMode=JSON_PLAN` runs a V1 profile's model on it.
+		 * The `-D` tool mode (Issue #1632): how a run selects the JSON-plan mode, applied after the prompt variant, so
+		 * `-D...promptVariant=V2 -D...toolMode=JSON_PLAN` runs a V1 profile's model on it. A run axis since Issue #1631,
+		 * not an override: it is not listed in [DispatcherModelProfile.overrides].
 		 */
 		const val PROP_TOOL_MODE: String = "${DispatcherRunConfig.PREFIX}toolMode"
 
@@ -199,8 +201,6 @@ class DispatcherModelProfiles private constructor(
 			listOf(
 				KEY_TEMPERATURE,
 				KEY_PROMPT_VARIANT,
-				// After the prompt variant (Issue #1632): JSON_PLAN needs the V2 surface the variant flag may select.
-				KEY_TOOL_MODE,
 				KEY_INFERENCE_TIMEOUT,
 				KEY_MAX_ACTIONS,
 				KEY_BREAKER_THRESHOLD,
@@ -347,6 +347,31 @@ class DispatcherModelProfiles private constructor(
 			return result
 		}
 
+		/**
+		 * Applies the `-D` tool mode ([PROP_TOOL_MODE]) as a run axis (Issue #1631 item 5, ruling of #1636 fork 2): after
+		 * the `-D` prompt variant (JSON_PLAN needs the V2 surface the variant flag may select, Issue #1632), and not
+		 * listed in [DispatcherModelProfile.overrides], so a run of a profile in another tool mode keeps `profileMatch`;
+		 * the run JSON records the mode as `modelProfile.toolMode`. An unknown mode, or one the profile's checks refuse
+		 * (JSON_PLAN on a V1 variant), is a WARN and keeps the profile's mode.
+		 */
+		private fun applyToolMode(
+			profile: DispatcherModelProfile,
+			properties: (String) -> String?
+		): DispatcherModelProfile {
+			val raw = properties(PROP_TOOL_MODE)?.takeIf { it.isNotBlank() }?.trim() ?: return profile
+			val mode = toolModeOf(raw)
+			if (mode == null) {
+				logger.warn { "Ignoring unparseable $PROP_TOOL_MODE='$raw'; keeping profile '${profile.id}' value" }
+				return profile
+			}
+			return try {
+				profile.copy(toolMode = mode)
+			} catch (e: IllegalArgumentException) {
+				logger.warn { "Ignoring $PROP_TOOL_MODE='$raw': ${e.message}; keeping profile '${profile.id}' value" }
+				profile
+			}
+		}
+
 		/** [profile] with [key] set to [raw], or `null` when [raw] does not parse; the profile's checks apply. */
 		private fun overridden(
 			profile: DispatcherModelProfile,
@@ -356,7 +381,6 @@ class DispatcherModelProfiles private constructor(
 			when (key) {
 				KEY_TEMPERATURE -> raw.toFloatOrNull()?.let { profile.copy(temperature = it) }
 				KEY_PROMPT_VARIANT -> PromptVariant.parse(raw)?.let { profile.copy(promptVariant = it) }
-				KEY_TOOL_MODE -> toolModeOf(raw)?.let { profile.copy(toolMode = it) }
 				KEY_INFERENCE_TIMEOUT -> raw.toLongOrNull()?.let { profile.copy(inferenceTimeoutSeconds = it) }
 				KEY_MAX_ACTIONS -> raw.toIntOrNull()?.let { profile.copy(maxActionsPerTick = it) }
 				KEY_BREAKER_THRESHOLD -> raw.toIntOrNull()?.let { profile.copy(circuitBreakerFailureThreshold = it) }
