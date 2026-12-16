@@ -92,6 +92,22 @@ object PlannedEntries {
 	}
 
 	/**
+	 * The entries of the timetable [level] under [disturbance] (Issue #1643; ruling of the railway-civil-engineer and
+	 * the traffic-simulation-expert, 2026-12-12): the draws are made for all trains of [PrahaPeakTimetable] in
+	 * train-number order, as for the peak, the trains outside [level] are then dropped, and only then does the spacing
+	 * run over the level. So a train has the same draw at every level for one disturbance.
+	 */
+	fun ofLevel(
+		level: PrahaPeakTimetable.Level,
+		disturbance: ArrivalDisturbance
+	): List<PlannedEntry> {
+		val byNumber = PrahaPeakTimetable.trains.sortedBy { it.number }
+		val numbers = level.trainNumbers
+		val kept = byNumber.zip(disturbance.lateness(byNumber.size)).filter { (train, _) -> train.number in numbers }
+		return spaced(kept.map { it.first }, kept.map { it.second })
+	}
+
+	/**
 	 * Applies [lateness] (one value per train of [trains], in the same order) and then the rules per
 	 * entry InOut: the trains keep their planned order (no overtaking on a line track) and enter at
 	 * least [MIN_ENTRY_SPACING_SECONDS] apart; a train that breaks this moves later; no train enters

@@ -42,6 +42,8 @@ class ExitPassBarsTest {
 		"${ExampleNames.CERVENY_UJEZD_SYNC}, 8",
 		"${ExampleNames.PRAHA_HLAVNI_NADRAZI}, 4",
 		"${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}, 4",
+		"${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16}, 8",
+		"${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI}, 8",
 		"${ExampleNames.MULTI_TRAIN_LOOP}, 2",
 		"${ExampleNames.THREE_TRAIN_LOOP}, 2"
 	)
@@ -56,7 +58,8 @@ class ExitPassBarsTest {
 	@CsvSource(
 		"${ExampleNames.SHUNTING_LOOP_AI}, ${ExampleNames.SHUNTING_LOOP}",
 		"${ExampleNames.CERVENY_UJEZD_AI}, ${ExampleNames.CERVENY_UJEZD}",
-		"${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}, ${ExampleNames.PRAHA_HLAVNI_NADRAZI}"
+		"${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}, ${ExampleNames.PRAHA_HLAVNI_NADRAZI}",
+		"${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI}, ${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16}"
 	)
 	fun `an LLM example uses the bar and the source of its control-arm twin`(
 		llmExample: String,
@@ -102,6 +105,24 @@ class ExitPassBarsTest {
 	}
 
 	/**
+	 * The entry of the 16-train level (Issue #1643; #1593 open point "The entry of the 16-train level comes with that
+	 * level's leaf"): measured at its own horizon of 5400 s, not the 600 s of the low-traffic campaigns, on the control
+	 * arm's CI golden runs. Since the owner decision of 2026-12-12 (R12) it is the exit bar the #1593 campaign uses.
+	 */
+	@Test
+	fun `the 16-train level carries its control-arm source at its own horizon`() {
+		assertThat(ExitPassBars.entryFor(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16)).isNotNull().all {
+			prop(ExitPassBar::bar).isEqualTo(8L)
+			prop(ExitPassBar::source).all {
+				prop(ExitBarSource::horizonSeconds).isEqualTo(5400)
+				prop(ExitBarSource::runCount).isEqualTo(11)
+				prop(ExitBarSource::provenance).isNotEmpty()
+				prop(ExitBarSource::rawFigures).isNotEmpty()
+			}
+		}
+	}
+
+	/**
 	 * Tripwire (Issue #1315 review): a new example constant must get a measured bar here or be
 	 * listed in [EXCLUDED_FROM_EXIT_BARS] on purpose, so it cannot fall into "not measured" silently.
 	 */
@@ -119,8 +140,9 @@ class ExitPassBarsTest {
 
 	private companion object {
 		/**
-		 * Example names that deliberately have no exit bar: the Praha peak pair (Issue #1590) until #1593 adds its
-		 * bar from the #1591 control-arm golden.
+		 * Example names that deliberately have no exit bar: the Praha peak pair (Issue #1590). Since the owner
+		 * decision of 2026-12-12 (R12) the peak does not fit the control arm, and the exit level of #1593 is the
+		 * 16-train level of Issue #1643, which has its bar.
 		 */
 		val EXCLUDED_FROM_EXIT_BARS: Set<String> =
 			setOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK, ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI)
