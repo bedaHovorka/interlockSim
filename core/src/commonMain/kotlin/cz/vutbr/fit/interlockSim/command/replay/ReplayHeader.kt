@@ -40,6 +40,7 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * schema-38 recording is refused the same way.
  * Schema 40 (Issue #1627, renumbered from the provisional 28 by the chain-Y join) added the refused-entry waits; a
  * schema-39 recording is refused the same way.
+ * Schema 53 (Issue #1616, provisional) added the R40 count; a schema-52 recording is refused the same way.
  * Every later bump (`RunRecordJsonWriter.SCHEMA_VERSION` is the running schema) is refused the same way.
  *
  * @property schemaVersion the run JSON schema the recording was written with

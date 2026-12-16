@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim
 import assertk.all
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
@@ -119,6 +120,13 @@ class ControlArmGoldenOutcomeTest : KoinTestBase() {
 			prop(ControlArmOutcome::blockTransitions).isEqualTo(golden.expected.blockTransitions)
 			prop(ControlArmOutcome::failedReservations).isEqualTo(golden.expected.failedReservations)
 			prop(ControlArmOutcome::endCause).isEqualTo(golden.expected.endCause)
+		}
+		// Issue #1616: every control-arm run JSON holds the R40 count; only Červený Újezd has a not-enforced pair or a
+		// crossing section pair, so every other control arm counts no episode.
+		val overlaps = checkNotNull(snapshot.railwayOutcome.conflictOverlaps) { "${golden.label}: no R40 count" }
+		logger.info { "Control-arm R40 count ${golden.label}: $overlaps" }
+		if (golden.example != ExampleNames.CERVENY_UJEZD) {
+			assertThat(overlaps.anyEpisode, name = "${golden.label}: an R40 episode").isFalse()
 		}
 	}
 

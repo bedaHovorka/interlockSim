@@ -156,8 +156,15 @@ internal class ConflictingRoutesTable private constructor(
 						lineTrack = row.lineTrack
 					)
 				},
-			notModelled = notModelled.toMap()
+			notModelled = notModelled.toMap(),
+			routeSectionIds = routeSectionIdsOf(::idOf)
 		)
+	}
+
+	/** Issue #1616: the sections of every route named in a row, in travel order, renamed by [idOf], in key order. */
+	private fun routeSectionIdsOf(idOf: (String) -> String): Map<String, List<String>> {
+		val named = rows.flatMap { listOf(it.routeA, it.routeB) }.toSet()
+		return routes.filter { it.key in named }.associate { route -> route.key to route.sections.map(idOf) }
 	}
 
 	companion object {

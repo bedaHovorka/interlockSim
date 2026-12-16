@@ -176,7 +176,7 @@ object RunRecordJsonWriter {
 		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 52
+	const val SCHEMA_VERSION: Int = 53
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -773,6 +773,8 @@ object RunRecordJsonWriter {
 			// Schema 40 (Issue #1627): the refused-entry waits, as RunRecord.toRailwayOutcome maps them.
 			put("refusedEntryWaits", record.refusedEntryWaits.toLong())
 			put("longestRefusedEntryWaitSeconds", record.longestRefusedEntryWaitSeconds)
+			// Schema 53 (Issue #1616, provisional): the R40 count, as RunRecord.toRailwayOutcome maps it.
+			put(CONFLICT_OVERLAPS_KEY, conflictOverlapsJson(record.conflictOverlaps))
 		}
 
 	/**

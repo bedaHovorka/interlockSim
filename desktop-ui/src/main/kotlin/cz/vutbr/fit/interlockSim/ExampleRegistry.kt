@@ -90,6 +90,7 @@ import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.ThreeTrainLoop
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
+import cz.vutbr.fit.interlockSim.sim.metrics.wireConflictOverlapCount
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
@@ -1749,4 +1750,6 @@ private fun recordShownCapacity(
 ) {
 	context.getMetricsServices().getMetricsCollectionService().recordCapacity(loop.stationCapacity, loop.topologyCapacity)
 	context.scope.get<DispatcherObservationProjector>().capacity = loop.stationCapacity
+	// Issue #1616: every agent-stack arm (control arm, LLM arm, its scripted twins and a replay) records the R40 count.
+	wireConflictOverlapCount(context)
 }

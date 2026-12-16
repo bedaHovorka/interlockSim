@@ -206,6 +206,17 @@ internal class RunEndAccounting(
 		throughRouteCapacity = capacity
 	}
 
+	/** The R40 count of the run (Issue #1616), recorded once at wiring; without it the summary's figures are `null`. */
+	private var conflictOverlaps: ConflictOverlapSource? = null
+
+	/** Record the R40 count of the run (Issue #1616), once at wiring, before the run starts. */
+	fun recordConflictOverlaps(source: ConflictOverlapSource) {
+		conflictOverlaps = source
+	}
+
+	/** Whether a count was recorded by [recordConflictOverlaps]. */
+	fun hasConflictOverlaps(): Boolean = conflictOverlaps != null
+
 	/**
 	 * The capacity recorded by [recordCapacity], or `null`. Written once at wiring time, before the run
 	 * starts, so any thread that starts or follows the run reads it without the map copies [summary] makes.
@@ -260,7 +271,8 @@ internal class RunEndAccounting(
 			maxRenewalsOfOneRoute = renewals.maxRenewalsOfOneRoute,
 			longestRenewedRouteUnenteredSeconds = renewals.longestRenewedRouteUnenteredSeconds,
 			refusedEntryWaits = refusedEntryWaits,
-			longestRefusedEntryWaitSeconds = longestRefusedEntryWait(ended?.time)
+			longestRefusedEntryWaitSeconds = longestRefusedEntryWait(ended?.time),
+			conflictOverlaps = conflictOverlaps?.figures(liveEpisodesAt = ended?.time)
 		)
 	}
 

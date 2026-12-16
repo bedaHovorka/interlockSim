@@ -28,7 +28,9 @@ import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
 import cz.vutbr.fit.interlockSim.sim.RetryCap
 import cz.vutbr.fit.interlockSim.sim.metrics.CapHit
+import cz.vutbr.fit.interlockSim.sim.metrics.ConflictOverlapFigures
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
+import cz.vutbr.fit.interlockSim.sim.metrics.OverlapEpisodes
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
@@ -407,6 +409,36 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
+	fun `the railway outcome carries the R40 count of the run - Issue 1616`() {
+		val counted =
+			record().copy(
+				conflictOverlaps =
+					ConflictOverlapFigures(
+						notEnforcedRoutePairs = OverlapEpisodes(2, 1.5, mapOf("A→B[]|C→D[]" to 2)),
+						crossingSectionPairs = OverlapEpisodes(1, 0.25, mapOf("(1,1)-(2,2)|(1,2)-(2,1)" to 1))
+					)
+			)
+		val outcome = parse(RunRecordJsonWriter.snapshotJson(run(counted))).getValue("railwayOutcome").jsonObject
+
+		val overlaps = outcome.getValue("conflictOverlaps").jsonObject
+		val routes = overlaps.getValue("notEnforcedRoutePairs").jsonObject
+		assertThat(routes.getValue("episodes").jsonPrimitive.long, name = "route episodes").isEqualTo(2L)
+		assertThat(routes.getValue("longestEpisodeSeconds").jsonPrimitive.double, name = "longest").isEqualTo(1.5)
+		assertThat(routes.getValue("episodesByPair").jsonObject.mapValues { it.value.jsonPrimitive.long }, name = "pairs")
+			.isEqualTo(mapOf("A→B[]|C→D[]" to 2L))
+		val sections = overlaps.getValue("crossingSectionPairs").jsonObject
+		assertThat(sections.getValue("episodes").jsonPrimitive.long, name = "section episodes").isEqualTo(1L)
+		assertThat(sections.getValue("longestEpisodeSeconds").jsonPrimitive.double, name = "longest").isEqualTo(0.25)
+	}
+
+	@Test
+	fun `a run that recorded no R40 count writes it as null - Issue 1616`() {
+		val outcome = parse(RunRecordJsonWriter.snapshotJson(run())).getValue("railwayOutcome").jsonObject
+
+		assertThat(outcome.getValue("conflictOverlaps"), name = "not recorded").isEqualTo(JsonNull)
+	}
+
+	@Test
 	fun `a run without a dispatcher agent writes its command source and silent cycles and unattributed count`() {
 		val ruleBased = parse(RunRecordJsonWriter.snapshotJson(run()))
 		val noDispatcher = parse(RunRecordJsonWriter.snapshotJson(run(record(capacityShownToDispatcher = null))))
@@ -584,7 +616,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(52)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(53)
 	}
 
 	@Test

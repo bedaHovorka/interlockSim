@@ -92,11 +92,14 @@ data class ConflictingRoutePair(
  *
  * @property rows every conflicting pair, in pair-key order
  * @property notModelled the table-level marks of the types the model cannot express: flank (e) and overlap (f)
+ * @property routeSectionIds the `sectionId`s of every route named in [rows], in travel order, by route key (Issue
+ *   #1616: the R40 count tells when such a route is live)
  */
 @ConsistentCopyVisibility
 data class ConflictingRoutesView internal constructor(
 	val rows: List<ConflictingRoutePair>,
-	val notModelled: Map<ConflictType, ModelStatus>
+	val notModelled: Map<ConflictType, ModelStatus>,
+	val routeSectionIds: Map<String, List<String>>
 ) {
 	private val rowByPairKey: Map<String, ConflictingRoutePair> by lazy { rows.associateBy { it.pairKey } }
 

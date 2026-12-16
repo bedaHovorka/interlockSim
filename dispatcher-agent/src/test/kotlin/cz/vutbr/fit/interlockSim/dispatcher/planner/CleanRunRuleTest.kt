@@ -437,7 +437,7 @@ class CleanRunRuleTest {
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT).isEqualTo(SCHEMA_OF_1586)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING).isEqualTo(SCHEMA_OF_1618)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE).isEqualTo(SCHEMA_OF_1625)
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1619)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1616)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -636,6 +636,9 @@ class CleanRunRuleTest {
 
 		/** Issue #1624: the dispatcher queue depths. */
 		const val SCHEMA_OF_1624 = 51
+
+		/** Issue #1616: the R40 count (provisional; the join renumbers). */
+		const val SCHEMA_OF_1616 = 53
 
 		/** Every cause of the current schema at zero, with [counts] laid over it. */
 		fun causes(vararg counts: Pair<SilentCycleCause, Long>): Map<String, Long> =

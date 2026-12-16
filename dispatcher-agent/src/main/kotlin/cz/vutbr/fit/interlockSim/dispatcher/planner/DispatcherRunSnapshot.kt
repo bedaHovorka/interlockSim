@@ -732,9 +732,21 @@ data class DispatcherRunSnapshot(
 		 *   default, so every version 1-51 file still decodes; a replay refuses a version 51 recording (`ReplayHeader`,
 		 *   schema mismatch).
 		 *
+		 * - Version 53 (Issue #1616; provisional, the join renumbers), the R40 count: [RailwayOutcome] gained
+		 *   [RailwayOutcome.conflictOverlaps], written by every run that wired the count (every arm that writes a run
+		 *   JSON, the native `fast-sim` run included) and `null` otherwise. A nullable field with a default, so every
+		 *   version 1-52 file still decodes; a replay refuses a version 52 recording (`ReplayHeader`, schema mismatch),
+		 *   and the replay comparison takes a recording without the figure as not recorded.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 52
+		const val CURRENT_SCHEMA_VERSION: Int = 53
+
+		/**
+		 * Schema version that introduced [RailwayOutcome.conflictOverlaps], the R40 count (Issue #1616; provisional).
+		 * Pinned: the renumbering recipe of the #1485 ruling.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS: Int = 53
 
 		/**
 		 * Schema version that introduced [operatorRejected] (Issue #1619). Pinned: [CleanRunRule] requires the key from
