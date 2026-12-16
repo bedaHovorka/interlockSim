@@ -1345,6 +1345,9 @@ class ExampleRegistry {
 			// Issue #1155: the station's own cap (4 on Červený Újezd), not vyhybna's default 2;
 			// declared below for the agent's prompt too.
 			maxConcurrentTrains = loop.stationCapacity,
+			// Issue #1627: the apply-time cap refusal delegates to the loop's gate Start side, so the
+			// run record opens the refused-entry wait of an approve_train this applier refuses first.
+			onApplyTimeCapacityRefusal = loop::recordCapacityRefusedEntry,
 			onBlockTransition = loop::incrementBlockTransition,
 			onFailedReservation = loop::incrementFailedReservation,
 			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step, and the

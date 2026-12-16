@@ -182,6 +182,19 @@ class DispatchDecisionApplier(
 	 */
 	private val activeTrainCountProvider: (() -> Int)? = null,
 	/**
+	 * Optional callback invoked with the train id on the kDisco simulation thread, once per refused
+	 * ask, before an apply-time capacity refusal (an `approve_train` denied with
+	 * [ApplyFailureCode.CAP_EXCEEDED_APPLY]) is produced (Issue #1627). Typically
+	 * [ShuntingLoop.recordCapacityRefusedEntry][cz.vutbr.fit.interlockSim.sim.ShuntingLoop]
+	 * — the Start side of the loop's capacity gate, which keeps the INFO line, the wait events and
+	 * the capacity-refused record — so a refusal this applier produces before its callback reaches the
+	 * gate opens the gate's wait record as if the gate had refused; the gate's admission side ends the
+	 * wait at the eventual approval. `null` (the default) changes nothing: a caller with no loop in
+	 * scope delegates nothing. The callback must not throw — an exception escapes into
+	 * [onControlStep] and crashes the simulation thread, like the provider's contract.
+	 */
+	private val onApplyTimeCapacityRefusal: ((trainId: String) -> Unit)? = null,
+	/**
 	 * Maximum concurrent trains allowed (only consulted when [activeTrainCountProvider]
 	 * is non-null).
 	 */
@@ -752,6 +765,8 @@ class DispatchDecisionApplier(
 		if (command is LowLevelCommand.AdmitTrain) {
 			val liveCount = liveAdmissionCount()
 			if (liveCount != null && liveCount >= maxConcurrentTrains) {
+				// Issue #1627: the refusal's Start side is the loop's gate record, delegated before refusing.
+				onApplyTimeCapacityRefusal?.invoke(command.train)
 				logger.debug {
 					"AdmitTrain CAP_EXCEEDED_APPLY at apply time (routed parent part): " +
 						"trainId=${command.train} live=$liveCount max=$maxConcurrentTrains — admission refused"
@@ -1246,6 +1261,8 @@ class DispatchDecisionApplier(
 	): Boolean {
 		val liveCount = liveAdmissionCount()
 		if (liveCount != null && liveCount >= maxConcurrentTrains) {
+			// Issue #1627: the refusal's Start side is the loop's gate record, delegated before refusing.
+			onApplyTimeCapacityRefusal?.invoke(train)
 			logger.debug {
 				"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=$train " +
 					"live=$liveCount max=$maxConcurrentTrains — admission refused"
