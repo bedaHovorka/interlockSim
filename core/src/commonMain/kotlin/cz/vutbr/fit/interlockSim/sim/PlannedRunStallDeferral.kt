@@ -116,9 +116,10 @@ internal class PlannedRunStallDeferral(
 		/**
 		 * Whether the reservation policy can grant a waiter with the published block input [input] the target
 		 * [name] of [kind] (traffic-simulation-expert review of #1680): only its own exit while the pick holds out
-		 * for it ([ReservationTargetPolicy.isHoldingOutForOwnExit], Issue #1299), only a signal from which its own
-		 * exit is reachable while a planned train holds out for one
-		 * ([ReservationTargetPolicy.isHoldingOutForReachingTrack], Issue #1655), else every candidate. With no
+		 * for it ([ReservationTargetPolicy.isHoldingOutForOwnExit], Issue #1299), only a usable signal from which its
+		 * own exit is reachable while a planned train holds out for one
+		 * ([ReservationTargetPolicy.isHoldingOutForReachingTrack], Issue #1655; usable = not in
+		 * [BlockInputObservation.tooShortVia], the #1640 length filter), else every candidate. With no
 		 * published input (a waiter at an entry InOut, or before the first control step) every candidate counts.
 		 */
 		fun grantsTarget(
@@ -131,7 +132,9 @@ internal class PlannedRunStallDeferral(
 				ReservationTargetPolicy.isHoldingOutForOwnExit(input) ->
 					kind == SeparatorKind.IN_OUT && name == input.destinationName
 				ReservationTargetPolicy.isHoldingOutForReachingTrack(input) ->
-					kind == SeparatorKind.SEMAPHORE && name in input.destinationReachableVia
+					kind == SeparatorKind.SEMAPHORE &&
+						name in input.destinationReachableVia &&
+						name !in input.tooShortVia
 				else -> true
 			}
 

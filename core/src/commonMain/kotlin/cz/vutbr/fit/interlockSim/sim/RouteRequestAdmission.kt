@@ -340,7 +340,8 @@ object RouteRequestAdmission {
 	/**
 	 * The Issue #1655 form of `HOLDING_FOR_OWN_EXIT` (traffic-simulation-expert ruling on #1591, section 2; a WAIT
 	 * code reused): [trainId] waits for a station track from which its own exit is reachable, so [to], which cannot
-	 * reach it, is refused. The alternatives are the busy tracks that can.
+	 * reach it, is refused. The alternatives are the busy tracks that can (the usable ones: a too-short track,
+	 * [BlockInputObservation.tooShortVia], is not an alternative the train could have taken, issue #1640).
 	 */
 	private fun reachingTrackRefusal(
 		listing: BlockInputObservation,
@@ -351,7 +352,7 @@ object RouteRequestAdmission {
 		val reaching =
 			listing.candidateTargets
 				.map { it.name }
-				.filter { it in listing.destinationReachableVia }
+				.filter { it in listing.destinationReachableVia && it !in listing.tooShortVia }
 				.sorted()
 		return refusal(
 			DenialCode.HOLDING_FOR_OWN_EXIT,

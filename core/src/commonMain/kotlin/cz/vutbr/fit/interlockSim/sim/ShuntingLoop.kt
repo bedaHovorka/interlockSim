@@ -277,6 +277,12 @@ class ShuntingLoop(
 	private val stationTrackSignalNames: MutableMap<String, Set<String>> = mutableMapOf()
 
 	/**
+	 * The usable length of the station track each of its two signals bounds (Issue #1640), by signal name; filled in
+	 * `init` from `Station.StationBlock.usableLengthMetres`, topology only.
+	 */
+	private val stationTrackLengthBySignal: MutableMap<String, Double> = mutableMapOf()
+
+	/**
 	 * The admission cap this loop enforces: the scenario override, else the station's topology
 	 * capacity (Issue #1162). Not to be confused with [getMaxConcurrentTrains], the observed peak.
 	 */
@@ -615,6 +621,7 @@ class ShuntingLoop(
 		for (track in station.platformTracks) {
 			stationTracks[track.block] = StationTrack(track.name, track.signals)
 			stationTrackSignalNames[track.name] = track.signals.map { it.name }.toSet()
+			track.signals.forEach { stationTrackLengthBySignal[it.name] = track.usableLengthMetres }
 		}
 		for (entryExit in signalledEntryExitBlocks) {
 			// single() stays a loud failure: direction-aware signals (Issue #1192) may add a
@@ -799,7 +806,8 @@ class ShuntingLoop(
 				destinationReachableVia = destinationReachableVia,
 				plannedVia = plannedVia,
 				ownerAwaitsPlannedDeparture = ownerAwaitsPlannedDeparture,
-				ownerReadySecond = if (ownerAwaitsPlannedDeparture) plannedOwner.plannedReadySecond else null
+				ownerReadySecond = if (ownerAwaitsPlannedDeparture) plannedOwner.plannedReadySecond else null,
+				tooShortVia = tooShortViaFor(ownerTrainId, candidateTargets)
 			)
 		// Issue #1387: the class-A fallback record's per-observation update ([WrongOutFallbackRecorder]).
 		wrongOutFallbackRecorder.observe(observation)
@@ -843,6 +851,24 @@ class ShuntingLoop(
 					.toSet()
 			}
 		return destinationName to destinationReachableVia
+	}
+
+	/**
+	 * Issue #1640 (traffic-simulation-expert ruling, fork B): the signal candidates that lead onto a station track
+	 * shorter than [ownerTrainId]'s train; empty without candidates, without a known owner, and whenever every track
+	 * is long enough (every shipped network). Reads topology and the train length only.
+	 */
+	private fun tooShortViaFor(
+		ownerTrainId: String?,
+		candidateTargets: List<CandidateTarget>
+	): Set<String> {
+		if (candidateTargets.isEmpty()) return emptySet()
+		val trainLength = approwedTrains.firstOrNull { it.name == ownerTrainId }?.trainLength ?: return emptySet()
+		return candidateTargets
+			.filter { candidate ->
+				candidate.kind == SeparatorKind.SEMAPHORE &&
+					stationTrackLengthBySignal[candidate.name]?.let { it < trainLength } == true
+			}.mapTo(mutableSetOf()) { it.name }
 	}
 
 	/**
