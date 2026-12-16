@@ -42,6 +42,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejectionSink
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
@@ -640,6 +641,9 @@ class ExampleRegistry {
 	 * `inferenceTimeoutSeconds` are the effective values (`-D` flags already applied). `tickPeriodMs`
 	 * and `historyN` stay values of [runConfig].
 	 *
+	 * `seed` is the run's sampling seed ([DispatcherRunConfig.samplingSeed]) on a `JSON_PLAN` profile, the one mode
+	 * that sends it (Issue #1632), and `null` on the tool-calling mode, which cannot.
+	 *
 	 * `inferenceTimeoutSeconds` records what the run actually got (Issue #834,
 	 * SP2c.11) — the same value threaded into [KoogAgentPlanAdapter]'s `inferenceTimeout` at both
 	 * call sites below, so the JSON matches what the run was really bounded by. `promptVariant`
@@ -671,7 +675,7 @@ class ExampleRegistry {
 			temperature = profile.temperature.toDouble(),
 			maxActionsPerTick = profile.maxActionsPerTick,
 			model = profile.derivedTag,
-			seed = null,
+			seed = runConfig.samplingSeed.takeIf { profile.toolMode == ToolMode.JSON_PLAN },
 			inferenceTimeoutSeconds = profile.inferenceTimeoutSeconds,
 			promptVariant = profile.promptVariant.name,
 			circuitBreakerFailureThreshold = profile.circuitBreakerFailureThreshold,

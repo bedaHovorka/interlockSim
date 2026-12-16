@@ -382,7 +382,7 @@ class ToolRejectionCodeTest {
 		val error = errorOf(result)
 		assertThat(error.rejection, "rejection code").isEqualTo(RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION)
 		// Issue #893 iteration 3: this train is active, so its NEXT SECTION line (rendered by
-		// KoogDispatchAgentImpl.renderActiveTrainLine) names exactly one legal from/to pair --
+		// CycleMessageRenderer.renderActiveTrainLine) names exactly one legal from/to pair --
 		// pointing the model at it beats the bare "do not retry" directive from iteration 2.
 		// queuedOriginError below stays on the older wording: a queued train never gets a NEXT
 		// SECTION line at all (renderQueuedTrainLine is approve-only), so there is nothing to

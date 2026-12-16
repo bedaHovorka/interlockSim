@@ -205,8 +205,44 @@ class DispatcherModelProfilesTest {
 	}
 
 	@Test
-	fun `a profile that names an unbuilt tool mode does not load`() {
-		assertFailure { load("p.tag=m:1\np.toolMode=JSON_PLAN\n") }.messageContains("toolMode")
+	fun `a profile that names an unknown tool mode does not load`() {
+		assertFailure { load("p.tag=m:1\np.toolMode=SMOKE_SIGNALS\n") }.messageContains("toolMode")
+	}
+
+	@Test
+	fun `a JSON-plan profile on the V2 surface loads (Issue 1632)`() {
+		val profile = load("p.tag=m:1\np.toolMode=JSON_PLAN\np.promptVariant=V2\n").byId("p")
+
+		assertThat(profile?.toolMode).isEqualTo(ToolMode.JSON_PLAN)
+	}
+
+	@Test
+	fun `a JSON-plan profile on a V1 variant does not load (Issue 1632)`() {
+		assertFailure { load("p.tag=m:1\np.toolMode=JSON_PLAN\np.promptVariant=REVISED\n") }
+			.messageContains("JSON_PLAN")
+	}
+
+	@Test
+	fun `a -D tool mode overrides the profile's after the -D prompt variant (Issue 1632)`() {
+		val profile =
+			shipped.resolve(
+				DEFAULT_TAG,
+				flags(
+					DispatcherRunConfig.PROP_PROMPT_VARIANT to "V2",
+					DispatcherModelProfiles.PROP_TOOL_MODE to "JSON_PLAN"
+				)
+			)
+
+		assertThat(profile.toolMode).isEqualTo(ToolMode.JSON_PLAN)
+		assertThat(profile.overrides).isEqualTo(listOf("promptVariant", "toolMode"))
+	}
+
+	@Test
+	fun `a -D JSON-plan tool mode on a V1 profile is ignored with the profile's mode kept (Issue 1632)`() {
+		val profile = shipped.resolve(DEFAULT_TAG, flags(DispatcherModelProfiles.PROP_TOOL_MODE to "JSON_PLAN"))
+
+		assertThat(profile.toolMode).isEqualTo(ToolMode.INLINED_TOOL_CALLS)
+		assertThat(profile.overrides).isEqualTo(emptyList())
 	}
 
 	@Test
@@ -334,7 +370,8 @@ class DispatcherModelProfilesTest {
 					DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD to "4",
 					DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS to "70",
 					DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to "400",
-					DispatcherModelProfiles.PROP_WARNING_LEAD_TIME to "30"
+					DispatcherModelProfiles.PROP_WARNING_LEAD_TIME to "30",
+					DispatcherModelProfiles.PROP_TOOL_MODE to "INLINED_TOOL_CALLS"
 				)
 			)
 

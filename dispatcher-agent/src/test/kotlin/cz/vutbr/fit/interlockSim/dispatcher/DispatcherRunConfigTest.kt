@@ -105,6 +105,15 @@ class DispatcherRunConfigTest {
 	}
 
 	@Test
+	fun `the sampling seed of the JSON-plan mode is a run value, 42 by default (Issue 1632)`() {
+		assertThat(configOf(emptyMap()).samplingSeed).isEqualTo(DispatcherRunConfig.DEFAULT_SAMPLING_SEED)
+		assertThat(DispatcherRunConfig.DEFAULT_SAMPLING_SEED).isEqualTo(42L)
+		assertThat(configOf(DispatcherRunConfig.PROP_SAMPLING_SEED to "-7").samplingSeed).isEqualTo(-7L)
+		assertThat(configOf(DispatcherRunConfig.PROP_SAMPLING_SEED to "lucky").samplingSeed)
+			.isEqualTo(DispatcherRunConfig.DEFAULT_SAMPLING_SEED)
+	}
+
+	@Test
 	@DisplayName("an unparseable value falls back to the default instead of failing the run")
 	fun unparseableFallsBack() {
 		// A malformed -D must not silently become a different measurement, hence the WARN in

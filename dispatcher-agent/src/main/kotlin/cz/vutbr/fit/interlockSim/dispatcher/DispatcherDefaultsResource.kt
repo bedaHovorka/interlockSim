@@ -59,9 +59,8 @@ class DispatcherDefaultsResource private constructor(
 		/**
 		 * Classpath-relative resource name. Resolved via [Class.getResourceAsStream] against this
 		 * class's own package, i.e.
-		 * `cz/vutbr/fit/interlockSim/dispatcher/dispatcher-defaults.properties` — the same
-		 * package-relative-resource convention `ConstrainedJsonEmissionStrategy` already uses for
-		 * `action_batch_schema.json`.
+		 * `cz/vutbr/fit/interlockSim/dispatcher/dispatcher-defaults.properties` — the
+		 * package-relative-resource convention `dispatcher-model-profiles.properties` uses too.
 		 */
 		private const val RESOURCE_NAME = "dispatcher-defaults.properties"
 

@@ -33,7 +33,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 /**
- * Tests for the "OUTCOMES OF YOUR PREVIOUS ACTIONS" block that [KoogDispatchAgentImpl.buildUserPrompt]
+ * Tests for the "OUTCOMES OF YOUR PREVIOUS ACTIONS" block that [CycleMessageRenderer.render]
  * renders from a drained [AppliedOutcomeFeed] (Issue #893, phase beta, task B0).
  *
  * ## Why this closes a real gap

@@ -65,7 +65,7 @@ fun interface NextSectionOfferCounter {
 		/**
 		 * The production counter. It recomputes the offers with [NextHopResolver.offeredNextHopOutcomes]
 		 * over the active trains of the cycle's own observation — the very call the cycle message's
-		 * NEXT SECTION lines are rendered from (`KoogDispatchAgentImpl.buildUserPrompt`), so the
+		 * NEXT SECTION lines are rendered from (`CycleMessageRenderer.render`), so the
 		 * count names exactly the hops the model was shown, after the same-tick same-target dedup.
 		 */
 		val LIVE: NextSectionOfferCounter =
@@ -87,7 +87,7 @@ fun interface NextSectionOfferCounter {
 
 		/**
 		 * The cycle message's "standing at signal" predicate — [standingAtSignalName] over the
-		 * train's perception, the single predicate the prompt clause (`KoogDispatchAgentImpl.renderActiveTrainLine`)
+		 * train's perception, the single predicate the prompt clause (`CycleMessageRenderer.renderActiveTrainLine`)
 		 * and `RequestRouteTool`'s origin guard also read: stopped, with a named signal ahead.
 		 * A train with no perception is not standing.
 		 */

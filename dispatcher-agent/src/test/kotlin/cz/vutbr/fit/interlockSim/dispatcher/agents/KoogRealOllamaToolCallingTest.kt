@@ -336,7 +336,7 @@ class KoogRealOllamaToolCallingTest {
 	 *
 	 * Commits 8a289d66 (iteration 2) and 6f258fb5 (iteration 3) taught the dispatcher a new,
 	 * deliberate policy: do not retry a call rejected **twice** in the same tick; end the tick with
-	 * a short plain-text reply instead. [KoogDispatchAgentImpl.buildUserPrompt] enforces the "end
+	 * a short plain-text reply instead. [CycleMessageRenderer.render] enforces the "end
 	 * the tick" half unconditionally on every cycle — its last line changed from "...then use the
 	 * tools available to you to reserve routes, release routes, or approve queued trains as needed
 	 * ... Respond with plain text when finished" (an invitation to act) to "When your actions for
@@ -463,7 +463,7 @@ class KoogRealOllamaToolCallingTest {
 	 * The original `systemPrompt` demanded two chained calls: "First call all_block_occupancies
 	 * ..., then, regardless of its result, call request_route ...". Commits 8a289d66/6f258fb5 (see
 	 * the KDoc on `a rejected tool argument is corrected on a later call` above for the mechanism)
-	 * made [KoogDispatchAgentImpl.buildUserPrompt]'s last line an unconditional "finish with one
+	 * made [CycleMessageRenderer.render]'s last line an unconditional "finish with one
 	 * short plain-text sentence and no further tool calls" instead of the old "...then use the
 	 * tools available to you ... as needed" reminder. Against that, and against this test's queued
 	 * train whose built-in line says it "needs approve_train only" — a tool this test's registry

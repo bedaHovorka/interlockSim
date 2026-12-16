@@ -31,6 +31,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.PreparedEntryJourney
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesSources
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.agentServiceFor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
@@ -281,7 +282,7 @@ val dispatcherAgentModule: Module =
 
 			// AppliedOutcomeChannel (scoped per context).
 			// Bounded ring buffer that receives outcomes published by DispatchDecisionApplier (sim
-			// thread). Drained by KoogDispatchAgentImpl.buildUserPrompt on
+			// thread). Drained by CycleMessageRenderer.render on
 			// the dispatcher-agent-driver thread (the live path — see the KoogAgentFactory binding
 			// below, which wires the SAME instance).
 			scoped<AppliedOutcomeChannel> { AppliedOutcomeChannel() }
@@ -402,7 +403,10 @@ val dispatcherAgentModule: Module =
 				KoogAgentFactory(
 					toolRegistry = get(), // Singleton
 					ollamaConfig = get(), // Singleton
-					agentService = get(), // Singleton
+					// Issue #1632: the profile's tool mode selects the agent service — the shared tool-calling singleton, or
+					// a JSON-plan service per context with the run's sampling seed.
+					agentService =
+						agentServiceFor(get<DispatcherModelProfile>(), get(), get<DispatcherRunConfig>().samplingSeed) { get() },
 					perceptionPort = get(), // Scoped to this context (live port)
 					dispatchLoopSensorPort = get(), // Scoped to this context
 					sinkHolder = get(), // Scoped to this context (shared with KoogAgentPlanAdapter)

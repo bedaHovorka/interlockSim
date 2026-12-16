@@ -65,6 +65,16 @@ class ExampleRegistryLlmRunParametersTest {
 	}
 
 	@Test
+	@DisplayName("a JSON-plan run records its sampling seed; a tool-calling run records none (#1632)")
+	fun jsonPlanRunRecordsItsSamplingSeed() {
+		val jsonPlan = defaultProfile.copy(promptVariant = PromptVariant.V2, toolMode = ToolMode.JSON_PLAN)
+		val config = DispatcherRunConfig(samplingSeed = 7L)
+
+		assertThat(registry.llmRunParameters(jsonPlan, config).seed).isEqualTo(7L)
+		assertThat(registry.llmRunParameters(defaultProfile, config).seed).isEqualTo(null)
+	}
+
+	@Test
 	@DisplayName("the default profile records its REVISED prompt, not the untracked-variant sentinel")
 	fun promptVariantRecordsTheProfileVariant() {
 		val params = registry.llmRunParameters(defaultProfile, DispatcherRunConfig())
