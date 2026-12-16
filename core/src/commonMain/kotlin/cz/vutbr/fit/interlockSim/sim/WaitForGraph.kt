@@ -97,6 +97,42 @@ internal class WaitForGraph {
 		return Knot(members.toSet(), cycle)
 	}
 
+	/**
+	 * The backed waiters of the route view (Issue #1675), each with one train of [progressing] that backs it: the
+	 * least fixed point in which a waiter is backed when at least one of its routes has a blocker and every blocker
+	 * of that route is in [progressing] or backed itself (OR over routes, AND over the blockers of one route).
+	 *
+	 * The dual of [findKnot], with one difference toward safety: a train that is neither in [progressing] nor a
+	 * backed waiter backs nothing, so a standing train that is not a recorded waiter never backs a wait, and a route
+	 * with no blocker (a free route) backs nothing either. A train of [held] is never backed and never backs, even
+	 * when it is also named in [progressing] or waits itself. A partial set of routes can only miss a backing, never
+	 * fabricate one.
+	 *
+	 * Computed in rounds from the empty set, so each backed waiter is backed by a route whose blockers were known
+	 * before its round: the train it names is reached through that chain, without a cycle.
+	 *
+	 * @return the backed waiters, each mapped to the progressing train at the end of its backing chain
+	 */
+	fun backedWaiters(
+		progressing: Set<String>,
+		held: Set<String> = emptySet()
+	): Map<String, String> {
+		val backers: Map<String, String> = progressing.filter { it !in held }.associateWith { it }
+		val alternativesOf: Map<String, List<Set<String>>> = routes
+		var backed: Map<String, String> = emptyMap()
+		do {
+			val known = backed
+			val round =
+				alternativesOf.filterKeys { it !in known && it !in held }.mapNotNull { (waiter, alternatives) ->
+					alternatives
+						.firstOrNull { route -> route.isNotEmpty() && route.all { it in backers || it in known } }
+						?.let { route -> waiter to route.first().let { backers[it] ?: known.getValue(it) } }
+				}
+			backed = known + round
+		} while (round.isNotEmpty())
+		return backed
+	}
+
 	/** Every edge, as each waiter's holders (Issue #1269); a snapshot, not a live view. */
 	fun edges(): Map<String, Set<String>> = edges.mapValues { it.value.toSet() }
 

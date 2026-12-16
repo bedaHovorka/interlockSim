@@ -206,20 +206,28 @@ internal class PrahaPeakControlRunProbe {
 	) : AppenderBase<ILoggingEvent>() {
 		private val logger = LoggerFactory.getLogger(SIM_PACKAGE) as Logger
 
+		/** `Train`'s logger, raised to INFO during the capture for its one deferral line per wait (Issue #1675). */
+		private val trainLogger = LoggerFactory.getLogger(TRAIN_LOGGER) as Logger
+		private var trainLevel: Level? = null
+
 		override fun append(event: ILoggingEvent) {
-			if (!event.level.isGreaterOrEqual(Level.WARN)) return
+			val deferral = event.level == Level.INFO && STALL_DEFERRAL in event.formattedMessage
+			if (!deferral && !event.level.isGreaterOrEqual(Level.WARN)) return
 			probe.loggedLines += LoggedLine(currentSimulationTimeOrNull(), event.level.toString(), event.formattedMessage)
 		}
 
 		/** Starts the capture. */
 		fun install() {
 			start()
+			trainLevel = trainLogger.level
+			trainLogger.level = Level.INFO
 			logger.addAppender(this)
 		}
 
 		/** Stops the capture. */
 		fun uninstall() {
 			logger.detachAppender(this)
+			trainLogger.level = trainLevel
 			stop()
 		}
 	}
@@ -279,6 +287,12 @@ internal class PrahaPeakControlRunProbe {
 
 	/** The 180 s error stops of `Train.waitForPathOrReportStall`. */
 	fun stallErrorStops(): List<LoggedLine> = loggedLines.filter { line -> STALL_STOPS.any { it in line.message } }
+
+	/** The deferrals of the 180 s stop (Issue #1675): one INFO line per deferred wait, naming its backing train. */
+	fun stallDeferrals(): List<LoggedLine> = loggedLines.filter { it.level == "INFO" && STALL_DEFERRAL in it.message }
+
+	/** The error stops at the hard bound of a deferred wait (Issue #1675). */
+	fun boundStops(): List<LoggedLine> = stallErrorStops().filter { STALL_BOUND in it.message }
 
 	/** The decisions per planner call, all calls. */
 	fun decisionsPerTick(): List<Int> = planTicks.map { it.decisions }
@@ -356,6 +370,15 @@ internal class PrahaPeakControlRunProbe {
 
 		/** The text of the 60 s stall WARN of `Train.waitForPathOrReportStall`. */
 		const val STALL_WARN: String = "still waiting at"
+
+		/** `Train`'s logger name (Issue #1675). */
+		const val TRAIN_LOGGER: String = "cz.vutbr.fit.interlockSim.sim.Train"
+
+		/** The text of a deferral line (Issue #1675). */
+		const val STALL_DEFERRAL: String = "which progresses on its own"
+
+		/** The text of a stop at the hard bound (Issue #1675). */
+		const val STALL_BOUND: String = "passed the bound of"
 
 		/** The texts of the 180 s error stops of `Train.waitForPathOrReportStall`. */
 		val STALL_STOPS: List<String> = listOf("no entry route reserved at InOut", "no route extension at")
