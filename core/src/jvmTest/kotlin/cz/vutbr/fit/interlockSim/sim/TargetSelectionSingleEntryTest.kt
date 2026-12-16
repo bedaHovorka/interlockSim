@@ -120,6 +120,9 @@ class TargetSelectionSingleEntryTest {
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports/DefaultNetworkActuatorPort.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/InOutWorker.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/MultiTrainLoop.kt",
+				// Stall deferral only (#1675): reads the next targets of a waiting train at the 180 s horizon and at
+				// its re-checks, to find who blocks each of its routes. It never reserves and never selects a route.
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/PlannedRunStallDeferral.kt",
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ShuntingLoop.kt",
 				// Prompt example only (#1301): reads the candidate list once, before the run starts, with no
 				// owner, to render the structural worked example in the system prompt. It never reserves and

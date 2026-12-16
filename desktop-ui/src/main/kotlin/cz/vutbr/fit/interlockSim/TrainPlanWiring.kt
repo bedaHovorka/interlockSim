@@ -21,10 +21,15 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
  * thread that builds the context, before `run()` and before any dispatcher or routing thread starts; the plan is built
  * once, by the traffic, and passed as a value. The timetable examples of #1489 carry their plan; every other
  * traffic carries [cz.vutbr.fit.interlockSim.ports.TrainPlan.EMPTY]. No control arm reads the plan.
+ *
+ * It also arms the stall deferral of Issue #1675 with the traffic's longest planned dwell
+ * ([ShuntingLoop.installStallDeferral]): the same term the idle bound takes, over the train list the run runs. A
+ * traffic without planned entries or with no planned dwell arms nothing.
  */
 internal fun DefaultSimulationContext.installTrainPlan(
 	traffic: ExampleRegistry.LoopTraffic,
 	loop: ShuntingLoop
 ) {
 	scope.get<TrainPlanHolder>().install(traffic.trainPlan, loop::plannedTrainNumberOf)
+	loop.installStallDeferral(traffic.longestPlannedDwellSeconds)
 }

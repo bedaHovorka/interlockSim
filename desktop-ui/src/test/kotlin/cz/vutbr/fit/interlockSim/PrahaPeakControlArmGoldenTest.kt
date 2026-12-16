@@ -162,41 +162,14 @@ class PrahaPeakControlArmGoldenTest : KoinTestBase() {
 		)
 
 		/**
-		 * A run the 180 s error stop of `Train.waitForPathOrReportStall` ends early (Issue #1591 finding: a train waits
-		 * at a home signal while both station tracks it can reach are occupied by dwelling trains).
-		 */
-		private fun stopped(
-			seed: Long,
-			entered: Long,
-			exited: Long,
-			blockTransitions: Long,
-			deviations: Map<Int, String>,
-			notStood: Set<Int>
-		) = GoldenRun(
-			seed,
-			PeakOutcome(
-				trainsEntered = entered,
-				trainsExited = exited,
-				ownInOutExits = exited,
-				classABlind = 0,
-				classAFallback = 0,
-				classB = 0,
-				blockTransitions = blockTransitions,
-				failedReservations = 0,
-				endCause = RunEndCause.TERMINATED_EARLY,
-				stationTrackDeviations = deviations.size.toLong(),
-				stationTracks = stationTracks(deviations, notStood)
-			)
-		)
-
-		/**
 		 * The golden values, one row per run: no disturbance and the seeds 0 to 9 of the normal range, recorded on the
 		 * PR #1652 head 559f10ee and re-recorded by Issue #1655 (traffic-simulation-expert ruling on #1591, section 2:
 		 * the steering leaf flips seeds 2 and 5 to natural completion). Never re-recorded without a
-		 * traffic-simulation-expert ruling in the PR that changes them (see the class KDoc). Since #1655 seed 4 ends
-		 * early by the 180 s error stop: train 8 (S-Vin-2 > N-Lib-2) now waits at the south home signal for a track
-		 * toward its exit while both are taken by dwelling trains, instead of leaving by the wrong exit; it stays
-		 * pinned as a labelled tripwire until the owner rules on the horizon (the ruling's conditional owner stop).
+		 * traffic-simulation-expert ruling in the PR that changes them (see the class KDoc). From #1655 to #1675 seed 4
+		 * ended early by the 180 s error stop (10 entered, 4 exited, 13 block transitions): train 8 (S-Vin-2 > N-Lib-2)
+		 * waited at the south home signal while both tracks toward its exit were taken by dwelling trains. Only the
+		 * seed 4 row is re-pinned by Issue #1675 (owner decision O4, the stall deferral; the issue's ruling): that wait
+		 * is backed by the dwelling trains, so the run completes the 24 trains, train 8 standing on k3 instead of k4.
 		 */
 		val GOLDEN: List<GoldenRun> =
 			listOf(
@@ -208,14 +181,7 @@ class PrahaPeakControlArmGoldenTest : KoinTestBase() {
 					seed = 3,
 					deviations = mapOf(4 to "k6", 6 to "k5", 11 to "k6", 14 to "k2", 20 to "k1", 24 to "k5")
 				),
-				stopped(
-					seed = 4,
-					entered = 10,
-					exited = 4,
-					blockTransitions = 13,
-					deviations = emptyMap(),
-					notStood = setOf(4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 19, 20, 21, 23, 24)
-				),
+				complete(seed = 4, deviations = mapOf(8 to "k3")),
 				complete(seed = 5, deviations = mapOf(14 to "k2", 20 to "k1")),
 				complete(seed = 6),
 				complete(seed = 7, deviations = mapOf(2 to "k6", 3 to "k6")),
