@@ -166,11 +166,16 @@ internal class RouteStore(
 		// Refresh the latch before the block leaves: it is one of the three points the latch is computed at.
 		latchEntered(record)
 		record.blocks.remove(block)
-		releaseFault(block)
-		if (record.blocks.isEmpty()) {
-			sampleUnentered(record, simTime())
-			routes.remove(id)
-			logger.debug { "route R$id of '${record.trainId}' released its last block" }
+		try {
+			releaseFault(block)
+		} finally {
+			// The block left the record before the seam; finish the record whatever the release step did, so a
+			// thrown step cannot leave an empty-block record behind (the caller's recovery finishes the drop).
+			if (record.blocks.isEmpty()) {
+				sampleUnentered(record, simTime())
+				routes.remove(id)
+				logger.debug { "route R$id of '${record.trainId}' released its last block" }
+			}
 		}
 	}
 

@@ -19,6 +19,7 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
@@ -63,7 +64,8 @@ class DeferredHeadDropFailureSweeperTest : DispatcherKoinTestBase() {
 		val sweeper: OrphanReservationSweeper,
 		val planted: List<DynamicTrackBlock>,
 		val registry: PathReservationRegistry,
-		val expired: Int
+		val expired: Int,
+		val totals: ExpiryTotalsQuery
 	)
 
 	private fun plantedContext(): Pair<DefaultSimulationContext, List<DynamicTrackBlock>> {
@@ -140,7 +142,8 @@ class DeferredHeadDropFailureSweeperTest : DispatcherKoinTestBase() {
 			sweeper,
 			planted,
 			registry,
-			context.getRoutingServices().getPathReservationService().expireStaleReservations()
+			context.getRoutingServices().getPathReservationService().expireStaleReservations(),
+			context.getRoutingServices().getExpiryTotalsQuery()
 		)
 	}
 
@@ -160,6 +163,10 @@ class DeferredHeadDropFailureSweeperTest : DispatcherKoinTestBase() {
 			name = "ORPHAN_SWEEP acts (phantom, stale, partial)"
 		).containsExactly(0, 0, 0)
 		assertThat(run.expired, name = "kernel expiries after the run").isEqualTo(0)
+		// The kernel expiry never acted during the run either: the totals count every act of the episode, not
+		// just the ones a post-run call performs.
+		assertThat(run.totals.wholeHoldingExpiryActs, name = "whole-holding expiry acts in the run").isEqualTo(0)
+		assertThat(run.totals.tailExpiryActs, name = "tail expiry acts in the run").isEqualTo(0)
 	}
 
 	private companion object {

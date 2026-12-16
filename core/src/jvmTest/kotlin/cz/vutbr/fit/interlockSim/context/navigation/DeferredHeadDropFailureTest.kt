@@ -192,6 +192,8 @@ class DeferredHeadDropFailureTest : PathReservationServiceTestBase() {
 		assertThat(head.getState()).isEqualTo(TrackFacility.State.FREE)
 		assertThat(ownRegistry.getOwner(head), "owner of the dropped head").isNull()
 		assertThat(ownRegistry.getBlocks(TRAIN), "what the train still holds").isEmpty()
+		// ... and the route record is finished too: no ghost record with an empty block list survives the drop.
+		assertThat(ownRegistry.heldRoutes(), name = "route records after the failed drop").isEmpty()
 		// ... and the release is announced once, after the registry cleanup (SP7 demand 3): the switch at the head is
 		// unlocked and unowned by then, so the train the event wakes does not meet a stale claim.
 		assertThat(listener.released, "BLOCK_RELEASED (block, owner at the event)").containsExactly(head to null)
