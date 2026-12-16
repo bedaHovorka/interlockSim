@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
@@ -167,7 +168,14 @@ class KoogAgentFactory(
 	 * [createAgent], like [stationCapacityProvider]; `null` (no sweeper) shows the kernel deadline alone. The Koin
 	 * binding reads it through [YourRoutesSources.deadlineSourceOf].
 	 */
-	private val routeDeadlineSourceProvider: () -> ((String) -> Double?)? = { null }
+	private val routeDeadlineSourceProvider: () -> ((String) -> Double?)? = { null },
+	/**
+	 * The context's correlation-cycle clock (Issue #1620): the cycle a coded tool rejection is stamped with (see
+	 * [recordRejection]). The Koin binding passes the context's [CorrelationCycleCounter], the one
+	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] advances; a factory built outside a run gets
+	 * its own, which stays at 0.
+	 */
+	private val correlationCycles: CorrelationCycleCounter = CorrelationCycleCounter()
 ) {
 	/** The V2 tools' inputs; [checkWiring] has failed the run start before a V2 factory gets here without them. */
 	private fun v2Inputs(): V2ToolInputs =
@@ -833,11 +841,11 @@ class KoogAgentFactory(
 	 * Phase is [ActionPhase.REJECTED_BY_VALIDATOR] — the action never reached the applier, so it is
 	 * a validator-stage rejection in every sense the snapshot distinguishes.
 	 *
-	 * `tickIndex` is the dispatch cycle the rejection happened in: the cycle [commandQueue] stamps on
-	 * the decisions it posts now ([ActuatorCommandQueue.currentCorrelationCycle]), so the run JSON's
+	 * `tickIndex` is the dispatch cycle the rejection happened in: the current cycle of [correlationCycles], the
+	 * cycle the routing hand-off stamps on the decisions handed over now (Issue #1620), so the run JSON's
 	 * `denials[]` orders a rejection between the commit refusals of the cycles around it and counts
-	 * `repeat` across both stages correctly (Issue #1464, review I1). It is `0` only for a queue
-	 * without a correlation map (tests, tooling), never `-1`: the recorder treats `-1` as "the
+	 * `repeat` across both stages correctly (Issue #1464, review I1). It is `0` only before the first
+	 * cycle or outside a run (tests, tooling), never `-1`: the recorder treats `-1` as "the
 	 * correlation map had no entry" and counts it in `unattributedApplies`, which is a statement about
 	 * applied actions. A rejected call was never applied and never correlated, so borrowing that
 	 * sentinel would corrupt an unrelated metric.
@@ -852,7 +860,7 @@ class KoogAgentFactory(
 						author = ActionAuthor.LLM,
 						reason = "tool_rejected",
 						decisionKind = rejection.toolName,
-						tickIndex = commandQueue.currentCorrelationCycle() ?: 0L
+						tickIndex = correlationCycles.current()
 					),
 				subject = rejection.subject
 			)

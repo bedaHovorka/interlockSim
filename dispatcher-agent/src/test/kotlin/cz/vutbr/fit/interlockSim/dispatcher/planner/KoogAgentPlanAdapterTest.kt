@@ -21,8 +21,7 @@ import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
-import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -502,7 +501,6 @@ class KoogAgentPlanAdapterTest {
 	@Test
 	@DisplayName("P3 — no non-LLM component originates ApproveTrain when LLM acts via tools (SP2c.8 #831)")
 	fun `P3 LLM tool emission does not cause force-approval of queued trains`() {
-		val commandQueue = ActuatorCommandQueue()
 		val sinkHolder = SinkHolder()
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
@@ -516,13 +514,15 @@ class KoogAgentPlanAdapterTest {
 				approvedTrainCount = 0
 			)
 
-		runBlocking {
-			adapter(koogAgent, commandQueue = commandQueue, sinkHolder = sinkHolder)
-				.plan(observation)
-		}
+		val decisions =
+			runBlocking {
+				adapter(koogAgent, sinkHolder = sinkHolder)
+					.plan(observation)
+			}
 
-		// No ApproveTrain was force-posted — maybeForceAdmission is deleted (P3)
-		assertThat(commandQueue.drain()).isEmpty()
+		// No ApproveTrain was force-returned — maybeForceAdmission is deleted (P3). Since Issue #1620 the adapter
+		// holds no command queue it could post to; the cycle's returned decisions are its only output.
+		assertThat(decisions).isEmpty()
 		// LLM acted via tools → fallback was NOT invoked
 	}
 
@@ -649,7 +649,7 @@ class KoogAgentPlanAdapterTest {
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
 				Duration.ofSeconds(30),
-				ActuatorCommandQueue(),
+				CorrelationCycleCounter(),
 				SinkHolder()
 			)
 		val recorded = mutableListOf<TickRecord>()
@@ -792,19 +792,20 @@ class KoogAgentPlanAdapterTest {
 		"consecutive OPEN-window breaker skips still advance the correlation cycle (#1073 review round)"
 	)
 	fun `consecutive breaker skips advance the correlation cycle`() {
-		// Issue #1413: a skip posts nothing any more, so the advance is read from the queue's own cycle counter.
+		// Issue #1413: a skip posts nothing any more, so the advance is read from the correlation-cycle clock
+		// (Issue #1620: the context's CorrelationCycleCounter, no longer the queue's map).
 		val koogAgent = mockk<KoogDispatchAgent>()
-		val commandQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
+		val cycles = CorrelationCycleCounter()
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
 		breaker.recordFailure(0.0)
 		assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.OPEN)
-		val planAdapter = adapter(koogAgent, commandQueue = commandQueue, circuitBreaker = breaker)
+		val planAdapter = adapter(koogAgent, correlationCycles = cycles, circuitBreaker = breaker)
 
 		val result1 = runBlocking { planAdapter.plan(observationAt(1.0)) }
-		val tick1 = commandQueue.currentCorrelationCycle()
+		val tick1 = cycles.current()
 
 		val result2 = runBlocking { planAdapter.plan(observationAt(2.0)) }
-		val tick2 = commandQueue.currentCorrelationCycle()
+		val tick2 = cycles.current()
 
 		assertThat(result1).isEmpty()
 		assertThat(result2).isEmpty()
@@ -1005,7 +1006,7 @@ class KoogAgentPlanAdapterTest {
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
 				Duration.ofSeconds(30),
-				ActuatorCommandQueue(),
+				CorrelationCycleCounter(),
 				SinkHolder()
 			)
 
@@ -1174,7 +1175,7 @@ class KoogAgentPlanAdapterTest {
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
 				Duration.ofSeconds(30),
-				ActuatorCommandQueue(),
+				CorrelationCycleCounter(),
 				SinkHolder()
 			)
 
@@ -1212,7 +1213,7 @@ class KoogAgentPlanAdapterTest {
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
 				Duration.ofSeconds(30),
-				ActuatorCommandQueue(),
+				CorrelationCycleCounter(),
 				SinkHolder()
 			)
 

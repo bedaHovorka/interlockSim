@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherQueueGauge
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
@@ -34,6 +35,7 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 
 /**
@@ -67,12 +69,16 @@ class RoutedReplayRuns(
 
 	/**
 	 * Records one run paced by [lockStep]. With [recorder] the applier reports every action outcome to it, and the
-	 * run's stream is recorded into it at the end.
+	 * run's stream is recorded into it at the end. [planner] builds the dispatcher thread's planner for the run's
+	 * loop; the default is the rule-based planner (Issue #1620 adds the #1479 scripted source). [runRecordSink] gets
+	 * the run record of the run's end.
 	 */
 	fun record(
 		lockStep: RoutedLockStep = RoutedLockStep(),
 		recorder: DispatcherRunRecorder? = null,
-		queueGauge: DispatcherQueueGauge? = null
+		queueGauge: DispatcherQueueGauge? = null,
+		planner: (ShuntingLoop) -> DispatcherPlanner = ::ruleBasedPlanner,
+		runRecordSink: (RunRecord) -> Unit = {}
 	): CommandStreamRecording {
 		val (context, loop) = newLoop(endTime)
 		// Issue #1588: the table built at wiring, as the LLM arm builds it, before the routing thread starts.
@@ -84,12 +90,12 @@ class RoutedReplayRuns(
 		val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		val signal = DefaultSnapshotSignal()
-		val driver = recordingDriver(loop, pipeline, oldQueue, lockStep, perception, signal)
+		val driver = recordingDriver(loop, pipeline, oldQueue, lockStep.planner(planner(loop)), perception, signal)
 		queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
 		wireRecordingSteps(loop, perception, lockStep, applier, signal, queueGauge)
 		val runtime = DispatcherRuntime()
 		runtime.install(routed = pipeline, driverAction = recordingDriverAction(runtime, driver, lockStep))
-		return finishRecording(context, loop, capture, lockStep, recorder, runtime)
+		return finishRecording(context, loop, capture, lockStep, recorder, runtime, runRecordSink)
 	}
 
 	/** Replays [recording]: refused on a header mismatch, else re-simulated and compared. */
@@ -121,18 +127,18 @@ class RoutedReplayRuns(
 		return context to ShuntingLoop(context, end)
 	}
 
-	/** The dispatcher of a recorded run: the rule-based planner, paced by [lockStep], handing over to [pipeline]. */
+	/** The dispatcher of a recorded run: [planner] (already counted by the lock-step), handing over to [pipeline]. */
 	private fun recordingDriver(
 		loop: ShuntingLoop,
 		pipeline: RoutedPipeline,
 		oldQueue: ActuatorCommandQueue,
-		lockStep: RoutedLockStep,
+		planner: DispatcherPlanner,
 		perception: DefaultNetworkPerceptionPort,
 		signal: DefaultSnapshotSignal
 	): AgentLoopDriver =
 		AgentLoopDriver(
 			perceptionPort = perception,
-			planner = lockStep.planner(RuleBasedPlanAdapter(RuleBasedDispatcher(loop.stationCapacity))),
+			planner = planner,
 			commandQueue = oldQueue,
 			controller = NoOpSimulationController,
 			dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
@@ -182,12 +188,14 @@ class RoutedReplayRuns(
 		capture: CommandStreamCapture,
 		lockStep: RoutedLockStep,
 		recorder: DispatcherRunRecorder?,
-		runtime: DispatcherRuntime
+		runtime: DispatcherRuntime,
+		runRecordSink: (RunRecord) -> Unit
 	): CommandStreamRecording {
 		context.setMainProcess(loop)
 		runWithDispatcher(runtime) { context.run() }
 		lockStep.end()
 		val record = context.getMetricsServices().getMetricsCollectionService().runRecord()
+		record?.let(runRecordSink)
 		// Issue #1572 review: one captured-run read for all three figures - two volatile reads of `latest`
 		// could mix two runs.
 		val run = capture.latestRun()
@@ -249,6 +257,10 @@ class RoutedReplayRuns(
 		)
 
 	companion object {
+		/** The rule-based planner of a recorded run on [loop]'s station capacity. */
+		fun ruleBasedPlanner(loop: ShuntingLoop): DispatcherPlanner =
+			RuleBasedPlanAdapter(RuleBasedDispatcher(loop.stationCapacity))
+
 		/** The end time of a run, in simulated seconds. */
 		const val END_TIME: Long = 120L
 	}

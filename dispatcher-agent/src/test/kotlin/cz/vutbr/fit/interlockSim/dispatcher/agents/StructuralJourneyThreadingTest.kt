@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetCandidate
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
@@ -152,7 +153,7 @@ class StructuralJourneyThreadingTest : DispatcherKoinTestBase() {
 				KoogAgentPlanAdapter(
 					agentFactory = factory(agentService, PromptVariant.REVISED_STRUCTURAL, sinkHolder, prepared),
 					context = spy,
-					commandQueue = ActuatorCommandQueue(),
+					correlationCycles = CorrelationCycleCounter(),
 					sinkHolder = sinkHolder
 				)
 

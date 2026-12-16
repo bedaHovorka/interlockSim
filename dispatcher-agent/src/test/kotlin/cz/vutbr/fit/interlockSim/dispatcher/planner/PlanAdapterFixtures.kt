@@ -11,7 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
@@ -25,7 +25,8 @@ import java.time.Duration
 /**
  * Builds a [KoogAgentPlanAdapter] around a mocked [KoogAgentFactory] that serves [koogAgent],
  * with every test double overridable: the [sinkHolder] the agent's emissions are counted on, and — for the wiring
- * tests — [inferenceTimeout], [commandQueue], [cycleHistory], [circuitBreaker] and the reporting-only offer [counter].
+ * tests — [inferenceTimeout], [correlationCycles], [cycleHistory], [circuitBreaker] and the reporting-only offer
+ * [counter].
  *
  * Shared test double for the [KoogAgentPlanAdapter] planner tests, following the
  * `RunSnapshotFixtures.kt` pattern together with [trainPosition] and [trainPerception] below:
@@ -41,7 +42,7 @@ import java.time.Duration
 internal fun adapter(
 	koogAgent: KoogDispatchAgent,
 	inferenceTimeout: Duration = Duration.ofSeconds(30),
-	commandQueue: ActuatorCommandQueue = ActuatorCommandQueue(),
+	correlationCycles: CorrelationCycleCounter = CorrelationCycleCounter(),
 	sinkHolder: SinkHolder = SinkHolder(),
 	cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 	circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker(),
@@ -54,7 +55,7 @@ internal fun adapter(
 		agentFactory,
 		context,
 		inferenceTimeout,
-		commandQueue,
+		correlationCycles,
 		sinkHolder,
 		cycleHistory,
 		circuitBreaker = circuitBreaker,

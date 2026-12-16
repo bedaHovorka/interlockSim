@@ -48,19 +48,21 @@ value class CommandId(
  * - [register] is called on the **driver thread** from [ActuatorCommandQueue.postAll].
  * - [correlate] is called on the **kDisco simulation thread** from
  *   [DispatchDecisionApplier.onControlStep] before applying each drained decision.
- * - [newCycle] is called on the **driver thread** from
- *   [ActuatorCommandQueue.resetCycleActuatorCount].
+ * - The cycle a registration is stamped with is read from [cycles], the context's correlation-cycle clock, which
+ *   the **driver thread** advances (Issue #1620).
  *
  * The underlying [IdentityHashMap] is wrapped in [Collections.synchronizedMap] so
  * driver-thread writes are visible to sim-thread reads even in the absence of a
  * happens-before between the two threads stronger than the `ConcurrentLinkedQueue`
  * visibility guarantee of [ActuatorCommandQueue.postAll]/[ActuatorCommandQueue.drain].
  *
+ * @param cycles the correlation-cycle clock of the context (Issue #1620); a map built alone gets its own
  * @since Issue #840 (SP2c.17 — correlated async outcome channel)
  */
-class CommandCorrelationMap {
+class CommandCorrelationMap(
+	private val cycles: CorrelationCycleCounter = CorrelationCycleCounter()
+) {
 	private val idCounter: AtomicLong = AtomicLong(0L)
-	private val cycleCounter: AtomicLong = AtomicLong(0L)
 	private val _unattributedApplies: AtomicLong = AtomicLong(0L)
 
 	// IdentityHashMap: reference-equality keying prevents equal-valued instances from
@@ -75,7 +77,7 @@ class CommandCorrelationMap {
 	 * [author] has no default (Issue #1477): every registration names who posted the command, so
 	 * an unknown actor is never credited to [ActionAuthor.LLM].
 	 *
-	 * The tick index is the value of the internal [cycleCounter] at registration time.
+	 * The tick index is the current cycle of the map's [CorrelationCycleCounter] at registration time.
 	 */
 	data class CommandAndTick(
 		val id: CommandId,
@@ -96,13 +98,11 @@ class CommandCorrelationMap {
 	val unattributedApplies: Long get() = _unattributedApplies.get()
 
 	/**
-	 * Advances the internal cycle counter so every decision posted in the next LLM
-	 * cycle receives a tick index one higher than the previous cycle's decisions.
-	 *
-	 * Called from [ActuatorCommandQueue.resetCycleActuatorCount] before each LLM cycle.
+	 * Advances the map's [CorrelationCycleCounter] so every decision posted in the next cycle receives a tick
+	 * index one higher than the previous cycle's decisions.
 	 */
 	fun newCycle() {
-		cycleCounter.incrementAndGet()
+		cycles.advance()
 	}
 
 	/**
@@ -110,7 +110,7 @@ class CommandCorrelationMap {
 	 * value. Lets a planner name the cycle it is reporting, so an outcome correlated later can be
 	 * traced back to it (Issue #1365).
 	 */
-	fun currentCycle(): Long = cycleCounter.get()
+	fun currentCycle(): Long = cycles.current()
 
 	/**
 	 * Issues a fresh [CommandId] for each decision in [decisions] and registers the
@@ -125,7 +125,7 @@ class CommandCorrelationMap {
 		author: ActionAuthor,
 		reason: String = ""
 	) {
-		val tick = cycleCounter.get()
+		val tick = cycles.current()
 		for (decision in decisions) {
 			map[decision] = CommandAndTick(CommandId(idCounter.incrementAndGet()), tick, author, reason)
 		}
