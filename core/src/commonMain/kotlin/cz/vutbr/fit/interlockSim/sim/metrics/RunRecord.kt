@@ -76,6 +76,8 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  *   (Issue #1590); empty for a run without a timetable.
  * @property entryAttemptsByTrain The entry attempts per train, keyed `T<n>` in queue order (Issue #1645).
  * @property capHits The trains that reached a count bound, with the bound (Issue #1645); empty when none.
+ * @property throughRouteCapacityUsed The capacity per through route of each timetable pair the trains used (Issue
+ *   #1640), keyed `entry>exit`; `null` when none was recorded (`:fast-sim`).
  * @since Issue #676 (Goal 6 SP5)
  */
 data class RunRecord(
@@ -109,7 +111,8 @@ data class RunRecord(
 	val requestExpiryActs: Int = 0,
 	val stationTrackUses: List<StationTrackUse> = emptyList(),
 	val entryAttemptsByTrain: Map<String, Int> = emptyMap(),
-	val capHits: List<CapHit> = emptyList()
+	val capHits: List<CapHit> = emptyList(),
+	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUse>? = null
 ) {
 	/** Planned stops made on another station track than the planned one (Issue #1590). */
 	val stationTrackDeviations: Int get() = stationTrackUses.count { it.isDeviation }
@@ -191,6 +194,7 @@ fun RunEndSummary.toRunRecord(): RunRecord? {
 		requestExpiryActs = requestExpiryActs,
 		stationTrackUses = stationTrackUses,
 		entryAttemptsByTrain = entryAttemptsByTrain,
-		capHits = capHits
+		capHits = capHits,
+		throughRouteCapacityUsed = throughRouteCapacityUsed
 	)
 }

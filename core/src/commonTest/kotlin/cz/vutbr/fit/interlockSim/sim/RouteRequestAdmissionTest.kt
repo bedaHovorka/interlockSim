@@ -524,8 +524,10 @@ class RouteRequestAdmissionTest {
 	// with the WAIT code HOLDING_FOR_OWN_EXIT, so the request guard and the pick read one predicate.
 
 	/** Train #8 at `S_60_4` with planned track `S7`; `S6` and `S7` reach its exit, both busy. */
-	private fun plannedHoldingInput(plannedVia: Set<String> = setOf("S7")) =
-		train8Input(x(s6 = false, s7 = false)).copy(plannedVia = plannedVia)
+	private fun plannedHoldingInput(
+		plannedVia: Set<String> = setOf("S7"),
+		tooShortVia: Set<String> = emptySet()
+	) = train8Input(x(s6 = false, s7 = false)).copy(plannedVia = plannedVia, tooShortVia = tooShortVia)
 
 	@Test
 	fun `case 7 - a track that cannot reach the own exit is refused while the planned train waits for one that can`() {
@@ -548,6 +550,16 @@ class RouteRequestAdmissionTest {
 	fun `case 7 - a busy track that reaches the own exit is admitted for the kernel to answer`() {
 		assertThat(admits(plannedHoldingInput(), to = "S6")).isNull()
 		assertThat(admits(plannedHoldingInput(), to = "S7")).isNull()
+	}
+
+	@Test
+	fun `case 7 - a too-short track is not named as the busy reaching alternative`() {
+		val input = plannedHoldingInput(tooShortVia = setOf("S6"))
+
+		val refusal = admits(input, to = "S3")
+
+		assertThat(checkNotNull(refusal).heldForReachingTrack, name = "held for a reaching track").isTrue()
+		assertThat(refusal.denial.alternatives, name = "alternatives").isEqualTo(listOf("S7"))
 	}
 
 	@Test

@@ -250,7 +250,15 @@ data class BlockInputObservation(
 	 * The second [ownerTrainId] is ready to depart from its planned stop (`Train.plannedReadySecond`), once it is
 	 * known (the train stands); `null` otherwise. Read only for the `TRAIN_DWELLING` refusal text (Issue #1590).
 	 */
-	val ownerReadySecond: Double? = null
+	val ownerReadySecond: Double? = null,
+	/**
+	 * The names of the signal ([SeparatorKind.SEMAPHORE]) candidates in [candidateTargets] that lead onto a station
+	 * track whose usable length (`Station.StationBlock.usableLengthMetres`) is less than [ownerTrainId]'s length
+	 * (Issue #1640; traffic-simulation-expert ruling, fork B): standing on it would foul the clearance point.
+	 * [ReservationTargetPolicy] drops them before every step, so such a track is never picked, preferred or waited
+	 * for. Empty (the default) on every shipped network: every station track is 100 m and every train 40 m.
+	 */
+	val tooShortVia: Set<String> = emptySet()
 )
 
 /**
