@@ -32,6 +32,8 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * refused the same way.
  * Schema 36 (Issue #1645, provisional) added the entry attempts per train and the cap hits; a schema-26 recording
  * is refused the same way.
+ * Schema 37 (Issue #1641, provisional) added the traffic identity (`trafficSeed`, `timetableRevision`,
+ * `timetableLevel`, `disturbanceRange`); a schema-36 recording is refused the same way.
  *
  * @property schemaVersion the run JSON schema the recording was written with
  * @property kdiscoVersion the kDisco engine version ([KDISCO_VERSION])
