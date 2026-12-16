@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CyclePromptCuts
@@ -187,8 +188,8 @@ import kotlin.time.TimeSource
  * @param context        Simulation context passed to [KoogAgentFactory.createAgent] for
  *                       topology serialization and snapshot tooling.
  * @param inferenceTimeout Maximum wall-clock time to wait for a single LLM response before
- *                       the cycle ends silent. Defaults to 30 seconds (matches
- *                      [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig.DEFAULT_INFERENCE_TIMEOUT]).
+ *                       the cycle ends silent. Production passes the run's model profile value
+ *                       (`ExampleRegistry`); the default is the default profile's (Issue #1633), never a code constant.
  * @param correlationCycles The context's correlation-cycle clock (Issue #1620). This adapter advances it
  *                       ([CorrelationCycleCounter.advance]) before each LLM inference call and on a circuit-breaker
  *                       skip, so the decisions handed over in the cycle carry its tick index.
@@ -232,7 +233,8 @@ import kotlin.time.TimeSource
 class KoogAgentPlanAdapter(
 	private val agentFactory: KoogAgentFactory,
 	private val context: DefaultSimulationContext,
-	private val inferenceTimeout: Duration = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS),
+	private val inferenceTimeout: Duration =
+		Duration.ofSeconds(DispatcherModelProfiles.shipped.defaultProfile().inferenceTimeoutSeconds),
 	private val correlationCycles: CorrelationCycleCounter,
 	private val sinkHolder: SinkHolder,
 	private val cycleHistory: CycleHistory = CycleHistory(capacity = 0),
@@ -246,9 +248,6 @@ class KoogAgentPlanAdapter(
 
 		/** Human-readable name identifying this planner. */
 		const val PLANNER_NAME = "KoogAgent"
-
-		/** Default inference timeout in seconds — matches OllamaExecutorConfig.DEFAULT_INFERENCE_TIMEOUT. */
-		const val DEFAULT_TIMEOUT_SECONDS: Long = 30
 
 		/**
 		 * The [TimeoutNoOpCause] of each [InferenceFailureClassifier] cause other than the catch-all

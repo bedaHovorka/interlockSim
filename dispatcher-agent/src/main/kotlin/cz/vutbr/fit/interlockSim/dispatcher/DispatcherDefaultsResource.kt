@@ -76,7 +76,7 @@ class DispatcherDefaultsResource private constructor(
 		 */
 		val RECOGNIZED_KEYS: Set<String> =
 			setOf(
-				DispatcherRunConfig.PROP_MODEL,
+				DispatcherModelProfiles.PROP_DEFAULT_PROFILE,
 				DispatcherRunConfig.PROP_TICK_PERIOD_MS,
 				DispatcherRunConfig.PROP_HISTORY_N,
 				DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS,

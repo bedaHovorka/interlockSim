@@ -92,8 +92,10 @@ class DispatcherDefaultsResourceTest {
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_TICK_PERIOD_MS)).isEqualTo("0")
 		// Sweep: c7Clean 8/10 at historyN=0 in all four cells, 0/10 at historyN=3 in all four.
 		assertThat(shipped.lookup(DispatcherRunConfig.PROP_HISTORY_N)).isEqualTo("0")
-		// The model tag picks the declared model profile (Issue #1587).
-		assertThat(shipped.lookup(DispatcherRunConfig.PROP_MODEL)).isEqualTo("qwen2.5:7b-instruct")
+		// The default profile id names the default model (Issues #1587, #1633): no model tag in this file, none in code.
+		assertThat(shipped.lookup(DispatcherModelProfiles.PROP_DEFAULT_PROFILE)).isEqualTo("qwen25-7b-instruct")
+		assertThat(shipped.lookup(DispatcherRunConfig.PROP_MODEL)).isNull()
+		assertThat(DispatcherDefaultsResource.RECOGNIZED_KEYS.contains(DispatcherRunConfig.PROP_MODEL)).isEqualTo(false)
 		// Issue #1587: the model-dependent keys are values of the profile, not of this file.
 		listOf(
 			DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK,

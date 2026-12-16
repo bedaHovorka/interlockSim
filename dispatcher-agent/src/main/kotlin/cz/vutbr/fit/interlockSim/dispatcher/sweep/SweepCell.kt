@@ -17,7 +17,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
-import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 
 /**
@@ -31,8 +30,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
  * @property historyN Number of previous cycles rendered into each prompt; `0` disables the block.
  * @property maxActionsPerTick Per-cycle cap on non-NoOp actuator emissions.
  * @property inferenceTimeoutSeconds Per-cycle LLM inference deadline in seconds, or `null` to leave
- *   [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter]'s own default (30s) in
- *   place — the grid says "unchanged", not "some particular value that happens to match today's
+ *   the model profile's deadline in place (Issue #1587; a run with no model records
+ *   [RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS]) — the grid says "unchanged", not "some particular value that happens to match today's
  *   default", exactly like [model]/[temperature] (Issue #893 iteration 2).
  * @property promptVariant Which DISPATCHER system-prompt revision this cell runs, or `null` to
  *   leave [cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.promptVariant]'s own resolution
@@ -175,8 +174,8 @@ data class SweepCell(
 	 * `0.0` for [temperature] whatever the cell pins — it never assembles a prompt or contacts Ollama,
 	 * so those axes are not part of its identity, and the live recorder (`ruleBasedRunParameters`)
 	 * ignores them too. The same holds for a dispatcher-free cell (Issue #676). [inferenceTimeoutSeconds] still mirrors [systemProperties]'s `null`
-	 * handling (`null` means "leave [KoogAgentPlanAdapter]'s own default in place"), so the recorded
-	 * value is that default, not `null` (the field is non-nullable on [RunParameters]).
+	 * handling (`null` means "leave the default in place"), so the recorded value is
+	 * [RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS], not `null` (the field is non-nullable on [RunParameters]).
 	 *
 	 * The LLM arm resolves its declared model profile exactly as the forked child does (Issue #1587):
 	 * [DispatcherModelProfiles.resolve] over this cell's own `-D` flags ([systemProperties]), so an
@@ -238,7 +237,7 @@ data class SweepCell(
 				maxActionsPerTick = maxActionsPerTick ?: DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK,
 				model = "",
 				seed = null,
-				inferenceTimeoutSeconds = inferenceTimeoutSeconds ?: KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS,
+				inferenceTimeoutSeconds = inferenceTimeoutSeconds ?: RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS,
 				promptVariant = "",
 				// The breaker knobs have no grid axis, so the rule-based arm records the same
 				// file-tier values the live recording path copies from the forked child's own

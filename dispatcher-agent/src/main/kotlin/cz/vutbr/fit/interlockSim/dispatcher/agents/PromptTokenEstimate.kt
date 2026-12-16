@@ -10,7 +10,11 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 /**
- * Tokenizer-free estimate of how many tokens a prompt text costs the dispatcher model (Issue #1155).
+ * Tokenizer-free estimate of how many tokens a prompt text costs the dispatcher model (Issue #1155) — the
+ * **uncalibrated fallback** (Issue #1633). A prompt budget never reads it alone: `PromptBudget.tokensOf` multiplies it
+ * by the model profile's calibration factor (`promptTokenFactor`, measured on `prompt_eval_count`, #1637). Read raw
+ * only by `PromptBudget` and by the ADR's fixed tool-result caps (`CommandOutcomeText`); `ModelConstantsTripwireTest`
+ * pins that.
  *
  * The JVM has no `qwen2.5` tokenizer, and the prompt budget must hold without a live Ollama, so this
  * counts the pieces the Qwen2.5 pre-tokenizer splits a text into: a run of letters, a single digit

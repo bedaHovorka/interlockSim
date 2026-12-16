@@ -11,12 +11,9 @@ package cz.vutbr.fit.interlockSim.dispatcher.executor
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherDefaultsResource
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
-import io.github.oshai.kotlinlogging.KotlinLogging
 import java.time.Duration
-
-private val logger = KotlinLogging.logger {}
 
 /**
  * Configuration for the Ollama LLM executor.
@@ -38,11 +35,17 @@ private val logger = KotlinLogging.logger {}
  *
  * @property ollamaEndpoint HTTP endpoint of local Ollama instance (default: `http://localhost:11434`,
  *   overridable via the `OLLAMA_BASE_URL` environment variable — see [default])
+ * **No model-dependent code constant (Issue #1633).** The defaults of [modelName], [temperature],
+ * [contextWindowTokens], [think], [maxAgentIterations] and [inferenceTimeout] are the values of the default model
+ * profile ([DispatcherModelProfiles.defaultProfile], named by `defaultProfile` in `dispatcher-defaults.properties`),
+ * never code constants: a new model needs a profile, not a code change. A production run reads none of these
+ * defaults either: its config is [forProfile] of its resolved profile.
+ *
  * @property modelName Ollama model tag, e.g. "qwen2.5:7b-instruct" (per GOAL_10_SP3_1_LLM_MODEL_EVALUATION.md).
- *   [default]'s code-fallback constant is [DEFAULT_MODEL_NAME]; see [default] for how the tag names the model
- *   profile (`-D` model > committed `model` > this constant, Issue #834, SP2c.11; the profile on top, #1587).
- * @property temperature Model sampling temperature (0.0–1.0, default 0.28; see [default]: the #834 committed-file
- *   tier is deleted, an LLM run's is its model profile's, with the `-D` of the profile's override, #1587).
+ *   Defaults to the default profile's tag; see [default] for how the tag names the model profile
+ *   (`-D` model > the default profile's tag, Issue #1633; the profile on top, #1587).
+ * @property temperature Model sampling temperature (0.0–1.0; the default profile's 0.28; an LLM run's is its model
+ *   profile's, with the `-D` of the profile's override, #1587).
  *   Chosen after a live
  *   incident where the LLM hallucinated a nonexistent endpoint name (`"kA"`/`"kB"`) instead of
  *   copying one from its system prompt's topology. Per `docs/GOAL_10_SP3_1_LLM_MODEL_EVALUATION.md`
@@ -58,7 +61,8 @@ private val logger = KotlinLogging.logger {}
  * @property topP Nucleus sampling parameter (0.0–1.0, default 0.9)
  * @property maxTokens Maximum tokens in response (default 1024). Has no effect under Koog 1.1.1; the
  *   dispatcher's output cap is `PARAMETER num_predict` in a derived tag's Modelfile (Issue #1342)
- * @property inferenceTimeout Maximum wall-clock time for inference (default 30 seconds per #532 latency constraint)
+ * @property inferenceTimeout Maximum wall-clock time for inference (the default profile's 30 seconds, per the #532
+ *   latency constraint)
  * @property retryAttempts Number of retries on transient failure (default 3)
  * @property maxAgentIterations Maximum number of LLM/tool round-trips [ai.koog.agents.core.agent.AIAgent]
  *   performs within a single [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent.decideAsync]
@@ -81,7 +85,8 @@ private val logger = KotlinLogging.logger {}
  *   asserts no `AIAgentMaxNumberOfIterationsReachedException` on a multi-tool happy-path cycle at
  *   this value.
  * @property contextWindowTokens Fixed Ollama context window (`num_ctx`) requested for every prompt,
- *   via [ai.koog.prompt.executor.ollama.client.ContextWindowStrategy.Fixed] (default 16,384).
+ *   via [ai.koog.prompt.executor.ollama.client.ContextWindowStrategy.Fixed] (the profile's `numCtx`; the default
+ *   profile's is 16,384).
  *   Koog's own default strategy ([ai.koog.prompt.executor.ollama.client.ContextWindowStrategy.None])
  *   never sends `num_ctx` at all, which makes Ollama fall back to a hard 2048-token window — too
  *   small to hold the static station topology SP2b.8 loads into the system prompt once at agent
@@ -123,16 +128,16 @@ private val logger = KotlinLogging.logger {}
  */
 data class OllamaExecutorConfig(
 	val ollamaEndpoint: String = DEFAULT_OLLAMA_ENDPOINT,
-	val modelName: String = DEFAULT_MODEL_NAME,
-	val temperature: Float = DEFAULT_TEMPERATURE,
+	val modelName: String = defaultProfile.tag,
+	val temperature: Float = defaultProfile.temperature,
 	val topP: Float = DEFAULT_TOP_P,
 	val maxTokens: Int = DEFAULT_MAX_TOKENS,
-	val inferenceTimeout: Duration = DEFAULT_INFERENCE_TIMEOUT,
+	val inferenceTimeout: Duration = Duration.ofSeconds(defaultProfile.inferenceTimeoutSeconds),
 	val retryAttempts: Int = DEFAULT_RETRY_ATTEMPTS,
-	val maxAgentIterations: Int = DEFAULT_MAX_AGENT_ITERATIONS,
-	val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
-	val think: Boolean? = null,
-	val toolMode: ToolMode = ToolMode.INLINED_TOOL_CALLS
+	val maxAgentIterations: Int = defaultProfile.maxAgentIterations,
+	val contextWindowTokens: Long = defaultProfile.numCtx,
+	val think: Boolean? = defaultProfile.think,
+	val toolMode: ToolMode = defaultProfile.toolMode
 ) {
 	/**
 	 * This configuration with the model-dependent values of the declared model [profile] (Issue #1587): the derived
@@ -153,17 +158,17 @@ data class OllamaExecutorConfig(
 	companion object {
 		private const val OLLAMA_BASE_URL_ENV_VAR = "OLLAMA_BASE_URL"
 		private const val DEFAULT_OLLAMA_ENDPOINT = "http://localhost:11434"
-		private const val DEFAULT_MODEL_NAME = "qwen2.5:7b-instruct"
-		private const val DEFAULT_TEMPERATURE = 0.28f
 		private const val DEFAULT_TOP_P = 0.9f
 		private const val DEFAULT_MAX_TOKENS = 1024
-		private val DEFAULT_INFERENCE_TIMEOUT = Duration.ofSeconds(30)
 		private const val DEFAULT_RETRY_ATTEMPTS = 3
-		private const val DEFAULT_MAX_AGENT_ITERATIONS = 20
 
-		// Right-sized from 32,768 to 16,384 — see contextWindowTokens KDoc for the measured
-		// latency/memory rationale and why 8,192 was rejected in favor of this value.
-		private const val DEFAULT_CONTEXT_WINDOW_TOKENS = 16_384L
+		/**
+		 * The default model profile of the shipped files (Issue #1633): the source of every model-dependent default
+		 * of this class. Its `numCtx` of 16,384 was right-sized from 32,768 — see the `contextWindowTokens` KDoc for
+		 * the measured latency/memory rationale and why 8,192 was rejected.
+		 */
+		private val defaultProfile: DispatcherModelProfile
+			get() = DispatcherModelProfiles.shipped.defaultProfile()
 
 		/**
 		 * Create a production config with defaults (singleton).
@@ -181,71 +186,51 @@ data class OllamaExecutorConfig(
 		 * or a [fileProperties] key: it is machine configuration (which host has Ollama), not a
 		 * tunable dispatcher default.
 		 *
-		 * [modelName][OllamaExecutorConfig.modelName] still resolves from [fileProperties], the committed `model` of
-		 * [DispatcherDefaultsResource] — the tag that picks the model profile of the run ([DispatcherAgentModule]
-		 * hands it to [DispatcherModelProfiles.resolve] as `defaultModel`, and the profile's derived tag becomes the
-		 * executor's model name through [forProfile]). The `-D` model override reaches the values the same way, as the
-		 * profile's overrides.
-		 *
-		 * [temperature][OllamaExecutorConfig.temperature] no longer resolves from the committed file since Issue
-		 * #1587: the file carries no temperature (the `DispatcherDefaultsResourceTest` lock pins it), an LLM run's
-		 * temperature is its declared model profile's, and a `-D` temperature reaches that profile's values through
-		 * its overrides ([DispatcherModelProfiles.OVERRIDABLE_KEYS]). The file tier that remains is
-		 * [resolveTemperature] — test-only (the injectable-seam tier of the #834 round: a shipped file with no
-		 * temperature makes it the code constant), never a second source of a run's temperature.
+		 * [modelName][OllamaExecutorConfig.modelName] is the tag of the default profile that [fileProperties] names
+		 * (`defaultProfile` of [DispatcherDefaultsResource], Issue #1633) — the tag that picks the model profile of the
+		 * run ([DispatcherAgentModule] hands it to [DispatcherModelProfiles.resolve] as `defaultModel`, and the
+		 * profile's derived tag becomes the executor's model name through [forProfile]). The `-D` model and profile
+		 * flags keep their precedence there. The other model-dependent values are that default profile's.
 		 *
 		 * @param env Environment variables to read the [ollamaEndpoint] override from; defaults to
 		 *   the real process environment. Exposed as a parameter so tests can inject a fake map
 		 *   instead of mutating real environment variables.
-		 * @param fileProperties Committed-resource lookup for [modelName], defaulting
+		 * @param fileProperties Committed-resource lookup for the default profile id, defaulting
 		 *   to [DispatcherDefaultsResource.shipped]. Injectable so tests can pin the file tier
-		 *   without depending on the real classpath resource's contents; temperature left
-		 *   the committed file in Issue #1587 and is [resolveTemperature]'s test-only tier since then.
+		 *   without depending on the real classpath resource's contents.
+		 * @throws IllegalStateException when [fileProperties] names no default profile, or an unknown one
 		 */
 		fun default(
 			env: Map<String, String> = System.getenv(),
 			fileProperties: (String) -> String? = { key -> DispatcherDefaultsResource.shipped.lookup(key) }
-		): OllamaExecutorConfig =
-			OllamaExecutorConfig(
+		): OllamaExecutorConfig {
+			val profile = DispatcherModelProfiles.shipped.defaultProfile(fileProperties)
+			return OllamaExecutorConfig(
 				ollamaEndpoint = env[OLLAMA_BASE_URL_ENV_VAR]?.takeIf { it.isNotBlank() } ?: DEFAULT_OLLAMA_ENDPOINT,
-				modelName = resolveModelName(fileProperties),
-				temperature = resolveTemperature(fileProperties)
+				modelName = profile.tag,
+				temperature = profile.temperature,
+				inferenceTimeout = Duration.ofSeconds(profile.inferenceTimeoutSeconds),
+				maxAgentIterations = profile.maxAgentIterations,
+				contextWindowTokens = profile.numCtx,
+				think = profile.think
 			)
-
-		/** File-tier resolution for [OllamaExecutorConfig.modelName]; see [default]'s KDoc. */
-		private fun resolveModelName(fileProperties: (String) -> String?): String =
-			fileProperties(DispatcherRunConfig.PROP_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL_NAME
-
-		/**
-		 * File-tier resolution for [OllamaExecutorConfig.temperature]; see [default]'s KDoc — since Issue #1587 a
-		 * test-only tier of a deleted file setting: the shipped file carries no temperature, an LLM run's is its
-		 * model profile's, and this exists for [default]'s injectable-seam tests. A present-but-unparseable value is
-		 * still a WARN plus [DEFAULT_TEMPERATURE], mirroring
-		 * [DispatcherRunConfig]'s "log and fall back, never fail the run" policy for a bad `-D`
-		 * value.
-		 */
-		private fun resolveTemperature(fileProperties: (String) -> String?): Float {
-			val raw =
-				fileProperties(DispatcherRunConfig.PROP_TEMPERATURE)?.takeIf { it.isNotBlank() }
-					?: return DEFAULT_TEMPERATURE
-			return raw.toFloatOrNull() ?: run {
-				logger.warn {
-					"Ignoring unparseable ${DispatcherRunConfig.PROP_TEMPERATURE}='$raw' in " +
-						"dispatcher-defaults.properties; using $DEFAULT_TEMPERATURE"
-				}
-				DEFAULT_TEMPERATURE
-			}
 		}
 
 		/**
-		 * Create a test config for local Ollama testing (@Tag("ollama-test")).
+		 * The config of the `ollama-test` classes (@Tag("ollama-test")): the profile one property names
+		 * (`-Dinterlocksim.dispatcher.profile=<id>`, forwarded to the test JVM only when set; unset: the default
+		 * profile), resolved as a run resolves it, so the acceptance test of Order 10 runs on two models with no code
+		 * change (Issue #1633). The endpoint is [default]'s.
 		 *
-		 * Reduces inference timeout to 10s for faster test feedback, keeps other defaults.
+		 * The inference timeout is the profile's: the old fixed 10 s for faster feedback was a model-dependent code
+		 * constant (a thinking model needs minutes per request).
+		 *
+		 * @param properties the system-property lookup, defaulting to [System.getProperty]
 		 */
-		fun forLocalTesting(): OllamaExecutorConfig =
-			OllamaExecutorConfig(
-				inferenceTimeout = Duration.ofSeconds(10)
-			)
+		fun forLocalTesting(properties: (String) -> String? = System::getProperty): OllamaExecutorConfig {
+			val base = default()
+			return base.forProfile(DispatcherModelProfiles.shipped.resolve(base.modelName, properties))
+		}
 
 		/**
 		 * Build the shared warning text for a setting that Koog 1.1.1 accepts but never forwards
@@ -259,26 +244,6 @@ data class OllamaExecutorConfig(
 			"$settingName=$value has no effect under Koog 1.1.1 — OllamaClient.execute() does not " +
 				"forward it to Ollama. The value is retained for forward compatibility (a future Koog " +
 				"release or an LLMParams.additionalProperties escape hatch may pick it up)."
-	}
-
-	/**
-	 * Validate that this config specifies a tool-capable model.
-	 *
-	 * Rejects bare model tags that predate native function-calling (e.g. "mistral", "llama2").
-	 * Accepted tags include version-pinned models like "qwen2.5:7b-instruct", "llama3.1:8b", etc.
-	 * per GOAL_10_SP3_1_LLM_MODEL_EVALUATION.md §3.
-	 *
-	 * Enforced at runtime when the Ollama client is lazily initialized in [OllamaSimpleExecutor].
-	 *
-	 * @throws IllegalArgumentException if modelName is not tool-capable
-	 */
-	fun validateToolCapableModel() {
-		val toolIncapable = setOf("mistral", "llama2")
-		require(modelName !in toolIncapable) {
-			"Model '$modelName' does not support tool calling (function calling). " +
-				"Use version-specific tag like 'mistral:7b-instruct-v0.3' or " +
-				"'llama3.1:8b' per GOAL_10_SP3_1_LLM_MODEL_EVALUATION.md"
-		}
 	}
 
 	/**

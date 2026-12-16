@@ -182,6 +182,13 @@ val integrationTest by tasks.registering(Test::class) {
     jvmArgs("-ea")
     maxParallelForks = 1
 
+    // Issue #1633: the ollama-test classes read their model from one property, the profile id of
+    // dispatcher-model-profiles.properties (OllamaExecutorConfig.forLocalTesting). A test JVM does not
+    // inherit -D, so it is forwarded only when set; unset, the default profile runs.
+    providers.systemProperty("interlocksim.dispatcher.profile").orNull?.let {
+        systemProperty("interlocksim.dispatcher.profile", it)
+    }
+
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

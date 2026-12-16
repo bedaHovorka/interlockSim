@@ -82,9 +82,13 @@ class PromptStaticPartsBudgetTest : DispatcherKoinTestBase() {
 			val factory = factory(profile, agentService, promptTokenFactor)
 			val parts = factory.staticPartsOf(context)
 			runBlocking { factory.createAgent(context) }
+			// Issue #1633: the route lines (ROUTES) sit inside the STATION TOPOLOGY, before the closing line of a cut
+			// route block, which counts under STATION_TOPOLOGY.
+			val topology = parts.getValue(PromptPart.STATION_TOPOLOGY)
+			val cut = if (topology.endsWith(ROUTES_CLOSING_END)) topology.lastIndexOf("\n  (") else topology.length
 			assertThat(
-				parts.getValue(PromptPart.PROCEDURE) + "\n\n" + parts.getValue(PromptPart.STATION_TOPOLOGY) +
-					parts.getValue(PromptPart.WORKED_EXAMPLES),
+				parts.getValue(PromptPart.PROCEDURE) + "\n\n" + topology.substring(0, cut) +
+					parts.getValue(PromptPart.ROUTES) + topology.substring(cut) + parts.getValue(PromptPart.WORKED_EXAMPLES),
 				name = "the parts make up the system prompt"
 			).isEqualTo(agentService.capturedSystemPrompt)
 			parts
@@ -133,5 +137,10 @@ class PromptStaticPartsBudgetTest : DispatcherKoinTestBase() {
 				}
 			}
 		}
+	}
+
+	private companion object {
+		/** The end of the closing line of a cut V1 route block (`StationTopologySerializer.routeSection`). */
+		const val ROUTES_CLOSING_END = "NEXT SECTION line in the cycle message.)"
 	}
 }

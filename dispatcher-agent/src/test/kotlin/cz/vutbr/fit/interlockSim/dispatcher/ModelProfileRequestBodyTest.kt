@@ -134,6 +134,32 @@ class ModelProfileRequestBodyTest {
 		assertThat(body.getValue("messages").jsonArray.first()).isEqualTo(before.getValue("messages").jsonArray.first())
 	}
 
+	@Test
+	fun `a profile for an unknown model tag runs a scripted cycle with no code change`() {
+		// Issue #1633: a new model needs a profile, never a code change (no model-name list, no code default).
+		val fixture =
+			"""
+			acme-dispatch.tag=acme-dispatch:3b-test
+			acme-dispatch.derivedTag=acme-dispatch:3b-test
+			acme-dispatch.numCtx=32768
+			acme-dispatch.temperature=0.5
+			acme-dispatch.toolMode=INLINED_TOOL_CALLS
+			acme-dispatch.promptVariant=REVISED
+			acme-dispatch.inferenceTimeoutSeconds=45
+			acme-dispatch.maxAgentIterations=12
+			""".trimIndent()
+		val profiles = DispatcherModelProfiles.load(fixture.byteInputStream())
+		val profile = profiles.resolve(defaultModel = "acme-dispatch:3b-test", properties = { null })
+
+		val body = requestBodyOf(endpointConfig().forProfile(profile))
+
+		assertThat(body.getValue("model").jsonPrimitive.content).isEqualTo("acme-dispatch:3b-test")
+		val options = body.getValue("options").jsonObject
+		assertThat(options.getValue("temperature").jsonPrimitive.double).isEqualTo(0.5)
+		assertThat(options.getValue("num_ctx").jsonPrimitive.long).isEqualTo(32_768L)
+		assertThat(body.containsKey("think"), name = "think key").isFalse()
+	}
+
 	/** The body of the agent built the way `DefaultAgentService` built it before #1587 (Koog's `llmModel` overload). */
 	private fun requestBodyBeforeTheProfile(): JsonObject {
 		chatBodies.clear()
