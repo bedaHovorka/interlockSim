@@ -136,8 +136,7 @@ enum class RouteScope {
 
 	/**
 	 * `toEndpointName` is the train's final declared destination. This is the default: every
-	 * existing caller (the LLM's `request_route` tool, [ActionCandidateEnumerator][cz.vutbr.fit.interlockSim.dispatcher.agents.ActionCandidateEnumerator])
-	 * already targets the destination, so this preserves prior behavior unchanged.
+	 * existing caller (the LLM's `request_route` tool) already targets the destination, so this preserves prior behavior unchanged.
 	 */
 	EndToEnd
 }
