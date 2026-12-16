@@ -27,16 +27,26 @@ import java.util.Locale
  * ## Gate logic (A4)
  *
  * ```
- * runPassed  = completedNaturally && !terminalFallbackEngaged && c7Clean &&
+ * runPassed  = completedNaturally && !terminalFallbackEngaged && cleanTerm &&
  *              (arm == RULE_BASED || actionableTickRate >= MIN_ACTIONABLE_RATE) &&
  *              exitTermAcceptable
+ * cleanTerm  = if (commandSource in {LLM, SCRIPTED}) CleanRunRule.isClean else c7Clean
  * exitTermAcceptable = bar == null || trainsExited == null ||
  *              trainsExited - (wrongExits ?: 0) >= bar      // bar = ExitPassBars.barFor(example)
- * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { it.c7Clean }
+ * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { cleanTerm }
  * ```
  *
- * A **single** non-`c7Clean` run fails the whole arm even at 10/10 completions.
- * C7 is a deterministic-component correctness gate, not a majority vote.
+ * A **single** run that fails its clean term fails the whole arm even at 10/10 completions.
+ * The clean term is a correctness gate, not a majority vote.
+ *
+ * **The clean term (Issue #1619).** A run in the scope of [CleanRunRule] (its recorded
+ * [DispatcherRunSnapshot.commandSource] is [CommandSourceKind.LLM] or [CommandSourceKind.SCRIPTED]) is judged by
+ * that rule, so an `OPERATOR` action (a SEMI_AUTO approval) fails it: a clean run is autonomous. `c7Clean` does not
+ * see an `OPERATOR` action. A run outside the scope ([CommandSourceKind.RULE_BASED], [CommandSourceKind.NONE], or a
+ * file with no recorded source) keeps the `c7Clean` term, as the actionable-rate clause exempts the rule-based arm,
+ * so a control arm's verdict does not move (the #895 "10 / 0 FAIL" lesson). The scope reads the recorded source,
+ * never [commandSourceOrDerived], as [CleanRunRule] does. `c7Clean` is still written and shown in the report; no
+ * gate term reads it for a run in the rule's scope.
  *
  * The `actionableTickRate` threshold (Issue #927) was introduced to make the gate
  * *actionable-rate AND railway outcome*, after a measured run at `tickPeriodMs=20000` scored
@@ -71,6 +81,9 @@ class RunReportAggregator(
 	companion object {
 		/** The arms whose runs an LLM issues; a run of one counts only with an LLM command source (#1479). */
 		private val LLM_ARMS: Set<DispatcherArm> = setOf(DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON)
+
+		/** The command sources [CleanRunRule] judges; a run of another source keeps the `c7Clean` term (#1619). */
+		private val CLEAN_RUN_RULE_SCOPE: Set<CommandSourceKind> = setOf(CommandSourceKind.LLM, CommandSourceKind.SCRIPTED)
 
 		private val logger = KotlinLogging.logger {}
 
@@ -266,10 +279,11 @@ class RunReportAggregator(
 
 		val passingRuns = snapshots.count { runPassed(it) }
 		val allC7Clean = snapshots.all { it.c7Clean }
+		val allClean = snapshots.all(::cleanTermPassed)
 		val runCount = snapshots.size
 		// Issue #676: a run without a dispatcher measures no dispatcher, so its arm never passes.
 		val gatePassed =
-			arm.hasDispatcher && runCount >= MIN_RUN_COUNT && passingRuns >= MIN_PASSING_RUNS && allC7Clean
+			arm.hasDispatcher && runCount >= MIN_RUN_COUNT && passingRuns >= MIN_PASSING_RUNS && allClean
 
 		val llmSuccessRates = snapshots.map { it.llmSuccessRate }.sorted()
 		val actionableTickRates = snapshots.map { it.actionableTickRate }.sorted()
@@ -394,8 +408,8 @@ class RunReportAggregator(
 	// ── Gate predicate ────────────────────────────────────────────────────────
 
 	/**
-	 * Per-run pass predicate: the run completed naturally, the terminal fallback never engaged, no
-	 * C7 violation was observed, its decision rate cleared [MIN_ACTIONABLE_RATE] (Issue #927) and
+	 * Per-run pass predicate: the run completed naturally, the terminal fallback never engaged, its
+	 * clean term held ([cleanTermPassed], Issue #1619), its decision rate cleared [MIN_ACTIONABLE_RATE] (Issue #927) and
 	 * its railway moved at least its example's exit bar of trains out by their timetabled InOut
 	 * (Issue #895, per example since Issue #1315).
 	 *
@@ -423,9 +437,17 @@ class RunReportAggregator(
 	fun runPassed(snapshot: DispatcherRunSnapshot): Boolean =
 		snapshot.completedNaturally &&
 			!snapshot.terminalFallbackEngaged &&
-			snapshot.c7Clean &&
+			cleanTermPassed(snapshot) &&
 			actionableRateAcceptable(snapshot) &&
 			railwayOutcomeAcceptable(snapshot)
+
+	/**
+	 * The clean term of [runPassed] and of the arm gate (Issue #1619): [CleanRunRule] for a run whose recorded
+	 * command source is in the rule's scope ([CLEAN_RUN_RULE_SCOPE]), `c7Clean` for any other run. See the class
+	 * KDoc.
+	 */
+	fun cleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
+		if (snapshot.commandSource?.kind in CLEAN_RUN_RULE_SCOPE) CleanRunRule.isClean(snapshot) else snapshot.c7Clean
 
 	/** See [runPassed] for why the rule-based arm and the no-dispatcher arm are exempt. */
 	private fun actionableRateAcceptable(snapshot: DispatcherRunSnapshot): Boolean =

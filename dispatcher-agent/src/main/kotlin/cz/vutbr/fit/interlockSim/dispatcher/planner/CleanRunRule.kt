@@ -94,8 +94,10 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * run, and the conflict stays recorded in `RailwayOutcome.conflicts`; #1485 ruling R6).
  * When a C10 or C11 producer is added, its leaf adds its own [CountedAutomatic] row with a schema bump.
  *
- * `c7Clean` stays as it was (no `RULE_FALLBACK` and no `SAFETY_NET` action) for the existing gate; SP6
- * moves the gate to this rule.
+ * `c7Clean` stays as it was (no `RULE_FALLBACK` and no `SAFETY_NET` action) and is still written, for old readers and
+ * the report table, but it is deprecated: since Issue #1619 (SP6) the run and arm gate of [RunReportAggregator]
+ * judges a run in this rule's scope by this rule ([RunReportAggregator.cleanTermPassed]); a run outside the scope
+ * keeps the `c7Clean` term, so a control arm's verdict does not move.
  *
  * @since Issue #1476 (Goal 9B SP5.3)
  */
