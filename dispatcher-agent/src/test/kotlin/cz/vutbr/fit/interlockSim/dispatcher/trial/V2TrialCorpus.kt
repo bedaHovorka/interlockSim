@@ -163,7 +163,7 @@ object V2TrialCorpus {
 					override fun chat(turn: ChatTurn): String = model.value.chat(turn)
 				},
 				waitBoundSeconds,
-				track
+				track = track
 			)
 		run.onCycle = { tick, message ->
 			val snapshot = run.snapshot()

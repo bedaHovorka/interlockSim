@@ -14,6 +14,7 @@ import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.executor.ollama.client.ContextWindowStrategy
 import ai.koog.prompt.executor.ollama.client.OllamaClient
 import ai.koog.prompt.llm.LLMProvider
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
@@ -120,11 +121,15 @@ class OllamaSimpleExecutor(
 					baseUrl = config.ollamaEndpoint,
 					contextWindowStrategy = ContextWindowStrategy.Companion.Fixed(config.contextWindowTokens)
 				)
-			// Fold tool results into named, error-flagged user text before they reach the transport.
-			// They do reach the model without this, but Ollama's message DTO carries no tool_name and
-			// no is_error field, so the model cannot tell which of the four actuators answered or
-			// whether it was rejected. See ToolResultInliningPromptExecutor's KDoc.
-			ToolResultInliningPromptExecutor(MultiLLMPromptExecutor(LLMProvider.Ollama to client))
+			// Name each tool result and flag its error before it reaches the transport: Ollama's message DTO
+			// carries no tool_name and no is_error field, so without this the model cannot tell which of the
+			// actuators answered or whether it was rejected. The profile's tool mode picks the message that
+			// carries the text (Issue #1638): a user message (inlined) or a role=tool message (native).
+			val ollama = MultiLLMPromptExecutor(LLMProvider.Ollama to client)
+			when (config.toolMode) {
+				ToolMode.INLINED_TOOL_CALLS -> ToolResultInliningPromptExecutor(ollama)
+				ToolMode.NATIVE_TOOL_RESULTS -> NativeToolResultPromptExecutor(ollama)
+			}
 		}
 
 	/** Delegated accessor for [promptExecutorLazy]. */

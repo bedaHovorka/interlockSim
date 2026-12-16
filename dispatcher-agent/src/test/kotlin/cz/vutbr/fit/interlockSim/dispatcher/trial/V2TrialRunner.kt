@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -95,6 +96,7 @@ class ReplayRecord(
  */
 class V2TrialRunner(
 	private val waitBoundSeconds: Long = V2TrialRun.SCRIPTED_WAIT_BOUND_SECONDS,
+	private val toolMode: ToolMode = ToolMode.INLINED_TOOL_CALLS,
 	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it }
 ) {
 	/** One trial of [entry] with [model] answering the target cycle. */
@@ -189,7 +191,7 @@ class V2TrialRunner(
 					body: String
 				): String = model.other(path, body)
 			}
-		run = V2TrialRun(ceil(entry.simTime).toLong() + TAIL_SECONDS, backend, waitBoundSeconds, track)
+		run = V2TrialRun(ceil(entry.simTime).toLong() + TAIL_SECONDS, backend, waitBoundSeconds, toolMode, track)
 		run.onCycle = { tick, message ->
 			val canonical = names.canonical(message)
 			if (tick == entry.step) {

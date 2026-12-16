@@ -16,7 +16,12 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -81,11 +86,41 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		assertThat(replayed.defects()).isEmpty()
 	}
 
+	@Test
+	fun `in the native tool mode the result reaches the model as role tool and the judge reads the same calls`() {
+		val entry = corpus.first { it.targetTool == "set_route" }
+		val inlined = V2TrialRunner(track = { it.tracked() }).trial(entry, RefusedThenNextSection())
+		val backend = RefusedThenNextSection()
+
+		val native = V2TrialRunner(toolMode = ToolMode.NATIVE_TOOL_RESULTS, track = { it.tracked() }).trial(entry, backend)
+
+		assertThat(native.messageMatches, name = "rebuilt message").isTrue()
+		assertThat(native.calls).isEqualTo(inlined.calls)
+		assertThat(native.correctedAfterDenial).isEqualTo(true)
+		val lastRole =
+			Json
+				.parseToJsonElement(checkNotNull(backend.secondTurnBody) { "no second turn" })
+				.jsonObject
+				.getValue("messages")
+				.jsonArray
+				.last()
+				.jsonObject
+				.getValue("role")
+				.jsonPrimitive
+				.content
+		assertThat(lastRole).isEqualTo("tool")
+	}
+
 	/** A scripted model: a `set_route` of an unknown train, then the NEXT SECTION the message offers, then done. */
 	private class RefusedThenNextSection : ModelBackend {
 		private val ids = AtomicInteger()
 
+		/** The request body of the target cycle's second turn, the one that carries the refused call's result. */
+		@Volatile
+		var secondTurnBody: String? = null
+
 		override fun chat(turn: ChatTurn): String {
+			if (turn.turnInCycle == 1) secondTurnBody = turn.requestBody
 			val call =
 				when (turn.turnInCycle) {
 					0 -> CorpusScript.call("set_route", "train" to "Train #999999", "target" to "nowhere")
