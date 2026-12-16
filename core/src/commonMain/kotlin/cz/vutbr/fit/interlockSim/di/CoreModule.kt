@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.objects.paths.PathInfoBuilder
 import cz.vutbr.fit.interlockSim.pathfinding.AutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultAutomaticPathFindingService
 import cz.vutbr.fit.interlockSim.pathfinding.DefaultRouteFinder
+import cz.vutbr.fit.interlockSim.ports.TrainPlanHolder
 import cz.vutbr.fit.interlockSim.sim.DefaultSimulationProcessFactory
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionDetectionService
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
@@ -209,6 +210,10 @@ val navigationModule: Module =
 			// ExpiryClocks: scoped, ONE instance per simulation context (Issue #1484), never single. The reservation
 			// expiry reads it, the train-lifecycle port freezes and thaws it, the orphan sweeper reads it.
 			scoped<ExpiryClocks> { ExpiryClocks() }
+
+			// TrainPlanHolder: scoped, ONE per simulation context (Issue #1644), never single. Wiring installs the static
+			// train plan of a timetable run before run(); every other context reads the empty plan.
+			scoped<TrainPlanHolder> { TrainPlanHolder() }
 
 			// TrainNavigationService: scoped to this simulation context
 			// Registry is SHARED with PathReservationService (same scoped instance)

@@ -261,6 +261,13 @@ class ShuntingLoop(
 
 	/** The planned trains queued so far, in queue order (Issue #1590); written on the simulation thread. */
 	private val plannedEntryLog: MutableList<EnteredPlannedTrain> = mutableListOf()
+
+	/**
+	 * The timetable number of each planned train by its run-local name (Issue #1644), republished whole on the
+	 * simulation thread when the train is queued, before any snapshot names it; read from any thread.
+	 */
+	@kotlin.concurrent.Volatile
+	private var plannedTrainNumbers: Map<String, Int> = emptyMap()
 	private val innerTrackBlocks: MutableList<DynamicTrackBlock> = mutableListOf()
 
 	/** The station tracks by block, for the planned stops of planned trains (Issue #1590); filled in `init`. */
@@ -547,6 +554,9 @@ class ShuntingLoop(
 				train.plannedStop =
 					PlannedStop(entry.number, planned, entry.minimumDwellSeconds, entry.plannedDepartureSecond, stationTracks)
 			}
+			// The name -> number map is published before the entry, so a reader that pairs getPlannedEntryLog()
+			// with plannedTrainNumberOf is never halfway behind: the map never misses a queued train.
+			plannedTrainNumbers = plannedTrainNumbers + (train.name to entry.number)
 			plannedEntryLog +=
 				EnteredPlannedTrain(entry.number, train.name, train.timetableOriginName, train.timetableDestinationName, time())
 			placeTrain(train)
@@ -1228,6 +1238,13 @@ class ShuntingLoop(
 	 * for a loop without [PlannedArrivals]. Read it after the run or on the simulation thread.
 	 */
 	fun getPlannedEntryLog(): List<EnteredPlannedTrain> = plannedEntryLog.toList()
+
+	/**
+	 * The timetable number of the planned train named [trainName] (Issue #1644): the key of its static train plan row.
+	 * `null` for a name this loop never queued as a planned train, and for every train of a loop without
+	 * [PlannedArrivals]. Safe from any thread: a train's number is published before any snapshot names the train.
+	 */
+	fun plannedTrainNumberOf(trainName: String): Int? = plannedTrainNumbers[trainName]
 
 	fun getTrainsExited(): Int = trainsExitedCount
 

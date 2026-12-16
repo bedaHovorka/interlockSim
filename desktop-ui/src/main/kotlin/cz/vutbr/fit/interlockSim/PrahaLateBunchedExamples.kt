@@ -15,11 +15,13 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.timetable.LateAndBunched
 import cz.vutbr.fit.interlockSim.timetable.PlannedEntries
+import cz.vutbr.fit.interlockSim.timetable.trainPlanOf
 
 /**
  * The traffic of both late-and-bunched arms (Issue #1642; ruling of 2026-12-13, option B): the 16 trains of
  * [LateAndBunched.LEVEL] under [LateAndBunched] of [seed] ([PlannedEntries.ofLateAndBunched]), at the topology capacity
- * of the Station variant, with the level's longest planned dwell as the term of the idle bound. [LoopTraffic.seed] is
+ * of the Station variant, with the level's longest planned dwell as the term of the idle bound and the static plan of its
+ * rows ([trainPlanOf], Issue #1644; planned figures only, never the drawn lateness). [LoopTraffic.seed] is
  * the traffic seed the replay header records. The example name is what identifies this range (in the replay target
  * and the sweep key): the seed alone means the normal range on `prahaHlavniNadraziLevel16`.
  */
@@ -29,7 +31,8 @@ internal fun prahaLevel16LateBunchedTraffic(seed: Long): LoopTraffic =
 		seed = seed,
 		maxTrains = null,
 		plannedArrivals = PlannedArrivals { PlannedEntries.ofLateAndBunched(LateAndBunched(seed)) },
-		longestPlannedDwellSeconds = LateAndBunched.LEVEL.longestPlannedDwellSeconds
+		longestPlannedDwellSeconds = LateAndBunched.LEVEL.longestPlannedDwellSeconds,
+		trainPlan = trainPlanOf(LateAndBunched.LEVEL.trains)
 	)
 
 /** The late-and-bunched traffic of the command line [args]: the seed `args[3]` (default 0). */

@@ -12,7 +12,9 @@ package cz.vutbr.fit.interlockSim.sim
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotEqualTo
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
@@ -121,6 +123,37 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		assertThat(other.map { it.second }, name = "entry times of seed 4").isNotEqualTo(first.map { it.second })
 	}
 
+	/**
+	 * Issue #1644: the run-local name of each planned train finds its timetable number through the loop, for two seeds;
+	 * a name the loop never queued, and every name of a loop without a plan, finds none.
+	 */
+	@Test
+	fun eachQueuedPlannedTrainNameFindsItsTrainNumber() {
+		listOf(3L, 4L).forEach { seed ->
+			val loop =
+				runShuntingLoop(
+					newContext(),
+					END_TIME,
+					plannedArrivals =
+						PlannedArrivals {
+							PlannedEntries.of(
+								PrahaPeakTimetable.trains,
+								ArrivalDisturbance.Normal(seed)
+							)
+						},
+					wireDispatcher = { _, _ -> }
+				)
+			val log = loop.getPlannedEntryLog()
+
+			assertThat(log.size, name = "entered trains of seed $seed").isEqualTo(PrahaPeakTimetable.trains.size)
+			log.forEach { entered ->
+				assertThat(loop.plannedTrainNumberOf(entered.trainName), name = "number of ${entered.trainName}, seed $seed")
+					.isEqualTo(entered.number)
+			}
+			assertThat(loop.plannedTrainNumberOf("Train #0"), name = "a name never queued").isNull()
+		}
+	}
+
 	@Test
 	fun aLoopWithoutPlannedArrivalsKeepsTheRandomGenerator() {
 		val ctx = newContext()
@@ -130,6 +163,22 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 			ShuntingLoop(ctx, END_TIME, plannedArrivals = PlannedArrivals { emptyList() }).usesPlannedArrivals,
 			name = "loop with planned arrivals"
 		).isTrue()
+	}
+
+	/**
+	 * Issue #1644: on a real generator run the loop queues its trains through the generator, so every train name the
+	 * loop actually moved looks up nothing in the plan map (`TrainPlanHolder.rowOf` finds no row for any of them,
+	 * either — the holder reads the same map through the loop).
+	 */
+	@Test
+	fun aGeneratorRunMovesTrainsThePlanLookupNeverFinds() {
+		val loop = runShuntingLoop(newContext(), END_TIME, wireDispatcher = { _, _ -> })
+		val names = loop.getAllBlockTransitions().keys.toList()
+
+		assertThat(names, name = "trains the generator moved").isNotEmpty()
+		names.forEach { name ->
+			assertThat(loop.plannedTrainNumberOf(name), name = "plan row of $name").isNull()
+		}
 	}
 
 	@Test

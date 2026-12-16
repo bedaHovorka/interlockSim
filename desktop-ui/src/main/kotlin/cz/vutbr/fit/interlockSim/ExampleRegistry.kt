@@ -71,6 +71,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.TrainPlan
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
@@ -130,6 +131,7 @@ class ExampleRegistry {
 	 * opposite-side endpoint pair). [switchLegalPairsOnly] restricts the generated pairs to those
 	 * with a switch-legal route ([ShuntingLoop.switchLegalPairsOnly], Issue #1376). [plannedArrivals] replaces the
 	 * random generator with a timetable (Issue #1590), whose [longestPlannedDwellSeconds] enters the idle bound.
+	 * [trainPlan] is the static plan of that timetable (Issue #1644), installed at wiring ([installTrainPlan]).
 	 */
 	internal data class LoopTraffic(
 		val maxConcurrentTrains: Int?,
@@ -137,7 +139,8 @@ class ExampleRegistry {
 		val maxTrains: Int?,
 		val switchLegalPairsOnly: Boolean = false,
 		val plannedArrivals: PlannedArrivals? = null,
-		val longestPlannedDwellSeconds: Double = 0.0
+		val longestPlannedDwellSeconds: Double = 0.0,
+		val trainPlan: TrainPlan = TrainPlan.EMPTY
 	) {
 		/**
 		 * The seed of the loop's random generator: [seed], except with [plannedArrivals] (Issue #1590), where the
@@ -358,6 +361,7 @@ class ExampleRegistry {
 					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
 					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			wireDispatcherAgent(this, loop, NoOpSimulationController, barrierControlStep = true)
 			setMainProcess(loop)
 		}
@@ -406,6 +410,7 @@ class ExampleRegistry {
 					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
 					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			// SP4.2 (Issue #564): pace the agent loop with the GUI's real-time sync.
 			// The scoped DelegatingSimulationController is handed to the driver here;
 			// gui.SimulationController attaches the live SimulationRunner as its
@@ -755,6 +760,7 @@ class ExampleRegistry {
 					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
 					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			// Issue #873 (R8 resolution): KoogAgentPlanAdapter is async (isAsynchronous=true);
 			// ThrottlingSimulationController provides the required pacing for
 			// assertPlannerPacingCompatible without `:desktop-ui`.
@@ -875,6 +881,7 @@ class ExampleRegistry {
 					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
 					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			// SP2b.9 (Issue #566): KoogAgentPlanAdapter is async (isAsynchronous=true);
 			// DelegatingSimulationController provides the required pacing for
 			// assertPlannerPacingCompatible.
@@ -1492,6 +1499,7 @@ class ExampleRegistry {
 					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
 					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			wireDispatcherAgent(
 				this,
 				loop,

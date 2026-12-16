@@ -10,6 +10,7 @@ package cz.vutbr.fit.interlockSim.ports
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsExactlyInAnyOrder
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEmpty
 import assertk.assertions.isNotEmpty
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -180,6 +181,25 @@ class PlanningSnapshotValueTypeArchitectureTest {
 			.containsExactlyInAnyOrder(*EXPECTED_CONFLICT_VIEW_TYPES.toTypedArray())
 	}
 
+	/** The static train plan of Issue #1644 holds values only (#1467 §2). */
+	@Test
+	fun theTrainPlanReachesOnlyValueTypes() {
+		val walk = walk(TrainPlan::class)
+
+		assertThat(walk.violations, name = "non-value types in the train plan").isEmpty()
+		assertThat(walk.reached, name = "classes reachable from TrainPlan")
+			.containsExactlyInAnyOrder(TrainPlan::class, PlannedTrainReading::class)
+	}
+
+	/** Issue #1644: the train plan is never part of the per-tick snapshot. */
+	@Test
+	fun theDispatchLoopSnapshotDoesNotReachTheTrainPlan() {
+		val reached = walk(DispatchLoopSnapshot::class).reached
+
+		assertThat(reached, name = "reachable data classes").doesNotContain(TrainPlan::class)
+		assertThat(reached, name = "reachable data classes").doesNotContain(PlannedTrainReading::class)
+	}
+
 	/** Proves the sealed branch walks every subtype: a sealed reading with a live-block subtype. */
 	@Test
 	fun aSealedReadingWithALiveSubtypeIsRejected() {
@@ -278,7 +298,8 @@ class PlanningSnapshotValueTypeArchitectureTest {
 				SeparatorKind::class,
 				TrainMotionState::class,
 				ConflictType::class,
-				ModelStatus::class
+				ModelStatus::class,
+				PlannedTrainCategory::class // #1644, the category of a train plan row
 			)
 
 		val COLLECTION_CLASSES: Set<KClass<*>> = setOf(List::class, Set::class, Map::class)

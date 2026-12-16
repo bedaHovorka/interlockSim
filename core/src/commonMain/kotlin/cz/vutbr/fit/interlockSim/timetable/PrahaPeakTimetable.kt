@@ -101,6 +101,12 @@ object PrahaPeakTimetable {
 	/** South bypass InOut: no real counterpart, fictional; unused by this timetable. */
 	const val S_BYPASS: String = "S-Bypass"
 
+	/**
+	 * The station tracks without a platform (Issue #1644): `k9`, the bypass station track, is a `Station` platform-track
+	 * name but has no platform edge. The plan of `trainPlanOf` carries it; no train of this timetable plans it.
+	 */
+	val NO_PLATFORM_STATION_TRACKS: Set<String> = setOf("k9")
+
 	/** Train category as the public timetable states it. */
 	enum class Category {
 		/** Long-distance: Ex, EC. */
