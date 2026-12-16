@@ -1,0 +1,397 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher.acceptance
+
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
+import cz.vutbr.fit.interlockSim.dispatcher.trial.ChatTurn
+import cz.vutbr.fit.interlockSim.dispatcher.trial.CorpusEntry
+import cz.vutbr.fit.interlockSim.dispatcher.trial.ModelBackend
+import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
+import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialCorpus
+import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRun
+import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRunner
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/** The preflight of a profile failed (Issue #1631 item 1): no trial was run. */
+class AcceptancePreflightFailedException(
+	message: String
+) : RuntimeException(message)
+
+/** The tested tree: the commit and the sha256 of the jar the wired runs use (the result file records both). */
+@Serializable
+data class Provenance(
+	val commit: String,
+	val jarSha256: String
+)
+
+/** A model for one attempt of a trial or a run: its [ModelBackend] and the infrastructure failure it saw, if any. */
+interface AttemptModel : ModelBackend {
+	/** The transport error or HTTP failure of the attempt (R50), or `null`. */
+	val infraFailure: String?
+}
+
+/**
+ * The acceptance-test harness of #1631 (SP11.12): the code of the model acceptance test of #1445, run by Order 10 on
+ * two models with no code change (the model comes from the profile ids of the run file). Its stages write everything
+ * to [outRoot] (`build/acceptance/`), one folder per profile, and every stage resumes from what is there:
+ *
+ * 1. [preflight] (item 1) for every profile before the first trial; a failed line stops the run.
+ * 2. [trials] for L1, L2 and L3 (items 2 to 4) in the cells of the run plan, through the #1630 trial runner on the
+ *    committed corpora (`cervenyUjezdAI` and the Praha low-traffic corpus), judged by [AcceptanceRules].
+ * 3. [perf] (items 6 and 7): one lock-stepped `cervenyUjezdAI` run per cell whose every cycle the model answers.
+ * 4. [wired] (item 8): an `aiSweep` campaign grid per cell.
+ * 5. [writeResults]: one result file per model (`result.json` and `result.md`).
+ *
+ * R50 is applied mechanically ([InfraCause]): only an infrastructure failure is rerun, a model answer never is, and a
+ * set that needs more than [AcceptanceRules.MAX_RERUNS] reruns is void. The harness sets no sampling value: every
+ * value comes from the cell's profile (`AcceptanceNoSamplingValueTest`).
+ */
+class ModelAcceptanceHarness(
+	private val run: AcceptanceRunFile,
+	private val outRoot: File,
+	private val endpoint: String,
+	private val provenance: Provenance,
+	private val wiredRunner: WiredRunner,
+	private val commands: CommandRunner = ProcessCommandRunner,
+	private val source: ModelfileHashSource = OllamaModelfileHashSource(endpoint),
+	private val model: () -> AttemptModel = { ForwardingAttempt(endpoint) },
+	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it },
+	private val profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped,
+	private val log: (String) -> Unit = ::println
+) {
+	private val json =
+		Json {
+			prettyPrint = true
+			encodeDefaults = true
+		}
+
+	init {
+		run.check(profiles)
+		pinRunFile()
+		val plan = RunPlan.of(run, profiles)
+		outRoot.resolve(PLAN_FILE).writeText(json.encodeToString(RunPlan.serializer(), plan))
+		log(plan.render())
+	}
+
+	/** Item 1 for every profile; writes `<profile>/preflight.json`. */
+	fun preflight(): List<PreflightReport> {
+		val runTags = run.profiles.mapNotNull { profiles.byId(it)?.derivedTag }.toSet()
+		val reports =
+			run.profiles.map { id ->
+				val profile = checkNotNull(profiles.byId(id))
+				MachineStatePreflight(endpoint, source, commands).check(profile, runTags).also {
+					folderOf(id).resolve(PREFLIGHT_FILE).writeText(json.encodeToString(PreflightReport.serializer(), it))
+				}
+			}
+		reports.firstOrNull { !it.passed }?.let { failed ->
+			val line = failed.lines.first { !it.passed }
+			throw AcceptancePreflightFailedException(
+				"Acceptance preflight failed for '${failed.profile}' (${line.check}): ${line.output}; no trial was run"
+			)
+		}
+		return reports
+	}
+
+	/** Items 2 to 4 ([item]) in the cells of the run plan. */
+	fun trials(item: TrialItem) {
+		requirePreflightPassed()
+		val scope =
+			when (item) {
+				TrialItem.L1 -> run.items.l1
+				TrialItem.L2 -> run.items.l2
+				TrialItem.L3 -> run.items.l3
+			}
+		for (cell in run.cellsOf(scope)) {
+			for (example in run.corpora) {
+				val network = TrialNetwork.of(example)
+				val hashes = cellHashes(cell, network)
+				val corpus = V2TrialCorpus.load(network)
+				val sets =
+					when (item) {
+						TrialItem.L1 -> run.tools.map { tool -> tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool) }
+						TrialItem.L2 -> listOf(ALL_TOOLS to spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, run.trialsPerTool))
+						TrialItem.L3 -> listOf(ALL_TOOLS to spread(corpus, run.l3Cycles))
+					}
+				sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
+			}
+		}
+	}
+
+	private fun trialSet(
+		cell: AcceptanceCell,
+		item: TrialItem,
+		network: TrialNetwork,
+		tool: String,
+		entries: List<CorpusEntry>,
+		hashes: Map<Pair<Long, Long>, String>
+	) {
+		val ledger = TrialLedger(folderOf(cell.profile))
+		val prefix = setPrefix(cell, item, network.example, tool)
+		val profile = cell.profile(profiles)
+		val runner =
+			V2TrialRunner(
+				waitBoundSeconds = profile.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS,
+				toolMode = cell.toolMode,
+				track = track,
+				profile = profile,
+				network = network
+			)
+		entries.forEachIndexed { index, entry ->
+			val id = "$prefix$index-s${entry.seed}-t${entry.step}"
+			if (ledger.isDone(id)) return@forEachIndexed
+			val expected = hashes[entry.seed to entry.step] ?: entry.messageSha256
+			val seed = run.samplingSeeds[index % run.samplingSeeds.size]
+			while (true) {
+				if (ledger.reruns(prefix) > AcceptanceRules.MAX_RERUNS) {
+					log("Acceptance: set $prefix is void (more than ${AcceptanceRules.MAX_RERUNS} reruns)")
+					return
+				}
+				val attempt = model()
+				val record =
+					try {
+						runner.trial(entry, attempt, expected, injectDenial = item == TrialItem.L2, samplingSeed = seed)
+					} catch (e: IllegalStateException) {
+						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, e.message ?: e.toString()))
+						continue
+					}
+				val failure = attempt.infraFailure
+				when {
+					failure != null -> ledger.append(InfraEvent(id, InfraCause.TRANSPORT, failure))
+					!record.messageMatches -> {
+						val actual = record.stepMessage?.let(V2TrialCorpus::sha256)
+						ledger.append(InfraEvent(id, InfraCause.MESSAGE_MISMATCH, "expected $expected, rebuilt $actual"))
+						record.stepMessage?.let { folderOf(cell.profile).resolve("mismatch-${id.replace('/', '_')}.txt").writeText(it) }
+					}
+					else -> {
+						ledger.append(TrialOutcome.of(id, cell.id, item, record, expected))
+						return@forEachIndexed
+					}
+				}
+			}
+		}
+	}
+
+	/** Items 6 and 7: one lock-stepped `cervenyUjezdAI` run per cell whose every cycle the model answers. */
+	fun perf() {
+		requirePreflightPassed()
+		for (cell in run.cellsOf(run.items.perf)) {
+			val file = cellFolder(cell).resolve(PERF_FILE)
+			if (file.exists()) continue
+			val ledger = TrialLedger(folderOf(cell.profile))
+			val id = "${cell.id}/perf/"
+			while (ledger.reruns(id) <= AcceptanceRules.MAX_RERUNS) {
+				val attempt = model()
+				val cycles =
+					try {
+						perfRun(cell, attempt)
+					} catch (e: IllegalStateException) {
+						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, e.message ?: e.toString()))
+						continue
+					}
+				val failure = attempt.infraFailure
+				if (failure != null) {
+					ledger.append(InfraEvent(id, InfraCause.TRANSPORT, failure))
+				} else {
+					file.writeText(json.encodeToString(PERF_SERIALIZER, cycles))
+					break
+				}
+			}
+		}
+	}
+
+	private fun perfRun(
+		cell: AcceptanceCell,
+		attempt: AttemptModel
+	): List<List<OllamaCallFacts>> {
+		val profile = cell.profile(profiles)
+		val cycles = perfCyclesOf(run, cell)
+		val trialRun =
+			V2TrialRun(
+				cycles * CONTROL_STEP_SECONDS + V2TrialRunner.TAIL_SECONDS,
+				attempt,
+				profile.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS,
+				cell.toolMode,
+				track,
+				profile = profile,
+				network = TrialNetwork.CERVENY_UJEZD,
+				samplingSeed = run.samplingSeeds.first(),
+				trafficSeed = run.trafficSeeds.first()
+			)
+		trialRun.start()
+		val jsonPlan = cell.toolMode == ToolMode.JSON_PLAN
+		return trialRun.exchanges
+			.groupBy { it.turn.tick }
+			.toSortedMap()
+			.values
+			.take(cycles)
+			.map { cycle -> cycle.map { OllamaCallFacts.of(it, ToolSurface.V2.toolNames, contentLeaks = !jsonPlan) } }
+	}
+
+	/** Item 8: the `aiSweep` grid of each cell the run plan names. */
+	fun wired() {
+		requirePreflightPassed()
+		for (cell in run.cellsOf(run.items.wired)) {
+			val grid = WiredRuns.gridOf(run, cell)
+			val gridFile = cellFolder(cell).resolve(WIRED_GRID_FILE)
+			WiredRuns.write(grid, gridFile)
+			val exit = wiredRunner.run(gridFile, folderOf(cell.profile).resolve(WIRED_DIR))
+			log("Acceptance: aiSweep of ${cell.id} exited with $exit")
+		}
+	}
+
+	/** Writes one result file per model (`<profile>/result.json`, `<profile>/result.md`) from what the stages left. */
+	fun writeResults(): List<AcceptanceResult> =
+		run.profiles.map { id ->
+			val result = AcceptanceResult.assemble(run, id, folderOf(id), provenance, profiles)
+			folderOf(id).resolve(RESULT_JSON).writeText(json.encodeToString(AcceptanceResult.serializer(), result))
+			folderOf(id).resolve(RESULT_MD).writeText(result.markdown())
+			result
+		}
+
+	/** Every stage in order (the CI self-check runs the whole harness so). */
+	fun runAll(): List<AcceptanceResult> {
+		preflight()
+		TrialItem.entries.forEach(::trials)
+		perf()
+		wired()
+		return writeResults()
+	}
+
+	/**
+	 * The message hash of each corpus step for [cell] (the corpus is recorded with the default profile on V2; another
+	 * profile's warning lead or token factor changes the text), rebuilt offline with no model and written before the
+	 * cell's first trial (`<cell>/hashes-<example>.tsv`), then read back on resume.
+	 */
+	private fun cellHashes(
+		cell: AcceptanceCell,
+		network: TrialNetwork
+	): Map<Pair<Long, Long>, String> {
+		val file = cellFolder(cell).resolve("hashes-${network.example}.tsv")
+		if (!file.exists()) {
+			val profile = cell.profile(profiles).copy(toolMode = ToolMode.INLINED_TOOL_CALLS)
+			val cycles = V2TrialCorpus.rebuildAll(network, profile, track)
+			file.writeText(cycles.joinToString("\n") { "${it.seed}\t${it.tick}\t${V2TrialCorpus.sha256(it.canonicalMessage)}" })
+		}
+		return file
+			.readLines()
+			.filter { it.isNotBlank() }
+			.associate { line -> line.split('\t').let { (seed, tick, sha) -> (seed.toLong() to tick.toLong()) to sha } }
+	}
+
+	/** Copies the run file into [outRoot] at the first start; a resumed run with another file is refused. */
+	private fun pinRunFile() {
+		outRoot.mkdirs()
+		val pinned = outRoot.resolve(RUN_FILE)
+		val text = AcceptanceRunFile.json.encodeToString(AcceptanceRunFile.serializer(), run)
+		if (pinned.exists()) {
+			check(pinned.readText() == text) {
+				"The run file differs from the one pinned at the first start ($pinned): the grid and the seed list are " +
+					"not changed after an outcome is seen; use a new output folder"
+			}
+		} else {
+			pinned.writeText(text)
+		}
+	}
+
+	private fun requirePreflightPassed() {
+		run.profiles.forEach { id ->
+			val file = folderOf(id).resolve(PREFLIGHT_FILE)
+			check(file.exists()) { "No preflight for '$id' in $file; run the preflight first" }
+			val report = json.decodeFromString(PreflightReport.serializer(), file.readText())
+			if (!report.passed) throw AcceptancePreflightFailedException("The preflight of '$id' failed; no trial runs")
+		}
+	}
+
+	private fun folderOf(profile: String): File = outRoot.resolve(profile).apply { mkdirs() }
+
+	private fun cellFolder(cell: AcceptanceCell): File =
+		folderOf(cell.profile).resolve(cell.toolMode.name).apply {
+			mkdirs()
+		}
+
+	/** A [ForwardingModel] as one attempt. */
+	private class ForwardingAttempt(
+		endpoint: String
+	) : AttemptModel {
+		private val forwarding = ForwardingModel(endpoint)
+		override val infraFailure: String? get() = forwarding.infraFailure
+
+		override fun chat(turn: ChatTurn): String = forwarding.chat(turn)
+
+		override fun other(
+			path: String,
+			body: String
+		): String = forwarding.other(path, body)
+	}
+
+	companion object {
+		const val RUN_FILE: String = "run-file.json"
+		const val PLAN_FILE: String = "run-plan.json"
+		const val PREFLIGHT_FILE: String = "preflight.json"
+		const val PERF_FILE: String = "perf.json"
+		const val WIRED_GRID_FILE: String = "wired-grid.json"
+		const val WIRED_DIR: String = "wired"
+		const val RESULT_JSON: String = "result.json"
+		const val RESULT_MD: String = "result.md"
+
+		/** The set name of the L2 and L3 sets, which mix the tools' target messages. */
+		const val ALL_TOOLS: String = "all"
+
+		/** The L2 set's target messages: the route tools, whose cycles offer a correction after the denial. */
+		val ROUTE_TOOLS: Set<String> = setOf("set_route", "approve_train")
+
+		/** The lock-step's margin over the profile's inference timeout for a live cycle. */
+		const val LIVE_WAIT_MARGIN_SECONDS: Long = 120L
+		private const val CONTROL_STEP_SECONDS = 2L
+
+		val PERF_SERIALIZER = ListSerializer(ListSerializer(OllamaCallFacts.serializer()))
+
+		/**
+		 * The cycles of the item 6/7 run of [cell]: the run file's count, and in the JSON-plan mode (one call per cycle)
+		 * at least [AcceptanceRules.MIN_RUNAWAY_CALLS], so item 7 has its calls.
+		 */
+		fun perfCyclesOf(
+			run: AcceptanceRunFile,
+			cell: AcceptanceCell
+		): Int =
+			if (cell.toolMode ==
+				ToolMode.JSON_PLAN
+			) {
+				maxOf(run.perfCycles, AcceptanceRules.MIN_RUNAWAY_CALLS)
+			} else {
+				run.perfCycles
+			}
+
+		/** The trial-id prefix of one set. */
+		fun setPrefix(
+			cell: AcceptanceCell,
+			item: TrialItem,
+			corpus: String,
+			tool: String
+		): String = "${cell.id}/$item/$corpus/$tool/"
+
+		/** [n] entries evenly spread over [entries]. */
+		fun spread(
+			entries: List<CorpusEntry>,
+			n: Int
+		): List<CorpusEntry> {
+			val k = minOf(n, entries.size)
+			return (0 until k).map { entries[it * entries.size / k] }
+		}
+	}
+}

@@ -346,6 +346,60 @@ tasks.named("check") {
 }
 
 // ===========================================
+// modelAcceptance task (Issue #1631, SP11.12) — manual only, never in CI
+// ===========================================
+//
+// The model acceptance test of #1445 in one command: the preflight, L1-L3, the per-cell runs of items 6-7
+// and the wired aiSweep runs of item 8, then one result file per model under build/acceptance/<profile>/.
+// Needs a live Ollama with the run file's models. Resumable: re-invoke after an interrupt.
+//
+// Usage: ./gradlew :dispatcher-agent:modelAcceptance -PacceptanceRun=<run file> [-PacceptanceOut=<folder>]
+
+val modelAcceptance by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Run the model acceptance test of Issue #1631 on a live Ollama (manual only; -PacceptanceRun=<file>)"
+
+    useJUnitPlatform {
+        includeTags("ollama-test")
+    }
+    filter {
+        includeTestsMatching("cz.vutbr.fit.interlockSim.dispatcher.acceptance.Acceptance*LiveCheck")
+    }
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    // The wired runs of item 8 run the shaded jar's aiSweep.
+    dependsOn(":desktop-ui:shadowJar")
+    outputs.upToDateWhen { false }
+    jvmArgs("-ea")
+    maxParallelForks = 1
+    // The stages run in their @Order: preflight, L1, L2, L3, items 6-7, item 8, result.
+    systemProperty("junit.jupiter.testclass.order.default", "org.junit.jupiter.api.ClassOrderer\$OrderAnnotation")
+    val runFile = providers.gradleProperty("acceptanceRun")
+    val jar = rootProject.file("desktop-ui/build/libs/interlockSim.jar")
+    val out = providers.gradleProperty("acceptanceOut").map { file(it) }.orElse(rootProject.file("build/acceptance"))
+    val commit = providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText
+    doFirst {
+        require(runFile.isPresent) { "modelAcceptance needs -PacceptanceRun=<run file> (Issue #1631)" }
+        systemProperty("interlocksim.acceptance.runFile", file(runFile.get()).absolutePath)
+        systemProperty("interlocksim.acceptance.jar", jar.absolutePath)
+        systemProperty("interlocksim.acceptance.out", out.get().absolutePath)
+        systemProperty("interlocksim.acceptance.commit", commit.get().trim())
+    }
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStandardStreams = true
+    }
+    reports {
+        junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/modelAcceptance"))
+        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/modelAcceptance"))
+    }
+}
+
+// ===========================================
 // dispatcherReliabilityReport task (SP2c.23, Issue #846)
 // ===========================================
 //

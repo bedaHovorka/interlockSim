@@ -61,6 +61,26 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `the Praha low-traffic corpus loads with 20 entries per V2 tool and every message is rebuilt with its hash`() {
+		val praha = V2TrialCorpus.load(TrialNetwork.PRAHA_LOW_TRAFFIC)
+		val cycles =
+			V2TrialCorpus.rebuildAll(TrialNetwork.PRAHA_LOW_TRAFFIC) { it.tracked() }.associateBy {
+				it.seed to
+					it.tick
+			}
+
+		assertThat(praha.groupingBy { it.targetTool }.eachCount())
+			.isEqualTo(V2TrialCorpus.TOOLS.associateWith { V2TrialCorpus.PER_TOOL })
+		praha.forEach { entry ->
+			assertThat(entry.example).isEqualTo(TrialNetwork.PRAHA_LOW_TRAFFIC.example)
+			val cycle = cycles[entry.seed to entry.step]
+			assertThat(cycle, name = "cycle of $entry").isNotNull()
+			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
+			assertThat(entry.targetTool in cycle.legalTools, name = "${entry.targetTool} legal at ${entry.step}").isTrue()
+		}
+	}
+
+	@Test
 	fun `the judge reads a scripted reply and a replayed legal call reaches the drain once`() {
 		val entry = corpus.first { it.targetTool == "set_route" }
 		val runner = V2TrialRunner(track = { it.tracked() })
