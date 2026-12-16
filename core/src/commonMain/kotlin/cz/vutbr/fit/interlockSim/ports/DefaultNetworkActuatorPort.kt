@@ -270,6 +270,9 @@ class DefaultNetworkActuatorPort(
 	 * See [NetworkActuatorPort.renewRouteById]: the kernel counts the renewal on the route record
 	 * ([PathReservationService.renewRoute]), and the owner's clocks restart from now through the context's
 	 * [ExpiryClocks] unless a hold has them stopped. A malformed id renews nothing without reaching the kernel.
+	 * The floor writes both clocks at once; the [TailStallTracker] tail clock applies it lazily, at the next
+	 * expiry evaluation after the renewal (the seam restarts a pre-floor snapshot when it judges it), so the
+	 * tail expiry can land one evaluation step late.
 	 */
 	override fun renewRouteById(routeId: String): RouteRenewal {
 		require(routeId.isNotBlank()) { "routeId must be non-blank" }

@@ -32,6 +32,11 @@ import org.junit.jupiter.api.Test
  * no block of the train is outside a route. Checked after each kernel operation that adds or drops a route: commits,
  * a train passing a block, a chain release by id, a new commit after it, and the whole-holding expiry.
  *
+ * The measure reads the record endpoints, and [RouteStore.onBlockReleased] retires a block but keeps its route's
+ * `from`/`to`: after a partial tail expiry the endpoints can say more than the surviving blocks. Every scenario
+ * below removes whole routes, so the measure holds here; re-express it over the surviving blocks before a
+ * partial-expiry scenario relies on it (row (b) of #1589 or #1249).
+ *
  * On the two-switch line (`A - k1 - s1 - k2 - swX - k3 - s3 - k4 - swY - k5 - s5 - k6 - B`).
  */
 class TrainRoutesFormOneChainTest : ReservationExpiryTestBase() {

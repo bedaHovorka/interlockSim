@@ -101,7 +101,8 @@ internal class RouteStore {
 
 	/**
 	 * Count one renewal of the live route [id] (Issue #1589) and return it as a copy, or `null` when no live route
-	 * has that id. Nothing else of the record changes: not its blocks, its set second or its entered latch.
+	 * has that id. Nothing else of the record changes: not its blocks and not its set second; the returned copy
+	 * carries the entered latch as the read sees it now (`toHeldRoute` re-derives it, like `get` and `snapshot`).
 	 */
 	fun renew(id: Long): HeldRoute? {
 		val record = routes[id] ?: return null

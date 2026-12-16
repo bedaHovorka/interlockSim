@@ -1022,6 +1022,9 @@ All named tests belong to other leaves; this section adds no code.
     ruling on #1589, 2026-12-08). **Built (#1589 row (a)):** `NetworkActuatorPort.renewRouteById` counts one
     renewal on the route record (`HeldRoute.renewals`; the set second `HeldRoute.setAtSimTime` never changes)
     and restarts the owner's clocks through `ExpiryClocks.restart`, the seam a hold stops them through (#1484).
+    That seam restarts the tail-stall clock lazily: the floor is written at once and `TailStallTracker` applies it
+    at its next evaluation, so the tail expiry can land one evaluation step late (pinned per clock by
+    `RouteRenewalRestartsExpiryClocksTest`).
     A held owner's clocks stay stopped. The renewal changes no section, id, signal or switch. A train's live
     routes form one chain ahead of it (`TrainRoutesFormOneChainTest`), so the whole-holding restart hides no
     left-over route; only the translation of `renew_route` produces a low-level `RenewRoute`
