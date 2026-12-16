@@ -280,6 +280,9 @@ import kotlinx.serialization.Serializable
  *   [denialsByCode] is.
  * @property translationRefusalsByAuthor The same refusals by the author of the refused command, every [ActionAuthor]
  *   name present, in its order; an unattributed command has no key. `null` alike.
+ * @property operatorRejected The SEMI_AUTO rows the operator rejected, one per parent (Issue #1619): not a denial, so
+ *   in no refusal count; [CleanRunRule] counts a run with one not clean. `null` in files before schema 52 and in a
+ *   synthetic `TIMEOUT_ABORT` / `CRASH` snapshot.
  * @property denials One [DenialEvent] per refusal, in the recorded order; `null` exactly when [denialsByCode] is.
  * @property drainLagDnDistribution D − N of every drained routed command, in control steps: the step count (as a
  *   decimal string, ascending) to the number of commands (Issue #1482, ADR part 1 §3.2). Undrained commands have
@@ -409,6 +412,7 @@ data class DispatcherRunSnapshot(
 	val staleRefusalsByAuthor: Map<String, Long>? = null,
 	val translationRefusalsByCode: Map<String, Long>? = null,
 	val translationRefusalsByAuthor: Map<String, Long>? = null,
+	val operatorRejected: Long? = null,
 	val denials: List<DenialEvent>? = null,
 	val drainLagDnDistribution: Map<String, Long>? = null,
 	val drainLagDoDistribution: Map<String, Long>? = null,
@@ -721,9 +725,21 @@ data class DispatcherRunSnapshot(
 		 *   otherwise (every rule-based and native run). Nullable fields with defaults, so every version 1-50 file still
 		 *   decodes; a replay refuses a version 50 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 52 (Issue #1619; provisional, the join renumbers), the SEMI_AUTO row: added [operatorRejected],
+		 *   the rows the operator rejected, written for every run (0 without a SEMI_AUTO reject); the `OPERATOR` part
+		 *   of [staleRefusalsByAuthor] gains its producer (a row refused `STALE_SNAPSHOT`). A nullable field with a
+		 *   default, so every version 1-51 file still decodes; a replay refuses a version 51 recording (`ReplayHeader`,
+		 *   schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 51
+		const val CURRENT_SCHEMA_VERSION: Int = 52
+
+		/**
+		 * Schema version that introduced [operatorRejected] (Issue #1619). Pinned: [CleanRunRule] requires the key from
+		 * this schema on, so a file of an older schema without it is still judged.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED: Int = 52
 
 		/**
 		 * Schema version that introduced [queueDepthHighDistribution], [queueDepthLowDistribution] and

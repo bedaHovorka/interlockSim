@@ -133,6 +133,13 @@ queue, the translator, the held SEMI_AUTO row, the planning snapshot and the rou
 - A SEMI_AUTO row waits **already translated**, in a `:core` holder next to `SemiAutoApprovalGateway`
   (`sim/`, commonMain). It does not wait in the high-level hand-off. Approval moves the held low-level batch into
   the low-level queue.
+- *Amendment (Issue #1619, kotlin-tech-lead and traffic-simulation-expert rulings, 2026-12-16):* the holder is
+  `SemiAutoRowHolder` in package `command` (`:core` commonMain), in its own file next to `LowLevelCommandQueue`, not
+  in `sim/`; it replaces `SemiAutoApprovalGateway`. The routing thread gains one input, the operator's
+  `DispatcherModeState` (an operator flag, not simulation state): it reads the mode once per parent at post time and,
+  under SEMI_AUTO, holds the parent's translated commands as one row instead of posting them. The operator only marks
+  a row (Approve or Reject, on the EDT); the drain at D takes the approved rows and the rows past K, re-stamped with
+  author `OPERATOR`, and posts them for that drain. Inline arms hold rows through the same holder (O = N = D).
 
 **One commit point: the `:core` low-level queue replaces `ActuatorCommandQueue`.**
 - Today the cross-thread queue is `dispatcher.ActuatorCommandQueue` in `:dispatcher-agent`. #1478 adds the new

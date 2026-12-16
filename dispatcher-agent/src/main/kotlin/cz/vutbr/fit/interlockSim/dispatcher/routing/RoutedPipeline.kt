@@ -10,8 +10,10 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,7 +32,9 @@ class RoutingRun internal constructor(
 	routeTable: RouteTable,
 	private val handOff: RoutingHandOff,
 	hooks: RoutingThreadHooks,
-	onFailureBound: (Throwable) -> Unit = {}
+	onFailureBound: (Throwable) -> Unit = {},
+	semiAutoRows: SemiAutoRowHolder? = null,
+	modeState: DispatcherModeState? = null
 ) {
 	/** The parents of the routed commands. */
 	val ledger = RoutedCommandLedger()
@@ -43,7 +47,17 @@ class RoutingRun internal constructor(
 
 	/** The routing thread. */
 	val routingThread =
-		RoutingThread(handOff, snapshotSource, routeTable, queue, ledger, hooks, onFailureBound = onFailureBound)
+		RoutingThread(
+			handOff,
+			snapshotSource,
+			routeTable,
+			queue,
+			ledger,
+			hooks,
+			onFailureBound = onFailureBound,
+			semiAutoRows = semiAutoRows,
+			modeState = modeState
+		)
 
 	/**
 	 * Whether the run is over: set before its routing thread is stopped, never cleared. The simulation thread
@@ -141,7 +155,10 @@ class RoutedPipeline(
 	private val routeTable: RouteTable,
 	/** The high-level hand-off the dispatcher thread posts to. */
 	val handOff: RoutingHandOff = RoutingHandOff(),
-	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE
+	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE,
+	/** The context's SEMI_AUTO row holder (Issue #1619); `null` when the run has no operator mode. */
+	val semiAutoRows: SemiAutoRowHolder? = null,
+	private val modeState: DispatcherModeState? = null
 ) {
 	private val lock = Any()
 	private var started = false
@@ -172,7 +189,15 @@ class RoutedPipeline(
 
 	/** The routing state of the pipeline's one run (Issue #1585: one context runs once). */
 	val current: RoutingRun =
-		RoutingRun(snapshotSource, routeTable, handOff, hooks) { failure -> onFailureBound(failure) }
+		RoutingRun(
+			snapshotSource,
+			routeTable,
+			handOff,
+			hooks,
+			{ failure -> onFailureBound(failure) },
+			semiAutoRows,
+			modeState
+		)
 
 	/** The parents of the current run's routed commands. */
 	val ledger: RoutedCommandLedger get() = current.ledger

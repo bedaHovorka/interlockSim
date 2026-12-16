@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamFigures
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejection
 import cz.vutbr.fit.interlockSim.dispatcher.PacingFigures
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
@@ -251,6 +252,13 @@ class DefaultDispatcherRunRecorder(
 		concurrentEnumCounters(ActionAuthor.entries) { it.name }
 
 	private val unattributedApplies = AtomicLong(0L)
+
+	// Issue #1619: the SEMI_AUTO rows the operator rejected (one per parent).
+	private val operatorRejectedCount = AtomicLong(0L)
+
+	override fun onOperatorRejected(rejection: OperatorRejection) {
+		operatorRejectedCount.incrementAndGet()
+	}
 
 	// Issue #1476: the counted automatics without an action path, every row present.
 	private val countedAutomatics: ConcurrentHashMap<String, AtomicLong> =
@@ -832,6 +840,7 @@ class DefaultDispatcherRunRecorder(
 				ActionAuthor.entries.associate { author ->
 					author.name to atTranslation.count { it.outcome.authored.author == author }.toLong()
 				},
+			operatorRejected = operatorRejectedCount.get(),
 			denials = events
 		)
 	}

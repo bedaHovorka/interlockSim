@@ -16,11 +16,15 @@ import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.EmergencyChannel
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
+import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.commandExecutorWithoutContext
+import cz.vutbr.fit.interlockSim.command.rowSummary
+import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -84,7 +88,7 @@ import java.util.concurrent.atomic.AtomicLong
  * translator against the tick's published snapshot ([snapshotSource]), the low-level queue and its drain,
  * all inside this control step ([InlineCommandPipeline]), so O = N = D; the port calls are the
  * [NetworkCommandExecutor]'s. Each drained decision is its own one-command batch, so the mode gate, the
- * SEMI_AUTO approval and the apply-time cap check still run per decision, in drain order, as before.
+ * SEMI_AUTO row and the apply-time cap check still run per decision, in drain order, as before.
  * The table above names the port each command reaches. [DispatchDecision.SetSignalAspect] and
  * [DispatchDecision.SetSwitchPosition] have no command form and keep today's direct port call. A CI twin
  * hands its [HighLevelCommand]s in directly through [applyCommands], with no `ActuatorCommandQueue`.
@@ -107,14 +111,15 @@ import java.util.concurrent.atomic.AtomicLong
  * actuator ports:
  *
  * - [DispatcherMode.AUTO] — apply directly.
- * - [DispatcherMode.SEMI_AUTO] — forward to the wired approver callback and apply
- *   only if it returns `true`; if no approver is wired, drop with a warning.
+ * - [DispatcherMode.SEMI_AUTO] — hold it as a non-modal row in the wired [SemiAutoRowHolder] (Issue #1619); it
+ *   commits at the first drain after the operator approves it, with author `OPERATOR`, or is refused
+ *   `STALE_SNAPSHOT` past K; nothing waits. If no holder is wired, drop with a warning.
  * - [DispatcherMode.MANUAL] — drop every actuating decision (a debug line is logged) except an
  *   [ActionAuthor.OPERATOR] one: under MANUAL the operator may end any hold (owner ruling R36, #1484).
  *   [DispatchDecision.NoAction] is unaffected — it is a no-op regardless of mode.
  *
  * The high-level commands a caller hands in through [applyCommands] meet the MANUAL drop too (Issue #1483: a
- * hold arrives only as a command, never as a decision); their SEMI_AUTO row is #1440's.
+ * hold arrives only as a command, never as a decision); they hold no SEMI_AUTO row (Issue #1619: only a decision of the queue does).
  *
  * ## Wiring (before `context.run()`)
  *
@@ -233,13 +238,13 @@ class DispatchDecisionApplier(
 	 * When `null` (the default), the applier behaves as if the mode gate did not exist —
 	 * every drained decision is applied.  When non-null, the effective mode
 	 * ([DispatcherModeState.getEffectiveMode]) is consulted on every drained
-	 * decision and controls whether it is applied, forwarded to [semiAutoApprover] for
-	 * human approval, or dropped:
+	 * decision and controls whether it is applied, held as a SEMI_AUTO row in [semiAutoRows] for
+	 * the operator, or dropped:
 	 *
 	 * | Effective mode | Behaviour |
 	 * |---|---|
 	 * | [DispatcherMode.AUTO] | Apply directly. |
-	 * | [DispatcherMode.SEMI_AUTO] | Forward to [semiAutoApprover]; apply only if it returns `true`. If no approver is wired, the decision is dropped with a warning. |
+	 * | [DispatcherMode.SEMI_AUTO] | Hold it as a row in [semiAutoRows] (Issue #1619); it commits at the first drain after the operator's approval. If no holder is wired, the decision is dropped with a warning. |
 	 * | [DispatcherMode.MANUAL] | Drop the decision without invoking the actuator port; a debug line is logged. [DispatchDecision.NoAction] passes through as a no-op regardless of mode. |
 	 *
 	 * The mode is read once per decision via [DispatcherModeState.getEffectiveMode], so
@@ -247,20 +252,17 @@ class DispatchDecisionApplier(
 	 */
 	private val modeState: DispatcherModeState? = null,
 	/**
-	 * Approver callback consulted when the effective [DispatcherMode] is
-	 * [DispatcherMode.SEMI_AUTO].
-	 *
-	 * Called on the sim thread (same thread as [onControlStep]) with the pending
-	 * decision; must return `true` to apply the decision or `false` to drop it.  Wired to
-	 * the Goal 9 `ConflictResolutionPanel` propose-approve flow; `null` in headless
-	 * contexts, in which case every actuating decision is dropped with a warning while in
+	 * The context's SEMI_AUTO row holder (Issue #1619; ADR part 1 §4), consulted when the effective [DispatcherMode]
+	 * is [DispatcherMode.SEMI_AUTO]. An inline arm holds each actuating decision there as a row, translated at
+	 * O = N = D (ruling F2); the routed arm's rows were held by the routing thread at post time (ruling F1). At each
+	 * control step the drain takes the approved rows, which commit with author `OPERATOR`, the rows past K, refused
+	 * `STALE_SNAPSHOT` with that author, and the rejected rows ([operatorRejectionSink]). Nothing waits for the
+	 * operator. `null` in headless contexts: every actuating inline decision is then dropped with a warning while in
 	 * SEMI_AUTO mode.
-	 *
-	 * Implementations must be non-blocking (or at least short-lived) — the callback
-	 * runs inline on the kDisco simulation thread and stalling it stalls the whole
-	 * simulation.
 	 */
-	private val semiAutoApprover: ((DispatchDecision) -> Boolean)? = null,
+	private val semiAutoRows: SemiAutoRowHolder? = null,
+	/** Receives each parent the operator rejected in its SEMI_AUTO row (Issue #1619, ruling F4); `null` for none. */
+	private val operatorRejectionSink: OperatorRejectionSink? = null,
 	/**
 	 * Optional observer notified (on the kDisco simulation thread) for each applied,
 	 * non-[DispatchDecision.NoAction] decision.
@@ -316,7 +318,7 @@ class DispatchDecisionApplier(
 	 * owner ruling R44): an arm that can send a V2 command or a hold passes the table built at wiring
 	 * (`buildRouteTable`), a rule-based arm the empty table.
 	 */
-	routeTable: RouteTable,
+	private val routeTable: RouteTable,
 	/**
 	 * The tick's published planning snapshot, read on the simulation thread at the drain (Issue #1480):
 	 * `ShuntingLoop.latestDispatchLoopSnapshot` in production. Its tick is N = D of every command. The empty
@@ -374,6 +376,12 @@ class DispatchDecisionApplier(
 			// when the operator has switched to MANUAL before its drain.
 			emergency = commandExecution?.emergencyQueue?.let { EmergencyChannel(it, ::executeRoutedEmergency) }
 		)
+
+	/** The simulation thread's side of the SEMI_AUTO rows (Issue #1619); `null` without a holder. */
+	private val rowDrain: SemiAutoRowDrain? = semiAutoRows?.let { SemiAutoRowDrain(it, operatorRejectionSink) }
+
+	/** The held batch of the inline SEMI_AUTO row being carried out (Issue #1619); [commit] posts it. */
+	private var heldRowBatch: LowLevelBatch? = null
 
 	/**
 	 * The drain of the routed low-level queue of the run it was built for (Issue #1481): rebuilt when [routed]
@@ -575,6 +583,8 @@ class DispatchDecisionApplier(
 		// Issue #1484: the emergency channel is drained at every control step, first. The routed arm's drain takes it
 		// with its batches; every other arm drains it here (a no-op when nothing is posted).
 		if (routed == null) pipeline.drainEmergency(snapshotSource().tick)
+		// Issue #1619: the SEMI_AUTO rows the operator decided on, and the ones past K, before the queues.
+		rowDrain?.drainAt(snapshotSource().tick, routed?.current?.takeUnless { it.closed }, heldRowActions)
 		val decisions = queue.drain()
 		if (decisions.isNotEmpty()) {
 			logger.debug { "onControlStep: applying ${decisions.size} pending decision(s)" }
@@ -582,6 +592,7 @@ class DispatchDecisionApplier(
 				// Look up the CommandId and tick index assigned at post time. Evicts the
 				// entry so the map doesn't grow unboundedly.
 				val correlation = correlationMap?.correlate(decision)
+				if (holdsRow(decision, correlation)) continue
 				if (shouldApply(decision, correlation?.author)) applyOne(decision, correlation)
 			}
 		}
@@ -592,6 +603,69 @@ class DispatchDecisionApplier(
 		if (run.closed) return
 		drainRouted(routedDrainOf(run))
 	}
+
+	/**
+	 * Whether [decision] of an inline arm waits as a SEMI_AUTO row (Issue #1619, ruling F2): in SEMI_AUTO with a holder
+	 * wired, an actuating decision that is not the operator's own is translated now (O = N = D) and held. A decision
+	 * the translator refuses, or one that gives an emergency command (ruling E: the emergency channel never waits for
+	 * approval), is not held and takes the per-decision path. A decision with no command form has no row; it is
+	 * dropped with a warning.
+	 */
+	private fun holdsRow(
+		decision: DispatchDecision,
+		correlation: CommandCorrelationMap.CommandAndTick?
+	): Boolean {
+		val drain = rowDrain ?: return false
+		if (decision is DispatchDecision.NoAction || correlation?.author == ActionAuthor.OPERATOR) return false
+		if (modeState?.getEffectiveMode() != DispatcherMode.SEMI_AUTO) return false
+		val command =
+			decision.toHighLevelCommand() ?: run {
+				logger.warn { "Dropping ${decision::class.simpleName} under SEMI_AUTO: it has no command form for a row" }
+				return true
+			}
+		val translation =
+			CommandTranslator.translate(
+				snapshotSource(),
+				routeTable,
+				listOf(command),
+				correlation?.author,
+				cycleId = correlation?.tickIndex ?: 0L
+			)
+		if (translation.refusals.isNotEmpty() || translation.emergency.isNotEmpty() || translation.batch.commands.isEmpty()) {
+			return false
+		}
+		drain.holdInline(decision, correlation, translation.batch, command.rowSummary())
+		return true
+	}
+
+	/** What the row drain does with a due inline row (Issue #1619). */
+	private val heldRowActions =
+		object : SemiAutoRowDrain.InlineActions {
+			override fun commitHeld(
+				row: SemiAutoRowDrain.InlineRow,
+				batch: LowLevelBatch,
+				correlation: CommandCorrelationMap.CommandAndTick
+			): Denial? {
+				heldRowBatch = batch
+				try {
+					return applyOne(row.decision, correlation)
+				} finally {
+					heldRowBatch = null
+				}
+			}
+
+			override fun reportStale(
+				row: SemiAutoRowDrain.InlineRow,
+				correlation: CommandCorrelationMap.CommandAndTick,
+				denial: Denial.Stale
+			) {
+				val decision = row.decision
+				publishOutcome(correlation) {
+					AppliedOutcome.Stale(decision.commandTypeName(), decision.extractTrainId(), denial, it.id, it.tickIndex)
+				}
+				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial)
+			}
+		}
 
 	/** The drain of [run], built once per run (Issue #1481). */
 	private fun routedDrainOf(run: RoutingRun): RoutedDrain {
@@ -638,6 +712,7 @@ class DispatchDecisionApplier(
 			reportRoutedRefusal(refusal.parent, refusal.denial, RefusalPoint.TRANSLATION)
 		}
 		routedDrain.drain.drainAt(snapshotSource().tick) { commit ->
+			rowDrain?.noteCommit(commit)
 			if (commit.isEmergency) {
 				// Issue #1484: posted straight to the emergency queue, with no routed parent decision.
 				run.stamps.record(commit)
@@ -658,6 +733,7 @@ class DispatchDecisionApplier(
 			}
 		}
 		parentTally.unfinished().forEach { report -> reportParent(run, report) }
+		rowDrain?.settleRouted()
 	}
 
 	/** The refusal of a routed command the drain did not hand to [executeRouted] (stale, or a held replacement). */
@@ -737,7 +813,7 @@ class DispatchDecisionApplier(
 		try {
 			if (decision == null) {
 				applyRoutedCommand(parent, inFlight)
-			} else if (shouldApply(decision, parent.correlation.author)) {
+			} else if (shouldApply(decision, parent.correlation.author, routed = true)) {
 				applyOne(decision, parent.correlation)
 			} else {
 				inFlight.notCarried = CommitResult.NotCarried(gateDenial(parent))
@@ -781,8 +857,9 @@ class DispatchDecisionApplier(
 
 	/**
 	 * The mode gate of a routed V2 command (Issue #1588): AUTO carries it out; MANUAL drops it by
-	 * [ManualModeAuthority]'s author table; SEMI_AUTO drops it, because the approval gateway approves decisions
-	 * and V2 runs only in AUTO for now (ADR part 2 §2.1: AUTO is the only mode that can give a clean run).
+	 * [ManualModeAuthority]'s author table; SEMI_AUTO carries it out (Issue #1619, ruling F3): the mode at post time
+	 * decided for the parent, so a SEMI_AUTO parent reaches the drain only as a row the operator approved (author
+	 * `OPERATOR`), and the drain does not gate SEMI_AUTO again (ruling F1).
 	 */
 	private fun commandGateOpen(
 		command: HighLevelCommand,
@@ -791,10 +868,7 @@ class DispatchDecisionApplier(
 		when (modeState?.getEffectiveMode()) {
 			null, DispatcherMode.AUTO -> true
 			DispatcherMode.MANUAL -> !manualDrops(author, command::class.simpleName, command.isRestricting())
-			DispatcherMode.SEMI_AUTO -> {
-				logger.warn { "Dropping routed ${command::class.simpleName} under SEMI_AUTO: V2 runs in AUTO only" }
-				false
-			}
+			DispatcherMode.SEMI_AUTO -> true
 		}
 
 	/** Publishes the one outcome line of a routed V2 [parent] that came to [result] (Issue #1588). */
@@ -826,7 +900,7 @@ class DispatchDecisionApplier(
 	): CommitResult {
 		val gateOpen =
 			parentTally.gateOpen(parent, parts) {
-				parent.decision?.let { shouldApply(it, parent.correlation.author) }
+				parent.decision?.let { shouldApply(it, parent.correlation.author, routed = true) }
 					?: commandGateOpen(checkNotNull(parent.command), parent.correlation.author)
 			}
 		if (!gateOpen) return CommitResult.NotCarried(gateDenial(parent))
@@ -932,7 +1006,7 @@ class DispatchDecisionApplier(
 	private fun applyOne(
 		decision: DispatchDecision,
 		correlation: CommandCorrelationMap.CommandAndTick?
-	) {
+	): Denial? {
 		try {
 			val result = applyDecision(decision, correlation)
 			// Surface applied decisions to a GUI observer so the "Why this route?"
@@ -950,8 +1024,10 @@ class DispatchDecisionApplier(
 			if (decision !is DispatchDecision.NoAction) {
 				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, result.denial, result.refusedAt)
 			}
+			return result.denial
 		} catch (e: IllegalArgumentException) {
 			dropInvalid(decision, correlation, e)
+			return Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE)
 		}
 	}
 
@@ -1037,8 +1113,8 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * Consults [modeState] (if wired) to decide whether [decision] should be applied, sent
-	 * to the [semiAutoApprover], or dropped outright.
+	 * Consults [modeState] (if wired) to decide whether [decision] should be applied or dropped outright; a
+	 * SEMI_AUTO decision of an inline arm was held as a row before ([holdsRow], Issue #1619).
 	 *
 	 * Returns `true` when the caller should proceed to [applyDecision], `false` when
 	 * the decision has been dropped by the mode gate (a debug/warn line has been
@@ -1051,31 +1127,26 @@ class DispatchDecisionApplier(
 	 */
 	private fun shouldApply(
 		decision: DispatchDecision,
-		author: ActionAuthor?
+		author: ActionAuthor?,
+		routed: Boolean = false
 	): Boolean {
 		val state = modeState ?: return true
 		if (decision is DispatchDecision.NoAction) return true
 		return when (state.getEffectiveMode()) {
 			DispatcherMode.AUTO -> true
 			DispatcherMode.MANUAL -> !manualDrops(author, decision::class.simpleName)
-			DispatcherMode.SEMI_AUTO -> {
-				val approver = semiAutoApprover
-				if (approver == null) {
+			// Issue #1619: an inline decision reaches here in SEMI_AUTO only when it holds no row (an approved row of
+			// author OPERATOR, an emergency command, a translator refusal); a routed one was decided at post time.
+			DispatcherMode.SEMI_AUTO ->
+				if (routed || author == ActionAuthor.OPERATOR || semiAutoRows != null) {
+					true
+				} else {
 					logger.warn {
-						"Dropping decision under DispatcherMode.SEMI_AUTO: no approver wired " +
+						"Dropping decision under DispatcherMode.SEMI_AUTO: no row holder wired " +
 							"(${decision::class.simpleName})"
 					}
 					false
-				} else {
-					val approved = approver(decision)
-					if (!approved) {
-						logger.debug {
-							"Decision rejected by SEMI_AUTO approver: ${decision::class.simpleName}"
-						}
-					}
-					approved
 				}
-			}
 		}
 	}
 
@@ -1231,6 +1302,13 @@ class DispatchDecisionApplier(
 	): CommitResult {
 		val countsRouteParts = command.countsItsRouteParts()
 		routedInFlight?.let { return executeInFlight(it, countsRouteParts) }
+		heldRowBatch?.let { held ->
+			heldRowBatch = null
+			val commits = pipeline.runTranslated(held, snapshotSource().tick)
+			if (countsRouteParts) countSetRoutes(commits)
+			return commits.lastOrNull()?.result
+				?: CommitResult.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, "The held row drained no command"))
+		}
 		val planning = snapshotSource()
 		val cycle = pipeline.run(planning, listOf(command), correlation?.author, cycleId = correlation?.tickIndex ?: 0L)
 		cycle.refusals.firstOrNull()?.let {

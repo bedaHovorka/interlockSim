@@ -12,12 +12,16 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
+import cz.vutbr.fit.interlockSim.command.rowSummary
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.sim.DispatcherMode
+import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicLong
 
@@ -97,6 +101,10 @@ interface RoutingThreadHooks {
  * @param handOff the context's hand-off; this routing thread takes from the inbox of the run it opens on it
  * @param maxConsecutiveFailures failed batches in a row that reach the failure bound
  * @param onFailureBound called once, on this thread, when the failure bound is reached
+ * @param semiAutoRows the context's SEMI_AUTO row holder (Issue #1619); `null` for a pipeline with no GUI mode
+ * @param modeState the operator's dispatcher mode (Issue #1619, ruling F1): read once per parent at post time; under
+ *   SEMI_AUTO the parent's translated commands (all of its parts) go into [semiAutoRows] as one row instead of the
+ *   low-level queue. It is an operator flag, not simulation state (the thread rule gains this one input).
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 class RoutingThread(
@@ -107,7 +115,9 @@ class RoutingThread(
 	private val ledger: RoutedCommandLedger,
 	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE,
 	private val maxConsecutiveFailures: Int = DispatcherRuntime.FAILURE_BOUND,
-	private val onFailureBound: (Throwable) -> Unit = {}
+	private val onFailureBound: (Throwable) -> Unit = {},
+	private val semiAutoRows: SemiAutoRowHolder? = null,
+	private val modeState: DispatcherModeState? = null
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -289,11 +299,17 @@ class RoutingThread(
 		hooks.beforeTranslate(batch)
 		val snapshot = snapshotSource.latest()
 		val commands = mutableListOf<LowLevelCommand>()
+		val rows = mutableListOf<Pair<LowLevelBatch, String>>()
 		batch.entries.forEachIndexed { index, entry ->
 			val translation = translateOne(snapshot, batch, index.toLong(), entry)
 			if (translation.refused) progress.refusedEntries += index
 			progress.registered += translation.commands
-			commands += translation.commands
+			if (holdsRow(translation)) {
+				val row = LowLevelBatch(batch.cycleId, batch.observedTick, snapshot.tick, translation.commands)
+				rows += row to (entry.command?.rowSummary() ?: entry.decision.toString())
+			} else {
+				commands += translation.commands
+			}
 		}
 		val lowLevel = LowLevelBatch(batch.cycleId, batch.observedTick, snapshot.tick, commands)
 		translated.incrementAndGet()
@@ -303,6 +319,9 @@ class RoutingThread(
 				queue.post(lowLevel)
 				progress.posted = true
 			}
+			// Issue #1619 (ruling F1): a SEMI_AUTO parent waits translated in the row holder, not in the queue.
+			rows.forEach { (row, summary) -> checkNotNull(semiAutoRows).hold(row, summary) }
+			if (rows.isNotEmpty()) progress.posted = true
 		}
 		progress.settled = true
 		hooks.afterPost(lowLevel)
@@ -357,4 +376,14 @@ class RoutingThread(
 	}
 
 	private fun refusal(detail: String): Denial = Denial.Plain(DenialCode.DROPPED_INVALID, detail)
+
+	/**
+	 * Whether the parent of [translation] waits as a SEMI_AUTO row (Issue #1619, ruling F1): the mode is read once per
+	 * parent, here at post time, and a parent the translator refused, or one with nothing to commit, never waits.
+	 */
+	private fun holdsRow(translation: EntryTranslation): Boolean =
+		semiAutoRows != null &&
+			!translation.refused &&
+			translation.commands.isNotEmpty() &&
+			modeState?.getEffectiveMode() == DispatcherMode.SEMI_AUTO
 }

@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
@@ -36,6 +37,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejectionSink
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
@@ -83,7 +85,6 @@ import cz.vutbr.fit.interlockSim.sim.Generator
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.ThreeTrainLoop
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
@@ -1351,14 +1352,6 @@ class ExampleRegistry {
 		// DispatcherControlPanel (the "Why this route?" button). Null-tolerant: console runs
 		// resolve the hub but never attach a sink, so onDecisionApplied is a no-op there.
 		val decisionListener = context.scope.getOrNull<DispatchDecisionListenerHub>()
-		// SP2b.6 follow-up (Issue #806): scoped approval gateway for SEMI_AUTO decisions.
-		// The gateway holds a mutable approver (null until SimulationRunWiring.wireDispatcherControlPanel
-		// installs the SemiAutoApprovalDialog). Headless runs leave the approver null, so
-		// gateway.approve() returns false and every SEMI_AUTO actuating decision is dropped
-		// (DispatchDecisionApplier already logs a warning in that case). Null-tolerant here
-		// too: if the scope does not contain the gateway the semiAutoApprover is null and the
-		// applier's own "no approver" fallback applies.
-		val semiAutoGateway = context.scope.getOrNull<SemiAutoApprovalGateway>()
 		return DispatchDecisionApplier(
 			queue = decisions,
 			networkActuator = actuatorPort,
@@ -1384,7 +1377,10 @@ class ExampleRegistry {
 					.also { attachQueueGauge(context, routed, it.emergencyQueue) },
 			onDecisionApplied = decisionListener,
 			modeState = context.scope.getOrNull<DispatcherModeState>(),
-			semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
+			// Issue #1619: the scoped SEMI_AUTO row holder; a reject is counted by the run recorder (operatorRejected).
+			semiAutoRows = context.scope.getOrNull<SemiAutoRowHolder>(),
+			operatorRejectionSink =
+				context.scope.getOrNull<DispatcherRunRecorder>()?.let { OperatorRejectionSink(it::onOperatorRejected) },
 			correlationMap = context.scope.getOrNull<CommandCorrelationMap>(),
 			outcomeSink = context.scope.getOrNull<AppliedOutcomeChannel>(),
 			// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.
@@ -1586,7 +1582,10 @@ class ExampleRegistry {
 		RoutedPipeline(
 			snapshotSource = loop::latestDispatchLoopSnapshot,
 			routeTable = routeTable,
-			handOff = context.scope.get<RoutingHandOff>()
+			handOff = context.scope.get<RoutingHandOff>(),
+			// Issue #1619 (ruling F1): the routing thread reads the mode once per parent and holds a SEMI_AUTO row.
+			semiAutoRows = context.scope.getOrNull<SemiAutoRowHolder>(),
+			modeState = context.scope.getOrNull<DispatcherModeState>()
 		).also {
 			// Issue #1481: a run's routing state is closed at its RunEnded, before a second run can begin.
 			it.closeRunsAtRunEnd(context)

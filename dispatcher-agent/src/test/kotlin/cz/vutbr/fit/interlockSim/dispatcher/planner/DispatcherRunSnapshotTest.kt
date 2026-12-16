@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the queue depths`() {
+	fun `the current schema version is the one introducing operatorRejected`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED)
+		// Issue #1619 (provisional 52): operatorRejected follows #1624's queue depths.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS + 1)
 		// Issue #1624: the queue depths follow #1625's FATAL capture.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS).isEqualTo(51)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS)
@@ -418,9 +421,9 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the queue depths`() {
+	fun `the run JSON schema stays at the version of operatorRejected`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */
