@@ -56,6 +56,8 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 	private fun run(disturbance: ArrivalDisturbance): List<Entry> =
 		run(PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) })
 
+	private fun entriesOf(draw: () -> List<PlannedEntry>): List<Entry> = run(PlannedArrivals(draw))
+
 	/** Runs a planned loop without a dispatcher and returns the entry record it logged. */
 	private fun run(plannedArrivals: PlannedArrivals): List<Entry> {
 		val loop = runShuntingLoop(newContext(), END_TIME, plannedArrivals = plannedArrivals, wireDispatcher = { _, _ -> })
@@ -78,6 +80,33 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 		assertThat(entries, name = "entries of the no-disturbance run").isEqualTo(
 			PrahaPeakTimetable.trains.map { Entry(it.number, it.entry, it.exit, it.arrivalSecond) }
 		)
+	}
+
+	/** Issue #1643: the no-disturbance run of the 16-train level enters its 16 rows, train by train. */
+	@Test
+	fun withNoDisturbanceTheLevel16EntriesEqualItsRowsTrainByTrain() {
+		val level = PrahaPeakTimetable.Level.LEVEL_16
+		val entries = entriesOf { PlannedEntries.ofLevel(level, ArrivalDisturbance.None) }.sortedBy { it.number }
+
+		assertThat(entries, name = "entries of the no-disturbance level-16 run").isEqualTo(
+			level.trains.map { Entry(it.number, it.entry, it.exit, it.arrivalSecond) }
+		)
+	}
+
+	/**
+	 * Issue #1643: two runs of one seed of the 16-train level give equal entry lists. The entry list is the one seeded
+	 * input of a run (one `Random` draws it before the first train enters); everything after it is the deterministic
+	 * kernel, so equal entry lists give equal event lists. The per-seed outcome of whole control runs, the event list's
+	 * observable result, is pinned by `PrahaLevel16ControlArmGoldenTest`.
+	 */
+	@Test
+	fun oneSeedOfTheLevel16GivesOneEntryList() {
+		val level = PrahaPeakTimetable.Level.LEVEL_16
+		val first = entriesOf { PlannedEntries.ofLevel(level, ArrivalDisturbance.Normal(3L)) }
+		val again = entriesOf { PlannedEntries.ofLevel(level, ArrivalDisturbance.Normal(3L)) }
+
+		assertThat(again, name = "second run of seed 3").isEqualTo(first)
+		assertThat(first.size, name = "entries of seed 3").isEqualTo(level.trains.size)
 	}
 
 	@Test
