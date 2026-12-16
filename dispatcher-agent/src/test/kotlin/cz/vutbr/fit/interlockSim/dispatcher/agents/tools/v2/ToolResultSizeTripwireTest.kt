@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
@@ -428,6 +429,83 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 					standsAt = report.standsAt
 				)
 			)
+	}
+
+	/**
+	 * The lines of the typed denial as the LLM reads it (Issue #1630), on Praha's longest names: the three ends of a
+	 * `cancel_route` (a refused release names the longest switch it cannot cut at), a `NO_ROUTE_EXISTS` refusal with
+	 * the facing-signal hint between the longest signals, a stale row and an operator reject.
+	 */
+	@Test
+	fun `the typed-denial lines of issue 1630 stay within their caps`() {
+		buildPraha()
+		val entries = table.routes.values.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+		val longestSwitch = entries.flatMap { it.switchSettings }.maxBy { it.switchName.length }.switchName
+		val longestSignal = signals.maxBy { PromptTokenEstimate.of(it) }
+		val longestName = names.maxBy { PromptTokenEstimate.of(it) }
+		val cancelCall = checkNotNull(CommandOutcomeText.callOf(HighLevelCommand.CancelRoute("R9999")))
+		val setCall = checkNotNull(CommandOutcomeText.callOf(HighLevelCommand.SetRoute(TRAIN, longestName, longestAlias)))
+		val refusedRelease =
+			Denial.Plain(
+				DenialCode.RELEASE_REFUSED,
+				"Route release of '$TRAIN' refused (at $longestSwitch)",
+				conflictAt = ConflictElement(ConflictKind.SWITCH, longestSwitch)
+			)
+		val noRoute =
+			RouteRequestResult
+				.NoRouteExists(
+					longestSignal,
+					longestName,
+					Denial.Plain(
+						DenialCode.NO_ROUTE_EXISTS,
+						"No path exists: $longestSignal → $longestName",
+						alternatives = signals.sortedByDescending { PromptTokenEstimate.of(it) }.take(4)
+					)
+				).denial
+
+		fun release(
+			end: AppliedOutcome.ReleaseEnd,
+			denial: Denial?
+		) = "$cancelCall: " +
+			CommandOutcomeText.of(
+				AppliedOutcome.CommandOutcome(
+					cancelCall,
+					denial == null,
+					denial,
+					id = CommandId(1L),
+					tickIndex = 1L,
+					releaseEnd = end
+				)
+			)
+		val refusedLines =
+			listOf(
+				release(AppliedOutcome.ReleaseEnd.REFUSED, refusedRelease),
+				"$setCall: ${CommandOutcomeText.of(commandOutcome(setCall, noRoute))}",
+				"$setCall: ${CommandOutcomeText.of(commandOutcome(setCall, LowLevelDrain.staleDenial(DRAIN_N - 9L, DRAIN_D)))}"
+			)
+		val grantedLines =
+			listOf(
+				release(AppliedOutcome.ReleaseEnd.RELEASED, null),
+				release(AppliedOutcome.ReleaseEnd.DEFERRED, null),
+				CommandOutcomeText.lineOf(AppliedOutcome.OperatorRejected(setCall, CommandId(2L), 1L))
+			)
+		val bodies = listOf(refusedLines[0].substringAfter(": "), CommandOutcomeText.refusal(noRoute))
+		println(
+			"ToolResultSizeTripwireTest (#1630): ${(refusedLines + grantedLines).map { PromptTokenEstimate.of(it) to it }}"
+		)
+
+		assertThat(refusedLines[0]).contains("refused (nothing changed)")
+		assertThat(refusedLines[1]).contains("no switch-legal route")
+		assertThat(refusedLines[1]).contains("facing signal")
+		bodies.forEach {
+			assertThat(PromptTokenEstimate.of(it), name = "refusal body $it").isLessThanOrEqualTo(MAX_REFUSAL_TOKENS)
+		}
+		refusedLines.forEach {
+			assertThat(PromptTokenEstimate.of(it), name = "refused line $it").isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
+		}
+		grantedLines.forEach {
+			assertThat(PromptTokenEstimate.of(it), name = "line $it").isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
+		}
 	}
 
 	/** The `NOT CARRIED` denials of the real [LowLevelDrain]: a refused cancellation and none before the set half. */

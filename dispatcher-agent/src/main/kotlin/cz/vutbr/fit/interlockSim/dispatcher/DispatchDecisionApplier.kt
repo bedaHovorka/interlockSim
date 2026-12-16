@@ -376,7 +376,19 @@ class DispatchDecisionApplier(
 		)
 
 	/** The simulation thread's side of the SEMI_AUTO rows (Issue #1619); `null` without a holder. */
-	private val rowDrain: SemiAutoRowDrain? = semiAutoRows?.let { SemiAutoRowDrain(it, operatorRejectionSink) }
+	private val rowDrain: SemiAutoRowDrain? = semiAutoRows?.let { SemiAutoRowDrain(it, ::onOperatorRejected) }
+
+	/**
+	 * A parent the operator rejected (Issue #1619, ruling F4): it goes to [operatorRejectionSink], and a V2 call also
+	 * to the next cycle message as one [AppliedOutcome.OperatorRejected] line (Issue #1630). A V1 decision publishes
+	 * nothing, so the V1 cycle message stays byte-equal.
+	 */
+	private fun onOperatorRejected(rejection: OperatorRejection) {
+		operatorRejectionSink?.onOperatorRejected(rejection)
+		val call = rejection.call ?: return
+		val id = rejection.id ?: return
+		outcomeSink?.publish(AppliedOutcome.OperatorRejected(call, id, rejection.tickIndex ?: 0L))
+	}
 
 	/** The held batch of the inline SEMI_AUTO row being carried out (Issue #1619); [commit] posts it. */
 	private var heldRowBatch: LowLevelBatch? = null

@@ -161,7 +161,7 @@ class V2PromptTest : DispatcherKoinTestBase() {
 		assertThat(line(HighLevelCommand.SetRoute("Train 5", "k5", "S3-k5b"), routeId = "R17"))
 			.isEqualTo("set_route(Train 5, k5, via S3-k5b): applied — route R17.")
 		assertThat(line(HighLevelCommand.CancelRoute("R3"), deferred = true))
-			.isEqualTo("cancel_route(R3): signal at STOP, release deferred; the approach-locked sections stay reserved.")
+			.isEqualTo("cancel_route(R3): deferred (signals reset, blocks kept).")
 		assertThat(
 			line(HighLevelCommand.RenewRoute("R4"), Denial.Plain(DenialCode.NO_ROUTE_HELD, "No live route has the id 'R4'"))
 		).isEqualTo("renew_route(R4): REFUSED (NO_ROUTE_HELD, REPLAN) — No live route has the id 'R4'")

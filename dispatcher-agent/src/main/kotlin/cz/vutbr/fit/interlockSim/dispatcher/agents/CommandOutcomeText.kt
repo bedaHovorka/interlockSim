@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.PreconditionChangedText
 
 /**
@@ -92,15 +93,49 @@ object CommandOutcomeText {
 		return text.take(kept) + "…"
 	}
 
-	/** What came of the call of [outcome]: applied (with the route id or the deferral), or its refusal. */
+	/**
+	 * What came of the call of [outcome]: applied (with the route id), or its refusal. A route release ends with one
+	 * of three end words (Issue #1630, the `refused` flag of #1258): [RELEASED], [DEFERRED] or, after its refusal
+	 * body, [REFUSED_NOTHING_CHANGED]; the whole refused line stays within [MAX_REFUSAL_TOKENS].
+	 */
 	fun of(outcome: AppliedOutcome.CommandOutcome): String {
 		val denial = outcome.denial
 		return when {
+			outcome.releaseEnd == AppliedOutcome.ReleaseEnd.REFUSED && denial != null -> refusedRelease(denial)
 			denial != null -> refusal(denial)
-			outcome.deferred -> "signal at STOP, release deferred; the approach-locked sections stay reserved."
+			outcome.deferred || outcome.releaseEnd == AppliedOutcome.ReleaseEnd.DEFERRED -> DEFERRED
+			outcome.releaseEnd == AppliedOutcome.ReleaseEnd.RELEASED -> RELEASED
 			outcome.routeId != null -> "applied — route ${outcome.routeId}."
 			else -> "applied."
 		}
+	}
+
+	/** The outcome line of a call the operator rejected in its SEMI_AUTO row (Issue #1630): not a denial. */
+	fun lineOf(outcome: AppliedOutcome.OperatorRejected): String = "${outcome.call}: $REJECTED_BY_OPERATOR"
+
+	/** The end of a route release that freed every block (Issue #1630). */
+	const val RELEASED: String = "released."
+
+	/** The end of a route release whose signals went to STOP while blocks were kept (Issue #1630). */
+	const val DEFERRED: String = "deferred (signals reset, blocks kept)."
+
+	/** The end word of a refused route release (Issue #1630): nothing changed. */
+	const val REFUSED_NOTHING_CHANGED: String = "refused (nothing changed)."
+
+	/** The line of a call the operator rejected (Issue #1630; #1619 ruling F4): not a denial, no code. */
+	const val REJECTED_BY_OPERATOR: String = "rejected by operator."
+
+	/**
+	 * A refused route release (`RELEASE_REFUSED`, Issue #1630): code and class, the cut point the kernel named, if
+	 * any, and when it clears, then [REFUSED_NOTHING_CHANGED]. The kernel's own detail is over the cap, so the line
+	 * says it in the V2 words.
+	 */
+	private fun refusedRelease(denial: Denial): String {
+		val at = denial.conflictAt?.let { " (at ${it.name})" }.orEmpty()
+		val detail = "cannot cut where the train stands$at; clears when it moves"
+		val short = Denial.Plain(denial.code, detail, conflictAt = denial.conflictAt)
+		val suffix = " — $REFUSED_NOTHING_CHANGED"
+		return refusal(short, MAX_REFUSAL_TOKENS - PromptTokenEstimate.of(suffix)) + suffix
 	}
 
 	/**
@@ -216,7 +251,8 @@ object CommandOutcomeText {
 		if (denial is Denial.Stale) return "$head — planned on an older state of the station; plan it again."
 		var alternatives = denial.alternatives.take(MAX_ALTERNATIVES)
 		var detail = detailOf(denial)
-		val over = { PromptTokenEstimate.of(body(head, detail, alternatives)) > cap }
+		val label = alternativesLabel(denial)
+		val over = { PromptTokenEstimate.of(body(head, detail, alternatives, label)) > cap }
 		while (alternatives.size > 1 && over()) alternatives = alternatives.dropLast(1)
 		while (over()) {
 			val words = detail.split(' ')
@@ -225,10 +261,10 @@ object CommandOutcomeText {
 			detail = words.mapIndexed { i, word -> if (i == longest) echo(word) else word }.joinToString(" ")
 		}
 		if (over()) {
-			val room = cap - PromptTokenEstimate.of(body(head, "", alternatives)) - 1
+			val room = cap - PromptTokenEstimate.of(body(head, "", alternatives, label)) - 1
 			detail = cut(detail, maxOf(1, room))
 		}
-		return body(head, detail, alternatives)
+		return body(head, detail, alternatives, label)
 	}
 
 	/**
@@ -236,18 +272,45 @@ object CommandOutcomeText {
 	 * ([PreconditionChangedText.tailOf]; a line names no tick, as a stale refusal does not), any other as it is.
 	 */
 	private fun detailOf(denial: Denial): String =
-		if (denial is Denial.PreconditionChanged) PreconditionChangedText.tailOf(denial.detail) else denial.detail
+		when {
+			denial is Denial.PreconditionChanged -> PreconditionChangedText.tailOf(denial.detail)
+			denial.code == DenialCode.NO_ROUTE_EXISTS -> NO_SWITCH_LEGAL_ROUTE
+			else -> denial.detail
+		}
+
+	/**
+	 * How a V2 line names `NO_ROUTE_EXISTS` (Issue #1630): the search found no switch-legal route (#1385). The call
+	 * header already names the target, so the port's `No path exists: A → B` is not repeated and the room goes to
+	 * the facing signals.
+	 */
+	private const val NO_SWITCH_LEGAL_ROUTE = "no switch-legal route to this target"
+
+	/**
+	 * The label of the alternatives (#1463 Q5): `try:`, or for `NO_ROUTE_EXISTS` and `ROUTE_SEARCH_INCONCLUSIVE`
+	 * the facing-signal hint of #1402 (Issue #1630): the signals facing the train, a shorter hop.
+	 */
+	private fun alternativesLabel(denial: Denial): String =
+		if (denial.code in FACING_SIGNAL_CODES) FACING_SIGNAL_LABEL else TRY_LABEL
+
+	/** The usual alternatives label. */
+	internal const val TRY_LABEL: String = "; try: "
+
+	/** The facing-signal hint of #1402 (Issue #1630). */
+	internal const val FACING_SIGNAL_LABEL: String = "; try a facing signal: "
+
+	private val FACING_SIGNAL_CODES = setOf(DenialCode.NO_ROUTE_EXISTS, DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
 
 	private fun head(denial: Denial): String = "REFUSED (${denial.code.name}, ${denial.denialClass.name})"
 
 	private fun body(
 		head: String,
 		detail: String,
-		alternatives: List<String>
+		alternatives: List<String>,
+		label: String = TRY_LABEL
 	): String =
 		"$head — $detail" +
 			alternatives
 				.takeIf { it.isNotEmpty() }
-				?.joinToString(", ", prefix = "; try: ")
+				?.joinToString(", ", prefix = label)
 				.orEmpty()
 }

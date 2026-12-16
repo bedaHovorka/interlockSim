@@ -68,5 +68,27 @@ internal fun commandOutcomeOf(
 			null
 		}
 	val deferred = denial == null && result is CommitResult.RouteReleased && result.release.deferred
-	return AppliedOutcome.CommandOutcome(call, denial == null, denial, routeId, deferred, id, tickIndex)
+	return AppliedOutcome.CommandOutcome(
+		call,
+		denial == null,
+		denial,
+		routeId,
+		deferred,
+		id,
+		tickIndex,
+		releaseEndOf(result)
+	)
 }
+
+/**
+ * What a route release came to (Issue #1630, the `refused` flag of #1258): refused when the port refused it, deferred
+ * when it kept blocks, released otherwise; `null` for a commit that released no route.
+ */
+internal fun releaseEndOf(result: CommitResult): AppliedOutcome.ReleaseEnd? =
+	(result as? CommitResult.RouteReleased)?.release?.let {
+		when {
+			it.refused != null -> AppliedOutcome.ReleaseEnd.REFUSED
+			it.deferred -> AppliedOutcome.ReleaseEnd.DEFERRED
+			else -> AppliedOutcome.ReleaseEnd.RELEASED
+		}
+	}
