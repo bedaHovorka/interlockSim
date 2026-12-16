@@ -16,12 +16,13 @@ import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PlannedEntries
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
+import cz.vutbr.fit.interlockSim.timetable.trainPlanOf
 
 /**
  * The traffic of both Praha peak arms (Issue #1590; traffic-simulation-expert ruling, decisions 1 and 2): the 24
  * trains of [PrahaPeakTimetable] under [disturbance], at the topology capacity of the Station variant (9), with the
- * longest planned dwell as the term of the idle bound. [LoopTraffic.seed] is the traffic seed the replay header
- * records; the random generator does not run.
+ * longest planned dwell as the term of the idle bound and the static plan of the 24 trains ([trainPlanOf], Issue #1644).
+ * [LoopTraffic.seed] is the traffic seed the replay header records; the random generator does not run.
  *
  * The CLI and GUI seed (`args[3]`, default 0) always means [ArrivalDisturbance.Normal] of that seed
  * ([prahaPeakTrafficOf]); no seed selects [ArrivalDisturbance.None], which only a caller of this function chooses
@@ -36,14 +37,16 @@ internal fun prahaPeakTraffic(
 		seed = seed,
 		maxTrains = null,
 		plannedArrivals = PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) },
-		longestPlannedDwellSeconds = PrahaPeakTimetable.longestPlannedDwellSeconds
+		longestPlannedDwellSeconds = PrahaPeakTimetable.longestPlannedDwellSeconds,
+		trainPlan = trainPlanOf(PrahaPeakTimetable.trains)
 	)
 
 /**
  * The traffic of both arms of the 16-train level (Issue #1643; R46, and R12 since the owner decision of 2026-12-12):
  * the trains of [PrahaPeakTimetable.Level.LEVEL_16] under [disturbance], drawn as for the peak
  * ([PlannedEntries.ofLevel]: the draws of all 24 trains, the other 8 dropped, then the spacing), at the topology
- * capacity of the Station variant, with the level's longest planned dwell as the term of the idle bound. As for
+ * capacity of the Station variant, with the level's longest planned dwell as the term of the idle bound and the static
+ * plan of the level's rows ([trainPlanOf], Issue #1644). As for
  * [prahaPeakTraffic], [LoopTraffic.seed] is the traffic seed the replay header records.
  */
 internal fun prahaLevel16Traffic(
@@ -56,7 +59,8 @@ internal fun prahaLevel16Traffic(
 		seed = seed,
 		maxTrains = null,
 		plannedArrivals = PlannedArrivals { PlannedEntries.ofLevel(level, disturbance) },
-		longestPlannedDwellSeconds = level.longestPlannedDwellSeconds
+		longestPlannedDwellSeconds = level.longestPlannedDwellSeconds,
+		trainPlan = trainPlanOf(level.trains)
 	)
 }
 

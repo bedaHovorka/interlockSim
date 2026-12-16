@@ -61,6 +61,9 @@ class TranslatorIsolationArchitectureTest {
 				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/ports"
 			)
 
+		/** The sources of the static train plan (Issue #1644), under the ports root. */
+		val TRAIN_PLAN_SOURCES = listOf("TrainPlan.kt", "TrainPlanHolder.kt")
+
 		val FORBIDDEN_NAMES =
 			listOf(
 				"PathReservationService",
@@ -195,6 +198,31 @@ class TranslatorIsolationArchitectureTest {
 			CommandTranslator::class.java.`package`.name
 				.startsWith("cz.vutbr.fit.interlockSim.context")
 		).isFalse()
+	}
+
+	/**
+	 * Part (f), Issue #1644: the static train plan the routing side reads imports nothing from the forbidden list of
+	 * #1467 §8. Its sources import only the Kotlin standard library and name none of the six forbidden types.
+	 */
+	@Test
+	fun `(f) the train plan imports nothing but the Kotlin standard library and names no forbidden type`() {
+		val portsDir = SourceScan.directory(*PORTS_ROOT_SPELLINGS.toTypedArray())
+		val planSources = TRAIN_PLAN_SOURCES.map { portsDir.resolve(it) }
+		val hits =
+			planSources.flatMap { file ->
+				val lines = file.readLines()
+				SourceScan
+					.codeLines(lines)
+					.withIndex()
+					.filter { (_, code) ->
+						val trimmed = code.trimStart()
+						(trimmed.startsWith("import ") && !trimmed.startsWith("import kotlin.")) ||
+							FORBIDDEN_NAMES.any { Regex("\\b$it\\b").containsMatchIn(code) }
+					}.map { "${file.name}:${it.index + 1}: ${lines[it.index].trim()}" }
+			}
+
+		assertThat(planSources.all { it.isFile }, name = "train plan sources found").isTrue()
+		assertThat(hits).isEmpty()
 	}
 
 	@Test
