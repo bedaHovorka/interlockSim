@@ -549,9 +549,21 @@ data class DispatcherRunSnapshot(
 		 *   `profileOverrides`. All default to `null`, so every version 1-25 file still decodes; a replay refuses a
 		 *   version 25 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 36 (Issue #1645; provisional, the join of chains X and Y renumbers it), the retry caps:
+		 *   [RailwayOutcome] gained [RailwayOutcome.entryAttemptsByTrain] (the entry attempts each train used, keyed
+		 *   by its run ordinal `T<n>`) and [RailwayOutcome.capHits] (the trains that reached a count bound, with the
+		 *   bound). Both default to `null`, so an older file decodes and reads them as not recorded; a replay refuses
+		 *   a version 26 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 26
+		const val CURRENT_SCHEMA_VERSION: Int = 36
+
+		/**
+		 * Schema version that introduced [RailwayOutcome.entryAttemptsByTrain] and [RailwayOutcome.capHits] (Issue
+		 * #1645). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_RETRY_CAPS: Int = 36
 
 		/**
 		 * Schema version that added the declared model profile's values to [modelProfile] (Issue #1587). Pinned, in the

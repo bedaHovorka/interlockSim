@@ -16,6 +16,8 @@ import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
+import cz.vutbr.fit.interlockSim.sim.RetryCap
+import cz.vutbr.fit.interlockSim.sim.metrics.CapHit
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndSummary
@@ -90,9 +92,36 @@ class RunRecordOutcomesTest {
 				endClassification = RunEndClassification.STALLED,
 				refusedEntriesAtRunEnd = emptyList(),
 				stationTrackUses = emptyList(),
-				stationTrackDeviations = 0L
+				stationTrackDeviations = 0L,
+				entryAttemptsByTrain = emptyMap(),
+				capHits = emptyList()
 			)
 		)
+	}
+
+	/** Issue #1645 (schema version 36, provisional): the entry attempts per train and the cap hits. */
+	@Test
+	fun `the entry attempts and the cap hits are persisted by train ordinal`() {
+		val attempts = linkedMapOf("T1" to 1, "T2" to 4, "T10" to 1)
+		val hits = listOf(CapHit("T2", RetryCap.MAX_ENTRY_ATTEMPTS))
+
+		val outcome =
+			checkNotNull(ended.copy(entryAttemptsByTrain = attempts, capHits = hits).toRunRecord()).toRailwayOutcome()
+
+		assertThat(outcome.entryAttemptsByTrain).isEqualTo(mapOf("T1" to 1L, "T2" to 4L, "T10" to 1L))
+		assertThat(outcome.entryAttemptsByTrain!!.keys.toList()).isEqualTo(listOf("T1", "T2", "T10"))
+		assertThat(outcome.capHits).isEqualTo(listOf(CapHitOutcome(train = "T2", cap = "MAX_ENTRY_ATTEMPTS")))
+	}
+
+	/** Issue #1645: a file of an older schema has neither key; it reads as not recorded, not refused. */
+	@Test
+	fun `an older run JSON without the retry cap keys reads them as not recorded`() {
+		val outcome =
+			kotlinx.serialization.json.Json
+				.decodeFromString(RailwayOutcome.serializer(), "{}")
+
+		assertThat(outcome.entryAttemptsByTrain).isEqualTo(null)
+		assertThat(outcome.capHits).isEqualTo(null)
 	}
 
 	/** Issue #1590 (schema version 25): the planned stops are persisted per train with the deviation count. */

@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.sim.metrics
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
+import cz.vutbr.fit.interlockSim.sim.RetryCap
 
 /**
  * The run-end accounting of one run, counted by the metrics service from events alone, for every
@@ -65,6 +66,9 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  * @property tailExpiryActs Expiry acts of stalled tails on the loop tick (row C2).
  * @property requestExpiryActs Expiry acts at the top of another train's request (row C3).
  * @property stationTrackUses The planned stops made, in stand order (Issue #1590); empty without a timetable.
+ * @property entryAttemptsByTrain The entry attempts each queued train used (Issue #1645), keyed by its ordinal
+ *   `T<n>` in queue order, written in that order; 0 for a train never tried.
+ * @property capHits The trains that reached a count bound, by ordinal then bound (Issue #1645); empty when none.
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEndSummary(
@@ -96,7 +100,21 @@ data class RunEndSummary(
 	val wholeHoldingExpiryActs: Int = 0,
 	val tailExpiryActs: Int = 0,
 	val requestExpiryActs: Int = 0,
-	val stationTrackUses: List<StationTrackUse> = emptyList()
+	val stationTrackUses: List<StationTrackUse> = emptyList(),
+	val entryAttemptsByTrain: Map<String, Int> = emptyMap(),
+	val capHits: List<CapHit> = emptyList()
+)
+
+/**
+ * A train that reached a count bound (Issue #1645): named by its run-local ordinal, with the bound.
+ *
+ * @property train The train's ordinal name in the run (`T<n>`, the naming of `RailwayEventLog.ordinalName`).
+ * @property cap The bound it reached.
+ * @since Issue #1645 (Goal 9B SP13.7)
+ */
+data class CapHit(
+	val train: String,
+	val cap: RetryCap
 )
 
 /**

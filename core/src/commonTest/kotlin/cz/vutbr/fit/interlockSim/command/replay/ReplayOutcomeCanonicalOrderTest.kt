@@ -13,6 +13,8 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
+import cz.vutbr.fit.interlockSim.sim.RetryCap
+import cz.vutbr.fit.interlockSim.sim.metrics.CapHit
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
@@ -26,7 +28,9 @@ import kotlin.test.Test
 class ReplayOutcomeCanonicalOrderTest {
 	private fun record(
 		refused: List<RefusedEntry> = emptyList(),
-		stationTrackUses: List<StationTrackUse> = emptyList()
+		stationTrackUses: List<StationTrackUse> = emptyList(),
+		entryAttemptsByTrain: Map<String, Int> = emptyMap(),
+		capHits: List<CapHit> = emptyList()
 	): RunRecord =
 		RunRecord(
 			journeysCompleted = 0,
@@ -53,7 +57,9 @@ class ReplayOutcomeCanonicalOrderTest {
 			endTimeReached = true,
 			classification = RunEndClassification.CUTOFF_WITH_UNFINISHED_JOURNEYS,
 			refusedEntriesAtRunEnd = refused.sortedBy { it.trainId },
-			stationTrackUses = stationTrackUses
+			stationTrackUses = stationTrackUses,
+			entryAttemptsByTrain = entryAttemptsByTrain,
+			capHits = capHits
 		)
 
 	/** The snapshot whose trains carry the canonical names of [trainNames], in that order. */
@@ -140,5 +146,25 @@ class ReplayOutcomeCanonicalOrderTest {
 
 		assertThat(difference?.field).isEqualTo("stationTrackUses")
 		assertThat(difference?.section).isEqualTo(ReplayComparator.FIGURES)
+	}
+
+	// ── the entry attempts and cap hits (Issue #1645) ──────────────
+
+	/**
+	 * Issue #1645: the entry attempts per train and the cap hits are replay-compared figures. Both are keyed by the
+	 * run-local ordinal already, so they are written as recorded, in ordinal order.
+	 */
+	@Test
+	fun `the entry attempts and the cap hits are compared figures`() {
+		val record =
+			record(
+				entryAttemptsByTrain = linkedMapOf("T1" to 1, "T2" to 2, "T10" to 1),
+				capHits = listOf(CapHit("T2", RetryCap.MAX_ENTRY_ATTEMPTS))
+			)
+
+		val figures = ReplayOutcome.of(log("Train #9", "Train #10"), record).figures
+
+		assertThat(figures["entryAttemptsByTrain"]).isEqualTo("T1=1, T2=2, T10=1")
+		assertThat(figures["capHits"]).isEqualTo("T2:MAX_ENTRY_ATTEMPTS")
 	}
 }

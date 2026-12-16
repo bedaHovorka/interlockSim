@@ -132,6 +132,10 @@ import kotlinx.serialization.Serializable
  *   a timetable. `null` in older files and in a run that had not ended when it was read.
  * @property stationTrackDeviations Planned stops made on another station track than the planned one
  *   (`RunRecord.stationTrackDeviations`, schema version 25, Issue #1590); `null` like [stationTrackUses].
+ * @property entryAttemptsByTrain The entry attempts each train used (`RunRecord.entryAttemptsByTrain`, schema version
+ *   36 provisional, Issue #1645), keyed by the run ordinal `T<n>` in ordinal order; `null` in older files.
+ * @property capHits The trains that reached a count bound, with the bound (`RunRecord.capHits`, Issue #1645), by train
+ *   ordinal then bound; an empty list when none; `null` in older files.
  *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
@@ -168,7 +172,9 @@ data class RailwayOutcome(
 	val reservePathCalls: Long? = null,
 	val refusedEntriesAtRunEnd: List<RefusedEntryOutcome>? = null,
 	val stationTrackUses: List<StationTrackUseOutcome>? = null,
-	val stationTrackDeviations: Long? = null
+	val stationTrackDeviations: Long? = null,
+	val entryAttemptsByTrain: Map<String, Long>? = null,
+	val capHits: List<CapHitOutcome>? = null
 ) {
 	companion object {
 		/**

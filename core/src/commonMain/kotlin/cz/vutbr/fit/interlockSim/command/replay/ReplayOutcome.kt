@@ -100,7 +100,10 @@ data class ReplayOutcome(
 						trainId = StationTrackUse::trainId,
 						value = { name, use -> "$name@${use.plannedTrack}:${use.usedTrack}" }
 					),
-				"stationTrackDeviations" to record.stationTrackDeviations.toString()
+				"stationTrackDeviations" to record.stationTrackDeviations.toString(),
+				// Issue #1645: keyed by the run-local ordinal already, so written as recorded, in ordinal order.
+				"entryAttemptsByTrain" to record.entryAttemptsByTrain.entries.joinToString { "${it.key}=${it.value}" },
+				"capHits" to record.capHits.joinToString { "${it.train}:${it.cap.name}" }
 			)
 
 		/**
