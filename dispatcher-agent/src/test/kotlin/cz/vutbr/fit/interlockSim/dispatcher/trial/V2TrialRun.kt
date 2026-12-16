@@ -50,6 +50,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.Train
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -103,8 +104,8 @@ interface ModelBackend {
  * `/api/chat` turn: a script, a recorded reply, or a live Ollama behind it.
  *
  * Under the lock-step each cycle reads tick N and its batch is drained at D = N + 1, so a script makes the run, and
- * every cycle message, deterministic; train names come from a process-wide counter, so a message is compared in its
- * [CanonicalTrainNames] form.
+ * every cycle message, deterministic; the run names its trains from `Train #1` ([restartTrainNumbering]), and a
+ * message is compared in its [CanonicalTrainNames] form.
  *
  * @param endTime the simulated end of the run in seconds
  * @param backend the model
@@ -146,6 +147,7 @@ class V2TrialRun(
 	private var turnInCycle = 0
 
 	init {
+		restartTrainNumbering()
 		server.dispatcher = Dispatch()
 		server.start()
 		context.getInOuts()
@@ -315,6 +317,20 @@ class V2TrialRun(
 		const val CHAT_PATH: String = "/api/chat"
 		const val CYCLE_MARK: String = "Dispatch cycle at simTime="
 		val TOOL_RESULT: Regex = Regex("""^Tool \w+ returned""")
+
+		/**
+		 * Names the run's trains from `Train #1` again, as a fresh JVM does. Train names come from a process-wide
+		 * counter (`Train.countValue`) that production never resets, and a name's digits change the text the model
+		 * reads: an echoed argument or a detail is cut by tokens, and every digit is a token. Without this, a rebuilt
+		 * message would depend on how many trains the JVM made before (measured: a cut `Train #1…` in a detail).
+		 * Test-only; the runs of one JVM are sequential and none is live when the next starts.
+		 */
+		fun restartTrainNumbering() {
+			Train::class.java
+				.getDeclaredField("countValue")
+				.apply { isAccessible = true }
+				.setInt(null, 0)
+		}
 
 		/** [PROFILE_ID] with the prompt variant V2. */
 		fun defaultProfileOnV2(): DispatcherModelProfile =
