@@ -35,6 +35,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.applyFailuresByCodeTyped
+import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.gui.DispatcherControlPanel
@@ -48,6 +49,7 @@ import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -234,6 +236,8 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 			MainProcess.WATCHDOG_IDLE -> context.setMainProcess(IdleStoppedMainProcess(context))
 		}
 		val recordSource = context.getMetricsServices().getRunRecordSource()
+		// Issue #1641: the traffic the JVM wiring published, which a native run of the same twin records too.
+		val traffic = context.scope.publishedOrNull<TrafficIdentity>()
 
 		get<Main>().runExampleContext(context, endTime.toDouble(), example)
 
@@ -248,7 +252,8 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 					endTime.toDouble(),
 					processFailure = mainProcess.expectedFailure,
 					engineRetryBound = mainProcess == MainProcess.RETRY_BOUND,
-					watchdogStop = mainProcess.watchdogStop
+					watchdogStop = mainProcess.watchdogStop,
+					traffic = traffic
 				),
 				TIMESTAMP
 			)
@@ -400,7 +405,14 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		DispatcherRunSummaries.persistEngineStall(context.scope, STALLED_AT, example)
 		RunRecordJsonWriter.writeEngineStalled(
 			nativeRoot.toString(),
-			StalledRun(NATIVE_RUN_ID, example, STALLED_AT, metrics.latestSnapshot(), metrics.capacityShownToDispatcher()),
+			StalledRun(
+				NATIVE_RUN_ID,
+				example,
+				STALLED_AT,
+				metrics.latestSnapshot(),
+				metrics.capacityShownToDispatcher(),
+				context.scope.publishedOrNull<TrafficIdentity>()
+			),
 			TIMESTAMP
 		)
 		context.close()

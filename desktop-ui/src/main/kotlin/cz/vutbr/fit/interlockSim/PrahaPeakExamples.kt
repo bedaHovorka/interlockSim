@@ -16,6 +16,7 @@ import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PlannedEntries
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import cz.vutbr.fit.interlockSim.timetable.trainPlanOf
 
 /**
@@ -38,7 +39,8 @@ internal fun prahaPeakTraffic(
 		maxTrains = null,
 		plannedArrivals = PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains, disturbance) },
 		longestPlannedDwellSeconds = PrahaPeakTimetable.longestPlannedDwellSeconds,
-		trainPlan = trainPlanOf(PrahaPeakTimetable.trains)
+		trainPlan = trainPlanOf(PrahaPeakTimetable.trains),
+		identityOverride = TrafficIdentity.timetable(seed, PrahaPeakTimetable.Level.PEAK, disturbance)
 	)
 
 /**
@@ -60,7 +62,8 @@ internal fun prahaLevel16Traffic(
 		maxTrains = null,
 		plannedArrivals = PlannedArrivals { PlannedEntries.ofLevel(level, disturbance) },
 		longestPlannedDwellSeconds = level.longestPlannedDwellSeconds,
-		trainPlan = trainPlanOf(level.trains)
+		trainPlan = trainPlanOf(level.trains),
+		identityOverride = TrafficIdentity.timetable(seed, level, disturbance)
 	)
 }
 

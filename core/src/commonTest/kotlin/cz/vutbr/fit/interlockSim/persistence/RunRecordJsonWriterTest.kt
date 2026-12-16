@@ -34,6 +34,9 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunPerformance
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.RunStall
 import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
+import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
+import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.deleteFile
 import cz.vutbr.fit.interlockSim.util.directoryExists
@@ -482,7 +485,71 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(36)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(37)
+	}
+
+	@Test
+	fun `a native run writes its traffic seed and no timetable keys - Issue 1641`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run().copy(traffic = TrafficIdentity.generator(0L))))
+
+		assertThat(json.getValue("trafficSeed").jsonPrimitive.long).isEqualTo(0L)
+		RunRecordJsonWriter.TIMETABLE_KEYS.forEach { key ->
+			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
+		}
+	}
+
+	@Test
+	fun `a timetable run writes the revision and the level and the range by name - Issue 1641`() {
+		val traffic = TrafficIdentity.timetable(1L, PrahaPeakTimetable.Level.PEAK, ArrivalDisturbance.Normal(1L))
+		val json = parse(RunRecordJsonWriter.snapshotJson(run().copy(traffic = traffic)))
+
+		assertThat(json.getValue("trafficSeed").jsonPrimitive.long).isEqualTo(1L)
+		assertThat(json.getValue("timetableRevision").jsonPrimitive.int).isEqualTo(PrahaPeakTimetable.REVISION)
+		assertThat(json.getValue("timetableLevel").jsonPrimitive.content).isEqualTo("PEAK")
+		assertThat(json.getValue("disturbanceRange").jsonPrimitive.content).isEqualTo("NORMAL")
+	}
+
+	@Test
+	fun `a run with no known traffic writes the four traffic keys as null - Issue 1641`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		(listOf("trafficSeed") + RunRecordJsonWriter.TIMETABLE_KEYS).forEach { key ->
+			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
+		}
+	}
+
+	@Test
+	fun `the minimal engine-stall JSON carries the traffic seed too - Issue 1641`() {
+		val latest =
+			MetricsSnapshot(
+				time = 42.0,
+				conflictCount = 0,
+				completedTrains = 0,
+				throughput = 0.0,
+				totalWaitSeconds = 0.0,
+				averageWaitSeconds = 0.0,
+				occupiedBlocks = 0,
+				totalBlocks = 0,
+				utilization = 0.0
+			)
+		val json =
+			parse(
+				RunRecordJsonWriter.engineStalledJson(
+					StalledRun(
+						"native-run-1",
+						ExampleNames.CERVENY_UJEZD,
+						simTime = 42.0,
+						latest,
+						capacityShownToDispatcher = 2,
+						traffic = TrafficIdentity.generator(0L)
+					)
+				)
+			)
+
+		assertThat(json.getValue("trafficSeed").jsonPrimitive.long).isEqualTo(0L)
+		RunRecordJsonWriter.TIMETABLE_KEYS.forEach { key ->
+			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
+		}
 	}
 
 	@Test

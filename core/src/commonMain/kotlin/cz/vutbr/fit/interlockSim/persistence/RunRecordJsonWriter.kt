@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
 import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import cz.vutbr.fit.interlockSim.util.createDirectories
 import cz.vutbr.fit.interlockSim.util.deleteFile
 import cz.vutbr.fit.interlockSim.util.renameFile
@@ -47,6 +48,8 @@ import kotlin.uuid.Uuid
  *   (`EngineRetryBoundException`, Issue #1112).
  * @property watchdogStop The run watchdog's cause when it ended the run (`WatchdogStopException.stopCause`,
  *   Issue #1485); `null` when it did not.
+ * @property traffic The traffic the run ran (Issue #1641): its four keys `trafficSeed`, `timetableRevision`,
+ *   `timetableLevel` and `disturbanceRange`; `null` when the run ran no known traffic, which writes all four as null.
  */
 data class RecordedRun(
 	val record: RunRecord,
@@ -55,7 +58,8 @@ data class RecordedRun(
 	val requestedEndTime: Double?,
 	val processFailure: ProcessFailure? = null,
 	val engineRetryBound: Boolean = false,
-	val watchdogStop: WatchdogStopCause? = null
+	val watchdogStop: WatchdogStopCause? = null,
+	val traffic: TrafficIdentity? = null
 )
 
 /**
@@ -70,13 +74,15 @@ data class RecordedRun(
  * @property latest The latest metrics snapshot (`MetricsCollectionService.latestSnapshot`, safe from any thread).
  * @property capacityShownToDispatcher The capacity a dispatcher wiring recorded before the run; it decides the arm
  *   as [RunRecordJsonWriter.arm] does. `null` when no dispatcher was wired.
+ * @property traffic The traffic the run ran (Issue #1641), as [RecordedRun.traffic].
  */
 data class StalledRun(
 	val runId: String,
 	val example: String?,
 	val simTime: Double,
 	val latest: MetricsSnapshot,
-	val capacityShownToDispatcher: Int?
+	val capacityShownToDispatcher: Int?,
+	val traffic: TrafficIdentity? = null
 )
 
 /**
@@ -145,7 +151,13 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 36
+	const val SCHEMA_VERSION: Int = 37
+
+	/**
+	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
+	 * timetable; `trafficSeed` is the fourth key of the identity. The JVM `DispatcherRunSnapshot` spells them alike.
+	 */
+	val TIMETABLE_KEYS: List<String> = listOf("timetableRevision", "timetableLevel", "disturbanceRange")
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -428,7 +440,19 @@ object RunRecordJsonWriter {
 			// Schema 20 (Issue #1485): the end causes ENGINE_STALLED and DISPATCHER_IDLE; a watchdog stop is the
 			// WATCHDOG author's one act under the WATCHDOG_STOP row (countedAutomatics and actionsByAuthor above).
 			put("processFailure", processFailure(run.processFailure))
+			putTraffic(run.traffic)
 		}
+	}
+
+	/**
+	 * The traffic identity of a run (Issue #1641, schema 37, provisional): `trafficSeed` and [TIMETABLE_KEYS], each
+	 * `null` when the run did not record it.
+	 */
+	private fun JsonObjectBuilder.putTraffic(traffic: TrafficIdentity?) {
+		put("trafficSeed", traffic?.trafficSeed)
+		put("timetableRevision", traffic?.timetableRevision)
+		put("timetableLevel", traffic?.timetableLevel?.name)
+		put("disturbanceRange", traffic?.disturbanceRange?.name)
 	}
 
 	/**
@@ -488,6 +512,7 @@ object RunRecordJsonWriter {
 			}
 			putJsonObject("countedAutomatics") { put(WATCHDOG_STOP_ROW, 1L) }
 			putAbsent("silentCyclesByCause", "processFailure")
+			putTraffic(run.traffic)
 		}
 	}
 

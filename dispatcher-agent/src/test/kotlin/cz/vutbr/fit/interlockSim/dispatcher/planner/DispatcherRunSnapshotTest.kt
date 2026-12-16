@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the retry caps`() {
+	fun `the current schema version is the one introducing the traffic identity`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
+		// Issue #1641: provisional 37; the join of chains X and Y renumbers it (chain Y merges after chain X).
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS + 1)
 		// Issue #1645: provisional 36; the join of chains X and Y renumbers it.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS).isEqualTo(36)
 		// Issue #1587: the declared model profile follows #1590's planned stops.
@@ -338,9 +341,44 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the retry caps`() {
+	fun `the run JSON schema stays at the version of the traffic identity`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
+	}
+
+	/** Issue #1641 (schema version 37, provisional): the four traffic keys survive the JSON round trip. */
+	@Test
+	fun `serialization round-trips the traffic identity`() {
+		val snap =
+			snapshotWith().copy(
+				trafficSeed = 1L,
+				timetableRevision = 2,
+				timetableLevel = "PEAK",
+				disturbanceRange = "NORMAL"
+			)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+
+		assertThat(decoded.trafficSeed).isEqualTo(1L)
+		assertThat(decoded.timetableRevision).isEqualTo(2)
+		assertThat(decoded.timetableLevel).isEqualTo("PEAK")
+		assertThat(decoded.disturbanceRange).isEqualTo("NORMAL")
+	}
+
+	/** Issue #1641: an older file has no traffic keys and decodes with all four absent. */
+	@Test
+	fun `a snapshot without the traffic keys decodes with them absent`() {
+		val keys = setOf("trafficSeed", "timetableRevision", "timetableLevel", "disturbanceRange")
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(trafficSeed = 4L))
+		val withoutKeys = json.parseToJsonElement(encoded).jsonObject.filterKeys { it !in keys }
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKeys).toString())
+
+		assertThat(decoded.trafficSeed).isNull()
+		assertThat(decoded.timetableRevision).isNull()
+		assertThat(decoded.timetableLevel).isNull()
+		assertThat(decoded.disturbanceRange).isNull()
 	}
 
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */

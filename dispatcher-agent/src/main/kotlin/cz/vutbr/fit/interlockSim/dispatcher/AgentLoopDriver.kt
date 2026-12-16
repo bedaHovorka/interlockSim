@@ -228,7 +228,13 @@ class AgentLoopDriver(
 	 * The high-level hand-off to the routing thread (Issue #1481), or `null` to post to [commandQueue] as before.
 	 * The LLM arm passes the hand-off its actuator tools post to, so every decision of a cycle goes over together.
 	 */
-	private val cycleHandOff: RoutingHandOff? = null
+	private val cycleHandOff: RoutingHandOff? = null,
+	/**
+	 * The author of every decision of a planner without a [plannerTickSource] (Issue #1641): [ActionAuthor.RULE_BASED]
+	 * by default, the rule-based arms. The scripted twin of the LLM arm passes [ActionAuthor.LLM]. A planner with a
+	 * tick source takes its author from the cycle's tick outcome instead.
+	 */
+	private val plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -509,7 +515,7 @@ class AgentLoopDriver(
 		// posted. A dropped release keeps a route locked (liveness, not safety).
 		val author =
 			if (plannerTickSource == null) {
-				ActionAuthor.RULE_BASED
+				plannerAuthor
 			} else {
 				lastTickOutcome?.toActionAuthor ?: failUnreportedCycle(decisions, record.tick)
 			}

@@ -33,6 +33,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.scope.Scope
 import java.io.File
@@ -194,13 +195,15 @@ object DispatcherRunSummaries {
 		val recorder =
 			scope.getOrNull<DispatcherRunRecorder>()
 				?: return Persisted(null, effectiveCause, outcome)
+		// Issue #1641: the traffic the run ran, published by the wiring (null for a run that published none).
+		val traffic = scope.publishedOrNull<TrafficIdentity>()
 		// Everything the run end needs is read from the scope here: a handed-off write runs after the scope closed.
 		val end =
 			RunEnd(
 				recorder = recorder,
 				cause = effectiveCause,
 				outcome = outcome,
-				labelled = { it.copy(example = example, processFailure = processFailure) },
+				labelled = { it.copy(example = example, processFailure = processFailure).withTraffic(traffic) },
 				metrics = scope.getOrNull<MetricsCollectionService>(),
 				sweeper = scope.publishedOrNull<OrphanReservationSweeper>(),
 				capture = scope.publishedOrNull<CommandStreamCapture>(),
@@ -401,7 +404,11 @@ object DispatcherRunSummaries {
 		val snapshot = recorder.engineStalledSnapshot(simTime, outcome) ?: return null
 		if (!writtenRecorders.add(recorder)) return null
 		return try {
-			store.write(withDispatcherArm(scope, snapshot).copy(example = example))
+			store.write(
+				withDispatcherArm(scope, snapshot)
+					.copy(example = example)
+					.withTraffic(scope.publishedOrNull<TrafficIdentity>())
+			)
 		} catch (e: IOException) {
 			logger.error(e) { "Failed to persist the stalled run ${recorder.runId}" }
 			null
@@ -595,3 +602,16 @@ object DispatcherRunSummaries {
 			runEndAccountings.getOrPut(recorder) { RunEndAccounting() }
 		}
 }
+
+/**
+ * This snapshot with the four traffic keys of [traffic] (Issue #1641, schema 37, provisional): `trafficSeed`,
+ * `timetableRevision`, `timetableLevel` and `disturbanceRange`, the level and the range by name. A `null` [traffic]
+ * (a run whose wiring published none) leaves all four `null`, as `RunRecordJsonWriter` writes them.
+ */
+internal fun DispatcherRunSnapshot.withTraffic(traffic: TrafficIdentity?): DispatcherRunSnapshot =
+	copy(
+		trafficSeed = traffic?.trafficSeed,
+		timetableRevision = traffic?.timetableRevision,
+		timetableLevel = traffic?.timetableLevel?.name,
+		disturbanceRange = traffic?.disturbanceRange?.name
+	)

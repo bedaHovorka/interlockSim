@@ -296,6 +296,14 @@ import kotlinx.serialization.Serializable
  * @property commandStream The recorded command stream (Issue #1482): per drained command seq, cycle id, O, N, D,
  *   author and the command, with the replay header and the canonical railway outcome a replay must reproduce
  *   ([CommandStreamRecord]). `null` exactly when [drainLagDnDistribution] is.
+ * @property trafficSeed The seed the run's traffic was built from (Issue #1641): the replay header's `seed`, the
+ *   generator seed of random traffic or the disturbance seed of a timetable run; never the LLM sampling seed
+ *   [RunParameters.seed]. `null` for a run with no known traffic and in files before schema 37.
+ * @property timetableRevision `PrahaPeakTimetable.REVISION` of a timetable run (Issue #1641); `null` for generator
+ *   traffic and in files before schema 37.
+ * @property timetableLevel The `PrahaPeakTimetable.Level` name of a timetable run (`PEAK`, `LEVEL_16`); `null` alike.
+ * @property disturbanceRange The `DisturbanceRange` name of a timetable run (`NONE`, `NORMAL`, `LATE_AND_BUNCHED`);
+ *   `null` alike. `NONE` is a timetable setting, so generator traffic is `null`, not `NONE`.
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -380,7 +388,11 @@ data class DispatcherRunSnapshot(
 	val cyclesUndrained: Long? = null,
 	val cyclesTimedOut: Long? = null,
 	val emergencyLatencyBreaches: Long? = null,
-	val commandStream: CommandStreamRecord? = null
+	val commandStream: CommandStreamRecord? = null,
+	val trafficSeed: Long? = null,
+	val timetableRevision: Int? = null,
+	val timetableLevel: String? = null,
+	val disturbanceRange: String? = null
 ) {
 	companion object {
 		/**
@@ -554,10 +566,20 @@ data class DispatcherRunSnapshot(
 		 *   by its run ordinal `T<n>`) and [RailwayOutcome.capHits] (the trains that reached a count bound, with the
 		 *   bound). Both default to `null`, so an older file decodes and reads them as not recorded; a replay refuses
 		 *   a version 26 recording (`ReplayHeader`, schema mismatch).
+		 * - Version 37 (Issue #1641; provisional, the join of chains X and Y renumbers it, chain Y after chain X), the
+		 *   traffic identity: [trafficSeed], [timetableRevision], [timetableLevel] and [disturbanceRange]. All four
+		 *   default to `null`, so an older file decodes and reads them as not recorded; a replay refuses a version 36
+		 *   recording (`ReplayHeader`, schema mismatch).
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 36
+		const val CURRENT_SCHEMA_VERSION: Int = 37
+
+		/**
+		 * Schema version that introduced [trafficSeed], [timetableRevision], [timetableLevel] and [disturbanceRange]
+		 * (Issue #1641). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_RETRY_CAPS].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY: Int = 37
 
 		/**
 		 * Schema version that introduced [RailwayOutcome.entryAttemptsByTrain] and [RailwayOutcome.capHits] (Issue
