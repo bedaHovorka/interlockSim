@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.sim.metrics
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.containsOnly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -18,11 +19,13 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
+import cz.vutbr.fit.interlockSim.command.replay.RailwayEventLog
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
 import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
+import cz.vutbr.fit.interlockSim.sim.RetryCap
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.RunEnded
 import cz.vutbr.fit.interlockSim.sim.SweeperReleaseKind
@@ -331,5 +334,69 @@ class RunEndAccountingTest {
 		admit("T1", time = 3.0)
 
 		assertThat(summary().maxConcurrentTrains).isEqualTo(1)
+	}
+
+	// ---- Issue #1645: entry attempts per train and cap hits, keyed by the run-local ordinal ----
+
+	private fun attempt(
+		train: String,
+		time: Double = 1.0
+	) = accounting.onAccounting(RunAccountingEvent.EntryAttempted(train, time))
+
+	@Test
+	fun `entry attempts are keyed by the queue ordinal in ordinal order`() {
+		val names = (1..11).map { "Train #${it + 700}" }
+		names.forEach { queue(it) }
+		attempt(names[1])
+		attempt(names[1])
+		attempt(names[10])
+		attempt(names[0])
+
+		val attempts = summary().entryAttemptsByTrain
+
+		assertThat(attempts.keys.toList(), name = "keys").isEqualTo((1..11).map { "T$it" })
+		assertThat(attempts["T1"]).isEqualTo(1)
+		assertThat(attempts["T2"]).isEqualTo(2)
+		assertThat(attempts["T11"]).isEqualTo(1)
+		assertThat(attempts["T3"], name = "a queued train never tried").isEqualTo(0)
+		assertThat(RunEndAccounting.TRAIN_PREFIX, name = "the event log's prefix").isEqualTo(RailwayEventLog.TRAIN_PREFIX)
+	}
+
+	@Test
+	fun `a clean run has no cap hits`() {
+		queue("A")
+		attempt("A")
+
+		assertThat(summary().capHits).isEmpty()
+	}
+
+	@Test
+	fun `cap hits name the train ordinal and the cap in ordinal then cap order`() {
+		queue("first")
+		queue("second")
+		accounting.onAccounting(
+			RunAccountingEvent.EntryFailed(
+				MultiTrainLoop.EntryFailure(
+					"second",
+					"A",
+					"B",
+					MultiTrainLoop.EntryFailureKind.ATTEMPTS_EXHAUSTED,
+					2,
+					null,
+					3.0
+				)
+			)
+		)
+		accounting.onAccounting(
+			RunAccountingEvent.RetryCapReached("second", RetryCap.MAX_MID_JOURNEY_NO_PATH_RETRIES, 4.0)
+		)
+		accounting.onAccounting(RunAccountingEvent.RetryCapReached("first", RetryCap.MAX_ORIGIN_NO_PATH_RETRIES, 5.0))
+		accounting.onAccounting(entryFailure(MultiTrainLoop.EntryFailureKind.NO_ROUTE))
+
+		assertThat(summary().capHits).containsExactly(
+			CapHit("T1", RetryCap.MAX_ORIGIN_NO_PATH_RETRIES),
+			CapHit("T2", RetryCap.MAX_ENTRY_ATTEMPTS),
+			CapHit("T2", RetryCap.MAX_MID_JOURNEY_NO_PATH_RETRIES)
+		)
 	}
 }

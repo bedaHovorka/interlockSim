@@ -162,6 +162,11 @@ class RunRecordPersistenceTest {
 
 			assertThat(path).isEqualTo("$armDirectory/$TIMESTAMP-$RUN_ID.json")
 			val record = assertNotNull(ctx.getMetricsServices().getRunRecordSource().runRecord(), "run record")
+			// Issue #1645: the native run measures the entry attempts per train (keyed T<n>) and the cap hits.
+			val attemptKeys = record.entryAttemptsByTrain.keys.toList()
+			assertThat(attemptKeys.isNotEmpty(), "entry attempts recorded").isEqualTo(true)
+			assertThat(attemptKeys).isEqualTo((1..attemptKeys.size).map { "T$it" })
+			assertThat(record.capHits, "cap hits").isEqualTo(emptyList())
 			val expected =
 				RunRecordJsonWriter.snapshotJson(
 					RecordedRun(record, RUN_ID, ExampleNames.CERVENY_UJEZD_SYNC, END_TIME.toDouble())

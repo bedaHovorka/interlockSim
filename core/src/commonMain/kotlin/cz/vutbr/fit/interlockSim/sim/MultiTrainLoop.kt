@@ -159,8 +159,21 @@ open class MultiTrainLoop(
 		 * the retries that releases trigger (Issue #1154; before it, one attempt per dispatcher
 		 * cycle). A release frees at most a handful of blocks, so 3600 attempts outlast any
 		 * existing scenario.
+		 *
+		 * Issue #1645: a release-counted cap, so it is sized from releases, not from a horizon in seconds. It stays
+		 * at least twice [PEAK_MAX_RELEASES_PER_RUN] (2 x 642 = 1284), the margin the traffic-simulation-expert
+		 * ruled on 2026-12-12; the leaf that sized it never lowers it, so it keeps 3600.
 		 */
 		internal const val DEFAULT_MAX_ENTRY_ATTEMPTS: Int = 3600
+
+		/**
+		 * The most releases one run produced on the golden seeds of the Praha peak control arm (Issue #1645): 642, on
+		 * seed 22 at 5400 s, measured at commit 7e1b20f4 by `PrahaRetryCapMeasurementTest`. A release is one of the
+		 * four wakes of [onReleaseSignal]: `BlockReleased`, `OccupancyCleared`, `ReservationExpired` and
+		 * `SwitchClaimsReleased`. It is the most wakes a train that waited the whole run could see, the figure
+		 * [DEFAULT_MAX_ENTRY_ATTEMPTS] is sized from.
+		 */
+		internal const val PEAK_MAX_RELEASES_PER_RUN: Int = 642
 
 		/**
 		 * Default number of successive dispatcher ticks (two simulated seconds each) a deadlock must
@@ -796,6 +809,7 @@ open class MultiTrainLoop(
 	): EntryAttemptOutcome {
 		val attempt = (entryAttempts[train] ?: 0) + 1
 		entryAttempts[train] = attempt
+		emitRunAccountingEvent(RunAccountingEvent.EntryAttempted(train.name, time())) // Issue #1645; record only
 
 		val gateBlocks = gateBlocksFor(entry)
 		if (gateBlocks.isEmpty()) {
