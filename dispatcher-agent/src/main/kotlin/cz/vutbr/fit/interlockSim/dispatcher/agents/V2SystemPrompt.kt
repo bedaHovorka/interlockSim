@@ -131,12 +131,18 @@ object V2SystemPrompt {
 
 	/**
 	 * The V2 tail clause (Issue #1588; agent-architect, 2026-12-08): the NEXT SECTION is offered as a `set_route`
-	 * target, with no origin; nothing names `request_route` or a `from`.
+	 * target, with no origin; nothing names `request_route` or a `from`. [via] is the key alias of the resolver's
+	 * route where more than one route reaches the target ([V2NextHopVia], ruling D2 on #1639), so the offered call
+	 * passes the pre-check; with no [via] the line is unchanged.
 	 */
-	fun nextHopClause(outcome: NextHopOutcome): String =
+	fun nextHopClause(
+		outcome: NextHopOutcome,
+		via: String? = null
+	): String =
 		when (outcome) {
 			is NextHopOutcome.Hop ->
-				"NEXT SECTION: set_route target \"${outcome.toTargetName}\" — the one route that helps this train now."
+				"NEXT SECTION: set_route target \"${outcome.toTargetName}\"${via?.let { " via \"$it\"" }.orEmpty()} " +
+					"— the one route that helps this train now."
 
 			NextHopOutcome.RouteAlreadySet -> "route already set — needs nothing this cycle."
 

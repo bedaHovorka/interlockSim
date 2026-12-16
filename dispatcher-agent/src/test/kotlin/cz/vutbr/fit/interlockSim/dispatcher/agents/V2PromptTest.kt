@@ -95,6 +95,19 @@ class V2PromptTest : DispatcherKoinTestBase() {
 		).forEach { assertNoV1Vocabulary(V2SystemPrompt.nextHopClause(it), it.toString()) }
 	}
 
+	/**
+	 * Ruling D2 on #1639 (traffic-simulation-expert, 2026-12-16): where more than one route reaches the target, the
+	 * NEXT SECTION line names the key alias of the resolver's route as `via`, so the offered call passes the
+	 * pre-check; with no `via` the line is the one above, byte for byte.
+	 */
+	@Test
+	fun `a NEXT SECTION with more than one route there names the resolver's route as via`() {
+		assertThat(V2SystemPrompt.nextHopClause(NextHopOutcome.Hop("S1", "S14"), via = "K79"))
+			.isEqualTo("NEXT SECTION: set_route target \"S14\" via \"K79\" — the one route that helps this train now.")
+		assertThat(V2SystemPrompt.nextHopClause(NextHopOutcome.Hop("S1", "S14")))
+			.isEqualTo("NEXT SECTION: set_route target \"S14\" — the one route that helps this train now.")
+	}
+
 	@Test
 	fun `the V2 tool results name no V1 tool and no from argument`() {
 		val inputs = V2ToolInputs(RouteTable.EMPTY) { DispatchLoopSnapshot.EMPTY }

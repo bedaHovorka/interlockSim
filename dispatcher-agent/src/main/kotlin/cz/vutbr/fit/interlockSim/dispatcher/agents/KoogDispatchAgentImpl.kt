@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import ai.koog.agents.core.agent.AIAgent
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -59,7 +60,12 @@ class KoogDispatchAgentImpl(
 	private val outcomeFeed: AppliedOutcomeFeed? = null,
 	private val stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,
 	/** Which tools the cycle message names (Issue #1588): on [ToolSurface.V2] a NEXT SECTION is a `set_route` target. */
-	private val toolSurface: ToolSurface = ToolSurface.DEFAULT
+	private val toolSurface: ToolSurface = ToolSurface.DEFAULT,
+	/**
+	 * What the V2 tools pre-check against (ruling D2 on #1639): on [ToolSurface.V2] a NEXT SECTION whose target more
+	 * than one route reaches names the resolver's route as `via` ([V2NextHopVia]); `null` offers no `via`.
+	 */
+	private val v2Inputs: V2ToolInputs? = null
 ) : KoogDispatchAgent {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -290,7 +296,7 @@ class KoogDispatchAgentImpl(
 			clauses += "exit via \"$it\""
 		}
 		perception?.standingAtSignalName()?.let { clauses += "standing at signal \"$it\" (STOP)" }
-		clauses += renderNextHopClause(nextHopOutcome)
+		clauses += renderNextHopClause(trainId, nextHopOutcome)
 		return "- $trainId (active) -> ${clauses.joinToString("; ")}"
 	}
 
@@ -299,8 +305,25 @@ class KoogDispatchAgentImpl(
 	 * sealed [NextHopOutcome] type — the compiler enforces coverage here the same way
 	 * [renderAppliedOutcome] does over [AppliedOutcome].
 	 */
-	private fun renderNextHopClause(outcome: NextHopOutcome): String =
-		if (toolSurface == ToolSurface.V2) V2SystemPrompt.nextHopClause(outcome) else renderV1NextHopClause(outcome)
+	private fun renderNextHopClause(
+		trainId: String,
+		outcome: NextHopOutcome
+	): String =
+		if (toolSurface == ToolSurface.V2) {
+			V2SystemPrompt.nextHopClause(outcome, via = v2ViaOf(trainId, outcome))
+		} else {
+			renderV1NextHopClause(outcome)
+		}
+
+	/** The `via` of [trainId]'s V2 NEXT SECTION, read on the snapshot the V2 tools pre-check against (D2, #1639). */
+	private fun v2ViaOf(
+		trainId: String,
+		outcome: NextHopOutcome
+	): String? {
+		val inputs = v2Inputs ?: return null
+		val hop = outcome as? NextHopOutcome.Hop ?: return null
+		return V2NextHopVia.of(trainId, hop, inputs.snapshot(), inputs.routeTable)
+	}
 
 	private fun renderV1NextHopClause(outcome: NextHopOutcome): String =
 		when (outcome) {

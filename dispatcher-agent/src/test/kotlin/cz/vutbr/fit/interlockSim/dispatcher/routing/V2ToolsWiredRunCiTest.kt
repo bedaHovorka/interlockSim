@@ -35,6 +35,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageParts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EmittedActionSink
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -522,7 +523,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 					modelName = config.modelName,
 					tools = tools,
 					systemPrompt = V2SystemPrompt.build(holder.maxActionsPerTick, loop.stationCapacity),
-					toolSurface = ToolSurface.V2
+					messageParts = CycleMessageParts(ToolSurface.V2)
 				)
 			}
 		val factory = mockk<KoogAgentFactory>()

@@ -21,11 +21,15 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -110,6 +114,8 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 			private set
 		var capturedStationCapacity: Int? = null
 			private set
+		var capturedV2Inputs: V2ToolInputs? = null
+			private set
 
 		override suspend fun createDispatchAgent(
 			modelName: String,
@@ -118,14 +124,47 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 			cycleHistory: CycleHistory,
 			outcomeFeed: AppliedOutcomeFeed?,
 			stationCapacity: Int,
-			toolSurface: ToolSurface
+			messageParts: CycleMessageParts
 		): KoogDispatchAgent {
 			capturedStationCapacity = stationCapacity
+			capturedV2Inputs = messageParts.v2Inputs
 			capturedTools = tools
 			capturedSystemPrompt = systemPrompt
 			capturedCycleHistory = cycleHistory
 			return object : KoogDispatchAgent {
 				override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+			}
+		}
+	}
+
+	/**
+	 * Ruling D2 on #1639: a V2 agent reads the V2 tool inputs to name the `via` of an ambiguous NEXT SECTION, so the
+	 * factory hands it the inputs its tools pre-check against; a V1 agent gets none.
+	 */
+	@Test
+	fun `a V2 factory hands its V2 tool inputs to the agent, a V1 factory none`() {
+		val inputs = V2ToolInputs(RouteTable.EMPTY) { DispatchLoopSnapshot.EMPTY }
+		listOf(PromptVariant.V2 to inputs, PromptVariant.REVISED to null).forEach { (variant, expected) ->
+			loadShuntingLoopContext().use { context ->
+				val agentService = CapturingAgentService()
+				val queue = ActuatorCommandQueue()
+				val factory =
+					KoogAgentFactory(
+						toolRegistry = ToolGroupRegistry(),
+						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
+						agentService = agentService,
+						perceptionPort = fakePerceptionPort(),
+						commandQueue = queue,
+						dispatchLoopSensorPort = fakeSensorPort(),
+						sinkHolder = SinkHolder(),
+						emissionPoster = if (variant == PromptVariant.V2) RoutingHandOff() else queue,
+						promptVariant = variant,
+						v2InputsProvider = { inputs }
+					)
+
+				runBlocking { factory.createAgent(context) }
+
+				assertThat(agentService.capturedV2Inputs, name = "V2 inputs of a $variant agent").isEqualTo(expected)
 			}
 		}
 	}
