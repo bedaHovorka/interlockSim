@@ -1,0 +1,362 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher.trial
+
+import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
+import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
+import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
+import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeSink
+import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
+import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.EmergencyPoster
+import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
+import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesSources
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
+import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedLockStep
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
+import cz.vutbr.fit.interlockSim.dispatcher.routing.closeRunsAtRunEnd
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
+import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
+import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.sim.ControlStepListener
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import okhttp3.mockwebserver.Dispatcher as MockDispatcher
+
+/**
+ * One `/api/chat` turn of the agent in a cycle (Issue #1630): the cycle's tick N, the cycle message (the user
+ * message of the cycle's first turn), the turn's number in the cycle (0 for the first) and the last message of the
+ * request (on a later turn, the inlined result of the previous tool call).
+ */
+open class ChatTurn(
+	val tick: Long,
+	val cycleMessage: String,
+	val turnInCycle: Int,
+	val requestBody: String,
+	val lastContent: String
+)
+
+/** One recorded `/api/chat` exchange of a cycle: the turn and the reply body. */
+class ChatExchange(
+	val turn: ChatTurn,
+	val replyBody: String
+)
+
+/** Answers the agent's model requests in a [V2TrialRun]. */
+interface ModelBackend {
+	/** The reply body to the `/api/chat` [turn]. */
+	fun chat(turn: ChatTurn): String
+
+	/** The reply body to any other request of [path] (the model warm-up). */
+	fun other(
+		path: String,
+		body: String
+	): String = "{}"
+}
+
+/**
+ * The V2 cycle of `cervenyUjezd` on the production agent path, for the trial corpus and runner of Issue #1630 (SP11.4):
+ * the real [KoogAgentFactory] with the default model profile and the prompt variant set to V2 (R47), the V2 tools of
+ * [ToolGroupRegistry.assembleV2Tools] with the arm's hold port and emergency channel, the routing hand-off, the
+ * routing thread and the routed drain of a `shuntingLoop` run on `cerveny_ujezd.xml` (generator seed 0, the
+ * historical one), paced by [RoutedLockStep]. The model is a [MockWebServer] whose [ModelBackend] answers each
+ * `/api/chat` turn: a script, a recorded reply, or a live Ollama behind it.
+ *
+ * Under the lock-step each cycle reads tick N and its batch is drained at D = N + 1, so a script makes the run, and
+ * every cycle message, deterministic; train names come from a process-wide counter, so a message is compared in its
+ * [CanonicalTrainNames] form.
+ *
+ * @param endTime the simulated end of the run in seconds
+ * @param backend the model
+ * @param waitBoundSeconds the lock-step's wait bound; a live model's cycle must fit in it
+ * @param track registers the run's context for cleanup (a test's `tracked()`)
+ */
+class V2TrialRun(
+	endTime: Long,
+	private val backend: ModelBackend,
+	waitBoundSeconds: Long = SCRIPTED_WAIT_BOUND_SECONDS,
+	track: (DefaultSimulationContext) -> DefaultSimulationContext = { it }
+) {
+	private val server = MockWebServer()
+	private val context = track(TestFixtures.newCervenyUjezdSimulationContext())
+	val loop: ShuntingLoop
+	val pipeline: RoutedPipeline
+	val routeTable: RouteTable
+	val execution: ArmCommandExecution
+	val inputs: V2ToolInputs
+	val profile: DispatcherModelProfile = defaultProfileOnV2()
+
+	/** Every recorded `/api/chat` exchange, in order. */
+	val exchanges: MutableList<ChatExchange> = CopyOnWriteArrayList()
+
+	/** Every published outcome with the tick it was published at. */
+	val outcomes: MutableList<Pair<Long, AppliedOutcome>> = CopyOnWriteArrayList()
+
+	/** Called at the first turn of every cycle, on the model server's thread, with the cycle's tick and message. */
+	@Volatile
+	var onCycle: (Long, String) -> Unit = { _, _ -> }
+
+	private val runtime = DispatcherRuntime()
+	private val executor: OllamaSimpleExecutor
+
+	@Volatile
+	private var cycleMessage = ""
+
+	@Volatile
+	private var turnInCycle = 0
+
+	init {
+		server.dispatcher = Dispatch()
+		server.start()
+		context.getInOuts()
+		loop = ShuntingLoop(context, endTime)
+		val lockStep = RoutedLockStep(waitBoundSeconds = waitBoundSeconds)
+		routeTable = buildRouteTable(context)
+		pipeline = RoutedPipeline(loop::latestDispatchLoopSnapshot, routeTable, hooks = lockStep.hooks)
+		pipeline.closeRunsAtRunEnd(context)
+		val actuator = DefaultNetworkActuatorPort(env = context)
+		execution =
+			armCommandExecution(
+				context,
+				routeTable,
+				actuator,
+				ArmLoopHooks(
+					admitTrain = loop::approveQueuedTrain,
+					approvedTrains = loop::getApprovedTrains,
+					snapshotSource = loop::latestDispatchLoopSnapshot,
+					installHoldEvaluator = { loop.holdEvaluator = it }
+				),
+				idleWatchdogStepArmed = false
+			)
+		val poster = EmergencyPoster(execution.emergencyQueue)
+		inputs = V2ToolInputs(routeTable, loop::latestDispatchLoopSnapshot) { poster }
+		val holder = SinkHolder(maxActionsPerTick = profile.maxActionsPerTick)
+		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
+		loop.snapshotCaptureHook = perception::captureSnapshot
+		val sensor = DefaultDispatchLoopSensorPort(loop::getLatestObservation)
+		val config =
+			OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/')).forProfile(profile)
+		executor = OllamaSimpleExecutor(config)
+		val oldQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
+		val channel = AppliedOutcomeChannel()
+		val factory =
+			KoogAgentFactory(
+				toolRegistry = ToolGroupRegistry(),
+				ollamaConfig = config,
+				agentService = DefaultAgentService(executor, config),
+				perceptionPort = perception,
+				commandQueue = oldQueue,
+				dispatchLoopSensorPort = sensor,
+				sinkHolder = holder,
+				emissionPoster = pipeline.handOff,
+				outcomeFeed = channel,
+				promptVariant = profile.promptVariant,
+				stationCapacityProvider = { StationCapacity(loop.stationCapacity) },
+				v2InputsProvider = { inputs },
+				promptTokenFactor = profile.promptTokenFactor,
+				routeWarningLeadSimSeconds = YourRoutesSources.warningLeadOf(profile)
+			)
+		factory.checkWiring(context)
+		val adapter =
+			KoogAgentPlanAdapter(
+				factory,
+				context,
+				Duration.ofSeconds(profile.inferenceTimeoutSeconds),
+				oldQueue,
+				holder
+			)
+		val signal = DefaultSnapshotSignal()
+		val driver =
+			AgentLoopDriver(
+				perceptionPort = perception,
+				planner = lockStep.planner(adapter),
+				commandQueue = oldQueue,
+				controller = NoOpSimulationController,
+				dispatchLoopSensorPort = sensor,
+				snapshotSignal = signal,
+				isSimActive = { true },
+				cycleHandOff = pipeline.handOff
+			)
+		val sink =
+			AppliedOutcomeSink {
+				channel.publish(it)
+				outcomes += loop.latestDispatchLoopSnapshot().tick to it
+			}
+		val applier =
+			DispatchDecisionApplier(
+				queue = oldQueue,
+				networkActuator = actuator,
+				onApproveTrain = { loop.approveQueuedTrain(it) },
+				activeTrainCountProvider = { loop.getApprovedTrains().size },
+				maxConcurrentTrains = loop.stationCapacity,
+				snapshotSource = loop::latestDispatchLoopSnapshot,
+				routed = pipeline,
+				routeTable = routeTable,
+				outcomeSink = sink,
+				commandExecution = execution
+			)
+		loop.controlStepListener =
+			ControlStepListener {
+				applier.onControlStep()
+				lockStep.step(signal)
+				awaitRoutingSettled(waitBoundSeconds)
+			}
+		runtime.install(routed = pipeline) {
+			AgentDriverLoop(
+				isActive = runtime::isActive,
+				runCycle = { driver.runCycle().also { worked -> if (worked) lockStep.cycleDone() } }
+			).run()
+		}
+		context.setMainProcess(loop)
+	}
+
+	/**
+	 * Waits until every batch handed over was settled by the routing thread (posted, or refused whole). The LLM arm's
+	 * planner returns no decisions (the tools post as a side effect), so [RoutedLockStep] counts no handed batch for
+	 * it; without this wait a batch could reach the queue after the next drain, and the run would depend on timing.
+	 */
+	private fun awaitRoutingSettled(waitBoundSeconds: Long) {
+		val deadline = System.nanoTime() + waitBoundSeconds * NANOS_PER_SECOND
+		while (pipeline.routingThread.undrainedCycles() > pipeline.queue.pendingBatches()) {
+			check(System.nanoTime() < deadline) { "The routing thread did not settle a batch in $waitBoundSeconds s" }
+			Thread.sleep(1)
+		}
+	}
+
+	/** The latest published snapshot (on the model server's thread inside a cycle: the cycle's own, tick N). */
+	fun snapshot(): DispatchLoopSnapshot = loop.latestDispatchLoopSnapshot()
+
+	/** The active trains the hold port holds now (inside a cycle the simulation thread is parked, see the class KDoc). */
+	fun heldTrains(): Set<String> =
+		snapshot()
+			.snapshot.trainPerceptions
+			.map { it.trainId }
+			.filter { execution.holdPort.isHeld(it) }
+			.toSet()
+
+	/** Runs the simulation to its end; the failure that ended it, if any, is returned, not thrown. */
+	fun start(): Throwable? =
+		try {
+			runCatching { runWithDispatcher(runtime) { context.run() } }.exceptionOrNull()
+		} finally {
+			executor.close()
+			server.shutdown()
+		}
+
+	private inner class Dispatch : MockDispatcher() {
+		override fun dispatch(request: RecordedRequest): MockResponse {
+			val body = request.body.readUtf8()
+			val path = request.path.orEmpty()
+			if (path != CHAT_PATH) return json(backend.other(path, body))
+			val last = lastContent(body)
+			if (CYCLE_MARK in last && !TOOL_RESULT.containsMatchIn(last)) {
+				cycleMessage = last
+				turnInCycle = 0
+				onCycle(snapshot().tick, last)
+			} else {
+				turnInCycle++
+			}
+			val turn = ChatTurn(snapshot().tick, cycleMessage, turnInCycle, body, last)
+			val reply = backend.chat(turn)
+			exchanges += ChatExchange(turn, reply)
+			return json(reply)
+		}
+	}
+
+	companion object {
+		/** The lock-step bound of a scripted run. */
+		const val SCRIPTED_WAIT_BOUND_SECONDS: Long = 30L
+
+		private const val NANOS_PER_SECOND = 1_000_000_000L
+
+		/** The model profile of the V2 check (R47): the default profile, only the prompt variant set to V2. */
+		const val PROFILE_ID: String = "qwen25-7b-instruct"
+
+		const val CHAT_PATH: String = "/api/chat"
+		const val CYCLE_MARK: String = "Dispatch cycle at simTime="
+		val TOOL_RESULT: Regex = Regex("""^Tool \w+ returned""")
+
+		/** [PROFILE_ID] with the prompt variant V2. */
+		fun defaultProfileOnV2(): DispatcherModelProfile =
+			checkNotNull(DispatcherModelProfiles.shipped.byId(PROFILE_ID)) { "No shipped profile $PROFILE_ID" }
+				.copy(promptVariant = PromptVariant.V2)
+
+		/** The content of the last message of an `/api/chat` request body. */
+		fun lastContent(body: String): String =
+			Json
+				.parseToJsonElement(body)
+				.jsonObject["messages"]
+				?.jsonArray
+				?.lastOrNull()
+				?.jsonObject
+				?.get("content")
+				?.jsonPrimitive
+				?.content
+				.orEmpty()
+
+		/** The tool calls of a reply body, in order: name and arguments. */
+		fun toolCallsOf(replyBody: String): List<Pair<String, JsonObject>> =
+			runCatching {
+				Json
+					.parseToJsonElement(replyBody)
+					.jsonObject["message"]
+					?.jsonObject
+					?.get("tool_calls")
+					?.jsonArray
+					.orEmpty()
+					.map {
+						val function = it.jsonObject.getValue("function").jsonObject
+						val arguments = function["arguments"]
+						function.getValue("name").jsonPrimitive.content to
+							(
+								arguments as? JsonObject
+									?: runCatching { Json.parseToJsonElement(arguments!!.jsonPrimitive.content).jsonObject }
+										.getOrDefault(JsonObject(emptyMap()))
+							)
+					}
+			}.getOrDefault(emptyList())
+
+		private fun json(body: String): MockResponse =
+			MockResponse().setResponseCode(200).setBody(body).setHeader("Content-Type", "application/json")
+	}
+}
