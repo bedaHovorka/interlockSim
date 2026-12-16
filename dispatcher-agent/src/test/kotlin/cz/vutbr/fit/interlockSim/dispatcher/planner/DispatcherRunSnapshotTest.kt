@@ -205,9 +205,11 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the declared model profile`() {
+	fun `the current schema version is the one introducing the retry caps`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS)
+		// Issue #1645: provisional 36; the join of chains X and Y renumbers it.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS).isEqualTo(36)
 		// Issue #1587: the declared model profile follows #1590's planned stops.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS + 1)
@@ -336,9 +338,9 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the declared model profile`() {
+	fun `the run JSON schema stays at the version of the retry caps`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS)
 	}
 
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */

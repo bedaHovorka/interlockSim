@@ -11,8 +11,10 @@
 package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotEmpty
+import assertk.assertions.matches
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -134,6 +136,16 @@ class MidJourneyNoPathErrorStopRegressionTest : KoinTestBase() {
 		// (2) The bound fired rather than the train polling to END_TIME. The mid-journey wording
 		//     distinguishes this from the origin bound's "No topological path from origin InOut".
 		assertCapturedErrorStop(capturedErrors, MID_JOURNEY_NO_PATH_FRAGMENT)
+
+		// Issue #1645: the train that reached the bound is named in the run record with the bound.
+		val capHits =
+			context
+				.getMetricsServices()
+				.getMetricsCollectionService()
+				.runEndSummary()
+				.capHits
+		assertThat(capHits.map { it.cap }, name = "bounds reached").containsExactly(RetryCap.MAX_MID_JOURNEY_NO_PATH_RETRIES)
+		assertThat(capHits.single().train, name = "the train, by its run ordinal").matches(Regex("T[0-9]+"))
 	}
 
 	private companion object {

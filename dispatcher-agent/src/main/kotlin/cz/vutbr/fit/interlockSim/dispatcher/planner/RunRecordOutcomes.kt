@@ -53,6 +53,18 @@ data class RefusedEntryOutcome(
 )
 
 /**
+ * A train that reached a count bound, as the run JSON persists it (`RunRecord.capHits`, schema version 36
+ * provisional, Issue #1645): the train's run ordinal `T<n>` and the bound's name (`RetryCap`).
+ *
+ * @since Issue #1645 (Goal 9B SP13.7)
+ */
+@Serializable
+data class CapHitOutcome(
+	val train: String,
+	val cap: String
+)
+
+/**
  * One planned stop of the run as the run JSON persists it (`RunRecord.stationTrackUses`, schema version 25,
  * Issue #1590): the train's running number and name, its planned and its used station track.
  *
@@ -105,7 +117,9 @@ fun RunRecord.toRailwayOutcome(): RailwayOutcome =
 		reservePathCalls = performance?.reservePathCalls?.toLong(),
 		refusedEntriesAtRunEnd = refusedEntriesAtRunEnd.map { it.toRefusedEntryOutcome() },
 		stationTrackUses = stationTrackUses.map { it.toStationTrackUseOutcome() },
-		stationTrackDeviations = stationTrackDeviations.toLong()
+		stationTrackDeviations = stationTrackDeviations.toLong(),
+		entryAttemptsByTrain = entryAttemptsByTrain.mapValues { it.value.toLong() },
+		capHits = capHits.map { CapHitOutcome(train = it.train, cap = it.cap.name) }
 	)
 
 /**

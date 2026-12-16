@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
+import cz.vutbr.fit.interlockSim.sim.RetryCap
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.RunEnded
 import cz.vutbr.fit.interlockSim.sim.SweeperReleaseKind
@@ -61,6 +62,15 @@ internal class RunEndAccounting(
 	/** The planned stops made so far, in stand order (Issue #1590). */
 	private val stationTrackUses: MutableList<StationTrackUse> = mutableListOf()
 
+	/** Issue #1645: the queue ordinal of each train of the run, 1-based, in queue order. */
+	private val ordinals: MutableMap<String, Int> = linkedMapOf()
+
+	/** Issue #1645: entry attempts per train name. */
+	private val entryAttempts: MutableMap<String, Int> = mutableMapOf()
+
+	/** Issue #1645: the bounds reached, per train name, in the order they were reached. */
+	private val capsReached: MutableList<Pair<String, RetryCap>> = mutableListOf()
+
 	/** Admitted trains that have not exited: the trains on the network. */
 	private val onNetwork: MutableSet<String> = mutableSetOf()
 
@@ -78,6 +88,7 @@ internal class RunEndAccounting(
 		when (event) {
 			is TrainJourneyEvent.Queued -> {
 				trainsEntered++
+				ordinals.getOrPut(event.trainId) { ordinals.size + 1 }
 				plannedExits[event.trainId] = event.plannedExit
 			}
 			is TrainJourneyEvent.Admitted -> {
@@ -99,7 +110,15 @@ internal class RunEndAccounting(
 		when (event) {
 			is RunAccountingEvent.RouteGranted -> blockTransitions++
 			is RunAccountingEvent.ReservationRefused -> failedByKind.increment(event.kind)
-			is RunAccountingEvent.EntryFailed -> entryFailuresByKind.increment(event.failure.kind)
+			is RunAccountingEvent.EntryFailed -> {
+				entryFailuresByKind.increment(event.failure.kind)
+				val name = event.failure.trainName
+				if (name != null && event.failure.kind == MultiTrainLoop.EntryFailureKind.ATTEMPTS_EXHAUSTED) {
+					capsReached += name to RetryCap.MAX_ENTRY_ATTEMPTS
+				}
+			}
+			is RunAccountingEvent.EntryAttempted -> entryAttempts.increment(event.trainId)
+			is RunAccountingEvent.RetryCapReached -> capsReached += event.trainId to event.cap
 			is RunAccountingEvent.Stalled -> onStalled(event)
 			is RunAccountingEvent.SweeperReleased ->
 				when (event.kind) {
@@ -185,9 +204,26 @@ internal class RunEndAccounting(
 			wholeHoldingExpiryActs = expiries?.wholeHoldingExpiryActs ?: 0,
 			tailExpiryActs = expiries?.tailExpiryActs ?: 0,
 			requestExpiryActs = expiries?.requestExpiryActs ?: 0,
-			stationTrackUses = stationTrackUses.toList()
+			stationTrackUses = stationTrackUses.toList(),
+			entryAttemptsByTrain = entryAttemptsByOrdinal(),
+			capHits = capHits()
 		)
 	}
+
+	/** Issue #1645: every queued train by its ordinal `T<n>`, in queue order, with its attempts (0 if never tried). */
+	private fun entryAttemptsByOrdinal(): Map<String, Int> =
+		ordinals.entries
+			.associate { (name, ordinal) -> ordinalName(ordinal) to (entryAttempts[name] ?: 0) }
+
+	/** Issue #1645: the bounds reached, by train ordinal then bound, each once. */
+	private fun capHits(): List<CapHit> =
+		capsReached
+			.distinct()
+			.sortedWith(compareBy({ ordinals[it.first] ?: Int.MAX_VALUE }, { it.second.ordinal }))
+			.map { (name, cap) -> CapHit(ordinals[name]?.let(::ordinalName) ?: "?$name", cap) }
+
+	/** The ordinal name of `RailwayEventLog.ordinalName` (Issue #1482), so the run JSON and the event log agree. */
+	private fun ordinalName(ordinal: Int): String = "$TRAIN_PREFIX$ordinal"
 
 	private fun classification(ended: RunEnded): RunEndClassification =
 		RunEndClassification.classify(
@@ -205,7 +241,10 @@ internal class RunEndAccounting(
 		this[key] = (this[key] ?: 0) + 1
 	}
 
-	private companion object {
+	internal companion object {
 		private val logger = KotlinLogging.logger {}
+
+		/** The prefix of an ordinal train name; equal to `RailwayEventLog.TRAIN_PREFIX` (a test pins it). */
+		internal const val TRAIN_PREFIX: String = "T"
 	}
 }

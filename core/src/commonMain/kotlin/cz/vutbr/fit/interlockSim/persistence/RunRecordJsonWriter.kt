@@ -145,7 +145,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 26
+	const val SCHEMA_VERSION: Int = 36
 
 	/** `commandSource.kind` of a run that wired the synchronous rule-based dispatcher (Issue #1476). */
 	const val SOURCE_RULE_BASED: String = "RULE_BASED"
@@ -657,7 +657,29 @@ object RunRecordJsonWriter {
 				}
 			}
 			put("stationTrackDeviations", record.stationTrackDeviations.toLong())
+			putRetryCaps(record)
 		}
+
+	/**
+	 * Issue #1645 (schema version 36, provisional), as RunRecordOutcomes maps it: the entry attempts per train, keyed
+	 * `T<n>` in ordinal order, and the cap hits, ordered by train ordinal then cap; an empty list when there is none.
+	 */
+	private fun JsonObjectBuilder.putRetryCaps(record: RunRecord) {
+		put(
+			"entryAttemptsByTrain",
+			buildJsonObject { record.entryAttemptsByTrain.forEach { (train, attempts) -> put(train, attempts.toLong()) } }
+		)
+		putJsonArray("capHits") {
+			record.capHits.forEach { hit ->
+				add(
+					buildJsonObject {
+						put("train", hit.train)
+						put("cap", hit.cap.name)
+					}
+				)
+			}
+		}
+	}
 
 	private fun stall(record: RunRecord): JsonElement {
 		val stall = record.stall ?: return JsonNull

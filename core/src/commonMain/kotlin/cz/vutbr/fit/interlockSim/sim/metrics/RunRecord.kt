@@ -74,6 +74,8 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  *   [wholeHoldingExpiryActs].
  * @property stationTrackUses The planned stops of the run, per train the planned and the used station track
  *   (Issue #1590); empty for a run without a timetable.
+ * @property entryAttemptsByTrain The entry attempts per train, keyed `T<n>` in queue order (Issue #1645).
+ * @property capHits The trains that reached a count bound, with the bound (Issue #1645); empty when none.
  * @since Issue #676 (Goal 6 SP5)
  */
 data class RunRecord(
@@ -105,7 +107,9 @@ data class RunRecord(
 	val wholeHoldingExpiryActs: Int = 0,
 	val tailExpiryActs: Int = 0,
 	val requestExpiryActs: Int = 0,
-	val stationTrackUses: List<StationTrackUse> = emptyList()
+	val stationTrackUses: List<StationTrackUse> = emptyList(),
+	val entryAttemptsByTrain: Map<String, Int> = emptyMap(),
+	val capHits: List<CapHit> = emptyList()
 ) {
 	/** Planned stops made on another station track than the planned one (Issue #1590). */
 	val stationTrackDeviations: Int get() = stationTrackUses.count { it.isDeviation }
@@ -185,6 +189,8 @@ fun RunEndSummary.toRunRecord(): RunRecord? {
 		wholeHoldingExpiryActs = wholeHoldingExpiryActs,
 		tailExpiryActs = tailExpiryActs,
 		requestExpiryActs = requestExpiryActs,
-		stationTrackUses = stationTrackUses
+		stationTrackUses = stationTrackUses,
+		entryAttemptsByTrain = entryAttemptsByTrain,
+		capHits = capHits
 	)
 }

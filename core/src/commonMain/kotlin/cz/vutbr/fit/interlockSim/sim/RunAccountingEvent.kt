@@ -153,6 +153,34 @@ sealed interface RunAccountingEvent {
 		val expandedNodes: Int,
 		override val time: Double
 	) : RunAccountingEvent
+
+	/**
+	 * A train's entry was tried once (Issue #1645): on `ShuntingLoop` one result of the `InOutWorker` entry
+	 * reservation, on `MultiTrainLoop` one attempt of its entry. A capacity refusal of
+	 * `ShuntingLoop.approveQueuedTrain` is not an entry attempt (traffic-simulation-expert ruling, 2026-12-14).
+	 *
+	 * @property trainId Name of the train.
+	 * @since Issue #1645 (Goal 9B SP13.7)
+	 */
+	data class EntryAttempted(
+		val trainId: String,
+		override val time: Double
+	) : RunAccountingEvent
+
+	/**
+	 * A train reached a count bound that stops the run (Issue #1645): one of the `Train` no-path bounds, just
+	 * before its `errorStop`. `MultiTrainLoop`'s attempt cap is announced by [EntryFailed] with
+	 * `ATTEMPTS_EXHAUSTED`, which the run end reads as [RetryCap.MAX_ENTRY_ATTEMPTS].
+	 *
+	 * @property trainId Name of the train.
+	 * @property cap The bound it reached.
+	 * @since Issue #1645 (Goal 9B SP13.7)
+	 */
+	data class RetryCapReached(
+		val trainId: String,
+		val cap: RetryCap,
+		override val time: Double
+	) : RunAccountingEvent
 }
 
 /**

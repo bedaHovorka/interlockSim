@@ -30,6 +30,8 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * refused the same way. Schema 25 (Issue #1590) added the planned stops to the run record; a schema-24 recording is
  * refused the same way. Schema 26 (Issue #1587) added the declared model profile's values; a schema-25 recording is
  * refused the same way.
+ * Schema 36 (Issue #1645, provisional) added the entry attempts per train and the cap hits; a schema-26 recording
+ * is refused the same way.
  *
  * @property schemaVersion the run JSON schema the recording was written with
  * @property kdiscoVersion the kDisco engine version ([KDISCO_VERSION])

@@ -409,6 +409,10 @@ class Train :
 			resetOwnershipConflictWait()
 			originNoPathRetries++
 			if (originNoPathRetries >= MAX_ORIGIN_NO_PATH_RETRIES) {
+				// Issue #1645: a cap hit is never silent; the run record names the train with the bound.
+				emitRunAccountingEvent(
+					RunAccountingEvent.RetryCapReached(name, RetryCap.MAX_ORIGIN_NO_PATH_RETRIES, time())
+				)
 				env.errorStop(
 					SimulationException(
 						"Train $name: No topological path from origin InOut '${where.name}' " +
@@ -610,6 +614,10 @@ class Train :
 			if (pathResult is PathResult.NoTopologicalPath) {
 				midJourneyNoPathRetries++
 				if (midJourneyNoPathRetries >= MAX_MID_JOURNEY_NO_PATH_RETRIES) {
+					// Issue #1645: a cap hit is never silent; the run record names the train with the bound.
+					emitRunAccountingEvent(
+						RunAccountingEvent.RetryCapReached(name, RetryCap.MAX_MID_JOURNEY_NO_PATH_RETRIES, time())
+					)
 					env.errorStop(
 						SimulationException(
 							"Train $name: navigation reports no usable path from '$where' after " +
