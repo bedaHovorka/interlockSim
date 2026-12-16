@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.deleteFile
 import cz.vutbr.fit.interlockSim.util.directoryExists
@@ -169,7 +170,14 @@ class RunRecordPersistenceTest {
 			assertThat(record.capHits, "cap hits").isEqualTo(emptyList())
 			val expected =
 				RunRecordJsonWriter.snapshotJson(
-					RecordedRun(record, RUN_ID, ExampleNames.CERVENY_UJEZD_SYNC, END_TIME.toDouble())
+					// Issue #1641: a native run records the generator traffic of seed 0, as its JVM twin does.
+					RecordedRun(
+						record,
+						RUN_ID,
+						ExampleNames.CERVENY_UJEZD_SYNC,
+						END_TIME.toDouble(),
+						traffic = TrafficIdentity.generator(0L)
+					)
 				)
 			assertThat(readTextFile(path)).isEqualTo(expected)
 		}
@@ -192,7 +200,14 @@ class RunRecordPersistenceTest {
 			val record = assertNotNull(ctx.getMetricsServices().getRunRecordSource().runRecord(), "run record")
 			val expected =
 				RunRecordJsonWriter.snapshotJson(
-					RecordedRun(record, RUN_ID, ExampleNames.CERVENY_UJEZD_SYNC, END_TIME.toDouble(), failure)
+					RecordedRun(
+						record,
+						RUN_ID,
+						ExampleNames.CERVENY_UJEZD_SYNC,
+						END_TIME.toDouble(),
+						failure,
+						traffic = TrafficIdentity.generator(0L)
+					)
 				)
 			assertThat(readTextFile(path)).isEqualTo(expected)
 			val endCause = RunRecordJsonWriter.endCause(RecordedRun(record, RUN_ID, null, END_TIME.toDouble(), failure))
