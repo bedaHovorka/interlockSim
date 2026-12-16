@@ -17,11 +17,11 @@ import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
@@ -66,7 +66,7 @@ class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
 		val loop = ShuntingLoop(context, END_TIME)
 		val scripted = ScriptedPlanner.silent("first-observation")
 		val signal = DefaultSnapshotSignal()
-		val driver = driverOf(context, loop, scriptedPlanner(scripted, loop), ActuatorCommandQueue(), signal, null)
+		val driver = driverOf(context, loop, scriptedPlanner(scripted, loop), DirectDecisionHandOff(), signal, null)
 		val threads = RecordingThreads(GUARD_MILLIS)
 		val runtime = DispatcherRuntime(threads)
 		val idleCycles = CountDownLatch(IDLE_CYCLES_BEFORE_SIGNAL)
@@ -136,7 +136,7 @@ class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
 				hooks = lockStep.hooks
 			)
 		pipeline.closeRunsAtRunEnd(context)
-		val oldQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
+		val oldQueue = DirectDecisionHandOff(CommandCorrelationMap())
 		val signal = DefaultSnapshotSignal()
 		val planner = lockStep.planner(RuleBasedPlanAdapter(RuleBasedDispatcher(loop.stationCapacity)))
 		val driver = driverOf(context, loop, planner, oldQueue, signal, pipeline)
@@ -170,7 +170,7 @@ class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
 		context: DefaultSimulationContext,
 		loop: ShuntingLoop,
 		planner: DispatcherPlanner,
-		queue: ActuatorCommandQueue,
+		queue: DirectDecisionHandOff,
 		signal: DefaultSnapshotSignal,
 		pipeline: RoutedPipeline?
 	): AgentLoopDriver {

@@ -14,7 +14,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 /**
  * Single-method sink that receives an emitted [DispatchAction] from an actuator tool.
  *
- * Tools call [emit] instead of posting directly to the [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue]
+ * Tools call [emit] instead of posting directly to the `ActuatorCommandQueue`
  * (SP2c.6, Issue #829). The active implementation is swapped per-tick by [SinkHolder]:
  * - During a `KoogEmissionStrategy` tick: a list-collecting sink captures all emitted actions.
  * - Outside of a tick (old path / no-op): [NO_OP] discards all emissions.

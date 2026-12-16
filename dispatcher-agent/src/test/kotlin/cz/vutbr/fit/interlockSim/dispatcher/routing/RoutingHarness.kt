@@ -11,8 +11,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -84,7 +84,7 @@ class RoutingHarness(
 
 	val applier =
 		DispatchDecisionApplier(
-			queue = ActuatorCommandQueue(),
+			queue = DirectDecisionHandOff(),
 			networkActuator = mockk<NetworkActuatorPort>(relaxed = true),
 			onApproveTrain = { admitted += it },
 			outcomeSink = outcomes,

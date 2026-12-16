@@ -16,10 +16,10 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -74,7 +74,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 		val context: DefaultSimulationContext,
 		val loop: ShuntingLoop,
 		val pipeline: RoutedPipeline,
-		val oldQueue: ActuatorCommandQueue,
+		val oldQueue: DirectDecisionHandOff,
 		val correlationMap: CommandCorrelationMap,
 		val outcomes: MutableList<ActionOutcome>,
 		val runtime: DispatcherRuntime = DispatcherRuntime()
@@ -93,7 +93,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 				routeTable = RouteTable.EMPTY
 			)
 		val correlationMap = CommandCorrelationMap()
-		val oldQueue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val oldQueue = DirectDecisionHandOff(correlationMap)
 		val run = RoutedRun(context, loop, pipeline, oldQueue, correlationMap, CopyOnWriteArrayList())
 		val signal = DefaultSnapshotSignal()
 		installThreads(run, newApplier(run), newDriver(run, lockStep, signal), lockStep, signal)
@@ -174,7 +174,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 	/** The `ActuatorCommandQueue` and its correlation map never saw a decision. */
 	private fun assertNothingTookOldPath(
 		correlationMap: CommandCorrelationMap,
-		oldQueue: ActuatorCommandQueue
+		oldQueue: DirectDecisionHandOff
 	) {
 		assertThat(correlationMap.size(), name = "old-path correlations").isEqualTo(0)
 		assertThat(correlationMap.unattributedApplies, name = "old-path drains").isEqualTo(0L)

@@ -91,7 +91,8 @@ import kotlinx.coroutines.delay
  *   observation beyond the call or mutate simulation state. Readable so wiring tests can pin
  *   which planner a context was given (Issue #1303)
  * @param commandQueue   Thread-safe poster to which decisions are posted, drained and applied by the
- *   sim-thread applier: a rule-based arm's [DirectDecisionHandOff] (Issue #1483) or the [ActuatorCommandQueue]
+ *   sim-thread applier: a rule-based arm's [DirectDecisionHandOff] (Issue #1483), or [NoDecisionChannel] on a
+ *   routed arm, which hands its cycles to [cycleHandOff] instead (Issue #1620)
  * @param controller     Pause source (PACE honours a GUI pause); injected into the driver **only** —
  *   never exposed to [cz.vutbr.fit.interlockSim.context.SimulationEnvironment] or
  *   policy implementations
@@ -350,7 +351,7 @@ class AgentLoopDriver(
 	 *    simulation stopped while `plan()` was in flight, the decision is discarded and the
 	 *    cycle short-circuits here, skipping ACT and PACE entirely — see [isSimActive]'s KDoc.
 	 * 3. **ACT** — all returned decisions are posted to [commandQueue] in a single
-	 *    atomic [ActuatorCommandQueue.postAll] call.  The sim-thread
+	 *    atomic `postAll` call (on the LLM arm, one hand-over to [cycleHandOff]).  The sim-thread
 	 *    [DispatchDecisionApplier] applies them; no simulation state is mutated on
 	 *    the driver thread.
 	 * 4. **PACE** — [SimulationController.awaitIfPaused] is called first (honours
@@ -532,7 +533,7 @@ class AgentLoopDriver(
 	 * ## Why wall clock and not simulated time
 	 *
 	 * #822 §5.5 specifies a tick period in *simulated* seconds, and on the synchronous
-	 * [DispatchTickLoop] path that is what it means. This driver is the asynchronous path, and its
+	 * `DispatchTickLoop` path that is what it means. This driver is the asynchronous path, and its
 	 * cadence is not its own to choose: ticks arrive from [SnapshotSignal], which the sim thread
 	 * fires once per `ShuntingLoop` control step. Reinterpreting the parameter as a simulated-time
 	 * period here would mean changing that control step — which lives in `core/` and is off limits

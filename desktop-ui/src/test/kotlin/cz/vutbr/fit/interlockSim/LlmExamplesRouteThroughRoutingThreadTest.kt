@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
+import cz.vutbr.fit.interlockSim.dispatcher.NoDecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
@@ -46,16 +47,22 @@ import java.util.concurrent.TimeUnit
 /**
  * "Nothing takes the old path" (Issue #1481; ADR part 1, "Named tests", row "R8 threaded stamps"): every LLM
  * example that `ExampleRegistry.wireDispatcherAgent` serves, console and GUI, routes its decisions through the
- * routing thread and never posts one to the `ActuatorCommandQueue`:
+ * routing thread:
  *
- * - the actuator tools' poster is the context's [RoutingHandOff], not the queue;
+ * - the actuator tools' poster is the context's [RoutingHandOff];
  * - the driver hands each cycle over to that hand-off;
  * - the applier drains the routed low-level queue of the published [RoutedPipeline], whose hand-off it is.
  *
+ * - the driver's and the applier's decision channel is [NoDecisionChannel] (Issue #1620): nothing else is posted.
+ *
  * The rule-based control arm keeps the inline path: no hand-off, no routed pipeline. The examples are built,
  * never run, so no model is needed.
+ *
+ * Renamed from `LlmExamplesLeaveActuatorCommandQueueTest` by Issue #1620, which removed the old queue: that no type
+ * of its name comes back is pinned by `TickLoopFamilyRemovedTripwireTest` (`:dispatcher-agent`). Its "started
+ * twice" case (#1585, R43) stays here as `a GUI LLM example's routing pipeline runs once and a second start throws`.
  */
-class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
+class LlmExamplesRouteThroughRoutingThreadTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
 	private fun build(
@@ -112,7 +119,9 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 		val driver = checkNotNull(scope.publishedOrNull<AgentLoopDriver>())
 		assertThat(driver.field("cycleHandOff"), name = "driver hand-off")
 			.isSameInstanceAs(handOff)
+		assertThat(driver.field("commandQueue"), name = "driver decision channel").isSameInstanceAs(NoDecisionChannel)
 		val applier = wiredApplier(context)
+		assertThat(applier.field("queue"), name = "applier decision channel").isSameInstanceAs(NoDecisionChannel)
 		assertThat(applier.field("routed"), name = "applier routed path").isSameInstanceAs(pipeline)
 		// The rebase seam of #1481 on #1480: the one executor the routed drain uses carries the switch reader.
 		assertThat(checkNotNull(applier.field("commandExecutor")).field("switchConditions"), name = "switch reader")

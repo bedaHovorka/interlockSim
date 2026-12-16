@@ -68,7 +68,7 @@ class ManualEmergencyAuthorTest {
 		val outcomes = mutableListOf<ActionOutcome>()
 		val applier =
 			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
+				queue = DirectDecisionHandOff(),
 				networkActuator = mockk(relaxed = true),
 				onApproveTrain = {},
 				modeState = DispatcherModeState(DispatcherMode.MANUAL),

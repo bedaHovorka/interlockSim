@@ -20,6 +20,7 @@ import assertk.assertions.isNotEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
@@ -152,17 +153,15 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 		listOf(PromptVariant.V2 to inputs, PromptVariant.REVISED to null).forEach { (variant, expected) ->
 			loadShuntingLoopContext().use { context ->
 				val agentService = CapturingAgentService()
-				val queue = ActuatorCommandQueue()
 				val factory =
 					KoogAgentFactory(
 						toolRegistry = ToolGroupRegistry(),
 						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 						agentService = agentService,
 						perceptionPort = fakePerceptionPort(),
-						commandQueue = queue,
 						dispatchLoopSensorPort = fakeSensorPort(),
 						sinkHolder = SinkHolder(),
-						emissionPoster = if (variant == PromptVariant.V2) RoutingHandOff() else queue,
+						emissionPoster = if (variant == PromptVariant.V2) RoutingHandOff() else DirectDecisionHandOff(),
 						promptVariant = variant,
 						v2InputsProvider = { inputs }
 					)
@@ -221,7 +220,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -247,7 +246,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -270,7 +269,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -295,7 +294,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -323,7 +322,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -349,7 +348,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -378,7 +377,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = sinkHolder
 				)
@@ -405,7 +404,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = sinkHolder
 				)
@@ -429,7 +428,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -460,7 +459,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -485,7 +484,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -511,7 +510,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -537,7 +536,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -567,7 +566,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = sinkHolder
 				)
@@ -595,7 +594,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 					agentService = agentService,
 					perceptionPort = fakePerceptionPort(),
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = fakeSensorPort(),
 					sinkHolder = SinkHolder()
 				)
@@ -633,7 +632,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 						agentService = agentService,
 						perceptionPort = fakePerceptionPort(),
-						commandQueue = ActuatorCommandQueue(),
+						emissionPoster = DirectDecisionHandOff(),
 						dispatchLoopSensorPort = fakeSensorPort(),
 						sinkHolder = sinkHolder
 					)
@@ -643,7 +642,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 						agentService = agentService,
 						perceptionPort = fakePerceptionPort(),
-						commandQueue = ActuatorCommandQueue(),
+						emissionPoster = DirectDecisionHandOff(),
 						dispatchLoopSensorPort = fakeSensorPort(),
 						sinkHolder = sinkHolder,
 						promptVariant = variant
@@ -723,7 +722,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 	 */
 	private fun driveFactoryAndCaptureTools(
 		agentService: CapturingAgentService,
-		commandQueue: ActuatorCommandQueue,
+		commandQueue: DirectDecisionHandOff,
 		sinkHolder: SinkHolder
 	): List<DomainTool> {
 		val factory =
@@ -732,7 +731,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 				ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 				agentService = agentService,
 				perceptionPort = fakePerceptionPort(),
-				commandQueue = commandQueue,
+				emissionPoster = commandQueue,
 				dispatchLoopSensorPort = fakeSensorPort(),
 				sinkHolder = sinkHolder
 			)
@@ -752,7 +751,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 		@DisplayName("approve_train posts DispatchDecision.ApproveTrain")
 		fun approveTrainMapsToApproveTrainDecision() {
 			val agentService = CapturingAgentService()
-			val commandQueue = ActuatorCommandQueue()
+			val commandQueue = DirectDecisionHandOff()
 			val tools = driveFactoryAndCaptureTools(agentService, commandQueue, SinkHolder())
 			val approveTrain = tools.single { it.name == "approve_train" }
 
@@ -771,7 +770,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 		@DisplayName("cancel_route posts DispatchDecision.ReleaseRoute")
 		fun cancelRouteMapsToReleaseRouteDecision() {
 			val agentService = CapturingAgentService()
-			val commandQueue = ActuatorCommandQueue()
+			val commandQueue = DirectDecisionHandOff()
 			val tools = driveFactoryAndCaptureTools(agentService, commandQueue, SinkHolder())
 			val cancelRoute = tools.single { it.name == "cancel_route" }
 
@@ -783,14 +782,14 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 
 		/**
 		 * `no_op` posts nothing — the wrapper maps [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp]
-		 * to an empty decision list, so [ActuatorCommandQueue.postAll] is a no-op. Would fail if NoOp
+		 * to an empty decision list, so `ActuatorCommandQueue.postAll` is a no-op. Would fail if NoOp
 		 * were mapped to a placeholder decision (e.g. NoAction) that actually enqueued.
 		 */
 		@Test
 		@DisplayName("no_op posts nothing to the command queue")
 		fun noOpPostsNothing() {
 			val agentService = CapturingAgentService()
-			val commandQueue = ActuatorCommandQueue()
+			val commandQueue = DirectDecisionHandOff()
 			val tools = driveFactoryAndCaptureTools(agentService, commandQueue, SinkHolder())
 			val noOp = tools.single { it.name == "no_op" }
 

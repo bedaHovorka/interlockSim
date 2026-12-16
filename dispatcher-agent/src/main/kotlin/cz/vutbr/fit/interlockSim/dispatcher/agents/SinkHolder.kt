@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * decision (the LLM chose to do nothing), so the fallback must not run on top of it (SP2c.19).
  *
  * This counter is the SP2c.6 replacement for the per-cycle actuator-post counter that used to live
- * on [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] (`resetCycleActuatorCount` /
+ * on `ActuatorCommandQueue` (`resetCycleActuatorCount` /
  * `actedViaToolsThisCycle`, deleted in #829). It counts [emit] **calls**, not queue **contents**,
  * so it is immune to the kDisco sim thread draining the queue between the two samples — the
  * false-negative window a queue-content delta could not close under the decoupled driver/sim

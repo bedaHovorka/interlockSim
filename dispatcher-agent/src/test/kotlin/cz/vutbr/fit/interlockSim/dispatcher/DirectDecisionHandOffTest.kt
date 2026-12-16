@@ -9,13 +9,17 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import assertk.all
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
@@ -100,6 +104,43 @@ class DirectDecisionHandOffTest {
 		assertThat(handOff.postAll(listOf(decision), ActionAuthor.RULE_BASED, "rule")).isTrue()
 
 		assertThat(handOff.drain()).containsExactly(decision)
+	}
+
+	/** Issue #1620: [DirectDecisionHandOff.approximateSize] counts the decisions handed over and not drained yet. */
+	@Test
+	fun `the approximate size counts the decisions handed over and not drained yet`() {
+		val handOff = DirectDecisionHandOff()
+		assertThat(handOff.approximateSize(), name = "before any post").isEqualTo(0)
+
+		handOff.postAll(
+			listOf(DispatchDecision.ApproveTrain("T1"), DispatchDecision.ApproveTrain("T2")),
+			ActionAuthor.RULE_BASED,
+			"rule"
+		)
+
+		assertThat(handOff.approximateSize(), name = "after a post of two").isEqualTo(2)
+		handOff.drain()
+		assertThat(handOff.approximateSize(), name = "after the drain").isEqualTo(0)
+	}
+
+	/** Issue #1620: a routed arm's [NoDecisionChannel] takes an empty post and always drains nothing. */
+	@Test
+	fun `the routed arm's channel accepts an empty post and drains nothing`() {
+		assertThat(NoDecisionChannel.postAll(emptyList(), ActionAuthor.LLM, "idle")).isTrue()
+
+		assertThat(NoDecisionChannel.drain()).isEmpty()
+	}
+
+	/** Issue #1620: a decision posted to a routed arm's [NoDecisionChannel] is a wiring defect and throws. */
+	@Test
+	fun `a non-empty post to the routed arm's channel throws and names the count and author`() {
+		assertFailure {
+			NoDecisionChannel.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "cycle")
+		}.all {
+			isInstanceOf<IllegalStateException>()
+			messageContains("1 decision(s) by LLM")
+		}
+		assertThat(NoDecisionChannel.drain(), name = "nothing was handed over").isEmpty()
 	}
 
 	private companion object {

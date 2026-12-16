@@ -99,7 +99,7 @@ interface AgentService {
  * 1. Created via [AgentService.createDispatchAgent]
  * 2. Passed to [AgentLoopDriver] via constructor injection
  * 3. [AgentLoopDriver] calls [decideAsync] in its DECIDE phase
- * 4. Results are posted to [ActuatorCommandQueue] for sim-thread application
+ * 4. Results are posted to `ActuatorCommandQueue` for sim-thread application
  * 5. Issue #1072: callers invoke [close] when the run ends so the underlying Koog
  *    [ai.koog.agents.core.agent.AIAgent] (and its coroutine workers) do not outlive the run.
  *    The shared Ollama executor is deliberately **not** closed here — it outlives individual

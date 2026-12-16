@@ -63,7 +63,7 @@ class AgentLoopDriverTickPeriodTest {
 		AgentLoopDriver(
 			perceptionPort = perceptionPort,
 			planner = planner,
-			commandQueue = ActuatorCommandQueue(),
+			commandQueue = DirectDecisionHandOff(),
 			controller = controller,
 			tickPeriodMs = tickPeriodMs
 		)

@@ -17,8 +17,8 @@ import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
@@ -315,7 +315,7 @@ private fun scriptedApplier(
 			idleWatchdogStepArmed = true
 		)
 	return DispatchDecisionApplier(
-		queue = ActuatorCommandQueue(),
+		queue = DirectDecisionHandOff(),
 		networkActuator = actuator,
 		onApproveTrain = loop::approveQueuedTrain,
 		commandExecution = execution,

@@ -12,7 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 /**
  * Sealed four-action vocabulary for dispatcher decisions that flow from an LLM agent (or any
  * non-rule-based decision-maker) through [ActionValidator] before reaching the
- * [ActuatorCommandQueue] (SP2c.3, Issue #826).
+ * `ActuatorCommandQueue` (SP2c.3, Issue #826).
  *
  * ## Purpose
  *
@@ -111,7 +111,7 @@ sealed interface DispatchAction {
  *
  * [ActionValidator] originally modeled every `RequestRoute` as targeting the train's declared
  * destination ([TrainView.destinationInOutName][cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView.destinationInOutName]).
- * That is correct for the LLM's `request_route` tool, but [RuleBasedEmissionStrategy] maps the
+ * That is correct for the LLM's `request_route` tool, but `RuleBasedEmissionStrategy` maps the
  * rule-based dispatcher's **hop-level** `DispatchDecision.ReservePath` (one block-boundary
  * separator at a time — see [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher.checkInput]) onto
  * the same verb. Validating every hop's target against the *final* destination rejected nearly

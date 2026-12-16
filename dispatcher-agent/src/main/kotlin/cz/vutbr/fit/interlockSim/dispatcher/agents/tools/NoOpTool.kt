@@ -22,7 +22,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * The LLM calls `no_op` when it has examined the current state and determined that no
  * dispatch action is needed this cycle. Emitting [DispatchAction.NoOp] via the [sinkHolder]
- * lets [DispatchTickLoop] distinguish "the LLM decided to do nothing" from "the LLM produced
+ * lets `DispatchTickLoop` distinguish "the LLM decided to do nothing" from "the LLM produced
  * no output at all" (which would indicate a tool-calling failure, not a deliberate no-op).
  *
  * The optional `reason` parameter is logged at DEBUG but not acted on — it exists so the LLM

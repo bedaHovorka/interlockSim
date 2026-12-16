@@ -39,10 +39,10 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.RequestRoute] to the
  * active [sinkHolder] (fire-and-forget). In production the agent factory installs a sink that
  * converts every emitted action to a [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posts
- * it straight to [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] for the kDisco
+ * it straight to `ActuatorCommandQueue` for the kDisco
  * thread — [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]'s
  * [cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode] checks are the gates there. No
- * [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] collects this emission (it is never
+ * `DispatchTickLoop` collects this emission (it is never
  * constructed in production), so [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator] never
  * sees a live tool emission; this tool's own in-turn checks below are the pre-emission gate.
  *
@@ -297,7 +297,7 @@ class RequestRouteTool(
 		nextSectionError(resolvedTrainName, fromEndpointName, toEndpointName)?.let { return it }
 
 		// A Signal target (not an InOut) is a section hop toward the destination, not the
-		// end-to-end route -- mirror RuleBasedEmissionStrategy's scope so ActionValidator, if ever
+		// end-to-end route -- mirror `RuleBasedEmissionStrategy`'s scope so ActionValidator, if ever
 		// wired onto the live path, does not reject these as TARGET_NOT_TRAIN_DESTINATION.
 		val scope = if (toEndpointName in inOutNames) RouteScope.EndToEnd else RouteScope.Section
 		val action = DispatchAction.RequestRoute(resolvedTrainName, fromEndpointName, toEndpointName, scope)

@@ -26,7 +26,7 @@ package cz.vutbr.fit.interlockSim.ports
  * Implementations **must** be safe to call from the agent driver thread (off the kDisco
  * simulation thread). The implementation posts a
  * [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ApproveTrain] to the
- * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] (fire-and-forget), which the
+ * dispatcher's decision channel (fire-and-forget; the old `ActuatorCommandQueue` until Issue #1620), which the
  * sim-thread [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] drains and
  * applies on the kDisco thread. Callers therefore never mutate simulation state directly.
  *

@@ -95,7 +95,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * `KoogAgentFactory` and a live LLM, so it cannot run here. Its admission safety net is a small,
  * fully-specified policy — "post `ApproveTrain` for the oldest queued train(s), FIFO, up to the
  * free capacity, after every completed non-fallback cycle" — and [SafetyNet] reimplements exactly
- * that policy against the same [ActuatorCommandQueue]. The unit-level fidelity of the real
+ * that policy against the same `ActuatorCommandQueue`. The unit-level fidelity of the real
  * implementation to this policy is already locked down by `KoogAgentPlanAdapterTest`; what this
  * class adds is what that unit test cannot show — that the policy actually keeps trains flowing
  * through a real simulation.
@@ -123,7 +123,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * rather than to the planner — #814's final checklist item.
 	 */
 	private class SafetyNet(
-		private val queue: ActuatorCommandQueue,
+		private val queue: DirectDecisionHandOff,
 		private val maxConcurrentTrains: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
 	) {
 		val forcedAdmissions = AtomicInteger(0)
@@ -140,7 +140,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 
 	/** Shared plumbing for the scripted planners: routing decisions plus optional safety net. */
 	private abstract class ScriptedPlanner(
-		protected val queue: ActuatorCommandQueue
+		protected val queue: DirectDecisionHandOff
 	) : DispatcherPlanner {
 		val cycles = AtomicLong(0)
 		val plannerAdmissions = AtomicInteger(0)
@@ -164,7 +164,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * without the safety net no train is ever admitted and the station stays empty forever.
 	 */
 	private class NeverAdmitsPlanner(
-		queue: ActuatorCommandQueue,
+		queue: DirectDecisionHandOff,
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
 		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
@@ -180,7 +180,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * subsequent cycle despite free capacity. Without the safety net, exactly one train ever runs.
 	 */
 	private class AdmitsOnceThenStopsPlanner(
-		queue: ActuatorCommandQueue,
+		queue: DirectDecisionHandOff,
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
 		private var admittedOnce = false
@@ -215,7 +215,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * and re-emits that stale decision on every later cycle, alongside the current one.
 	 */
 	private class RedundantRouteRequestPlanner(
-		queue: ActuatorCommandQueue,
+		queue: DirectDecisionHandOff,
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
 		/** First route ever proposed for each train — replayed forever, as a stateless LLM would. */
@@ -263,7 +263,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	)
 
 	private fun runWith(
-		plannerBuilder: (ActuatorCommandQueue, SafetyNet?) -> ScriptedPlanner,
+		plannerBuilder: (DirectDecisionHandOff, SafetyNet?) -> ScriptedPlanner,
 		withSafetyNet: Boolean
 	): RunOutcome {
 		val context = fixture.loadShuntingLoopContext().tracked()

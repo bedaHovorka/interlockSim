@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit
  *
  * 1. **Actuator marshalling** — an actuator [DomainTool][cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool]
  *    invoked on a **background (non-sim) thread** emits a [DispatchAction] to an [EmittedActionSink]
- *    (SP2c.6) which converts it to a [DispatchDecision] and posts it to the [ActuatorCommandQueue]
+ *    (SP2c.6) which converts it to a [DispatchDecision] and posts it to the `ActuatorCommandQueue`
  *    (fire-and-forget), mirroring the conversion [KoogAgentFactory][cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory]
  *    performs in production. The tool returns a queued-success [ToolResult.Success] *without*
  *    mutating live state. The live state only changes once [DispatchDecisionApplier.onControlStep]
@@ -72,7 +72,7 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 				activeTrains = { emptyList() }
 			)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,

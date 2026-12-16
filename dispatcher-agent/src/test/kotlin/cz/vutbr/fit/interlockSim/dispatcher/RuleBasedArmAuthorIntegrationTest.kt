@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
 /**
  * The rule-based control arm records every action it carries out under [ActionAuthor.RULE_BASED]
  * (Issue #1477, Goal 9B SP5.4; row C15 of the #1475 table). The run drives `vyhybna.xml` through the
- * lifted stack — [AgentLoopDriver] with the rule-based planner, [ActuatorCommandQueue] registering
+ * lifted stack — [AgentLoopDriver] with the rule-based planner, `ActuatorCommandQueue` registering
  * each post in a [CommandCorrelationMap], [DispatchDecisionApplier] reporting to a real
  * [DefaultDispatcherRunRecorder] — as the production wiring does, and reads the author counters of
  * the frozen run snapshot.

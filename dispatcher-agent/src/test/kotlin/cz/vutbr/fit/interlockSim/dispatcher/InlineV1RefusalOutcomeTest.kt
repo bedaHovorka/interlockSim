@@ -58,7 +58,7 @@ class InlineV1RefusalOutcomeTest : DispatcherKoinTestBase() {
 		val outcomes = mutableListOf<ActionOutcome>()
 		val applier =
 			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
+				queue = DirectDecisionHandOff(),
 				networkActuator = actuator,
 				onApproveTrain = loop::approveQueuedTrain,
 				commandExecution =

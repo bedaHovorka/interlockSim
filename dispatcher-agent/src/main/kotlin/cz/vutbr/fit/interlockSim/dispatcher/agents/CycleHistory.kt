@@ -27,7 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
  * [cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation] (for its `digest`),
  * `AttributedAction`s carrying a `CommandId`, per-action `ValidationVerdict`s and correlated
  * `AppliedOutcome`s. All four are produced by
- * [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop], which production never constructs — the
+ * `DispatchTickLoop`, which production never constructs — the
  * live path is [cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver] →
  * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter], and it sees a
  * [cz.vutbr.fit.interlockSim.sim.DispatchObservation] instead. Populating a [TickRecord] here
@@ -35,7 +35,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
  * filling half its fields with placeholders, which would make the history *look* richer than the
  * data behind it. This type records exactly what the live path actually knows.
  *
- * [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] is a non-production reference
+ * `DispatchTickLoop` is a non-production reference
  * implementation with no promotion planned (Issue #990, owner decision option c), so this class
  * is not a placeholder awaiting a [TickRingBuffer] replacement — it is the live path's own
  * history type for as long as [cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver] remains the

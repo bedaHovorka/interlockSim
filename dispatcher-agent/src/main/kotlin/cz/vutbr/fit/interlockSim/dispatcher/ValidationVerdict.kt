@@ -18,7 +18,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  *
  * - [Valid] — the action passed all pre-execution checks and may be converted to a
  *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posted to the
- *   [ActuatorCommandQueue].
+ *   `ActuatorCommandQueue`.
  * - [Rejected] — the action was rejected before any mutation occurred; [Rejected.denial]
  *   is the machine-readable reason the dispatcher can read on the next tick.
  *

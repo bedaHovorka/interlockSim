@@ -24,7 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
  * The dispatcher control loop emits `DispatchAction` values toward the actuator. Between emission
  * and confirmation there is an asynchronous gap: the action is translated into a
  * [cz.vutbr.fit.interlockSim.sim.DispatchDecision], posted to
- * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue], drained on the sim thread, and only
+ * `ActuatorCommandQueue`, drained on the sim thread, and only
  * then does an `AppliedOutcome` arrive in the next (or a later) tick's
  * [cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation]. [AttributedAction] is
  * the **before** half; [commandId] is the link that lets [WorkingMemory.update] match the

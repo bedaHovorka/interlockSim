@@ -546,7 +546,7 @@ object StationTopologySerializer {
 	 * Appends a second example routing between two *signals*, so the model sees that a route need
 	 * not span the whole network from InOut to InOut. Reserving one section at a time is what the
 	 * rule-based dispatcher does
-	 * ([cz.vutbr.fit.interlockSim.dispatcher.RuleBasedEmissionStrategy]) and it holds far fewer
+	 * (`RuleBasedEmissionStrategy`) and it holds far fewer
 	 * blocks per train, which is what keeps concurrent trains from conflicting. No-op when the
 	 * network has fewer than two signals.
 	 */

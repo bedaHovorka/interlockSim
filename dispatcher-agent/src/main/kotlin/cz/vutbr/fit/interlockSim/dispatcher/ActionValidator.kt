@@ -30,7 +30,7 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  * `ApplyFailureCode` checks at apply time, not via this class. This class is exercised by its own
  * unit test suite and by the P10 determinism gate (`RuleBasedDispatcherDeterminismRunner`) and the
  * `PausedClockSpikeHarness` / `HeadlessPacingFeasibilityTest` timing harnesses via
- * [DispatchTickLoop], and is kept as the reference loop's own legality table. No test executes
+ * `DispatchTickLoop`, and is kept as the reference loop's own legality table. No test executes
  * this table against the production layers named above; `RejectionCodeExhaustivenessTest` locks
  * only 1:1 enum-name coverage between [RejectionCode] and this class, so parity between the
  * tool-local and apply-time checks is not guaranteed by this class's existence.
@@ -41,14 +41,14 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  *   of their arguments. Calling [validate] 1 000× on the same inputs always returns
  *   structurally equal [ValidationVerdict] values.
  * - **No simulation state**: this class holds no reference to
- *   [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort], [ActuatorCommandQueue], or any
+ *   [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort], `ActuatorCommandQueue`, or any
  *   other live simulation object. All information comes from the constructor-supplied static
  *   sets and the [DispatcherObservation] passed at call time.
  *
  * ## Defence-in-depth contract
  *
  * [ActionValidator] is the **outer** gate: it runs on the agent driver thread before any
- * [ActuatorCommandQueue.postAll] call. The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
+ * `ActuatorCommandQueue.postAll` call. The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
  * guard that was added in commit `e1e4b660` is the **inner** gate: it runs on the kDisco
  * simulation thread when `reservePath` is actually applied. Both gates check the same
  * reservation-conflict predicate for [DispatchAction.RequestRoute] (specifically
@@ -151,7 +151,7 @@ class ActionValidator(
 	 *
 	 * ## Production caller (SP2c.5)
 	 *
-	 * [DispatchTickLoop][cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] does NOT call this
+	 * `DispatchTickLoop` does NOT call this
 	 * batch method: it validates each emitted action one at a time via [validate] and enforces the
 	 * per-tick cap with `take(maxActionsPerTick)` on the emission list. The optimistic intra-tick
 	 * projection (`applyOptimistically`) feeds each action's post-state into the next [validate]
@@ -454,7 +454,7 @@ class ActionValidator(
 		trainInList: TrainView?
 	): ValidationVerdict.Rejected? {
 		// Section-scoped requests (Issue #848 / #829) target an intermediate hop, not the train's
-		// final destination — RuleBasedEmissionStrategy's per-block-boundary ReservePath mapping is
+		// final destination — `RuleBasedEmissionStrategy`'s per-block-boundary ReservePath mapping is
 		// the production example. Only EndToEnd requests are checked against the declared
 		// destination.
 		if (action.scope == RouteScope.EndToEnd &&

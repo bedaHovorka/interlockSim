@@ -60,7 +60,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 
 /**
- * The scripted high-level command source of Issue #1479 fed into today's [ActuatorCommandQueue]
+ * The scripted high-level command source of Issue #1479 fed into today's `ActuatorCommandQueue`
  * through the test adapter [runScriptedThroughQueue], on `shuntingLoop` (`vyhybna.xml`).
  *
  * The adapter runs inline on the simulation thread (O = N = D, ADR part 1 §3.4 of #1474): it posts

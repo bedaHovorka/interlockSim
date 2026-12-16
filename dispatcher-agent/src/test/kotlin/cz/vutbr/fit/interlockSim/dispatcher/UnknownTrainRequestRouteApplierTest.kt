@@ -54,7 +54,7 @@ class UnknownTrainRequestRouteApplierTest : DispatcherKoinTestBase() {
 
 		val correlationMap = CommandCorrelationMap()
 		val outcomeChannel = AppliedOutcomeChannel()
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val queue = DirectDecisionHandOff(correlationMap)
 		val outcomes = mutableListOf<ActionOutcome>()
 		val applier =
 			DispatchDecisionApplier(

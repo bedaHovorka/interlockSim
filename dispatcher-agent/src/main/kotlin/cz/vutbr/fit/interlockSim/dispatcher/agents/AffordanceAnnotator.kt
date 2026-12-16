@@ -25,7 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
  * `RenderContext` or call [annotate] — its DECIDE step calls
  * [DispatcherPlanner.plan][cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner.plan]
  * instead (see "Wiring status" below). It is kept because
- * [DispatchTickLoop][cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] — driven by the P10
+ * `DispatchTickLoop` — driven by the P10
  * determinism gate (`RuleBasedDispatcherDeterminismRunner`) and the `PausedClockSpikeHarness` /
  * `HeadlessPacingFeasibilityTest` timing harnesses — needs this annotator to build affordances
  * for `RenderContext`, and its own unit tests (`AffordanceAnnotatorTest`) verify the

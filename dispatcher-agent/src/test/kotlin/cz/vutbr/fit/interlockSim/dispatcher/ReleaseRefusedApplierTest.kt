@@ -57,7 +57,7 @@ class ReleaseRefusedApplierTest {
 		val correlationMap = CommandCorrelationMap()
 		val outcomeSink = AppliedOutcomeChannel()
 		val actionOutcomes = mutableListOf<ActionOutcome>()
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val queue = DirectDecisionHandOff(correlationMap)
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,

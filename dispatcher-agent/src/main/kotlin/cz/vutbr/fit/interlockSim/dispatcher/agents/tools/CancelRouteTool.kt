@@ -28,7 +28,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * ## Threading contract
  *
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.CancelRoute] to the
- * active [sinkHolder] (fire-and-forget). The [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop]
+ * active [sinkHolder] (fire-and-forget). The `DispatchTickLoop`
  * collects the emission, validates it through [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator],
  * and converts it to [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ReleaseRoute] for the
  * kDisco sim thread.

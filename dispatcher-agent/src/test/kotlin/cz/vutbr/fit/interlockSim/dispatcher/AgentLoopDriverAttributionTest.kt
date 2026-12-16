@@ -76,7 +76,7 @@ class AgentLoopDriverAttributionTest {
 		val decision = DispatchDecision.ApproveTrain("T1")
 		coEvery { planner.plan(any()) } returns listOf(decision)
 		val correlationMap = CommandCorrelationMap()
-		val commandQueue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val commandQueue = DirectDecisionHandOff(correlationMap)
 		val controller = mockk<SimulationController>(relaxed = true)
 
 		val driver =
@@ -107,7 +107,7 @@ class AgentLoopDriverAttributionTest {
 			listOf(decision)
 		}
 		val correlationMap = CommandCorrelationMap()
-		val commandQueue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val commandQueue = DirectDecisionHandOff(correlationMap)
 		val controller = mockk<SimulationController>(relaxed = true)
 
 		val driver =
@@ -138,7 +138,7 @@ class AgentLoopDriverAttributionTest {
 			listOf(decision)
 		}
 		val correlationMap = CommandCorrelationMap()
-		val commandQueue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val commandQueue = DirectDecisionHandOff(correlationMap)
 		val controller = mockk<SimulationController>(relaxed = true)
 
 		val driver =
@@ -171,7 +171,7 @@ class AgentLoopDriverAttributionTest {
 			listOf(decision)
 		}
 		val correlationMap = CommandCorrelationMap()
-		val commandQueue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val commandQueue = DirectDecisionHandOff(correlationMap)
 		val controller = mockk<SimulationController>(relaxed = true)
 
 		val driver =
@@ -204,7 +204,7 @@ class AgentLoopDriverAttributionTest {
 
 		val decisions get() = batches.map { it.single() }
 		val correlationMap = CommandCorrelationMap()
-		val commandQueue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val commandQueue = DirectDecisionHandOff(correlationMap)
 		val driver: AgentLoopDriver
 
 		init {

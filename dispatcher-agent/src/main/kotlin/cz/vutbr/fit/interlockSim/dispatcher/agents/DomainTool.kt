@@ -27,7 +27,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  *   `@Volatile`-backed, off-thread-safe accessor — never its single-query / `allXxx()` methods,
  *   which read mutable state and are kDisco-thread-only.
  * - **Actuator tools** - Commands posted (fire-and-forget) to
- *   [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] as
+ *   `ActuatorCommandQueue` as
  *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision]s (e.g. set signal, request route), applied
  *   on the kDisco thread by [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier].
  */
@@ -77,8 +77,8 @@ interface DomainTool {
 	 *
 	 * - **Actuator tools** do **not** touch a [NetworkActuatorPort] directly. They build a
 	 *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] subtype and post it (fire-and-forget) to
-	 *   the [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] via
-	 *   [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue.postAll].
+	 *   the `ActuatorCommandQueue` via
+	 *   `ActuatorCommandQueue.postAll`.
 	 *   [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] drains the queue on the
 	 *   kDisco thread (registered as a
 	 *   [cz.vutbr.fit.interlockSim.sim.ControlStepListener]) and applies the decision through the

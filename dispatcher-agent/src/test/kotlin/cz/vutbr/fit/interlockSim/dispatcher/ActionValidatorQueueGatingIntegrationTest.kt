@@ -26,11 +26,11 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
- * Integration test for the [ActionValidator] → [ActuatorCommandQueue] gating contract
+ * Integration test for the [ActionValidator] → `ActuatorCommandQueue` gating contract
  * (SP2c.3, Issue #826).
  *
  * Asserts that a caller following the correct validation pattern — validate first, post only if
- * [ValidationVerdict.Valid] — never calls [ActuatorCommandQueue.postAll] for rejected actions.
+ * [ValidationVerdict.Valid] — never calls `ActuatorCommandQueue.postAll` for rejected actions.
  * A spy wraps the queue so [io.mockk.verify] can confirm zero posts.
  *
  * This test does **not** run [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] or
@@ -48,13 +48,13 @@ class ActionValidatorQueueGatingIntegrationTest {
 			routeTable = RouteTable.EMPTY
 		)
 
-	/** A spy wrapping a real [ActuatorCommandQueue] so we can verify `postAll` calls. */
-	private val queue = spyk(ActuatorCommandQueue())
+	/** A spy wrapping a real `ActuatorCommandQueue` so we can verify `postAll` calls. */
+	private val queue = spyk(DirectDecisionHandOff())
 
 	// ── Helper to simulate the correct "validate-then-post" pattern ────────────
 
 	/**
-	 * Validate [action] against [observation]; call [ActuatorCommandQueue.postAll] with a
+	 * Validate [action] against [observation]; call `ActuatorCommandQueue.postAll` with a
 	 * dummy decision if and only if the verdict is [ValidationVerdict.Valid].
 	 * Returns the [ValidationVerdict].
 	 */

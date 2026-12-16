@@ -17,8 +17,8 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
@@ -154,7 +154,7 @@ class ThinkingTruncatedCycleTest {
 
 	private class Stack(
 		val adapter: KoogAgentPlanAdapter,
-		val queue: ActuatorCommandQueue,
+		val queue: DirectDecisionHandOff,
 		val recorder: DefaultDispatcherRunRecorder,
 		val ticks: MutableList<TickRecord>,
 		val executor: OllamaSimpleExecutor,
@@ -181,7 +181,7 @@ class ThinkingTruncatedCycleTest {
 				}
 			val agentFactory = mockk<KoogAgentFactory>()
 			coEvery { agentFactory.createAgent(any()) } returns agent
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			// The queue-posting wrapper KoogAgentFactory installs in production, so a test that
 			// drives a real actuator tool asserts exactly what reaches the command queue.
 			if (toolEmissionsReachQueue) {

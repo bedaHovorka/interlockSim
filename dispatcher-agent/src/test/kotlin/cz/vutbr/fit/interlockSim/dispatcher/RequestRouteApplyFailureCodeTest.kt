@@ -91,8 +91,8 @@ class RequestRouteApplyFailureCodeTest {
 	private fun applierWithSink(
 		networkActuator: NetworkActuatorPort,
 		outcomes: MutableList<ActionOutcome>
-	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue()
+	): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -188,7 +188,7 @@ class RequestRouteApplyFailureCodeTest {
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 2)
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -217,7 +217,7 @@ class RequestRouteApplyFailureCodeTest {
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.AllPathsBlocked(2)
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -245,7 +245,7 @@ class RequestRouteApplyFailureCodeTest {
 			RouteRequestResult.Conflict("blockX", "T2")
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -273,7 +273,7 @@ class RequestRouteApplyFailureCodeTest {
 			RouteRequestResult.NoRouteExists("zA", "doA1")
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -401,7 +401,7 @@ class RequestRouteApplyFailureCodeTest {
 			RouteRequestResult.OriginNotContiguous("zA", "T1 holds no block bounded by 'zA'")
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -443,7 +443,7 @@ class RequestRouteApplyFailureCodeTest {
 
 		val correlationMap = CommandCorrelationMap()
 		val outcomeChannel = AppliedOutcomeChannel()
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val queue = DirectDecisionHandOff(correlationMap)
 		val outcomes = mutableListOf<ActionOutcome>()
 		val applier =
 			DispatchDecisionApplier(
@@ -492,7 +492,7 @@ class RequestRouteApplyFailureCodeTest {
 			)
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -527,7 +527,7 @@ class RequestRouteApplyFailureCodeTest {
 			RouteRequestResult.DivergesFromHeldRoute("doB2", "new path starts at zA but the stored path ends at doB2")
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -570,7 +570,7 @@ class RequestRouteApplyFailureCodeTest {
 	): Pair<List<ActionOutcome>, List<AppliedOutcome>> {
 		val correlationMap = CommandCorrelationMap()
 		val outcomeChannel = AppliedOutcomeChannel()
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val queue = DirectDecisionHandOff(correlationMap)
 		val outcomes = mutableListOf<ActionOutcome>()
 		val applier =
 			DispatchDecisionApplier(

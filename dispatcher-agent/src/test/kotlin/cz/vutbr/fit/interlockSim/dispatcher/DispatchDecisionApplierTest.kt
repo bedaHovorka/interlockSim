@@ -73,10 +73,8 @@ class DispatchDecisionApplierTest {
 		approvedTrains.clear()
 	}
 
-	private fun makeApplier(
-		capacity: Int = ActuatorCommandQueue.DEFAULT_CAPACITY
-	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue(capacity)
+	private fun makeApplier(): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff()
 		val applier = DispatchDecisionApplier(queue, networkActuator, onApproveTrain, routeTable = RouteTable.EMPTY)
 		return queue to applier
 	}
@@ -391,7 +389,7 @@ class DispatchDecisionApplierTest {
 		fun duplicateReservePath_blockTransitionCountedOnce() {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
 			var transitionCount = 0
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -557,7 +555,7 @@ class DispatchDecisionApplierTest {
 		fun approveCallback_calledOnControlStepThread() {
 			val callbackThread = AtomicReference<Thread>()
 			val trackingCallback: (String) -> Unit = { callbackThread.set(Thread.currentThread()) }
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback, routeTable = RouteTable.EMPTY)
 			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
 
@@ -606,7 +604,7 @@ class DispatchDecisionApplierTest {
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.Reserved("T1", 1)
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback, routeTable = RouteTable.EMPTY)
 
 			// Simulate driver thread posting — must not cause any mutation
@@ -634,7 +632,7 @@ class DispatchDecisionApplierTest {
 	/**
 	 * Tests for the four SP1.7 tool-driven [DispatchDecision] subtypes introduced to satisfy
 	 * the kDisco threading contract.  These subtypes allow actuator tools running on the Koog
-	 * agent driver thread to marshal their commands through [ActuatorCommandQueue] and have
+	 * agent driver thread to marshal their commands through `ActuatorCommandQueue` and have
 	 * [DispatchDecisionApplier.onControlStep] apply them on the kDisco simulation thread.
 	 */
 	@Nested
@@ -679,7 +677,7 @@ class DispatchDecisionApplierTest {
 
 		private fun outcomeOf(decision: DispatchDecision): ActionOutcome {
 			val outcomes = mutableListOf<ActionOutcome>()
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -819,7 +817,7 @@ class DispatchDecisionApplierTest {
 		fun requestRoute_refusal_reportsFailedReservationOnce() {
 			val refused = RouteRequestResult.AllPathsBlocked(attemptedPaths = 2)
 			val failures = mutableListOf<Pair<String, RouteRequestResult>>()
-			val queue = ActuatorCommandQueue(ActuatorCommandQueue.DEFAULT_CAPACITY)
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue,
@@ -947,7 +945,7 @@ class DispatchDecisionApplierTest {
 			port: TrainLifecyclePort? = trainLifecyclePort
 		): DispatchDecisionApplier =
 			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
+				queue = DirectDecisionHandOff(),
 				networkActuator = networkActuator,
 				onApproveTrain = onApproveTrain,
 				trainLifecyclePort = port,
