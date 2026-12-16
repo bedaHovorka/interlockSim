@@ -234,6 +234,30 @@ A level of section 4 (`PlannedEntries.ofLevel`, ruling of the railway-civil-engi
 level are then dropped, and only then does the spacing rule run over the level, so a train has the same draw at both
 levels for a seed.
 
+**The late-and-bunched range as drawn** (Issue #1642; ruling of the traffic-simulation-expert and the
+railway-civil-engineer, 2026-12-13, option B; estimates inside the ranges of the #1447 seed ruling). It runs on the
+16-train level only: owner ruling R12 (2026-12-12) replaces the issue's "scaled peak only". On the 16 trains:
+
+- 3 trains uniform on [300, 1200] s late and 1 train uniform on (1200, 1800] s late: 4 of 16 = 25 %, inside the
+  20–30 % of the seed ruling;
+- one bunch: 2 or 3 consecutive trains of one entry InOut of the level (an InOut with at least 2 entries; size 3 only
+  where 3 consecutive trains exist). The last train (the anchor) keeps its normal-range draw; each earlier one is moved
+  later to arrive 120 s ahead of the next. A candidate is valid only if no moved train gains more than 1200 s, none is
+  made earlier than its normal draw, and at least one gains more than 0 s. Candidate order: InOut in the order of the
+  `PrahaPeakTimetable` constants, then the first train of the run, then size 2 before 3. With no valid candidate no
+  bunch is formed and one INFO line says so. No bunch train is in a late group;
+- every other train keeps its normal-range draw.
+
+Draw order, one generator `Random(seed)` for every draw: (1) the normal-range draw of all 24 trains in train-number
+order, unchanged; (2) the trains outside the level are dropped; (3) over the 16 only, the same generator going on: the
+pick among the bunch candidates, then the 3 trains of the late group (one pick each from the trains outside the bunch)
+and their lateness in train-number order, then the long-late train and its lateness; (4) the spacing above. The normal
+range and the no-disturbance setting are unchanged. Horizon of a run: 7200 s (the last planned entry is minute 55).
+Code: `LateAndBunched` and `PlannedEntries.ofLateAndBunched`; examples `prahaHlavniNadraziLevel16LateBunched` (control
+arm) and `prahaHlavniNadraziLevel16LateBunchedAI` (LLM arm, not in the GUI map, no `aiSweep` cell, R51); golden
+`PrahaLevel16LateBunchedControlArmGoldenTest`. The arm is reported in its own right and is never the exit gate (R45): no
+`ExitPassBars` entry.
+
 **Requirements for #1447:**
 
 1. The disturbance draws run on the simulation thread, so one seed gives one event list. (Holds: `ShuntingLoop` calls

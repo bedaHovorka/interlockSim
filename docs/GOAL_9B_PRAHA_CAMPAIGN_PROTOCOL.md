@@ -157,8 +157,10 @@ About 89 % of arrivals are within 5 min (ČD, first half of 2023: 88.8-89.8 %). 
 `ArrivalDisturbance.Normal` of that seed; no disturbance is not a campaign seed.
 
 The late-and-bunched arm is a later leaf of #1447 (#1642 for its control part; its LLM part in Order 10), with its own
-parameters (25 % of trains 300-1200 s late, one train 1200-1800 s, the rest in the normal range; horizon 7200 s;
-**estimates**, railway-civil-engineer, 2026-12-08). Its result never enters the gate of [section 4](#4-the-exit-gate).
+parameters (on the 16-train level, R12: 3 trains 300-1200 s late and one train 1200-1800 s, 4 of 16 = 25 %, one bunch
+of 2 or 3 trains of one entry InOut at 120 s, the rest in the normal range; horizon 7200 s; **estimates**,
+railway-civil-engineer 2026-12-08, re-ruled for the level with the traffic-simulation-expert on 2026-12-13;
+`LateAndBunched`). Its result never enters the gate of [section 4](#4-the-exit-gate).
 
 ## 6. Reported figures (never a pass rule)
 
