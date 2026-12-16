@@ -35,6 +35,12 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  *   contiguity check judges the origin again, as for a queued train.
  *
  * Every other case refuses nothing, and so does a route table without InOuts (D8's self-disable).
+ *
+ * The rule binds at translation time only: a batch of one control step shares one snapshot, so a release of the
+ * train's entry route and a station-origin request for it in the same batch are not refused — at translation
+ * the snapshot still shows the live entry route, and the release commits first. A script or a replay that wants
+ * a cancellation and a new station-signal route in one step must send the request the next cycle; the raw
+ * request rides past on the exemption and would re-create the #1657 stall until the kernel expires the route.
  */
 internal object NotEnteredOriginGuard {
 	/** The refusal of a route of [train] from [fromName], or `null` when the rule allows it. */

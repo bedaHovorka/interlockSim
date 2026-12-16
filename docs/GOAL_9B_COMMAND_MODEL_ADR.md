@@ -1294,6 +1294,10 @@ from, to)` with no precondition.
   block, so the kernel's contiguity check passes vacuously (ruling D8), and a route from a station signal
   would keep its entry route refused until the TTL. The tools already refuse that origin; the guard covers
   scripts and replay. It is inert with no InOuts in the route table, and the rule-based arms never send it.
+  The rule binds at translation time: a batch of one control step shares one snapshot, so a release of the
+  entry route and a station-origin request for the same train in that one batch ride past — at translation the
+  snapshot still shows the live entry route. Scripts and replays send such a request the next cycle; a raw
+  request riding on this exemption re-creates the #1657 stall until the kernel expires the route.
 - **Pin:** the #895 bracket (the Block transitions column) and `ControlArmGoldenOutcomeTest`, unchanged, both
   equal on base and head.
 

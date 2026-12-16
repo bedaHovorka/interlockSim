@@ -71,14 +71,25 @@ class QueuedTrainEarlyRouteStartsTest : CommonKoinTestBase() {
 			.tracked()
 			.also { it.getInOuts() }
 
+	/** Runs [planner] as the inline CI twin on a fresh `vyhybna.xml` loop and returns the commands the drain took. */
+	private fun runPlanner(planner: ScriptedPlanner): List<CommandCommit> {
+		val context = newContext()
+		val loop = ShuntingLoop(context, END_TIME)
+		val commits = mutableListOf<CommandCommit>()
+		wireInlineCommandSource(context, loop, planner, RouteTableBuilder.build(context), ActionAuthor.LLM) {
+			commits += it
+		}
+		context.setMainProcess(loop)
+		context.run()
+		return commits
+	}
+
 	private fun run(
 		from: String,
 		to: String,
 		nextHop: Pair<String, String>? = null
 	): Run {
 		val approveTick = if (nextHop == null) EARLY_TICK + 1 else EARLY_TICK + 2
-		val context = newContext()
-		val loop = ShuntingLoop(context, END_TIME)
 		val frontSections = mutableListOf<String?>()
 		lateinit var waiting: String
 		val planner =
@@ -103,12 +114,7 @@ class QueuedTrainEarlyRouteStartsTest : CommonKoinTestBase() {
 					else -> emptyList()
 				}
 			}
-		val commits = mutableListOf<CommandCommit>()
-		wireInlineCommandSource(context, loop, planner, RouteTableBuilder.build(context), ActionAuthor.LLM) {
-			commits += it
-		}
-		context.setMainProcess(loop)
-		context.run()
+		val commits = runPlanner(planner)
 		return Run(waiting, commits, frontSections)
 	}
 
@@ -160,40 +166,34 @@ class QueuedTrainEarlyRouteStartsTest : CommonKoinTestBase() {
 	 */
 	@Test
 	fun `a route from a station signal for an approved train that has not entered is refused and the train starts`() {
-		val context = newContext()
-		val loop = ShuntingLoop(context, END_TIME)
 		val frontSections = mutableListOf<String?>()
 		var generatedAt = -1L
 		var waiting = ""
-		val planner =
-			ScriptedPlanner.ruleDriven("approved-not-entered-early-route") { observation, trains ->
-				val tick = observation.tick
-				if (generatedAt < 0 && tick > 2L && observation.queuedTrains.isNotEmpty()) generatedAt = tick
-				if (waiting.isNotEmpty()) {
-					frontSections +=
-						observation.snapshot.trainPositions
-							.firstOrNull { it.trainId == waiting }
-							?.frontSectionName
-				}
-				when {
-					tick == 2L -> listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
-					generatedAt < 0 -> emptyList()
-					tick == generatedAt -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
-					tick == generatedAt + 4 -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
-					tick == generatedAt + 6 -> {
-						waiting = trains.nameOf(2)
-						listOf(HighLevelCommand.ApproveTrain(waiting))
+		val commits =
+			runPlanner(
+				ScriptedPlanner.ruleDriven("approved-not-entered-early-route") { observation, trains ->
+					val tick = observation.tick
+					if (generatedAt < 0 && tick > 2L && observation.queuedTrains.isNotEmpty()) generatedAt = tick
+					if (waiting.isNotEmpty()) {
+						frontSections +=
+							observation.snapshot.trainPositions
+								.firstOrNull { it.trainId == waiting }
+								?.frontSectionName
 					}
-					tick == generatedAt + 7 -> listOf(HighLevelCommand.ReservePath(waiting, "zA", "doB1"))
-					else -> emptyList()
+					when {
+						tick == 2L -> listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
+						generatedAt < 0 -> emptyList()
+						tick == generatedAt -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
+						tick == generatedAt + 4 -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
+						tick == generatedAt + 6 -> {
+							waiting = trains.nameOf(2)
+							listOf(HighLevelCommand.ApproveTrain(waiting))
+						}
+						tick == generatedAt + 7 -> listOf(HighLevelCommand.ReservePath(waiting, "zA", "doB1"))
+						else -> emptyList()
+					}
 				}
-			}
-		val commits = mutableListOf<CommandCommit>()
-		wireInlineCommandSource(context, loop, planner, RouteTableBuilder.build(context), ActionAuthor.LLM) {
-			commits += it
-		}
-		context.setMainProcess(loop)
-		context.run()
+			)
 		val run = Run(waiting, commits, frontSections)
 
 		assertThat(frontSections.take(2).all { it == null }, name = "the entry block was busy at the admission").isTrue()
