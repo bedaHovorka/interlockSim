@@ -1032,7 +1032,7 @@ All named tests belong to other leaves; this section adds no code.
     **Built (#1589 row (b)):** the orphan sweeper's clocks (C4, C5) restart through the same seam, with no
     second mechanism (`OrphanReservationSweeperRenewalClockTest`). A renewal is not a counted automatic and does
     not break a clean run (`RenewInTimeScriptedRunTest`). The run record holds the evidence (railway-civil-engineer:
-    no cap, the count is the evidence; run JSON schema 27): `routeRenewals` (renewals per run),
+    no cap, the count is the evidence; run JSON schema 39, renumbered from the provisional 27): `routeRenewals` (renewals per run),
     `maxRenewalsOfOneRoute` (the largest number for one route) and `longestRenewedRouteUnenteredSeconds` (the
     longest time a renewed route stayed set while its train had not entered it, seen at its renewals, when it is
     freed, and at the run end for a live route; a route never renewed adds nothing). The three figures are also
