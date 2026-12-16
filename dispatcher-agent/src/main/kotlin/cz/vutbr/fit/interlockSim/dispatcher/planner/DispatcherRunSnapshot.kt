@@ -582,8 +582,8 @@ data class DispatcherRunSnapshot(
 		 *
 		 * - Version 40 (Issue #1627; provisional 28, the chain-Y join renumbers it), the refused-entry waits:
 		 *   [RailwayOutcome] gained [RailwayOutcome.refusedEntryWaits] and
-		 *   [RailwayOutcome.longestRefusedEntryWaitSeconds]. They default to `null`, so every version 1-38 file still
-		 *   decodes, with them absent; a replay refuses a version 38 recording
+		 *   [RailwayOutcome.longestRefusedEntryWaitSeconds]. They default to `null`, so every version 1-39 file
+		 *   still decodes, with them absent; a replay refuses a version 39 recording
 		 *   (`ReplayHeader`, schema mismatch).
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).

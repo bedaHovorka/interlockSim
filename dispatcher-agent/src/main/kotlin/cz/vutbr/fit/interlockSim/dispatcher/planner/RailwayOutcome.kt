@@ -149,7 +149,8 @@ import kotlinx.serialization.Serializable
  * @property longestRenewedRouteUnenteredSeconds The longest time, in simulated seconds, a renewed route stayed set
  *   while its train had not entered it: seen at its renewals, when it was freed, and at the run end for a live route.
  *
- * The refused-entry waits (schema version 28, Issue #1627) are `null` in older files: *not measured*. A refused entry
+ * The refused-entry waits (schema version 40, the join renumbered it, Issue #1627) are `null` in
+ * older files: *not measured*. A refused entry
  * is a normal retry, not an error: it is counted here and in no error count.
  *
  * @property refusedEntryWaits Refused-entry waits in the run (`RunRecord.refusedEntryWaits`): one per wait of a train
