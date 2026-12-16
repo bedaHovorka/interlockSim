@@ -66,16 +66,25 @@ class ParameterSweepSeedPoolingTest {
 			outcome = ReplayOutcomeRecord(emptyList(), emptyMap(), emptyList(), emptyMap())
 		)
 
+	/** A rule-based run whose run JSON carries #1641's top-level traffic seed and no command stream. */
+	private fun ruleRun(
+		runId: String,
+		trafficSeed: Long?
+	): DispatcherRunSnapshot =
+		runSnapshot(runId = runId, arm = DispatcherArm.RULE_BASED)
+			.copy(example = ExampleNames.SHUNTING_LOOP, trafficSeed = trafficSeed)
+
 	private fun llmRows(
 		runs: List<DispatcherRunSnapshot>,
-		poolOverSeeds: Boolean = false
+		poolOverSeeds: Boolean = false,
+		arm: DispatcherArm = DispatcherArm.LLM_TOOL_CALLING
 	): List<List<String>> {
 		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(runs)), poolOverSeeds)
 		return md
 			.substringAfter("### Railway Outcomes")
 			.substringBefore("### Performance")
 			.lines()
-			.filter { it.startsWith("| ${DispatcherArm.LLM_TOOL_CALLING} ") }
+			.filter { it.startsWith("| $arm ") }
 			.map { line ->
 				line
 					.split("|")
@@ -99,6 +108,21 @@ class ParameterSweepSeedPoolingTest {
 		assertThat(rows.map { it[EXAMPLE_COLUMN] }).containsExactly(
 			"${ExampleNames.SHUNTING_LOOP_AI} (traffic seed 0)",
 			"${ExampleNames.SHUNTING_LOOP_AI} (traffic seed 7)"
+		)
+	}
+
+	@Test
+	fun `rule-based runs with different traffic seeds are separate rows - Issue 1641 key`() {
+		// A rule-based run records no command stream; its traffic seed is #1641's top-level `trafficSeed` key.
+		val rows =
+			llmRows(
+				listOf(ruleRun("a", trafficSeed = 0), ruleRun("b", trafficSeed = 7), ruleRun("c", trafficSeed = 7)),
+				arm = DispatcherArm.RULE_BASED
+			)
+
+		assertThat(rows.map { it[EXAMPLE_COLUMN] to it[RUNS_COLUMN] }).containsExactly(
+			"${ExampleNames.SHUNTING_LOOP} (traffic seed 0)" to "1",
+			"${ExampleNames.SHUNTING_LOOP} (traffic seed 7)" to "2"
 		)
 	}
 

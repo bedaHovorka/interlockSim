@@ -35,9 +35,10 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *
  * @property toolNames [DispatcherRunSnapshot.toolNames] (Issue #1588): part of the key since Issue #1636, so runs
  *   with different tool surfaces never pool; `null` for a run without an LLM tool surface.
- * @property trafficSeed The run's traffic seed where the run JSON records one (Issue #1636): today the replay header
- *   of an LLM example's command stream (`ReplayHeaderRecord.seed`); `null` otherwise. Part of the key, so runs of
- *   different traffic seeds never pool, and shown after the example.
+ * @property trafficSeed The run's traffic seed where the run JSON records one (Issue #1636): the top-level
+ *   `trafficSeed` key of #1641 (the replay header's `seed`), which a rule-based run records too, else the replay
+ *   header of an LLM example's command stream (`ReplayHeaderRecord.seed`) of a file before that key; `null`
+ *   otherwise. Part of the key, so runs of different traffic seeds never pool, and shown after the example.
  * @property pooledSeedSets For a pooled line of a grid that pools over seeds (Issue #1636): the number of distinct
  *   (sampling seed, traffic seed) pairs it pools; `null` for every ordinary row.
  *
@@ -85,7 +86,7 @@ internal data class ParameterSweepCellKey(
 				snapshot.modelProfile?.profileId,
 				snapshot.modelProfile?.profileOverrides.orEmpty(),
 				snapshot.toolNames,
-				snapshot.commandStream?.header?.seed
+				snapshot.trafficSeed ?: snapshot.commandStream?.header?.seed
 			)
 	}
 }
