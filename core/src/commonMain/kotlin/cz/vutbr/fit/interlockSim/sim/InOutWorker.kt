@@ -470,7 +470,7 @@ class InOutWorker(
 	private suspend fun waitUntilPathFreeBoundedByStaleOrigin() {
 		val staleTrainId = staleOriginTrainId
 		if (staleTrainId == null) {
-			waitUntil(pathFree)
+			waitUntilPathFreeOrRefusedTrainLeaves()
 			return
 		}
 		while (!pathFree.test()) {
@@ -490,18 +490,48 @@ class InOutWorker(
 			// Issue #1457 known limit: for a train that holds no blocks the first arm is always
 			// true, so a blocked pass ends its episode (see [refusedEntry]); unreachable today by
 			// construction (Issue #893).
+			val headGone = (queqe.first() as? Train)?.name != staleTrainId
+			val holdsEntryAuthority = trainNavigationService.isPathReservedForTrain(staleTrainId, inOut)
 			if (
 				pathReservationService.getReservedBlocks(staleTrainId).isEmpty() ||
-				(queqe.first() as? Train)?.name != staleTrainId ||
-				trainNavigationService.isPathReservedForTrain(staleTrainId, inOut)
+				headGone ||
+				holdsEntryAuthority
 			) {
+				// Issue #1627: the arms that resolve the wait's object close its refused-entry wait here,
+				// not at the plain park's later wake. The fresh grant keeps the path probe unavailable over
+				// the train's own granted blocks, so on the later wake the wait would count the whole
+				// post-grant window into longestRefusedEntryWaitSeconds. Arm 1 (the holding gone) is
+				// ordinary contention: the train still waits for its entry, so the wait goes on.
+				if (refusedEntryWaitTrainId == staleTrainId && (headGone || holdsEntryAuthority)) {
+					endRefusedEntryWait()
+				}
 				staleOriginTrainId = null
-				waitUntil(pathFree)
+				waitUntilPathFreeOrRefusedTrainLeaves()
 				return
 			}
 			checkStaleOriginDeadline(staleTrainId, staleOriginReason)
 			hold(STALE_ORIGIN_RETRY_SECONDS)
 		}
+	}
+
+	/**
+	 * Issue #1627: the availability park of a pass with no stale-origin episode — the plain
+	 * `waitUntil(pathFree)` of the blocked-entry (`AllPathsBlocked`) shape, the same park an episode's
+	 * end falls into. When a refused-entry wait of this queue is open, its train's departure also trips
+	 * the park: a dispatcher can grant the head train's entry route directly ("a grant booked without
+	 * this reservation attempt"), and the train leaves the queue while its own granted blocks can keep
+	 * the path probe unavailable — the bare `waitUntil(pathFree)` would park past the train it is
+	 * bookkeeping and stretch the wait to the later wake (or the run end). A park whose head still
+	 * sits unchanged keeps the plain wait: ordinary contention must never be timed out.
+	 */
+	private suspend fun waitUntilPathFreeOrRefusedTrainLeaves() {
+		val waitedTrainId = refusedEntryWaitTrainId
+		if (waitedTrainId == null) {
+			waitUntil(pathFree)
+			return
+		}
+		waitUntil(Condition { pathFree.test() || (queqe.first() as? Train)?.name != waitedTrainId })
+		if ((queqe.first() as? Train)?.name != waitedTrainId) endRefusedEntryWait()
 	}
 
 	/**

@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThan
+import assertk.assertions.isLessThanOrEqualTo
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
@@ -33,6 +34,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
+import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import cz.vutbr.fit.interlockSim.testutil.runShuntingLoop
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -80,13 +82,15 @@ class InOutWorkerBlockedEntryRetryTest : KoinTestBase() {
 	}
 
 	/** Shared by the workers' windows: the latched train and its refusal instants. */
-	private class BlockedState {
+	private class BlockedState(
+		private val blockedFor: Double = BLOCKED_FOR
+	) {
 		var train: String? = null
 		val refusals = mutableListOf<Double>()
 
 		fun blocking(): Boolean {
 			val first = refusals.firstOrNull() ?: return false
-			return Process.time() < first + BLOCKED_FOR
+			return Process.time() < first + blockedFor
 		}
 	}
 
@@ -145,6 +149,80 @@ class InOutWorkerBlockedEntryRetryTest : KoinTestBase() {
 		assertThat(record.entryFailures, name = "a wait is no entry failure").isEqualTo(0)
 	}
 
+	/**
+	 * Issue #1627: the plain park behind `pathFree` also tripped by a queue-head change. The control step
+	 * plays a dispatcher that grants the head train's entry route directly ("a grant booked without this
+	 * reservation attempt") while the injected window still reads the path blocked — the probe stays false
+	 * over the train's own freshly granted blocks — and the train then departs. The refused-entry wait must
+	 * end at the departure, not as late as the park's `pathFree` wake (the window's end), which would
+	 * inflate `longestRefusedEntryWaitSeconds` with the train's whole post-grant travel.
+	 */
+	@Test
+	fun aDispatcherGrantMidParkEndsTheRefusedEntryWaitAtTheDeparture() {
+		val state = BlockedState(blockedFor = DISPATCHER_BLOCKED_FOR)
+		val context = loadCervenyUjezd(state)
+		val exits = mutableMapOf<String, Double>()
+		context.onTrainJourneyEvent { if (it is TrainJourneyEvent.Exited) exits[it.trainId] = it.time }
+		val waitEvents = mutableListOf<RunAccountingEvent>()
+		context.onRunAccountingEvent { waitEvents += it }
+		var grantedAt: Double? = null
+		var leftQueueAt: Double? = null
+
+		runShuntingLoop(context, GRANT_END_TIME, maxTrains = 1) { loop ->
+			val wired = requireNotNull(loop.controlStepListener) { "runShuntingLoop did not install a listener" }
+			loop.controlStepListener =
+				ControlStepListener {
+					wired.onControlStep()
+					val trainId = state.train ?: return@ControlStepListener
+					val inOuts = context.getInOuts()
+					val now = Process.time()
+					if (grantedAt != null &&
+						leftQueueAt == null &&
+						inOuts.none { (context.getWorkerFor(it).getQueqe().first() as? Train)?.name == trainId }
+					) {
+						leftQueueAt = now
+					}
+					val entry =
+						inOuts.firstOrNull { inOut ->
+							(context.getWorkerFor(inOut).getQueqe().first() as? Train)?.name == trainId
+						} ?: return@ControlStepListener
+					if (grantedAt == null && state.refusals.isNotEmpty()) {
+						// The dispatcher's mid-park grant: the same entry the worker's own attempts are refused at.
+						assertReservationSuccess(
+							context.getRoutingServices().getPathReservationService().reservePathToAnyNextSemaphore(trainId, entry)
+						)
+						grantedAt = now
+					}
+				}
+		}
+
+		val trainId = requireNotNull(state.train) { "no train asked for its entry route" }
+		val granted = requireNotNull(grantedAt) { "the dispatcher never granted the entry mid-park" }
+		val leftQueue = requireNotNull(leftQueueAt) { "the granted train never left the InOut queue" }
+		assertThat(state.refusals, "the worker refused the entry once, then the dispatcher granted").hasSize(1)
+		val started =
+			waitEvents
+				.filterIsInstance<RunAccountingEvent.RefusedEntryWaitStarted>()
+				.filter { it.trainId == trainId }
+				.single()
+		val ended =
+			waitEvents
+				.filterIsInstance<RunAccountingEvent.RefusedEntryWaitEnded>()
+				.filter { it.trainId == trainId }
+				.single()
+		assertThat(started.time, "the wait opened at the refusal").isEqualTo(state.refusals.first())
+		assertThat(leftQueue, "the departure follows the grant").isGreaterThanOrEqualTo(granted)
+		assertThat(ended.time, "the wait ended at the departure, not at the park's later wake")
+			.isLessThanOrEqualTo(leftQueue + 1.0)
+		assertThat(requireNotNull(exits[trainId]) { "the train left the station inside the run" })
+			.isLessThan(GRANT_END_TIME.toDouble())
+
+		val record = requireNotNull(context.getMetricsServices().getRunRecordSource().runRecord())
+		assertThat(record.refusedEntryWaits, "one refused-entry wait").isEqualTo(1)
+		assertThat(record.longestRefusedEntryWaitSeconds, "the closed wait's duration")
+			.isEqualTo(ended.time - started.time)
+	}
+
 	private fun loadCervenyUjezd(state: BlockedState): DefaultSimulationContext {
 		val defaults = DefaultSimulationProcessFactory()
 		val processFactory =
@@ -172,5 +250,15 @@ class InOutWorkerBlockedEntryRetryTest : KoinTestBase() {
 
 		/** Seconds the injected blocked route lasts from its first refusal. */
 		const val BLOCKED_FOR = 20.0
+
+		/**
+		 * Seconds the injected blocked route lasts in the mid-park grant test: the window outlasts the
+		 * whole remaining journey, so the plain park's wake (`pathFree`) never returns while the train the
+		 * wait bookkeeps has already left the queue on the dispatcher's grant.
+		 */
+		const val DISPATCHER_BLOCKED_FOR = 240.0
+
+		/** The end time of the mid-park grant test: long enough for the whole delayed journey. */
+		const val GRANT_END_TIME = 600L
 	}
 }
