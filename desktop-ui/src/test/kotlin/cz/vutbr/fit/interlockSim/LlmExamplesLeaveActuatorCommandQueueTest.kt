@@ -92,7 +92,8 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 			"createPrahaHlavniNadraziAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
 			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
 			"createPrahaPeakAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI}",
-			"createPrahaLevel16AIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI}"
+			"createPrahaLevel16AIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI}",
+			"createPrahaLevel16LateBunchedAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI}"
 		]
 	)
 	@Timeout(value = 60, unit = TimeUnit.SECONDS)
@@ -157,7 +158,8 @@ class LlmExamplesLeaveActuatorCommandQueueTest : KoinTestBase() {
 			"createPrahaHlavniNadraziAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
 			"createPrahaHlavniNadraziAIGuiExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_AI}",
 			"createPrahaPeakAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI}",
-			"createPrahaLevel16AIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI}"
+			"createPrahaLevel16AIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI}",
+			"createPrahaLevel16LateBunchedAIExample:${ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI}"
 		]
 	)
 	@Timeout(value = 120, unit = TimeUnit.SECONDS)

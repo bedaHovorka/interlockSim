@@ -122,6 +122,13 @@ class ExitPassBarsTest {
 		}
 	}
 
+	/** Issue #1642 (R45): the late-and-bunched arm is reported, never the exit gate, so neither twin has an entry. */
+	@Test
+	fun `the late-and-bunched pair has no exit bar`() {
+		assertThat(ExitPassBars.entryFor(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED)).isNull()
+		assertThat(ExitPassBars.entryFor(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI)).isNull()
+	}
+
 	/**
 	 * Tripwire (Issue #1315 review): a new example constant must get a measured bar here or be
 	 * listed in [EXCLUDED_FROM_EXIT_BARS] on purpose, so it cannot fall into "not measured" silently.
@@ -142,9 +149,15 @@ class ExitPassBarsTest {
 		/**
 		 * Example names that deliberately have no exit bar: the Praha peak pair (Issue #1590). Since the owner
 		 * decision of 2026-12-12 (R12) the peak does not fit the control arm, and the exit level of #1593 is the
-		 * 16-train level of Issue #1643, which has its bar.
+		 * 16-train level of Issue #1643, which has its bar. The late-and-bunched pair of the 16-train level (Issue
+		 * #1642): owner ruling R45, the arm is reported in its own right and is never the exit gate.
 		 */
 		val EXCLUDED_FROM_EXIT_BARS: Set<String> =
-			setOf(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK, ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI)
+			setOf(
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI
+			)
 	}
 }

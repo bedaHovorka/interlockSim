@@ -40,16 +40,25 @@ sealed interface ArrivalDisturbance {
 	data class Normal(
 		val seed: Long
 	) : ArrivalDisturbance {
-		override fun lateness(count: Int): List<Int> {
-			val random = Random(seed)
-			return List(count) {
-				val band = random.nextDouble()
-				when {
-					band < EARLY_SHARE -> random.nextInt(EARLY_MIN_SECONDS, 0)
-					band < EARLY_SHARE + ON_TIME_SHARE -> random.nextInt(0, ON_TIME_MAX_SECONDS + 1)
-					else -> random.nextInt(ON_TIME_MAX_SECONDS + 1, LATE_MAX_SECONDS + 1)
+		override fun lateness(count: Int): List<Int> = draw(Random(seed), count)
+
+		internal companion object {
+			/**
+			 * [count] normal-range draws from [random], in train-number order. The late-and-bunched range
+			 * ([LateAndBunched], Issue #1642) makes these draws first and then goes on with the same generator.
+			 */
+			fun draw(
+				random: Random,
+				count: Int
+			): List<Int> =
+				List(count) {
+					val band = random.nextDouble()
+					when {
+						band < EARLY_SHARE -> random.nextInt(EARLY_MIN_SECONDS, 0)
+						band < EARLY_SHARE + ON_TIME_SHARE -> random.nextInt(0, ON_TIME_MAX_SECONDS + 1)
+						else -> random.nextInt(ON_TIME_MAX_SECONDS + 1, LATE_MAX_SECONDS + 1)
+					}
 				}
-			}
 		}
 	}
 
@@ -105,6 +114,16 @@ object PlannedEntries {
 		val numbers = level.trainNumbers
 		val kept = byNumber.zip(disturbance.lateness(byNumber.size)).filter { (train, _) -> train.number in numbers }
 		return spaced(kept.map { it.first }, kept.map { it.second })
+	}
+
+	/**
+	 * The entries of the 16-train level under the late-and-bunched range [disturbance] (Issue #1642): the lateness of
+	 * [LateAndBunched.draw], then the same spacing as every other range.
+	 */
+	fun ofLateAndBunched(disturbance: LateAndBunched): List<PlannedEntry> {
+		val trains = LateAndBunched.LEVEL.trains
+		val lateness = disturbance.draw().lateness
+		return spaced(trains, trains.map { lateness.getValue(it.number) })
 	}
 
 	/**

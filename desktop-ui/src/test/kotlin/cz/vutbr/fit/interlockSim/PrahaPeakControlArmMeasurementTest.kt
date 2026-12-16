@@ -24,9 +24,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.TrainJourneyEvent
+import cz.vutbr.fit.interlockSim.sim.onTrainJourneyEvent
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
+import cz.vutbr.fit.interlockSim.timetable.LateAndBunched
+import cz.vutbr.fit.interlockSim.timetable.PlannedEntries
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -60,6 +64,8 @@ import kotlin.math.ceil
  *
  * Issue #1643 measures the 16-train level ([PrahaPeakTimetable.Level.LEVEL_16], example `prahaHlavniNadraziLevel16`)
  * the same way, in its own test method; its report goes to `build/reports/peak-control-arm/level16-measurements.md`.
+ * Issue #1642 measures the late-and-bunched arm on the level (`prahaHlavniNadraziLevel16LateBunched`) the same way,
+ * in its own test method; its report goes to `build/reports/peak-control-arm/level16-late-bunched-measurements.md`.
  *
  * The report goes to the console and to `build/reports/peak-control-arm/measurements.md`. The only assertion is
  * that each run produced a run JSON and a probe record: the figures are findings for the traffic-simulation-expert
@@ -86,14 +92,19 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			)
 		}
 
-	/** A measured traffic level: its example, its trains and its traffic for a seed and a disturbance. */
+	/**
+	 * A measured traffic level: its example, its trains, its horizon and its traffic for a seed (`null`: no
+	 * disturbance, measured only where [withNoDisturbance] holds).
+	 */
 	private data class MeasuredLevel(
 		val title: String,
 		val example: String,
 		val trains: Int,
 		val longestPlannedDwellSeconds: Double,
 		val reportFile: String,
-		val traffic: (Long, ArrivalDisturbance) -> ExampleRegistry.LoopTraffic
+		val horizon: String = PEAK_HORIZON,
+		val withNoDisturbance: Boolean = true,
+		val traffic: (Long?) -> ExampleRegistry.LoopTraffic
 	)
 
 	/** One measured run. */
@@ -104,7 +115,9 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		val classAFallback: Int,
 		val classB: Int,
 		val probe: PrahaPeakControlRunProbe,
-		val wallSeconds: Double
+		val wallSeconds: Double,
+		val journeys: List<TrainJourneyEvent>,
+		val entryNumbers: Map<String, Int>
 	)
 
 	private fun measure(
@@ -116,27 +129,29 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		// One runs root for every run of the test: the DispatcherRunConfig singleton reads it once per Koin start.
 		val runsRoot = Files.createDirectories(root.resolve("runs"))
 		val seen = DefaultRunSnapshotStore(runsRoot).readAll(runsRoot).map { it.runId }.toSet()
-		val disturbance = if (seed == null) ArrivalDisturbance.None else ArrivalDisturbance.Normal(seed)
 		val example = level.example
+		val horizon = level.horizon
 		val probe = PrahaPeakControlRunProbe()
 		val capture = PrahaPeakControlRunProbe.StallLogCapture(probe)
 		currentProbe = probe
 		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
 		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
 		val started = System.nanoTime()
+		val journeys = java.util.concurrent.CopyOnWriteArrayList<TrainJourneyEvent>()
 		val loop: ShuntingLoop
 		try {
 			capture.install()
 			val context =
 				get<ExampleRegistry>().ruleBasedAgentShuntingLoopExample(
 					get(),
-					arrayOf("example", example, PEAK_HORIZON),
+					arrayOf("example", example, horizon),
 					BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH,
-					level.traffic(seed ?: 0L, disturbance)
+					level.traffic(seed)
 				) as DefaultSimulationContext
 			loop = context.mainProcess as ShuntingLoop
 			probe.attach(loop)
-			get<Main>().runExampleContext(context, PEAK_HORIZON.toDouble(), example)
+			context.onTrainJourneyEvent { journeys += it }
+			get<Main>().runExampleContext(context, horizon.toDouble(), example)
 		} finally {
 			capture.uninstall()
 			currentProbe = null
@@ -155,7 +170,9 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			loop.getWrongOutClassAFallback(),
 			loop.getWrongOutClassB(),
 			probe,
-			wall
+			wall,
+			journeys.toList(),
+			loop.getPlannedEntryLog().associate { it.trainName to it.number }
 		)
 	}
 
@@ -172,11 +189,159 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		@TempDir root: Path
 	) = measureLevel(root, LEVEL_16)
 
+	/**
+	 * Issue #1642: the late-and-bunched control arm at 7200 s on the seeds, side by side with the normal range of the
+	 * level on the same seeds at the same horizon, and the delay figures per train against the no-disturbance run.
+	 */
+	@Test
+	@Timeout(value = 3600, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `measure the level-16 late-and-bunched control arm`(
+		@TempDir root: Path
+	) {
+		val late = SEEDS.map { measure(root, it, LEVEL_16_LATE_BUNCHED) }
+		val reference = measure(root, null, LEVEL_16_AT_LATE_BUNCHED_HORIZON)
+		val normal = SEEDS.map { measure(root, it, LEVEL_16_AT_LATE_BUNCHED_HORIZON) }
+		val report =
+			report(late, LEVEL_16_LATE_BUNCHED) + "\n" +
+				lateBunchedReport(late, normal, reference) + "\n# Appendix: " +
+				report(listOf(reference) + normal, LEVEL_16_AT_LATE_BUNCHED_HORIZON).removePrefix("# ")
+		println(report)
+		val out = File(LEVEL_16_LATE_BUNCHED.reportFile)
+		out.parentFile.mkdirs()
+		out.writeText(report)
+		(late + normal + reference).forEach {
+			assertThat(it.probe.planTicks.size, name = "${it.label}: planner calls seen").isGreaterThan(0)
+		}
+	}
+
+	/** The run-JSON row of [run] that the side-by-side table shows. */
+	private fun sideBySideCells(run: Measured): String {
+		val r = run.snapshot.railwayOutcome
+		val own = (r.trainsExited ?: 0) - (r.wrongExits ?: 0)
+		return "${run.snapshot.endCause} | ${r.trainsExited} | $own | ${run.classABlind}/${run.classAFallback}/" +
+			"${run.classB} | ${run.probe.stallWarns().size} | ${stopCause(run)} | ${r.stationTrackDeviations} | " +
+			"${r.expiredHoldingCount}/${r.expiredTailCount}/${r.staleReleaseCount}"
+	}
+
+	/**
+	 * Per train number of [run]: its admission second and its exit second. The number map comes from the loop's
+	 * planned-entry log, not from a standing event: a train admitted but stalled at a home signal — the runs seeds
+	 * 13 and 20 end by the 180 s stop exactly so — never stands on a station track, and it is exactly the train
+	 * whose lateness the report must show.
+	 */
+	private fun timesOf(run: Measured): Map<Int, Pair<Double?, Double?>> {
+		val admitted = run.journeys.filterIsInstance<TrainJourneyEvent.Admitted>().associate { it.trainId to it.time }
+		val exited = run.journeys.filterIsInstance<TrainJourneyEvent.Exited>().associate { it.trainId to it.time }
+		return run.entryNumbers.entries.associate { (id, number) -> number to (admitted[id] to exited[id]) }
+	}
+
+	private fun lateBunchedReport(
+		late: List<Measured>,
+		normal: List<Measured>,
+		reference: Measured
+	): String {
+		val draws = SEEDS.associateWith { LateAndBunched(it).draw() }
+		return drawsTable(draws) + sideBySideTable(late, normal) + delayTable(late, reference, draws)
+	}
+
+	private fun drawsTable(draws: Map<Long, LateAndBunched.Draw>): String =
+		buildString {
+			appendLine("## Draws per seed (Issue #1642, option B)")
+			appendLine()
+			appendLine("| seed | bunch (InOut: trains, added s) | late group (train: s) | long-late (train: s) |")
+			appendLine("|---|---|---|---|")
+			for ((seed, draw) in draws) {
+				val bunch =
+					draw.bunch?.let { "${it.entry}: ${it.trainNumbers.joinToString(",")} (+${it.addedSeconds.joinToString(",")})" }
+						?: "no bunch"
+				val group = draw.lateTrains.joinToString { "$it: ${draw.lateness.getValue(it)}" }
+				appendLine("| $seed | $bunch | $group | ${draw.longLateTrain}: ${draw.lateness.getValue(draw.longLateTrain)} |")
+			}
+			appendLine()
+			appendLine("Seeds with no valid bunch: ${draws.count { it.value.bunch == null }} of ${draws.size}")
+			appendLine()
+		}
+
+	private fun sideBySideTable(
+		late: List<Measured>,
+		normal: List<Measured>
+	): String =
+		buildString {
+			appendLine("## Side by side with the normal range of the level (same seeds, $LATE_BUNCHED_HORIZON s)")
+			appendLine()
+			appendLine(
+				"| seed | late-bunched: end cause | exited | own | A blind/A fallback/B | WARN 60 s | errorStop | " +
+					"deviations | expired holding/tail/stale | normal: end cause | exited | own | A blind/A fallback/B | " +
+					"WARN 60 s | errorStop | deviations | expired holding/tail/stale |"
+			)
+			appendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+			late.zip(normal).forEachIndexed { i, (l, n) ->
+				appendLine("| ${SEEDS[i]} | ${sideBySideCells(l)} | ${sideBySideCells(n)} |")
+			}
+			appendLine()
+		}
+
+	private fun delayTable(
+		late: List<Measured>,
+		reference: Measured,
+		draws: Map<Long, LateAndBunched.Draw>
+	): String =
+		buildString {
+			appendLine("## Delay figures per train")
+			appendLine()
+			appendLine(
+				"Drawn = the lateness the range drew; entry = the entry second after the spacing minus the planned " +
+					"arrival; knock-on = entry - (max(0, planned + drawn) - planned) (the order-keeping and spacing of " +
+					"#1590); admitted = the admission second minus the planned arrival; exit = the exit second minus the " +
+					"exit second of the same train in the no-disturbance run at $LATE_BUNCHED_HORIZON s."
+			)
+			appendLine()
+			val trains = PrahaPeakTimetable.Level.LEVEL_16.trains
+			val referenceTimes = timesOf(reference)
+			val summary = mutableListOf<String>()
+			appendLine("| seed | train | drawn s | entry s | knock-on s | admitted s | exit s |")
+			appendLine("|---|---|---|---|---|---|---|")
+			late.forEachIndexed { i, run ->
+				val seed = SEEDS[i]
+				val draw = draws.getValue(seed)
+				val entries = PlannedEntries.ofLateAndBunched(LateAndBunched(seed)).associateBy { it.number }
+				val times = timesOf(run)
+				val exitLateness = mutableListOf<Double>()
+				var knockOnTotal = 0.0
+				for (train in trains) {
+					val planned = train.arrivalSecond
+					val drawn = draw.lateness.getValue(train.number)
+					val entry = entries.getValue(train.number).entrySecond - planned
+					val knockOn = entries.getValue(train.number).entrySecond - maxOf(0.0, planned + drawn)
+					knockOnTotal += knockOn
+					val (admitted, exited) = times[train.number] ?: (null to null)
+					val exit = exited?.let { e -> referenceTimes[train.number]?.second?.let { e - it } }
+					exit?.let { exitLateness += it }
+					appendLine(
+						"| $seed | ${train.number} | $drawn | ${"%.0f".format(entry)} | ${"%.0f".format(knockOn)} | " +
+							"${admitted?.let { "%.0f".format(it - planned) } ?: "-"} | ${exit?.let { "%.0f".format(it) } ?: "-"} |"
+					)
+				}
+				summary +=
+					"| $seed | ${"%.0f".format(knockOnTotal)} | ${exitLateness.maxOrNull()?.let { "%.0f".format(it) } ?: "-"} | " +
+					"${if (exitLateness.isEmpty()) "-" else "%.0f".format(exitLateness.average())} |"
+			}
+			appendLine()
+			appendLine("### Per seed")
+			appendLine()
+			appendLine("| seed | knock-on total s | exit lateness max s | exit lateness mean s |")
+			appendLine("|---|---|---|---|")
+			summary.forEach { appendLine(it) }
+		}
+
 	private fun measureLevel(
 		root: Path,
 		level: MeasuredLevel
 	) {
-		val runs = (listOf<Long?>(null) + SEEDS).map { measure(root, it, level) }
+		val runs =
+			((if (level.withNoDisturbance) listOf<Long?>(null) else emptyList()) + SEEDS).map {
+				measure(root, it, level)
+			}
 		val report = report(runs, level)
 		println(report)
 		val out = File(level.reportFile)
@@ -197,7 +362,10 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			val trains = level.trains.toLong()
 			appendLine("# ${level.title}: measurement")
 			appendLine()
-			appendLine("Horizon $PEAK_HORIZON s; ${runs.size} runs (no disturbance + seeds ${SEEDS.first()}..${SEEDS.last()}).")
+			val noDisturbance = if (level.withNoDisturbance) "no disturbance + " else ""
+			appendLine(
+				"Horizon ${level.horizon} s; ${runs.size} runs (${noDisturbance}seeds ${SEEDS.first()}..${SEEDS.last()})."
+			)
 			appendLine()
 			appendLine("## Per run")
 			appendLine()
@@ -358,7 +526,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 				"Runs ended NATURAL_COMPLETION: ${natural.size} of ${runs.size}; own-InOut exits ${ownExits.joinToString()}"
 			)
 			val bar = fewest?.let { ceil(it / 2.0).toLong() } ?: "-"
-			appendLine("Bar = ceil(${fewest ?: "-"} / 2) = $bar; horizon $PEAK_HORIZON s")
+			appendLine("Bar = ceil(${fewest ?: "-"} / 2) = $bar; horizon ${level.horizon} s")
 		}
 
 	/**
@@ -413,18 +581,36 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 				ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
 				PrahaPeakTimetable.trains.size,
 				PrahaPeakTimetable.longestPlannedDwellSeconds,
-				"build/reports/peak-control-arm/measurements.md",
-				::prahaPeakTraffic
-			)
+				"build/reports/peak-control-arm/measurements.md"
+			) { prahaPeakTraffic(it ?: 0L, disturbanceOf(it)) }
 		val LEVEL_16 =
 			MeasuredLevel(
 				"Praha 16-train level control arm (#1643)",
 				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16,
 				PrahaPeakTimetable.Level.LEVEL_16.trains.size,
 				PrahaPeakTimetable.Level.LEVEL_16.longestPlannedDwellSeconds,
-				"build/reports/peak-control-arm/level16-measurements.md",
-				::prahaLevel16Traffic
-			)
+				"build/reports/peak-control-arm/level16-measurements.md"
+			) { prahaLevel16Traffic(it ?: 0L, disturbanceOf(it)) }
+
+		/** Issue #1642: the late-and-bunched range of the 16-train level, at its 7200 s horizon, seeds only. */
+		val LEVEL_16_LATE_BUNCHED =
+			MeasuredLevel(
+				"Praha 16-train level late-and-bunched control arm (#1642)",
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED,
+				PrahaPeakTimetable.Level.LEVEL_16.trains.size,
+				PrahaPeakTimetable.Level.LEVEL_16.longestPlannedDwellSeconds,
+				"build/reports/peak-control-arm/level16-late-bunched-measurements.md",
+				horizon = LATE_BUNCHED_HORIZON,
+				withNoDisturbance = false
+			) { prahaLevel16LateBunchedTraffic(checkNotNull(it)) }
+
+		/** Issue #1642: the normal range of the 16-train level at the same 7200 s horizon, for the side-by-side. */
+		val LEVEL_16_AT_LATE_BUNCHED_HORIZON = LEVEL_16.copy(horizon = LATE_BUNCHED_HORIZON)
+
+		fun disturbanceOf(seed: Long?): ArrivalDisturbance =
+			if (seed == null) ArrivalDisturbance.None else ArrivalDisturbance.Normal(seed)
+
+		const val LATE_BUNCHED_HORIZON = "7200"
 		const val PEAK_HORIZON = "5400"
 		val SEEDS: List<Long> = (0L..29L).toList()
 		const val LONG_WAIT_SECONDS = 60.0

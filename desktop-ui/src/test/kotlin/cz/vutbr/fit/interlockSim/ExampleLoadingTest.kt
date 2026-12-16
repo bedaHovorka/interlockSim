@@ -96,7 +96,7 @@ class ExampleLoadingTest : KoinTestBase() {
 			val exampleNames = registry.getAvailableExamples()
 
 			// Assert
-			assertThat(exampleNames).hasSize(14)
+			assertThat(exampleNames).hasSize(16)
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP_AI)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP_SYNC)).isTrue()
@@ -111,6 +111,8 @@ class ExampleLoadingTest : KoinTestBase() {
 			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI)).isTrue()
 		}
 	}
 
@@ -484,6 +486,8 @@ class ExampleLoadingTest : KoinTestBase() {
 					ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
 					ExampleNames.SHUNTING_LOOP,
