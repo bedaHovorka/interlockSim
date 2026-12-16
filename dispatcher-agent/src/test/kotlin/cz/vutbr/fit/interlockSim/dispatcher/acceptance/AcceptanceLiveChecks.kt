@@ -20,7 +20,8 @@ import java.security.MessageDigest
 /**
  * The live stages of the model acceptance test (Issue #1631; manual, live Ollama, never in CI), one `ollama-test`
  * JUnit class per stage, run in [Order] by the manual Gradle task `:dispatcher-agent:modelAcceptance`, which alone
- * sets [PROP_RUN_FILE]: a plain `integrationTest` with Ollama reachable never starts them. Each stage resumes from
+ * sets [PROP_RUN_FILE]: a plain `integrationTest` with Ollama reachable never starts them. The guard is on each stage
+ * class, since JUnit's `@EnabledIfSystemProperty` is not inherited. Each stage resumes from
  * what the earlier runs left in [PROP_OUT] (`build/acceptance/`), so re-invoking the task continues the run.
  *
  * ```
@@ -28,7 +29,6 @@ import java.security.MessageDigest
  * ```
  */
 @Tag("ollama-test")
-@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 abstract class AcceptanceLive : DispatcherKoinTestBase() {
 	protected fun harness(): ModelAcceptanceHarness {
 		val runFile = File(checkNotNull(System.getProperty(PROP_RUN_FILE)))
@@ -64,6 +64,7 @@ abstract class AcceptanceLive : DispatcherKoinTestBase() {
 
 /** Item 1: the preflight of every profile; a failed line stops every later stage. */
 @Order(1)
+@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptancePreflightLiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 1 - preflight`() {
@@ -73,6 +74,7 @@ class AcceptancePreflightLiveCheck : AcceptanceLive() {
 
 /** Item 2: L1 on the recorded cycle messages of both corpora. */
 @Order(2)
+@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptanceL1LiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 2 - L1 legal calls`() {
@@ -82,6 +84,7 @@ class AcceptanceL1LiveCheck : AcceptanceLive() {
 
 /** Item 3: L2 after an injected typed denial. */
 @Order(3)
+@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptanceL2LiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 3 - L2 correction after a typed denial`() {
@@ -91,6 +94,7 @@ class AcceptanceL2LiveCheck : AcceptanceLive() {
 
 /** Item 4: L3, 3 actions then a text end. */
 @Order(4)
+@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptanceL3LiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 4 - L3 three actions then text`() {
@@ -100,6 +104,7 @@ class AcceptanceL3LiveCheck : AcceptanceLive() {
 
 /** Items 6 and 7: the lock-stepped run of each cell. */
 @Order(5)
+@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptancePerfLiveCheck : AcceptanceLive() {
 	@Test
 	fun `items 6 and 7 - context and figures`() {
@@ -109,6 +114,7 @@ class AcceptancePerfLiveCheck : AcceptanceLive() {
 
 /** Item 8: the wired `aiSweep` runs. */
 @Order(6)
+@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptanceWiredLiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 8 - wired runs`() {
@@ -118,6 +124,7 @@ class AcceptanceWiredLiveCheck : AcceptanceLive() {
 
 /** The result file of each model, written from whatever the stages left (a failed stage included). */
 @Order(7)
+@EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptanceResultLiveCheck : AcceptanceLive() {
 	@Test
 	fun `result file`() {
