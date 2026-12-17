@@ -74,7 +74,7 @@ class UserStopAfterProcessFailureTest : KoinTestBase() {
 		controller.runner = runner // internal setter seam (Issue #1331): no monitor thread is launched
 		try {
 			runner.start()
-			while (runner.isRunning()) Thread.sleep(POLL_MILLIS)
+			awaitTrueWithin("the runner's thread did not end", RUN_END_BOUND_MILLIS) { !runner.isRunning() }
 
 			controller.stop()
 
@@ -90,6 +90,6 @@ class UserStopAfterProcessFailureTest : KoinTestBase() {
 	private companion object {
 		const val END_TIME = "600"
 		const val FAIL_AT = 5.0
-		const val POLL_MILLIS = 5L
+		const val RUN_END_BOUND_MILLIS = 30_000L
 	}
 }

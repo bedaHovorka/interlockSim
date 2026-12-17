@@ -132,7 +132,7 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 			frame.startSimulation("teardown-order")
 		}
 		val driverLoop = checkNotNull(context.scope.agentDriverLoopOrNull())
-		while (driverLoop.cycleCount == 0L) Thread.sleep(POLL_MILLIS)
+		awaitTrueWithin("the driver loop did not cycle once", DRIVER_LOOP_BOUND_MILLIS) { driverLoop.cycleCount != 0L }
 
 		SwingUtilities.invokeAndWait { frame.requestClose() }
 		assertThat(exited.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "exited").isTrue()
@@ -264,7 +264,7 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 
 	private companion object {
 		const val LONG_END_TIME = "3600"
-		const val POLL_MILLIS = 10L
+		const val DRIVER_LOOP_BOUND_MILLIS = 30_000L
 		const val GUARD_SECONDS = 30L
 		const val SHORT_FALLBACK_MILLIS = 50
 		const val RUN_ID = "frame-teardown_r01"

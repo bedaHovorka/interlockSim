@@ -162,7 +162,7 @@ class DispatcherJoinAtRunEndTest : KoinTestBase() {
 			controller.start(context)
 			if (end == RunEnd.USER_STOP) {
 				val driverLoop = checkNotNull(context.scope.agentDriverLoopOrNull())
-				while (driverLoop.cycleCount == 0L) Thread.sleep(POLL_MILLIS)
+				awaitTrueWithin("the driver loop did not cycle once", GUARD_MILLIS) { driverLoop.cycleCount != 0L }
 				controller.stop()
 			}
 			controller.awaitStopped(GUARD_MILLIS)
@@ -182,6 +182,10 @@ class DispatcherJoinAtRunEndTest : KoinTestBase() {
 		assertThat(RunFailureEnd.guiRunEndCause(controller.lastRunEnd), name = "end cause").isEqualTo(end.cause)
 	}
 
+	/**
+	 * There is no headless user-stop case in this matrix: `Main`'s modes have no stop driver, and a graceful
+	 * headless stop records the natural cause (pinned in `HostRunEndContextTest`).
+	 */
 	@ParameterizedTest(name = "headless: {0}")
 	@EnumSource(RunEnd::class, names = ["NATURAL", "WATCHDOG", "PROCESS_FAILURE"])
 	fun `a headless run end joins the dispatcher thread before the run JSON, which comes before the scope closes`(
@@ -374,7 +378,6 @@ class DispatcherJoinAtRunEndTest : KoinTestBase() {
 	private companion object {
 		const val LONG_END_TIME = 3_600L
 		const val SHORT_END_TIME = 20L
-		const val POLL_MILLIS = 10L
 		const val GUARD_SECONDS = 30L
 		const val GUARD_MILLIS = 30_000L
 		const val SHORT_BOUND_SECONDS = 0.05

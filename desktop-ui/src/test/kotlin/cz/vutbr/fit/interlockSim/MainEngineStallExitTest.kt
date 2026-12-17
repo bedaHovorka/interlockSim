@@ -14,16 +14,20 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
+import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
+import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.testutil.DispatcherThreads
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -39,8 +43,11 @@ import org.koin.core.module.Module
 import org.koin.test.get
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Only `main` may end the process for the run watchdog's engine-liveness trigger (Issue #1485): the headless entry
@@ -147,11 +154,93 @@ class MainEngineStallExitTest : KoinTestBase() {
 		assertThat(written.dispatcherJoinTimeoutSeconds, name = "join time-out").isNull()
 	}
 
+	/**
+	 * #1673 review: the sink's other join branch - a bound the join cannot fit. The bound comes from the run's
+	 * watchdog grace period (the run harness settings, resolved by [WatchdogSettings.joinBoundSeconds]); the headless
+	 * join times out and the persisted minimal run JSON carries the bound as `dispatcherJoinTimeoutSeconds` beside
+	 * the `ENGINE_STALLED` cause. Modeled on the join-fit case above; the driver blocks, ignoring the stop, until
+	 * [BlockingRuntime.releaseAndJoin].
+	 */
+	@Test
+	@DisplayName("the headless stall sink records the join time-out of a bound its join could not fit")
+	fun headlessStallSinkRecordsTheJoinTimeoutItsBoundCouldNotFit(
+		@TempDir dir: Path
+	) {
+		val context = multiTrainLoopContext()
+		context.scope.declare(DispatcherRunConfig(runId = "headless-stall-overflow", runsRoot = dir.toString()))
+		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(dir))
+		context.runHarnessSettings =
+			context.runHarnessSettings.copy(watchdog = WatchdogSettings(graceSeconds = JOIN_BOUND_SECONDS))
+		val blocking = BlockingRuntime()
+		// Published before the run wires its own runtime, as DispatcherJoinAtRunEndTest's join-time-out cases do:
+		// the sink then sees this blocked runtime and its join cannot fit the bound.
+		context.scope.publish(blocking.runtime)
+		blocking.runtime.start()
+		try {
+			get<Main>().headlessEngineStallSink(context, ExampleNames.MULTI_TRAIN_LOOP)(EngineStallReport(STALL_AT))
+
+			assertThat(blocking.runtime.isActive, name = "runtime flag after the sink").isFalse()
+			assertThat(blocking.driverAlive, name = "driver thread left behind by its timed-out join").isTrue()
+		} finally {
+			blocking.releaseAndJoin()
+			context.close()
+		}
+
+		val written = DefaultRunSnapshotStore(dir).readAll(dir).single()
+		assertThat(written.endCause, name = "end cause").isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(written.dispatcherJoinTimeoutSeconds, name = "join time-out").isEqualTo(JOIN_BOUND_SECONDS)
+	}
+
+	/**
+	 * A dispatcher runtime whose driver blocks, ignoring the stop, until [releaseAndJoin]; its thread's [start]
+	 * returns only once the action has entered, so the sink's join always finds the thread alive.
+	 */
+	private class BlockingRuntime {
+		private val entered = CountDownLatch(1)
+		private val release = Semaphore(0)
+		private val thread = AtomicReference<Thread?>()
+		val runtime =
+			DispatcherRuntime { name, body -> EnteringThread(body, name, entered).also { thread.set(it) } }
+				.apply {
+					install {
+						entered.countDown()
+						release.acquireUninterruptibly()
+					}
+				}
+
+		/** Whether the driver thread is still alive: the sink must have left it behind when the join timed out. */
+		val driverAlive: Boolean get() = thread.get()?.isAlive == true
+
+		fun releaseAndJoin() {
+			release.release()
+			thread.get()?.join(GUARD_MILLIS)
+		}
+	}
+
+	/** A daemon driver thread whose [start] returns once the driver action has counted [entered] down. */
+	private class EnteringThread(
+		body: Runnable,
+		name: String,
+		private val entered: CountDownLatch
+	) : Thread(body, name) {
+		init {
+			isDaemon = true
+		}
+
+		override fun start() {
+			super.start()
+			check(entered.await(GUARD_SECONDS, TimeUnit.SECONDS)) { "the driver action never entered" }
+		}
+	}
+
 	private companion object {
 		const val END_TIME = "600"
 		const val HUGE_GRACE_SECONDS = "1000000000"
 		const val SHORT_END_TIME = "30"
 		const val STALL_AT = 5.0
 		const val STEP_NANOS = 10_000_000_000L
+		const val JOIN_BOUND_SECONDS = 0.05
+		const val GUARD_SECONDS = 30L
+		const val GUARD_MILLIS = 30_000L
 	}
 }

@@ -288,7 +288,10 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			inFlightAtStart = frame.runInFlight
 		}
 		frame.awaitRunStopped()
-		while (frame.simulationController.runner != null) Thread.sleep(POLL_MILLIS)
+		awaitTrueWithin(
+			"the monitor did not clear the runner after the run's STOPPED",
+			RUNNER_CLEAR_BOUND_MILLIS
+		) { frame.simulationController.runner == null }
 		runOnEDT {
 			assertThat(frame.runInFlight, name = "run in flight after STOPPED").isFalse()
 			assertThat(frame.clockUpdating, name = "clock timer after STOPPED").isFalse()
@@ -435,4 +438,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 
 /** Bound on the wait for a recipe-built context to run (Issue #1585); a guard, never a duration under test. */
 private const val RUN_WAIT_SECONDS = 5L
-private const val POLL_MILLIS = 5L
+
+/** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */
+private const val RUNNER_CLEAR_BOUND_MILLIS = 30_000L
