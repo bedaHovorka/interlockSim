@@ -50,7 +50,9 @@ import org.junit.jupiter.api.Test
  * run is not clean, no LLM can pass the R6 bar on this station.
  *
  * The clauses of ADR part 1b §1b.6 this PR proves:
- * - the run ends by natural completion, is clean by [CleanRunRule], and every [CountedAutomatic] row (C1–C14) is 0;
+ * - the run ends by natural completion, is clean by [CleanRunRule], and every [CountedAutomatic] row stays 0 (the
+ *   eight rows: C1-C6, C13, C14), no action carries an author outside the allowed set (C8-C15 by construction,
+ *   C7 keeps its author by design);
  * - `phantomReleaseCount == 0` and `phantomActCount == 0` on the wired sweeper;
  * - `EntryProbeSingleTargetTest` (`:core`) is green: it runs in the same gate.
  *
@@ -182,12 +184,18 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 		// run, because the dispatcher never sets its departure route. An admitted train still on the network at the
 		// end time makes every ending non-natural. The old variant (drop the admission, so the route set at the
 		// entry is never travelled and expires as C1) is gone: #1657 refuses that route at translation.
-		val firstHop =
+		val firstHopMatch =
 			recorded.entries
 				.sortedBy { it.key }
-				.firstNotNullOf { (_, commands) ->
+				.firstNotNullOfOrNull { (_, commands) ->
 					commands.firstOrNull { it is ScriptedCommand.ReservePath && it.ordinal == 1 }
 				}
+		// Named failure: an edit that drops the first ReservePath must say what the negative variant is missing, not
+		// fail with a bare NoSuchElementException.
+		val firstHop =
+			checkNotNull(firstHopMatch) {
+				"train 1 has no first ReservePath in the script: the negative variant needs exactly one to remove"
+			}
 		// One dispatcher decision: every copy of the same (ordinal, from, to) triple goes (a re-emission after a
 		// refused attempt would be one).
 		val copies = recorded.values.sumOf { commands -> commands.count { it == firstHop } }
