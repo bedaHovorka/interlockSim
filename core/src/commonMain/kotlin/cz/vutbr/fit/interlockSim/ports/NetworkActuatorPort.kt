@@ -250,6 +250,32 @@ interface NetworkActuatorPort {
 		throw UnsupportedOperationException("releaseRouteById is not supported by this port")
 
 	/**
+	 * Renew route [routeId] (`R<n>`, as the snapshot's `routes` facet shows it) against the simulator's expiry
+	 * (Issue #1589 row (a), owner ruling R33; ADR part 1b §1b.2, part 2 §2.3 `renew_route`). Carried out on the
+	 * simulation thread at the drain.
+	 *
+	 * - The clocks are per train (rulings D1-D3 of #1220): a renewal of one live route restarts the expiry clocks
+	 *   of the owner's WHOLE holding from now, through the context's `ExpiryClocks` seam of #1484: the
+	 *   registration age (C1), the tail stall clock (C2), both also when another train's request triggers the
+	 *   expiry (C3), and the orphan sweeper's holding clock (C4, C5), which reads the same seam.
+	 * - While a hold is live on the owner its clocks stand still: the renewal is carried out and changes no clock
+	 *   ([RouteRenewal.clocksRestarted] `false`).
+	 * - The route record counts one more renewal and keeps the second it was set. Nothing else changes: no track
+	 *   section, route id, signal, switch or approach-locked release. A renewal frees nothing and reserves nothing.
+	 * - An id with no live route (malformed, never issued, freed, or released by an automatic) renews nothing and
+	 *   changes no clock: [RouteRenewal.live] is `false`. It is not a denial here; the executor makes it
+	 *   `PRECONDITION_CHANGED` at commit (the translator refused a dead id at N with `NO_ROUTE_HELD`).
+	 *
+	 * The default throws, so a port that cannot renew says so.
+	 *
+	 * @throws IllegalArgumentException if [routeId] is blank.
+	 * @throws UnsupportedOperationException from the default implementation.
+	 * @since Issue #1589
+	 */
+	fun renewRouteById(routeId: String): RouteRenewal =
+		throw UnsupportedOperationException("renewRouteById is not supported by this port")
+
+	/**
 	 * Command a named rail switch to the given position.
 	 *
 	 * The switch is set only if it is not currently locked (i.e. no train is occupying
@@ -359,6 +385,26 @@ data class RouteRelease(
 	 * for which blocks are kept and when a repeated call frees them.
 	 */
 	val deferred: Boolean get() = deferredBlockIds.isNotEmpty()
+}
+
+/**
+ * Result of a [NetworkActuatorPort.renewRouteById] call (Issue #1589).
+ *
+ * @property routeId the route id the call was given, as given
+ * @property trainId the owner of the renewed route; `null` when no live route had that id, and nothing changed
+ * @property renewals the route's renewal count after this renewal; 0 when nothing was renewed
+ * @property clocksRestarted whether the owner's expiry clocks restarted; `false` for a held owner, whose clocks
+ *   stand still, and when nothing was renewed
+ * @since Issue #1589
+ */
+data class RouteRenewal(
+	val routeId: String,
+	val trainId: String? = null,
+	val renewals: Int = 0,
+	val clocksRestarted: Boolean = false
+) {
+	/** `true` when a live route had the id and was renewed. */
+	val live: Boolean get() = trainId != null
 }
 
 /**

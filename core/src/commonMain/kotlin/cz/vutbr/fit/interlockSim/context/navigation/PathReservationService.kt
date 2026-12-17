@@ -81,6 +81,7 @@ interface PathReservationService :
 	ContentionQuery,
 	ExpiryTotalsQuery,
 	ReservationExpiry,
+	RouteRenewalStep,
 	SignalClearanceQuery {
 	/**
 	 * Result of a path reservation attempt.
