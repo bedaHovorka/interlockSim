@@ -14,10 +14,13 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.LaggedReplayRuns
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
+import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
 import org.koin.core.component.get
 import kotlin.test.Test
@@ -69,8 +72,42 @@ class ScriptedRecordReplayByteEqualTest : CommonKoinTestBase() {
 		assertThat(ReplayComparator.firstDifference(first.outcome, second.outcome), name = "difference").isEqualTo(null)
 	}
 
+	@Test
+	fun `a scripted run with route renewals replays byte-equal`() {
+		val recording = runs.record(renewingTwoTrains(), lag = 0)
+
+		val verdict = runs.replay(recording)
+
+		assertThat(verdict, name = "verdict").isInstanceOf(ReplayVerdict.Equal::class)
+		val renewals = recording.commands.count { it.command is LowLevelCommand.RenewRoute }
+		assertThat(renewals, name = "recorded renewals").isGreaterThan(1)
+		assertThat(recording.outcome.figures["routeRenewals"], name = "renewals carried out")
+			.isEqualTo(renewals.toString())
+		assertThat(recording.outcome.exits.size, name = "recorded exits").isEqualTo(2)
+	}
+
+	/**
+	 * The two-train script of [ScriptedPlannerScripts.shuntingLoopTwoTrains] with renewals (Issue #1589): each train's
+	 * route is renewed twice by its id, as the snapshot's `routes` facet shows it, between its route requests.
+	 */
+	private fun renewingTwoTrains(): ScriptedPlanner {
+		val twoTrains = ScriptedPlannerScripts.shuntingLoopTwoTrains()
+		return ScriptedPlanner.ruleDriven("shuntingLoop-two-trains-renewing") { observation, _ ->
+			val scripted = twoTrains.commandsAt(observation)
+			val ordinal = RENEWALS_BY_TICK[observation.tick] ?: return@ruleDriven scripted
+			val train = twoTrains.generatedTrains.nameOf(ordinal)
+			scripted +
+				observation.snapshot.routes
+					.filter { it.trainId == train }
+					.map { HighLevelCommand.RenewRoute(it.routeId) }
+		}
+	}
+
 	private companion object {
 		const val REPEATS = 50
 		const val SCRIPTED_COMMANDS = 6
+
+		/** The ticks a route of a train is renewed at, with the train's generation ordinal. */
+		val RENEWALS_BY_TICK = mapOf(4L to 1, 5L to 1, 29L to 2, 30L to 2)
 	}
 }
