@@ -13,8 +13,10 @@ import ai.koog.agents.core.tools.ToolDescriptor
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.ModerationResult
 import ai.koog.prompt.executor.model.PromptExecutor
+import ai.koog.prompt.executor.model.ResolvedModel
 import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
+import ai.koog.prompt.message.LLMChoice
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.message.RequestMetaInfo
@@ -59,6 +61,56 @@ class NativeToolResultPromptExecutorTest {
 			capturedPrompt = prompt
 			return emptyFlow()
 		}
+
+		override suspend fun moderate(
+			prompt: Prompt,
+			model: LLModel
+		): ModerationResult = throw UnsupportedOperationException("not used by these tests")
+
+		override fun close() = Unit
+	}
+
+	/**
+	 * A delegate shaped like Koog 1.1.1's `MultiLLMPromptExecutor`: the [ResolvedModel] overloads are the real calls,
+	 * and the [LLModel] overloads only forward to them. Koog's agent calls the [ResolvedModel] overloads, so a wrapper
+	 * that forwarded those straight to its delegate (`PromptExecutorAPI by delegate`) would skip the rewrite.
+	 */
+	private class ResolvedModelCapturingExecutor : PromptExecutor() {
+		var capturedPrompt: Prompt? = null
+			private set
+
+		override suspend fun execute(
+			prompt: Prompt,
+			model: ResolvedModel,
+			tools: List<ToolDescriptor>
+		): Message.Assistant {
+			capturedPrompt = prompt
+			return Message.Assistant(content = "ok", metaInfo = ResponseMetaInfo(Instant.DISTANT_PAST))
+		}
+
+		override suspend fun executeMultipleChoices(
+			prompt: Prompt,
+			resolvedModel: ResolvedModel,
+			tools: List<ToolDescriptor>
+		): LLMChoice = listOf(execute(prompt, resolvedModel, tools))
+
+		override suspend fun execute(
+			prompt: Prompt,
+			model: LLModel,
+			tools: List<ToolDescriptor>
+		): Message.Assistant = execute(prompt, ResolvedModel(model), tools)
+
+		override suspend fun executeMultipleChoices(
+			prompt: Prompt,
+			model: LLModel,
+			tools: List<ToolDescriptor>
+		): LLMChoice = executeMultipleChoices(prompt, ResolvedModel(model), tools)
+
+		override fun executeStreaming(
+			prompt: Prompt,
+			model: LLModel,
+			tools: List<ToolDescriptor>
+		): Flow<StreamFrame> = emptyFlow()
 
 		override suspend fun moderate(
 			prompt: Prompt,
@@ -147,5 +199,46 @@ class NativeToolResultPromptExecutorTest {
 			)
 
 		assertThat(forward(prompt)).isSameInstanceAs(prompt)
+	}
+
+	private fun forwardOnResolvedModel(
+		prompt: Prompt,
+		call: suspend (NativeToolResultPromptExecutor) -> Unit
+	): Prompt {
+		val delegate = ResolvedModelCapturingExecutor()
+		runBlocking { call(NativeToolResultPromptExecutor(delegate)) }
+		return checkNotNull(delegate.capturedPrompt) { "delegate was never called" }
+	}
+
+	private val toolResultPrompt =
+		Prompt(
+			messages = listOf(userWith(MessagePart.Tool.Result(id = "c1", tool = "set_route", output = "RAW"))),
+			id = "test"
+		)
+
+	private fun outputOf(prompt: Prompt): String =
+		(
+			prompt.messages
+				.single()
+				.parts
+				.single() as MessagePart.Tool.Result
+		).output
+
+	@Test
+	fun `execute on the ResolvedModel path Koog's agent calls hands the delegate the rewritten result`() {
+		val seen =
+			forwardOnResolvedModel(toolResultPrompt) { it.execute(toolResultPrompt, ResolvedModel(model), emptyList()) }
+
+		assertThat(outputOf(seen)).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	fun `executeMultipleChoices on the ResolvedModel path hands the delegate the rewritten result`() {
+		val seen =
+			forwardOnResolvedModel(toolResultPrompt) {
+				it.executeMultipleChoices(toolResultPrompt, ResolvedModel(model), emptyList())
+			}
+
+		assertThat(outputOf(seen)).isEqualTo("Tool set_route returned: RAW")
 	}
 }
