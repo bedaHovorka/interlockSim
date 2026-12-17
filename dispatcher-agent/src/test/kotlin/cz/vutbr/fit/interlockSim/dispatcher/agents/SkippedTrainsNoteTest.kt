@@ -44,8 +44,8 @@ class SkippedTrainsNoteTest {
 		note.recordCycle(skippedTrainIds = setOf("T2", "T1"), silent = true)
 
 		assertThat(note.renderPromptBlock()).isEqualTo(
-			"=== TRAINS LEFT WITHOUT A COMMAND IN THE PREVIOUS CYCLE ===\n" +
-				"Their NEXT SECTION was offered and no command was given for them:\n" +
+			"=== TRAINS WITH NO ACCEPTED ROUTE REQUEST IN THE PREVIOUS CYCLE ===\n" +
+				"Their NEXT SECTION was offered and no route request was accepted for them:\n" +
 				"- T1\n" +
 				"- T2\n" +
 				"Cycles in a row without any command: 2\n"

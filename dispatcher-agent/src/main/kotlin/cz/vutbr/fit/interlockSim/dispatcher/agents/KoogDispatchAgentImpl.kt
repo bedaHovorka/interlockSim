@@ -188,7 +188,7 @@ class KoogDispatchAgentImpl(
 			// same lost-in-the-middle ordering above. Renders the empty string when outcomeFeed
 			// is unwired or nothing was published (see renderAppliedOutcomesBlock).
 			append(renderAppliedOutcomesBlock(outcomeFeed?.drainSince(0L) ?: emptyList()))
-			// Issue #1413: the trains the previous cycle left without a command although their NEXT SECTION was
+			// Issue #1413: the trains with no accepted route request in the previous cycle although their NEXT SECTION was
 			// offered; empty when there are none. A fact and a count, never a cause.
 			append(cycleHistory.skippedTrainsNote.renderPromptBlock())
 			appendLine("Dispatch cycle at simTime=${observation.snapshot.simTime}.")

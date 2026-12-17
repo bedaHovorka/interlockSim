@@ -524,7 +524,7 @@ class KoogDispatchAgentImplTest {
 
 	@Test
 	fun `decideAsync renders the skipped-trains note before the current state, also with the history disabled`() {
-		// Issue #1413: the next cycle message names the trains the previous cycle left without a command.
+		// Issue #1413: the next cycle message names the trains with no accepted route request in the previous cycle.
 		val aiAgent = mockk<AIAgent<String, String>>()
 		coEvery { aiAgent.run(any(), null) } returns "done"
 		val history = CycleHistory(capacity = 0)
@@ -544,7 +544,7 @@ class KoogDispatchAgentImplTest {
 			aiAgent.run(
 				match { prompt ->
 					prompt.contains("- T7\n") &&
-						prompt.indexOf("TRAINS LEFT WITHOUT A COMMAND") < prompt.indexOf("Dispatch cycle at simTime")
+						prompt.indexOf("TRAINS WITH NO ACCEPTED ROUTE REQUEST") in 0 until prompt.indexOf("Dispatch cycle at simTime")
 				},
 				null
 			)
