@@ -27,7 +27,9 @@ import cz.vutbr.fit.interlockSim.util.currentSimulationTime
  *
  * A command carried out reaches [watchdog] through [Companion.commandSink], which the wiring puts in front of the
  * applier's action-outcome sink: only an [ActionPhase.APPLIED] outcome counts, by any author or none
- * (traffic-simulation-expert ruling R3). A refusal ([ActionPhase.APPLIED_THEN_FAILED]), a `NoAction` and a
+ * (traffic-simulation-expert ruling R3), except a renewal (`renew_route`, Issue #1589): it is a drained command of its
+ * author, but it lets no train move, so a dispatcher that only renews still reaches the idle bound
+ * (traffic-simulation-expert ruling 2026-12-08, amending R3). A refusal ([ActionPhase.APPLIED_THEN_FAILED]), a `NoAction` and a
  * decision the MANUAL or SEMI_AUTO gate dropped never reach it as `APPLIED`, and neither do the automatics,
  * which never pass through the drain.
  *
@@ -64,7 +66,8 @@ class IdleWorkWatchdogStep(
 	companion object {
 		/**
 		 * The action-outcome sink to give the applier: it notes each [ActionPhase.APPLIED] outcome into
-		 * [watchdog] at the current simulated time and passes every outcome on to [next]. The applier reports
+		 * [watchdog] at the current simulated time, except a renewal (Issue #1589), and passes every outcome on to
+		 * [next]. The applier reports
 		 * on the simulation thread; the driver thread reports only dropped batches, as [ActionPhase.EMITTED],
 		 * which are never noted. [IdleWorkWatchdog] is not thread-safe, so this relies on that rule: an
 		 * `APPLIED` outcome is reported on the simulation thread only (this module has no simulation-thread check
@@ -76,7 +79,9 @@ class IdleWorkWatchdogStep(
 			next: ActionOutcomeSink
 		): ActionOutcomeSink =
 			ActionOutcomeSink { outcome ->
-				if (outcome.phase == ActionPhase.APPLIED) watchdog.noteCommandCarriedOut(currentSimulationTime())
+				if (outcome.phase == ActionPhase.APPLIED && outcome.subject?.command != RENEW_ROUTE_COMMAND) {
+					watchdog.noteCommandCarriedOut(currentSimulationTime())
+				}
 				next.onActionOutcome(outcome)
 			}
 	}

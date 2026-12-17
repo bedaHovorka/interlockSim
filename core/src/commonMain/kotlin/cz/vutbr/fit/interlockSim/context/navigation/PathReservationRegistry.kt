@@ -218,7 +218,7 @@ class PathReservationRegistry(
 	private val pathInfoStore = PathInfoStore(context, blockTable::getBlocks)
 
 	/** Route records: the blocks each successful commit added, per route id (Issue #1469). */
-	private val routeStore = RouteStore()
+	private val routeStore = RouteStore(simTimeSource)
 
 	/**
 	 * Subscribe an external agent to block occupancy/release events.
@@ -892,6 +892,12 @@ class PathReservationRegistry(
 	 * route has that id. It changes no block, switch, PathInfo or clock; the set second stays.
 	 */
 	fun renewRoute(id: Long): HeldRoute? = routeStore.renew(id)
+
+	/**
+	 * The renewal figures of the run (Issue #1589 row (b)), a renewed route still live sampled at [liveRoutesAt]
+	 * (`null`: not sampled). See [RouteRenewalTotals].
+	 */
+	fun routeRenewalTotals(liveRoutesAt: Double?): RouteRenewalTotals = routeStore.renewalTotals(liveRoutesAt)
 
 	/** Count of trains with at least one reserved block. */
 	fun trainCount(): Int = blockTable.trainCount()

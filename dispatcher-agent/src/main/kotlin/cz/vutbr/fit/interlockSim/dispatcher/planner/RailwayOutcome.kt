@@ -140,6 +140,15 @@ import kotlinx.serialization.Serializable
  *   (`RunRecord.throughRouteCapacityUsed`, schema version 38 provisional, Issue #1640), keyed `entry>exit` in key
  *   order; `null` in older files and when no value was recorded (a native run).
  *
+ * The renewal figures (schema version 39, the join renumbered it, Issue #1589) are `null` in
+ * older files: *not measured*. A renewal is not a
+ * counted automatic; these figures are its evidence (no cap).
+ *
+ * @property routeRenewals Route renewals carried out in the run (`RunRecord.routeRenewals`).
+ * @property maxRenewalsOfOneRoute The largest number of renewals one route reached.
+ * @property longestRenewedRouteUnenteredSeconds The longest time, in simulated seconds, a renewed route stayed set
+ *   while its train had not entered it: seen at its renewals, when it was freed, and at the run end for a live route.
+ *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
  */
@@ -178,7 +187,10 @@ data class RailwayOutcome(
 	val stationTrackDeviations: Long? = null,
 	val entryAttemptsByTrain: Map<String, Long>? = null,
 	val capHits: List<CapHitOutcome>? = null,
-	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUseOutcome>? = null
+	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUseOutcome>? = null,
+	val routeRenewals: Long? = null,
+	val maxRenewalsOfOneRoute: Long? = null,
+	val longestRenewedRouteUnenteredSeconds: Double? = null
 ) {
 	companion object {
 		/**

@@ -205,16 +205,19 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the through-route capacity`() {
+	fun `the current schema version is the one introducing the route renewals`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY)
-		// Issue #1640: provisional 38, right after #1641's traffic identity; the join renumbers it.
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS)
+		// Issue #1589: provisional 27, the chain-Y join renumbers it; it lands after #1640's through-route capacity.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY + 1)
+		// Issue #1640: schema 38, right after #1641's traffic identity.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY + 1)
-		// Issue #1641: provisional 37; the join of chains X and Y renumbers it (chain Y merges after chain X).
+		// Issue #1641: schema 37, after #1645's retry caps.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS + 1)
-		// Issue #1645: provisional 36; the join of chains X and Y renumbers it.
+		// Issue #1645: schema 36.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS).isEqualTo(36)
 		// Issue #1587: the declared model profile follows #1590's planned stops.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
@@ -344,12 +347,12 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the through-route capacity`() {
+	fun `the run JSON schema stays at the version of the route renewals`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS)
 	}
 
-	/** Issue #1640 (schema version 38, provisional): the capacity per through route survives the JSON round trip. */
+	/** Issue #1640 (schema version 38): the capacity per through route survives the JSON round trip. */
 	@Test
 	fun `serialization round-trips the capacity per through route`() {
 		val used = linkedMapOf("N-Lib-2>S-Vrs-3" to ThroughRouteCapacityUseOutcome(1L, 1L))
@@ -362,7 +365,7 @@ class DispatcherRunSnapshotTest {
 		assertThat(decoded.railwayOutcome.throughRouteCapacityUsed).isEqualTo(used)
 	}
 
-	/** Issue #1641 (schema version 37, provisional): the four traffic keys survive the JSON round trip. */
+	/** Issue #1641 (schema version 37): the four traffic keys survive the JSON round trip. */
 	@Test
 	fun `serialization round-trips the traffic identity`() {
 		val snap =

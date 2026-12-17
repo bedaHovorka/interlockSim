@@ -135,7 +135,10 @@ fun RunRecord.toRailwayOutcome(): RailwayOutcome =
 		throughRouteCapacityUsed =
 			throughRouteCapacityUsed?.mapValues { (_, use) ->
 				ThroughRouteCapacityUseOutcome(use.passengerStopCapacity.toLong(), use.usableCapacity.toLong())
-			}
+			},
+		routeRenewals = routeRenewals.toLong(),
+		maxRenewalsOfOneRoute = maxRenewalsOfOneRoute.toLong(),
+		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds
 	)
 
 /**

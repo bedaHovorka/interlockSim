@@ -574,10 +574,15 @@ data class DispatcherRunSnapshot(
 		 *   [RailwayOutcome] gained [RailwayOutcome.throughRouteCapacityUsed] (per timetable pair `entry>exit` the
 		 *   trains used, the usable and the passenger-stop capacity). It defaults to `null`, so an older file decodes
 		 *   and reads it as not recorded; a replay refuses a version 37 recording (`ReplayHeader`, schema mismatch).
+		 * - Version 39 (Issue #1589; provisional 27, the join of chains X and Y renumbers it, chain X after chain Y),
+		 *   the route renewal: [RailwayOutcome] gained [RailwayOutcome.routeRenewals],
+		 *   [RailwayOutcome.maxRenewalsOfOneRoute] and [RailwayOutcome.longestRenewedRouteUnenteredSeconds]. They
+		 *   default to `null`, so an older file decodes and reads them as not recorded; a replay refuses a version 38
+		 *   recording (`ReplayHeader`, schema mismatch).
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 38
+		const val CURRENT_SCHEMA_VERSION: Int = 39
 
 		/**
 		 * Schema version that introduced [RailwayOutcome.throughRouteCapacityUsed] (Issue #1640). Pinned, in the style of
@@ -596,6 +601,13 @@ data class DispatcherRunSnapshot(
 		 * #1645). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS].
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_RETRY_CAPS: Int = 36
+
+		/**
+		 * Schema version that introduced the renewal figures of [RailwayOutcome] (Issue #1589; provisional 27, the join
+		 * of chains X and Y renumbers it). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS: Int = 39
 
 		/**
 		 * Schema version that added the declared model profile's values to [modelProfile] (Issue #1587). Pinned, in the

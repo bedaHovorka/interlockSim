@@ -28,4 +28,11 @@ fun interface RouteRenewalStep {
 	 * route is dead and is never revived). Runs on the simulation thread at the drain.
 	 */
 	fun renewRoute(routeId: Long): HeldRoute?
+
+	/**
+	 * The renewal figures of the run (Issue #1589 row (b)) for the run record: a renewed route still live is sampled at
+	 * [liveRoutesAt], the run end (`null`: not sampled). The default is [RouteRenewalTotals.NONE]: a service that
+	 * cannot renew has no renewal to count.
+	 */
+	fun routeRenewalTotals(liveRoutesAt: Double?): RouteRenewalTotals = RouteRenewalTotals.NONE
 }

@@ -95,7 +95,11 @@ class RunRecordOutcomesTest {
 				stationTrackUses = emptyList(),
 				stationTrackDeviations = 0L,
 				entryAttemptsByTrain = emptyMap(),
-				capHits = emptyList()
+				capHits = emptyList(),
+				// Issue #1589 (schema version 39): a run without a renewal records zeros.
+				routeRenewals = 0L,
+				maxRenewalsOfOneRoute = 0L,
+				longestRenewedRouteUnenteredSeconds = 0.0
 			)
 		)
 	}
