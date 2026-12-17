@@ -15,10 +15,12 @@ import assertk.assertions.hasMessage
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.ExampleRegistry
+import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.StallStartingMainProcess
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
@@ -206,6 +208,71 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			spinningThread.get()?.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
 			context.close()
 		}
+	}
+
+	/**
+	 * #1673 review: a user stop that cannot end a spinning run is followed by the abandon. The user stop stays the
+	 * cause, the abandon time is attached to it, and the run JSON is the minimal engine-stall record, written while
+	 * the kernel still runs, never the full record of `finishAndPersist`.
+	 */
+	@Test
+	fun `a user stop of a spinning run keeps the user stop as the cause and records the stall`(
+		@TempDir dir: Path
+	) {
+		val example = ExampleNames.MULTI_TRAIN_LOOP
+		val context =
+			checkNotNull(get<ExampleRegistry>().examples[example])(
+				get<SimulationContextFactory>(),
+				arrayOf("example", example, END_TIME)
+			) as DefaultSimulationContext
+		val config =
+			DispatcherRunConfig
+				.fromProperties(properties = mapOf(DispatcherRunConfig.PROP_RUN_ID to "stopped-stall")::get)
+				.copy(runsRoot = dir.toString())
+		context.scope.declare(config)
+		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(dir))
+		val spin = FaultInjectionProcessFixture.spinAt(SPIN_AT)
+		val spinningThread = AtomicReference<Thread>()
+		val spinning = CountDownLatch(1)
+		spin.onStall = {
+			spinningThread.set(Thread.currentThread())
+			spinning.countDown()
+		}
+		context.setMainProcess(StallStartingMainProcess(spin))
+		val fakeNanos = AtomicLong(0L)
+		context.runHarnessSettings =
+			RunHarnessSettings(
+				clock = { fakeNanos.get() },
+				ticker = {
+					delay(1L)
+					if (spin.stalled) fakeNanos.addAndGet(STEP_NANOS)
+				}
+			)
+		val stopped = CountDownLatch(1)
+		val controller = SimulationController(onStateChanged = { if (it == STOPPED) stopped.countDown() })
+		val wiring = SimulationRunWiring(DispatcherControlPanel(), MetricsDashboardPanel(), ConflictResolutionPanel(), null)
+		try {
+			wiring.stageRunName(example)
+			wiring.onRunning(context, null)
+			controller.start(context)
+			assertThat(spinning.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run spins").isTrue()
+			controller.stop()
+			assertThat(stopped.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run ended").isTrue()
+
+			val end = checkNotNull(controller.lastRunEnd) { "the run end" }
+			assertThat(end.stoppedByUser, name = "stopped by the user").isTrue()
+			assertThat(end.abandonedAt, name = "the abandon time").isNotNull()
+			assertThat(RunFailureEnd.guiRunEndCause(end), name = "end cause").isEqualTo(RunEndCause.MANUAL_STOP)
+			wiring.finishRun(RunFailureEnd.guiRunEndCause(end), null, end.abandonedAt)
+		} finally {
+			wiring.stopDashboard(manual = true)
+			spin.release()
+			spinningThread.get()?.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
+			context.close()
+		}
+
+		val written = DefaultRunSnapshotStore(dir).readAll(dir).single()
+		assertThat(written.endCause, name = "the persisted end cause").isEqualTo(RunEndCause.ENGINE_STALLED)
 	}
 
 	@Test

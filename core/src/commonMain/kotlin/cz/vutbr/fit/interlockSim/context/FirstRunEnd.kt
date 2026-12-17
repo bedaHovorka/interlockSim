@@ -21,7 +21,8 @@ import kotlinx.atomicfu.atomic
  * @property failure The failure that ended the run (a process failure, a run-watchdog stop, the kernel's retry
  *   bound, an abandoned run); `null` for a user stop and for a run that ended without one.
  * @property abandonedAt The last simulated time of a run whose thread the engine-liveness watchdog abandoned; `null`
- *   for every other run. Written together with [failure], so a reader never sees one without the other.
+ *   for every other run. Written in one value with [failure], or with [stoppedByUser] for a user stop whose thread
+ *   then had to be abandoned, so a reader never sees a half-written end.
  */
 class HostRunEnd private constructor(
 	val stoppedByUser: Boolean,
@@ -30,6 +31,7 @@ class HostRunEnd private constructor(
 ) {
 	override fun toString(): String =
 		when {
+			stoppedByUser && abandonedAt != null -> "HostRunEnd(user stop, abandoned at t=$abandonedAt)"
 			stoppedByUser -> "HostRunEnd(user stop)"
 			abandonedAt != null -> "HostRunEnd(abandoned at t=$abandonedAt: $failure)"
 			failure != null -> "HostRunEnd(failed: $failure)"
@@ -43,6 +45,9 @@ class HostRunEnd private constructor(
 		/** A run that ended on its own, with the [failure] that ended it or `null`. */
 		fun ended(failure: SimulationException?): HostRunEnd =
 			HostRunEnd(stoppedByUser = false, failure = failure, abandonedAt = null)
+
+		/** A user-stopped run whose spinning thread was then abandoned at the simulated time [at] (#1673 review). */
+		fun userStopAbandoned(at: Double): HostRunEnd = HostRunEnd(stoppedByUser = true, failure = null, abandonedAt = at)
 
 		/** A run whose spinning thread was abandoned at the simulated time [at] with [failure]. */
 		fun abandoned(
@@ -60,8 +65,8 @@ class HostRunEnd private constructor(
  * the first writer), the simulation thread's process failure and run-watchdog stop (on that thread the first of them
  * stops the kernel and keeps today's precedence: a process failure is recorded only while no other cause was), the
  * context's own graceful stop, and the run owner's record of how `run()` returned. The engine-liveness watchdog's
- * abandon ([recordAbandon]) is the one later writer that replaces a cause: the simulation thread's own, never a user
- * stop, as before this value existed.
+ * abandon ([recordAbandon]) is the one later writer that changes a cause: it replaces the simulation thread's own,
+ * and it attaches its time to a user stop, which stays the cause.
  */
 class FirstRunEnd {
 	private val cell = atomic<HostRunEnd?>(null)
@@ -77,17 +82,23 @@ class FirstRunEnd {
 
 	/**
 	 * Records the abandon of a spinning run thread at the simulated time [at] with [failure]: it replaces the
-	 * simulation thread's own cause, never a user stop. Returns whether it was recorded.
+	 * simulation thread's own cause; after a user stop the user stop stays the cause and carries [at], so the host
+	 * persists the engine-stall record of a kernel that still runs (#1673 review). Returns whether it was recorded;
+	 * a user stop already abandoned keeps its first abandon time.
 	 */
 	fun recordAbandon(
 		failure: SimulationException,
 		at: Double
 	): Boolean {
-		val abandoned = HostRunEnd.abandoned(failure, at)
 		while (true) {
 			val current = cell.value
-			if (current?.stoppedByUser == true) return false
-			if (cell.compareAndSet(current, abandoned)) return true
+			val next =
+				when {
+					current?.stoppedByUser != true -> HostRunEnd.abandoned(failure, at)
+					current.abandonedAt == null -> HostRunEnd.userStopAbandoned(at)
+					else -> return false
+				}
+			if (cell.compareAndSet(current, next)) return true
 		}
 	}
 }

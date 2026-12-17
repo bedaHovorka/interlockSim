@@ -432,7 +432,7 @@ class SimulationRunner(
 			runtime.stop()
 			runtime.join(joinBoundSeconds)
 		}
-		// Replaces the simulation thread's own cause, never a user stop (Issue #1586).
+		// Replaces the simulation thread's own cause; a user stop stays the cause and carries the time (#1586, #1673).
 		runEnd.recordAbandon(EngineStalledException(report.simTime), report.simTime)
 		logger.error { "Abandoning the simulation thread: simulated time stopped at t=${report.simTime}" }
 		synchronized(lifecycleLock) { simThread = null }
