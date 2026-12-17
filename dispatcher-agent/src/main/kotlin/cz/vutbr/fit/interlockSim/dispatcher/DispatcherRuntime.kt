@@ -194,7 +194,14 @@ class DispatcherRuntime(
 	 * control step ([endRunIfFailureBoundReached]).
 	 */
 	fun reportFailureBound(failure: Throwable) {
-		if (!failureBound.compareAndSet(null, failure)) return
+		if (!failureBound.compareAndSet(null, failure)) {
+			// The losing report stays visible: each thread keeps its own bound log line, and the documented
+			// first-writer-wins contract keeps only the first report for the run's end.
+			logger.debug(failure) {
+				"first-writer-wins: losing failure-bound report dropped on ${Thread.currentThread().name}"
+			}
+			return
+		}
 		logger.error(failure) {
 			"The dispatcher failure bound was reached on ${Thread.currentThread().name}: the run is ended at its next " +
 				"control step"

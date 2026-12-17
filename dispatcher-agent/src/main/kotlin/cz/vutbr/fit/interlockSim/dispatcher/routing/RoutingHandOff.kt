@@ -149,6 +149,11 @@ class RoutingHandOff(
 				collected.toList().also { collected.clear() }.filterNot { it.decision is DispatchDecision.NoAction }
 			when {
 				entries.isEmpty() -> null
+				// Unreachable belt-and-braces: under the lock invariant an ended run's collected is empty (endRun sets
+				// ended and clears collected under this lock, postAll refuses and counts once ended), so non-empty
+				// entries implies not ended. The refusal counter counts arrivals after the end, which postAll's
+				// refusal and this hand-over's early return on a refused post handle; the drop of an in-flight cycle
+				// here is the discard-cycle contract, never counted.
 				endedRun.ended -> null.also { endedRun.refuse(entries.size, author) }
 				else -> HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { inbox.put(it) }
 			}
