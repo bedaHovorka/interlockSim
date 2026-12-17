@@ -538,7 +538,13 @@ class SimulationControllerTest {
 	@DisplayName("a Stop after the natural end records no user stop: one STOPPED, NATURAL_COMPLETION (Issue 1586)")
 	fun stopAfterNaturalEndKeepsNaturalCompletion() {
 		val runReturned = CountDownLatch(1)
-		every { context.run(ofType<CoreSimulationController>()) } answers { runReturned.countDown() }
+		// Held until the runner was captured (#1673 review): since #1586 the monitor clears the runner after the
+		// STOPPED callbacks, so a run that returned at once could leave no runner to read.
+		val release = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			while (release.count > 0L) runCatching { release.await() }
+			runReturned.countDown()
+		}
 		val stoppedEmissions = AtomicInteger()
 		val controller =
 			SimulationController(onStateChanged = {
@@ -546,6 +552,7 @@ class SimulationControllerTest {
 			})
 		controller.start(context)
 		val runner = checkNotNull(controller.runner)
+		release.countDown()
 		assertThat(runReturned.await(5, TimeUnit.SECONDS)).isTrue()
 		awaitRunnerEnded(runner)
 
