@@ -37,9 +37,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   routing thread is closed by the bracket when the driver thread unwinds. A stop that comes before [start] is
  *   not lost: the start then runs no thread. Idempotent and safe from any thread.
  * - **Barrier** (the lock-stepped rule-based arm): the control step waits in [awaitControlStep]. Whenever the
- *   driver thread ends, or the runtime stops, the barrier opens for the rest of the run, so a dead driver never
- *   leaves the simulation thread waiting in it; a control step of a runtime that was never started fails at once
- *   instead of waiting for a thread that does not exist.
+ *   driver thread ends, cannot start, or the runtime stops, the barrier opens for the rest of the run, so a dead
+ *   driver never leaves the simulation thread waiting in it; a control step of a runtime that was never started
+ *   fails at once instead of waiting for a thread that does not exist.
  *
  * Bound `scoped` per simulation context in `dispatcherAgentModule`, never `single` (#1317), with an `onClose` that
  * stops it as a backstop. The wiring layer creates it eagerly and publishes it; hosts read it with
@@ -92,6 +92,11 @@ class DispatcherRuntime(
 	/**
 	 * Starts the dispatcher thread, if a driver action is installed and no [stop] came first.
 	 *
+	 * A driver thread that cannot be built or started fails safe, like a driver that ended before its first cycle:
+	 * the failure is logged at ERROR, the runtime takes the stopped state ([stop]'s flag-down and the routing
+	 * run's end) and the barrier opens for good, so no later [awaitControlStep] waits. The failed start is not
+	 * rethrown, and the start is consumed all the same: a second start still throws.
+	 *
 	 * @throws IllegalStateException on a second start: one context runs once (owner ruling R43).
 	 */
 	fun start() {
@@ -107,7 +112,20 @@ class DispatcherRuntime(
 				active = true
 				installed
 			}
-		threadFactory(DRIVER_THREAD_NAME, Runnable { runDriver(action) }).start()
+		try {
+			threadFactory(DRIVER_THREAD_NAME, Runnable { runDriver(action) }).start()
+		} catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+			// The thread never reaches its first cycle (Issue #847 R4-2: never die silently). Fail safe like
+			// `stop()` (the flags, the routing run's end) and like a driver that ended at once (the barrier opens
+			// for good): no later control step waits forever, the run goes on without a dispatcher.
+			synchronized(lock) {
+				stopped = true
+				active = false
+			}
+			routed?.endRun()
+			openBarrier()
+			logger.error(e) { "The dispatcher thread could not start: the run goes on without a dispatcher" }
+		}
 	}
 
 	/**

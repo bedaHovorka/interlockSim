@@ -13,8 +13,10 @@ import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHarness
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingThread
@@ -48,6 +50,21 @@ class DispatcherRuntimeTest {
 				it.join(GUARD_MILLIS)
 				check(!it.isAlive) { "${it.name} still alive" }
 			}
+	}
+
+	/** The injected executor: records each thread it builds, but its start fails, as a starved native spawn. */
+	private class UnstartableThreads : (String, Runnable) -> Thread {
+		val threads = CopyOnWriteArrayList<Thread>()
+
+		override fun invoke(
+			name: String,
+			body: Runnable
+		): Thread =
+			object : Thread(body, name) {
+				override fun start() {
+					throw RuntimeException("the driver thread cannot start")
+				}
+			}.apply { isDaemon = true }.also { threads += it }
 	}
 
 	@Test
@@ -154,6 +171,23 @@ class DispatcherRuntimeTest {
 			assertThat(barrier.tryAcquire(GUARD_SECONDS, TimeUnit.SECONDS), name = "control step $step passes").isTrue()
 		}
 		runtime.stop()
+	}
+
+	@Test
+	fun `a driver thread that cannot start fails safe - the barrier opens and the start is consumed`() {
+		val threads = UnstartableThreads()
+		val runtime = DispatcherRuntime(threads)
+		val barrier = Semaphore(0)
+		runtime.install(controlStepBarrier = barrier) { error("must not run") }
+
+		val startFailure = runCatching { runtime.start() }.exceptionOrNull()
+		repeat(CONTROL_STEPS_AFTER_DEATH) { step ->
+			assertThat(barrier.tryAcquire(GUARD_SECONDS, TimeUnit.SECONDS), name = "control step $step passes").isTrue()
+		}
+		assertThat(startFailure, name = "the failed start is not rethrown").isNull()
+		assertThat(runtime.isActive, name = "flag down after the failed start").isFalse()
+		assertThat(threads.threads.size, name = "one driver thread was built").isEqualTo(1)
+		assertFailure { runtime.start() }.isInstanceOf(IllegalStateException::class)
 	}
 
 	@Test
