@@ -40,7 +40,7 @@ class LlmRuntimeHasNoRuleFallbackArchitectureTest {
 			Regex("""\bRuleBasedPlanAdapter\b"""),
 			Regex("""\bfallbackDispatcher\b"""),
 			Regex("""\brunFallback\b"""),
-			Regex("""^import cz\.vutbr\.fit\.interlockSim\.sim\.Dispatcher$""")
+			Regex("""\bsim\.(RuleBased)?Dispatcher\b""")
 		)
 
 	/** The lines of [file] without KDoc, block comments and line comments: comments may tell the history. */
