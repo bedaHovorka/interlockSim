@@ -313,6 +313,9 @@ class DispatcherJoinAtRunEndTest : KoinTestBase() {
 	/**
 	 * A dispatcher runtime whose planner blocks and ignores the stop's cancel and interrupt until [releaseAndJoin];
 	 * then it posts once into its run's direct hand-off, which the stop ended.
+	 *
+	 * The runtime has no control-step barrier, so a short run could end before the driver thread entered the action
+	 * (#1673 review): its thread's `start()` returns only once the action has entered, and the run starts after it.
 	 */
 	private class BlockingRuntime {
 		val handOff = DirectDecisionHandOff()
@@ -322,7 +325,7 @@ class DispatcherJoinAtRunEndTest : KoinTestBase() {
 		private val release = Semaphore(0)
 		private val posted = CountDownLatch(1)
 		val runtime =
-			DispatcherRuntime { name, body -> Thread(body, name).apply { isDaemon = true }.also { thread.set(it) } }
+			DispatcherRuntime { name, body -> EnteringThread(body, name, entered).also { thread.set(it) } }
 				.apply {
 					install(handOff = handOff) {
 						entered.countDown()
@@ -336,8 +339,24 @@ class DispatcherJoinAtRunEndTest : KoinTestBase() {
 
 		fun releaseAndJoin() {
 			release.release()
-			if (thread.get() != null) check(posted.await(GUARD_SECONDS, TimeUnit.SECONDS)) { "the leaked thread hung" }
+			if (entered.count == 0L) check(posted.await(GUARD_SECONDS, TimeUnit.SECONDS)) { "the leaked thread hung" }
 			thread.get()?.join(GUARD_MILLIS)
+		}
+	}
+
+	/** A daemon driver thread whose [start] returns once the driver action has counted [entered] down. */
+	private class EnteringThread(
+		body: Runnable,
+		name: String,
+		private val entered: CountDownLatch
+	) : Thread(body, name) {
+		init {
+			isDaemon = true
+		}
+
+		override fun start() {
+			super.start()
+			check(entered.await(GUARD_SECONDS, TimeUnit.SECONDS)) { "the driver action never entered" }
 		}
 	}
 
