@@ -42,12 +42,14 @@ import cz.vutbr.fit.interlockSim.testutil.createMockTrackBlockPart
 import cz.vutbr.fit.interlockSim.util.Point
 import io.mockk.every
 import io.mockk.mockk
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.koin.test.inject
 import java.awt.BorderLayout
+import java.time.Duration
 import java.util.AbstractMap.SimpleEntry
 import java.util.concurrent.TimeUnit
 import javax.swing.JFrame
@@ -129,13 +131,16 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a selected critical row lights its block and a selected advisory clears it (Issue #1331)")
 	fun warningSelectionHighlightFollowsSeverity() {
 		// The fixture blocks are unnamed in their sim contexts, and a warning with a null block
 		// name clears the highlight by design, so the scan runs against a mock context with one
 		// named block part (TrackTestMocks factories; DynamicTrackBlock stub style as in
 		// WarningPanelTest). The grid scaffold is local to this test.
+		//
+		// Only the EDT work is under the deadlock guard: building these mocks is bounded CPU work
+		// (MockK instruments each mocked class on first use, about 1 s on an idle machine and past
+		// the old 5 s method timeout under a parallel gate), never a wait on the EDT.
 		val blockPart = createMockTrackBlockPart(createMockTrackBlock(blockName = "k4"))
 		val blockPoint = Point(0, 0)
 		val grid =
@@ -152,34 +157,42 @@ class FrameTest : AbstractFrameTestBase() {
 		val block = mockk<DynamicTrackBlock>(relaxed = true)
 		every { block.name } returns "k4"
 
-		runOnEDT {
-			frame.railwayNetGridCanvas.setContext(canvasContext)
-			requireNotNull(frame.warningPanel.onWarningSelected).invoke(critical.copy(conflictingBlock = block))
+		assertTimeoutPreemptively(EDT_GUARD) {
+			runOnEDT {
+				frame.railwayNetGridCanvas.setContext(canvasContext)
+				requireNotNull(frame.warningPanel.onWarningSelected).invoke(critical.copy(conflictingBlock = block))
+			}
 		}
 		assertThat(frame.railwayNetGridCanvas.highlightedGridPoints).contains(blockPoint)
 
-		runOnEDT {
-			requireNotNull(frame.warningPanel.onWarningSelected).invoke(advisory.copy(conflictingBlock = block))
+		assertTimeoutPreemptively(EDT_GUARD) {
+			runOnEDT {
+				requireNotNull(frame.warningPanel.onWarningSelected).invoke(advisory.copy(conflictingBlock = block))
+			}
 		}
 		assertThat(frame.railwayNetGridCanvas.highlightedGridPoints).isEmpty()
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("with auto-pause off, only a critical warning resumes a paused run (Issue #1331)")
 	fun onlyCriticalWarningResumesPausedRunner() {
+		// As above: the mock is built outside the deadlock guard, which covers only the EDT work.
 		val runner = SimulationRunner(mockk(relaxed = true))
 		runner.isPaused = true
 
-		runOnEDT {
-			frame.simulationController.runner = runner
-			frame.showCollisionWarning(advisory, autoPause = false, sound = false)
+		assertTimeoutPreemptively(EDT_GUARD) {
+			runOnEDT {
+				frame.simulationController.runner = runner
+				frame.showCollisionWarning(advisory, autoPause = false, sound = false)
+			}
 		}
 		assertThat(runner.isPaused).isTrue()
 
-		runOnEDT {
-			frame.showCollisionWarning(critical, autoPause = false, sound = false)
-			frame.simulationController.runner = null
+		assertTimeoutPreemptively(EDT_GUARD) {
+			runOnEDT {
+				frame.showCollisionWarning(critical, autoPause = false, sound = false)
+				frame.simulationController.runner = null
+			}
 		}
 		assertThat(runner.isPaused).isFalse()
 	}
@@ -714,5 +727,10 @@ class FrameTest : AbstractFrameTestBase() {
 			// Issue #1421: SimulationKeyBindings ignore keys while a text field has focus
 			assertThat(frame.railwayNetGridCanvas.isFocusable).isTrue()
 		}
+	}
+
+	private companion object {
+		/** The deadlock guard of one EDT step (the class's 5 s method timeout, applied to the EDT work only). */
+		val EDT_GUARD: Duration = Duration.ofSeconds(5)
 	}
 }
