@@ -23,7 +23,7 @@ example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavn
 <<<<<<< HEAD
 run JSON (the stream since schema 22; the running schema is 43 (bumped for the dispatcher identity row; the join renumbers), and a recording of another schema is refused), with no
 =======
-run JSON (the stream since schema 22; the running schema is 44 (the chain-Y join renumbered the provisional chain-X numbers), and a recording of another schema is refused), with no
+run JSON (the stream since schema 22; the running schema is 44 (bumped for the join and the end cause; the join renumbers), and a recording of another schema is refused), with no
 >>>>>>> 607bce4bf (Join the dispatcher thread and record one end cause on stop (#1586))
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
