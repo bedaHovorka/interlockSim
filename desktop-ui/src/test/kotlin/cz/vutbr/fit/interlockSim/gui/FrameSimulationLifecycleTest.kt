@@ -269,6 +269,33 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 	}
 
+	/**
+	 * #1673 review: the run is registered (its context and the run in flight) in the RUNNING callback, which runs on
+	 * the EDT inside the start before the monitor thread exists. A run that returns at once can no longer have its
+	 * monitor clear the runner before the registration, which left the clock and the animation running after STOPPED.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that returns at once is registered, and its STOPPED stops the clock and ends the run in flight")
+	fun aRunThatReturnsAtOnceIsStoppedCleanly() {
+		val context = createMockShuntingContext()
+		var inFlightAtStart = false
+
+		runOnEDT {
+			frame.setContext(context)
+			frame.startSimulation("run")
+			// Still inside this EDT event: the STOPPED handler cannot have run yet.
+			inFlightAtStart = frame.runInFlight
+		}
+		frame.awaitRunStopped()
+		while (frame.simulationController.runner != null) Thread.sleep(POLL_MILLIS)
+		runOnEDT {
+			assertThat(frame.runInFlight, name = "run in flight after STOPPED").isFalse()
+			assertThat(frame.clockUpdating, name = "clock timer after STOPPED").isFalse()
+		}
+		assertThat(inFlightAtStart, name = "run in flight right after the start").isTrue()
+	}
+
 	// ── Goal 9 SP5 suggestions, without the SC3 + SC4 recording (Issue #1454) ──
 
 	/**
@@ -408,3 +435,4 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 
 /** Bound on the wait for a recipe-built context to run (Issue #1585); a guard, never a duration under test. */
 private const val RUN_WAIT_SECONDS = 5L
+private const val POLL_MILLIS = 5L

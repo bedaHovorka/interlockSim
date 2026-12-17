@@ -321,6 +321,9 @@ class Frame internal constructor(
 	/** Whether a run was started whose STOPPED was not handled yet (Issue #1586). EDT only; a test seam. */
 	internal val runInFlight: Boolean get() = runEnds.inFlight
 
+	/** Whether the run clock's 10 Hz timer runs; a test seam (#1673 review). EDT only. */
+	internal val clockUpdating: Boolean get() = clock.updating
+
 	/** The context of the run in flight (Issue #1586): its STOPPED refreshes the clock and canvas only while shown. */
 	private var runContext: SimulationContext? = null
 
@@ -342,6 +345,10 @@ class Frame internal constructor(
 				runOnEdt {
 					when (state) {
 						SimulationController.SimulationStatus.RUNNING -> {
+							// Synchronous on the EDT inside SimulationController.start, before its monitor thread
+							// starts: registered here, the run's STOPPED always finds it (#1673 review).
+							runContext = currentSimulationContext
+							runEnds.runStarted()
 							showStartAgain(enabled = false)
 							toolBar.showSimulationControls()
 							controlPanel.updateStatus(ControlPanel.SimulationStatus.RUNNING)
@@ -855,11 +862,9 @@ class Frame internal constructor(
 			// Attached before start, so the tracker sees the run's first events too.
 			clock.attach(context)
 			refreshSimulationTime()
+			// The run is registered (runContext, runEnds) in the RUNNING callback, inside this start and before the
+			// monitor thread exists, so a run that returns at once cannot clear the runner first (#1673 review).
 			simulationController.start(context)
-			if (simulationController.runner != null) {
-				runContext = context
-				runEnds.runStarted()
-			}
 			// Issue #1072 + #1096 review: a previous STOPPED paused the animation and the 10 Hz
 			// time timer. Restart both so the new run is visible again without requiring a full
 			// setContext cycle — moved here, after a successful start, so a failed start leaves
