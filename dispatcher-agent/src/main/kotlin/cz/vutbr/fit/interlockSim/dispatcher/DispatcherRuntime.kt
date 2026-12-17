@@ -91,7 +91,8 @@ class DispatcherRuntime(
 
 	/**
 	 * The join bound in seconds when the last [join] timed out (Issue #1586), else `null`: the run JSON records it as
-	 * `dispatcherJoinTimeoutSeconds`, a detail of the end cause that never replaces it.
+	 * `dispatcherJoinTimeoutSeconds`, a detail of the end cause that never replaces it. [start] clears it (#1673
+	 * review).
 	 */
 	val joinTimeoutSeconds: Double? get() = joinTimeoutBacking
 
@@ -136,6 +137,7 @@ class DispatcherRuntime(
 			synchronized(lock) {
 				check(!started) { "This dispatcher runtime was started already: one simulation context runs once" }
 				started = true
+				joinTimeoutBacking = null // no time-out of an earlier run is reported by a later one (#1673 review)
 				if (stopped) {
 					openBarrier()
 					return
@@ -336,13 +338,13 @@ class DispatcherRuntime(
 
 /**
  * Runs [run] with [runtime]'s dispatcher thread around it (Issue #1585): [DispatcherRuntime.start] before, and
- * [DispatcherRuntime.stop] then the bounded [DispatcherRuntime.join] (Issue #1586, at most [joinBoundSeconds], the run
- * watchdog's grace period by default) in a `finally` after, for every way the run ends. A `null` runtime runs [run]
- * alone.
+ * [DispatcherRuntime.stop] then the bounded [DispatcherRuntime.join] (Issue #1586, at most [joinBoundSeconds],
+ * by default [WatchdogSettings.joinBoundSeconds]) in a `finally` after, for every way the run ends. A `null`
+ * runtime runs [run] alone.
  */
 inline fun <T> runWithDispatcher(
 	runtime: DispatcherRuntime?,
-	joinBoundSeconds: Double = WatchdogSettings.DEFAULT_GRACE_SECONDS,
+	joinBoundSeconds: Double = WatchdogSettings.joinBoundSeconds(),
 	run: () -> T
 ): T {
 	runtime?.start()

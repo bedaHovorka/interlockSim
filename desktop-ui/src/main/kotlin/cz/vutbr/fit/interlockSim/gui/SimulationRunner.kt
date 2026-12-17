@@ -394,7 +394,7 @@ class SimulationRunner(
 	 * modal do not count ([isWallClockExempt]).
 	 */
 	private fun armEngineWatchdog() {
-		joinBoundSeconds = joinBoundOverride ?: WatchdogSettings.DEFAULT_GRACE_SECONDS
+		joinBoundSeconds = joinBoundOverride ?: WatchdogSettings.joinBoundSeconds()
 		val harnessed = context as? DefaultSimulationContext ?: return
 		// Optional bindings; a test double's scope may not be a real Koin registry (see SimulationController.start).
 		approvalGateway = runCatching { harnessed.scope.getOrNull<SemiAutoApprovalGateway>() }.getOrNull()
@@ -402,7 +402,7 @@ class SimulationRunner(
 			runCatching { harnessed.scope.getOrNull<DispatcherRunConfig>() }.getOrNull()
 				?: DispatcherRunConfig.fromProperties()
 		val watchdog = config.watchdogSettings()
-		joinBoundSeconds = joinBoundOverride ?: watchdog.graceSeconds
+		joinBoundSeconds = joinBoundOverride ?: WatchdogSettings.joinBoundSeconds(watchdog.graceSeconds)
 		harnessed.runHarnessSettings =
 			harnessed.runHarnessSettings.copy(
 				watchdog = watchdog,

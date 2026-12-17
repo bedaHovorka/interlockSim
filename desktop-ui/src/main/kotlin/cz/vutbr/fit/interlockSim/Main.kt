@@ -439,11 +439,13 @@ class Main {
 
 	/**
 	 * The bound of the join of the dispatcher thread at a headless run's end (Issue #1586): the run watchdog's grace
-	 * period of the run's settings, [WatchdogSettings.DEFAULT_GRACE_SECONDS] for a context without them.
+	 * period of the run's settings, the committed default for a context without them
+	 * ([WatchdogSettings.joinBoundSeconds]).
 	 */
 	private fun joinBoundOf(context: SimulationContext): Double =
-		(context as? DefaultSimulationContext)?.runHarnessSettings?.watchdog?.graceSeconds
-			?: WatchdogSettings.DEFAULT_GRACE_SECONDS
+		WatchdogSettings.joinBoundSeconds(
+			(context as? DefaultSimulationContext)?.runHarnessSettings?.watchdog?.graceSeconds
+		)
 
 	/**
 	 * The `replay <run.json>` mode (Issue #1482): replays the command stream of a recorded LLM run with no dispatcher
