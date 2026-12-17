@@ -43,10 +43,10 @@ import kotlin.coroutines.coroutineContext
 /**
  * `EmergencyPostedBeforeTimeoutCommitsTest` (traffic-simulation-expert ruling on `TIMEOUT_WITH_EMERGENCY`, option
  * (b), pins 1-9; Issue #1484): a cycle whose tool posted an emergency command and that then hit its deadline is
- * [TickOutcome.TIMEOUT_WITH_EMERGENCY], never a silent cycle (no rule fallback exists since #1413), and the emergency command commits at its D with author
- * `LLM`. The fake [KoogDispatchAgent] posts through the real [EmergencyPoster] to a real [EmergencyCommandQueue] inside
- * `decideAsync` and then suspends past the inference timeout (the real `withTimeout`). No V1 tool can post (SP11, R34),
- * so the fake agent is the honest producer.
+ * [TickOutcome.TIMEOUT_WITH_EMERGENCY], never a silent cycle (no rule fallback exists since #1413), and the
+ * emergency command commits at its D with author `LLM`. The fake [KoogDispatchAgent] posts through the real
+ * [EmergencyPoster] to a real [EmergencyCommandQueue] inside `decideAsync` and then suspends past the inference
+ * timeout (the real `withTimeout`). No V1 tool can post (SP11, R34), so the fake agent is the honest producer.
  */
 class EmergencyPostedBeforeTimeoutCommitsTest {
 	/** The published tick the queue stamps P from. */

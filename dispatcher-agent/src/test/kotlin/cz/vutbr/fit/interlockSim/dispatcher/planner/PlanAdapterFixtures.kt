@@ -24,8 +24,8 @@ import java.time.Duration
 
 /**
  * Builds a [KoogAgentPlanAdapter] around a mocked [KoogAgentFactory] that serves [koogAgent],
- * with every test double overridable: the [sinkHolder] the agent's emissions are counted on, and — for the wiring tests — [inferenceTimeout],
- * [commandQueue], [cycleHistory], [circuitBreaker] and the reporting-only offer [counter].
+ * with every test double overridable: the [sinkHolder] the agent's emissions are counted on, and — for the wiring
+ * tests — [inferenceTimeout], [commandQueue], [cycleHistory], [circuitBreaker] and the reporting-only offer [counter].
  *
  * Shared test double for the [KoogAgentPlanAdapter] planner tests, following the
  * `RunSnapshotFixtures.kt` pattern together with [trainPosition] and [trainPerception] below:
@@ -34,9 +34,9 @@ import java.time.Duration
  * round hoisted them here so the readings' default fields cannot drift apart between the
  * classes). [adapter]'s parameter order follows KoogAgentPlanAdapterTest's call sites, so its
  * `(koogAgent[, inferenceTimeout])` positional form keeps working there; everything else is
- * passed by name. Since Issue #1413 the adapter has no rule fallback, so there is none to pass. Defaults mirror the production constructor defaults — a fresh
- * [LlmCircuitBreaker], the reporting-only [NextSectionOfferCounter.LIVE] counter, a 30 s
- * inference timeout.
+ * passed by name. Since Issue #1413 the adapter has no rule fallback, so there is none to pass. Defaults mirror
+ * the production constructor defaults — a fresh [LlmCircuitBreaker], the reporting-only
+ * [NextSectionOfferCounter.LIVE] counter, a 30 s inference timeout.
  */
 internal fun adapter(
 	koogAgent: KoogDispatchAgent,

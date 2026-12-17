@@ -178,7 +178,7 @@ import kotlin.time.TimeSource
  *                       topology serialization and snapshot tooling.
  * @param inferenceTimeout Maximum wall-clock time to wait for a single LLM response before
  *                       the cycle ends silent. Defaults to 30 seconds (matches
- *                       [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig.DEFAULT_INFERENCE_TIMEOUT]).
+ *                      [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig.DEFAULT_INFERENCE_TIMEOUT]).
  * @param commandQueue   Shared actuator command queue for this context. Used by this adapter to
  *                       advance the correlation cycle before each LLM inference call via
  *                       [ActuatorCommandQueue.advanceCorrelationCycle].
@@ -207,9 +207,10 @@ import kotlin.time.TimeSource
  * `actedThisCycle() || emergency posts of this cycle > 0`, keeps the posted commands and suppresses the retry:
  * the emergency command commits at its D with author `LLM`.
  * A timeout or a cut with such a post is [TickOutcome.TIMEOUT_WITH_EMERGENCY] (a cut also `generationCut`); an
- * exception keeps [outcomeFromEmissions]. The cycle's posts are counted as the queue's accepted `LLM` posts since a mark
- * taken after [ActuatorCommandQueue.advanceCorrelationCycle] at the cycle's start: `EMERGENCY_SYSTEM` posts, posts of an
- * earlier cycle and a post the MANUAL gate dropped before the queue never count; a post refused later at D still does.
+ * exception keeps [outcomeFromEmissions]. The cycle's posts are counted as the queue's accepted `LLM` posts since
+ * a mark taken after [ActuatorCommandQueue.advanceCorrelationCycle] at the cycle's start: `EMERGENCY_SYSTEM` posts,
+ * posts of an earlier cycle and a post the MANUAL gate dropped before the queue never count; a post refused later
+ * at D still does.
  * Not on the agent-creation failure or the circuit-breaker skip: no inference ran there. No V1 tool posts yet (SP11).
  *
  * The gap #1484 left (a later timed-out cycle ran the fallback, whose `SetRoute` lifted an emergency latch) is closed
@@ -512,8 +513,9 @@ class KoogAgentPlanAdapter(
 	}
 
 	/**
-	 * The success-path branching (acted via tools / idle station / all-moving / empty plan) that used to sit inline in [plan] — extracted so [plan] can reach it after either
-	 * a first-try or a retried [InferenceAttempt.Success], both indistinguishable from here on.
+	 * The success-path branching (acted via tools / idle station / all-moving / empty plan) that used to sit inline in
+	 * [plan] — extracted so [plan] can reach it after either a first-try or a retried [InferenceAttempt.Success], both
+	 * indistinguishable from here on.
 	 *
 	 * Written as a subjectless `when` (Sonar kotlin:S6511) so the four endings read as the
 	 * dispatch table they are; each arm delegates to a named branch fun that owns its own
@@ -543,8 +545,8 @@ class KoogAgentPlanAdapter(
 	/**
 	 * The [handleSuccess] arm for a cycle that acted — via actuator tools (the emissions were
 	 * already posted to the queue through sinkHolder.current) and/or by returning decisions
-	 * directly. Either way the LLM did its job this cycle. An empty returned list with tool emissions is the normal, successful
-	 * outcome: decideAsync always returns empty (see KoogDispatchAgentImpl); the load-bearing
+	 * directly. Either way the LLM did its job this cycle. An empty returned list with tool emissions is the
+	 * normal, successful outcome: decideAsync always returns empty (see KoogDispatchAgentImpl); the load-bearing
 	 * signal is the emission counter.
 	 *
 	 * The `decisions.isNotEmpty()` disjunct in [handleSuccess] is therefore dead-on-purpose

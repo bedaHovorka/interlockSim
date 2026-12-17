@@ -20,8 +20,8 @@ import java.nio.file.Path
  * Issue #1413: the LLM runtime has no rule fallback, by construction. Owner rulings R6 and R7 of Goal 9B: in an LLM
  * run no fallback acts after a silent cycle. The planner of the LLM arm ([KoogAgentPlanAdapter]), the driver that runs
  * it ([cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver]) and its measuring decorator ([MeasuringPlanAdapter]) must
- * not hold a [Dispatcher] (the type `RuleBasedDispatcher` implements) and must not name the rule-based dispatcher or the
- * removed fallback members in code. Comments may tell the history.
+ * not hold a [Dispatcher] (the type `RuleBasedDispatcher` implements) and must not name the rule-based dispatcher
+ * or the removed fallback members in code. Comments may tell the history.
  *
  * The rule-based arms keep their dispatcher; they are wired elsewhere (`ExampleRegistry`, `:fast-sim`).
  */

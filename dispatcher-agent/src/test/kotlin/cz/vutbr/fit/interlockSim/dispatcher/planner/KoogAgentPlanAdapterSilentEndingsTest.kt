@@ -36,9 +36,9 @@ import java.time.Duration
 
 /**
  * Issue #1413: every cycle ending without a command is silent — nothing acts, the command queue stays empty, the tick
- * carries its own silent-cycle cause, and the next cycle message names the trains whose NEXT SECTION was offered and got
- * no command. Until #1413 these endings ran the rule fallback, which decided on the latest published state (Issue #1343,
- * which this file pinned before it was converted).
+ * carries its own silent-cycle cause, and the next cycle message names the trains whose NEXT SECTION was offered and
+ * got no command. Until #1413 these endings ran the rule fallback, which decided on the latest published state
+ * (Issue #1343, which this file pinned before it was converted).
  *
  * The scenario: `Train #4` approaches `zB` on `kB` with no path set up, so the cycle message offers `zB → doA1`.
  */

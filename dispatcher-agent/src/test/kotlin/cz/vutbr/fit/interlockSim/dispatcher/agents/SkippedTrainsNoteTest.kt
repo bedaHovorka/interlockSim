@@ -18,9 +18,9 @@ import org.junit.jupiter.api.Test
 
 /**
  * The skipped-trains note of the next cycle message (Issue #1413, agent-architect 2026-12-08): it names only the trains
- * whose NEXT SECTION was offered and that got no command, at most five lines then "and n more", and it states a fact and
- * a count of silent cycles, never a cause and never the idle bound. Trains are sorted by id so a replay renders the same
- * text (traffic-simulation-expert ruling).
+ * whose NEXT SECTION was offered and that got no command, at most five lines then "and n more", and it states a fact
+ * and a count of silent cycles, never a cause and never the idle bound. Trains are sorted by id so a replay renders
+ * the same text (traffic-simulation-expert ruling).
  */
 class SkippedTrainsNoteTest {
 	@Test

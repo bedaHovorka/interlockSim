@@ -32,7 +32,8 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * [ActionAuthor] key of [DispatcherRunSnapshot.actionsByAuthor] or a [SilentCycleCause] key -- or whose
  * author total is below the sum of that author's rows is [Violation.INCOMPLETE_COUNTERS]. The keys a file
  * must carry are pinned to the schema that introduced them ([CountedAutomatic.sinceSchema],
- * [AUTHOR_SINCE_SCHEMA], [SilentCycleCause.sinceSchema]), so a file of the #1476 schema stays judgeable after a later schema adds a key.
+ * [AUTHOR_SINCE_SCHEMA], [SilentCycleCause.sinceSchema]), so a file of the #1476 schema stays judgeable
+ * after a later schema adds a key.
  *
  * ## Scope: the rule judges LLM and scripted runs
  *

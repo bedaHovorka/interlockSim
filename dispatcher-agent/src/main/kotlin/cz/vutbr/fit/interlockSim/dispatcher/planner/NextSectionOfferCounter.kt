@@ -42,7 +42,9 @@ data class NextSectionOfferCount(
 }
 
 /**
- * Counts the NEXT SECTION offers a fallback-skipping cycle left unrequested (Issue #1302).
+ * Counts, for every cycle whose message was shown to the model (including every silent ending), the
+ * NEXT SECTION offers the cycle left without an accepted `request_route`; an accepted `cancel_route`
+ * train therefore still appears (Issue #1302, scope widened by #1413).
  *
  * A seam rather than a private function so a test can run the same cycles with a counter that
  * measures nothing and prove the decisions, emissions and history are identical (the counter is
