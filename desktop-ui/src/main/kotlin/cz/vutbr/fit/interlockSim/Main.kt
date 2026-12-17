@@ -251,9 +251,7 @@ class Main {
 		exitAction: ((Int) -> Unit)? = null
 	): RunOutcome {
 		val config = context.scope.getOrNull<DispatcherRunConfig>() ?: DispatcherRunConfig.fromProperties()
-		armEngineWatchdog(context, config, exitAction) { report ->
-			DispatcherRunSummaries.persistEngineStall(context.scope, report.simTime, name)
-		}
+		armEngineWatchdog(context, config, exitAction, headlessEngineStallSink(context, name))
 		val reporter = TextReporter(Verbosity.DEFAULT)
 		context.addPropertyChangeListener(reporter)
 		val simTimeTracker = SimulationTimeTracker()
@@ -419,6 +417,25 @@ class Main {
 			?.value
 			?.failure
 			?.let { RunFailureEnd.of(it) }
+
+	/**
+	 * The engine-liveness watchdog's sink of a headless run (Issues #1485, #1586): the run thread spins and never
+	 * reaches the `finally` that stops and joins the dispatcher runtime, so the sink does both, the join bounded as at
+	 * a run's end, before it writes the minimal run JSON with the join time-out (as the GUI's abandon does).
+	 */
+	internal fun headlessEngineStallSink(
+		context: SimulationContext,
+		name: String
+	): (EngineStallReport) -> Unit =
+		{ report ->
+			val bound = joinBoundOf(context)
+			val joinTimeout =
+				context.scope.dispatcherRuntimeOrNull()?.let { runtime ->
+					runtime.stop()
+					if (runtime.join(bound)) null else bound
+				}
+			DispatcherRunSummaries.persistEngineStall(context.scope, report.simTime, name, joinTimeout)
+		}
 
 	/**
 	 * The bound of the join of the dispatcher thread at a headless run's end (Issue #1586): the run watchdog's grace

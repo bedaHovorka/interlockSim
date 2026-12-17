@@ -10,13 +10,21 @@
 package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
+import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
+import cz.vutbr.fit.interlockSim.testutil.DispatcherThreads
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -26,8 +34,10 @@ import kotlinx.coroutines.delay
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import org.koin.core.module.Module
 import org.koin.test.get
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -99,6 +109,42 @@ class MainEngineStallExitTest : KoinTestBase() {
 
 		assertThat(outcome).isEqualTo(RunOutcome.ENGINE_STALLED)
 		assertThat(exits.toList(), name = "exit action calls").isEqualTo(listOf(ENGINE_STALLED_EXIT_CODE))
+	}
+
+	/**
+	 * #1673 review: like the GUI's abandon (ruling #1586, "ADDED"), the headless stall sink stops the dispatcher
+	 * runtime and joins its thread, bounded, before it writes the minimal run JSON, and passes on the join time-out.
+	 */
+	@Test
+	@DisplayName("the headless stall sink stops and joins the dispatcher thread before it writes the run JSON")
+	fun headlessStallSinkStopsAndJoinsTheDispatcher(
+		@TempDir dir: Path
+	) {
+		val example = ExampleNames.SHUNTING_LOOP
+		val factory = checkNotNull(get<ExampleRegistry>().examples[example])
+		val context =
+			factory(get<SimulationContextFactory>(), arrayOf("example", example, END_TIME)) as DefaultSimulationContext
+		val config =
+			DispatcherRunConfig.fromProperties(
+				properties = mapOf(DispatcherRunConfig.PROP_RUN_ID to "headless-stall")::get
+			)
+		context.scope.declare(config.copy(runsRoot = dir.toString()))
+		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(dir))
+		val runtime = checkNotNull(context.scope.dispatcherRuntimeOrNull()) { "no dispatcher runtime published" }
+		runtime.start()
+		try {
+			get<Main>().headlessEngineStallSink(context, example)(EngineStallReport(STALL_AT))
+
+			assertThat(runtime.isActive, name = "runtime flag after the sink").isFalse()
+			assertThat(DispatcherThreads.live(), name = "dispatcher threads alive after the sink").isEmpty()
+		} finally {
+			runtime.stop()
+			context.close()
+		}
+
+		val written = DefaultRunSnapshotStore(dir).readAll(dir).single()
+		assertThat(written.endCause, name = "end cause").isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(written.dispatcherJoinTimeoutSeconds, name = "join time-out").isNull()
 	}
 
 	private companion object {
