@@ -734,9 +734,10 @@ class RunReportAggregator(
 			val p95s = r.snapshots.mapNotNull { it.latencyP95Ms }.sorted()
 			val maxes = r.snapshots.mapNotNull { it.latencyMaxMs }.sorted()
 
+			// Only the deadline cause: since #1413 an empty plan and an open breaker are TIMEOUT_NOOP ticks too.
 			val deadlineMisses =
 				r.snapshots.sumOf { snap ->
-					snap.ticksByOutcome[TickOutcome.TIMEOUT_NOOP.name] ?: 0L
+					snap.timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L
 				}
 
 			sb.appendLine(
