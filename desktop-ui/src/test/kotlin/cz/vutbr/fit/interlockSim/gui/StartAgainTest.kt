@@ -96,16 +96,26 @@ class StartAgainTest : IntegrationKoinTestBase() {
 			"20"
 		)
 
-	/** Starts [context] and waits (deadlock guard: the class timeout) until its run has ended. */
+	/**
+	 * Starts [context] and waits, bounded, until its run has ended: a stall fails with a reason, not only by the
+	 * class timeout.
+	 */
 	private fun runToEnd(
 		controller: SimulationController,
 		context: SimulationContext
 	) {
 		controller.start(context)
-		while (controller.runner != null) Thread.sleep(POLL_MILLIS)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(RUN_END_SECONDS)
+		while (controller.runner != null) {
+			check(System.nanoTime() < deadline) { "The run did not end within $RUN_END_SECONDS s" }
+			Thread.sleep(POLL_MILLIS)
+		}
 	}
 
 	private companion object {
 		const val POLL_MILLIS = 10L
+
+		/** The bound on [runToEnd]'s wait: far longer than an example's run, far under the class timeout. */
+		const val RUN_END_SECONDS = 30L
 	}
 }

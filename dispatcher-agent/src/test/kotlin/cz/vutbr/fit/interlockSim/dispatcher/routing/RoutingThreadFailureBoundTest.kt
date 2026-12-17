@@ -40,7 +40,7 @@ class RoutingThreadFailureBoundTest {
 		val reported = CountDownLatch(1)
 		val failing = FailingHooks { true }
 		RoutingHarness(failing).use { harness ->
-			harness.pipeline.onFailureBound = {
+			harness.pipeline.installOnFailureBound {
 				reports += it
 				reported.countDown()
 			}
@@ -66,7 +66,7 @@ class RoutingThreadFailureBoundTest {
 		val total = 2 * DispatcherRuntime.FAILURE_BOUND - 1
 		val failing = FailingHooks { index -> index != DispatcherRuntime.FAILURE_BOUND - 1 }
 		RoutingHarness(failing).use { harness ->
-			harness.pipeline.onFailureBound = { reports += it }
+			harness.pipeline.installOnFailureBound { reports += it }
 
 			repeat(total) { index ->
 				harness.handOver("T$index")
@@ -90,7 +90,7 @@ class RoutingThreadFailureBoundTest {
 				override fun beforeTranslate(batch: HighLevelCycleBatch) = throw InternalError("broken JVM")
 			}
 		RoutingHarness(hooks).use { harness ->
-			harness.pipeline.onFailureBound = {
+			harness.pipeline.installOnFailureBound {
 				reports += it
 				reported.countDown()
 			}

@@ -42,7 +42,8 @@ internal class RunFailureEnd(
 		 * The end of a run that threw [failure]: [RunEndCause.PROCESS_FAILED] with its record for a
 		 * [ProcessFailedException], [RunEndCause.ENGINE_RETRY_BOUND] for an [EngineRetryBoundException],
 		 * [RunEndCause.ENGINE_STALLED], [RunEndCause.DISPATCHER_IDLE] or [RunEndCause.DISPATCHER_FAILURE_BOUND] for a
-		 * [WatchdogStopException] of that cause (Issues #1485, #1585), [RunEndCause.TERMINATED_EARLY] for bare process control (`null`) or anything else.
+		 * [WatchdogStopException] of that cause (Issues #1485, #1585), [RunEndCause.TERMINATED_EARLY] for bare
+		 * process control (`null`) or anything else.
 		 */
 		fun of(failure: Throwable?): RunFailureEnd =
 			when (failure) {

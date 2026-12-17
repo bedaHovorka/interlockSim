@@ -141,8 +141,9 @@ class DispatcherFailureBoundRunEndTest : KoinTestBase() {
 	}
 
 	/**
-	 * Parks the simulation thread at its [parkAtCall]-th pause check (at simulated time [parkedAt]), reports [isPaused] while parked (so the
-	 * engine-liveness guard exempts the wait) and returns on [resume]; a missing resume fails the run after the guard.
+	 * Parks the simulation thread at its [parkAtCall]-th pause check (at simulated time [parkedAt]), reports
+	 * [isPaused] while parked (so the engine-liveness guard exempts the wait) and returns on [resume]; a missing
+	 * resume fails the run after the guard.
 	 */
 	private class ParkingController(
 		private val parkAtCall: Int

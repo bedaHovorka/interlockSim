@@ -103,7 +103,7 @@ class DispatcherRuntime(
 		synchronized(lock) {
 			check(this.driverAction == null) { "A driver action is already installed in this dispatcher runtime" }
 			check(!started) { "This dispatcher runtime was started before its driver action was installed" }
-			routed?.onFailureBound = ::reportFailureBound
+			routed?.installOnFailureBound(::reportFailureBound)
 			this.routed = routed
 			this.handOff = handOff
 			this.controlStepBarrier = controlStepBarrier

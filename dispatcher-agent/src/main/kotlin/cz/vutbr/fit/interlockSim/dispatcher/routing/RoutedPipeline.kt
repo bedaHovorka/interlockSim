@@ -145,14 +145,30 @@ class RoutedPipeline(
 ) {
 	private val lock = Any()
 	private var started = false
+	private var onFailureBoundInstalled = false
 
 	/**
 	 * Called once, on the routing thread, when the routing thread reaches the dispatcher failure bound (Issue
 	 * #1585, closing #1574). The context's [DispatcherRuntime][cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime]
-	 * installs its report here; nothing by default.
+	 * installs its report here; nothing by default. Set once ([installOnFailureBound]), before the run starts.
 	 */
 	@Volatile
 	var onFailureBound: (Throwable) -> Unit = {}
+		private set
+
+	/**
+	 * Installs the failure-bound callback (Issue #1585), once, before the pipeline's routing thread starts (the
+	 * wiring installs the runtime's report before the runtime starts). A second install throws.
+	 *
+	 * @throws IllegalStateException on a second installation.
+	 */
+	fun installOnFailureBound(callback: (Throwable) -> Unit) {
+		synchronized(lock) {
+			check(!onFailureBoundInstalled) { "The failure-bound callback of a routed pipeline is set once" }
+			onFailureBoundInstalled = true
+			onFailureBound = callback
+		}
+	}
 
 	/** The routing state of the pipeline's one run (Issue #1585: one context runs once). */
 	val current: RoutingRun =
