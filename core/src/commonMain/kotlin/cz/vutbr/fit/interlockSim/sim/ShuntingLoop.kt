@@ -72,7 +72,13 @@ import org.koin.core.component.KoinComponent
  *
  * @see ControlStepListener
  * @see docs/PATH_RESERVATION_ARCHITECTURE.md
+ *
+ * The loop keeps every sim-thread operation on itself as one facade (the capacity gate, its Start side
+ * [recordCapacityRefusedEntry] and the admission End stay pairs on the same object); the facade exceeds
+ * detekt's function limit, the way [cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry]
+ * documents its own. `@Suppress("TooManyFunctions")` here, deliberately and only for that.
  */
+@Suppress("TooManyFunctions")
 class ShuntingLoop(
 	context: SimulationContext,
 	private val endTime: Long,
@@ -268,6 +274,12 @@ class ShuntingLoop(
 	 */
 	@kotlin.concurrent.Volatile
 	private var plannedTrainNumbers: Map<String, Int> = emptyMap()
+
+	/**
+	 * Issue #1627: the queued trains whose `approve_train` the capacity gate of [approveQueuedTrain] refused and that
+	 * are not approved yet: each one's refused-entry wait is open. Only a record; nothing re-issues the approval.
+	 */
+	private val capacityRefusedTrains: MutableSet<String> = mutableSetOf()
 	private val innerTrackBlocks: MutableList<DynamicTrackBlock> = mutableListOf()
 
 	/** The station tracks by block, for the planned stops of planned trains (Issue #1590); filled in `init`. */
@@ -1198,19 +1210,55 @@ class ShuntingLoop(
 		// admit more trains than the station has physical tracks (stationCapacity). The
 		// rule-based path never hits this branch: it produces exactly `cap - approvedCount`
 		// ApproveTrain decisions per cycle. Refusing here is a safe, idempotent no-op — the
-		// train stays queued and is admitted on a later tick once a slot frees (terminated
-		// trains are pruned from approwedTrains at the start of each iteration). Enforces the
-		// capacity invariant documented on getMaxConcurrentTrains.
+		// train stays queued until the dispatcher asks again once a slot frees (terminated
+		// trains are pruned from approwedTrains at the start of each iteration); the kernel never
+		// re-issues the refused approval by itself (Issue #1627). Enforces the capacity invariant
+		// documented on getMaxConcurrentTrains.
 		if (approwedTrains.size >= stationCapacity) {
-			logger.warn {
-				"approveQueuedTrain: refusing to admit '$trainId' — $stationCapacity train(s) " +
-					"already approved (station capacity reached); train stays queued"
-			}
+			// Issue #1627: a refused entry is a normal retry, not an error: recordCapacityRefusedEntry
+			// keeps the INFO line, the wait events and the capacity-refused record.
+			recordCapacityRefusedEntry(trainId)
 			return
 		}
 		unapprowedTrains.remove(train)
 		approwedTrains = approwedTrains + train
+		if (capacityRefusedTrains.remove(trainId)) {
+			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitEnded(trainId, currentSimulationTime()))
+		}
 		activate(train)
+	}
+
+	/**
+	 * The Start side of [approveQueuedTrain]'s capacity gate (Issue #1627): records the capacity refusal of
+	 * [trainId] — on the [capacityRefusedTrains] record and to the run end
+	 * ([RunAccountingEvent.RefusedEntryWaitStarted]) — once per wait, with the refusal's one INFO line.
+	 *
+	 * Public so the apply-time cap refusal of
+	 * [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] ([ApplyFailureCode.CAP_EXCEEDED_APPLY])
+	 * can delegate to it before refusing: with the live active-train count provider wired, that applier
+	 * refuses before its callback reaches [approveQueuedTrain], so the gate itself would never fire and the
+	 * wait would never open. The wait's End stays the delegation's pair: at the gate's admission side, the
+	 * eventual approval of the train. Only a train this loop still queues is recorded, so an applier ask for
+	 * an unknown or already-approved train records nothing.
+	 *
+	 * Must be called on the kDisco simulation thread, like the gate it delegates from. The kernel does not
+	 * re-issue the refused approval by itself (Issue #1627): the train stays queued until the dispatcher
+	 * asks again.
+	 *
+	 * @since Issue #1627 (Goal 9B SP10.5)
+	 */
+	fun recordCapacityRefusedEntry(trainId: String) {
+		if (unapprowedTrains.none { queuedTrain -> queuedTrain.name == trainId }) return
+		// SP2b.9 review follow-up (PR #811): `approwedTrains` is the single source of truth for the number
+		// of currently-admitted trains, owned by this sim-thread method; a full station refuses the ask.
+		if (capacityRefusedTrains.add(trainId)) {
+			logger.info {
+				"refused entry of '$trainId' at t=${currentSimulationTime()} — $stationCapacity train(s) " +
+					"already approved (station capacity reached); the train stays queued until the " +
+					"dispatcher asks again"
+			}
+			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitStarted(trainId, currentSimulationTime()))
+		}
 	}
 
 	/**
