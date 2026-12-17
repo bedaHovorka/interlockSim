@@ -69,8 +69,10 @@ import kotlin.time.TimeSource
  *
  * ## Overload handling (Issue #1058)
  *
- * - **Circuit breaker**: [circuitBreaker] tracks consecutive cycle failures (timeout or exception,
- *   after any retry — see below). Once [LlmCircuitBreaker.recordFailure] accumulates
+ * - **Circuit breaker**: [circuitBreaker] tracks consecutive server failures (a timeout, a transport
+ *   failure or the catch-all exception, after any retry — see below; [SilentCycleCause.SERVER_FAILURES],
+ *   Issue #1714). A cycle that failed while the server answered (iterations exhausted, a parse error,
+ *   an answer with no tool call) records a success. Once [LlmCircuitBreaker.recordFailure] accumulates
  *   `failureThreshold` failures in a row, the breaker OPENs and [plan] skips the LLM call entirely
  *   for a cooldown window of simulation time — each skip a silent cycle, [TickOutcome.TIMEOUT_NOOP]
  *   with [TimeoutNoOpCause.CIRCUIT_OPEN] (Issue #1413) — so sustained
@@ -96,8 +98,8 @@ import kotlin.time.TimeSource
  *    emission this cycle was `no_op` (Issue #834, required change 2). An empty returned list with
  *    tool side effects is the *normal, successful* outcome: `decideAsync` always returns empty
  *    (see [KoogDispatchAgentImpl]). **A failed cycle with a partial emission is classified the same
- *    way** (#1058 review round): the posted emissions are kept, no retry runs, and the failure still
- *    feeds [circuitBreaker].
+ *    way** (#1058 review round): the posted emissions are kept, no retry runs, a server failure still
+ *    feeds [circuitBreaker], and the tick carries [TickRecord.failedAfterEmissionCause] (Issue #1714).
  * 2. LLM cycle completes, invoked no actuator tool, and the station is **idle** — no approved
  *    (active) trains and no unapproved (queued) trains (Issue #834) → [TickOutcome.LLM_NO_OP].
  *    See [isIdleStation] for the exact predicate and its [SimulationSnapshot.EMPTY] guard.
@@ -688,11 +690,13 @@ class KoogAgentPlanAdapter(
 	/**
 	 * The shared failure-branch sequence for [plan]'s TimedOut/Failed endings (extracted in the
 	 * #1058 review round — the two branches were near-identical and must not drift apart):
-	 * record the failure with [circuitBreaker], then end the cycle.
+	 * name the cause, report it to [circuitBreaker] (a failure for [SilentCycleCause.SERVER_FAILURES],
+	 * a success otherwise, Issue #1714), then end the cycle.
 	 *
 	 * - The cycle already emitted (an actuator action or an accepted emergency post): the posted
 	 *   emissions stand and classify the tick ([outcomeFromEmissions]; a timeout after an emergency
-	 *   post is [TickOutcome.TIMEOUT_WITH_EMERGENCY], Issue #1484). The LLM did act this cycle.
+	 *   post is [TickOutcome.TIMEOUT_WITH_EMERGENCY], Issue #1484). The LLM did act this cycle; the
+	 *   tick names the failure's cause in [TickRecord.failedAfterEmissionCause] (Issue #1714).
 	 * - Otherwise a silent cycle (Issue #1413): a timeout is [TickOutcome.TIMEOUT_NOOP] with
 	 *   [TimeoutNoOpCause.DEADLINE_MISS], an exception the cause [InferenceFailureClassifier] names
 	 *   ([reportSilentFailure], Issue #1635). Nothing acts.
@@ -714,16 +718,34 @@ class KoogAgentPlanAdapter(
 		timedOut: Boolean = false,
 		silentWarnMessage: () -> String
 	): List<HighLevelCommand> {
-		circuitBreaker.recordFailure(observation.snapshot.simTime)
+		// Issue #1635: the exception names the cause; LLM_EXCEPTION stays the catch-all.
+		val cause =
+			if (timedOut) {
+				SilentCycleCause.TIMEOUT
+			} else {
+				InferenceFailureClassifier.classify(checkNotNull(exception), cycleReplies)
+			}
+		// Issue #1714 (F1): only a server failure feeds the breaker; a cycle the server answered is a success.
+		if (cause in SilentCycleCause.SERVER_FAILURES) {
+			circuitBreaker.recordFailure(observation.snapshot.simTime)
+		} else {
+			circuitBreaker.recordSuccess()
+		}
 		val emergencyPosted = postedEmergencyThisCycle()
 		if (sinkHolder.actedThisCycle() || emergencyPosted) {
 			logger.warn(exception) {
-				"KoogAgentPlanAdapter: LLM cycle failed after a partial emission — keeping the " +
+				"KoogAgentPlanAdapter: LLM cycle failed after a partial emission ($cause) — keeping the " +
 					"emitted actions, no retry (simTime=${observation.snapshot.simTime})"
 			}
 			// Issue #1484: a timeout after an emergency post is TIMEOUT_WITH_EMERGENCY, ahead of the emission outcome.
 			val outcome = if (timedOut && emergencyPosted) TickOutcome.TIMEOUT_WITH_EMERGENCY else outcomeFromEmissions()
-			reportTick(outcome, observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
+			reportTick(
+				outcome,
+				observation.snapshot.simTime,
+				latencyMs,
+				countOffersFrom = observation,
+				failedAfterEmissionCause = cause
+			)
 			return emptyList()
 		}
 		logger.warn(exception) { silentWarnMessage() }
@@ -736,8 +758,6 @@ class KoogAgentPlanAdapter(
 				timeoutNoOpCause = TimeoutNoOpCause.DEADLINE_MISS
 			)
 		} else {
-			// Issue #1635: the exception names the cause; LLM_EXCEPTION stays the catch-all.
-			val cause = InferenceFailureClassifier.classify(checkNotNull(exception), cycleReplies)
 			reportSilentFailure(cause, observation.snapshot.simTime, latencyMs, countOffersFrom = observation)
 		}
 		return emptyList()
@@ -809,7 +829,8 @@ class KoogAgentPlanAdapter(
 				simTime,
 				attempt.latencyMs,
 				countOffersFrom = observation,
-				generationCut = true
+				generationCut = true,
+				failedAfterEmissionCause = SilentCycleCause.THINKING_TRUNCATED
 			)
 			return (attempt as? InferenceAttempt.Success)?.decisions ?: emptyList()
 		}
@@ -1017,6 +1038,8 @@ class KoogAgentPlanAdapter(
 	 *   they are; the parameter carries the signal, so behaviour is never keyed on [outcome].
 	 * @param timeoutNoOpCause Forwarded to [TickRecord.timeoutNoOpCause]; set exactly when [outcome]
 	 *   is [TickOutcome.TIMEOUT_NOOP].
+	 * @param failedAfterEmissionCause Forwarded to [TickRecord.failedAfterEmissionCause]: the cause of a
+	 *   failure after a partial emission (Issue #1714), `null` on every other ending.
 	 */
 	private fun reportTick(
 		outcome: TickOutcome,
@@ -1024,7 +1047,8 @@ class KoogAgentPlanAdapter(
 		latencyMs: Long?,
 		countOffersFrom: DispatchObservation? = null,
 		timeoutNoOpCause: TimeoutNoOpCause? = null,
-		generationCut: Boolean = false
+		generationCut: Boolean = false,
+		failedAfterEmissionCause: SilentCycleCause? = null
 	) {
 		// Issue #1637: a train the cycle message left out was offered no NEXT SECTION.
 		val shownFrom = countOffersFrom?.withoutActiveTrains(cyclePromptCuts?.hiddenActiveTrainIds.orEmpty())
@@ -1041,7 +1065,8 @@ class KoogAgentPlanAdapter(
 				ollamaReplies = cycleReplies?.replyFacts ?: emptyList(),
 				llmRenewals = sinkHolder.renewalsThisCycle(),
 				actionLimitRefused = sinkHolder.capRefusedThisCycle(),
-				promptCuts = cyclePromptCuts?.cutParts.orEmpty()
+				promptCuts = cyclePromptCuts?.cutParts.orEmpty(),
+				failedAfterEmissionCause = failedAfterEmissionCause
 			)
 		)
 		cycleHistory.record(simTime, outcome, sinkHolder.emittedActionsThisCycle(), v2CallsThisCycle())

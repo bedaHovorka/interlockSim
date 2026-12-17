@@ -203,6 +203,13 @@ class DefaultDispatcherRunRecorder(
 	// the THINKING_TRUNCATED cause of timeoutNoOpByCause does not reach (see generationCutCycles).
 	private val generationCutCycles = AtomicLong(0L)
 
+	// Issue #1714 (F2): the cycles that failed after a partial emission, by cause, and those of them whose outcome
+	// counts as an LLM success (left out of the success count). Both are incremented after the outcome bucket, so a
+	// snapshot never subtracts a tick its bucket sum does not hold yet.
+	private val failedAfterEmissionByCause: ConcurrentHashMap<SilentCycleCause, AtomicLong> =
+		concurrentEnumCounters(SilentCycleCause.FAILED_AFTER_EMISSION)
+	private val failedAfterEmissionSuccessTicks = AtomicLong(0L)
+
 	// Issue #1639: the most LLM renewals of one cycle, and the cycles whose cap refused a call while a renewal was
 	// emitted; the two per-cycle figures the action cap is sized from at the acceptance test.
 	private val maxRenewalsPerCycle = AtomicLong(0L)
@@ -351,6 +358,10 @@ class DefaultDispatcherRunRecorder(
 		ticksByOutcome.getValue(record.outcome.name).incrementAndGet()
 		record.timeoutNoOpCause?.let { cause -> timeoutNoOpByCause.getValue(cause.name).incrementAndGet() }
 		if (record.generationCut) generationCutCycles.incrementAndGet()
+		record.failedAfterEmissionCause?.let { cause ->
+			failedAfterEmissionByCause.getValue(cause).incrementAndGet()
+			if (record.outcome.countsAsLlmSuccess) failedAfterEmissionSuccessTicks.incrementAndGet()
+		}
 		maxRenewalsPerCycle.accumulateAndGet(record.llmRenewals.toLong(), ::maxOf)
 		if (record.actionLimitRefused && record.llmRenewals > 0) cappedCyclesWithRenewal.incrementAndGet()
 		replyStatsAccumulator.record(record.ollamaReplies, SilentCycleCause.of(record.outcome, record.timeoutNoOpCause))
@@ -577,10 +588,11 @@ class DefaultDispatcherRunRecorder(
 		// bucket has not yet been incremented is not counted, which matches that caveat.
 		val total = byOutcome.values.sum()
 
+		// Issue #1714: a cycle that failed after a partial emission keeps its success outcome but is no success.
 		val successCount =
 			byOutcome.entries
 				.filter { (k, _) -> TickOutcome.valueOf(k).countsAsLlmSuccess }
-				.sumOf { it.value }
+				.sumOf { it.value } - failedAfterEmissionSuccessTicks.get()
 		// Issue #927: the actionable-rate denominator excludes LLM_SILENT_NONACTIONABLE ticks (a
 		// silent-but-correct tick that was never actionable in the first place). The numerator is
 		// deliberately the same successCount as llmSuccessRate's — countsAsLlmSuccess is already
@@ -712,6 +724,7 @@ class DefaultDispatcherRunRecorder(
 		withCommandStream()
 			.withToolSurface()
 			.withRenewalCycles()
+			.withFailedAfterEmission()
 			.withOllamaReplyStats()
 			.withPacing()
 
@@ -725,6 +738,18 @@ class DefaultDispatcherRunRecorder(
 		return copy(
 			ollamaReplyStats = replyStatsAccumulator.snapshot(modelProfile?.numCtx),
 			promptPartCuts = promptPartCutCounter.snapshot()
+		)
+	}
+
+	/**
+	 * [this] with the cycles that failed after a partial emission, by cause (Issue #1714): present for an LLM arm
+	 * (every key of [SilentCycleCause.FAILED_AFTER_EMISSION], a measured zero included), absent for the others.
+	 */
+	private fun DispatcherRunSnapshot.withFailedAfterEmission(): DispatcherRunSnapshot {
+		if (arm !in LLM_ARMS) return this
+		return copy(
+			cyclesFailedAfterEmissionByCause =
+				SilentCycleCause.FAILED_AFTER_EMISSION.associate { it.name to failedAfterEmissionByCause.getValue(it).get() }
 		)
 	}
 
@@ -787,7 +812,10 @@ class DefaultDispatcherRunRecorder(
 			cyclesRefused = figures.cyclesRefused,
 			cyclesStale = figures.cyclesStale,
 			cyclesUndrained = undrained,
-			cyclesTimedOut = timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L,
+			// Issue #1714: every deadline miss, the ones after a partial emission included.
+			cyclesTimedOut =
+				(timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L) +
+					failedAfterEmissionByCause.getValue(SilentCycleCause.TIMEOUT).get(),
 			emergencyLatencyBreaches = figures.emergencyLatencyBreaches,
 			commandStream = CommandStreamRecord.of(recording)
 		)

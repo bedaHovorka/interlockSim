@@ -176,7 +176,7 @@ object RunRecordJsonWriter {
 		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 53
+	const val SCHEMA_VERSION: Int = 54
 
 	/**
 	 * The one older run JSON schema whose recordings a replay under [SCHEMA_VERSION] accepts (`ReplayHeader`, Issue
@@ -520,6 +520,8 @@ object RunRecordJsonWriter {
 			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
 			// Schema 51 (Issue #1624): a run without the routing thread has no queue depths.
 			putAbsent(*QUEUE_DEPTH_KEYS.toTypedArray())
+			// Schema 54 (Issue #1714): a run without an LLM has no LLM cycle that failed after an emission.
+			putAbsent("cyclesFailedAfterEmissionByCause")
 		}
 	}
 
@@ -598,6 +600,7 @@ object RunRecordJsonWriter {
 			put("capturedFatalSimExceptionCount", run.capturedFatalSimExceptionCount)
 			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
 			putAbsent(*QUEUE_DEPTH_KEYS.toTypedArray())
+			putAbsent("cyclesFailedAfterEmissionByCause")
 		}
 	}
 
