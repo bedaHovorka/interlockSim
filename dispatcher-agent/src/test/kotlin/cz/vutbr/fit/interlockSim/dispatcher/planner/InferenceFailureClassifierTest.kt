@@ -64,6 +64,19 @@ class InferenceFailureClassifierTest {
 		assertThat(classify(SerializationException("EOF"), broken)).isEqualTo(SilentCycleCause.TRANSPORT)
 	}
 
+	/**
+	 * The retry of a cycle reuses its [OllamaCycleReplies]: a broken first envelope must not turn the retry's bad
+	 * tool-call arguments into a transport failure. The flag describes the latest reply.
+	 */
+	@Test
+	fun `a parsed reply after a broken envelope makes a decoding failure PARSE_ERROR again`() {
+		val replies = OllamaCycleReplies()
+		OllamaReplyObserver.observe("", replies)
+		OllamaReplyObserver.observe("""{"message":{"role":"assistant","content":""},"done_reason":"stop"}""", replies)
+
+		assertThat(classify(SerializationException("bad arguments"), replies)).isEqualTo(SilentCycleCause.PARSE_ERROR)
+	}
+
 	@Test
 	fun `any other exception stays the catch-all EXCEPTION`() {
 		assertThat(classify(IllegalStateException("boom"))).isEqualTo(SilentCycleCause.EXCEPTION)

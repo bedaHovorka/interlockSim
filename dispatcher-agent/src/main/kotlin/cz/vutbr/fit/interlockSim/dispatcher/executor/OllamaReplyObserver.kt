@@ -86,9 +86,10 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 		get() = facts.toList()
 
 	/**
-	 * `true` when a `/api/chat` reply of the cycle could not be parsed as a JSON object (Issue #1635): the
+	 * `true` when the latest `/api/chat` reply of the cycle could not be parsed as a JSON object (Issue #1635): the
 	 * response envelope itself was broken (an empty or cut body), which no model output can cause, so a decoding
-	 * failure in that cycle is a transport failure, not a parse error of the model's answer.
+	 * failure after it is a transport failure, not a parse error of the model's answer. A parsed reply clears it:
+	 * the one retry of a cycle reuses this sink, and its bad tool-call arguments stay a parse error.
 	 */
 	val malformedReply: Boolean
 		get() = malformed.get()
@@ -120,6 +121,7 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 		contentChars: Int = 0
 	) {
 		replies.incrementAndGet()
+		malformed.set(false)
 		facts.add(OllamaReplyFacts(evalCount, thinkingChars, contentChars, doneReason))
 		this.evalCount.set(evalCount)
 		// Re-set per reply, not cleared only on a cut: a complete reply after an earlier cut must

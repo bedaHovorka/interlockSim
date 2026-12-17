@@ -254,6 +254,19 @@ class SilentCycleCauseScriptedTest {
 	}
 
 	@Test
+	fun `a retry whose tool call fails to parse after an empty first body is PARSE_ERROR`() {
+		// The empty body fails the first attempt; the one retry of the same cycle gets a parseable envelope whose
+		// tool-call arguments are broken. The cycle's cause comes from the latest reply.
+		script.add(json(""))
+		serve(UNPARSEABLE_CALL)
+		withStack { stack ->
+			stack.cycle(observation)
+			assertThat(chatRequests.get(), name = "the empty body was retried once").isEqualTo(2)
+			assertThat(stack.causes()).containsExactly(SilentCycleCause.PARSE_ERROR)
+		}
+	}
+
+	@Test
 	fun `a tool loop that hits maxAgentIterations is ITERATIONS_EXHAUSTED`() {
 		serve(TOOL_CALL)
 		withStack(maxAgentIterations = 3) { stack ->
