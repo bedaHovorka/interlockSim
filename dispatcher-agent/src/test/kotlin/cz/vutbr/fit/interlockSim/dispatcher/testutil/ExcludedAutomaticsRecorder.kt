@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
@@ -71,6 +72,15 @@ sealed interface Predecessor {
 	/** An earlier recorded excluded automatic that carries the grant forward (a passage, an entry probe). */
 	data class Event(
 		val id: Int
+	) : Predecessor
+
+	/**
+	 * Two predecessors, both required (ADR part 1b §1b.3, E5: "that earlier release, and the reservation call that
+	 * reclaims the claim"): the LLM [command] and the earlier chained [event].
+	 */
+	data class Both(
+		val command: Command,
+		val event: Event
 	) : Predecessor
 }
 
@@ -132,6 +142,8 @@ class ExcludedAutomaticsRecord(
 					null -> false
 					is Predecessor.Command -> predecessor in commands
 					is Predecessor.Event -> predecessor.id < event.id && predecessor.id in chained
+					is Predecessor.Both ->
+						predecessor.command in commands && predecessor.event.id < event.id && predecessor.event.id in chained
 				}
 			if (ok) chained += event.id else violations += "$event has no chained predecessor"
 		}
@@ -161,18 +173,20 @@ class ExcludedAutomaticsRecord(
  *   section); predecessor: the grant of the section (the `SetRoute` or `RequestTrainRoute` seq, or the E9 event).
  * - **E2**: a section of T freed after T's exit with no passage; predecessor: its grant. The per-section check: T
  *   stood on it (a section of the route T travelled to its exit), else [ExcludedAutomaticsRecord.e2OutsideRoute].
- * - **E3**: a signal to STOP in a train process, with a train passing it or a release in the same interval
- *   (predecessor: that release event, or the grant of the section the passing train entered); inside a drain, the
- *   release command.
+ * - **E3**: a signal to STOP in a train process, with a train passing it (predecessor: the grant of the section the
+ *   passing train entered) or a release, in the same interval, by the train the signal was cleared for (§1b.3: the
+ *   release that freed its route; predecessor: that release event); inside a drain, the release command.
  * - **E4**: a switch claim of T dropped with a release (E1, E2) of T in the same interval.
- * - **E5**: a switch claim of another train dropped inside a reservation command; predecessor: that command.
+ * - **E5**: a switch claim of another train dropped inside a reservation command; predecessors (§1b.3): an earlier
+ *   release of the claim's owner and that command ([Predecessor.Both]).
  * - **E6**: a route request committed with a refusal (`RouteRequested` with `Denied`); predecessor: itself.
  * - **E7**: none: a `Hold` command is not supported by this recorder and is recorded as unchained.
  * - **E8**: an `AdmitTrain` commit after which the train is still not admitted; predecessor: that command.
  * - **E9**: the first sections an admitted train takes in a train process; predecessor: its `AdmitTrain`.
  *
  * After every control step (once the drain and the sweep are done) it also checks R40 (1) with [conflictingRoutes]
- * and, for every exited train no longer on the network, that it holds no section and no switch claim (O2).
+ * and, for every exited train no longer on the network, that it holds no section, no switch claim and no block in
+ * `PathReservationRegistry` (O2: a FREE block reads as owned by nobody in the snapshot, the registry still knows).
  */
 class ExcludedAutomaticsRecorder(
 	private val context: DefaultSimulationContext,
@@ -186,7 +200,8 @@ class ExcludedAutomaticsRecorder(
 		val time: Double,
 		val sectionOwner: Map<String, String>,
 		val switchOwner: Map<String, String>,
-		val stopSignals: Set<String>
+		val stopSignals: Set<String>,
+		val signalOwner: Map<String, String>
 	)
 
 	/** One change between two captures. */
@@ -211,8 +226,10 @@ class ExcludedAutomaticsRecorder(
 			val train: String
 		) : Change
 
+		/** [owner]: the train the signal was cleared for before it dropped, `null` when none. */
 		data class SignalStopped(
-			val signal: String
+			val signal: String,
+			val owner: String?
 		) : Change
 
 		data class SignalCleared(
@@ -240,6 +257,7 @@ class ExcludedAutomaticsRecorder(
 	}
 
 	private val port = DefaultNetworkPerceptionPort(env = context, activeTrains = { emptyList() })
+	private val registry: PathReservationRegistry by lazy { context.scope.get<PathReservationRegistry>() }
 	private var sectionByBlockId: Map<String, String> = emptyMap()
 	private var mode = Mode.PROCESS
 	private var previous: State? = null
@@ -426,7 +444,8 @@ class ExcludedAutomaticsRecorder(
 				snapshot.semaphores
 					.filter { it.signal == Signal.STOP }
 					.map { it.name }
-					.toSet()
+					.toSet(),
+			signalOwner = snapshot.signalClearances.associate { it.semaphoreName to it.clearedForTrainId }
 		)
 	}
 
@@ -448,7 +467,7 @@ class ExcludedAutomaticsRecorder(
 		for ((switch, train) in current.switchOwner) {
 			if (before.switchOwner[switch] != train) changes += Change.ClaimTaken(switch, train)
 		}
-		(current.stopSignals - before.stopSignals).forEach { changes += Change.SignalStopped(it) }
+		(current.stopSignals - before.stopSignals).forEach { changes += Change.SignalStopped(it, before.signalOwner[it]) }
 		(before.stopSignals - current.stopSignals).forEach { changes += Change.SignalCleared(it) }
 		return changes
 	}
@@ -508,7 +527,8 @@ class ExcludedAutomaticsRecorder(
 		}
 		for (change in changes.filterIsInstance<Change.SignalStopped>()) {
 			val passed = hooks.filterIsInstance<Hook.SignalPassed>().firstOrNull { it.signal == change.signal }
-			val release = releases.values.firstOrNull()
+			// §1b.3: only the release by the train the signal was cleared for explains the drop.
+			val release = change.owner?.let { releases[it] }
 			when {
 				passed != null ->
 					add(
@@ -563,8 +583,14 @@ class ExcludedAutomaticsRecorder(
 				change is Change.SignalCleared && reservation -> Unit
 				change is Change.SectionFreed && release -> grants.remove(change.train to change.section)
 				change is Change.ClaimDropped && release -> Unit
-				change is Change.ClaimDropped && reservation && change.train != train ->
-					add(ExcludedRow.E5, change.train, change.switch, ref)
+				change is Change.ClaimDropped && reservation && change.train != train -> {
+					val earlier = lastRelease[change.train]
+					if (earlier != null) {
+						add(ExcludedRow.E5, change.train, change.switch, Predecessor.Both(ref, Predecessor.Event(earlier.id)))
+					} else {
+						unchained += "${time()}: E5 $change inside the commit of $command, no earlier release of ${change.train}"
+					}
+				}
 				change is Change.SignalStopped && (release || reservation) -> add(ExcludedRow.E3, train, change.signal, ref)
 				else -> unchained += "${time()}: $change inside the commit of $command"
 			}
@@ -594,11 +620,8 @@ class ExcludedAutomaticsRecorder(
 	private fun checkResidue(state: State) {
 		for (train in exited - admitted().toSet() - checkedAfterTeardown) {
 			checkedAfterTeardown += train
-			val sections = state.sectionOwner.filterValues { it == train }.keys
-			val switches = state.switchOwner.filterValues { it == train }.keys
-			if (sections.isNotEmpty() || switches.isNotEmpty()) {
-				residue += "${state.time}: exited $train still holds sections $sections and switch claims $switches"
-			}
+			val registered = registry.getBlocks(train).map { BlockIdentity.stableBlockId(it) }
+			residueOf(train, state.time, state.sectionOwner, state.switchOwner, registered)?.let { residue += it }
 		}
 	}
 
@@ -620,4 +643,23 @@ class ExcludedAutomaticsRecorder(
 			is LowLevelCommand.RequestTrainRoute -> "$fromName→$toName"
 			else -> toString()
 		}
+}
+
+/**
+ * The O2 residue line of an exited [train] after its teardown at [time], or `null` when it holds nothing: a section
+ * or a switch claim in the snapshot ([sectionOwner], [switchOwner]), or a block still registered to it in
+ * `PathReservationRegistry` ([registeredBlocks]), which a FREE block hides from the snapshot.
+ */
+internal fun residueOf(
+	train: String,
+	time: Double,
+	sectionOwner: Map<String, String>,
+	switchOwner: Map<String, String>,
+	registeredBlocks: List<String>
+): String? {
+	val sections = sectionOwner.filterValues { it == train }.keys
+	val switches = switchOwner.filterValues { it == train }.keys
+	if (sections.isEmpty() && switches.isEmpty() && registeredBlocks.isEmpty()) return null
+	return "$time: exited $train still holds sections $sections, switch claims $switches and registered blocks " +
+		"$registeredBlocks"
 }
