@@ -333,13 +333,7 @@ class MenuBar : JMenuBar() {
 							get()
 						} catch (ex: ExecutionException) {
 							logger.error(ex.cause ?: ex) { "Failed to load simulation context from $selectedFile" }
-							JOptionPane.showMessageDialog(
-								this@MenuBar,
-								"Failed to start simulation: ${(ex.cause ?: ex).message}\n\n" +
-									"Ensure the file is a valid railway network XML.",
-								"Cannot Start Simulation",
-								JOptionPane.ERROR_MESSAGE
-							)
+							showSimulationStartFailedDialog(this@MenuBar, ex.cause ?: ex)
 							return
 						}
 

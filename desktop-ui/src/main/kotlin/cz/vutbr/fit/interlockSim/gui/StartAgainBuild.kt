@@ -45,17 +45,21 @@ internal object StartAgainBuild {
 			}
 		}.execute()
 	}
+}
 
-	/** The error dialog of a Start whose context could not be built, worded as Start...'s. EDT only. */
-	fun showFailureDialog(
-		owner: Component,
-		failure: Throwable
-	) {
-		JOptionPane.showMessageDialog(
-			owner,
-			"Failed to start simulation: ${failure.message}\n\nEnsure the file is a valid railway network XML.",
-			"Cannot Start Simulation",
-			JOptionPane.ERROR_MESSAGE
-		)
-	}
+/**
+ * The error dialog of a simulation Start whose context could not be built ([MenuBar] `Start...` and Start again share
+ * it), worded as Start...'s. The busy-cursor restore and the log line stay where they are today, at the call sites
+ * that have them. EDT only.
+ */
+internal fun showSimulationStartFailedDialog(
+	owner: Component,
+	failure: Throwable
+) {
+	JOptionPane.showMessageDialog(
+		owner,
+		"Failed to start simulation: ${failure.message}\n\nEnsure the file is a valid railway network XML.",
+		"Cannot Start Simulation",
+		JOptionPane.ERROR_MESSAGE
+	)
 }

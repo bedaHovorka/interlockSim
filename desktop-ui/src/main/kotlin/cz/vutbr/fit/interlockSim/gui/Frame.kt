@@ -669,7 +669,7 @@ class Frame internal constructor(
 	internal val shownSimulationContext: SimulationContext? get() = currentSimulationContext
 
 	/** Reports a Start whose fresh context could not be built (#1585 review): an error dialog; a test replaces it. */
-	internal var showStartFailure: (Throwable) -> Unit = { failure -> StartAgainBuild.showFailureDialog(this, failure) }
+	internal var showStartFailure: (Throwable) -> Unit = { failure -> showSimulationStartFailedDialog(this, failure) }
 
 	/**
 	 * Simulation → "Start again" (Issue #1585, ruling F4): after a stopped run that kept a recipe, builds a fresh
