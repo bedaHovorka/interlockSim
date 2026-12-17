@@ -75,9 +75,13 @@ class SimulationControllerDispatcherRuntimeTest : IntegrationKoinTestBase() {
 		val context = guiExample(SHORT_END_TIME)
 		val runtime = runtimeOf(context)
 		val driverLoop = checkNotNull(context.scope.agentDriverLoopOrNull())
-		val controller = SimulationController().apply { setSpeed(SimulationPacing.MAX_SPEED) }
+		// The slowest pacing holds the run's end far behind the driver's first cycle (20 s at 0.1x = 200 s, past
+		// the class timeout); only after that cycle does the run speed up to its natural end.
+		val controller = SimulationController().apply { setSpeed(SimulationPacing.MIN_SPEED) }
 
 		controller.start(context)
+		while (driverLoop.cycleCount == 0L) Thread.sleep(POLL_MILLIS)
+		controller.setSpeed(SimulationPacing.MAX_SPEED)
 		while (controller.runner != null) Thread.sleep(POLL_MILLIS)
 
 		assertThat(driverLoop.cycleCount, name = "driver cycles during the run").isGreaterThan(0L)
