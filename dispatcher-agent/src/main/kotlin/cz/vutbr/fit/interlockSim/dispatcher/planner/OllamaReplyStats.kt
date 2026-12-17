@@ -11,9 +11,6 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyFacts
 import kotlinx.serialization.Serializable
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Nearest-rank p50, p95 and maximum of one per-reply figure ([nearestRankPercentile]).
@@ -90,52 +87,51 @@ data class OllamaReplyStats(
 
 /**
  * Collects the [OllamaReplyFacts] of a run's cycles into an [OllamaReplyStats] (Issue #1635). Thread-safe: cycles
- * are recorded from the driver thread while a snapshot may be taken from any thread.
+ * are recorded from the driver thread while a snapshot may be taken from any thread. [record] and [snapshot] share
+ * one lock, so a snapshot never mixes figures from before and after one cycle's record.
  */
 internal class OllamaReplyStatsAccumulator {
-	private val evalCounts = ConcurrentLinkedQueue<Long>()
-	private val thinkingChars = ConcurrentLinkedQueue<Long>()
-	private val contentChars = ConcurrentLinkedQueue<Long>()
-	private val sumsByCause: Map<SilentCycleCause, Array<AtomicLong>> =
-		ConcurrentHashMap<SilentCycleCause, Array<AtomicLong>>().apply {
-			SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).forEach {
-				put(it, Array(SUM_FIELDS) { AtomicLong(0L) })
-			}
-		}
+	private val lock = Any()
+	private val evalCounts = mutableListOf<Long>()
+	private val thinkingChars = mutableListOf<Long>()
+	private val contentChars = mutableListOf<Long>()
+	private val sumsByCause: Map<SilentCycleCause, LongArray> =
+		SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).associateWith { LongArray(SUM_FIELDS) }
 
 	/** Records the replies of one cycle; [cause] is its silent-cycle cause, `null` for an acting cycle. */
 	fun record(
 		replies: List<OllamaReplyFacts>,
 		cause: SilentCycleCause?
 	) {
-		replies.forEach { reply ->
-			reply.evalCount?.let { evalCounts.add(it.toLong()) }
-			thinkingChars.add(reply.thinkingChars.toLong())
-			contentChars.add(reply.contentChars.toLong())
+		synchronized(lock) {
+			replies.forEach { reply ->
+				reply.evalCount?.let { evalCounts.add(it.toLong()) }
+				thinkingChars.add(reply.thinkingChars.toLong())
+				contentChars.add(reply.contentChars.toLong())
+			}
+			val sums = cause?.let { sumsByCause[it] } ?: return
+			sums[REPLIES] += replies.size.toLong()
+			sums[EVAL] += replies.sumOf { (it.evalCount ?: 0).toLong() }
+			sums[THINKING] += replies.sumOf { it.thinkingChars.toLong() }
+			sums[CONTENT] += replies.sumOf { it.contentChars.toLong() }
 		}
-		val sums = cause?.let { sumsByCause[it] } ?: return
-		sums[REPLIES].addAndGet(replies.size.toLong())
-		sums[EVAL].addAndGet(replies.sumOf { (it.evalCount ?: 0).toLong() })
-		sums[THINKING].addAndGet(replies.sumOf { it.thinkingChars.toLong() })
-		sums[CONTENT].addAndGet(replies.sumOf { it.contentChars.toLong() })
 	}
 
 	/** The stats recorded so far. */
-	fun snapshot(): OllamaReplyStats {
-		val thinking = thinkingChars.toList()
-		return OllamaReplyStats(
-			replies = thinking.size.toLong(),
-			evalCount = ReplyFigureDistribution.of(evalCounts.toList()),
-			thinkingChars = ReplyFigureDistribution.of(thinking),
-			contentChars = ReplyFigureDistribution.of(contentChars.toList()),
-			bySilentCycleCause =
-				SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).associate { cause ->
-					val sums = sumsByCause.getValue(cause)
-					cause.name to
-						ReplyFigureSums(sums[REPLIES].get(), sums[EVAL].get(), sums[THINKING].get(), sums[CONTENT].get())
-				}
-		)
-	}
+	fun snapshot(): OllamaReplyStats =
+		synchronized(lock) {
+			OllamaReplyStats(
+				replies = thinkingChars.size.toLong(),
+				evalCount = ReplyFigureDistribution.of(evalCounts.toList()),
+				thinkingChars = ReplyFigureDistribution.of(thinkingChars.toList()),
+				contentChars = ReplyFigureDistribution.of(contentChars.toList()),
+				bySilentCycleCause =
+					SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).associate { cause ->
+						val sums = sumsByCause.getValue(cause)
+						cause.name to ReplyFigureSums(sums[REPLIES], sums[EVAL], sums[THINKING], sums[CONTENT])
+					}
+			)
+		}
 
 	private companion object {
 		const val REPLIES = 0
