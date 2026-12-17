@@ -188,6 +188,37 @@ class SweepProfileAndSeedAxesTest {
 	}
 
 	@Test
+	fun `a value equal to the profile's own is no override and a campaign grid runs it`() {
+		// TSE ruling F3 (#1630 findings): a-3 on the default profile, whose maxActionsPerTick is 3.
+		val runner = RecordingRunner()
+		val grid = grid(SweepAxes(profile = listOf(QWEN), maxActionsPerTick = listOf(3)), campaign = true)
+
+		assertThat(
+			grid.axes
+				.cells()
+				.single()
+				.profileOverrides()
+		).isEmpty()
+		driver(runner).run(grid, outputRoot, mainClass)
+		assertThat(runner.launched).hasSize(1)
+	}
+
+	@Test
+	fun `a value that differs from the profile's own is an override and a campaign grid refuses it`() {
+		val grid = grid(SweepAxes(profile = listOf(QWEN), maxActionsPerTick = listOf(2)), campaign = true)
+
+		assertThat(
+			grid.axes
+				.cells()
+				.single()
+				.profileOverrides()
+		).containsExactly("maxActionsPerTick")
+		assertFailure {
+			driver(RecordingRunner()).run(grid, outputRoot, mainClass)
+		}.isInstanceOf<SweepGridException>().messageContains("overrides the profile")
+	}
+
+	@Test
 	fun `a campaign grid allows the V2 prompt variant on the default profile`() {
 		val runner = RecordingRunner()
 
@@ -200,9 +231,15 @@ class SweepProfileAndSeedAxesTest {
 
 	@Test
 	fun `a campaign grid refuses a prompt variant override on another profile`() {
+		// A non-default profile on REVISED: BASELINE differs from its own variant (V2 would be ThinkingCap's own, F3).
+		val profiles =
+			DispatcherModelProfiles.load(
+				"plain.tag=qwen2.5:7b-instruct\nplain.promptVariant=REVISED\nother.tag=other:1\nother.promptVariant=REVISED\n"
+					.byteInputStream()
+			)
 		assertFailure {
-			driver(RecordingRunner()).run(
-				grid(SweepAxes(profile = listOf(THINKINGCAP), promptVariant = listOf("V2")), campaign = true),
+			driver(RecordingRunner(), profiles).run(
+				grid(SweepAxes(profile = listOf("other"), promptVariant = listOf("BASELINE")), campaign = true),
 				outputRoot,
 				mainClass
 			)

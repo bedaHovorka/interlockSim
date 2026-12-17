@@ -371,11 +371,12 @@ class DispatcherModelProfilesTest {
 					DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS to "70",
 					DispatcherRunConfig.PROP_IDLE_BOUND_SIM_SECONDS to "400",
 					DispatcherModelProfiles.PROP_WARNING_LEAD_TIME to "30",
-					DispatcherModelProfiles.PROP_TOOL_MODE to "INLINED_TOOL_CALLS"
+					DispatcherModelProfiles.PROP_TOOL_MODE to "NATIVE_TOOL_RESULTS"
 				)
 			)
 
 		assertThat(profile.temperature).isEqualTo(0.5f)
+		assertThat(profile.toolMode).isEqualTo(ToolMode.NATIVE_TOOL_RESULTS)
 		assertThat(profile.promptVariant).isEqualTo(PromptVariant.BASELINE)
 		assertThat(profile.inferenceTimeoutSeconds).isEqualTo(40L)
 		assertThat(profile.maxActionsPerTick).isEqualTo(2)
@@ -444,6 +445,25 @@ class DispatcherModelProfilesTest {
 		val profile = differentProfile()
 
 		assertThat(profile.recordOf(ModelProfileRecord(profile.derivedTag, "abc", 1000)).profileMatch).isEqualTo(true)
+	}
+
+	@Test
+	fun `a -D value equal to the profile's own value is no override and the record matches`() {
+		// TSE ruling F3 (#1630 findings): a sweep cell sends a-3 on every run; the default profile's value is 3.
+		val profile = shipped.resolve(DEFAULT_TAG, flags(DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK to "3"))
+
+		assertThat(profile.maxActionsPerTick).isEqualTo(3)
+		assertThat(profile.overrides).isEmpty()
+		val measured = ModelProfileRecord(profile.derivedTag, "abc", profile.expectedNumPredict)
+		assertThat(profile.recordOf(measured).profileMatch).isEqualTo(true)
+	}
+
+	@Test
+	fun `a -D value that differs from the profile's value stays an override`() {
+		val profile = shipped.resolve(DEFAULT_TAG, flags(DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK to "2"))
+
+		assertThat(profile.overrides).containsExactly("maxActionsPerTick")
+		assertThat(profile.recordOf(ModelProfileRecord(profile.derivedTag, "abc", 1000)).profileMatch).isEqualTo(false)
 	}
 
 	@Test
