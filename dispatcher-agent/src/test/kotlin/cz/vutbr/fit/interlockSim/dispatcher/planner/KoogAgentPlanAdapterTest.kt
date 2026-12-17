@@ -16,7 +16,6 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThanOrEqualTo
-import assertk.assertions.isIn
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
@@ -1095,7 +1094,7 @@ class KoogAgentPlanAdapterTest {
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isIn(TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION)
+		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
 		assertThat(recorded.first().latencyMs).isNotNull()
 		assertThat(recorded.first().latencyMs!!).isGreaterThanOrEqualTo(0L)
 	}
@@ -1112,7 +1111,7 @@ class KoogAgentPlanAdapterTest {
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
-		assertThat(recorded.first().outcome).isIn(TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION)
+		assertThat(recorded.first().outcome).isEqualTo(TickOutcome.LLM_EXCEPTION)
 		assertThat(recorded.first().latencyMs).isNotNull()
 		assertThat(recorded.first().latencyMs!!).isGreaterThanOrEqualTo(0L)
 	}

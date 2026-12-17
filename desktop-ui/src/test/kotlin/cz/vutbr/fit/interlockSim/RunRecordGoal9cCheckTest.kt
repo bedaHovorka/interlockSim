@@ -324,7 +324,10 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 			assertThat(endpointDenial.conflictKind, name = "conflictKind of the unknown endpoint").isNotNull()
 			assertThat(endpointDenial.conflictAt, name = "conflictAt of the unknown endpoint").isEqualTo(UNKNOWN_ENDPOINT)
 		}
-		stale.forEach { assertThat(it.n != null && it.d != null, name = "N and D of a stale refusal").isTrue() }
+		stale.forEach { staleDenial ->
+			assertThat(staleDenial.n, name = "N of a stale refusal").isNotNull()
+			assertThat(staleDenial.d, name = "D of a stale refusal").isNotNull()
+		}
 	}
 
 	/** Per run: the four traffic keys of #1641, the traffic seed equal to the replay header's and apart from the LLM's. */
