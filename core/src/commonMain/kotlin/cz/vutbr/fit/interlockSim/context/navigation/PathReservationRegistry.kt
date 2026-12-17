@@ -217,8 +217,11 @@ class PathReservationRegistry(
 	/** PathInfo bookkeeping: Train ID -> the route it is driving (Issue #295/#296). */
 	private val pathInfoStore = PathInfoStore(context, blockTable::getBlocks)
 
-	/** Route records: the blocks each successful commit added, per route id (Issue #1469). */
-	private val routeStore = RouteStore(simTimeSource)
+	/**
+	 * Route records: the blocks each successful commit added, per route id (Issue #1469). Internal for the failure
+	 * seam [RouteStore.releaseFault] only.
+	 */
+	internal val routeStore = RouteStore(simTimeSource)
 
 	/**
 	 * Subscribe an external agent to block occupancy/release events.
@@ -355,7 +358,6 @@ class PathReservationRegistry(
 		block: DynamicTrackBlock
 	): Boolean {
 		if (!blockTable.release(trainId, block)) return false
-		routeStore.onBlockReleased(block)
 
 		// Issue #1103: the block is gone, so a plain claim at its ends that no held block protects
 		// any more is stale now; release it here, where every per-block release passes, rather than
@@ -365,6 +367,9 @@ class PathReservationRegistry(
 			.filterIsInstance<DynamicRailSwitch>()
 			.filter { it.locked }
 			.forEach { reclaimStaleSwitchOwnership(it) }
+		// The route store's bookkeeping last (Issue #1623, traffic-simulation-expert Phase 4 F2): the reclaim reads the
+		// block and switch tables only, and a failure here can no longer skip it.
+		routeStore.onBlockReleased(block)
 
 		return true
 	}
