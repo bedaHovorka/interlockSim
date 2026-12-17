@@ -371,8 +371,10 @@ class SimulationRunner(
 	 */
 	private fun abandonStalledRun(report: EngineStallReport) {
 		// Flag first (Issue #1032 order): the abandoned thread never reaches its finally block and the natural STOPPED
-		// path does not call SimulationController.stop(), so the dispatcher-agent liveness flag would stay up and the
-		// agent driver would keep cycling. One @Volatile write, safe from this watchdog thread.
+		// path does not call SimulationController.stop(), so the sim-side liveness flag would stay up and a late
+		// cycle would post its stale decision instead of discarding it (this flag is what the driver's post-plan
+		// discard guard reads; the dispatcher thread is driven by the dispatcher runtime, Issue #1585, and is
+		// stopped below). One @Volatile write, safe from this watchdog thread.
 		((context as? DefaultSimulationContext)?.mainProcess as? ShuntingLoop)?.signalStopped()
 		// The abandoned thread never reaches the finally that stops the dispatcher runtime (Issue #1585).
 		dispatcherRuntime?.stop()
