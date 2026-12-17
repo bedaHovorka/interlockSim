@@ -842,6 +842,7 @@ class PathReservationRegistry(
 	 * id is never observable through a snapshot or control-step read. The record's unit
 	 * is the commit's newly reserved [blocks]; the route then loses blocks only through
 	 * [unregisterBlock], [unregister] and [clear], never through a PathInfo trim, merge or restore.
+	 * The record keeps the simulated second of the commit as its set second (Issue #1589).
 	 *
 	 * @param from The start of the PathInfo segment the commit registered
 	 * @param to The commit's target
@@ -861,7 +862,7 @@ class PathReservationRegistry(
 			}
 			check(!routeStore.contains(block)) { "Block $block cannot open a route of '$trainId': it is in a route" }
 		}
-		return routeStore.open(trainId, from, to, blocks)
+		return routeStore.open(trainId, from, to, blocks, simTimeSource())
 	}
 
 	/**
@@ -885,6 +886,12 @@ class PathReservationRegistry(
 
 	/** The live route [id] as a copy, or `null` when it was never issued, is freed or was withdrawn. */
 	fun heldRoute(id: Long): HeldRoute? = routeStore.get(id)
+
+	/**
+	 * Count one renewal of the live route [id] (Issue #1589) and return the route after it, or `null` when no live
+	 * route has that id. It changes no block, switch, PathInfo or clock; the set second stays.
+	 */
+	fun renewRoute(id: Long): HeldRoute? = routeStore.renew(id)
 
 	/** Count of trains with at least one reserved block. */
 	fun trainCount(): Int = blockTable.trainCount()

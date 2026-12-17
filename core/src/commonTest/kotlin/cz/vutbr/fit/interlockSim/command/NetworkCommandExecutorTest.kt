@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.ports.ReleasedRouteState
 import cz.vutbr.fit.interlockSim.ports.RoutePrecondition
 import cz.vutbr.fit.interlockSim.ports.RouteRecheck
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
+import cz.vutbr.fit.interlockSim.ports.RouteRenewal
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
@@ -36,7 +37,8 @@ class NetworkCommandExecutorTest {
 	/** Records every call; answers a grant, an empty release and the [releaseByIdState] for a release by id. */
 	private class RecordingPort(
 		var releaseByIdState: ReleasedRouteState = ReleasedRouteState.LIVE,
-		var switchMoves: Boolean = true
+		var switchMoves: Boolean = true,
+		var renewLive: Boolean = true
 	) : NetworkActuatorPort {
 		val calls = mutableListOf<String>()
 
@@ -73,6 +75,12 @@ class NetworkCommandExecutorTest {
 				deferredBlockIds = emptyList(),
 				routeState = releaseByIdState
 			)
+		}
+
+		override fun renewRouteById(routeId: String): RouteRenewal {
+			calls += "renewRouteById($routeId)"
+			if (!renewLive) return RouteRenewal(routeId)
+			return RouteRenewal(routeId, trainId = "T1", renewals = 1, clocksRestarted = true)
 		}
 
 		override fun setSwitchPosition(
@@ -262,11 +270,25 @@ class NetworkCommandExecutorTest {
 	}
 
 	@Test
-	fun `RenewRoute has no kernel operation yet and is refused`() {
+	fun `RenewRoute reaches NetworkActuatorPort renewRouteById and is carried out on a live route`() {
 		val result = executor().execute(LowLevelCommand.RenewRoute("R1", author, 0L), 1L, 1L)
 
-		assertThat((result as CommitResult.Refused).denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
-		assertThat(port.calls).isEmpty()
+		assertThat(port.calls).containsExactly("renewRouteById(R1)")
+		assertThat(result).isEqualTo(CommitResult.Done)
+	}
+
+	@Test
+	fun `a RenewRoute whose route died between N and D is refused PRECONDITION_CHANGED`() {
+		port.renewLive = false
+
+		val result = executor().execute(LowLevelCommand.RenewRoute("R1", author, 0L), 3L, 5L)
+
+		val denial = (result as CommitResult.Refused).denial as Denial.PreconditionChanged
+		assertThat(denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
+		assertThat(denial.conflictAt).isEqualTo(ConflictElement(ConflictKind.ROUTE, "R1"))
+		assertThat(denial.n).isEqualTo(3L)
+		assertThat(denial.d).isEqualTo(5L)
+		assertThat(port.calls).containsExactly("renewRouteById(R1)")
 	}
 
 	@Test
