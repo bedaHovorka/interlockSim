@@ -207,16 +207,16 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		runOnEDT {
 			frame.setContext(first)
 			frame.startSimulation("run", recipe)
-			frame.stopSimulation()
-			frame.startAgain()
 		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
 
 		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(builtOnEdt.toList(), name = "recipe calls on the EDT").isEqualTo(listOf(false))
 		runOnEDT {
 			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(built.single())
-			frame.stopSimulation()
 		}
+		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
 	}
 
@@ -236,9 +236,9 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			}
 			frame.setContext(first)
 			frame.startSimulation("run", recipe)
-			frame.stopSimulation()
-			frame.startAgain()
 		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
 
 		assertThat(failureShown.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
 		assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
@@ -259,7 +259,9 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			frame.showStartFailure = { reported += it }
 			frame.setContext(first)
 			frame.startSimulation("run", recipe)
-			frame.stopSimulation()
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT {
 			frame.startSimulation()
 
 			assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
