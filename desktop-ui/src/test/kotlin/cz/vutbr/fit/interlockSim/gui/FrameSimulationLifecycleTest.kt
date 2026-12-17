@@ -35,6 +35,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 
 /**
  * Integration tests for the Frame simulation lifecycle (Issue #189).
@@ -183,6 +184,90 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
 		runOnEDT { frame.stopSimulation() }
 		built.forEach { it.close() }
+	}
+
+	/**
+	 * The recipe of a file run parses XML (`MenuBar.loadSimulationContext`, off-EDT by contract), so Start again builds
+	 * the fresh context in a worker and installs it on the EDT (#1585 review).
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("Simulation > Start again builds the fresh context off the EDT (#1585 review)")
+	fun startAgainBuildsTheFreshContextOffTheEdt() {
+		val first = createMockShuntingContext()
+		val builtOnEdt = CopyOnWriteArrayList<Boolean>()
+		val builtRan = CountDownLatch(1)
+		val built = CopyOnWriteArrayList<SimulationContext>()
+		val recipe =
+			RunRecipe {
+				builtOnEdt += SwingUtilities.isEventDispatchThread()
+				createMockShuntingContext().also {
+					it.addPropertyChangeListener { _ -> builtRan.countDown() }
+					built += it
+				}
+			}
+
+		runOnEDT {
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+			frame.stopSimulation()
+			frame.startAgain()
+		}
+
+		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtOnEdt.toList(), name = "recipe calls on the EDT").isEqualTo(listOf(false))
+		runOnEDT {
+			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(built.single())
+			frame.stopSimulation()
+		}
+		built.forEach { it.close() }
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("Simulation > Start again of a failing recipe keeps the shown context and reports the failure")
+	fun startAgainOfAFailingRecipeKeepsTheShownContext() {
+		val first = createMockShuntingContext()
+		val reported = CopyOnWriteArrayList<Throwable>()
+		val failureShown = CountDownLatch(1)
+		val recipe = RunRecipe { throw IllegalStateException("broken network file") }
+
+		runOnEDT {
+			frame.showStartFailure = { e ->
+				reported += e
+				failureShown.countDown()
+			}
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+			frame.stopSimulation()
+			frame.startAgain()
+		}
+
+		assertThat(failureShown.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
+		assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
+		runOnEDT {
+			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(first)
+		}
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a Start after Stop whose recipe throws keeps the shown context and reports the failure")
+	fun startAfterStopOfAFailingRecipeKeepsTheShownContext() {
+		val first = createMockShuntingContext()
+		val reported = CopyOnWriteArrayList<Throwable>()
+		val recipe = RunRecipe { throw IllegalStateException("broken network file") }
+
+		runOnEDT {
+			frame.showStartFailure = { reported += it }
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+			frame.stopSimulation()
+			frame.startSimulation()
+
+			assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
+			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(first)
+		}
 	}
 
 	// ── Goal 9 SP5 suggestions, without the SC3 + SC4 recording (Issue #1454) ──

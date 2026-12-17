@@ -53,6 +53,9 @@ class FreshContextPerStart {
 		return kept.build().also { started = it }
 	}
 
+	/** The recipe kept for the next Start, `null` when none was given (Issue #1585 review: Start again builds it). */
+	fun keptRecipe(): RunRecipe? = recipe
+
 	/**
 	 * Whether Simulation → "Start again" is enabled (Issue #1585, ruling F4): the [shown] context has run, is not
 	 * [running], and a recipe was kept to build the fresh context the next Start runs.
