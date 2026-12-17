@@ -29,6 +29,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.RecordingThreads
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.liveThreadNamed
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
@@ -44,7 +46,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -58,23 +59,6 @@ import java.util.concurrent.TimeUnit
 @DisplayName("DispatcherRuntime in tests mode: first observation and ten runs in one JVM (#1585)")
 @Timeout(value = 300, unit = TimeUnit.SECONDS)
 class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
-	/** The injected executor: daemon threads as production builds them, recorded so the test can join them. */
-	private class RecordingThreads : (String, Runnable) -> Thread {
-		val threads = CopyOnWriteArrayList<Thread>()
-
-		override fun invoke(
-			name: String,
-			body: Runnable
-		): Thread = Thread(body, name).apply { isDaemon = true }.also { threads += it }
-
-		/** Joins every recorded thread; the guard only bounds a deadlock. */
-		fun joinAll() =
-			threads.forEach {
-				it.join(GUARD_MILLIS)
-				check(!it.isAlive) { "${it.name} still alive after the stop" }
-			}
-	}
-
 	@Test
 	fun `the planner is not called before the first published observation and is called after it`() {
 		val context = TestFixtures.newShuntingSimulationContext().tracked()
@@ -83,7 +67,7 @@ class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
 		val scripted = ScriptedPlanner.silent("first-observation")
 		val signal = DefaultSnapshotSignal()
 		val driver = driverOf(context, loop, scriptedPlanner(scripted, loop), ActuatorCommandQueue(), signal, null)
-		val threads = RecordingThreads()
+		val threads = RecordingThreads(GUARD_MILLIS)
 		val runtime = DispatcherRuntime(threads)
 		val idleCycles = CountDownLatch(IDLE_CYCLES_BEFORE_SIGNAL)
 		val plannedCycle = CountDownLatch(1)
@@ -114,7 +98,7 @@ class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
 	@Test
 	fun `ten lock-stepped runs started and stopped in one JVM leave no dispatcher or routing thread alive`() {
 		repeat(RUNS) { index ->
-			val threads = RecordingThreads()
+			val threads = RecordingThreads(GUARD_MILLIS)
 			val run = wireRoutedRun(DispatcherRuntime(threads))
 
 			runWithDispatcher(run.runtime) { run.context.run() }
@@ -229,8 +213,5 @@ class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
 		const val IDLE_CYCLES_BEFORE_SIGNAL = 3
 		const val GUARD_SECONDS = 30L
 		const val GUARD_MILLIS = GUARD_SECONDS * 1_000L
-
-		fun liveThreadNamed(name: String): Boolean =
-			Thread.getAllStackTraces().keys.any { it.isAlive && it.name.startsWith(name) }
 	}
 }

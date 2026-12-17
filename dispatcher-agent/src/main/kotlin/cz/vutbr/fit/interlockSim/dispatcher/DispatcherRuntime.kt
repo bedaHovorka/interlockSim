@@ -114,7 +114,9 @@ class DispatcherRuntime(
 			}
 		try {
 			threadFactory(DRIVER_THREAD_NAME, Runnable { runDriver(action) }).start()
-		} catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+		} catch (
+			@Suppress("TooGenericExceptionCaught") e: Throwable
+		) {
 			// The thread never reaches its first cycle (Issue #847 R4-2: never die silently). Fail safe like
 			// `stop()` (the flags, the routing run's end) and like a driver that ended at once (the barrier opens
 			// for good): no later control step waits forever, the run goes on without a dispatcher.

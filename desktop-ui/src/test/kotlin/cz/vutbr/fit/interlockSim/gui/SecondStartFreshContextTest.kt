@@ -60,17 +60,11 @@ class SecondStartFreshContextTest : IntegrationKoinTestBase() {
 
 		assertThat(starts.contextForStart(first, recipe), name = "first Start").isSameInstanceAs(first)
 		runToEnd(controller, first)
-		val second = starts.contextForStart(first, null)
+		val second = starts.contextForStart(first, null) as DefaultSimulationContext
 		runToEnd(controller, second)
 
 		assertThat(second, name = "context of the second Start").isNotSameInstanceAs(first)
-		assertThat(
-			(second as DefaultSimulationContext)
-				.mainProcess
-				.let { it as ShuntingLoop }
-				.getLatestObservation()
-				.tick
-		).isGreaterThan(0L)
+		assertThat((second.mainProcess as ShuntingLoop).getLatestObservation().tick).isGreaterThan(0L)
 		assertThat(controller.lastRunFinalPacedTime, name = "time the second run reached").isGreaterThan(0.0)
 		assertThat(controller.lastRunFailure).isNull()
 		val firstRuntime = checkNotNull((first as DefaultSimulationContext).scope.dispatcherRuntimeOrNull())

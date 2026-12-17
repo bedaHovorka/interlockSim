@@ -20,6 +20,8 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHarness
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingThread
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.RecordingThreads
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.liveThreadNamed
 import kotlinx.coroutines.awaitCancellation
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -36,22 +38,6 @@ import java.util.concurrent.TimeUnit
 @DisplayName("DispatcherRuntime — start, stop and the end of the dispatcher thread (#1585)")
 @Timeout(value = DispatcherRuntimeTest.GUARD_SECONDS * 2, unit = TimeUnit.SECONDS)
 class DispatcherRuntimeTest {
-	/** The injected executor: records each thread it builds, as the production factory would build it. */
-	private class RecordingThreads : (String, Runnable) -> Thread {
-		val threads = CopyOnWriteArrayList<Thread>()
-
-		override fun invoke(
-			name: String,
-			body: Runnable
-		): Thread = Thread(body, name).apply { isDaemon = true }.also { threads += it }
-
-		fun joinAll() =
-			threads.forEach {
-				it.join(GUARD_MILLIS)
-				check(!it.isAlive) { "${it.name} still alive" }
-			}
-	}
-
 	/** The injected executor: records each thread it builds, but its start fails, as a starved native spawn. */
 	private class UnstartableThreads : (String, Runnable) -> Thread {
 		val threads = CopyOnWriteArrayList<Thread>()
@@ -61,9 +47,7 @@ class DispatcherRuntimeTest {
 			body: Runnable
 		): Thread =
 			object : Thread(body, name) {
-				override fun start() {
-					throw RuntimeException("the driver thread cannot start")
-				}
+				override fun start(): Unit = throw RuntimeException("the driver thread cannot start")
 			}.apply { isDaemon = true }.also { threads += it }
 	}
 
@@ -117,7 +101,7 @@ class DispatcherRuntimeTest {
 
 		assertFailure { runtime.start() }.isInstanceOf(IllegalStateException::class)
 		threads.joinAll()
-		assertThat(threads.threads.size == 1, name = "one driver thread over both starts").isTrue()
+		assertThat(threads.threads.size, name = "one driver thread over both starts").isEqualTo(1)
 	}
 
 	@Test
@@ -248,10 +232,6 @@ class DispatcherRuntimeTest {
 
 	internal companion object {
 		const val GUARD_SECONDS = 10L
-		const val GUARD_MILLIS = GUARD_SECONDS * 1_000L
 		private const val CONTROL_STEPS_AFTER_DEATH = 3
-
-		fun liveThreadNamed(name: String): Boolean =
-			Thread.getAllStackTraces().keys.any { it.isAlive && it.name.startsWith(name) }
 	}
 }
