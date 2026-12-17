@@ -61,7 +61,13 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.time.Duration
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import okhttp3.mockwebserver.Dispatcher as MockDispatcher
 
 /**
@@ -119,6 +125,15 @@ class V2TrialRun(
 	track: (DefaultSimulationContext) -> DefaultSimulationContext = { it }
 ) {
 	private val server = MockWebServer()
+
+	/**
+	 * The model calls run here, off the model server's threads: a call still in flight when the run ends (a live
+	 * Ollama reply the agent stopped waiting for) is cancelled at [start]'s end, so the server's shutdown never
+	 * waits on it.
+	 */
+	private val modelCalls =
+		Executors.newCachedThreadPool { Thread(it, "v2-trial-model-call").apply { isDaemon = true } }
+	private val callsInFlight: MutableSet<Future<String>> = ConcurrentHashMap.newKeySet()
 	private val context = track(TestFixtures.newCervenyUjezdSimulationContext())
 	val loop: ShuntingLoop
 	val pipeline: RoutedPipeline
@@ -282,14 +297,40 @@ class V2TrialRun(
 			runCatching { runWithDispatcher(runtime) { context.run() } }.exceptionOrNull()
 		} finally {
 			executor.close()
+			modelCalls.shutdownNow()
+			callsInFlight.forEach { it.cancel(true) }
 			server.shutdown()
 		}
+
+	/**
+	 * Runs one model call on [modelCalls]; `null` when the run ended before it answered (the caller is gone, the
+	 * server answers 503). A failure of the call itself is rethrown as before.
+	 */
+	private fun modelCall(call: () -> String): String? {
+		val future =
+			try {
+				modelCalls.submit(call)
+			} catch (_: RejectedExecutionException) {
+				return null
+			}
+		callsInFlight += future
+		return try {
+			if (modelCalls.isShutdown) future.cancel(true)
+			future.get()
+		} catch (_: CancellationException) {
+			null
+		} catch (e: ExecutionException) {
+			if (e.cause is InterruptedException) null else throw e.cause ?: e
+		} finally {
+			callsInFlight -= future
+		}
+	}
 
 	private inner class Dispatch : MockDispatcher() {
 		override fun dispatch(request: RecordedRequest): MockResponse {
 			val body = request.body.readUtf8()
 			val path = request.path.orEmpty()
-			if (path != CHAT_PATH) return json(backend.other(path, body))
+			if (path != CHAT_PATH) return modelCall { backend.other(path, body) }?.let(::json) ?: unavailable()
 			val last = lastContent(body)
 			if (CYCLE_MARK in last && !TOOL_RESULT.containsMatchIn(last)) {
 				cycleMessage = last
@@ -299,7 +340,7 @@ class V2TrialRun(
 				turnInCycle++
 			}
 			val turn = ChatTurn(snapshot().tick, cycleMessage, turnInCycle, body, last)
-			val reply = backend.chat(turn)
+			val reply = modelCall { backend.chat(turn) } ?: return unavailable()
 			exchanges += ChatExchange(turn, reply)
 			return json(reply)
 		}
@@ -371,6 +412,10 @@ class V2TrialRun(
 							)
 					}
 			}.getOrDefault(emptyList())
+
+		private fun unavailable(): MockResponse = MockResponse().setResponseCode(HTTP_UNAVAILABLE)
+
+		private const val HTTP_UNAVAILABLE = 503
 
 		private fun json(body: String): MockResponse =
 			MockResponse().setResponseCode(200).setBody(body).setHeader("Content-Type", "application/json")
