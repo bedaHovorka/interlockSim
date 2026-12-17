@@ -21,7 +21,7 @@ import java.nio.file.Path
  * run no fallback acts after a silent cycle. The planner of the LLM arm ([KoogAgentPlanAdapter]), the driver that runs
  * it ([cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver]) and its measuring decorator ([MeasuringPlanAdapter]) must
  * not hold a [Dispatcher] (the type `RuleBasedDispatcher` implements) and must not name the rule-based dispatcher
- * or the removed fallback members in code. Comments may tell the history.
+ * or the removed fallback members in code. Comments and string prose may tell the history.
  *
  * The rule-based arms keep their dispatcher; they are wired elsewhere (`ExampleRegistry`, `:fast-sim`).
  */
@@ -39,9 +39,26 @@ class LlmRuntimeHasNoRuleFallbackArchitectureTest {
 			Regex("""\bRuleBasedDispatcher\b"""),
 			Regex("""\bRuleBasedPlanAdapter\b"""),
 			Regex("""\bfallbackDispatcher\b"""),
-			Regex("""\brunFallback\b"""),
-			Regex("""\bsim\.(RuleBased)?Dispatcher\b""")
+			Regex("""\brunFallback\b""")
 		)
+
+	/**
+	 * The two widened rules, matched on [withoutStringContents]-stripped lines so they hunt identifiers, not prose: a
+	 * fully-qualified `sim.Dispatcher` reference and any bare word `fallback` are reintroductions, while a log label
+	 * carrying the word ([MeasuringPlanAdapter]'s `fallback=` summary figures) stays legal. Comments are already
+	 * exempt ([codeLines]); string contents join them.
+	 */
+	private val forbiddenInCodeOnly =
+		listOf(
+			Regex("""\bsim\.(RuleBased)?Dispatcher\b"""),
+			Regex("""\bfallback\b""")
+		)
+
+	/** One ordinary string literal, for [withoutStringContents]; the three scanned files use no text blocks. */
+	private val stringLiteral = Regex("\"(?:\\\\.|[^\"\\\\])*\"")
+
+	/** [line] with the contents of its ordinary string literals blanked, so widened prose stops reading as code. */
+	private fun withoutStringContents(line: String): String = line.replace(stringLiteral, "\"\"")
 
 	/** The lines of [file] without KDoc, block comments and line comments: comments may tell the history. */
 	private fun codeLines(file: Path): List<String> =
@@ -54,13 +71,23 @@ class LlmRuntimeHasNoRuleFallbackArchitectureTest {
 	@Test
 	fun `the code of the LLM runtime names neither the rule-based dispatcher nor the fallback`() {
 		val hits =
-			runtimeFiles.flatMap { name ->
-				val file = Path.of(name)
-				check(Files.isRegularFile(file)) { "missing runtime file $name (renamed? update this test)" }
-				codeLines(file).flatMap { line ->
-					forbidden.filter { it.containsMatchIn(line) }.map { "${file.fileName}: $line" }
+			runtimeFiles
+				.flatMap { name ->
+					val file = Path.of(name)
+					check(Files.isRegularFile(file)) { "missing runtime file $name (renamed? update this test)" }
+					val lines = codeLines(file)
+					val identifierHits =
+						lines.flatMap { line ->
+							forbidden.filter { it.containsMatchIn(line) }.map { "${file.fileName}: $line" }
+						}
+					val codeOnlyHits =
+						lines.flatMap { line ->
+							forbiddenInCodeOnly
+								.filter { it.containsMatchIn(withoutStringContents(line)) }
+								.map { "${file.fileName}: $line" }
+						}
+					identifierHits + codeOnlyHits
 				}
-			}
 
 		assertThat(hits, "references to the rule fallback in the LLM runtime (Issue #1413)").isEmpty()
 	}
