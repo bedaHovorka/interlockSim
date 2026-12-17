@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RecordedCommandRecord
@@ -110,17 +111,24 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 
 	/**
 	 * The scripted source: the rule-based planner's decisions, plus one `request_route` in place of the first
-	 * `reserve_path`, one route request from [UNKNOWN_ENDPOINT] and one release of the first train that left. Records
+	 * `reserve_path`, a route request from [UNKNOWN_ENDPOINT] and one release of the first train that left. Records
 	 * the high-level kinds it emitted for the coverage guard.
+	 *
+	 * Issue #1713: the routing thread posts a cycle's batch after the barrier released the drain, so under load a
+	 * batch can be drained more than K control steps after its snapshot and is refused whole `STALE_SNAPSHOT`
+	 * (`LowLevelDrain`), which carries no conflict element. The unknown endpoint is therefore asked again, one
+	 * request at a time, until [recorder] holds its refusal at the drain with the conflict element.
 	 */
 	private class RecordCheckScript(
-		private val rules: DispatcherPlanner
+		private val rules: DispatcherPlanner,
+		private val recorder: DispatcherRunRecorder
 	) : DispatcherPlanner {
 		override val capabilities: PlannerCapabilities get() = rules.capabilities
 		val emittedKinds: MutableSet<String> = ConcurrentHashMap.newKeySet()
 		private val seen = linkedSetOf<String>()
 		private var asked = false
-		private var refused = false
+		private var unknownEndpointAsks = 0
+		private var unknownEndpointRefusedWithConflict = false
 		private var released = false
 
 		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
@@ -129,9 +137,9 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 				observation.snapshot.trainPositions
 					.map { it.trainId }
 					.toSet()
-			if (!refused && present.isNotEmpty()) {
+			if (present.isNotEmpty() && askUnknownEndpointAgain()) {
 				decisions += DispatchDecision.RequestRoute(present.first(), UNKNOWN_ENDPOINT, UNKNOWN_ENDPOINT)
-				refused = true
+				unknownEndpointAsks++
 			}
 			val left = seen - present
 			if (!released && left.isNotEmpty()) {
@@ -142,6 +150,22 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 			decisions.mapNotNull { it.toHighLevelCommand() }.forEach { emittedKinds += it::class.simpleName!! }
 			emittedKinds -= "NoOp"
 			return decisions
+		}
+
+		/**
+		 * Whether to ask the unknown endpoint (again): until a refusal of it carries its conflict element, and only
+		 * once every earlier ask has its denial, so no two asks are in flight at once.
+		 */
+		private fun askUnknownEndpointAgain(): Boolean {
+			if (unknownEndpointRefusedWithConflict) return false
+			val denials =
+				recorder
+					.snapshot()
+					.denials
+					.orEmpty()
+					.filter { it.from == UNKNOWN_ENDPOINT }
+			unknownEndpointRefusedWithConflict = denials.any { it.conflictKind != null }
+			return !unknownEndpointRefusedWithConflict && denials.size == unknownEndpointAsks
 		}
 
 		private fun askOnce(decision: DispatchDecision): DispatchDecision {
@@ -191,7 +215,7 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 					prahaPeakTrafficOf(args),
 					ScriptedLlmSource(SCRIPT_NAME) { context, loop ->
 						val rules = context.scope.get<DispatcherPlanner> { parametersOf(StationCapacity(loop.stationCapacity)) }
-						RecordCheckScript(rules).also { script = it }
+						RecordCheckScript(rules, context.scope.get<DispatcherRunRecorder>()).also { script = it }
 					}
 				) as DefaultSimulationContext
 			}
@@ -291,9 +315,16 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 			assertThat(denial.stage.isNotBlank(), name = "stage").isTrue()
 			assertThat(denial.author, name = "denial author").isEqualTo(command.author)
 		}
-		val endpointDenial = denials.first { it.from == UNKNOWN_ENDPOINT }
-		assertThat(endpointDenial.conflictKind, name = "conflictKind of the unknown endpoint").isNotNull()
-		assertThat(endpointDenial.conflictAt, name = "conflictAt of the unknown endpoint").isEqualTo(UNKNOWN_ENDPOINT)
+		// #1713: an ask drained stale is refused STALE_SNAPSHOT before the endpoint is looked at; every other refusal
+		// of the unknown endpoint carries its conflict element, and the script asks until one does.
+		val endpointDenials = denials.filter { it.from == UNKNOWN_ENDPOINT }
+		val (stale, resolved) = endpointDenials.partition { it.code == DenialCode.STALE_SNAPSHOT.name }
+		assertThat(resolved, name = "refusals of the unknown endpoint that were not stale").isNotEmpty()
+		resolved.forEach { endpointDenial ->
+			assertThat(endpointDenial.conflictKind, name = "conflictKind of the unknown endpoint").isNotNull()
+			assertThat(endpointDenial.conflictAt, name = "conflictAt of the unknown endpoint").isEqualTo(UNKNOWN_ENDPOINT)
+		}
+		stale.forEach { assertThat(it.n != null && it.d != null, name = "N and D of a stale refusal").isTrue() }
 	}
 
 	/** Per run: the four traffic keys of #1641, the traffic seed equal to the replay header's and apart from the LLM's. */
