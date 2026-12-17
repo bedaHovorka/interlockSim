@@ -18,6 +18,7 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isLessThan
+import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
@@ -462,6 +463,10 @@ class InOutWorkerStaleOriginTest : KoinTestBase() {
 				)
 			}
 
+		// Issue #1627: the run's refused-entry wait events, subscribed before the run starts.
+		val waitEvents = mutableListOf<RunAccountingEvent>()
+		context.onRunAccountingEvent { waitEvents += it }
+
 		val navigation = context.getRoutingServices().getTrainNavigationService()
 		val reservations = context.getRoutingServices().getPathReservationService()
 
@@ -512,6 +517,22 @@ class InOutWorkerStaleOriginTest : KoinTestBase() {
 		).isGreaterThanOrEqualTo(regranted)
 		assertThat(loop.getTrainsExited(), "the train must depart on the granted route and exit")
 			.isGreaterThanOrEqualTo(1)
+		// Issue #1627: the replaced holding's wait must close where the worker next sees the fresh grant
+		// (one poll period past it), not as late as the plain park's wake, which the injected fake holds
+		// off until ENTRY_BLOCKED_FOR past the denial.
+		val waitStartedAt =
+			waitEvents
+				.filterIsInstance<RunAccountingEvent.RefusedEntryWaitStarted>()
+				.filter { it.trainId == delayedTrainId }
+				.single()
+		val waitEndedAt =
+			waitEvents
+				.filterIsInstance<RunAccountingEvent.RefusedEntryWaitEnded>()
+				.filter { it.trainId == delayedTrainId }
+				.single()
+		assertThat(waitStartedAt.time, "the wait opened at the first denial").isEqualTo(denied)
+		assertThat(waitEndedAt.time, "the closed wait reaches at most one poll period past the grant")
+			.isLessThanOrEqualTo(regranted + InOutWorker.STALE_ORIGIN_RETRY_SECONDS + 1e-6)
 	}
 
 	/**

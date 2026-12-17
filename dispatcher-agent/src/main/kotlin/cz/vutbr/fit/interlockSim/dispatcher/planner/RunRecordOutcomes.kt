@@ -138,7 +138,9 @@ fun RunRecord.toRailwayOutcome(): RailwayOutcome =
 			},
 		routeRenewals = routeRenewals.toLong(),
 		maxRenewalsOfOneRoute = maxRenewalsOfOneRoute.toLong(),
-		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds
+		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds,
+		refusedEntryWaits = refusedEntryWaits.toLong(),
+		longestRefusedEntryWaitSeconds = longestRefusedEntryWaitSeconds
 	)
 
 /**

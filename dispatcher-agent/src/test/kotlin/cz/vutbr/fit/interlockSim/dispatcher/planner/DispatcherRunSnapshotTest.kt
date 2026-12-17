@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the route renewals`() {
+	fun `the current schema version is the one introducing the refused-entry waits`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS)
+		// Issue #1627: provisional 28, the chain-Y join renumbers it; it lands after #1589's route renewals.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS + 1)
 		// Issue #1589: provisional 27, the chain-Y join renumbers it; it lands after #1640's through-route capacity.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY + 1)
@@ -347,9 +350,9 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the route renewals`() {
+	fun `the run JSON schema stays at the version of the refused-entry waits`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS)
 	}
 
 	/** Issue #1640 (schema version 38): the capacity per through route survives the JSON round trip. */

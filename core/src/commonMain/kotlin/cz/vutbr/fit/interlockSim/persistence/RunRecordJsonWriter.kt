@@ -151,7 +151,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 39
+	const val SCHEMA_VERSION: Int = 40
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -688,6 +688,9 @@ object RunRecordJsonWriter {
 			put("routeRenewals", record.routeRenewals.toLong())
 			put("maxRenewalsOfOneRoute", record.maxRenewalsOfOneRoute.toLong())
 			put("longestRenewedRouteUnenteredSeconds", record.longestRenewedRouteUnenteredSeconds)
+			// Schema 40 (Issue #1627): the refused-entry waits, as RunRecord.toRailwayOutcome maps them.
+			put("refusedEntryWaits", record.refusedEntryWaits.toLong())
+			put("longestRefusedEntryWaitSeconds", record.longestRefusedEntryWaitSeconds)
 		}
 
 	/**
