@@ -17,7 +17,8 @@ import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 /**
  * A rule-driven script on `shuntingLoop` (`vyhybna.xml`) for the route renewal of Issue #1589: a queued train (not
  * held, not in a dwell) with a route set ahead of it that it never uses. The second generated train, still queued,
- * gets its route `zA -> doB1` at [RESERVE_TICK] and is never admitted. Every [renewEveryTicks] control ticks
+ * gets its route `A -> doB1` at [RESERVE_TICK] and is never admitted. The route starts at its entry InOut `A`,
+ * the only origin a queued train may use (Issue #1657). Every [renewEveryTicks] control ticks
  * (2 simulated seconds each) the script renews that route by its id, as the snapshot's `routes` facet shows it;
  * `null` never renews.
  *
@@ -52,7 +53,7 @@ class QueuedRouteRenewalScript(
 		return when {
 			tick == RESERVE_TICK -> {
 				setAtSimTime = observation.snapshot.simTime
-				listOf(HighLevelCommand.ReservePath(trains.nameOf(WAITING_TRAIN), "zA", "doB1"))
+				listOf(HighLevelCommand.ReservePath(trains.nameOf(WAITING_TRAIN), "A", "doB1"))
 			}
 			isRenewalTick(tick) -> renewal(observation, trains)
 			else -> firstTrain(tick, trains)

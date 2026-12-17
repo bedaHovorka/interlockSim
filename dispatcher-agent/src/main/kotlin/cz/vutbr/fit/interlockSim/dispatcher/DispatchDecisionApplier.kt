@@ -418,7 +418,8 @@ class DispatchDecisionApplier(
 
 	/**
 	 * Whether the last inline [commit] was refused by the translator (Issue #1572); read and cleared by the V2 branch
-	 * of [applyCommand], the only caller whose command can be refused there. Simulation thread only.
+	 * of [applyCommand] and, since a V1 route command can be refused there too (Issue #1657), by [refusedV1Route].
+	 * Simulation thread only.
 	 */
 	private var refusedAtTranslation = false
 
@@ -517,8 +518,9 @@ class DispatchDecisionApplier(
 	 * to be conflated into a single `Boolean`.
 	 *
 	 * @property decisionApplied Whether [onDecisionApplied] should fire for this decision.
-	 *   `false` only for [DispatchDecision.NoAction] and an [DispatchDecision.ApproveTrain]
-	 *   refused at apply time ([ApplyFailureCode.CAP_EXCEEDED_APPLY]).
+	 *   `false` only for [DispatchDecision.NoAction], an [DispatchDecision.ApproveTrain]
+	 *   refused at apply time ([ApplyFailureCode.CAP_EXCEEDED_APPLY]) and a V1 route command refused before the
+	 *   port ([refusedV1Route], Issue #1657).
 	 * @property denial The typed refusal to report to [actionOutcomeSink] (Issue #1464), or `null`
 	 *   on success.
 	 * @property refusedAt [RefusalPoint.TRANSLATION] when the inline translator refused the command (Issue #1572).
@@ -1026,15 +1028,16 @@ class DispatchDecisionApplier(
 			}
 			// Same decisionApplied convention as the RequestRoute branch below: the actuator was reached
 			// either way, only the denial — driving the actionOutcomeSink's phase/code — varies with the
-			// reservation result (Issue #1365).
-			is HighLevelCommand.ReservePath -> ApplyResult(true, applyReservePath(command, correlation))
+			// reservation result (Issue #1365). A translator refusal never reached it ([refusedV1Route]).
+			is HighLevelCommand.ReservePath -> applyReservePath(command, correlation)
 			is HighLevelCommand.NoOp -> ApplyResult(false)
 			// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
 			is HighLevelCommand.CancelTrainRoutes -> ApplyResult(true, applyReleaseRoute(command, correlation, rationale))
 			// decisionApplied stays true regardless of RouteRequestResult: the actuator was reached and the
 			// attempt is surfaced to the GUI "Why this route?" observer either way. Only the denial — which
-			// drives actionOutcomeSink's phase/code — varies with the actual result.
-			is HighLevelCommand.RequestRoute -> ApplyResult(true, applyRequestRoute(command, correlation, rationale))
+			// drives actionOutcomeSink's phase/code — varies with the actual result. A translator refusal
+			// never reached the actuator, so it is not applied ([refusedV1Route]).
+			is HighLevelCommand.RequestRoute -> applyRequestRoute(command, correlation, rationale)
 			// V2 commands: no producer reaches this applier yet (SP11); carried out with their typed denial.
 			is HighLevelCommand.SetRoute,
 			is HighLevelCommand.Reroute,
@@ -1104,7 +1107,8 @@ class DispatchDecisionApplier(
 
 	/**
 	 * Translates [command] against the tick's published snapshot, posts it and drains it (Issue #1480): the
-	 * result of its one low-level command, or the translator's refusal. A translation that produced neither
+	 * result of its one low-level command, or the translator's refusal (a V1 route command too, since Issue #1657:
+	 * its callers hand that to [refusedV1Route]). A translation that produced neither
 	 * a refusal nor a command (a produced emergency command is refused from the #1480 fix round, so this
 	 * cannot come from it) is refused rather than left without a result: the applier never crashes on empty
 	 * commits.
@@ -1134,10 +1138,46 @@ class DispatchDecisionApplier(
 		}
 	}
 
-	/** The route-request result a V1 route command committed to; nothing else can come of it. */
-	private fun routeResultOf(result: CommitResult): RouteRequestResult {
-		check(result is CommitResult.RouteRequested) { "A route request committed to $result" }
-		return result.result
+	/**
+	 * The route-request result a V1 route command committed to, or `null` when it did not reach the port: since
+	 * Issue #1657 the translator can refuse a V1 `ReservePath` / `RequestRoute` (`ORIGIN_NOT_AT_TRAIN_POSITION`),
+	 * and [commit] refuses a translation to no command. The caller hands that to [refusedV1Route].
+	 */
+	private fun routeResultOf(result: CommitResult): RouteRequestResult? =
+		when (result) {
+			is CommitResult.RouteRequested -> result.result
+			is CommitResult.Refused, is CommitResult.NotCarried -> null
+			else -> error("A route request committed to $result")
+		}
+
+	/**
+	 * Reports a V1 route [command] that [committed] to a refusal before the port (ruling of the #1584a / #1657
+	 * fork): recorded the way the routed path records a translator refusal ([reportRoutedRefusal]). The denial is
+	 * refused at [RefusalPoint.TRANSLATION] when the translator decided it, [AppliedOutcome.DroppedInvalid] is
+	 * published, and the decision is not applied (the actuator was never reached). No failed reservation and no
+	 * block transition is counted, and the duplicate guard does not record the route, so a correct retry is
+	 * carried out.
+	 */
+	private fun refusedV1Route(
+		command: HighLevelCommand,
+		committed: CommitResult,
+		correlation: CommandCorrelationMap.CommandAndTick?
+	): ApplyResult {
+		val denial = checkNotNull(denialOf(committed)) { "A refused route request carries no denial: $committed" }
+		val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
+		refusedAtTranslation = false
+		val subject = command.recordedAs()?.second
+		logger.debug { "${subject?.command}: refused before the port for ${subject?.trainId}: ${denial.detail}" }
+		publishOutcome(correlation) {
+			AppliedOutcome.DroppedInvalid(
+				subject?.command.orEmpty(),
+				subject?.trainId.orEmpty(),
+				denial.detail,
+				it.id,
+				it.tickIndex
+			)
+		}
+		return ApplyResult(false, denial, refusedAt)
 	}
 
 	/**
@@ -1269,21 +1309,34 @@ class DispatchDecisionApplier(
 	private fun applyReservePath(
 		command: HighLevelCommand.ReservePath,
 		correlation: CommandCorrelationMap.CommandAndTick?
-	): Denial? {
+	): ApplyResult {
 		val reservationKey = ReservationKey(command.train, command.fromSemaphoreName, command.toTargetName)
 		if (reservationKey in appliedReservations) {
 			logger.debug {
 				"Skipping duplicate ReservePath: trainId=${command.train} " +
 					"${command.fromSemaphoreName} → ${command.toTargetName} (already applied)"
 			}
-			return skippedDuplicate(command.train)
+			return ApplyResult(true, skippedDuplicate(command.train))
 		}
 
 		logger.debug {
 			"Applying ReservePath: trainId=${command.train} " +
 				"${command.fromSemaphoreName} → ${command.toTargetName}"
 		}
-		val result = routeResultOf(commit(command, correlation))
+		val committed = commit(command, correlation)
+		val result = routeResultOf(committed) ?: return refusedV1Route(command, committed, correlation)
+		return ApplyResult(true, reservePathDenial(command, reservationKey, result))
+	}
+
+	/**
+	 * The bookkeeping and the typed denial of a [ReservePath][HighLevelCommand.ReservePath] the port answered with
+	 * [result] (extracted from [applyReservePath] when a translator refusal got its own branch, Issue #1657).
+	 */
+	private fun reservePathDenial(
+		command: HighLevelCommand.ReservePath,
+		reservationKey: ReservationKey,
+		result: RouteRequestResult
+	): Denial? {
 		// Exhaustive `when` *expression* over the sealed RouteRequestResult type —
 		// returning the `when` forces the compiler to enforce coverage, so a future
 		// subtype addition fails to compile here instead of being silently ignored
@@ -1458,20 +1511,21 @@ class DispatchDecisionApplier(
 		command: HighLevelCommand.RequestRoute,
 		correlation: CommandCorrelationMap.CommandAndTick?,
 		rationale: List<String>
-	): Denial? {
+	): ApplyResult {
 		val reservationKey = ReservationKey(command.train, command.fromName, command.toName)
 		if (reservationKey in appliedRequestRoutes) {
 			logger.debug {
 				"DispatchDecisionApplier: skipping duplicate RequestRoute: " +
 					"trainName=${command.train} ${command.fromName} → ${command.toName} (already applied)"
 			}
-			return skippedDuplicate(command.train)
+			return ApplyResult(true, skippedDuplicate(command.train))
 		}
 		logger.debug {
 			"$TOOL_DRIVEN_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +
 				"to=${command.toName}" + rationale.toRationaleLogSuffix()
 		}
-		val result = routeResultOf(commit(command, correlation))
+		val committed = commit(command, correlation)
+		val result = routeResultOf(committed) ?: return refusedV1Route(command, committed, correlation)
 		logRequestRouteResult(TOOL_DRIVEN_LOG_PREFIX, command.train, command.fromName, command.toName, result)
 		if (result is RouteRequestResult.Reserved) {
 			appliedRequestRoutes.add(reservationKey)
@@ -1481,7 +1535,7 @@ class DispatchDecisionApplier(
 			onFailedReservation(command.train, result)
 		}
 		publishOutcome(correlation) { requestRouteOutcome(command, result, it.id, it.tickIndex) }
-		return (result as? RouteRequestResult.Denied)?.denial
+		return ApplyResult(true, (result as? RouteRequestResult.Denied)?.denial)
 	}
 
 	/** The `CAP_EXCEEDED_APPLY` denial of an admission refused at apply time (Issue #1464). */
