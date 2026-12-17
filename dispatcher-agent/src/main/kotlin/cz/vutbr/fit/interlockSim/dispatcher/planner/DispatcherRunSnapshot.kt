@@ -308,7 +308,7 @@ import kotlinx.serialization.Serializable
  * @property ollamaReplyStats `eval_count` and the character lengths of `thinking` and `content` of the run's
  *   Ollama `/api/chat` replies, as a distribution per run and as sums per silent-cycle cause ([OllamaReplyStats],
  *   Issue #1635). `null` for a run with no LLM arm, a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot, and files
- *   before schema 30.
+ *   before schema 42.
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore

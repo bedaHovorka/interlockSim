@@ -564,7 +564,7 @@ class KoogAgentPlanAdapter(
 				reportAllMovingSilent(latencyMs, observation)
 
 			else ->
-				reportEmptyPlan(latencyMs, observation)
+				reportNoToolCallCycle(latencyMs, observation)
 		}
 
 	/**
@@ -651,7 +651,7 @@ class KoogAgentPlanAdapter(
 	 * then `EMPTY_UNPARSEABLE`). Nothing acts; the trains the cycle message offered a NEXT SECTION are
 	 * named in the next message.
 	 */
-	private fun reportEmptyPlan(
+	private fun reportNoToolCallCycle(
 		latencyMs: Long,
 		observation: DispatchObservation
 	): List<DispatchDecision> {

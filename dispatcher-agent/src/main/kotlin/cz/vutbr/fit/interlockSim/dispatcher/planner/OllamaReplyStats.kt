@@ -69,7 +69,9 @@ data class ReplyFigureSums(
  * character lengths of the `thinking` and `content` fields beside it, never an estimated token split. Held as a
  * distribution per run and as sums per silent-cycle cause, so the size of the run JSON stays bounded.
  *
- * @property replies How many replies the run's cycles made (acting cycles included).
+ * @property replies How many replies the run's cycles made (acting cycles included). A body that fails JSON-object
+ *   parsing adds no reply; it only sets the malformed flag (see the cycle-sink KDoc of `OllamaReplyObserver`), so
+ *   `replies` counts observed-and-parsed replies.
  * @property evalCount The distribution of `eval_count` over the replies that carried one; `null` when none did.
  * @property thinkingChars The distribution of the `thinking` lengths; `null` when there was no reply.
  * @property contentChars The distribution of the `content` lengths; `null` when there was no reply.

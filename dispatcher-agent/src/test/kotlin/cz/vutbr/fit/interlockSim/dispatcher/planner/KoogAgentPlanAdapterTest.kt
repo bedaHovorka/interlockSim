@@ -147,10 +147,11 @@ class KoogAgentPlanAdapterTest {
 	private fun silentCycleOutcome(observation: DispatchObservation): TickOutcome = silentCycleRecord(observation).outcome
 
 	/**
-	 * Issue #1413: with no rule fallback, a silent answer on a station that is not idle is an empty plan,
-	 * `TIMEOUT_NOOP` with `NO_TOOL_CALL` (Issue #1635) (never a success, never `LLM_SILENT_NONACTIONABLE`), and nothing acts.
+	 * Issue #1413: with no rule fallback, a silent answer on a station that is not idle ends the cycle with no tool
+	 * call, `TIMEOUT_NOOP` with `NO_TOOL_CALL` (Issue #1635; never a success, never `LLM_SILENT_NONACTIONABLE`), and
+	 * nothing acts.
 	 */
-	private fun assertEmptyPlan(record: TickRecord) {
+	private fun assertNoToolCallCycle(record: TickRecord) {
 		assertThat(record.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
 		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.NO_TOOL_CALL)
 	}
@@ -233,12 +234,12 @@ class KoogAgentPlanAdapterTest {
 
 	@Test
 	fun `silent cycle with one standing train is an empty plan`() {
-		assertEmptyPlan(silentCycleRecord(observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 0.0))))
+		assertNoToolCallCycle(silentCycleRecord(observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 0.0))))
 	}
 
 	@Test
 	fun `silent cycle with a train lacking perception is an empty plan`() {
-		assertEmptyPlan(
+		assertNoToolCallCycle(
 			silentCycleRecord(
 				observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 5.0), withoutPerception = setOf("t2"))
 			)
@@ -257,14 +258,14 @@ class KoogAgentPlanAdapterTest {
 				)
 			) { returned = it }
 
-		assertEmptyPlan(record)
+		assertNoToolCallCycle(record)
 		// Issue #1413: nothing admits the queued train; it waits at its entry signal.
 		assertThat(returned).isNotNull().isEmpty()
 	}
 
 	@Test
 	fun `silent cycle with a moving train that has no path ahead is an empty plan`() {
-		assertEmptyPlan(
+		assertNoToolCallCycle(
 			silentCycleRecord(observationWithPerceptions(mapOf("t1" to 5.0), withoutSignalAhead = setOf("t1")))
 		)
 	}
@@ -412,7 +413,7 @@ class KoogAgentPlanAdapterTest {
 				assertThat(it).isEmpty()
 			}
 
-		assertEmptyPlan(record)
+		assertNoToolCallCycle(record)
 		assertThat(record.outcome).isNotEqualTo(TickOutcome.LLM_SILENT_NONACTIONABLE)
 	}
 
@@ -427,7 +428,7 @@ class KoogAgentPlanAdapterTest {
 				)
 			) { assertThat(it).isEmpty() }
 
-		assertEmptyPlan(record)
+		assertNoToolCallCycle(record)
 	}
 
 	/**
@@ -441,7 +442,7 @@ class KoogAgentPlanAdapterTest {
 	@Test
 	@DisplayName("SimulationSnapshot.EMPTY sentinel with no emissions is not scored as LLM_NO_OP (guard)")
 	fun `EMPTY sentinel snapshot with no emissions is not scored as LLM_NO_OP`() {
-		assertEmptyPlan(silentCycleRecord(observation) { assertThat(it).isEmpty() })
+		assertNoToolCallCycle(silentCycleRecord(observation) { assertThat(it).isEmpty() })
 	}
 
 	/**
@@ -558,7 +559,7 @@ class KoogAgentPlanAdapterTest {
 		runBlocking { planAdapter.plan(observation) }
 
 		assertThat(recorded).hasSize(1)
-		assertEmptyPlan(recorded.first())
+		assertNoToolCallCycle(recorded.first())
 	}
 
 	@Test
@@ -1074,7 +1075,7 @@ class KoogAgentPlanAdapterTest {
 		runBlocking { planAdapter.plan(nonIdleObservation) }
 
 		assertThat(recorded).hasSize(1)
-		assertEmptyPlan(recorded.first())
+		assertNoToolCallCycle(recorded.first())
 		assertThat(recorded.first().latencyMs).isNotNull()
 		assertThat(recorded.first().latencyMs!!).isGreaterThanOrEqualTo(0L)
 	}
