@@ -192,8 +192,8 @@ enum class TickOutcome {
 	 * removed the rule fallback those endings used to run: the cycle is silent, nothing acts, and it
 	 * is counted under `SilentCycleCause.EXCEPTION`. Since Issue #1635 it is the catch-all only: a transport
 	 * failure, exhausted iterations, an unparseable reply and a reply with neither text nor a tool call are
-	 * [TIMEOUT_NOOP] with their own [TimeoutNoOpCause] (`InferenceFailureClassifier`). Also the encoding of the legacy `EXCEPTION`
-	 * reason when reading pre-#713 data. Its [toActionAuthor] mapping to [ActionAuthor.TIMEOUT_NOOP]
+	 * [TIMEOUT_NOOP] with their own [TimeoutNoOpCause] (`InferenceFailureClassifier`). Also the encoding of the
+	 * legacy `EXCEPTION` reason when reading pre-#713 data. Its [toActionAuthor] mapping to [ActionAuthor.TIMEOUT_NOOP]
 	 * fits because, like [TIMEOUT_NOOP], it is a no-dispatching-action degraded outcome. A cycle that
 	 * emitted before it failed is classified by its emissions, never as this outcome.
 	 */

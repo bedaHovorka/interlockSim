@@ -27,11 +27,21 @@ import java.io.IOException
  * |---|---|
  * | `AIAgentMaxNumberOfIterationsReachedException` | [SilentCycleCause.ITERATIONS_EXHAUSTED] |
  * | an HTTP error whose body is Ollama's `error parsing tool call` | [SilentCycleCause.PARSE_ERROR] |
- * | `java.io.IOException` (refused, reset, timed-out connection), Koog's `KoogHttpClientException` (an HTTP error status) or `LLMClientException` (a client failure such as a broken stream) | [SilentCycleCause.TRANSPORT] |
- * | a `kotlinx.serialization` decoding failure while the cycle saw a reply that was no JSON object ([OllamaCycleReplies.malformedReply]) | [SilentCycleCause.TRANSPORT] |
- * | any other `kotlinx.serialization` decoding failure (tool-call arguments that are no JSON object) | [SilentCycleCause.PARSE_ERROR] |
- * | `AIAgentStuckInTheNodeException` (a finished reply with neither text nor a tool call) | [SilentCycleCause.NO_TOOL_CALL] |
+ * | a transport exception | [SilentCycleCause.TRANSPORT] |
+ * | a `kotlinx.serialization` decoding failure in a malformed-reply cycle | [SilentCycleCause.TRANSPORT] |
+ * | any other `kotlinx.serialization` decoding failure | [SilentCycleCause.PARSE_ERROR] |
+ * | `AIAgentStuckInTheNodeException` | [SilentCycleCause.NO_TOOL_CALL] |
  * | anything else | [SilentCycleCause.EXCEPTION] |
+ *
+ * A transport exception is a `java.io.IOException` (refused, reset, timed-out connection), Koog's
+ * `KoogHttpClientException` (an HTTP error status) or `LLMClientException` (a client failure such as a broken
+ * stream). A malformed-reply cycle is one that saw a reply that was no JSON object
+ * ([OllamaCycleReplies.malformedReply]); a decoding failure in any other cycle is tool-call arguments that are no
+ * JSON object. [`AIAgentStuckInTheNodeException`] is a finished reply with neither text nor a tool call.
+ *
+ * Order edge: the Ollama tool-parse message rule is evaluated before the transport rules, so a chain carrying
+ * both a tool-parse text and a transport exception classifies [SilentCycleCause.PARSE_ERROR]; inert on the
+ * pinned wire shapes — re-check the order when adding a rule.
  *
  * The envelope rule exists because a cut or empty response body fails Koog's decoding exactly like a bad tool-call
  * argument does; only the observer, which parses the same body, can tell the broken stream apart.
@@ -60,7 +70,10 @@ internal object InferenceFailureClassifier {
 
 	/**
 	 * A failure to decode JSON: a [SerializationException], or the `IllegalArgumentException` kotlinx.serialization
-	 * throws from a `JsonElement` cast (for example `jsonObject` on a string of tool-call arguments).
+	 * throws from a `JsonElement` cast (for example `jsonObject` on a string of tool-call arguments). The cast case
+	 * is identified by the first stack frame's package (`kotlinx.serialization.`); correct for the pinned toolchain
+	 * and pinned by test — a toolchain change that relocates the top frame would misroute a tool-call cast failure
+	 * to [SilentCycleCause.EXCEPTION].
 	 */
 	private fun isDecodingFailure(failure: Throwable): Boolean =
 		failure is SerializationException ||

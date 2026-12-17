@@ -102,10 +102,11 @@ import kotlin.time.TimeSource
  *    [TickOutcome.LLM_SILENT_ALL_MOVING], an LLM success: an observation fact, not a rule judgment.
  * 4. LLM cycle completes, invoked no actuator tool, on any other station → an answer with no tool
  *    call, [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.NO_TOOL_CALL] (traffic-simulation-expert
- *    ruling on #1413, ending 3; `EMPTY_UNPARSEABLE` until Issue #1635). Until #1413 the rule fallback was consulted here as an oracle
- *    (#927: [TickOutcome.LLM_SILENT_NONACTIONABLE] or [TickOutcome.RULE_FALLBACK]); a predicate that
- *    decided "nothing legal to do" from the observation would bring that oracle back, so an empty
- *    answer on a busy station is degraded, never a success.
+ *    ruling on #1413, ending 3; `EMPTY_UNPARSEABLE` until Issue #1635). Until #1413 the rule fallback
+ *    was consulted here as an oracle (#927: [TickOutcome.LLM_SILENT_NONACTIONABLE] or
+ *    [TickOutcome.RULE_FALLBACK]); a predicate that decided "nothing legal to do" from the
+ *    observation would bring that oracle back, so an empty answer on a busy station is degraded,
+ *    never a success.
  * 5. LLM times out → [TickOutcome.TIMEOUT_NOOP] with [TimeoutNoOpCause.DEADLINE_MISS].
  * 6. LLM throws (after the one retry), or the agent cannot be created → a silent cycle whose cause
  *    [InferenceFailureClassifier] names from the exception (Issue #1635): [TickOutcome.TIMEOUT_NOOP]

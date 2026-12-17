@@ -140,8 +140,8 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 
 /**
  * The Ktor client plugin that reads `done_reason`, `eval_count` and the lengths of `message.thinking` and
- * `message.content` (Issue #1635) from every Ollama `/api/chat` reply and records them on the calling cycle's [OllamaCycleReplies] (Issue #1342, option A of the
- * agent-architect ruling).
+ * `message.content` (Issue #1635) from every Ollama `/api/chat` reply and records them on the calling cycle's
+ * [OllamaCycleReplies] (Issue #1342, option A of the agent-architect ruling).
  *
  * Installed on the base client of [cancellableOllamaHttpClientFactory], so every Koog
  * `OllamaClient` of the module carries it: `KtorKoogHttpClient.Factory` derives its served client
