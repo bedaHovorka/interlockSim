@@ -340,12 +340,10 @@ class SimulationRunner(
 							runWithDispatcher(dispatcherRuntime, joinBound) { runRecordingItsEnd(end) }
 						} catch (e: InterruptedException) {
 							logger.debug { "Simulation thread interrupted: ${e.message}" }
-							end.record(HostRunEnd.ended(null))
 							Thread.currentThread().interrupt()
 						} catch (t: Throwable) {
 							// Also a failure a run-end cancellation carries as suppressed (Issue #1324), as headless.
 							// A cause written during the run (a user stop, a process failure) stays (Issue #1586).
-							end.record(HostRunEnd.ended(RunFailureEnd.failureOf(t)))
 							logger.error(t) { "Simulation thread terminated unexpectedly" }
 						} finally {
 							// Issue #1032 review follow-up (PR #1071): clear the dispatcher-agent
