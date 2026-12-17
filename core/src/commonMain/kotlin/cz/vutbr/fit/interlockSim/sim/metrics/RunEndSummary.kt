@@ -71,6 +71,10 @@ import cz.vutbr.fit.interlockSim.sim.RetryCap
  * @property capHits The trains that reached a count bound, by ordinal then bound (Issue #1645); empty when none.
  * @property throughRouteCapacityUsed The capacity per through route of each timetable pair the run's trains were
  *   queued for (Issue #1640), keyed `entry>exit` in key order; `null` when no capacity was recorded (`:fast-sim`).
+ * @property routeRenewals Route renewals carried out so far (Issue #1589, `RouteRenewalTotals`).
+ * @property maxRenewalsOfOneRoute The largest number of renewals one route reached so far (Issue #1589).
+ * @property longestRenewedRouteUnenteredSeconds The longest time a renewed route stayed set while its train had not
+ *   entered it (Issue #1589); a route still live counts up to the run end, once the run ended.
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEndSummary(
@@ -105,7 +109,10 @@ data class RunEndSummary(
 	val stationTrackUses: List<StationTrackUse> = emptyList(),
 	val entryAttemptsByTrain: Map<String, Int> = emptyMap(),
 	val capHits: List<CapHit> = emptyList(),
-	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUse>? = null
+	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUse>? = null,
+	val routeRenewals: Int = 0,
+	val maxRenewalsOfOneRoute: Int = 0,
+	val longestRenewedRouteUnenteredSeconds: Double = 0.0
 )
 
 /**

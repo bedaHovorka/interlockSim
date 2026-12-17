@@ -36,6 +36,8 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * `timetableLevel`, `disturbanceRange`); a schema-36 recording is refused the same way.
  * Schema 38 (Issue #1640, provisional) added the capacity per through route the trains used; a schema-37 recording
  * is refused the same way.
+ * Schema 39 (Issue #1589, renumbered from the provisional 27 by the chain-Y join) added the route renewal figures; a
+ * schema-38 recording is refused the same way.
  *
  * @property schemaVersion the run JSON schema the recording was written with
  * @property kdiscoVersion the kDisco engine version ([KDISCO_VERSION])

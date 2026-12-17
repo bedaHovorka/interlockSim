@@ -26,6 +26,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
  * - [getReservationExpiry] - Kernel-side reservation expiry trigger (Issue #1174)
  * - [getContentionQuery] - Read-only view of the open contentions and blocked time (Issue #1305)
  * - [getExpiryTotalsQuery] - Read-only view of the reservation expiry's own totals (Issue #1360)
+ * - [getRouteRenewalStep] - The route renewal step, read for its run figures (Issue #1589)
  * - [getTrainNavigationService] - Train-specific navigation over RESERVED paths only
  *
  * @see cz.vutbr.fit.interlockSim.context.SimulationEnvironment.getRoutingServices
@@ -120,6 +121,16 @@ interface RoutingServices {
 	 * @since Issue #1360
 	 */
 	fun getExpiryTotalsQuery(): ExpiryTotalsQuery = getPathReservationService()
+
+	/**
+	 * Get the route renewal step (Issue #1589) alone, for the run-end metrics, which read only its renewal figures
+	 * ([RouteRenewalStep.routeRenewalTotals]) and must not hold the whole [PathReservationService] (Issue #1152).
+	 * Served by the same instance as [getPathReservationService], whose superinterface it is.
+	 *
+	 * @return the RouteRenewalStep of this simulation context's reservation service
+	 * @since Issue #1589
+	 */
+	fun getRouteRenewalStep(): RouteRenewalStep = getPathReservationService()
 
 	/**
 	 * Get the held-signal marks (Issue #1484) alone, for the train-lifecycle port and the proceed writers outside
