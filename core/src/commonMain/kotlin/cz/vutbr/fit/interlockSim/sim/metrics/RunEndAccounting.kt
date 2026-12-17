@@ -88,6 +88,11 @@ internal class RunEndAccounting(
 	private val onNetwork: MutableSet<String> = mutableSetOf()
 
 	private val failedByKind: MutableMap<FailedReservationKind, Int> = mutableMapOf()
+
+	/** First refusal of each open refused-entry wait (Issue #1627). */
+	private val refusedEntryWaitSince: MutableMap<String, Double> = mutableMapOf()
+	private var refusedEntryWaits = 0
+	private var longestClosedRefusedEntryWait = 0.0
 	private val entryFailuresByKind: MutableMap<MultiTrainLoop.EntryFailureKind, Int> = mutableMapOf()
 
 	/** Subscribe every input stream of [env]; call once, before `run()`. */
@@ -133,6 +138,8 @@ internal class RunEndAccounting(
 			}
 			is RunAccountingEvent.EntryAttempted -> entryAttempts.increment(event.trainId)
 			is RunAccountingEvent.RetryCapReached -> capsReached += event.trainId to event.cap
+			is RunAccountingEvent.RefusedEntryWaitStarted -> onRefusedEntryWaitStarted(event)
+			is RunAccountingEvent.RefusedEntryWaitEnded -> onRefusedEntryWaitEnded(event)
 			is RunAccountingEvent.Stalled -> onStalled(event)
 			is RunAccountingEvent.SweeperReleased ->
 				when (event.kind) {
@@ -144,6 +151,24 @@ internal class RunEndAccounting(
 			// Performance facts (Issue #1306): counted by RunPerformanceAccounting, not run-end figures.
 			is RunAccountingEvent.ReservePathCalled, is RunAccountingEvent.RouteSearchBudgetExceeded -> Unit
 		}
+	}
+
+	/** Issue #1627: a wait counts once, from its first refusal; a refusal inside an open wait starts nothing. */
+	private fun onRefusedEntryWaitStarted(event: RunAccountingEvent.RefusedEntryWaitStarted) {
+		if (event.trainId in refusedEntryWaitSince) return
+		refusedEntryWaitSince[event.trainId] = event.time
+		refusedEntryWaits++
+	}
+
+	private fun onRefusedEntryWaitEnded(event: RunAccountingEvent.RefusedEntryWaitEnded) {
+		val since = refusedEntryWaitSince.remove(event.trainId) ?: return
+		longestClosedRefusedEntryWait = maxOf(longestClosedRefusedEntryWait, event.time - since)
+	}
+
+	/** The longest refused-entry wait; the waits still open are measured up to [runEnd] (`null`: not measured). */
+	private fun longestRefusedEntryWait(runEnd: Double?): Double {
+		val open = runEnd?.let { end -> refusedEntryWaitSince.values.maxOfOrNull { end - it } } ?: 0.0
+		return maxOf(longestClosedRefusedEntryWait, open)
 	}
 
 	fun onRunEnded(event: RunEnded) {
@@ -233,7 +258,9 @@ internal class RunEndAccounting(
 			throughRouteCapacityUsed = throughRouteCapacityUsed(),
 			routeRenewals = renewals.routeRenewals,
 			maxRenewalsOfOneRoute = renewals.maxRenewalsOfOneRoute,
-			longestRenewedRouteUnenteredSeconds = renewals.longestRenewedRouteUnenteredSeconds
+			longestRenewedRouteUnenteredSeconds = renewals.longestRenewedRouteUnenteredSeconds,
+			refusedEntryWaits = refusedEntryWaits,
+			longestRefusedEntryWaitSeconds = longestRefusedEntryWait(ended?.time)
 		)
 	}
 

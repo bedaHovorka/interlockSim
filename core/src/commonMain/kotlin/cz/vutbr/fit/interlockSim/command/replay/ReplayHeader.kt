@@ -38,6 +38,9 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * is refused the same way.
  * Schema 39 (Issue #1589, renumbered from the provisional 27 by the chain-Y join) added the route renewal figures; a
  * schema-38 recording is refused the same way.
+ * Schema 40 (Issue #1627, renumbered from the provisional 28 by the chain-Y join) added the refused-entry waits; a
+ * schema-39 recording is refused the same way.
+ * Every later bump (`RunRecordJsonWriter.SCHEMA_VERSION` is the running schema) is refused the same way.
  *
  * @property schemaVersion the run JSON schema the recording was written with
  * @property kdiscoVersion the kDisco engine version ([KDISCO_VERSION])

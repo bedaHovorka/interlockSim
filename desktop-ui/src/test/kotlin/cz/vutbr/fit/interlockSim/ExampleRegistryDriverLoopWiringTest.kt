@@ -160,6 +160,38 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 			.isEqualTo(loop.stationCapacity)
 	}
 
+	/**
+	 * Issue #1627: the apply-time cap refusal delegates to the loop's gate Start side
+	 * ([ShuntingLoop.recordCapacityRefusedEntry]), so a full-station `approve_train` the applier refuses
+	 * first still opens the run record's refused-entry wait. The wired applier's callback must be
+	 * non-null; the applier is reached the way [applierAdmissionGateIsWiredFromTheLoopCapacity] reaches it.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("the wired applier's apply-time refusal callback delegates to the loop (#1627)")
+	fun applierRefusalCallbackIsWiredFromTheLoop() {
+		val context = createShuntingLoopAIContext()
+		val loop = context.mainProcess as ShuntingLoop
+		val wired = checkNotNull(loop.controlStepListener) { "no ControlStepListener was wired" }
+		// Issue #1485: an LLM example's step is wrapped in the idle-work trigger; the applier sits in its delegate.
+		val listener = (wired as? IdleWorkWatchdogStep)?.delegate ?: wired
+
+		val applierField =
+			listener.javaClass.declaredFields.firstOrNull { field ->
+				DispatchDecisionApplier::class.java.isAssignableFrom(field.type)
+			}
+		checkNotNull(applierField) { "the wired ControlStepListener captures no DispatchDecisionApplier" }
+		applierField.isAccessible = true
+		val applier =
+			checkNotNull(applierField.get(listener) as? DispatchDecisionApplier) {
+				"the captured applier instance is absent"
+			}
+
+		val callbackField = DispatchDecisionApplier::class.java.getDeclaredField("onApplyTimeCapacityRefusal")
+		callbackField.isAccessible = true
+		assertThat(callbackField.get(applier), "a wired applier delegates its refusal to the loop").isNotNull()
+	}
+
 	@Test
 	@Timeout(value = 20, unit = TimeUnit.SECONDS)
 	@DisplayName("a freshly built example has run no cycles and recorded no failures")
