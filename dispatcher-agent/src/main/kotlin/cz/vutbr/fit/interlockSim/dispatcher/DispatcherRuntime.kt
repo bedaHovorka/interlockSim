@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import org.koin.core.scope.Scope
 import java.awt.EventQueue
 import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -168,7 +169,9 @@ class DispatcherRuntime(
 	 * Waits until the dispatcher thread has ended, at most [boundSeconds] (Issue #1586): every run end joins it after
 	 * [stop], before the run JSON is written and before the context's Koin scope closes. Returns at once when no thread
 	 * was started. A join that times out is logged at WARN and kept as [joinTimeoutSeconds]; the leaked thread can post
-	 * nothing into a later run (the run identity of #1585).
+	 * nothing into a later run (the run identity of #1585). An interrupt of the joining thread (a late Stop during the
+	 * run's teardown) does not end the wait early: the join goes on against its original deadline and sets the
+	 * interrupt flag again before it returns (#1673 review).
 	 *
 	 * @return `true` when the thread has ended (or never ran), `false` on a time-out.
 	 * @throws IllegalStateException on the EDT: a join there would freeze the GUI.
@@ -179,14 +182,37 @@ class DispatcherRuntime(
 		check(!EventQueue.isDispatchThread()) { "The dispatcher thread is never joined on the EDT" }
 		val thread = driverThread ?: return true
 		if (thread === Thread.currentThread()) return true
-		thread.join((boundSeconds * MILLIS_PER_SECOND).toLong().coerceAtLeast(1L))
-		if (!thread.isAlive) return true
+		val boundNanos = (boundSeconds * NANOS_PER_SECOND).toLong().coerceAtLeast(MIN_JOIN_NANOS)
+		val ended = joinUntil(thread, System.nanoTime() + boundNanos)
+		if (ended) return true
 		joinTimeoutBacking = boundSeconds
 		logger.warn {
 			"The dispatcher thread did not end within $boundSeconds s of its stop; the run is recorded with the " +
 				"time-out and the thread is left behind"
 		}
 		return false
+	}
+
+	/** Joins [thread] until it ends or [deadlineNanos] passes, across interrupts; returns whether it ended. */
+	private fun joinUntil(
+		thread: Thread,
+		deadlineNanos: Long
+	): Boolean {
+		var interrupted = false
+		try {
+			while (thread.isAlive) {
+				val remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+				if (remainingMillis <= 0L) break
+				try {
+					thread.join(remainingMillis)
+				} catch (e: InterruptedException) {
+					interrupted = true
+				}
+			}
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt()
+		}
+		return !thread.isAlive
 	}
 
 	/**
@@ -293,7 +319,10 @@ class DispatcherRuntime(
 		 */
 		const val FAILURE_BOUND: Int = 10
 
-		private const val MILLIS_PER_SECOND = 1000.0
+		private const val NANOS_PER_SECOND = 1.0e9
+
+		/** The shortest wait of a join: one millisecond, as `Thread.join` needs a positive wait. */
+		private val MIN_JOIN_NANOS = TimeUnit.MILLISECONDS.toNanos(1L)
 
 		/** Permits that keep the barrier open for the rest of a run: far more than a run has control steps. */
 		private const val BARRIER_OPEN_PERMITS = Int.MAX_VALUE / 2

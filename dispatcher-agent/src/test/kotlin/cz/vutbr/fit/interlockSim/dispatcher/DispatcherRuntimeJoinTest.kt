@@ -104,6 +104,37 @@ class DispatcherRuntimeJoinTest {
 		threads.single().join()
 	}
 
+	/**
+	 * #1673 review: the join runs in the run's `finally` on the simulation thread, where a late Stop can leave the
+	 * interrupt flag set. The join still waits to its bound, records the time-out instead of throwing, and hands the
+	 * interrupt back to the caller.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	fun `an interrupted join still waits to its bound, records the time-out and restores the interrupt flag`() {
+		val runtime = runtime()
+		val cycling = CountDownLatch(1)
+		val release = Semaphore(0)
+		runtime.install {
+			cycling.countDown()
+			release.acquireUninterruptibly()
+		}
+		runtime.start()
+		cycling.await()
+		runtime.stop()
+
+		Thread.currentThread().interrupt()
+		val joined = runCatching { runtime.join(SHORT_BOUND_SECONDS) }
+		val interruptedAfter = Thread.interrupted()
+		release.release()
+
+		assertThat(joined.exceptionOrNull(), "thrown by the join").isNull()
+		assertThat(joined.getOrNull(), "joined").isEqualTo(false)
+		assertThat(runtime.joinTimeoutSeconds, "time-out detail").isEqualTo(SHORT_BOUND_SECONDS)
+		assertThat(interruptedAfter, "interrupt flag restored").isTrue()
+		threads.single().join()
+	}
+
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `the join refuses the EDT`() {
