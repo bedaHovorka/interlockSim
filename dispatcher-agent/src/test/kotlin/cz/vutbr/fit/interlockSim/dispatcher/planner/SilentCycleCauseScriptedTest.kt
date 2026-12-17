@@ -161,6 +161,7 @@ class SilentCycleCauseScriptedTest {
 	): T {
 		val config = OllamaExecutorConfig(ollamaEndpoint = endpoint, maxAgentIterations = maxAgentIterations)
 		val executor = OllamaSimpleExecutor(config)
+		var adapter: KoogAgentPlanAdapter? = null
 		try {
 			val agent =
 				runBlocking {
@@ -172,7 +173,7 @@ class SilentCycleCauseScriptedTest {
 				}
 			val agentFactory = mockk<KoogAgentFactory>()
 			coEvery { agentFactory.createAgent(any()) } returns agent
-			val adapter =
+			val planAdapter =
 				KoogAgentPlanAdapter(
 					agentFactory,
 					mockk<DefaultSimulationContext>(),
@@ -180,6 +181,7 @@ class SilentCycleCauseScriptedTest {
 					ActuatorCommandQueue(),
 					SinkHolder()
 				)
+			adapter = planAdapter
 			val recorder =
 				DefaultDispatcherRunRecorder(
 					runId = "silent-causes",
@@ -195,12 +197,14 @@ class SilentCycleCauseScriptedTest {
 						)
 				)
 			val ticks = mutableListOf<TickRecord>()
-			adapter.addTickListener { record ->
+			planAdapter.addTickListener { record ->
 				ticks.add(record)
 				recorder.onTick(record)
 			}
-			return block(Stack(adapter, recorder, ticks))
+			return block(Stack(planAdapter, recorder, ticks))
 		} finally {
+			// Release the cached Koog agent before its executor closes; releaseAgent is idempotent.
+			adapter?.releaseAgent()
 			executor.close()
 		}
 	}
