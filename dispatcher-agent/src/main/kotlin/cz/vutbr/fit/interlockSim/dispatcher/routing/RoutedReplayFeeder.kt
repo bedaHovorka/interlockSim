@@ -101,9 +101,10 @@ fun HighLevelCommand.toDispatchDecision(): DispatchDecision? =
  * Whether the routed drain can carry this recorded parent out (Issue #1588): a V1 command (it has a
  * [toDispatchDecision]) or one of the V2 commands built so far, `set_route`, `cancel_route` by id and
  * `renew_route`. `reroute`, `hold_train` and `release_hold` have no live producer on the LLM arm yet; a recording
- * that holds one stops the replay with [ReplayFailure.NoRoutedForm].
+ * that holds one stops the replay with [ReplayFailure.NoRoutedForm]. Public so the `replay` CLI refuses a recording
+ * by the same predicate before any replay starts.
  */
-internal fun HighLevelCommand.hasRoutedForm(): Boolean =
+fun HighLevelCommand.hasRoutedForm(): Boolean =
 	toDispatchDecision() != null ||
 		this is HighLevelCommand.SetRoute ||
 		(this is HighLevelCommand.CancelRoute && !emergency) ||
