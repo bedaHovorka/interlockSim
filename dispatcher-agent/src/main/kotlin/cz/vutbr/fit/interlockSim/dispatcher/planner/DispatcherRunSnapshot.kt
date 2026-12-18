@@ -312,7 +312,8 @@ import kotlinx.serialization.Serializable
  * @property toolSurface the tool surface the LLM was given (`V1` or `V2`, `ToolSurface`, Issue #1588), derived from
  *   the run's prompt variant; `null` for a run with no LLM arm and for files before schema 45
  * @property toolNames the exact tool names of [toolSurface], in assembly order (Issue #1588); a report never pools
- *   runs whose tool names differ (they differ only with the prompt variant, which splits every report row)
+ *   runs whose tool names differ: [RunReportAggregator.aggregateByArm] keys an arm's report by them (a run of an LLM
+ *   arm without them counts as V1), and the Parameter Sweep cells are split by the prompt variant they derive from
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
