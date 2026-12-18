@@ -69,10 +69,16 @@ class CycleLatencyWindowTest {
 	}
 
 	@Test
-	fun `a deadline miss counts at the deadline and a cut answer at its latency`() {
+	fun `every deadline miss counts at the deadline and a cut answer at its latency`() {
 		val window = CycleLatencyWindow(expectedP95Seconds = null, deadlineSeconds = 30.0)
 		window.onTick(silent(TimeoutNoOpCause.DEADLINE_MISS, latencyMs = 31_234))
 		assertThat(window.p95Seconds()).isEqualTo(30.0)
+
+		// A timeout after a partial emission (#1585 posts the actions it has) is an LLM_ACTIONS cycle, not a silent
+		// one: past the deadline it counts at the deadline too.
+		val partial = CycleLatencyWindow(expectedP95Seconds = null, deadlineSeconds = 30.0)
+		partial.onTick(success(latencyMs = 45_000))
+		assertThat(partial.p95Seconds(), name = "a partial emission past the deadline").isEqualTo(30.0)
 
 		val cut = CycleLatencyWindow(expectedP95Seconds = null, deadlineSeconds = 30.0)
 		cut.onTick(silent(TimeoutNoOpCause.THINKING_TRUNCATED, latencyMs = 12_000))

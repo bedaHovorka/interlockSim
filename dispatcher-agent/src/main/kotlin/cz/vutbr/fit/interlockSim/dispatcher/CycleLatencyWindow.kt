@@ -19,7 +19,8 @@ import kotlin.math.ceil
  * §4), as one atomic value ([p95Seconds]).
  *
  * The window holds the last [WINDOW_SIZE] cycles that made a model call: a success, a cut or empty answer, or a
- * deadline miss, counted at the deadline ([deadlineSeconds]). `TRANSPORT` cycles (#1635) and breaker-open cycles
+ * deadline miss, counted at the deadline ([deadlineSeconds]). Every sample is capped at the deadline, so a timeout
+ * after a partial emission (an actions cycle measured past the deadline) counts at the deadline too. `TRANSPORT` cycles (#1635) and breaker-open cycles
  * (#1413, `CIRCUIT_OPEN`) are left out and do not move the value, so a down Ollama does not speed the simulation up
  * and then meet a slow model after the breaker closes. A cycle that reports no latency made no model call and is
  * left out too. Until the window holds [WINDOW_SIZE] cycles, the profile's expected p95 ([expectedP95Seconds]) fills
@@ -59,7 +60,7 @@ class CycleLatencyWindow(
 		return when (record.timeoutNoOpCause) {
 			TimeoutNoOpCause.TRANSPORT, TimeoutNoOpCause.CIRCUIT_OPEN -> null
 			TimeoutNoOpCause.DEADLINE_MISS -> deadlineSeconds
-			else -> measured / MILLIS_PER_SECOND
+			else -> (measured / MILLIS_PER_SECOND).coerceAtMost(deadlineSeconds)
 		}
 	}
 
