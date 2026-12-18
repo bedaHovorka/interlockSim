@@ -669,8 +669,9 @@ data class DispatcherRunSnapshot(
 		 *   version 47 recording (`ReplayHeader`, schema mismatch).
 		 *
 		 * - Version 49 (Issue #1618), the R10 pacing controller: added [pacingRateDistribution] and
-		 *   [secondsAtMinimumSpeed], `null` for a run without pacing. Nullable fields with defaults, so every version
-		 *   1-48 file still decodes; a replay refuses a version 48 recording (`ReplayHeader`, schema mismatch).
+		 *   [secondsAtMinimumSpeed], `null` for a run without pacing, and [modelProfile] gained the profile's
+		 *   `minimumPacedSpeed`. Nullable fields with defaults, so every version 1-48 file still decodes; a replay
+		 *   refuses a version 48 recording (`ReplayHeader`, schema mismatch).
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */

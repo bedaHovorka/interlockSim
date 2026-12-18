@@ -335,7 +335,8 @@ class DispatcherRunSnapshotTest {
 				idleBoundSimSeconds = 450.0,
 				warningLeadTimeSimSeconds = 45.0,
 				profileMatch = true,
-				profileOverrides = listOf("temperature")
+				profileOverrides = listOf("temperature"),
+				minimumPacedSpeed = 0.1
 			)
 		val snap = snapshotWith().copy(modelProfile = profile)
 
@@ -369,6 +370,39 @@ class DispatcherRunSnapshotTest {
 
 		assertThat(decoded.schemaVersion, name = "schema").isEqualTo(SCHEMA_VERSION_WITH_PLANNED_STOPS)
 		assertThat(decoded.modelProfile, name = "the measured part kept").isEqualTo(measured)
+	}
+
+	/**
+	 * A version 48 file has no `minimumPacedSpeed` in its model profile record (Issue #1618 added it with the pacing
+	 * figures): it loads with the value absent and the other declared values kept.
+	 */
+	@Test
+	fun `a version-48 model profile without the minimum paced speed loads with it absent`() {
+		val declared =
+			ModelProfileRecord(
+				tag = "qwen2.5:7b-capped",
+				modelfileSha256 = "ab".repeat(32),
+				numPredict = 2048,
+				profileId = "qwen25-7b-instruct",
+				minimumPacedSpeed = 0.1
+			)
+		val current =
+			json
+				.parseToJsonElement(
+					json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(modelProfile = declared))
+				).jsonObject
+		assertThat(current.getValue("modelProfile").jsonObject.keys, name = "written").contains("minimumPacedSpeed")
+		val legacyProfile = JsonObject(current.getValue("modelProfile").jsonObject - "minimumPacedSpeed")
+		val legacy =
+			JsonObject(
+				current +
+					("schemaVersion" to JsonPrimitive(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)) +
+					("modelProfile" to legacyProfile)
+			)
+
+		val decoded = json.decodeFromJsonElement(DispatcherRunSnapshot.serializer(), legacy)
+
+		assertThat(decoded.modelProfile, name = "the other values kept").isEqualTo(declared.copy(minimumPacedSpeed = null))
 	}
 
 	/**

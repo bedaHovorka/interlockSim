@@ -193,7 +193,8 @@ data class DispatcherModelProfile(
 			idleBoundSimSeconds = idleBoundSimSeconds,
 			warningLeadTimeSimSeconds = warningLeadTimeSimSeconds,
 			profileMatch = matches(measured),
-			profileOverrides = overrides
+			profileOverrides = overrides,
+			minimumPacedSpeed = minimumPacedSpeed
 		)
 }
 

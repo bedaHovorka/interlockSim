@@ -364,7 +364,7 @@ class DispatcherModelProfilesTest {
 
 	@Test
 	fun `the run record holds the declared values that RunParameters does not`() {
-		val profile = differentProfile().copy(overrides = listOf("temperature"))
+		val profile = differentProfile().copy(overrides = listOf("temperature"), minimumPacedSpeed = 0.25)
 		val record = profile.recordOf(ModelProfileRecord(profile.derivedTag, "abc", 1000))
 
 		assertThat(record)
@@ -382,7 +382,8 @@ class DispatcherModelProfilesTest {
 					idleBoundSimSeconds = 222.0,
 					warningLeadTimeSimSeconds = 33.0,
 					profileMatch = true,
-					profileOverrides = listOf("temperature")
+					profileOverrides = listOf("temperature"),
+					minimumPacedSpeed = 0.25
 				)
 			)
 	}
