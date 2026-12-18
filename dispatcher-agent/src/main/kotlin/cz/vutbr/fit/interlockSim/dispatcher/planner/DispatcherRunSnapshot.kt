@@ -295,7 +295,8 @@ import kotlinx.serialization.Serializable
  * @property cyclesRefused Cycles whose every command was refused, none as `STALE_SNAPSHOT`, a cycle refused whole at
  *   translation included (Issue #1572); `null` alike.
  * @property cyclesStale Cycles refused whole as `STALE_SNAPSHOT`; `null` alike.
- * @property cyclesUndrained Cycles the run ended with still handed over or queued, never drained; `null` alike.
+ * @property cyclesUndrained Cycles the run ended with still handed over, queued or held as a SEMI_AUTO row, never
+ *   drained; `null` alike.
  * @property cyclesTimedOut Cycles whose deadline hit before they completed (`timeoutNoOpByCause[DEADLINE_MISS]`);
  *   `null` alike.
  * @property emergencyLatencyBreaches The R9 latency breaches (Issue #1484; ADR part 1 §4): commands of the emergency

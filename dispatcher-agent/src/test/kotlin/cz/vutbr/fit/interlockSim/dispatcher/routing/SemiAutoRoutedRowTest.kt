@@ -92,9 +92,15 @@ class SemiAutoRoutedRowTest {
 	private fun hold(
 		parent: RoutedDecision,
 		vararg commands: LowLevelCommand
+	): Long = holdInCycle(1L, parent, *commands)
+
+	private fun holdInCycle(
+		cycleId: Long,
+		parent: RoutedDecision,
+		vararg commands: LowLevelCommand
 	): Long {
 		commands.forEach { pipeline.ledger.register(it, parent) }
-		return rows.hold(LowLevelBatch(1L, tick, tick, commands.toList()), "row").id
+		return rows.hold(LowLevelBatch(cycleId, tick, tick, commands.toList()), "row", routed = true).id
 	}
 
 	private fun step() {
@@ -180,5 +186,31 @@ class SemiAutoRoutedRowTest {
 		} finally {
 			pipeline.close()
 		}
+	}
+
+	@Test
+	fun `a row still held when the run ends counts as an undrained cycle`() {
+		hold(parent(DispatchDecision.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
+
+		pipeline.endRun()
+
+		assertThat(pipeline.current.undrainedCycles()).isEqualTo(1L)
+	}
+
+	@Test
+	fun `a cycle with both a queued batch and a held row is one undrained cycle, another cycle is a second`() {
+		pipeline.queue.post(LowLevelBatch(1L, tick, tick, listOf(LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))))
+		holdInCycle(1L, parent(DispatchDecision.ApproveTrain("T2")), LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L))
+		assertThat(pipeline.current.undrainedCycles(), name = "one cycle").isEqualTo(1L)
+
+		holdInCycle(2L, parent(DispatchDecision.ApproveTrain("T3")), LowLevelCommand.AdmitTrain("T3", ActionAuthor.LLM, 0L))
+		assertThat(pipeline.current.undrainedCycles(), name = "two cycles").isEqualTo(2L)
+	}
+
+	@Test
+	fun `an inline row has no routing cycle and is never counted undrained`() {
+		rows.hold(LowLevelBatch(1L, tick, tick, listOf(LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))), "row")
+
+		assertThat(pipeline.current.undrainedCycles()).isEqualTo(0L)
 	}
 }

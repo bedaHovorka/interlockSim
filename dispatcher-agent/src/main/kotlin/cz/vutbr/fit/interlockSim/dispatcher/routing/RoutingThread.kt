@@ -151,10 +151,15 @@ class RoutingThread(
 
 	/**
 	 * The cycles of this run not drained (Issue #1482, fix round 1): handed over and not yet posted (the batch in
-	 * this thread's hands included), plus the batches posted to the low-level queue and not yet drained. Read it
-	 * on the simulation thread, which drains the queue.
+	 * this thread's hands included), plus the distinct cycles of the batches posted to the low-level queue and of the
+	 * SEMI_AUTO rows held and not yet drained (Issue #1619, review thread 3: a held row has left the outstanding
+	 * count; a cycle with both a queued batch and a held row counts once). Read it on the simulation thread, which
+	 * drains the queue.
 	 */
-	fun undrainedCycles(): Int = inbox.undrained(queue::pendingBatches)
+	fun undrainedCycles(): Int =
+		inbox.undrained {
+			(queue.pendingCycleIds() + semiAutoRows?.pendingCycleIds().orEmpty()).size
+		}
 
 	/** Whether the thread was started and has not ended yet. */
 	val isAlive: Boolean get() = synchronized(lock) { worker?.isAlive == true }
@@ -320,7 +325,7 @@ class RoutingThread(
 				progress.posted = true
 			}
 			// Issue #1619 (ruling F1): a SEMI_AUTO parent waits translated in the row holder, not in the queue.
-			rows.forEach { (row, summary) -> checkNotNull(semiAutoRows).hold(row, summary) }
+			rows.forEach { (row, summary) -> checkNotNull(semiAutoRows).hold(row, summary, routed = true) }
 			if (rows.isNotEmpty()) progress.posted = true
 		}
 		progress.settled = true

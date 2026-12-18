@@ -45,12 +45,15 @@ enum class SemiAutoRowState {
  * @property summary the command in words (train, route or target), shown to the operator
  * @property heldBatch the batch as it was held, before a drain re-stamped it with author `OPERATOR`; the routed arm
  *   finds each command's parent decision by it
+ * @property routed whether the routing thread held it, so its [LowLevelBatch.cycleId] is a routing cycle; an inline
+ *   row (O = N = D) has none
  */
 class SemiAutoRow internal constructor(
 	val id: Long,
 	val batch: LowLevelBatch,
 	val summary: String,
-	val heldBatch: LowLevelBatch = batch
+	val heldBatch: LowLevelBatch = batch,
+	val routed: Boolean = false
 )
 
 /**
@@ -119,14 +122,18 @@ class SemiAutoRowHolder(
 	private var nextId = 1L
 	private val lastDrainTick = atomic(NO_DRAIN)
 
-	/** Holds [batch] as a new waiting row described by [summary]; any producer thread. */
+	/**
+	 * Holds [batch] as a new waiting row described by [summary]; any producer thread. [routed]: the routing thread
+	 * holds it, so the batch's cycle counts as undrained while the row waits ([pendingCycleIds]).
+	 */
 	fun hold(
 		batch: LowLevelBatch,
-		summary: String
+		summary: String,
+		routed: Boolean = false
 	): SemiAutoRow {
 		val row =
 			synchronized(lock) {
-				SemiAutoRow(nextId++, batch.copy(commands = batch.commands.toList()), summary).also {
+				SemiAutoRow(nextId++, batch.copy(commands = batch.commands.toList()), summary, routed = routed).also {
 					entries[it.id] = Entry(it, SemiAutoRowState.WAITING)
 				}
 			}
@@ -242,6 +249,23 @@ class SemiAutoRowHolder(
 			}
 		}
 
+	/**
+	 * The routing cycles of the rows not drained yet (Issue #1619, review thread 3): routed rows waiting, approved,
+	 * or posted with no outcome. A row the routing thread held left the hand-off's outstanding count, so the run end
+	 * reads it here; an inline row has no routing cycle and is never counted.
+	 */
+	fun pendingCycleIds(): Set<Long> =
+		synchronized(lock) {
+			entries.values
+				.filter { it.row.routed && it.isUndrained() }
+				.mapTo(LinkedHashSet()) { it.row.batch.cycleId }
+		}
+
+	private fun Entry.isUndrained(): Boolean =
+		state == SemiAutoRowState.WAITING ||
+			state == SemiAutoRowState.APPROVED ||
+			(state == SemiAutoRowState.POSTED && outcome == null)
+
 	/** The number of rows waiting for the operator. */
 	fun waitingRows(): Int = synchronized(lock) { entries.values.count { it.state == SemiAutoRowState.WAITING } }
 
@@ -283,7 +307,8 @@ private fun SemiAutoRow.restampedByOperator(): SemiAutoRow =
 		id,
 		batch.copy(commands = batch.commands.map { it.withAuthor(ActionAuthor.OPERATOR) }),
 		summary,
-		heldBatch = batch
+		heldBatch = batch,
+		routed = routed
 	)
 
 /** This command with [author]; every other field kept. */
