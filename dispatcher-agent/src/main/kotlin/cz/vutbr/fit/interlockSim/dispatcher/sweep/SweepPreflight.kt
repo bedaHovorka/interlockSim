@@ -36,7 +36,8 @@ class SweepPreflightFailedException(
 /**
  * The production [SweepPreflight] (Issue #1626): for each distinct model tag and `think` the LLM cells resolve (the
  * same shipped-profile resolution the forked child makes from the cell's `-D` flags), one `/api/show` read through
- * [source] and the verdict of [LlmRunPreflight.evaluate]. No LLM cell, no check.
+ * [source] and the verdict of [LlmRunPreflight.evaluate]. No LLM cell, no check. A cell whose model has no shipped
+ * profile fails the preflight with a message that names the cell, before any read.
  *
  * @param endpoint the Ollama base URL the children use (`OllamaExecutorConfig.default().ollamaEndpoint`)
  * @param source the `/api/show` reader; the default reads [endpoint]
@@ -45,15 +46,22 @@ class OllamaSweepPreflight(
 	private val endpoint: String = OllamaExecutorConfig.default().ollamaEndpoint,
 	private val source: ModelfileHashSource = OllamaModelfileHashSource(endpoint)
 ) : SweepPreflight {
-	override fun check(cells: List<SweepCell>): String? =
-		cells
-			.filter { it.arm == DispatcherArm.LLM_TOOL_CALLING }
-			.map { cell ->
-				val flags = cell.systemProperties(runId = "", runsRoot = "")
-				val profile = DispatcherModelProfiles.shipped.resolve(OllamaExecutorConfig.default().modelName, flags::get)
-				profile.derivedTag to profile.think
-			}.distinct()
-			.firstNotNullOfOrNull { (tag, think) ->
-				(LlmRunPreflight.evaluate(source.show(tag), think, endpoint) as? PreflightVerdict.Failed)?.message
-			}
+	override fun check(cells: List<SweepCell>): String? {
+		val models = mutableListOf<Pair<String, Boolean?>>()
+		for (cell in cells.filter { it.arm == DispatcherArm.LLM_TOOL_CALLING }) {
+			val flags = cell.systemProperties(runId = "", runsRoot = "")
+			val profile =
+				try {
+					DispatcherModelProfiles.shipped.resolve(OllamaExecutorConfig.default().modelName, flags::get)
+				} catch (e: IllegalStateException) {
+					// A model with no shipped profile: the child would stop at once, so the campaign stops before run 1.
+					return "LLM preflight failed: the sweep cell of example '${cell.example}' with model " +
+						"'${cell.model}' has no runnable model profile: ${e.message}"
+				}
+			models += profile.derivedTag to profile.think
+		}
+		return models.distinct().firstNotNullOfOrNull { (tag, think) ->
+			(LlmRunPreflight.evaluate(source.show(tag), think, endpoint) as? PreflightVerdict.Failed)?.message
+		}
+	}
 }

@@ -152,6 +152,18 @@ class AiSweepPreflightTest {
 	}
 
 	@Test
+	fun `an LLM cell whose model has no shipped profile fails the preflight with a message, not an exception`() {
+		val reads = AtomicInteger()
+		val cells = SweepAxes(example = listOf(ExampleNames.SHUNTING_LOOP_AI), model = listOf(UNSHIPPED)).cells()
+
+		val message = OllamaSweepPreflight(ENDPOINT, source(ModelAvailability.Shown(setOf("tools")), reads)).check(cells)
+
+		assertThat(message).isNotNull().contains("LLM preflight failed")
+		assertThat(message).isNotNull().contains(UNSHIPPED)
+		assertThat(reads.get(), name = "/api/show reads").isEqualTo(0)
+	}
+
+	@Test
 	fun `a dry run runs no preflight`() {
 		val driver =
 			AiSweepDriver(
