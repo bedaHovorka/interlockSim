@@ -19,12 +19,14 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
+import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadNetworkContext
@@ -60,8 +62,10 @@ import org.junit.jupiter.api.Test
  * NEXT SECTION clause on the station's longest names; [WORST_OUTCOME_LINES] refused outcome lines; and the
  * skipped-trains note naming every train. For Praha it is an upper bound on the #1489 peak (all 24 trains at once);
  * the count is a test constant because the timetable data of #1590 is in chain Y. vyhybna and Červený Újezd get the
- * same upper bound. The history block is off (`historyN = 0` ships). Every worst-case message must render whole
- * (no part cut) and the largest call must fit.
+ * same upper bound. The history block is off (`historyN = 0` ships): every worst-case message must then render whole
+ * (no part cut) and the largest call must fit. With a history on (the sweep's [SWEEP_HISTORY_N], and
+ * [LARGE_HISTORY_N] that its budget must cut) each history entry carries the action cap of route requests on the
+ * longest names; the largest call must still fit, the history cut from its oldest end when it is over its budget.
  */
 class PromptPeakCheckTest : DispatcherKoinTestBase() {
 	private companion object {
@@ -70,6 +74,15 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 
 		/** Refused outcome lines of the last cycle: above the action cap of 3, with chain children. */
 		const val WORST_OUTCOME_LINES = 8
+
+		/** The `historyN` of the shipped sweep grid example (`SweepGrid`). */
+		const val SWEEP_HISTORY_N = 3
+
+		/** A `historyN` whose worst-case block is far over the history budget on both surfaces. */
+		const val LARGE_HISTORY_N = 50
+
+		/** The action cap per cycle of both shipped profiles: the route requests of one history entry. */
+		const val ACTIONS_PER_ENTRY = 3
 	}
 
 	private val stations =
@@ -201,10 +214,29 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 		}
 	}
 
+	/** A history of [historyN] cycles, each with [ACTIONS_PER_ENTRY] route requests on the longest names. */
+	private fun worstHistory(
+		historyN: Int,
+		topology: StationTopology
+	): CycleHistory {
+		val history = CycleHistory(capacity = historyN)
+		val signal = longestFirst(topology.signals.map { it.name }).first()
+		val exit = longestFirst(topology.inOuts).first()
+		(1..historyN).forEach { cycle ->
+			history.record(
+				86_000.5 + cycle,
+				TickOutcome.LLM_ACTIONS,
+				(1..ACTIONS_PER_ENTRY).map { DispatchAction.RequestRoute("Train #${1000 + it}", signal, exit) }
+			)
+		}
+		return history
+	}
+
 	/** Renders the worst-case cycle message of [surface] on [topology] with [budget]; returns it with its cuts. */
 	private fun worstMessage(
 		budget: PromptBudget,
-		topology: StationTopology
+		topology: StationTopology,
+		historyN: Int = 0
 	): Pair<String, CyclePromptCuts> {
 		val aiAgent = mockk<AIAgent<String, String>>()
 		val prompts = mutableListOf<String>()
@@ -214,7 +246,7 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 		}
 		val channel = AppliedOutcomeChannel()
 		worstOutcomes(budget.surface, topology).forEach(channel::publish)
-		val history = CycleHistory(capacity = 0)
+		val history = worstHistory(historyN, topology)
 		val observation = worstObservation(topology)
 		history.skippedTrainsNote.recordCycle(
 			observation.snapshot.trainPositions
@@ -264,6 +296,37 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 					name = "train lines"
 				).isEqualTo(PEAK_TRAINS)
 				assertThat(result.fits, name = "${profile.id} on $station: ${result.peakTokens} < ${profile.numCtx}").isTrue()
+			}
+		}
+	}
+
+	@Test
+	fun `with a history on, the largest call still fits num_ctx and an over-budget history is cut`() {
+		val profiles = DispatcherModelProfiles.shipped
+		listOf(profiles.byId("qwen25-7b-instruct")!!, profiles.byId("thinkingcap-qwen-dispatcher")!!).forEach { profile ->
+			val budget = profile.promptBudget
+			stations.forEach { (station, xml) ->
+				val wired = wire(profile, xml)
+				listOf(SWEEP_HISTORY_N, LARGE_HISTORY_N).forEach { historyN ->
+					val (message, cuts) = worstMessage(budget, wired.topology, historyN)
+
+					val result =
+						PromptPeakCheck.check(
+							budget,
+							wired.systemPrompt,
+							wired.toolSchemaText,
+							listOf(message),
+							profile.numCtx,
+							profile.expectedNumPredict
+						)
+
+					val label = "${profile.id} on $station, historyN=$historyN"
+					println("PromptPeakCheckTest: $label: $result peak=${result.peakTokens} cuts=${cuts.cutParts}")
+					// The sweep's history renders whole; the large one is cut, never overflows.
+					val expectedCuts = if (historyN == LARGE_HISTORY_N) setOf(PromptPart.CYCLE_HISTORY) else emptySet()
+					assertThat(cuts.cutParts, name = "$label: cut parts").isEqualTo(expectedCuts)
+					assertThat(result.fits, name = "$label: ${result.peakTokens} < ${profile.numCtx}").isTrue()
+				}
 			}
 		}
 	}

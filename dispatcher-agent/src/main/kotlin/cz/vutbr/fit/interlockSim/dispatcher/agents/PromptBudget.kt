@@ -32,7 +32,7 @@ enum class PromptPart(
 	/** The tool schemas: name, description and parameters of every tool of the surface (`ToolSchemaText`). */
 	TOOL_SCHEMAS(true),
 
-	/** The block of the last cycles (`CycleHistory`, bounded by `historyN`). */
+	/** The block of the last cycles (`CycleHistory`, bounded by `historyN`); cut by [PromptBudget.fitNewestLines]. */
 	CYCLE_HISTORY(false),
 
 	/** The outcome lines of the actions since the last cycle; cut by [PromptBudget.fitLines]. */
@@ -52,7 +52,7 @@ enum class PromptPart(
 
 	companion object {
 		/** The dynamic parts that have a cut rule; the run JSON counts their cuts. */
-		val CUT_PARTS: List<PromptPart> = listOf(OUTCOME_LINES, TRAINS)
+		val CUT_PARTS: List<PromptPart> = listOf(CYCLE_HISTORY, OUTCOME_LINES, TRAINS)
 	}
 }
 
@@ -67,8 +67,9 @@ enum class PromptPart(
  * A part over its budget (agent-architect, decided in #1637):
  * - a static part fails at wiring ([requireStaticPartsFit]);
  * - a dynamic list part ([PromptPart.CUT_PARTS]) is cut from its end by [fitLines], which ends the kept lines with
- *   one line saying what was left out, so the model never reads a cut list as complete; the cut is counted in the
- *   run JSON (`promptPartCuts`).
+ *   one line saying what was left out, so the model never reads a cut list as complete; the history block, whose
+ *   newest entries matter most, is cut from its oldest end by [fitNewestLines], which puts that line first; the cut
+ *   is counted in the run JSON (`promptPartCuts`).
  *
  * The budgets were set on the parts measured with [PromptTokenEstimate] at #1637 (V1 / V2): procedure 761 / 622,
  * STATION TOPOLOGY on Praha 5,316 / 1,624, worked examples 238 / none, tool schemas 732 / 594 (`ToolSurfaceVersionTest`).
@@ -116,21 +117,37 @@ class PromptBudget(
 		part: PromptPart,
 		lines: List<String>,
 		leftOutLine: (Int) -> String
+	): FittedLines = fit(part, lines) { kept -> lines.take(kept) + leftOutLine(lines.size - kept) }
+
+	/**
+	 * Like [fitLines], but keeps the newest lines: [lines] (oldest first) whole when they fit, else the longest
+	 * suffix that fits after the left-out line [leftOutLine], which starts the kept lines.
+	 */
+	fun fitNewestLines(
+		part: PromptPart,
+		lines: List<String>,
+		leftOutLine: (Int) -> String
+	): FittedLines = fit(part, lines) { kept -> listOf(leftOutLine(lines.size - kept)) + lines.takeLast(kept) }
+
+	/** [lines] whole when they fit [part]'s budget, else [withLeftOut] of the most kept lines that fits. */
+	private fun fit(
+		part: PromptPart,
+		lines: List<String>,
+		withLeftOut: (kept: Int) -> List<String>
 	): FittedLines {
 		val limit = budgetOf(part)
 		if (tokensOf(lines.joinToString("\n")) <= limit) return FittedLines(lines, 0)
 		var kept = lines.size - 1
-		while (kept > 0 && tokensOf((lines.take(kept) + leftOutLine(lines.size - kept)).joinToString("\n")) > limit) {
+		while (kept > 0 && tokensOf(withLeftOut(kept).joinToString("\n")) > limit) {
 			kept--
 		}
-		val leftOut = lines.size - kept
-		return FittedLines(lines.take(kept) + leftOutLine(leftOut), leftOut)
+		return FittedLines(withLeftOut(kept), lines.size - kept)
 	}
 
 	/**
-	 * The lines of a dynamic part after [fitLines].
+	 * The lines of a dynamic part after [fitLines] or [fitNewestLines].
 	 *
-	 * @property lines The lines to render, ending with the left-out line when [cut].
+	 * @property lines The lines to render, with the left-out line at the cut end when [cut].
 	 * @property leftOut How many of the given lines were left out.
 	 */
 	data class FittedLines(

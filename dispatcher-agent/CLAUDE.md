@@ -78,11 +78,12 @@ The run JSON keys: `ollamaReplyStats.promptEvalCount` (p50, p95, max of each cal
 from Ollama's own reply by `OllamaReplyObserver`, never through a proxy), `ollamaReplyStats.contextShiftCalls`
 (calls with `prompt_eval_count + eval_count >= num_ctx` of the run's profile; absent without a profile),
 `ollamaReplyStats.maxPromptPlusEvalCount` (the largest such sum), and `promptPartCuts` (cycles whose message cut
-a dynamic part, by part: `OUTCOME_LINES`, `TRAINS`). `PromptBudget` holds the token budget of every prompt
+a dynamic part, by part: `CYCLE_HISTORY`, `OUTCOME_LINES`, `TRAINS`). `PromptBudget` holds the token budget of every prompt
 part (`PromptPart`) for V1 and V2 in one place; the budgets plus the profile's `expectedNumPredict` stay below
 its `numCtx` or the profile does not load. A static part over its budget fails the run start at wiring
 (`KoogAgentFactory.checkWiring`); the train list and the outcome lines are cut from their end and end with one
-"… n more … not shown" line.
+"… n more … not shown" line; the history block is cut from its oldest end, "… n older cycles not shown" right
+after its header.
 Tokens are `PromptTokenEstimate` times the profile's `promptTokenFactor` (with `promptTokenFactorSource` and
 `promptTokenFactorProvisional`; both shipped factors are provisional until measured). `PromptPeakCheck` checks
 rendered cycle messages against `num_ctx` without a model (`PromptPeakCheckTest`, the hand-built worst case).

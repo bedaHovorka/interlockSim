@@ -1336,7 +1336,8 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
     `promptPartCuts`. `PromptBudget` holds the budget of every `PromptPart` for V1 and V2 (V2 reserves YOUR
     ROUTES for #1249); budgets plus `num_predict` stay below `num_ctx` at profile load. Static parts over budget
     fail at wiring; the train list and the outcome lines are cut from their end with one "left out" line (the
-    agent-architect decision of the issue). Tokens are `PromptTokenEstimate.of` times the profile's
+    agent-architect decision of the issue), the history block (`historyN`) from its oldest end with that line
+    right after its header. Tokens are `PromptTokenEstimate.of` times the profile's
     `promptTokenFactor`, provisional 1.0 on both shipped profiles until the Phase 5 measurement.
     `PromptPeakCheck` checks the hand-built worst case in CI (24 trains at once on every station, both surfaces)
     and is run once on the #1591 control-run messages before the R51 shakedown.

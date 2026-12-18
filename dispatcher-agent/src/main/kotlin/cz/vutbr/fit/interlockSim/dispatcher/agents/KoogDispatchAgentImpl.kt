@@ -64,7 +64,8 @@ class KoogDispatchAgentImpl(
 	private val toolSurface: ToolSurface = ToolSurface.DEFAULT,
 	/**
 	 * The budgets the dynamic parts of the cycle message are cut to (Issue #1637): the train list and the outcome
-	 * lines. A part within its budget renders byte for byte as before.
+	 * lines (from their end) and the history block (from its oldest end). A part within its budget renders byte for
+	 * byte as before.
 	 */
 	private val promptBudget: PromptBudget = PromptBudget(toolSurface),
 	/**
@@ -198,7 +199,8 @@ class KoogDispatchAgentImpl(
 			// Lost-in-the-middle: history first, current state last — closest to generation.
 			// Empty string when historyN = 0, so the disabled arm renders nothing at all rather
 			// than a bare header.
-			append(cycleHistory.renderPromptBlock())
+			// Issue #1637: cut to the CYCLE_HISTORY budget from its oldest end.
+			append(cycleHistory.renderPromptBlock(promptBudget, cuts))
 			// Drain-once - every outcome published since the last drain is removed from the
 			// channel by drainSince here, so a re-published (still-empty) channel on the next
 			// call renders nothing for it. Placed after history, before current state, per the

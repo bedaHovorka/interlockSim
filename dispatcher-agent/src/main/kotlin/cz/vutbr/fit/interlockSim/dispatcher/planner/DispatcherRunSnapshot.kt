@@ -320,8 +320,9 @@ import kotlinx.serialization.Serializable
  * @property actionLimitCyclesWithRenewal the cycles in which the per-cycle cap refused a call
  *   (`ACTION_LIMIT_EXCEEDED`) while the LLM emitted a renewal (Issue #1639); `null` as [maxLlmRenewalsInOneCycle]
  * @property promptPartCuts the cycles whose message cut a dynamic prompt part to its token budget, by `PromptPart`
- *   name, every part with a cut rule present (`OUTCOME_LINES`, `TRAINS`; Issue #1637). `null` for a run with no LLM
- *   arm and for files before schema 47
+ *   name, every part with a cut rule present (`CYCLE_HISTORY`, `OUTCOME_LINES`, `TRAINS`; Issue #1637; files of
+ *   schema 47 written before the history cut lack `CYCLE_HISTORY`). `null` for a run with no LLM arm and for files
+ *   before schema 47
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
