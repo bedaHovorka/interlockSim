@@ -84,15 +84,18 @@ import java.util.concurrent.atomic.AtomicReference
  * [ApplyFailureCode.ORIGIN_NOT_CONTIGUOUS] apply failure into
  * [DispatcherRunSnapshot.staleOriginRefusalsAfterSilentCycle] when its decision carries one of those
  * indices ([AuthoredAction.tickIndex]) — that is, when the refused decision was **posted by the
- * silent cycle itself**. Those are the rule-based fallback's decisions computed on the kept cycle
- * observation, so their refusals are the ones attributable to it; a refusal of a later cycle's
- * decision is not counted. The index is reported inside `plan()`, before `AgentLoopDriver` posts the
- * cycle's decisions, so the queue's post/drain hand-off orders it before the outcome it attributes.
+ * silent cycle itself**. Before Issue #1413 those were the rule-based fallback's decisions computed
+ * on the kept cycle observation, so their refusals were the ones attributable to it; a refusal of a
+ * later cycle's decision is not counted. No producer since Issue #1413 (the fallback is absent by
+ * construction): a silent cycle posts nothing, so the counter is always 0 in an LLM run. The index
+ * is reported inside `plan()`, before `AgentLoopDriver` posts the cycle's decisions, so the queue's
+ * post/drain hand-off orders it before the outcome it attributes.
  *
  * ## Skipped NEXT SECTION offers (Issue #1302)
  *
- * [onTick] sums [TickRecord.nextSectionOffers] — present only on the LLM cycle endings that skip
- * the rule-based fallback — into [DispatcherRunSnapshot.skippedNextSectionOffers],
+ * [onTick] sums [TickRecord.nextSectionOffers] — before Issue #1413 present only on the LLM cycle
+ * endings that skipped the rule-based fallback, since then on every LLM cycle ending whose message
+ * was shown to the model — into [DispatcherRunSnapshot.skippedNextSectionOffers],
  * [DispatcherRunSnapshot.offeredNextSectionHops] and
  * [DispatcherRunSnapshot.skippedNextSectionOffersStandingAtSignal]. It also keeps one streak per
  * train: consecutive ticks whose count names the train in

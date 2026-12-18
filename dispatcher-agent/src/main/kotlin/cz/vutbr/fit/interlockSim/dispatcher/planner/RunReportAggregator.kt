@@ -652,8 +652,8 @@ class RunReportAggregator(
 		sb.appendLine("## Skipped NEXT SECTION Offers")
 		sb.appendLine()
 		sb.appendLine(
-			"Counted on the LLM cycles that skip the rule-based fallback (an acting cycle, one `no_op` " +
-				"is enough; a failure after a partial emission; `LLM_SILENT_ALL_MOVING`). A NEXT SECTION " +
+			"Counted on every LLM cycle that showed the model a cycle message (since #1413, which removed " +
+				"the rule fallback; before it, only the cycles that skipped the fallback). A NEXT SECTION " +
 				"hop the cycle message offered is skipped when its train has no accepted `request_route` " +
 				"that cycle. A request counts as accepted when the `request_route` tool emitted it for that " +
 				"train (any target, whatever the apply outcome); a request the tool refused counts as skipped."
@@ -734,9 +734,10 @@ class RunReportAggregator(
 			val p95s = r.snapshots.mapNotNull { it.latencyP95Ms }.sorted()
 			val maxes = r.snapshots.mapNotNull { it.latencyMaxMs }.sorted()
 
+			// Only the deadline cause: since #1413 an empty plan and an open breaker are TIMEOUT_NOOP ticks too.
 			val deadlineMisses =
 				r.snapshots.sumOf { snap ->
-					snap.ticksByOutcome[TickOutcome.TIMEOUT_NOOP.name] ?: 0L
+					snap.timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L
 				}
 
 			sb.appendLine(

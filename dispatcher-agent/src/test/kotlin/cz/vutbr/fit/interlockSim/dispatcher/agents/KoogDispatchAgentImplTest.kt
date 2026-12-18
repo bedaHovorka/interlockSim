@@ -523,6 +523,35 @@ class KoogDispatchAgentImplTest {
 	}
 
 	@Test
+	fun `decideAsync renders the skipped-trains note before the current state, also with the history disabled`() {
+		// Issue #1413: the next cycle message names the trains with no accepted route request in the previous cycle.
+		val aiAgent = mockk<AIAgent<String, String>>()
+		coEvery { aiAgent.run(any(), null) } returns "done"
+		val history = CycleHistory(capacity = 0)
+		history.skippedTrainsNote.recordCycle(skippedTrainIds = setOf("T7"), silent = true)
+		val agent = KoogDispatchAgentImpl(aiAgent, cycleHistory = history)
+		val observationAtT =
+			DispatchObservation(
+				snapshot = SimulationSnapshot.EMPTY.copy(simTime = 42.5),
+				unapprovedTrains = emptyList(),
+				innerBlockInputs = emptyList(),
+				outerBlockInputs = emptyList()
+			)
+
+		runBlocking { agent.decideAsync(observationAtT) }
+
+		coVerify {
+			aiAgent.run(
+				match { prompt ->
+					prompt.contains("- T7\n") &&
+						prompt.indexOf("TRAINS WITH NO ACCEPTED ROUTE REQUEST") in 0 until prompt.indexOf("Dispatch cycle at simTime")
+				},
+				null
+			)
+		}
+	}
+
+	@Test
 	fun `decideAsync passes a prompt stating the simTime of the dispatch cycle`() {
 		// Locks the simTime line of buildUserPrompt (the cycle's only dynamic timestamp).
 		val aiAgent = mockk<AIAgent<String, String>>()

@@ -10,7 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import assertk.assertThat
-import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
@@ -24,11 +24,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.HoldingOllamaServer
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import io.mockk.coEvery
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
@@ -78,13 +75,12 @@ class OllamaTimeoutAbortTest {
 				// Cycle 1 is answered and leaves its keep-alive connection in the client's pool.
 				runBlocking { adapter.plan(observation) }
 
-				// Cycle 2 is held: it must time out, fall back, and close the held request. The agent is
+				// Cycle 2 is held: it must time out, act on nothing (Issue #1413), and close the held request. The agent is
 				// cached by now, so the cycle's deadline starts (to within scheduling noise) here.
 				val timeoutFiresAt = System.nanoTime() + CYCLE_TIMEOUT.toNanos()
 				val decisions = runBlocking { adapter.plan(observation) }
 
-				assertThat(decisions, "cycle 2 falls back to the rule-based dispatcher")
-					.containsExactly(DispatchDecision.NoAction)
+				assertThat(decisions, "cycle 2 acts on nothing (no rule fallback since #1413)").isEmpty()
 				assertThat(server.awaitHeldRequest(0), "cycle 2 reached the held request").isTrue()
 
 				val latencyMillis = server.awaitCloseLatencyAfter(timeoutFiresAt, CLOSE_CEILING_MILLIS)
@@ -124,12 +120,9 @@ class OllamaTimeoutAbortTest {
 			}
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } returns agent
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		return KoogAgentPlanAdapter(
 			agentFactory,
 			mockk<DefaultSimulationContext>(),
-			fallback,
 			CYCLE_TIMEOUT,
 			ActuatorCommandQueue(),
 			SinkHolder()

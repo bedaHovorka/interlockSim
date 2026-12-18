@@ -129,7 +129,9 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 				SilentCycleCause.TIMEOUT.name to 0L,
 				SilentCycleCause.THINKING_TRUNCATED.name to 0L,
 				SilentCycleCause.EMPTY_PLAN.name to 0L,
-				SilentCycleCause.NO_OP.name to run.controlTicks
+				SilentCycleCause.NO_OP.name to run.controlTicks,
+				SilentCycleCause.EXCEPTION.name to 0L,
+				SilentCycleCause.BREAKER_OPEN.name to 0L
 			)
 		)
 		assertThat(run.snapshot.totalTicks).isEqualTo(run.controlTicks)
