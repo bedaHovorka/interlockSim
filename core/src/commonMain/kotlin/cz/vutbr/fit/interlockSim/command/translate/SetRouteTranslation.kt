@@ -199,8 +199,15 @@ internal class SetRouteTranslation(
 				"its held route already ends there"
 			)
 		}
-		val set = planFrom(listOf(unentered.fromName), train, command.target, command.via)
+		// Every set_route row but the held-route ones (the held route is the one being released): ADR §2.3.
+		val origins = listOf(unentered.fromName)
+		otherExitRefusal(origins, train, command.target)?.let { return it }
+		val set = planFrom(origins, train, command.target, command.via)
 		if (set !is Outcome.Commands) return set
+		set.commands
+			.filterIsInstance<LowLevelCommand.SetRoute>()
+			.firstNotNullOfOrNull { admissionRefusal(train, it) }
+			?.let { return it }
 		val replacement =
 			set.commands.map { command ->
 				when (command) {

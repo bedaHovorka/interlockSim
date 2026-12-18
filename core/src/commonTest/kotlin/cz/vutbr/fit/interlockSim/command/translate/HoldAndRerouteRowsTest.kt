@@ -12,9 +12,18 @@ package cz.vutbr.fit.interlockSim.command.translate
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteLookup
+import cz.vutbr.fit.interlockSim.ports.RoutePair
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
+import cz.vutbr.fit.interlockSim.testutil.inOutCandidate
 import kotlin.test.Test
 
 /**
@@ -26,15 +35,18 @@ import kotlin.test.Test
  * argument (amendment of 2026-12-14): the outcome line echoes the call.
  *
  * Fixture trains ([TranslatorFixtures]): `T1` at `S1` with no route, `T2` holding `R1` (`S2 -> B`, not entered),
- * `T3` on `R3` (entered), `T4` queued.
+ * `T3` on `R3` (entered), `T4` queued. The reroute rows of the `set_route` guards add an exit `C` beside `T2`'s
+ * own exit `B` (ADR §2.3: a reroute is refused by every `set_route` row but the held-route ones).
  */
 class HoldAndRerouteRowsTest {
 	private fun assertRow(
 		command: HighLevelCommand,
 		code: DenialCode,
-		detail: String
+		detail: String,
+		table: RouteTable = TranslatorFixtures.routeTable,
+		snapshot: (Long) -> DispatchLoopSnapshot = { TranslatorFixtures.snapshot(tick = it) }
 	) {
-		val atO = CommandTranslator.preCheck(TranslatorFixtures.snapshot(tick = O), TranslatorFixtures.routeTable, command)
+		val atO = CommandTranslator.preCheck(snapshot(O), table, command)
 		assertThat(atO, name = "refusal at O").isNotNull()
 		assertThat(atO!!.tick, name = "tick at O").isEqualTo(O)
 		assertThat(atO.denial.code, name = "code at O").isEqualTo(code)
@@ -42,8 +54,8 @@ class HoldAndRerouteRowsTest {
 		val atN =
 			CommandTranslator
 				.translate(
-					TranslatorFixtures.snapshot(tick = N),
-					TranslatorFixtures.routeTable,
+					snapshot(N),
+					table,
 					listOf(command),
 					ActionAuthor.LLM,
 					cycleId = 1L,
@@ -94,6 +106,74 @@ class HoldAndRerouteRowsTest {
 			DenialCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET,
 			"its held route already ends there"
 		)
+
+	private val s2ToC = RouteTableEntry("S2", "C", "S2-C", listOf("z1"), emptyList(), emptyList(), emptyList(), null)
+
+	/** The fixture table plus an exit `C` beside `T2`'s own exit `B`, one route `S2 -> C` ahead. */
+	private val withExitC: RouteTable =
+		TranslatorFixtures.routeTable.let { base ->
+			RouteTable(
+				routes = base.routes + (RoutePair("S2", "C") to RouteLookup.Found(listOf(s2ToC))),
+				throughRoutes = base.throughRoutes + (RoutePair("A", "C") to RouteLookup.NoRoute)
+			)
+		}
+
+	/** `T2`'s input facing its start signal `S2`, listing both exits; [waitSeconds] 0 means it holds out for `B`. */
+	private fun t2Input(
+		waitSeconds: Double? = null,
+		dwelling: Boolean = false
+	) = BlockInputObservation(
+		blockId = "k-S2",
+		towardSemaphoreName = "S2",
+		state = TrackFacility.State.RESERVED,
+		ownerTrainId = "T2",
+		isApproachingThisInput = false,
+		pathSetUpTowardThisInput = true,
+		pathAlreadyExtendedBeyond = false,
+		candidateTargets = listOf(inOutCandidate("B", false), inOutCandidate("C", true)),
+		destinationName = "B",
+		destinationWaitSeconds = waitSeconds,
+		ownerAwaitsPlannedDeparture = dwelling
+	)
+
+	private fun withInput(input: BlockInputObservation): (Long) -> DispatchLoopSnapshot =
+		{ TranslatorFixtures.snapshot(tick = it).copy(innerBlockInputs = listOf(input)) }
+
+	@Test
+	fun `reroute to another exit its inputs do not list is refused TARGET_NOT_TRAIN_DESTINATION`() =
+		assertRow(
+			HighLevelCommand.Reroute("T2", "C"),
+			DenialCode.TARGET_NOT_TRAIN_DESTINATION,
+			"its exit is B",
+			table = withExitC
+		)
+
+	@Test
+	fun `reroute to another exit while the train holds out for its own is refused HOLDING_FOR_OWN_EXIT`() =
+		assertRow(
+			HighLevelCommand.Reroute("T2", "C"),
+			DenialCode.HOLDING_FOR_OWN_EXIT,
+			"waits for its own exit B",
+			table = withExitC,
+			snapshot = withInput(t2Input(waitSeconds = 0.0))
+		)
+
+	@Test
+	fun `reroute of a dwelling train is refused TRAIN_DWELLING`() =
+		assertRow(
+			HighLevelCommand.Reroute("T2", "C"),
+			DenialCode.TRAIN_DWELLING,
+			"T2 awaits its planned departure at 'S2'; no route to 'C' is set before then",
+			table = withExitC,
+			snapshot = withInput(t2Input(dwelling = true))
+		)
+
+	@Test
+	fun `reroute to another exit of the own line passes once the own-exit wait is over`() {
+		val snapshot = withInput(t2Input(waitSeconds = null))(O)
+
+		assertThat(CommandTranslator.preCheck(snapshot, withExitC, HighLevelCommand.Reroute("T2", "C"))).isNull()
+	}
 
 	private companion object {
 		const val O = 4L
