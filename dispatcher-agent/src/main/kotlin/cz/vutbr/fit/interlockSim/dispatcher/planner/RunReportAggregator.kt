@@ -56,6 +56,14 @@ import java.util.Locale
  * never [commandSourceOrDerived], as [CleanRunRule] does. `c7Clean` is still written and shown in the report; no
  * gate term reads it for a run in the rule's scope.
  *
+ * The rule is stricter than `c7Clean` in more than the `OPERATOR` author. An `LLM` or `SCRIPTED` run now fails its
+ * [runPassed] on any [CleanRunRule.Violation]: an action by a counted author other than `LLM` and `TIMEOUT_NOOP`
+ * (`OPERATOR`, `RULE_BASED`, `RULE_FALLBACK`, `SAFETY_NET`, and the counted automatics of `EXPIRY`, `ORPHAN_SWEEP`,
+ * `EMERGENCY_SYSTEM` and `WATCHDOG`), an applied action with no author (`unattributedApplies > 0`), an incomplete
+ * counter record (`INCOMPLETE_COUNTERS`), an end cause other than natural completion, or a file of a schema before
+ * the rule (`SCHEMA_BEFORE_CLEAN_RUN_RULE`). So an LLM report re-aggregated today can change its verdict against the
+ * one first published; only a file with no recorded command source keeps it, since it keeps the `c7Clean` term.
+ *
  * The `actionableTickRate` threshold (Issue #927) was introduced to make the gate
  * *actionable-rate AND railway outcome*, after a measured run at `tickPeriodMs=20000` scored
  * `llmSuccessRate=0.846` on a railway that moved nothing (journeys 0/7). Issue #895 measured that
