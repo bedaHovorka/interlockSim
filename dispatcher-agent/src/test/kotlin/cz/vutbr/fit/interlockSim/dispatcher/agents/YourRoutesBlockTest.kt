@@ -14,6 +14,7 @@ import assertk.assertions.contains
 import assertk.assertions.doesNotContain
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesFixture.LEAD_SIM_SECONDS
 import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesFixture.SIM_TIME
@@ -21,6 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesFixture.observation
 import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesFixture.render
 import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesFixture.route
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
+import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import org.junit.jupiter.api.Test
 
 /**
@@ -116,11 +118,10 @@ class YourRoutesBlockTest {
 						)
 				)
 			}
-		// A factor this high leaves room for a few route lines only.
-		val (prompt, cuts) = render(running, v2(PromptBudget(ToolSurface.V2, tokenFactor = 20.0)))
+		val (prompt, cuts) = render(running, v2(PromptBudget(ToolSurface.V2, tokenFactor = CUT_FACTOR)))
 
 		val routeLines = prompt.lines().filter { it.startsWith("- R") }
-		assertThat(routeLines.size < 30, name = "some route lines are left out").isTrue()
+		assertThat(routeLines.size in 1..29, name = "some route lines are kept, some left out").isTrue()
 		assertThat(prompt).contains(
 			"… ${30 - routeLines.size} more routes not shown (they still expire; the soonest are listed above)"
 		)
@@ -128,6 +129,49 @@ class YourRoutesBlockTest {
 			.isEqualTo((30 downTo 31 - routeLines.size).map { "- R$it" })
 		// The 30 running trains overflow their own list at this factor too; this test pins the routes' cut.
 		assertThat(cuts.cutParts).contains(PromptPart.YOUR_ROUTES)
+	}
+
+	@Test
+	fun `a cut block stays within the YOUR_ROUTES budget with its header counted`() {
+		val budget = PromptBudget(ToolSurface.V2, tokenFactor = CUT_FACTOR)
+
+		val (block, cuts) = renderBlock(runningObservation(30), budget)
+
+		assertThat(cuts.cutParts).contains(PromptPart.YOUR_ROUTES)
+		assertThat(block.lines().count { it.startsWith("- R") } > 0, name = "some route lines are kept").isTrue()
+		assertThat(budget.tokensOf(block), name = "block tokens")
+			.isLessThanOrEqualTo(budget.budgetOf(PromptPart.YOUR_ROUTES))
+	}
+
+	@Test
+	fun `an uncut block stays within the YOUR_ROUTES budget`() {
+		val budget = PromptBudget(ToolSurface.V2)
+
+		val (block, cuts) = renderBlock(observation(), budget)
+
+		assertThat(cuts.cutParts).isEmpty()
+		assertThat(budget.tokensOf(block), name = "block tokens")
+			.isLessThanOrEqualTo(budget.budgetOf(PromptPart.YOUR_ROUTES))
+	}
+
+	@Test
+	fun `route lines that fit alone are cut when the header takes the block over its budget`() {
+		val running = runningObservation(10)
+		val (whole, _) = renderBlock(running, PromptBudget(ToolSurface.V2))
+		val routeLines = whole.lines().filter { it.startsWith("- R") }
+		// A factor at which the route lines alone take just under the budget, so the header cannot fit beside them.
+		val factor =
+			(PromptBudget.budgetOf(ToolSurface.V2, PromptPart.YOUR_ROUTES) - 1.0) /
+				PromptTokenEstimate.of(routeLines.joinToString("\n"))
+		val budget = PromptBudget(ToolSurface.V2, tokenFactor = factor)
+		assertThat(budget.tokensOf(routeLines.joinToString("\n")), name = "route lines alone")
+			.isLessThanOrEqualTo(budget.budgetOf(PromptPart.YOUR_ROUTES))
+
+		val (block, cuts) = renderBlock(running, budget)
+
+		assertThat(cuts.cutParts).contains(PromptPart.YOUR_ROUTES)
+		assertThat(budget.tokensOf(block), name = "block tokens")
+			.isLessThanOrEqualTo(budget.budgetOf(PromptPart.YOUR_ROUTES))
 	}
 
 	@Test
@@ -213,5 +257,35 @@ class YourRoutesBlockTest {
 				"tool calls.\n"
 		)
 		assertThat(cuts.cutParts).isEmpty()
+	}
+
+	/** [count] routes, route Rn of the running train n expiring (31 - n) s from now; no route is an orphan's. */
+	private fun runningObservation(count: Int) =
+		observation(
+			routes =
+				(1..count).map {
+					route("R$it", "Train $it", "S$it", "S${it + 1}", "s-$it", false, 90.0, 0, SIM_TIME + 31 - it)
+				}
+		).let { base ->
+			base.copy(
+				snapshot =
+					base.snapshot.copy(
+						trainPositions = (1..count).map { TrainPositionReading("Train $it", 0.0, 0.0, 0.0, null) }
+					)
+			)
+		}
+
+	/** The YOUR ROUTES block alone, rendered for [observation] within [budget], with the cuts it recorded. */
+	private fun renderBlock(
+		observation: DispatchObservation,
+		budget: PromptBudget
+	): Pair<String, CyclePromptCuts> {
+		val cuts = CyclePromptCuts()
+		return YourRoutesBlock(LEAD_SIM_SECONDS).render(observation, budget, cuts) to cuts
+	}
+
+	private companion object {
+		/** A factor that leaves room for the header and a few route lines only. */
+		const val CUT_FACTOR: Double = 4.0
 	}
 }
