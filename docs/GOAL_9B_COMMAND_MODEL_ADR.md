@@ -130,8 +130,8 @@ queue, the translator, the held SEMI_AUTO row, the planning snapshot and the rou
   thread. That is all it does.
 - Inline arms (`:fast-sim`, `*Sync`, the rule-based arm, the CI twins) use no hand-off and no high-level queue.
   They call the translator directly on the simulation thread, so `:fast-sim` needs only `:core`.
-- A SEMI_AUTO row waits **already translated**, in a `:core` holder next to `SemiAutoApprovalGateway`
-  (`sim/`, commonMain). It does not wait in the high-level hand-off. Approval moves the held low-level batch into
+- A SEMI_AUTO row waits **already translated**, in the `:core` holder `SemiAutoRowHolder`
+  (package `command`, commonMain). It does not wait in the high-level hand-off. Approval moves the held low-level batch into
   the low-level queue.
 - *Amendment (Issue #1619, kotlin-tech-lead and traffic-simulation-expert rulings, 2026-12-16):* the holder is
   `SemiAutoRowHolder` in package `command` (`:core` commonMain), in its own file next to `LowLevelCommandQueue`, not
@@ -1203,7 +1203,7 @@ questions. Each such case is marked.
      the approach-lock deferral window.
 3. **Modes.**
    - AUTO is the only mode that can give a clean run.
-   - SEMI_AUTO: an LLM command is translated when it is posted (stamp N) and waits, already translated, as a non-modal row in a `:core` holder next to `SemiAutoApprovalGateway`, not in the high-level hand-off. Approval moves it to the low-level queue. It is subject to K (#1474 §4).
+   - SEMI_AUTO: an LLM command is translated when it is posted (stamp N) and waits, already translated, as a non-modal row in the `:core` holder `SemiAutoRowHolder`, not in the high-level hand-off. Approval moves it to the low-level queue. It is subject to K (#1474 §4).
    - MANUAL: author OPERATOR; never a clean run.
 4. **Author set:** `LLM, OPERATOR, RULE_BASED, EXPIRY, ORPHAN_SWEEP, EMERGENCY_SYSTEM, WATCHDOG, SAFETY_NET,
    RULE_FALLBACK, TIMEOUT_NOOP`.

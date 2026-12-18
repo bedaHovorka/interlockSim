@@ -103,8 +103,9 @@ data class SemiAutoRowsDue(
  *   [MAX_SETTLED_ROWS] are kept, so they never pile up in the dock. A waiting row is never dropped.
  *
  * K counts control steps (drains), never wall time: a GUI pause stops the drains, so it freezes a row's age.
- * Listeners ([addListener]) are called after each change on the thread that made it; a GUI listener hands over to
- * the EDT with `invokeLater`, never `invokeAndWait`.
+ * Listeners ([addListener]) are called after each change on the thread that made it, on the routing thread under
+ * the inbox lock, so they must not block or take locks; a GUI listener hands over to the EDT with `invokeLater`,
+ * never `invokeAndWait`.
  *
  * Replaces the modal `SemiAutoApprovalGateway` (Issue #806), whose approver blocked the simulation thread.
  *
@@ -318,7 +319,11 @@ class SemiAutoRowHolder(
 	/** The number of rows waiting for the operator. */
 	fun waitingRows(): Int = synchronized(lock) { entries.values.count { it.state == SemiAutoRowState.WAITING } }
 
-	/** Adds [listener], called after each change on the thread that made it. */
+	/**
+	 * Adds [listener], called after each change on the thread that made it. On the routing thread that is under the
+	 * hand-off inbox's lock (a row is held inside its settle), so a listener must not block or take locks: hand over
+	 * with `invokeLater`, as the GUI does.
+	 */
 	fun addListener(listener: () -> Unit) {
 		synchronized(lock) { listeners += listener }
 	}

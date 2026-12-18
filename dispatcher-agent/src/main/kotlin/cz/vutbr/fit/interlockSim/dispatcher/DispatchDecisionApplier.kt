@@ -609,7 +609,9 @@ class DispatchDecisionApplier(
 	 * wired, an actuating decision that is not the operator's own is translated now (O = N = D) and held. A decision
 	 * the translator refuses, or one that gives an emergency command (ruling E: the emergency channel never waits for
 	 * approval), is not held and takes the per-decision path. A decision with no command form has no row; it is
-	 * dropped with a warning.
+	 * dropped with a WARN only, accepted as is: no production producer emits one (`SetSignalAspect` and
+	 * `SetSwitchPosition`, see the routing thread's `translateOne`), so nothing reaches the operator or the run
+	 * record for it.
 	 */
 	private fun holdsRow(
 		decision: DispatchDecision,
