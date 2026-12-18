@@ -423,7 +423,9 @@ class RunFatalRecordTest : KoinTestBase() {
 	private fun multiTrainLoop(endTime: String): DefaultSimulationContext {
 		val example = ExampleNames.MULTI_TRAIN_LOOP
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example])
-		return factory(get<SimulationContextFactory>(), arrayOf("example", example, endTime)) as DefaultSimulationContext
+		// Tracked: a sim run leaves its context open (the caller owns it), so the test closes it (Issue #1625 review).
+		return (factory(get<SimulationContextFactory>(), arrayOf("example", example, endTime)) as DefaultSimulationContext)
+			.tracked()
 	}
 
 	private fun DefaultSimulationContext.inRunsRoot(
