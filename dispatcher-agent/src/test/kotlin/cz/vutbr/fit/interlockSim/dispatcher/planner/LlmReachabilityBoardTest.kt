@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import org.junit.jupiter.api.DisplayName
@@ -73,5 +74,29 @@ class LlmReachabilityBoardTest {
 
 		assertThat(board.latest.outages).isEqualTo(2)
 		assertThat(board.latest.unreachableSince).isEqualTo(40.0)
+	}
+
+	@Test
+	fun `each outage keeps its own start time, in order`() {
+		board.onCycle(SilentCycleCause.TRANSPORT, 20.0, gotReply = false)
+		board.onCycle(null, 30.0, gotReply = true)
+		board.onCycle(SilentCycleCause.TRANSPORT, 40.0, gotReply = false)
+
+		assertThat(board.latest.outageStarts).containsExactly(20.0, 40.0)
+		assertThat(board.latest.lastOutageSince).isEqualTo(40.0)
+	}
+
+	@Test
+	fun `the kept start times are bounded to the latest ones while the count goes on`() {
+		val total = LlmReachability.MAX_KEPT_OUTAGE_STARTS + 3
+		repeat(total) { index ->
+			board.onCycle(SilentCycleCause.TRANSPORT, index * 10.0, gotReply = false)
+			board.onCycle(null, index * 10.0 + 5.0, gotReply = true)
+		}
+
+		assertThat(board.latest.outages).isEqualTo(total)
+		assertThat(board.latest.outageStarts.size).isEqualTo(LlmReachability.MAX_KEPT_OUTAGE_STARTS)
+		assertThat(board.latest.outageStarts.first()).isEqualTo(30.0)
+		assertThat(board.latest.lastOutageSince).isEqualTo((total - 1) * 10.0)
 	}
 }

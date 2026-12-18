@@ -90,11 +90,13 @@ internal class DispatcherDockRefresher(
 	private fun refresh() {
 		panel.refreshDockLines()
 		val latest = reachabilityBoard?.latest ?: return
-		// One Warnings entry per outage, also for an outage that began and ended between two refreshes.
-		val since = latest.lastOutageSince ?: return
+		// One Warnings entry per outage, each with its own T, also for outages that began (and ended) between two
+		// refreshes. An outage whose T the board no longer keeps (far more than its bound between two refreshes) is
+		// counted but not listed.
+		val firstKept = latest.outages - latest.outageStarts.size
 		while (listedOutages < latest.outages) {
+			latest.outageStarts.getOrNull(listedOutages - firstKept)?.let(onUnreachable)
 			listedOutages++
-			onUnreachable(since)
 		}
 	}
 

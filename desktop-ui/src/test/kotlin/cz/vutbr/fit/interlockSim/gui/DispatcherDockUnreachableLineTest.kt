@@ -103,6 +103,27 @@ class DispatcherDockUnreachableLineTest : KoinTestBase() {
 	}
 
 	@Test
+	fun `several outages between two refreshes each list their own T`() {
+		val context = llmContext()
+		val board = context.scope.get<CycleHistory>().reachabilityBoard
+		val entries = mutableListOf<Double>()
+		onEdt {
+			val refresher = DispatcherDockRefresher(DispatcherControlPanel(), onUnreachable = { entries += it })
+			refresher.start(context)
+
+			board.onCycle(SilentCycleCause.TRANSPORT, 20.0, gotReply = false)
+			board.onCycle(null, 30.0, gotReply = true)
+			board.onCycle(SilentCycleCause.TRANSPORT, 40.0, gotReply = false)
+			board.onCycle(null, 50.0, gotReply = true)
+			board.onCycle(SilentCycleCause.TRANSPORT, 60.0, gotReply = false)
+			refresher.refreshNow()
+			refresher.stop()
+		}
+
+		assertThat(entries, name = "one entry per outage, each with its T").containsExactly(20.0, 40.0, 60.0)
+	}
+
+	@Test
 	fun `the Warnings entry is one WARNING notice and opens no dialog`() {
 		val notices = mutableListOf<CollisionWarning.RunNotice>()
 		onEdt {

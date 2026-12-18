@@ -14,16 +14,28 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *
  * @property unreachableSince the simulated time of the cycle that turned the line on; `null` while Ollama is reachable
  * @property outages how many times the line turned on in this run; the dock lists one Warnings entry per outage
- * @property lastOutageSince the T of the last outage, kept after the line turned off; `null` before the first one
+ * @property outageStarts the T of each outage in order, kept after the line turned off: the latest
+ *   [MAX_KEPT_OUTAGE_STARTS] of them, so the start of outage `i` (counted from 0) is at index
+ *   `i - (outages - outageStarts.size)` while that is not negative
  */
 data class LlmReachability(
 	val unreachableSince: Double?,
 	val outages: Int,
-	val lastOutageSince: Double? = unreachableSince
+	val outageStarts: List<Double> = listOfNotNull(unreachableSince)
 ) {
+	/** The T of the last outage; `null` before the first one. */
+	val lastOutageSince: Double?
+		get() = outageStarts.lastOrNull()
+
 	companion object {
 		/** Reachable, no outage yet: the state of a run before its first cycle. */
 		val REACHABLE: LlmReachability = LlmReachability(unreachableSince = null, outages = 0)
+
+		/**
+		 * How many outage start times one value keeps. The dock reads the board twice a second, so it never falls
+		 * this far behind; the bound only keeps a long flapping run's value small.
+		 */
+		const val MAX_KEPT_OUTAGE_STARTS: Int = 64
 	}
 }
 
@@ -65,7 +77,11 @@ class LlmReachabilityBoard {
 					if (current.unreachableSince != null) {
 						current
 					} else {
-						LlmReachability(simTime, current.outages + 1, lastOutageSince = simTime)
+						LlmReachability(
+							simTime,
+							current.outages + 1,
+							(current.outageStarts + simTime).takeLast(LlmReachability.MAX_KEPT_OUTAGE_STARTS)
+						)
 					}
 				gotReply && current.unreachableSince != null -> current.copy(unreachableSince = null)
 				else -> current
