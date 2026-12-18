@@ -308,6 +308,7 @@ class Frame internal constructor(
 				runOnEdt {
 					when (state) {
 						SimulationController.SimulationStatus.RUNNING -> {
+							showStartAgain(enabled = false)
 							toolBar.showSimulationControls()
 							controlPanel.updateStatus(ControlPanel.SimulationStatus.RUNNING)
 							controlPanel.setStopEnabled(true)
@@ -350,6 +351,8 @@ class Frame internal constructor(
 							runWiring.finishRun(runEndCause, processFailure, stalledAt)?.let { endedCause ->
 								statusBar.setStarvedIndicator(endedCause == RunEndCause.STARVED)
 							}
+							// Issue #1585 (ruling F4): a stopped run with a kept recipe can be started again.
+							showStartAgain(freshContexts.canStartAgain(currentSimulationContext, running = false))
 						}
 					}
 				}
@@ -622,6 +625,13 @@ class Frame internal constructor(
 		if (previousSimulationContext !== null && previousSimulationContext !== context) {
 			previousSimulationContext.close()
 		}
+		// Issue #1585 (ruling F4): a newly shown context has not run; Start again waits for its stopped run.
+		showStartAgain(freshContexts.canStartAgain(currentSimulationContext, running = false))
+	}
+
+	/** Enables or disables Simulation → "Start again" (Issue #1585, ruling F4). EDT only. */
+	private fun showStartAgain(enabled: Boolean) {
+		(jMenuBar as? MenuBar)?.startAgainEnabled = enabled
 	}
 
 	// ── The ControlPanel clock; [SimulationClock] owns the details ────────────
@@ -651,6 +661,51 @@ class Frame internal constructor(
 
 	/** The context each Start runs (Issue #1585, owner ruling R43): a fresh one after Stop. EDT only. */
 	private val freshContexts = FreshContextPerStart()
+
+	/** The run name of the last Start, which Start again keeps (Issue #1585, ruling F4). EDT only. */
+	private var lastRunName: String? = null
+
+	/** The simulation context the frame shows, `null` in editing mode. EDT only. */
+	internal val shownSimulationContext: SimulationContext? get() = currentSimulationContext
+
+	/** Reports a Start whose fresh context could not be built (#1585 review): an error dialog; a test replaces it. */
+	internal var showStartFailure: (Throwable) -> Unit = { failure -> showSimulationStartFailedDialog(this, failure) }
+
+	/**
+	 * Simulation → "Start again" (Issue #1585, ruling F4): after a stopped run that kept a recipe, builds a fresh
+	 * context from the kept recipe (owner ruling R43) off the EDT ([StartAgainBuild]), then shows it and calls
+	 * [startSimulation] with the last run name and the kept recipe. A recipe that throws leaves the shown context and
+	 * is reported ([showStartFailure]); a build that finds the frame changed meanwhile (another context shown, a run
+	 * running) is closed unused. A no-op without a stopped run with a kept recipe. **Must be called from EDT.**
+	 */
+	fun startAgain() {
+		require(SwingUtilities.isEventDispatchThread()) { "startAgain must be called from EDT" }
+		val running = simulationController.runner?.isRunning() == true
+		val shown = currentSimulationContext
+		val kept = freshContexts.keptRecipe()
+		if (kept == null || !freshContexts.canStartAgain(shown, running)) {
+			logger.warn { "Start again ignored: no stopped run with a kept recipe" }
+			return
+		}
+		val runName = lastRunName
+		StartAgainBuild.execute(
+			kept,
+			onBuilt = { built ->
+				if (currentSimulationContext !== shown || simulationController.runner?.isRunning() == true) {
+					logger.warn { "Start again dropped its fresh context: the frame changed while it was built" }
+					built.close()
+				} else {
+					// An unstarted context is a first Start for FreshContextPerStart: it runs and keeps this recipe.
+					setContext(built)
+					startSimulation(runName, kept)
+				}
+			},
+			onFailure = { failure ->
+				logger.error(failure) { "Start again could not build a fresh context; the shown context stays" }
+				showStartFailure(failure)
+			}
+		)
+	}
 
 	/**
 	 * Launch the simulation on a background thread via [SimulationController] (Issue #189).
@@ -691,8 +746,17 @@ class Frame internal constructor(
 				return
 			}
 		// Issue #1585 (R43): a context runs once; a Start after Stop shows and runs a fresh one.
-		val context = freshContexts.contextForStart(shown, recipe)
+		val context =
+			try {
+				freshContexts.contextForStart(shown, recipe)
+			} catch (e: Exception) {
+				// A throwing recipe leaves the shown context as it was (#1585 review).
+				logger.error(e) { "Start could not build a fresh context; the shown context stays" }
+				showStartFailure(e)
+				return
+			}
 		if (context !== shown) setContext(context)
+		lastRunName = runName
 		runWiring.stageRunName(runName)
 
 		// Register collision warning listener BEFORE context.run() is called (Issue #616).

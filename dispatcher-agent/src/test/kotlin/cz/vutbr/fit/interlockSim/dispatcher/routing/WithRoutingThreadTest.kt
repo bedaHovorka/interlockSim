@@ -5,7 +5,7 @@
  *
  * Railway Interlocking Simulator - Test Suite
  *
- * Goal 9B (#1481): the run bracket of the routing thread gives every run fresh routing state.
+ * Goal 9B (#1481, #1585): the run bracket of the routing thread; a pipeline runs once.
  */
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
@@ -15,7 +15,7 @@ import assertk.assertions.containsExactly
 import assertk.assertions.hasMessage
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
-import assertk.assertions.isNotSameInstanceAs
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
@@ -30,47 +30,43 @@ import org.junit.jupiter.api.Test
 
 /**
  * [withRoutingThread], the production bracket of the driver loop (Issue #1481, fix round 1): the routing thread
- * starts before the run's first cycle and stops after its last, once per run, and the wrapped action can run
- * again on the same pipeline (a GUI Stop and Start of an LLM example on the same context) with a working routing
- * thread and nothing of the run before.
+ * starts before the run's first cycle and stops after its last. Since Issue #1585 (owner ruling R43) a pipeline runs
+ * once, as its context does: a second run of the same pipeline throws, and a Start after Stop gets a fresh context
+ * with a fresh pipeline. The multi-run cases of #1481 are converted to that rule, not deleted.
  */
 class WithRoutingThreadTest {
 	@Test
-	fun `the same wrapped action runs twice on one pipeline and the second run carries nothing of the first`() {
-		RoutingHarness().use { harness ->
+	fun `the wrapped action runs once per pipeline and a second run of the same pipeline throws`() {
+		RoutingHarness(startPipeline = false).use { harness ->
 			val pipeline = harness.pipeline
-			var run = 0
 			val action =
 				withRoutingThread(pipeline) {
-					run++
-					assertThat(pipeline.routingThread.isAlive, name = "routing thread alive in run $run").isTrue()
-					harness.handOver("T$run")
-					check(harness.awaitPosted()) { "run $run: nothing posted" }
+					assertThat(pipeline.routingThread.isAlive, name = "routing thread alive in the run").isTrue()
+					harness.handOver("T1")
+					check(harness.awaitPosted()) { "nothing posted" }
 					harness.step()
-					// A batch routed after the run's last drain: it must never commit in the next run.
-					harness.handOver("LEFTOVER$run")
-					check(harness.awaitPosted()) { "run $run: leftover not posted" }
+					// A batch routed after the run's last drain: it must never commit.
+					harness.handOver("LEFTOVER")
+					check(harness.awaitPosted()) { "leftover not posted" }
 				}
 
 			runBlocking { action() }
-			assertThat(pipeline.routingThread.isAlive, name = "routing thread after run 1").isFalse()
 			val firstRun = pipeline.current
-			val firstRunStamps = pipeline.stamps.stamps()
-			runBlocking { action() }
+			val stamps = pipeline.stamps.stamps()
 
-			assertThat(harness.admitted, name = "admitted over both runs").containsExactly("T1", "T2")
-			assertThat(pipeline.current, name = "second run's state").isNotSameInstanceAs(firstRun)
-			assertThat(firstRunStamps.map { it.cycleId }, name = "run 1 cycle ids").containsExactly(1L)
-			val secondRunStamps = pipeline.stamps.stamps()
-			assertThat(secondRunStamps.map { it.cycleId }, name = "run 2 cycle ids, counted afresh").containsExactly(1L)
-			assertThat(secondRunStamps.map { it.seq }, name = "run 2 seq, counted afresh").containsExactly(0L)
-			assertThat(pipeline.routingThread.isAlive, name = "routing thread after run 2").isFalse()
+			assertFailure { runBlocking { action() } }.isInstanceOf(IllegalStateException::class)
+			harness.step()
+			assertThat(harness.admitted, name = "admitted").containsExactly("T1")
+			assertThat(pipeline.current, name = "the pipeline's one run").isSameInstanceAs(firstRun)
+			assertThat(stamps.map { it.cycleId }, name = "cycle ids").containsExactly(1L)
+			assertThat(pipeline.stamps.stamps(), name = "stamps after the refused second run").isEqualTo(stamps)
+			assertThat(pipeline.routingThread.isAlive, name = "routing thread after the run").isFalse()
 		}
 	}
 
 	@Test
-	fun `a control step between the end of a run and the next start drains reports and stamps nothing`() {
-		RoutingHarness().use { harness ->
+	fun `a control step after the end of the run drains reports and stamps nothing`() {
+		RoutingHarness(startPipeline = false).use { harness ->
 			val pipeline = harness.pipeline
 			val action =
 				withRoutingThread(pipeline) {
@@ -102,7 +98,7 @@ class WithRoutingThreadTest {
 
 	@Test
 	fun `a run whose action throws still stops its routing thread`() {
-		RoutingHarness().use { harness ->
+		RoutingHarness(startPipeline = false).use { harness ->
 			val pipeline = harness.pipeline
 			val action = withRoutingThread(pipeline) { error("driver failure") }
 
@@ -120,14 +116,16 @@ class WithRoutingThreadTest {
 	}
 
 	@Test
-	fun `a new run starts with an empty hand-off`() {
+	fun `a hand-off whose run ended hands nothing over and opens no second run`() {
 		val handOff = RoutingHandOff()
-		handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "")
 		handOff.openRun()
+		handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "")
+		handOff.endRun()
 
 		val batch = handOff.handOverCycle(0L, emptyList(), ActionAuthor.LLM, "")
 
-		assertThat(batch, name = "an earlier run's collected emission is not handed over").isNull()
+		assertThat(batch, name = "the ended run's collected emission is not handed over").isNull()
 		assertThat(handOff.pendingBatches()).isEqualTo(0)
+		assertFailure { handOff.openRun() }.isInstanceOf(IllegalStateException::class)
 	}
 }

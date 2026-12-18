@@ -60,6 +60,48 @@ import java.util.concurrent.TimeUnit
 @DisplayName("AgentDriverLoop — a failing cycle must never kill the driver silently")
 class AgentDriverLoopTest {
 	@Test
+	@DisplayName("the consecutive-failure bound is reported once, with the last failure (#1585, closing #1574)")
+	fun reportsTheFailureBoundOnce() {
+		val reports = mutableListOf<Throwable>()
+		var cycles = 0
+		val loop =
+			AgentDriverLoop(
+				isActive = { true },
+				runCycle = { throw IllegalStateException("cycle ${++cycles} failed") },
+				onFailureBound = { reports += it }
+			)
+
+		runBlocking { loop.run() }
+
+		assertThat(loop.stoppedByFailures, "stoppedByFailures").isTrue()
+		assertThat(cycles, "cycles run").isEqualTo(DispatcherRuntime.FAILURE_BOUND)
+		assertThat(reports.size, "bound reports").isEqualTo(1)
+		assertThat(reports.single().message, "reported failure").isEqualTo("cycle ${DispatcherRuntime.FAILURE_BOUND} failed")
+	}
+
+	@Test
+	@DisplayName("intermittent failures never report the failure bound (#1585)")
+	fun intermittentFailuresNeverReportTheBound() {
+		val reports = mutableListOf<Throwable>()
+		var cycles = 0
+		val loop =
+			AgentDriverLoop(
+				isActive = { cycles < 3 * DispatcherRuntime.FAILURE_BOUND },
+				runCycle = {
+					cycles++
+					if (cycles % DispatcherRuntime.FAILURE_BOUND != 0) throw IllegalStateException("cycle $cycles")
+					true
+				},
+				onFailureBound = { reports += it }
+			)
+
+		runBlocking { loop.run() }
+
+		assertThat(loop.stoppedByFailures, "stoppedByFailures").isFalse()
+		assertThat(reports.size, "bound reports").isEqualTo(0)
+	}
+
+	@Test
 	@DisplayName("runs cycles until the loop is no longer active")
 	fun runsUntilInactive() {
 		var cycles = 0

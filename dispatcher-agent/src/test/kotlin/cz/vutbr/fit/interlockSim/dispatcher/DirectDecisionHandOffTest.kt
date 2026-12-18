@@ -13,11 +13,16 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import io.mockk.every
+import io.mockk.spyk
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 
 /**
  * [DirectDecisionHandOff] (Issue #1483): the hand-over of the rule-based arms that replaced the
@@ -54,6 +59,39 @@ class DirectDecisionHandOffTest {
 		assertThat(handOff.drain()).isEmpty()
 	}
 
+	/**
+	 * kotlin-tech-lead Phase 4 F3: the run's end and a post are atomic against each other, as in `RoutingHandOff`. An
+	 * end that arrives while a post is registering waits for that post, so no post is accepted after the run ended;
+	 * the post that started first is accepted and drained, and the next one is refused and counted.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	fun `an end that arrives during a post waits for it, and the next post is refused and counted`() {
+		lateinit var handOff: DirectDecisionHandOff
+		var endFinishedDuringThePost: Boolean? = null
+		val correlationMap =
+			spyk(CommandCorrelationMap()) {
+				every { register(any(), any(), any()) } answers {
+					val ender = Thread { handOff.endRun() }.apply { start() }
+					ender.join(END_WAIT_MILLIS)
+					endFinishedDuringThePost = !ender.isAlive
+					callOriginal()
+				}
+			}
+		handOff = DirectDecisionHandOff(correlationMap)
+		val first = DispatchDecision.ApproveTrain("T1")
+
+		assertThat(handOff.postAll(listOf(first), ActionAuthor.RULE_BASED, "rule"), name = "first post").isTrue()
+
+		assertThat(endFinishedDuringThePost, name = "the end finished while the post was registering").isEqualTo(false)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		while (!handOff.isRunEnded && System.nanoTime() < deadline) Thread.sleep(1)
+		assertThat(handOff.isRunEnded, name = "the run ended after the post").isTrue()
+		assertThat(handOff.drain()).containsExactly(first)
+		assertThat(handOff.postAll(listOf(first), ActionAuthor.RULE_BASED, "rule"), name = "later post").isFalse()
+		assertThat(handOff.refusedPosts).isEqualTo(1L)
+	}
+
 	@Test
 	fun `without a correlation map the hand-over still accepts and drains`() {
 		val handOff = DirectDecisionHandOff()
@@ -62,5 +100,10 @@ class DirectDecisionHandOffTest {
 		assertThat(handOff.postAll(listOf(decision), ActionAuthor.RULE_BASED, "rule")).isTrue()
 
 		assertThat(handOff.drain()).containsExactly(decision)
+	}
+
+	private companion object {
+		/** How long the post waits for the end inside its registration: the end must not finish in it. */
+		const val END_WAIT_MILLIS = 200L
 	}
 }
