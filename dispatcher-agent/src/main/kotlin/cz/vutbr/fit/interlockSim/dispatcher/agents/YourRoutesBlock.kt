@@ -40,8 +40,9 @@ import kotlin.math.floor
  * - **EXPIRES SOON:** `expires_in_s` is at most [warningLeadSimSeconds], the model profile's warning lead time in
  *   simulated seconds (#1587; never a constant here). `null` (a profile without one) flags nothing.
  *
- * The block is cut to the [PromptPart.YOUR_ROUTES] budget by [PromptBudget.fitLines] and recorded on the cycle's
- * [CyclePromptCuts]. No live route renders nothing. V1 never renders it: its cycle message stays byte-equal.
+ * The block, header included, is cut to the [PromptPart.YOUR_ROUTES] budget by [PromptBudget.fitLines] and recorded
+ * on the cycle's [CyclePromptCuts]. The header counts in that budget, not in [PromptPart.CYCLE_FRAME] as the history
+ * block's header does: it is too big for V2's 250-token frame budget. No live route renders nothing. V1 never renders it: its cycle message stays byte-equal.
  *
  * @property warningLeadSimSeconds The model profile's warning lead time, simulated seconds, or `null`.
  * @property extraDeadline The orphan sweeper's deadline of an owner's holding (`OrphanReservationSweeper.deadlineOf`),
@@ -75,9 +76,11 @@ class YourRoutesBlock(
 				compareBy<RouteReading>({ expiresInByOwner[it.trainId] ?: Long.MAX_VALUE }, { routeNumber(it.routeId) })
 			)
 		val fitted =
-			budget.fitLines(PromptPart.YOUR_ROUTES, ordered.map { line(it, expiresInByOwner[it.trainId], observation) }) {
-				"… $it more routes not shown (they still expire; the soonest are listed above)"
-			}
+			budget.fitLines(
+				PromptPart.YOUR_ROUTES,
+				ordered.map { line(it, expiresInByOwner[it.trainId], observation) },
+				header = HEADER
+			) { "… $it more routes not shown (they still expire; the soonest are listed above)" }
 		if (fitted.cut) cuts?.record(PromptPart.YOUR_ROUTES)
 		return buildString {
 			appendLine(HEADER)

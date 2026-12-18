@@ -122,6 +122,23 @@ class PromptBudgetTest {
 	}
 
 	@Test
+	fun `a header is measured with the lines, whole and cut, and is not returned`() {
+		val budget = PromptBudget(ToolSurface.V2)
+		val limit = PromptBudget.budgetOf(ToolSurface.V2, PromptPart.YOUR_ROUTES)
+		// Four estimated tokens per line: the lines alone take the whole budget, so any header takes them over.
+		val lines = (1..limit / 4).map { "- Route #${it % 10}" }
+		val header = "YOUR ROUTES:"
+		assertThat(budget.tokensOf(lines.joinToString("\n"))).isEqualTo(limit)
+
+		val fitted = budget.fitLines(PromptPart.YOUR_ROUTES, lines, header = header) { "… $it more routes not shown" }
+
+		assertThat(fitted.cut).isTrue()
+		assertThat(fitted.lines.first()).isEqualTo(lines.first())
+		val rendered = (listOf(header) + fitted.lines).joinToString("\n")
+		assertThat(budget.tokensOf(rendered) <= limit, name = "header and kept lines within the budget").isTrue()
+	}
+
+	@Test
 	fun `a profile whose num_ctx cannot hold the budgets and num_predict does not load`() {
 		val text =
 			"""
