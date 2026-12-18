@@ -218,8 +218,11 @@ fun interface ApproachLockedPathRelease {
 	 * at the grant, so freeing it again does not revive the cancel), or a deferred block the train has entered, voids
 	 * it; a re-issued cancel of a pending one keeps the first entry, unless a grant superseded it (then it replaces it).
 	 *
-	 * @return `true` when a new entry was made; `false` when the train holds nothing or an entry is already pending.
-	 *   The default remembers nothing.
+	 * The entry waits only for the blocks the train has not entered; the occupied head the release keeps leaves with
+	 * the train, so a train that keeps nothing else registers nothing.
+	 *
+	 * @return `true` when a new entry was made; `false` when the train holds no block it has not entered, or an entry
+	 *   is already pending. The default remembers nothing.
 	 * @since Issue #1664
 	 */
 	fun rememberDeferredTrainCancel(

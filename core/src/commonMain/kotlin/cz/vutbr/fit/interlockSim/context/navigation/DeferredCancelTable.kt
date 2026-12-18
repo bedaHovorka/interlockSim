@@ -106,11 +106,15 @@ internal class DeferredCancelTable(
 	/** Whether a cancel of [trainId] is pending. */
 	fun isPending(trainId: String): Boolean = trainId in pending
 
-	/** See [ApproachLockedPathRelease.rememberDeferredTrainCancel]. */
+	/**
+	 * See [ApproachLockedPathRelease.rememberDeferredTrainCancel]. The entry waits only for the blocks the train has
+	 * not entered: the occupied head (and the protection the release keeps for it) is never what the cancel defers,
+	 * and leaves with the train. A train that keeps nothing but its occupied head registers nothing.
+	 */
 	fun rememberTrainCancel(
 		trainId: String,
 		author: ActionAuthor?
-	): Boolean = remember(trainId, null, registry.getBlocks(trainId), author)
+	): Boolean = remember(trainId, null, registry.getBlocks(trainId).filterNot(::isTrainOnBlock), author)
 
 	/** See [ApproachLockedPathRelease.rememberDeferredRouteCancel]. */
 	fun rememberRouteCancel(
@@ -214,7 +218,9 @@ internal class DeferredCancelTable(
 		}
 		val routes = registry.heldRoutes().filter { it.trainId == trainId }
 		val replacement = routes.firstOrNull { it.id in entry.replacements }
-		if (kept.any(::isTrainOnBlock) || routes.any { route -> route.entered && route.blocks.any { it in kept } }) {
+		// A by-train entry holds only unentered blocks, so for it the train's own entered route says nothing.
+		val routeEntered = entry.routeId != null && routes.any { it.entered && it.blocks.any(kept::contains) }
+		if (kept.any(::isTrainOnBlock) || routeEntered) {
 			void(entry, "the train has entered a deferred block")
 			return
 		}
@@ -226,7 +232,8 @@ internal class DeferredCancelTable(
 				logger.warn(e) { "deferred cancel of ${entry.label}: the completing release failed; retried next call" }
 				return
 			}
-		if (release.refused || release.deferred.isNotEmpty()) return
+		// Done once none of the entry's blocks is kept any more; the occupied head a by-train release keeps is not one.
+		if (release.refused || release.deferred.any { it in entry.blocks }) return
 		pending.remove(trainId)
 		val now = currentSimulationTime()
 		completed += CompletedDeferredCancel(trainId, entry.routeId, entry.author, entry.deferredAt, now, release.released)

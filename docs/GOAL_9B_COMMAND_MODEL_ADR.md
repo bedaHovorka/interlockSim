@@ -952,8 +952,9 @@ deferred dispatcher cancel by itself, the time release (*časové rušení záv�
 `NetworkCommandExecutor` registers a deferred `ReleaseTrainRoutes`, `ReleaseRoute` or `EmergencyCancel` with its
 author (`NetworkActuatorPort.registerDeferredTrainCancel` / `registerDeferredRouteCancel`, the single caller pinned by
 `DeferredCancelRegistrationArchitectureTest`), and `DeferredCancelTable.complete` runs the same detailed release again
-at the start of every expiry call, before C1 and skipping the requester. It completes once the booking window has
-ended and no train is in approach, keeps the original author (C7), is not counted (no `ReservationExpired`) and emits
+at the start of every expiry call, before C1 and skipping the requester. A by-train cancel waits only for the blocks
+the train has not entered; its occupied head stays held and leaves with the train. It completes once the booking
+window has ended and no train is in approach, keeps the original author (C7), is not counted (no `ReservationExpired`) and emits
 `BlockReleased`; `completedDeferredCancels` records it. A route granted to the train after the deferral, or a deferred
 block the train has entered, voids the pending cancel (INFO line); the grant is recorded when it happens
 (`DeferredCancelTable.onGrant`), and a cancel re-issued after it replaces the superseded entry. A refused completion

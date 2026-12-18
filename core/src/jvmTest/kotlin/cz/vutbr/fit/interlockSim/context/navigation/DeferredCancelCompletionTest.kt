@@ -282,6 +282,51 @@ class DeferredCancelCompletionTest : PathReservationServiceTestBase() {
 	}
 
 	@Test
+	fun `a by-train cancel of a train standing on its head frees the approach-locked block and keeps the head`() {
+		// train1 stands on k1 and holds s1 -> s3 with s1 at proceed, so the block behind s1 is approach-locked. The
+		// cancel by train keeps the occupied head and the approach-locked block; the kernel waits only for the
+		// unentered one and frees it after the window -- no re-issue, no counted expiry. The head stays held.
+		val head = reserveR1()
+		assertReservationSuccess(service.reservePath(TRAIN, findSemaphoreByName("s1"), findSemaphoreByName("s3")))
+		val ahead = registry.getBlocks(TRAIN) - head
+		val deferred = mutableListOf<List<DynamicTrackBlock>>()
+		val expired = mutableListOf<Int>()
+
+		simulate {
+			head.enter(FakeTrackOccupant(TRAIN))
+			deferred += cancelByTrain().deferred
+			hold(PAST_WINDOW + WINDOW_PROBE)
+			expired += service.expireStaleReservations()
+		}
+
+		assertThat(deferred.single().any { it in ahead }, "an approach-locked block ahead is kept").isTrue()
+		assertThat(expired, "counted expiries").containsExactly(0)
+		assertThat(registry.getBlocks(TRAIN), "only the occupied head stays held").containsExactly(head)
+		assertThat(ahead.none { registry.getOwner(it) != null }, "every block ahead is freed").isTrue()
+		assertThat(service.completedDeferredCancels().single().routeId, "a by-train cancel").isNull()
+		assertThat(defaultService.expiry.wholeHoldingExpiryActs, "C1 acts").isEqualTo(0)
+		assertThat(isPending()).isFalse()
+	}
+
+	@Test
+	fun `a by-train cancel of a standing train with no approach lock registers nothing`() {
+		val head = reserveR1()
+		val registered = mutableListOf<Boolean>()
+		val deferred = mutableListOf<List<DynamicTrackBlock>>()
+
+		simulate {
+			head.enter(FakeTrackOccupant(TRAIN))
+			val release = service.releasePathDetailed(TRAIN)
+			deferred += release.deferred
+			registered += service.rememberDeferredTrainCancel(TRAIN, ActionAuthor.LLM)
+		}
+
+		assertThat(deferred.single(), "only the occupied head is kept").containsExactly(head)
+		assertThat(registered.single(), "nothing to wait for").isFalse()
+		assertThat(isPending()).isFalse()
+	}
+
+	@Test
 	fun `a train entering the deferred head voids the pending cancel`() {
 		val head = reserveR1()
 
