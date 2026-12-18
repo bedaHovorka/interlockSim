@@ -26,12 +26,15 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * ```
  * runPassed  = completedNaturally && !terminalFallbackEngaged && cleanTerm &&
  *              actionableTickRate >= RunReportAggregator.MIN_ACTIONABLE_RATE
- * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { cleanTerm }
+ * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { armCleanTerm }
  * ```
  *
  * `cleanTerm` is [RunReportAggregator.cleanTermPassed] (Issue #1619): [CleanRunRule] for an `LLM` or `SCRIPTED`
- * run, `c7Clean` for any other run. A **single** run that fails it fails the whole arm even at 10/10
- * completions; it is a correctness gate, not a majority vote. The `actionableTickRate`
+ * run, `c7Clean` for any other run. `armCleanTerm` is [RunReportAggregator.armCleanTermPassed]: the same term,
+ * except that an `LLM` or `SCRIPTED` run which did not complete naturally passes it, since the arm term judges
+ * correctness only and such a run already fails its own `runPassed` (ruling of 2026-12-18). A **single** run that
+ * fails `armCleanTerm` fails the whole arm even at 10/10 completions; it is a correctness gate, not a majority
+ * vote. The `actionableTickRate`
  * threshold is Issue #927's addition — the A4 gate must be actionable-rate **and** railway
  * outcome, since a rate check alone is gameable in both directions (see
  * [RunReportAggregator.MIN_ACTIONABLE_RATE]'s KDoc for the provisional threshold value).
@@ -54,7 +57,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  *   the arm measured latency (rule-based arm, or every run failed before inference started) —
  *   runs with `null` `latencyP95Ms` are skipped, not counted as `0` (absent is not zero).
  * @property allC7Clean Whether every aggregated snapshot had `c7Clean = true`. Shown in the report; deprecated as a
- *   gate term since Issue #1619: [gatePassed] reads [RunReportAggregator.cleanTermPassed] instead.
+ *   gate term since Issue #1619: [gatePassed] reads [RunReportAggregator.armCleanTermPassed] instead.
  * @property rejectionCounts Total rejection counts across all runs, keyed by the [DenialCode] of each
  *   [RejectionCode] (the schema-13 legacy names, Issue #1464).
  * @property applyFailureCounts Total apply-failure counts across all runs, keyed by the [DenialCode] of each

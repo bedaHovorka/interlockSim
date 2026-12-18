@@ -14,6 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.sweep.abortedSnapshot
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
@@ -107,6 +108,34 @@ class CleanRunRuleGateTest {
 		assertThat(report.runCount).isEqualTo(10)
 		assertThat(report.passingRuns).isEqualTo(9)
 		assertThat(report.allC7Clean, name = "the report column still reads c7Clean").isTrue()
+		assertThat(report.gatePassed).isFalse()
+	}
+
+	/**
+	 * Ruling 2026-12-18 (traffic-simulation-expert): the arm's all-runs clean term judges correctness only. A run
+	 * that ended early (here a timed-out child the sweep replaced by `abortedSnapshot`) fails only its own pass.
+	 */
+	@Test
+	fun `nine clean LLM runs and one timed-out run pass the arm gate`() {
+		val aborted =
+			abortedSnapshot("timed-out", DispatcherArm.LLM_TOOL_CALLING, params, RunEndCause.TIMEOUT_ABORT)
+		val runs = (1..9).map { llmRun(runId = "clean-$it") } + aborted
+
+		val report = aggregator.aggregate(runs)
+
+		assertThat(aggregator.runPassed(aborted), name = "the aborted run does not pass").isFalse()
+		assertThat(report.runCount).isEqualTo(10)
+		assertThat(report.passingRuns).isEqualTo(9)
+		assertThat(report.gatePassed).isTrue()
+	}
+
+	@Test
+	fun `nine clean LLM runs and one completed run with an OPERATOR action fail the arm gate`() {
+		val runs = (1..9).map { llmRun(runId = "clean-$it") } + llmRun(runId = "operator", operatorActions = 1)
+
+		val report = aggregator.aggregate(runs)
+
+		assertThat(report.passingRuns).isEqualTo(9)
 		assertThat(report.gatePassed).isFalse()
 	}
 

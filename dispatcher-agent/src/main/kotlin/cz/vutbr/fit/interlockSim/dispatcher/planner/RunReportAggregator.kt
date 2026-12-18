@@ -33,11 +33,19 @@ import java.util.Locale
  * cleanTerm  = if (commandSource in {LLM, SCRIPTED}) CleanRunRule.isClean else c7Clean
  * exitTermAcceptable = bar == null || trainsExited == null ||
  *              trainsExited - (wrongExits ?: 0) >= bar      // bar = ExitPassBars.barFor(example)
- * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { cleanTerm }
+ * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { armCleanTerm }
+ * armCleanTerm = (commandSource in {LLM, SCRIPTED} && !completedNaturally) || cleanTerm
  * ```
  *
- * A **single** run that fails its clean term fails the whole arm even at 10/10 completions.
+ * A **single** run that fails its arm clean term fails the whole arm even at 10/10 completions.
  * The clean term is a correctness gate, not a majority vote.
+ *
+ * **The arm term judges correctness only (ruling of 2026-12-18).** [CleanRunRule] also fails a run on its end
+ * cause (`NOT_NATURAL_COMPLETION`) and on absent counters (`SCHEMA_BEFORE_CLEAN_RUN_RULE`), which is what a
+ * timed-out, crashed or killed run the sweep replaces by an aborted snapshot carries. That is a liveness failure,
+ * not a correctness one, so a run in the rule's scope that did not complete naturally is left out of the arm term:
+ * it costs only its own [runPassed], which keeps the full rule. A run outside the scope keeps the `c7Clean` term
+ * over every run, unchanged.
  *
  * **The clean term (Issue #1619).** A run in the scope of [CleanRunRule] (its recorded
  * [DispatcherRunSnapshot.commandSource] is [CommandSourceKind.LLM] or [CommandSourceKind.SCRIPTED]) is judged by
@@ -279,7 +287,7 @@ class RunReportAggregator(
 
 		val passingRuns = snapshots.count { runPassed(it) }
 		val allC7Clean = snapshots.all { it.c7Clean }
-		val allClean = snapshots.all(::cleanTermPassed)
+		val allClean = snapshots.all(::armCleanTermPassed)
 		val runCount = snapshots.size
 		// Issue #676: a run without a dispatcher measures no dispatcher, so its arm never passes.
 		val gatePassed =
@@ -448,6 +456,15 @@ class RunReportAggregator(
 	 */
 	fun cleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
 		if (snapshot.commandSource?.kind in CLEAN_RUN_RULE_SCOPE) CleanRunRule.isClean(snapshot) else snapshot.c7Clean
+
+	/**
+	 * The clean term of the arm gate ([ArmReport.gatePassed]): [cleanTermPassed], except that a run in the scope
+	 * of [CleanRunRule] which did not complete naturally passes it, since the arm term judges correctness only
+	 * (ruling of 2026-12-18, see the class KDoc). Such a run still fails its own [runPassed].
+	 */
+	fun armCleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
+		(snapshot.commandSource?.kind in CLEAN_RUN_RULE_SCOPE && !snapshot.completedNaturally) ||
+			cleanTermPassed(snapshot)
 
 	/** See [runPassed] for why the rule-based arm and the no-dispatcher arm are exempt. */
 	private fun actionableRateAcceptable(snapshot: DispatcherRunSnapshot): Boolean =
