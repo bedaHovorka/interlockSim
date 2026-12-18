@@ -232,7 +232,7 @@ internal class SimulationRunWiring(
 		val persistedEndCause: RunEndCause? =
 			if (runScope != null && stalledAt != null) {
 				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName, dispatcherJoinTimeoutSeconds)
-				runEndDisplay?.runEnded(RunEndCause.ENGINE_STALLED, null, endTime, final = true)
+				showSafely { runEndDisplay?.runEnded(RunEndCause.ENGINE_STALLED, null, endTime, final = true) }
 				RunEndCause.ENGINE_STALLED
 			} else if (runScope != null) {
 				val persisted =
@@ -243,14 +243,14 @@ internal class SimulationRunWiring(
 						processFailure,
 						dispatcherJoinTimeoutSeconds
 					)
-				showRunEnd(persisted, endTime)
+				showSafely { showRunEnd(persisted, endTime) }
 				persisted.endCause
 			} else {
 				// No scope captured: fall back to the recorder alone so the run is still
 				// finished and summarised.
 				wiredRunRecorder?.finish(runEndCause)
 				wiredRunRecorder?.logFinalSummary()
-				runEndDisplay?.runEnded(runEndCause, null, endTime, final = true)
+				showSafely { runEndDisplay?.runEnded(runEndCause, null, endTime, final = true) }
 				null
 			}
 		// #1096 review: release the cached Koog agent AFTER persistence, through
@@ -281,7 +281,22 @@ internal class SimulationRunWiring(
 		val generation = display.generation
 		display.runEnded(persisted.endCause, persisted.snapshot, endTime, final = pending == null, generation)
 		pending?.thenAccept { snapshot ->
-			SwingUtilities.invokeLater { display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation) }
+			SwingUtilities.invokeLater {
+				showSafely { display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation) }
+			}
+		}
+	}
+
+	/**
+	 * Runs one hand-off to the operator display (Issue #1622) so that its failure is logged, never thrown: it sits
+	 * between the run's persistence and the Koog agent's release (#1096), which it must never skip. Only the EDT runs
+	 * it, so no kDisco process control can pass through.
+	 */
+	private fun showSafely(show: () -> Unit) {
+		try {
+			show()
+		} catch (e: Exception) {
+			logger.warn(e) { "The operator display of the run end failed; the run end goes on without it" }
 		}
 	}
 

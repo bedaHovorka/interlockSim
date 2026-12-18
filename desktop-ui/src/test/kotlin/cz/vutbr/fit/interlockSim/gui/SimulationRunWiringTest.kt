@@ -17,6 +17,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.DispatcherRunLifecycle
 import cz.vutbr.fit.interlockSim.DispatcherRunSummaries
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
@@ -394,6 +395,32 @@ class SimulationRunWiringTest : KoinTestBase() {
 		}
 
 		assertThat(runEndNotices.map { it.time }).containsExactly(12.0)
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a display that throws still releases the Koog agent and returns the end cause (Issue #1622)")
+	fun throwingDisplayStillReleasesTheAgent() {
+		SwingUtilities.invokeAndWait { displayedWiring.onRunning(context, runner) }
+		// A key that is no number fails the p95 of the run-health lines.
+		val broken =
+			RunHealthTextTest
+				.llmSnapshot(RunEndCause.DISPATCHER_IDLE)
+				.copy(drainLagDnDistribution = mapOf("not a tick" to 1L))
+		var returned: RunEndCause? = null
+
+		mockkObject(DispatcherRunSummaries, DispatcherRunLifecycle)
+		try {
+			every { DispatcherRunSummaries.finishAndPersist(any(), any(), any(), any(), any()) } returns
+				DispatcherRunSummaries.Persisted(null, RunEndCause.DISPATCHER_IDLE, RailwayOutcome.UNMEASURED, snapshot = broken)
+			every { DispatcherRunLifecycle.releaseKoogAgentInBackground(any()) } just Runs
+			SwingUtilities.invokeAndWait { returned = displayedWiring.finishRun(RunEndCause.DISPATCHER_IDLE) }
+
+			verify(exactly = 1) { DispatcherRunLifecycle.releaseKoogAgentInBackground(context.scope) }
+		} finally {
+			unmockkObject(DispatcherRunSummaries, DispatcherRunLifecycle)
+		}
+		assertThat(returned).isEqualTo(RunEndCause.DISPATCHER_IDLE)
 	}
 
 	@Test
