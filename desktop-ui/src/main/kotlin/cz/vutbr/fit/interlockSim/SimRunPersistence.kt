@@ -18,10 +18,12 @@ import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.persistence.RecordedRun
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
+import cz.vutbr.fit.interlockSim.persistence.StalledRun
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val logger = KotlinLogging.logger {}
 
@@ -41,6 +43,11 @@ private val logger = KotlinLogging.logger {}
  * Unlike a no-dispatcher `example` run, a `sim` run writes its JSON without a runs root set: R39 makes the `sim` mode
  * write one, and a user-launched failed run must show its FATAL in its own record.
  *
+ * **One file per run.** A run the engine-liveness trigger cancelled and that spins past the grace period never reaches
+ * its `finally`, and `main`'s exit action ends the process right after the guard's sink: the sink writes the minimal
+ * `ENGINE_STALLED` run JSON ([persistEngineStall]). The sink and the run's own write ([persist]) take one claim per
+ * run ([WriteClaim]), so a run that returns after the sink wrote writes no second file.
+ *
  * The end cause is the run's one end cause of #1586 ([DefaultSimulationContext.runEnd]); the `sim` mode has no
  * horizon argument, so a run that stopped before its main loop reached its end time is written `TERMINATED_EARLY`
  * through [RecordedRun.endedEarly], not judged by time.
@@ -55,26 +62,81 @@ internal object SimRunPersistence {
 	/** The run name of the XML file at [path]: `sim-` and its name with its extension; `null` without a file. */
 	fun runName(path: String?): String? = path?.let { "sim-${File(it).name}" }
 
+	/** The one write of a run: whichever of [persist] and [persistEngineStall] takes it first writes. */
+	class WriteClaim {
+		private val claimed = AtomicBoolean(false)
+
+		/** Takes the claim; `false` when the run's other writer already took it. */
+		fun take(): Boolean = claimed.compareAndSet(false, true)
+	}
+
 	/**
-	 * Writes the run JSON of [context]'s ended run. Never throws: a run with no run record (its run end never
-	 * came) writes nothing, and any failure while building or writing the record is logged -- it runs in the
-	 * `finally` of the run, so a throw here would replace the run's own failure.
+	 * Writes the run JSON of [context]'s ended run, unless the engine-stall sink took [claim] first. Never throws: a
+	 * run with no run record (its run end never came) writes nothing, and any failure while building or writing the
+	 * record is logged -- it runs in the `finally` of the run, so a throw here would replace the run's own failure.
 	 *
 	 * @return the path written, or `null`.
 	 */
 	@Suppress("TooGenericExceptionCaught") // logged, never rethrown: the run's own outcome or failure must not be masked
 	fun persist(
 		context: SimulationContext,
-		runName: String?
+		runName: String?,
+		claim: WriteClaim = WriteClaim()
 	): String? =
 		try {
 			recordedRun(context, runName)?.let { (run, runsRoot) ->
-				RunRecordJsonWriter.write(runsRoot, run, LocalDateTime.now().format(TIMESTAMP)).also {
-					logger.info { "Sim run JSON written to $it" }
+				if (claim.take()) {
+					RunRecordJsonWriter.write(runsRoot, run, LocalDateTime.now().format(TIMESTAMP)).also {
+						logger.info { "Sim run JSON written to $it" }
+					}
+				} else {
+					logger.info { "The sim run's minimal engine-stall JSON was written first; no second run JSON" }
+					null
 				}
 			}
 		} catch (e: Exception) {
 			logger.error(e) { "Failed to write the sim run JSON" }
+			null
+		}
+
+	/**
+	 * The engine-liveness watchdog's sink of a `sim` run (Issue #1625 review): writes the minimal `ENGINE_STALLED` run
+	 * JSON of [context]'s run, stalled at [simTime], unless the run's own write took [claim] first. Called on the
+	 * guard's thread while the simulation thread still spins, so it reads only the thread-safe latest metrics
+	 * snapshot, the run's configuration and the FATAL capture's [RunFatalCapture.snapshot]. Never throws.
+	 *
+	 * @return the path written, or `null`.
+	 */
+	@Suppress("TooGenericExceptionCaught") // logged: the guard must still end the process after the sink
+	fun persistEngineStall(
+		context: SimulationContext,
+		runName: String?,
+		simTime: Double,
+		claim: WriteClaim
+	): String? =
+		try {
+			if (claim.take()) {
+				val config = context.scope.getOrNull<DispatcherRunConfig>() ?: DispatcherRunConfig.fromProperties()
+				val metrics = context.getMetricsServices().getMetricsCollectionService()
+				val fatal = RunFatalCapture.of(context.scope)?.snapshot()
+				val run =
+					StalledRun(
+						runId = config.runId ?: RunRecordJsonWriter.newRunId(),
+						example = runName,
+						simTime = simTime,
+						latest = metrics.latestSnapshot(),
+						capacityShownToDispatcher = metrics.capacityShownToDispatcher(),
+						capturedFatalSimExceptionCount = fatal?.count,
+						capturedFatalSimExceptionFirstMessage = fatal?.firstMessage
+					)
+				RunRecordJsonWriter
+					.writeEngineStalled(runsRootOf(config), run, LocalDateTime.now().format(TIMESTAMP))
+					.also { logger.info { "Sim run minimal engine-stall JSON written to $it" } }
+			} else {
+				null
+			}
+		} catch (e: Exception) {
+			logger.error(e) { "Failed to write the sim run's minimal engine-stall JSON" }
 			null
 		}
 

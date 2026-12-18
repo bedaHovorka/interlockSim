@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
@@ -203,6 +204,41 @@ class RunFatalRecordTest : KoinTestBase() {
 		assertThat(snapshot.capturedFatalSimExceptionFirstMessage, name = "first FATAL")
 			.isNotNull()
 			.contains("EngineStalledException[FATAL]:")
+	}
+
+	@Test
+	fun `a sim run that spins past the grace writes one minimal ENGINE_STALLED run JSON before the exit`(
+		@TempDir root: Path
+	) {
+		val context = multiTrainLoop(END_TIME).inRunsRoot(root)
+		val spin = FaultInjectionProcessFixture.spinAt(FAIL_AT)
+		context.setMainProcess(StallStartingMainProcess(spin))
+		context.runHarnessSettings = stallingHarness(spin)
+		val exits = CopyOnWriteArrayList<Int>()
+		val filesAtExit = CopyOnWriteArrayList<Int>()
+		// The recording exit action ends no JVM: it notes what the sink wrote, then lets the spinning run return late.
+		val exitAction: (Int) -> Unit = { code ->
+			if (exits.isEmpty()) filesAtExit += jsonFiles(root).size
+			exits += code
+			spin.release()
+		}
+
+		val outcome =
+			try {
+				withGraceSeconds(SMALL_GRACE_SECONDS) { get<Main>().runSimulationContext(context, exitAction, SIM_RUN_NAME) }
+			} finally {
+				spin.release()
+			}
+
+		assertThat(outcome, name = "outcome").isEqualTo(RunOutcome.ENGINE_STALLED)
+		assertThat(exits.first(), name = "first exit code").isEqualTo(ENGINE_STALLED_EXIT_CODE)
+		assertThat(filesAtExit.toList(), name = "run JSONs when the guard's exit came").isEqualTo(listOf(1))
+		// The late return wrote no second file: the sink and the run's own write share one claim.
+		val snapshot = readSingle(root)
+		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(snapshot.runId, name = "run id").isEqualTo(RUN_ID)
+		assertThat(snapshot.example, name = "example").isEqualTo(SIM_RUN_NAME)
+		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count, measured").isNotNull()
 	}
 
 	@Test
@@ -401,8 +437,11 @@ class RunFatalRecordTest : KoinTestBase() {
 			it.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
 		}
 
+	private fun jsonFiles(root: Path): List<Path> =
+		Files.walk(root).use { walk -> walk.filter { it.name.endsWith(".json") }.toList() }
+
 	private fun singleJson(root: Path): Path {
-		val files = Files.walk(root).use { walk -> walk.filter { it.name.endsWith(".json") }.toList() }
+		val files = jsonFiles(root)
 		assertThat(files, name = "run JSONs").hasSize(1)
 		return files.single()
 	}
@@ -419,6 +458,7 @@ class RunFatalRecordTest : KoinTestBase() {
 		const val SPINS_DURING_LATER_RUN = 3L
 		const val WAIT_SECONDS = 10L
 		const val HUGE_GRACE_SECONDS = "1000000000"
+		const val SMALL_GRACE_SECONDS = "1"
 		const val STEP_NANOS = 10_000_000_000L
 		val fatalLogger = KotlinLogging.logger("RunFatalRecordTest")
 	}

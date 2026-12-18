@@ -155,14 +155,19 @@ class Main {
 	 *
 	 * Issue #1625 (owner ruling R39): the run's FATAL capture starts before the run, and the run JSON is written
 	 * after it -- for a natural end and for a failed run, before a failure propagates ([SimRunPersistence], filed
-	 * under [runName]).
+	 * under [runName]); a run that spins past the grace period gets the stall sink's minimal run JSON instead.
 	 */
 	internal fun runSimulationContext(
 		context: SimulationContext,
 		exitAction: ((Int) -> Unit)?,
 		runName: String? = null
 	): RunOutcome {
-		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { }
+		// Issue #1625 review: one run JSON per run -- the stall sink's minimal one before the guard's exit, or the
+		// run's own after it returned.
+		val writeClaim = SimRunPersistence.WriteClaim()
+		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { report ->
+			SimRunPersistence.persistEngineStall(context, runName, report.simTime, writeClaim)
+		}
 		context.addReportTypes(*ReportType.values())
 		RunFatalCapture.startIn(context.scope)
 		// Ruling D1 of #1625: the run and its run-JSON write run bound to the run's capture.
@@ -181,7 +186,7 @@ class Main {
 					logger.error(e) { "Simulation failed: ${e.message}" }
 					throw e
 				} finally {
-					SimRunPersistence.persist(context, runName)
+					SimRunPersistence.persist(context, runName, writeClaim)
 				}
 			}
 		// After the run JSON: the exit action ends the process (Issue #1625).

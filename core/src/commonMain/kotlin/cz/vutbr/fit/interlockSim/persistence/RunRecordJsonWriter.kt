@@ -86,6 +86,11 @@ data class RecordedRun(
  * @property capacityShownToDispatcher The capacity a dispatcher wiring recorded before the run; it decides the arm
  *   as [RunRecordJsonWriter.arm] does. `null` when no dispatcher was wired.
  * @property traffic The traffic the run ran (Issue #1641), as [RecordedRun.traffic].
+ * @property capturedFatalSimExceptionCount The in-run FATAL count at the stall, as
+ *   [RecordedRun.capturedFatalSimExceptionCount]: the JVM `sim` mode's stall sink passes its capture (Issue #1625
+ *   review); `null` (not measured) on native.
+ * @property capturedFatalSimExceptionFirstMessage The first text the capture matched, as
+ *   [RecordedRun.capturedFatalSimExceptionFirstMessage].
  */
 data class StalledRun(
 	val runId: String,
@@ -93,7 +98,9 @@ data class StalledRun(
 	val simTime: Double,
 	val latest: MetricsSnapshot,
 	val capacityShownToDispatcher: Int?,
-	val traffic: TrafficIdentity? = null
+	val traffic: TrafficIdentity? = null,
+	val capturedFatalSimExceptionCount: Long? = null,
+	val capturedFatalSimExceptionFirstMessage: String? = null
 )
 
 /**
@@ -162,8 +169,8 @@ object RunRecordJsonWriter {
 		)
 
 	/**
-	 * The keys of the in-run FATAL capture (Issue #1625, schema 50): written from [RecordedRun], `null`
-	 * when not measured (every native run, and the minimal engine-stall JSON).
+	 * The keys of the in-run FATAL capture (Issue #1625, schema 50): written from [RecordedRun] and [StalledRun],
+	 * `null` when not measured (every native run).
 	 */
 	val FATAL_CAPTURE_KEYS: List<String> =
 		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
@@ -569,7 +576,8 @@ object RunRecordJsonWriter {
 			putAbsent("silentCyclesByCause", "processFailure")
 			putTraffic(run.traffic)
 			putAbsent("dispatcherJoinTimeoutSeconds", "pacingRateDistribution", "secondsAtMinimumSpeed")
-			putAbsent(*FATAL_CAPTURE_KEYS.toTypedArray())
+			put("capturedFatalSimExceptionCount", run.capturedFatalSimExceptionCount)
+			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
 		}
 	}
 

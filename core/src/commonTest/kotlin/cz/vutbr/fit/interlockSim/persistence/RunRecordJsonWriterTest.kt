@@ -684,6 +684,31 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
+	fun `the minimal engine-stall JSON of a JVM sim run carries its FATAL capture - Issue 1625`() {
+		val stalled =
+			StalledRun("sim-run-1", "sim-vyhybna.xml", simTime = 42.0, stallSnapshot(), capacityShownToDispatcher = null)
+				.copy(capturedFatalSimExceptionCount = 1L, capturedFatalSimExceptionFirstMessage = "X[FATAL]: y")
+		val json = parse(RunRecordJsonWriter.engineStalledJson(stalled))
+
+		assertThat(json.getValue("capturedFatalSimExceptionCount").jsonPrimitive.long, name = "count").isEqualTo(1L)
+		assertThat(json.getValue("capturedFatalSimExceptionFirstMessage").jsonPrimitive.content, name = "first")
+			.isEqualTo("X[FATAL]: y")
+	}
+
+	private fun stallSnapshot(): MetricsSnapshot =
+		MetricsSnapshot(
+			time = 42.0,
+			conflictCount = 0,
+			completedTrains = 0,
+			throughput = 0.0,
+			totalWaitSeconds = 0.0,
+			averageWaitSeconds = 0.0,
+			occupiedBlocks = 0,
+			totalBlocks = 0,
+			utilization = 0.0
+		)
+
+	@Test
 	fun `the minimal engine-stall JSON writes both FATAL capture keys as null - Issue 1625`() {
 		val latest =
 			MetricsSnapshot(
