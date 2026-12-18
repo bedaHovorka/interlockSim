@@ -30,6 +30,12 @@ import kotlin.math.floor
  * route of one owner shows the same value; `none` when no clock runs on the owner. An ORPHAN owner shows 0 whatever
  * the clocks say: the sweeper releases an owner that is neither active nor queued at its next step.
  *
+ * **Where the value is conservative:** a deadline can lie in the past while nothing acts on it: during the sweeper's
+ * back-off after a refused release (#1258) and while the kernel's or the sweeper's release is deferred and retried
+ * (approach-locking deferral). The block then shows `expires_in_s=0, EXPIRES SOON` (floored at 0) for a route that
+ * still stands; it can understate the time left, never overstate it. Likewise an ORPHAN owner shows 0 even when no
+ * sweeper is wired ([extraDeadline] reads none) and nothing would release it; production always wires one.
+ *
  * **Order (ruling D2):** soonest `expires_in_s` first, `none` last, ties by route id, so a cut drops the routes with
  * the most time left and its left-out line says the hidden routes still expire. The header explains the fields and flags once, so a line
  * stays short (the block has a budget of its own).
