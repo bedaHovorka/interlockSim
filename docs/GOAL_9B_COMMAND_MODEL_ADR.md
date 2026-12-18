@@ -1023,7 +1023,10 @@ replay's feeder posts it before the step). The high hand-off's depth, and so `qu
 oldest batch, depend on when the routing thread takes a batch (wall-clock thread timing) and a replay has no routing
 thread: they are not replay-comparable. The replay comparator compares the command stream, not these run JSON keys.
 Nothing in a run decision reads them. The run JSON records `queueDepthHighDistribution`,
-`queueDepthLowDistribution` and `queueOldestAgeMax` for a run with the routing thread, `null` otherwise; a routed run
+`queueDepthLowDistribution` and `queueOldestAgeMax` for a run with the routing thread, `null` otherwise (decision 5:
+an accepted deviation from ruling D7's literal "present, all zero buckets" for the arms without the routing thread,
+the rule-based arms and native, because the native twin and the parity and read-back tests compare key for key and a
+structurally zero bucket carries no information); a routed run
 in which no batch ever waited at a sample records `queueOldestAgeMax` 0 (measured, nothing waited), never `null`. The
 `DispatcherControlPanel` shows "Queues: high n / low m (+E e), oldest a steps" and "Last cycle: silent (CAUSE) at T,
 k trains skipped" (the `SilentCycleBoard` of the per-context `CycleHistory`) from those published values on a Swing
