@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.util.currentSimulationTimeOrNull
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.beans.PropertyChangeListener
 import java.beans.PropertyChangeSupport
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -160,6 +161,19 @@ class SimulationRunner(
 		val sleepNanos: Long
 	)
 
+	/**
+	 * The rest of a paced gap a pause cut (Issue #1618 review): the run's time [reached] when the pause came, the gap's
+	 * [end] and the [restNanos] of wall time still to wait.
+	 */
+	private data class CutGap(
+		val reached: Double,
+		val end: Double,
+		val restNanos: Long
+	)
+
+	/** The gap a pause cut, waited after the resume by [awaitIfPaused]; simulation thread, guarded by [lock]. */
+	private var cutGap: CutGap? = null
+
 	/** The latest paced gap; written by the simulation thread in [throttle], read by the GUI clock. */
 	@Volatile
 	private var pacedGap: PacedGap = PacedGap(0.0, 0.0, 0L, 0L)
@@ -218,7 +232,8 @@ class SimulationRunner(
 				old = pausedBacking
 				if (old == value) return
 				pausedBacking = value
-				if (!value) unpaused.signalAll()
+				// Also on a pause: a paced gap waits on this condition and holds on a pause (Issue #1618).
+				unpaused.signalAll()
 			}
 			pcs.firePropertyChange(PROP_IS_PAUSED, old, value)
 		}
@@ -527,14 +542,7 @@ class SimulationRunner(
 	override suspend fun awaitIfPaused() {
 		var consumedStep = false
 		lock.withLock {
-			while (pausedBacking && !stepEventRequested && stepTimeRequested == null) {
-				try {
-					unpaused.await()
-				} catch (e: InterruptedException) {
-					Thread.currentThread().interrupt()
-					return
-				}
-			}
+			if (!awaitPauseLiftedLocked()) return
 			// Consume a pending step-event atomically while still holding the lock,
 			// eliminating the TOCTOU window that existed when consumption was deferred
 			// outside the synchronized block.
@@ -542,12 +550,43 @@ class SimulationRunner(
 				stepEventRequested = false
 				consumedStep = true
 			}
+			waitCutGapLocked()
 		}
 		// Fire property-change event outside the lock — pcs callbacks must not
 		// be invoked while holding any internal lock.
 		if (consumedStep) pcs.firePropertyChange(PROP_STEP_EVENT_REQUESTED, true, false)
 		// stepTimeRequested is intentionally left unconsumed; the beforeEvent
 		// lambda reads it via pollStepTime() to compute the step-time window.
+	}
+
+	/**
+	 * Waits while [pauseHolds]; `false` when interrupted (the interrupt flag is set again). Guarded by [lock].
+	 */
+	private fun awaitPauseLiftedLocked(): Boolean {
+		while (pauseHolds()) {
+			try {
+				unpaused.await()
+			} catch (e: InterruptedException) {
+				Thread.currentThread().interrupt()
+				return false
+			}
+		}
+		return true
+	}
+
+	/**
+	 * Waits the rest of a paced gap a pause cut ([cutGap], Issue #1618 review) after the pause is lifted: the paced
+	 * clock goes on from the position it held. Guarded by [lock].
+	 */
+	private fun waitCutGapLocked() {
+		val cut = cutGap ?: return
+		cutGap = null
+		pacedGap = PacedGap(cut.reached, cut.end - cut.reached, nanoTime(), cut.restNanos)
+		try {
+			awaitPacedGapLocked(cut.end, cut.restNanos, cutByPause = false)
+		} catch (e: InterruptedException) {
+			Thread.currentThread().interrupt()
+		}
 	}
 
 	/**
@@ -584,19 +623,54 @@ class SimulationRunner(
 		// budget on their own thread, where that read fails -- their sleep is wall pacing, not
 		// sim-time position, so they sleep without publishing and the GUI clock holds at the
 		// last authoritative gap (PR #1430 review).
-		authoritativeSimTime()?.let { end ->
-			pacedGap =
-				PacedGap(
-					baseTime = end - simDeltaSeconds,
-					delta = simDeltaSeconds,
-					startNanos = nanoTime(),
-					sleepNanos = (simDeltaSeconds / speed * NANOS_PER_SECOND).toLong()
-				)
+		val end = authoritativeSimTime()
+		if (end == null) {
+			if (sleepMs > 0) Thread.sleep(sleepMs)
+			return
 		}
-		if (sleepMs > 0) {
-			Thread.sleep(sleepMs)
+		pacedGap =
+			PacedGap(
+				baseTime = end - simDeltaSeconds,
+				delta = simDeltaSeconds,
+				startNanos = nanoTime(),
+				sleepNanos = (simDeltaSeconds / speed * NANOS_PER_SECOND).toLong()
+			)
+		lock.withLock {
+			cutGap = null // a rest no pause check waited (a step-time window) is not carried into this gap
+			if (sleepMs > 0) awaitPacedGapLocked(end, TimeUnit.MILLISECONDS.toNanos(sleepMs), cutByPause = true)
 		}
 	}
+
+	/**
+	 * Waits out the paced gap that ends at [end] simulated seconds, [gapNanos] wall nanoseconds, on [unpaused]
+	 * (Issue #1618 review), so a pause cuts it at once. Guarded by [lock]. A pause that starts during the gap stops
+	 * the paced clock at the position reached and leaves the rest to [awaitIfPaused], which holds the pause and waits
+	 * the rest after the resume. A run already paused when the gap began (a step-time window or a stepped event, which
+	 * run while paused) waits the gap through, as before, and so does the rest of a cut gap ([cutByPause] `false`): a
+	 * pause during the rest is held at the next pause check, so every hold starts in [awaitIfPaused].
+	 */
+	@Throws(InterruptedException::class)
+	private fun awaitPacedGapLocked(
+		end: Double,
+		gapNanos: Long,
+		cutByPause: Boolean
+	) {
+		var remaining = gapNanos
+		var honourPause = cutByPause && !pausedBacking
+		while (remaining > 0L) {
+			if (honourPause && pauseHolds()) {
+				val reached = pacedSimulationTime()
+				pacedGap = PacedGap(reached, 0.0, nanoTime(), 0L)
+				cutGap = CutGap(reached, end, remaining)
+				return
+			}
+			remaining = unpaused.awaitNanos(remaining)
+			if (cutByPause && !pausedBacking) honourPause = true
+		}
+	}
+
+	/** Whether a pause holds the simulation thread: paused, and no step is requested. Guarded by [lock]. */
+	private fun pauseHolds(): Boolean = pausedBacking && !stepEventRequested && stepTimeRequested == null
 
 	/**
 	 * The simulated time of the run now, also between events (Issue #1421). Safe from any thread.
