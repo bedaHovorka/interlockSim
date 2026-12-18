@@ -105,6 +105,12 @@ object CleanRunRule {
 	/** The authors whose actions a clean run may hold. */
 	val ALLOWED_AUTHORS: Set<ActionAuthor> = setOf(ActionAuthor.LLM, ActionAuthor.TIMEOUT_NOOP)
 
+	/**
+	 * The command sources this rule judges; a run of another source, or with no recorded source, is out of its
+	 * scope ([Violation.NO_COMMAND_SOURCE]). [RunReportAggregator] reads the same set to choose a run's clean term.
+	 */
+	val SCOPE: Set<CommandSourceKind> = setOf(CommandSourceKind.LLM, CommandSourceKind.SCRIPTED)
+
 	/** Why a run is not clean; [violations] lists every one that applies. */
 	enum class Violation {
 		/** The end cause is not natural completion (or the snapshot is in progress). */
@@ -218,7 +224,7 @@ object CleanRunRule {
 			if (snapshot.unattributedApplies != 0L) add(Violation.UNATTRIBUTED_ACTIONS)
 			// Scope, not a clause (see the KDoc): a file before the #1476 schema has no source and is
 			// already refused above, so the absent source is a violation only from that schema on.
-			val inScope = snapshot.commandSource?.kind in setOf(CommandSourceKind.LLM, CommandSourceKind.SCRIPTED)
+			val inScope = snapshot.commandSource?.kind in SCOPE
 			val sourceExpected = snapshot.schemaVersion >= DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE
 			if (!inScope && (snapshot.commandSource != null || sourceExpected)) add(Violation.NO_COMMAND_SOURCE)
 		}

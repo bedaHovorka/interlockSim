@@ -90,9 +90,6 @@ class RunReportAggregator(
 		/** The arms whose runs an LLM issues; a run of one counts only with an LLM command source (#1479). */
 		private val LLM_ARMS: Set<DispatcherArm> = setOf(DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON)
 
-		/** The command sources [CleanRunRule] judges; a run of another source keeps the `c7Clean` term (#1619). */
-		private val CLEAN_RUN_RULE_SCOPE: Set<CommandSourceKind> = setOf(CommandSourceKind.LLM, CommandSourceKind.SCRIPTED)
-
 		private val logger = KotlinLogging.logger {}
 
 		/** Minimum run count for the arm gate. */
@@ -451,11 +448,11 @@ class RunReportAggregator(
 
 	/**
 	 * The clean term of [runPassed] and of the arm gate (Issue #1619): [CleanRunRule] for a run whose recorded
-	 * command source is in the rule's scope ([CLEAN_RUN_RULE_SCOPE]), `c7Clean` for any other run. See the class
+	 * command source is in the rule's scope ([CleanRunRule.SCOPE]), `c7Clean` for any other run. See the class
 	 * KDoc.
 	 */
 	fun cleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
-		if (snapshot.commandSource?.kind in CLEAN_RUN_RULE_SCOPE) CleanRunRule.isClean(snapshot) else snapshot.c7Clean
+		if (snapshot.commandSource?.kind in CleanRunRule.SCOPE) CleanRunRule.isClean(snapshot) else snapshot.c7Clean
 
 	/**
 	 * The clean term of the arm gate ([ArmReport.gatePassed]): [cleanTermPassed], except that a run in the scope
@@ -463,7 +460,7 @@ class RunReportAggregator(
 	 * (ruling of 2026-12-18, see the class KDoc). Such a run still fails its own [runPassed].
 	 */
 	fun armCleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
-		(snapshot.commandSource?.kind in CLEAN_RUN_RULE_SCOPE && !snapshot.completedNaturally) ||
+		(snapshot.commandSource?.kind in CleanRunRule.SCOPE && !snapshot.completedNaturally) ||
 			cleanTermPassed(snapshot)
 
 	/** See [runPassed] for why the rule-based arm and the no-dispatcher arm are exempt. */

@@ -182,6 +182,18 @@ class CleanRunRuleGateTest {
 		assertThat(aggregator.runPassed(old.copy(c7Clean = false))).isFalse()
 	}
 
+	/** One scope set: the rule's own [CleanRunRule.SCOPE] decides which runs the gate judges by the rule. */
+	@Test
+	fun `the gate judges by the rule exactly the command sources of the rule's scope`() {
+		assertThat(CleanRunRule.SCOPE).isEqualTo(setOf(CommandSourceKind.LLM, CommandSourceKind.SCRIPTED))
+		CommandSourceKind.entries.forEach { kind ->
+			val semiAuto = llmRun(source = CommandSource(kind, "source"), operatorActions = 1)
+
+			assertThat(semiAuto.c7Clean, name = "$kind c7Clean").isTrue()
+			assertThat(aggregator.cleanTermPassed(semiAuto), name = kind.name).isEqualTo(kind !in CleanRunRule.SCOPE)
+		}
+	}
+
 	private companion object {
 		const val MODEL = "qwen2.5:7b-instruct"
 		const val LLM_CYCLES = 3
