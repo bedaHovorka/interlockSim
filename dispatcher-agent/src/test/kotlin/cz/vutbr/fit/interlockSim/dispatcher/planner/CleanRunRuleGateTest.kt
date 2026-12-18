@@ -168,6 +168,9 @@ class CleanRunRuleGateTest {
 	 * The rule-based control arm of an #895-shape report: ten runs, eleven exits each, actionable rate 0, and
 	 * RULE_BASED actions, which the clean-run rule counts. It is out of the rule's scope (C15 of #1475), so its
 	 * per-run and arm verdict stays PASS.
+	 *
+	 * This is the #1619 control-arm pin: #1619 places it in `RunReportAggregatorTest`; it lives here, with a
+	 * synthesized fixture, beside the other gate tests of the issue.
 	 */
 	@Test
 	fun `the rule-based control arm of an 895-shape report keeps PASS per run and per arm`() {
