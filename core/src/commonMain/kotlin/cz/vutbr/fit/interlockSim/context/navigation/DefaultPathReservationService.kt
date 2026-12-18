@@ -326,12 +326,7 @@ class DefaultPathReservationService(
 	): PathReservationService.ReservationResult {
 		announceRouteRequest(trainId)
 		expireStaleReservations(exceptTrainId = trainId)
-		val result = reservePath(trainId, start, target, DEFAULT_MAX_PATH_DEPTH, topologicalPaths = null, planned = planned)
-		// Reroute exemption (Issue #1664): the replacement of a cancelled route is the second half of the same act.
-		val replaced = planned.replacesRouteId
-		val granted = (result as? PathReservationService.ReservationResult.Success)?.routeId
-		if (replaced != null && granted != null) deferredCancels.noteReplacement(trainId, replaced, granted)
-		return result
+		return reservePath(trainId, start, target, DEFAULT_MAX_PATH_DEPTH, topologicalPaths = null, planned = planned)
 	}
 
 	/**
@@ -359,6 +354,10 @@ class DefaultPathReservationService(
 	 * bypass rollback relies on. Do not "simplify" a `DEFAULT_MAX_PATH_DEPTH,
 	 * topologicalPaths = null` call site back to the short overload — that would re-enable
 	 * per-attempt expiry.
+	 *
+	 * Every route a commit opens is granted through here, so this is the one place the grant is recorded for a pending
+	 * deferred cancel of the train (Issue #1664, [DeferredCancelTable.onGrant]); a planned reroute's replacement carries
+	 * the id it replaces ([PlannedRoute.replacesRouteId]).
 	 */
 	internal fun reservePath(
 		trainId: String,
@@ -367,6 +366,20 @@ class DefaultPathReservationService(
 		maxDepth: Int,
 		topologicalPaths: Lazy<List<List<TrackSection>>>?,
 		planned: PlannedRoute? = null
+	): PathReservationService.ReservationResult =
+		reserveCandidates(trainId, start, target, maxDepth, topologicalPaths, planned).also { result ->
+			val granted = (result as? PathReservationService.ReservationResult.Success)?.routeId
+			if (granted != null) deferredCancels.onGrant(trainId, granted, planned?.replacesRouteId)
+		}
+
+	/** The body of [reservePath], before the grant is recorded. */
+	private fun reserveCandidates(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		maxDepth: Int,
+		topologicalPaths: Lazy<List<List<TrackSection>>>?,
+		planned: PlannedRoute?
 	): PathReservationService.ReservationResult {
 		// Step 0 (Issue #1188): a route runs signal-to-signal, so a non-oriented start (a switch)
 		// is refused here, before any block is reserved or registered -- see
@@ -1229,7 +1242,10 @@ class DefaultPathReservationService(
 		// Blast-radius guard (no reordering, no code hardening): a throwing withdrawRoute check here
 		// would abort the rollback and leave the blocks registered behind the STOPped signals -- a
 		// code-bug failure mode, not an expected one.
-		routeId?.let(registry::withdrawRoute)
+		routeId?.let {
+			registry.withdrawRoute(it)
+			deferredCancels.onWithdraw(trainId, it)
+		}
 		val simTime = currentSimulationTime()
 		reservedBlocks.forEach { block ->
 			// Skip blocks the train already owned before this candidate: they belong to a live

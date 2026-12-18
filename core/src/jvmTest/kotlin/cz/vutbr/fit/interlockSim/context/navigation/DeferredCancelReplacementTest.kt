@@ -35,7 +35,7 @@ import org.junit.jupiter.api.Test
  * replacement does not void the time release (*časové rušení závěru*) of the route it replaces.
  *
  * A later route of the train is exempt from voiding only if ALL hold: the entry is a cancel by route id, the route
- * was granted as the replacement of exactly that id ([DeferredCancelTable.noteReplacement]), it shares no block with
+ * was granted as the replacement of exactly that id ([DeferredCancelTable.onGrant]), it shares no block with
  * the cancelled chain, and it is not in the cancelled route's chain at completion. Every other later route voids.
  *
  * The exempt case is not reachable end to end today (the strict FREE rule refuses a replacement that shares the
@@ -98,7 +98,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val table = table()
 		assertThat(table.rememberRouteCancel(r1, ActionAuthor.LLM)).isTrue()
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1, r2)
+		table.onGrant(TRAIN, r2, r1)
 
 		table.complete(null)
 
@@ -115,7 +115,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val r1 = reserveR1()
 		val table = table()
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
-		openRoute(k6)
+		table.onGrant(TRAIN, openRoute(k6), null)
 
 		table.complete(null)
 
@@ -128,7 +128,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val table = table()
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1 + OTHER_ROUTE_OFFSET, r2)
+		table.onGrant(TRAIN, r2, r1 + OTHER_ROUTE_OFFSET)
 		assertThat(table.replacementsOf(TRAIN), "nothing noted").isEmpty()
 
 		table.complete(null)
@@ -142,7 +142,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val table = table()
 		table.rememberTrainCancel(TRAIN, ActionAuthor.LLM)
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1, r2)
+		table.onGrant(TRAIN, r2, r1)
 
 		table.complete(null)
 
@@ -167,7 +167,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 			registry.registerAtomic(TRAIN, listOf(shared))
 			val r2 = registry.openRoute(TRAIN, findSemaphoreByName("s1"), findSemaphoreByName("s3"), listOf(shared))
 			chainIds = { listOf(r1, r1b) }
-			table.noteReplacement(TRAIN, r1, r2)
+			table.onGrant(TRAIN, r2, r1)
 			noted += table.replacementsOf(TRAIN)
 			table.complete(null)
 		}
@@ -182,7 +182,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val table = table()
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1, r2)
+		table.onGrant(TRAIN, r2, r1)
 		chainIds = { listOf(r1, r2) }
 
 		table.complete(null)
@@ -196,7 +196,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val table = table()
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1, r2)
+		table.onGrant(TRAIN, r2, r1)
 		k1.enter(FakeTrackOccupant(TRAIN))
 
 		table.complete(null)
@@ -210,8 +210,8 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val table = table()
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1, r2)
-		openRoute(otherBlock(k1, k6))
+		table.onGrant(TRAIN, r2, r1)
+		table.onGrant(TRAIN, openRoute(otherBlock(k1, k6)), null)
 
 		table.complete(null)
 
@@ -224,7 +224,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		val table = table()
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1, r2)
+		table.onGrant(TRAIN, r2, r1)
 		chainState = RouteChainState.ENTERED
 
 		table.complete(null)
@@ -234,16 +234,61 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 	}
 
 	@Test
+	fun `a grant released again before the completion still voids the pending cancel`() {
+		val r1 = reserveR1()
+		val table = table()
+		table.rememberRouteCancel(r1, ActionAuthor.LLM)
+		val r2 = openRoute(k6)
+		table.onGrant(TRAIN, r2, null)
+		assertThat(registry.unregisterBlock(TRAIN, k6), "R2 freed again").isTrue()
+
+		table.complete(null)
+
+		assertVoided(table)
+	}
+
+	@Test
+	fun `a withdrawn grant takes nothing from the pending cancel`() {
+		val r1 = reserveR1()
+		val table = table()
+		table.rememberRouteCancel(r1, ActionAuthor.LLM)
+		val r2 = openRoute(k6)
+		table.onGrant(TRAIN, r2, null)
+		registry.withdrawRoute(r2)
+		table.onWithdraw(TRAIN, r2)
+
+		table.complete(null)
+
+		assertThat(chainCalls, "the chain release of R1").containsExactly(r1)
+		assertThat(table.completed().single().routeId).isEqualTo(r1)
+	}
+
+	@Test
+	fun `a re-issued cancel replaces an entry a grant superseded`() {
+		val r1 = reserveR1()
+		val table = table()
+		table.rememberRouteCancel(r1, ActionAuthor.LLM)
+		assertThat(table.rememberRouteCancel(r1, ActionAuthor.LLM), "not superseded: the first entry stays").isFalse()
+		table.onGrant(TRAIN, openRoute(k6), null)
+
+		assertThat(table.rememberRouteCancel(r1, ActionAuthor.OPERATOR), "superseded: replaced").isTrue()
+		table.complete(null)
+
+		assertThat(chainCalls, "the chain release of R1").containsExactly(r1)
+		assertThat(table.completed().single().author, "the re-issue's author").isEqualTo(ActionAuthor.OPERATOR)
+	}
+
+	@Test
 	fun `a note with no pending entry or for another train changes nothing`() {
 		val r1 = reserveR1()
 		val table = table()
 		val r2 = openRoute(k6)
-		table.noteReplacement(TRAIN, r1, r2)
+		table.onGrant(TRAIN, r2, r1)
 		assertThat(table.isPending(TRAIN)).isFalse()
 		assertThat(table.replacementsOf(TRAIN)).isEmpty()
 
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
-		table.noteReplacement(OTHER_TRAIN, r1, r2)
+		table.onGrant(OTHER_TRAIN, r2, r1)
 
 		assertThat(table.replacementsOf(TRAIN), "another train's note").isEmpty()
 	}
@@ -260,7 +305,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 			assertThat(service.releaseRouteChain(r1).release.deferred, "the deferred chain").containsExactly(k1)
 			service.rememberDeferredRouteCancel(r1, ActionAuthor.LLM)
 			val r2 = openRoute(k6)
-			defaultService.deferredCancels.noteReplacement(TRAIN, r1, r2)
+			defaultService.deferredCancels.onGrant(TRAIN, r2, r1)
 			hold(PAST_WINDOW)
 			expired += service.expireStaleReservations()
 		}

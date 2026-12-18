@@ -53,12 +53,19 @@ data class CompletedDeferredCancel(
  * the train was granted a route after the deferral (a later act of the dispatcher replaces the pending cancel) or
  * has entered a deferred block.
  *
+ * Grants are recorded when they happen ([onGrant], called by the service at every successful commit that opens a
+ * route; [onWithdraw] takes back the route a bypass rollback withdraws), so a grant voids the entry even when the
+ * granted route is freed again before the next expiry call.
+ *
  * Reroute exemption (ruling of the traffic-simulation-expert, 2026-12-15): a reroute is one act (*rušení jízdní
  * cesty* + setting the new route), so its replacement does not void the cancel it completes. A later route is exempt
  * only if ALL hold: the entry is a cancel by route id; the route was granted as the replacement of exactly that id
- * ([noteReplacement]); it shares no block with the entry's blocks; it is not in the cancelled route's chain at
- * completion ([chainIdsOf]). Any other later route still voids the entry. One entry per train; a re-issued cancel of a pending one keeps the first entry, its
- * deferral time and its author.
+ * ([onGrant] with `replacesRouteId`); it shares no block with the entry's blocks; it is not in the cancelled route's
+ * chain at completion ([chainIdsOf]). Any other later route still voids the entry; a replacement freed again before
+ * the completion no longer counts.
+ *
+ * One entry per train. A re-issued cancel of a pending one keeps the first entry, its deferral time and its author --
+ * unless a grant superseded that entry: then the re-issue is the dispatcher's newest act and replaces it.
  *
  * **NOT thread-safe**, like the service it belongs to: simulation thread only.
  *
@@ -79,11 +86,13 @@ internal class DeferredCancelTable(
 		val routeId: Long?,
 		val author: ActionAuthor?,
 		val blocks: Set<DynamicTrackBlock>,
-		val newestRouteId: Long,
 		val deferredAt: Double
 	) {
-		/** The routes granted as the replacement of [routeId] ([noteReplacement]). */
+		/** The routes granted as the replacement of [routeId] ([onGrant] with `replacesRouteId == routeId`). */
 		val replacements = mutableSetOf<Long>()
+
+		/** Every other route granted to the train after the deferral ([onGrant]): each one voids the entry. */
+		val grants = mutableSetOf<Long>()
 
 		val label: String get() = routeId?.let { "route R$it of '$trainId'" } ?: "the routes of '$trainId'"
 	}
@@ -118,18 +127,33 @@ internal class DeferredCancelTable(
 	}
 
 	/**
-	 * Records that route [newRouteId] of [trainId] was granted as the replacement of route [replacedRouteId] (a
-	 * reroute). Only a pending cancel by id of exactly [replacedRouteId] for [trainId] takes it; otherwise a no-op.
+	 * Records that route [routeId] was granted to [trainId], at the commit that opened it. With a pending entry of the
+	 * train it is either the noted replacement ([replacesRouteId] is exactly the entry's cancelled route id, a reroute)
+	 * or a later act of the dispatcher that supersedes the entry. Without a pending entry, a no-op.
 	 */
-	fun noteReplacement(
+	fun onGrant(
 		trainId: String,
-		replacedRouteId: Long,
-		newRouteId: Long
+		routeId: Long,
+		replacesRouteId: Long?
 	) {
 		val entry = pending[trainId] ?: return
-		if (entry.routeId != replacedRouteId) return
-		entry.replacements += newRouteId
-		logger.debug { "deferred cancel of ${entry.label}: R$newRouteId noted as its replacement" }
+		if (entry.routeId != null && replacesRouteId == entry.routeId) {
+			entry.replacements += routeId
+			logger.debug { "deferred cancel of ${entry.label}: R$routeId noted as its replacement" }
+		} else {
+			entry.grants += routeId
+			logger.debug { "deferred cancel of ${entry.label}: R$routeId granted after the deferral supersedes it" }
+		}
+	}
+
+	/** Takes back [onGrant] for route [routeId] of [trainId], which a bypass rollback withdrew (no grant happened). */
+	fun onWithdraw(
+		trainId: String,
+		routeId: Long
+	) {
+		val entry = pending[trainId] ?: return
+		entry.grants -= routeId
+		entry.replacements -= routeId
 	}
 
 	/** The replacements noted for the pending cancel of [trainId]; empty when none is pending. */
@@ -158,11 +182,14 @@ internal class DeferredCancelTable(
 		if (blocks.isEmpty()) return false
 		val existing = pending[trainId]
 		if (existing != null && registry.getBlocks(trainId).any { it in existing.blocks }) {
-			logger.debug { "deferred cancel of ${existing.label}: already pending since t=${existing.deferredAt}" }
-			return false
+			val superseding = supersedingRoutes(existing)
+			if (superseding.isEmpty()) {
+				logger.debug { "deferred cancel of ${existing.label}: already pending since t=${existing.deferredAt}" }
+				return false
+			}
+			logger.debug { "deferred cancel of ${existing.label}: superseded by ${superseding.map { "R$it" }}, replaced" }
 		}
-		val newest = registry.heldRoutes().filter { it.trainId == trainId }.maxOfOrNull { it.id } ?: 0L
-		val entry = Pending(trainId, routeId, author, blocks.toSet(), newest, currentSimulationTime())
+		val entry = Pending(trainId, routeId, author, blocks.toSet(), currentSimulationTime())
 		pending[trainId] = entry
 		logger.info {
 			"deferred cancel of ${entry.label} by $author: approach locking keeps ${blocks.size} block(s); the kernel " +
@@ -180,13 +207,13 @@ internal class DeferredCancelTable(
 			logger.debug { "deferred cancel of ${entry.label}: its blocks were freed by another release" }
 			return
 		}
-		val routes = registry.heldRoutes().filter { it.trainId == trainId }
-		val replacement = routes.firstOrNull { isExemptReplacement(entry, it) }
-		val later = routes.filter { it.id > entry.newestRouteId && it !== replacement }
+		val later = supersedingRoutes(entry)
 		if (later.isNotEmpty()) {
-			void(entry, "route(s) ${later.map { "R${it.id}" }} were granted to the train after the deferral")
+			void(entry, "route(s) ${later.map { "R$it" }} were granted to the train after the deferral")
 			return
 		}
+		val routes = registry.heldRoutes().filter { it.trainId == trainId }
+		val replacement = routes.firstOrNull { it.id in entry.replacements }
 		if (kept.any(::isTrainOnBlock) || routes.any { route -> route.entered && route.blocks.any { it in kept } }) {
 			void(entry, "the train has entered a deferred block")
 			return
@@ -211,18 +238,18 @@ internal class DeferredCancelTable(
 	}
 
 	/**
-	 * Whether [route], granted after the deferral, is the exempt replacement of [entry]: a cancel by id, noted as the
-	 * replacement of exactly that id, disjoint from the entry's blocks and outside the cancelled route's chain.
+	 * The routes granted after the deferral that void [entry]: every recorded grant, and each noted replacement that
+	 * is still live but not exempt -- it shares a block with the entry's blocks or lies in the cancelled route's chain.
+	 * A replacement freed again no longer counts.
 	 */
-	private fun isExemptReplacement(
-		entry: Pending,
-		route: HeldRoute
-	): Boolean {
-		val routeId = entry.routeId ?: return false
-		return route.id > entry.newestRouteId &&
-			route.id in entry.replacements &&
-			route.blocks.none { it in entry.blocks } &&
-			route.id !in chainIdsOf(routeId)
+	private fun supersedingRoutes(entry: Pending): List<Long> {
+		val routeId = entry.routeId
+		val failedReplacements =
+			entry.replacements.filter { id ->
+				val route = registry.heldRoute(id) ?: return@filter false
+				routeId == null || route.blocks.any { it in entry.blocks } || id in chainIdsOf(routeId)
+			}
+		return (entry.grants + failedReplacements).sorted()
 	}
 
 	/** The detailed release of [entry]; `null` (entry dropped) when its route is no longer live or is entered. */

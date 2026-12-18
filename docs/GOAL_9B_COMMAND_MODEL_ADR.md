@@ -955,8 +955,9 @@ author (`NetworkActuatorPort.registerDeferredTrainCancel` / `registerDeferredRou
 at the start of every expiry call, before C1 and skipping the requester. It completes once the booking window has
 ended and no train is in approach, keeps the original author (C7), is not counted (no `ReservationExpired`) and emits
 `BlockReleased`; `completedDeferredCancels` records it. A route granted to the train after the deferral, or a deferred
-block the train has entered, voids the pending cancel (INFO line); a refused completion keeps it, C1 at the TTL being
-the backstop. The sweeper and the expiry still retry only their own deferral. The routing thread has no retry loop
+block the train has entered, voids the pending cancel (INFO line); the grant is recorded when it happens
+(`DeferredCancelTable.onGrant`), and a cancel re-issued after it replaces the superseded entry. A refused completion
+keeps it, C1 at the TTL being the backstop. The sweeper and the expiry still retry only their own deferral. The routing thread has no retry loop
 (ADR part 1 §3.3).
 
 **Stale KDoc.** `ShuntingLoop.approveQueuedTrain` still names the deleted `KoogAgentPlanAdapter` admission safety

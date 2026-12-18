@@ -224,6 +224,64 @@ class DeferredCancelCompletionTest : PathReservationServiceTestBase() {
 	}
 
 	@Test
+	fun `a cancel re-issued after a later grant replaces the superseded entry and completes once`() {
+		// Cancel R1 by id (deferred), the dispatcher grants R2 (A -> s3, re-arming the entry signal), then cancels R1
+		// again: the chain R1 + R2 defers. The grant superseded the first entry, so the re-issue replaces it and the
+		// kernel completes it -- no counted C1 expiry, nothing left behind STOP signals.
+		reserveR1()
+		val r1 = registry.heldRoutes().single().id
+		val remembered = mutableListOf<Boolean>()
+		val chains = mutableListOf<List<Long>>()
+		val expired = mutableListOf<Int>()
+
+		simulate {
+			service.releaseRouteChain(r1)
+			remembered += service.rememberDeferredRouteCancel(r1, ActionAuthor.LLM)
+			assertReservationSuccess(service.reservePath(TRAIN, inOutNamed("A"), findSemaphoreByName("s3")))
+			val chain = service.releaseRouteChain(r1)
+			chains += chain.chainIds
+			if (chain.release.deferred.isNotEmpty()) remembered += service.rememberDeferredRouteCancel(r1, ActionAuthor.LLM)
+			hold(PAST_WINDOW + WINDOW_PROBE)
+			expired += service.expireStaleReservations()
+		}
+
+		assertThat(chains.single().size, "the re-issued cancel takes the chain R1 + R2").isEqualTo(2)
+		assertThat(remembered, "the re-issue replaces the superseded entry").containsExactly(true, true)
+		assertThat(expired, "counted expiries").containsExactly(0)
+		assertThat(registry.getBlocks(TRAIN), "the whole chain is freed").isEmpty()
+		val done = service.completedDeferredCancels().single()
+		assertThat(done.routeId).isEqualTo(r1)
+		assertThat(defaultService.expiry.wholeHoldingExpiryActs, "C1 acts").isEqualTo(0)
+		assertThat(isPending()).isFalse()
+	}
+
+	@Test
+	fun `a route granted after the deferral and released again still voids the pending cancel`() {
+		// The grant is recorded when it happens: freeing R2 again before the next expiry call does not revive the
+		// superseded cancel of R1.
+		val head = reserveR1()
+		val r1 = registry.heldRoutes().single().id
+		val r2Live = mutableListOf<Boolean>()
+
+		simulate {
+			service.releaseRouteChain(r1)
+			service.rememberDeferredRouteCancel(r1, ActionAuthor.LLM)
+			assertReservationSuccess(service.reservePath(TRAIN, inOutNamed("A"), findSemaphoreByName("s3")))
+			val r2 = registry.heldRoutes().last().id
+			service.releaseRouteChain(r2)
+			hold(PAST_WINDOW + WINDOW_PROBE)
+			service.releaseRouteChain(r2)
+			r2Live += registry.heldRoute(r2) != null
+			service.expireStaleReservations()
+		}
+
+		assertThat(r2Live.single(), "R2 freed again").isFalse()
+		assertThat(registry.getOwner(head), "the head stays").isEqualTo(TRAIN)
+		assertThat(service.completedDeferredCancels(), "the superseded cancel never runs").isEmpty()
+		assertThat(isPending(), "voided").isFalse()
+	}
+
+	@Test
 	fun `a train entering the deferred head voids the pending cancel`() {
 		val head = reserveR1()
 

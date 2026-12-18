@@ -214,8 +214,9 @@ fun interface ApproachLockedPathRelease {
 	 *
 	 * The completion runs at the start of the next expiry call after the booking window has ended: it runs the same
 	 * detailed release again, so the window and the approach-lock check are unchanged, and it frees the head under
-	 * [author] (ADR row C7), never as a counted automatic. A route granted to the train after the deferral, or a
-	 * deferred block the train has entered, voids it; a re-issued cancel of a pending one keeps the first entry.
+	 * [author] (ADR row C7), never as a counted automatic. A route granted to the train after the deferral (recorded
+	 * at the grant, so freeing it again does not revive the cancel), or a deferred block the train has entered, voids
+	 * it; a re-issued cancel of a pending one keeps the first entry, unless a grant superseded it (then it replaces it).
 	 *
 	 * @return `true` when a new entry was made; `false` when the train holds nothing or an entry is already pending.
 	 *   The default remembers nothing.
