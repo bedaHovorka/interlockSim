@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejection
+import cz.vutbr.fit.interlockSim.dispatcher.SemiAutoRowDrain
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
@@ -227,5 +228,25 @@ class SemiAutoRoutedRowTest {
 		rows.hold(LowLevelBatch(1L, tick, tick, listOf(LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))), "row")
 
 		assertThat(pipeline.current.undrainedCycles()).isEqualTo(0L)
+	}
+
+	@Test
+	fun `a posted row no command of which was carried out is never settled COMMITTED`() {
+		val drain = SemiAutoRowDrain(rows, rejectionSink = null)
+		val id =
+			hold(
+				parent(DispatchDecision.ApproveTrain("T1")),
+				LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L),
+				LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L)
+			)
+		rows.approve(id)
+		drain.drainAt(tick, pipeline.current, mockk())
+		// The executor threw inside the routed drain: no commit was noted for the row before its settle.
+
+		drain.settleRouted()
+
+		val view = rows.views().single()
+		assertThat(view.state).isEqualTo(SemiAutoRowState.REFUSED)
+		assertThat(view.outcome).isEqualTo(SemiAutoRowHolder.OUTCOME_NOT_CARRIED)
 	}
 }

@@ -74,7 +74,14 @@ internal class SemiAutoRowDrain(
 
 	private val inlineRows = HashMap<Long, InlineRow>()
 	private val rowOfCommand = IdentityHashMap<LowLevelCommand, Long>()
-	private val routedResults = LinkedHashMap<Long, MutableList<CommitResult>>()
+	private val routedResults = LinkedHashMap<Long, PostedRow>()
+
+	/** A posted routed row: how many commands it posted and what came of each one noted so far. */
+	private class PostedRow(
+		val commands: Int
+	) {
+		val results = mutableListOf<CommitResult>()
+	}
 
 	/** Holds [decision] translated to [batch] as an inline row described by [summary]. */
 	fun holdInline(
@@ -132,6 +139,7 @@ internal class SemiAutoRowDrain(
 	) {
 		val parents = IdentityHashMap<RoutedDecision, RoutedDecision>()
 		row.heldBatch.commands.zip(row.batch.commands).forEach { (held, restamped) ->
+			rowOfCommand[restamped] = row.id
 			val parent = run.ledger.take(held) ?: return@forEach
 			val operatorParent =
 				parents.getOrPut(parent) {
@@ -139,24 +147,34 @@ internal class SemiAutoRowDrain(
 					parent.copy(correlation = parent.correlation.copy(author = ActionAuthor.OPERATOR))
 				}
 			run.ledger.register(restamped, operatorParent)
-			rowOfCommand[restamped] = row.id
 		}
-		routedResults[row.id] = mutableListOf()
+		routedResults[row.id] = PostedRow(row.batch.commands.size)
 		run.queue.post(row.batch)
 	}
 
 	/** Records what came of [commit] when it is a command of a posted row (routed arm). */
 	fun noteCommit(commit: CommandCommit) {
 		val id = rowOfCommand.remove(commit.command) ?: return
-		routedResults[id]?.add(commit.result)
+		routedResults[id]?.results?.add(commit.result)
 	}
 
-	/** Settles every routed row whose commands this drain carried out or refused. */
+	/**
+	 * Settles every routed row this drain took: by its first refusal, or committed when every command of it was
+	 * carried out. A row with a command the drain never reported (the executor threw inside the routed drain) is
+	 * settled [SemiAutoRowHolder.OUTCOME_NOT_CARRIED], never committed.
+	 */
 	fun settleRouted() {
 		if (routedResults.isEmpty()) return
-		routedResults.forEach { (id, results: List<CommitResult>) ->
-			settle(id, results.firstNotNullOfOrNull(::denialOf))
+		routedResults.forEach { (id, posted) ->
+			val denial = posted.results.firstNotNullOfOrNull(::denialOf)
+			when {
+				denial != null -> settle(id, denial)
+				posted.results.size < posted.commands ->
+					holder.settle(id, SemiAutoRowState.REFUSED, SemiAutoRowHolder.OUTCOME_NOT_CARRIED)
+				else -> settle(id, null)
+			}
 		}
+		rowOfCommand.values.removeAll(routedResults.keys)
 		routedResults.clear()
 	}
 

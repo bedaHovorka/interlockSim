@@ -333,6 +333,9 @@ class SemiAutoRowHolder(
 		/** The outcome text of a row the run ended before it was drained. */
 		const val OUTCOME_RUN_ENDED = "run ended"
 
+		/** The outcome text of a posted row whose commands the drain did not all carry out or refuse. */
+		const val OUTCOME_NOT_CARRIED = "not carried out"
+
 		/** The outcome text of a rejected row. */
 		const val OUTCOME_REJECTED = "rejected"
 
