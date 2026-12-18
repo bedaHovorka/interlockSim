@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
@@ -108,8 +109,10 @@ class LlmUnreachableMidRunTest {
 	): T {
 		val config = OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/'))
 		val executor = OllamaSimpleExecutor(config)
+		var agent: KoogDispatchAgent? = null
+		var adapter: KoogAgentPlanAdapter? = null
 		try {
-			val agent =
+			val created =
 				runBlocking {
 					DefaultAgentService(executor, config).createDispatchAgent(
 						modelName = config.modelName,
@@ -117,10 +120,11 @@ class LlmUnreachableMidRunTest {
 						systemPrompt = "You are a test dispatcher."
 					)
 				}
+			agent = created
 			val agentFactory = mockk<KoogAgentFactory>()
-			coEvery { agentFactory.createAgent(any()) } returns agent
+			coEvery { agentFactory.createAgent(any()) } returns created
 			val history = CycleHistory(capacity = 0)
-			val adapter =
+			val planAdapter =
 				KoogAgentPlanAdapter(
 					agentFactory,
 					mockk<DefaultSimulationContext>(),
@@ -130,10 +134,14 @@ class LlmUnreachableMidRunTest {
 					cycleHistory = history,
 					circuitBreaker = LlmCircuitBreaker(failureThreshold = 3, cooldownSeconds = COOLDOWN_SECONDS)
 				)
+			adapter = planAdapter
 			val causes = mutableListOf<SilentCycleCause?>()
-			adapter.addTickListener { causes.add(SilentCycleCause.of(it.outcome, it.timeoutNoOpCause)) }
-			return block(Stack(adapter, history, causes))
+			planAdapter.addTickListener { causes.add(SilentCycleCause.of(it.outcome, it.timeoutNoOpCause)) }
+			return block(Stack(planAdapter, history, causes))
 		} finally {
+			// The agent before the executor it runs on, as ForcedRunawayCostTest closes its adapter chain.
+			adapter?.releaseAgent()
+			agent?.let { runBlocking { it.close() } }
 			executor.close()
 		}
 	}
