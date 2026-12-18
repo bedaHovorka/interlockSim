@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
@@ -261,14 +262,10 @@ class SimulationRunWiringTest : KoinTestBase() {
 
 	private val runEndNotices = mutableListOf<CollisionWarning.RunNotice>()
 
+	private val runEndDisplay: RunEndDisplay by lazy { RunEndDisplay(dashboardPanel, { runEndNotices += it }) }
+
 	private val displayedWiring: SimulationRunWiring by lazy {
-		SimulationRunWiring(
-			dispatcherControlPanel,
-			dashboardPanel,
-			conflictResolutionPanel,
-			null,
-			RunEndDisplay(dashboardPanel, { runEndNotices += it })
-		)
+		SimulationRunWiring(dispatcherControlPanel, dashboardPanel, conflictResolutionPanel, null, runEndDisplay)
 	}
 
 	private fun dashboardText(name: String): String {
@@ -380,6 +377,23 @@ class SimulationRunWiringTest : KoinTestBase() {
 
 		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run: –")
 		assertThat(runEndNotices).isEmpty()
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a stall with no paced gap stamps its notices with the stall time, not 0 (Issue #1622)")
+	fun stallStampsTheStallTime() {
+		SwingUtilities.invokeAndWait { displayedWiring.onRunning(context, runner) }
+		repeat(21) { runEndDisplay.sweepObserver.onAct("T$it", CountedAutomatic.SWEEP_STALE, it.toDouble()) }
+		flushEDT()
+		runEndNotices.clear()
+
+		// The controller's final paced time is a non-null 0.0 when no paced gap was published.
+		SwingUtilities.invokeAndWait {
+			displayedWiring.finishRun(RunEndCause.ENGINE_STALLED, stalledAt = 12.0, runEndTime = 0.0)
+		}
+
+		assertThat(runEndNotices.map { it.time }).containsExactly(12.0)
 	}
 
 	@Test

@@ -202,7 +202,7 @@ internal class SimulationRunWiring(
 	 * @param dispatcherJoinTimeoutSeconds The join bound when the join of the dispatcher thread at the run's end timed
 	 *   out (Issue #1586), recorded in the run JSON; `null` when the join completed or the run had no dispatcher thread.
 	 * @param runEndTime The simulated time the run reached, stamped on the run-end notices (Issue #1622); `null` when
-	 *   unknown (0 is shown).
+	 *   unknown (0 is shown). A stall stamps [stalledAt] instead.
 	 */
 	fun finishRun(
 		runEndCause: RunEndCause,
@@ -227,7 +227,8 @@ internal class SimulationRunWiring(
 		// completion over a railway that achieved nothing becomes STARVED — and hands
 		// it back so the verdict reaches the user instead of only the log file.
 		val runScope = wiredRunScope
-		val endTime = runEndTime ?: stalledAt ?: 0.0
+		// A stall prefers its own time: the final paced time is a non-null 0.0 when no paced gap was published.
+		val endTime = stalledAt ?: runEndTime ?: 0.0
 		val persistedEndCause: RunEndCause? =
 			if (runScope != null && stalledAt != null) {
 				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName, dispatcherJoinTimeoutSeconds)
