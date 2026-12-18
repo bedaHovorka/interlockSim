@@ -82,4 +82,37 @@ class ChainParentOutcomeTest {
 			"REFUSED (CONFLICT, ${outcome.denial!!.denialClass.name}) — to S5 not set, stops at S2."
 		)
 	}
+
+	/** Drains [children] of one parent standing for [command] and returns its one outcome line. */
+	private fun outcomeLine(
+		actuator: NetworkActuatorPort,
+		command: HighLevelCommand,
+		vararg children: LowLevelCommand
+	): String {
+		val applier = fixture.routedApplier(actuator, outcomeSink = channel)
+		val parent =
+			RoutedDecision(command, CommandCorrelationMap.CommandAndTick(CommandId(1L), 0L, ActionAuthor.LLM, ""))
+		fixture.post(*children.map { it to parent }.toTypedArray())
+		fixture.drain(applier)
+		return CommandOutcomeText.ofParent(channel.drainSince(0L).filterIsInstance<AppliedOutcome.ParentOutcome>().single())
+	}
+
+	@Test
+	fun `a granted chain of several routes is one compact line from its first signal to its target`() {
+		val actuator =
+			mockk<NetworkActuatorPort>(relaxed = true) {
+				every { requestRoute("T1", any(), any()) } answers { RouteRequestResult.Reserved("T1", 1) }
+			}
+
+		val line =
+			outcomeLine(
+				actuator,
+				HighLevelCommand.SetRoute("T1", "B"),
+				child("S1", "S2", null),
+				child("S2", "S5", "S1-S2"),
+				child("S5", "B", "S2-S5")
+			)
+
+		assertThat(line).isEqualTo("applied — 3 routes set, S1 -> B.")
+	}
 }

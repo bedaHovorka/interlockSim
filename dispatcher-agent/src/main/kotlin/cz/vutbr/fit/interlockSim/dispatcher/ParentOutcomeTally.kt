@@ -57,7 +57,7 @@ internal class ParentOutcomeTally {
 			// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
 			report.gateOpen == false -> Unit
 			denial == null -> {
-				changedBy(commit.command, commit.result)?.let(report.stillChanged::add)
+				report.noteChanged(commit.command, commit.result)
 				(commit.command as? LowLevelCommand.SetRoute)?.let { report.standsAt = it.toName }
 			}
 			report.denial == null -> {
@@ -114,8 +114,37 @@ internal class ParentReport(
 	/** The first refusal in drain order, or `null` while every part noted was carried out. */
 	var denial: Denial? = null
 
-	/** What the carried-out parts changed, in drain order, from their success stamps. */
-	val stillChanged: MutableList<String> = mutableListOf()
+	/** What the carried-out parts changed, in drain order; `null` holds the place of the routes set ([routesSet]). */
+	private val changed: MutableList<String?> = mutableListOf()
+
+	/** The granted `SetRoute` parts, in drain order, with what each changed (Issue #1639). */
+	private val routesSet: MutableList<Pair<LowLevelCommand.SetRoute, String>> = mutableListOf()
+
+	/**
+	 * What the carried-out parts changed, in drain order, from their success stamps. The routes a chain set are one
+	 * entry where the first of them stands (Issue #1639 review): one route names itself, several name their count,
+	 * the first signal and the last target, so the line of a long chain stays readable and within its token cap.
+	 */
+	val stillChanged: List<String>
+		get() = changed.map { it ?: routesSetText() }
+
+	/** Notes what the carried-out [command] changed, read from its success stamp [result] ([changedBy]). */
+	fun noteChanged(
+		command: LowLevelCommand,
+		result: CommitResult
+	) {
+		val text = changedBy(command, result) ?: return
+		if (command !is LowLevelCommand.SetRoute) {
+			changed += text
+			return
+		}
+		if (routesSet.isEmpty()) changed += null
+		routesSet += command to text
+	}
+
+	private fun routesSetText(): String =
+		routesSet.singleOrNull()?.second
+			?: "${routesSet.size} routes set, ${routesSet.first().first.fromName} -> ${routesSet.last().first.toName}"
 
 	/** The target of the last route a part set (Issue #1639: where the train of a broken chain stands), or `null`. */
 	var standsAt: String? = null
