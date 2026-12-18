@@ -85,7 +85,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	@AfterEach
 	override fun tearDown() {
 		if (this::frame.isInitialized) {
-			runOnEDT { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 		}
 		super.tearDown()
 	}
@@ -145,7 +145,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 					assertThat(findWhyButton(panel).isEnabled).isTrue()
 				}
 			} finally {
-				runOnEDT { frame.stopSimulation() }
+				frame.stopSimulationAndAwaitStopped()
 			}
 		}
 	}
@@ -169,7 +169,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 					assertThat(modeState.hasOverride()).isTrue()
 				}
 			} finally {
-				runOnEDT { frame.stopSimulation() }
+				frame.stopSimulationAndAwaitStopped()
 			}
 		}
 	}
@@ -201,7 +201,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 
 				assertThat(captured.get()).isEqualTo(listOf("reason"))
 			} finally {
-				runOnEDT { frame.stopSimulation() }
+				frame.stopSimulationAndAwaitStopped()
 			}
 		}
 	}
@@ -220,7 +220,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 				assertThat(findComboBox(panel).isEnabled).isTrue()
 			}
 
-			runOnEDT { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 			runOnEDT {
 				// STOPPED transition nulls modeState (which disables the controls) and clears
 				// the rationale; it also detaches the hub sink so the sim thread cannot push
@@ -241,7 +241,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 		context.use {
 			runOnEDT { frame.setContext(it) }
 			runOnEDT { frame.startSimulation() }
-			runOnEDT { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 		}
 		// Switch to a fresh editing context.
 		val editContext = editingContextFactory.createEmptyContext()
@@ -279,7 +279,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 				val result = gateway.approve(DispatchDecision.ApproveTrain("T1"))
 				assertThat(result).isTrue()
 			} finally {
-				runOnEDT { frame.stopSimulation() }
+				frame.stopSimulationAndAwaitStopped()
 			}
 		}
 	}
@@ -303,7 +303,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 			assertThat(gateway.approve(DispatchDecision.ApproveTrain("T1"))).isTrue()
 
 			// Stop: the STOPPED transition must clear the approver on the gateway.
-			runOnEDT { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 
 			// After stop, approve() must return false (no approver installed).
 			assertThat(gateway.approve(DispatchDecision.ApproveTrain("T2"))).isFalse()

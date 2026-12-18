@@ -398,7 +398,13 @@ data class DispatcherRunSnapshot(
 	val timetableRevision: Int? = null,
 	val timetableLevel: String? = null,
 	val disturbanceRange: String? = null,
-	val ollamaReplyStats: OllamaReplyStats? = null
+	val ollamaReplyStats: OllamaReplyStats? = null,
+	/**
+	 * The join bound in seconds when the join of the dispatcher thread at the run's end timed out (Issue #1586,
+	 * schema 44): a detail of [endCause] that never replaces it. `null` when the join completed or the run had no
+	 * dispatcher thread.
+	 */
+	val dispatcherJoinTimeoutSeconds: Double? = null
 ) {
 	companion object {
 		/**
@@ -612,9 +618,20 @@ data class DispatcherRunSnapshot(
 		 *   `WATCHDOG` author's one act under the `WATCHDOG_STOP` row. No field was added, so every version 1-42
 		 *   file still decodes; a replay refuses a version 42 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 44 (Issue #1586), the join of the dispatcher thread: added
+		 *   [dispatcherJoinTimeoutSeconds], the join bound when the join at the run's end timed out, `null` when it
+		 *   completed or the run had no dispatcher thread. A nullable field with a default, so every version 1-43
+		 *   file still decodes; a replay refuses a version 43 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 43
+		const val CURRENT_SCHEMA_VERSION: Int = 44
+
+		/**
+		 * Schema version that introduced [dispatcherJoinTimeoutSeconds] (Issue #1586). Pinned, in the
+		 * style of [SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT: Int = 44
 
 		/**
 		 * Schema version that introduced [RunEndCause.DISPATCHER_FAILURE_BOUND] (Issue #1585). Pinned,

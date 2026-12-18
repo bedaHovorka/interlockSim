@@ -78,9 +78,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		// Guard against setUp() being aborted by the headless assumption check
 		// (frame would not be initialized in that case)
 		if (this::frame.isInitialized) {
-			runOnEDT {
-				frame.stopSimulation()
-			}
+			frame.stopSimulationAndAwaitStopped()
 		}
 		super.tearDown()
 	}
@@ -122,9 +120,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 
 		// Key assertion: startSimulation() must not throw; simulation either running
 		// or completed naturally — both are valid for a quick mock context
-		runOnEDT {
-			frame.stopSimulation()
-		}
+		frame.stopSimulationAndAwaitStopped()
 		context.close()
 	}
 
@@ -148,13 +144,14 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		runOnEDT {
 			frame.setContext(first)
 			frame.startSimulation(null, recipe)
-			frame.stopSimulation()
-			frame.startSimulation()
 		}
+		// Issue #1586: the Start after Stop waits for the stopped run's STOPPED.
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startSimulation() }
 
 		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
 	}
 
@@ -176,13 +173,13 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		runOnEDT {
 			frame.setContext(first)
 			frame.startSimulation("run", recipe)
-			frame.stopSimulation()
-			frame.startAgain()
 		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
 
 		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
 	}
 
@@ -210,16 +207,16 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		runOnEDT {
 			frame.setContext(first)
 			frame.startSimulation("run", recipe)
-			frame.stopSimulation()
-			frame.startAgain()
 		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
 
 		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(builtOnEdt.toList(), name = "recipe calls on the EDT").isEqualTo(listOf(false))
 		runOnEDT {
 			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(built.single())
-			frame.stopSimulation()
 		}
+		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
 	}
 
@@ -239,9 +236,9 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			}
 			frame.setContext(first)
 			frame.startSimulation("run", recipe)
-			frame.stopSimulation()
-			frame.startAgain()
 		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
 
 		assertThat(failureShown.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
 		assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
@@ -262,12 +259,44 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			frame.showStartFailure = { reported += it }
 			frame.setContext(first)
 			frame.startSimulation("run", recipe)
-			frame.stopSimulation()
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT {
 			frame.startSimulation()
 
 			assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
 			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(first)
 		}
+	}
+
+	/**
+	 * #1673 review: the run is registered (its context and the run in flight) in the RUNNING callback, which runs on
+	 * the EDT inside the start before the monitor thread exists. A run that returns at once can no longer have its
+	 * monitor clear the runner before the registration, which left the clock and the animation running after STOPPED.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that returns at once is registered, and its STOPPED stops the clock and ends the run in flight")
+	fun aRunThatReturnsAtOnceIsStoppedCleanly() {
+		val context = createMockShuntingContext()
+		var inFlightAtStart = false
+
+		runOnEDT {
+			frame.setContext(context)
+			frame.startSimulation("run")
+			// Still inside this EDT event: the STOPPED handler cannot have run yet.
+			inFlightAtStart = frame.runInFlight
+		}
+		frame.awaitRunStopped()
+		awaitTrueWithin(
+			"the monitor did not clear the runner after the run's STOPPED",
+			RUNNER_CLEAR_BOUND_MILLIS
+		) { frame.simulationController.runner == null }
+		runOnEDT {
+			assertThat(frame.runInFlight, name = "run in flight after STOPPED").isFalse()
+			assertThat(frame.clockUpdating, name = "clock timer after STOPPED").isFalse()
+		}
+		assertThat(inFlightAtStart, name = "run in flight right after the start").isTrue()
 	}
 
 	// ── Goal 9 SP5 suggestions, without the SC3 + SC4 recording (Issue #1454) ──
@@ -314,7 +343,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			assertThat(panel.applyButton.toolTipText).isEqualTo(ConflictResolutionPanel.APPLY_DISABLED_TOOLTIP)
 		}
 
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		mockContext.close()
 	}
 
@@ -338,10 +367,9 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		// Simulation may start quickly; either way proceed to stop
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
 
-		runOnEDT {
-			frame.stopSimulation()
-			assertThat(frame.simulationController.isRunning()).isFalse()
-		}
+		// Issue #1586: the run ends after stopSimulation() returned; its STOPPED marks it not running.
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { assertThat(frame.simulationController.isRunning()).isFalse() }
 
 		context.close()
 	}
@@ -369,11 +397,12 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		runOnEDT {
 			// setContext calls stopSimulation() internally before switching
 			frame.setContext(context2)
-			// After context switch, previous simulation must be stopped
-			assertThat(frame.simulationController.isRunning()).isFalse()
 		}
+		// After context switch, previous simulation must be stopped (Issue #1586: once its STOPPED came)
+		frame.awaitRunStopped()
+		runOnEDT { assertThat(frame.simulationController.isRunning()).isFalse() }
 
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context1.close()
 		context2.close()
 	}
@@ -409,3 +438,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 
 /** Bound on the wait for a recipe-built context to run (Issue #1585); a guard, never a duration under test. */
 private const val RUN_WAIT_SECONDS = 5L
+
+/** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */
+private const val RUNNER_CLEAR_BOUND_MILLIS = 30_000L
