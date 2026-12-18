@@ -135,7 +135,8 @@ class YourRoutesBlock(
 	private companion object {
 		const val HEADER: String =
 			"YOUR ROUTES (id owner: from -> to, state, age since set, renewals, seconds to expiry; the expiry clock " +
-				"runs per train, none: no clock runs; renew_route or cancel_route a route by its id before its " +
-				"expires_in_s reaches 0; EXPIRES SOON: do it this cycle; ORPHAN: no train needs the route):"
+				"runs per train, none: no clock runs; the owner is shown for information only: renew_route or " +
+				"cancel_route a route by its id before its expires_in_s reaches 0; EXPIRES SOON: do it this cycle; " +
+				"ORPHAN: no train needs the route):"
 	}
 }

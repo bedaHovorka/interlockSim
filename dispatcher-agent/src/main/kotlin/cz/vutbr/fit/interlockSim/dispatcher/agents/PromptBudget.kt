@@ -195,8 +195,8 @@ class PromptBudget(
 			)
 
 		// V2: no route block and no worked examples in the system prompt. YOUR ROUTES (#1249) took 300 of the trains'
-		// 2,000: at the hand-built peak (24 trains, one route each, PromptPeakCheckTest) the block is 1,051 / 1,171 /
-		// 1,231 tokens and the train list 1,399 / 1,483 / 1,479 on vyhybna / Červený Újezd / Praha. With the
+		// 2,000: at the hand-built peak (24 trains, one route each, PromptPeakCheckTest) the block is 1,059 / 1,179 /
+		// 1,239 tokens and the train list 1,399 / 1,483 / 1,479 on vyhybna / Červený Újezd / Praha. With the
 		// ThinkingCap profile's num_predict of 8,192 the sum (8,100) leaves 92 tokens of its 16,384 num_ctx.
 		private val V2_BUDGETS: Map<PromptPart, Int> =
 			mapOf(
