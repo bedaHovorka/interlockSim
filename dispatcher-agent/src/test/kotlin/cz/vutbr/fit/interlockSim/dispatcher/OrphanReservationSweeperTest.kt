@@ -35,12 +35,31 @@ import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
+import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
+import cz.vutbr.fit.interlockSim.sim.SweeperReleaseKind
+import cz.vutbr.fit.interlockSim.sim.emitRunAccountingEvent
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+
+/** The file class of `emitRunAccountingEvent`, spied on by the R38 tests (Issue #1584). */
+private const val RUN_ACCOUNTING_EVENT_FILE = "cz.vutbr.fit.interlockSim.sim.RunAccountingEventKt"
+
+/** Every counter of a sweeper that counted nothing. */
+private val ZERO_COUNTERS: Map<String, Int> =
+	listOf(
+		"phantomReleaseCount",
+		"staleReleaseCount",
+		"partialReleaseCount",
+		"phantomActCount",
+		"staleActCount",
+		"partialActCount"
+	).associateWith { 0 }
 
 /**
  * Unit tests for [OrphanReservationSweeper] (Issue #847 round 3, PR #891 defect B).
@@ -207,7 +226,9 @@ class OrphanReservationSweeperTest {
 	@Test
 	@DisplayName("a phantom release the releaser refuses counts no act (Issue #1476)")
 	fun refusedPhantomReleaseCountsNoAct() {
-		// The #1242 refusal: the whole route deferred, nothing freed, no signal reset.
+		// The untyped #1242 shape: the whole route deferred, nothing freed, no signal reset, and no typed
+		// `refused` denial. A release without a denial is not a refusal under R38 (Issue #1584): it keeps the
+		// legacy release count. The typed RELEASE_REFUSED answer is pinned by the R38 tests below.
 		every { actuatorPort.releaseRouteDetailed("Train #1") } returns
 			RouteRelease(true, listOf("k1"), changedState = false)
 		val leftover = listOf(reserved("k1", "Train #1"))
@@ -230,6 +251,8 @@ class OrphanReservationSweeperTest {
 	@Test
 	@DisplayName("a stale release the releaser refuses counts no act (Issue #1476)")
 	fun refusedStaleReleaseCountsNoAct() {
+		// The untyped #1242 shape, as in the phantom test above: no typed `refused` denial, so the legacy release
+		// count stays (R38, Issue #1584, counts only a typed refusal out).
 		every { actuatorPort.releaseRouteDetailed("Train #1") } returns
 			RouteRelease(true, listOf("k1", "kA"), changedState = false)
 		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
@@ -248,6 +271,96 @@ class OrphanReservationSweeperTest {
 		assertThat(sweeper.staleReleaseCount).isEqualTo(2)
 		assertThat(sweeper.staleActCount).isEqualTo(0)
 	}
+
+	@Test
+	@DisplayName("R38: a typed RELEASE_REFUSED phantom release counts in no counter and emits no event (Issue #1584)")
+	fun typedRefusedPhantomReleaseCountsNothing() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1")
+		val leftover = listOf(reserved("k1", "Train #1"))
+
+		val (sweeper, emitted) =
+			sweepCapturingEvents(
+				listOf(
+					Tick(simTime = 10.0, blocks = leftover, activeTrains = listOf("Train #2")),
+					Tick(
+						simTime = 11.0,
+						blocks = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1")),
+						activeTrains = listOf("Train #2")
+					)
+				)
+			)
+
+		// Both offers reached the actuator (the held set changed in between), and both were refused.
+		verify(exactly = 2) { actuatorPort.releaseRouteDetailed("Train #1") }
+		assertThat(sweeper.allCounters(), name = "every counter").isEqualTo(ZERO_COUNTERS)
+		assertThat(emitted, name = "SweeperReleased events").isEmpty()
+	}
+
+	@Test
+	@DisplayName("R38: a typed RELEASE_REFUSED stale release counts in no counter and emits no event (Issue #1584)")
+	fun typedRefusedStaleReleaseCountsNothing() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns refusedRelease("k1", "kA")
+		val held = listOf(reserved("k1", "Train #1"), reserved("kA", "Train #1"))
+
+		val (sweeper, emitted) =
+			sweepCapturingEvents(
+				listOf(
+					Tick(simTime = 0.0, blocks = held, activeTrains = listOf("Train #1")),
+					Tick(simTime = 70.0, blocks = held, activeTrains = listOf("Train #1"))
+				)
+			)
+
+		verify(exactly = 1) { actuatorPort.releaseRouteDetailed("Train #1") }
+		assertThat(sweeper.allCounters(), name = "every counter").isEqualTo(ZERO_COUNTERS)
+		assertThat(emitted, name = "SweeperReleased events").isEmpty()
+	}
+
+	@Test
+	@DisplayName("R38 control: a stale release that freed the route counts and emits its STALE event (Issue #1584)")
+	fun completedStaleReleaseCountsAndEmits() {
+		every { actuatorPort.releaseRouteDetailed("Train #1") } returns RouteRelease(true, emptyList())
+		val held = listOf(reserved("k1", "Train #1"))
+
+		val (sweeper, emitted) =
+			sweepCapturingEvents(
+				listOf(
+					Tick(simTime = 0.0, blocks = held, activeTrains = listOf("Train #1")),
+					Tick(simTime = 70.0, blocks = held, activeTrains = listOf("Train #1"))
+				)
+			)
+
+		// The spy sees the event the refused cases above do not emit, so their empty lists are not a blind spy's.
+		assertThat(sweeper.staleReleaseCount, name = "staleReleaseCount").isEqualTo(1)
+		assertThat(sweeper.staleActCount, name = "staleActCount").isEqualTo(1)
+		assertThat(emitted.map { it.kind }, name = "SweeperReleased kinds").containsExactly(SweeperReleaseKind.STALE)
+	}
+
+	/** Sweeps [ticks] with the run-accounting emit spied on; returns the sweeper and the events it emitted. */
+	private fun sweepCapturingEvents(
+		ticks: List<Tick>
+	): Pair<OrphanReservationSweeper, List<RunAccountingEvent.SweeperReleased>> {
+		val emitted = mutableListOf<RunAccountingEvent.SweeperReleased>()
+		mockkStatic(RUN_ACCOUNTING_EVENT_FILE)
+		try {
+			every { emitRunAccountingEvent(any()) } answers {
+				(firstArg<RunAccountingEvent>() as? RunAccountingEvent.SweeperReleased)?.let(emitted::add)
+			}
+			return sweepAll(ticks = ticks) to emitted.toList()
+		} finally {
+			unmockkStatic(RUN_ACCOUNTING_EVENT_FILE)
+		}
+	}
+
+	/** Every release and act counter of the sweeper, by name. */
+	private fun OrphanReservationSweeper.allCounters(): Map<String, Int> =
+		mapOf(
+			"phantomReleaseCount" to phantomReleaseCount,
+			"staleReleaseCount" to staleReleaseCount,
+			"partialReleaseCount" to partialReleaseCount,
+			"phantomActCount" to phantomActCount,
+			"staleActCount" to staleActCount,
+			"partialActCount" to partialActCount
+		)
 
 	/** The `RELEASE_REFUSED` answer of a refused release (Issue #1258): nothing changed, the whole route kept. */
 	private fun refusedRelease(vararg kept: String) =
