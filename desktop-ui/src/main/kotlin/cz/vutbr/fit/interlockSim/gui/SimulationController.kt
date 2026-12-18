@@ -322,9 +322,11 @@ internal class SimulationController(
 		cleanupSpeedListener(r)
 		// Issue #1032: flip the run's liveness flag before the interrupt. The interrupt in
 		// r.stop() never reaches ShuntingLoop.interLoopSleep's end-time branch, so without
-		// this the flag stays true and the dispatcher-agent driver outlives the run: an
-		// in-flight cycle still posts its stale decision and the daemon loop never exits.
-		// Safe casts keep this a no-op for non-ShuntingLoop runs (e.g. MultiTrainLoop).
+		// this the flag stays true after the run ended: a late driver cycle would still post
+		// its stale decision instead of discarding it (this flag is what the driver's
+		// post-plan discard guard reads; the dispatcher thread itself now ends by the
+		// runtime stop inside r.stop(), Issue #1585). Safe casts keep this a no-op for
+		// non-ShuntingLoop runs (e.g. MultiTrainLoop).
 		((r.simulationContext as? DefaultSimulationContext)?.mainProcess as? ShuntingLoop)?.signalStopped()
 		r.stop()
 		// Capture the run's final paced position before the runner goes away (PR #1430

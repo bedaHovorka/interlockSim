@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit
  * }
  * ```
  *
- * run by `platformStartDaemonThread`, which is `Thread { runBlocking { action() } }` with **no**
+ * run by a `:core` daemon thread that was `Thread { runBlocking { action() } }` with **no**
  * uncaught-exception handler. Anything escaping `runCycle()` therefore killed the driver thread
  * silently while the simulation kept ticking to its requested end time — a run that produced no
  * further decisions but still exited 0 and still reported a full-length simulated horizon.
