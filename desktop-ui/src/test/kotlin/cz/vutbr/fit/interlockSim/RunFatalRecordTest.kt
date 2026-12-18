@@ -21,6 +21,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.matches
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
@@ -37,10 +38,12 @@ import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.StallingProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.delay
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -49,6 +52,7 @@ import org.koin.core.module.Module
 import org.koin.test.get
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -155,6 +159,71 @@ class RunFatalRecordTest : KoinTestBase() {
 		assertThat(snapshot.commandSource?.kind, name = "command source").isEqualTo(CommandSourceKind.NONE)
 		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count").isNotNull().isGreaterThanOrEqualTo(1L)
 		assertThat(snapshot.capturedFatalSimExceptionFirstMessage, name = "first FATAL").isNotNull().contains("[FATAL]:")
+	}
+
+	@Test
+	fun `a sim run whose process throws a plain exception counts the run's FATAL`(
+		@TempDir root: Path
+	) {
+		val context = multiTrainLoop(END_TIME).inRunsRoot(root)
+		val plain = IllegalStateException("plain process failure")
+		context.setMainProcess(FaultStartingMainProcess(FaultInjectionProcessFixture(FAIL_AT, plain, "T-plain")))
+
+		assertFailure { get<Main>().runSimulationContext(context, null, SIM_RUN_NAME) }
+			.isInstanceOf(ProcessFailedException::class)
+
+		val snapshot = readSingle(root)
+		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.PROCESS_FAILED)
+		// The raw failure carries no marker: the FATAL is the ProcessFailedException the sim mode logs in the run.
+		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count").isNotNull().isGreaterThanOrEqualTo(1L)
+		assertThat(snapshot.capturedFatalSimExceptionFirstMessage, name = "first FATAL")
+			.isNotNull()
+			.contains("ProcessFailedException[FATAL]:")
+	}
+
+	@Test
+	fun `a sim run the engine-liveness trigger ended counts its stall as a FATAL`(
+		@TempDir root: Path
+	) {
+		val context = multiTrainLoop(END_TIME).inRunsRoot(root)
+		val stuck = FaultInjectionProcessFixture.stuckAt(FAIL_AT)
+		context.setMainProcess(StallStartingMainProcess(stuck))
+		context.runHarnessSettings = stallingHarness(stuck)
+		val exits = CopyOnWriteArrayList<Int>()
+
+		val outcome =
+			withGraceSeconds(HUGE_GRACE_SECONDS) {
+				get<Main>().runSimulationContext(context, { exits += it }, SIM_RUN_NAME)
+			}
+
+		assertThat(outcome, name = "outcome").isEqualTo(RunOutcome.ENGINE_STALLED)
+		val snapshot = readSingle(root)
+		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count").isNotNull().isGreaterThanOrEqualTo(1L)
+		assertThat(snapshot.capturedFatalSimExceptionFirstMessage, name = "first FATAL")
+			.isNotNull()
+			.contains("EngineStalledException[FATAL]:")
+	}
+
+	@Test
+	fun `an example run the engine-liveness trigger ended counts its stall as a FATAL`(
+		@TempDir root: Path
+	) {
+		// The example mode arms the watchdog from the scope's config: a huge grace lets the cancelled run return.
+		val context = multiTrainLoop(END_TIME).inRunsRoot(root, HUGE_GRACE_SECONDS.toDouble())
+		val stuck = FaultInjectionProcessFixture.stuckAt(FAIL_AT)
+		context.setMainProcess(StallStartingMainProcess(stuck))
+		context.runHarnessSettings = stallingHarness(stuck)
+
+		val outcome = get<Main>().runExampleContext(context, END_TIME.toDouble(), ExampleNames.MULTI_TRAIN_LOOP)
+
+		assertThat(outcome, name = "outcome").isEqualTo(RunOutcome.ENGINE_STALLED)
+		val snapshot = readSingle(root)
+		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count").isNotNull().isGreaterThanOrEqualTo(1L)
+		assertThat(snapshot.capturedFatalSimExceptionFirstMessage, name = "first FATAL")
+			.isNotNull()
+			.contains("EngineStalledException[FATAL]:")
 	}
 
 	/** Main process: at [stopAt] it ends the run through [env]'s `errorStop`, as a stalled or misrouted train does. */
@@ -288,15 +357,47 @@ class RunFatalRecordTest : KoinTestBase() {
 		assertThat(SimRunPersistence.runName(null), name = "no file").isNull()
 	}
 
+	/** Run harness settings whose fake clock jumps while [stuck] spins, so the engine-liveness trigger fires. */
+	private fun stallingHarness(stuck: StallingProcessFixture): RunHarnessSettings {
+		val fakeNanos = AtomicLong(0L)
+		return RunHarnessSettings(
+			clock = { fakeNanos.get() },
+			ticker = {
+				delay(1L)
+				if (stuck.stalled) fakeNanos.addAndGet(STEP_NANOS)
+			}
+		)
+	}
+
+	/** Runs [block] with the watchdog grace period property set to [seconds] (Main arms the watchdog from it). */
+	private fun <T> withGraceSeconds(
+		seconds: String,
+		block: () -> T
+	): T {
+		val property = DispatcherRunConfig.PROP_WATCHDOG_GRACE_SECONDS
+		val previous = System.getProperty(property)
+		System.setProperty(property, seconds)
+		try {
+			return block()
+		} finally {
+			if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+		}
+	}
+
 	private fun multiTrainLoop(endTime: String): DefaultSimulationContext {
 		val example = ExampleNames.MULTI_TRAIN_LOOP
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example])
 		return factory(get<SimulationContextFactory>(), arrayOf("example", example, endTime)) as DefaultSimulationContext
 	}
 
-	private fun DefaultSimulationContext.inRunsRoot(root: Path): DefaultSimulationContext =
+	private fun DefaultSimulationContext.inRunsRoot(
+		root: Path,
+		graceSeconds: Double = DispatcherRunConfig().watchdogGraceSeconds
+	): DefaultSimulationContext =
 		also {
-			it.scope.declare(DispatcherRunConfig(runId = RUN_ID, runsRoot = root.toString()))
+			it.scope.declare(
+				DispatcherRunConfig(runId = RUN_ID, runsRoot = root.toString(), watchdogGraceSeconds = graceSeconds)
+			)
 			it.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
 		}
 
@@ -317,6 +418,8 @@ class RunFatalRecordTest : KoinTestBase() {
 		const val SPIN_MILLIS = 5L
 		const val SPINS_DURING_LATER_RUN = 3L
 		const val WAIT_SECONDS = 10L
+		const val HUGE_GRACE_SECONDS = "1000000000"
+		const val STEP_NANOS = 10_000_000_000L
 		val fatalLogger = KotlinLogging.logger("RunFatalRecordTest")
 	}
 }

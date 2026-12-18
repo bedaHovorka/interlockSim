@@ -140,7 +140,9 @@ class Main {
 		} catch (e: EmptyContextException) {
 			logger.error(e) { "User hasn't specified valid file" }
 		} catch (e: SimulationException) {
-			logger.error(e) { "Simulation failed" }
+			// A run's failure was logged with its throwable inside the run (runSimulationContext): not twice.
+			logger.error { "Simulation failed: ${e.message}" }
+			logger.debug(e) { "Simulation failure" }
 		}
 		return RunOutcome.NOT_STARTED
 	}
@@ -170,8 +172,14 @@ class Main {
 					runWithDispatcher(context.scope.dispatcherRuntimeOrNull(), joinBoundOf(context)) { context.run() }
 					RunOutcome.COMPLETED
 				} catch (e: EngineStalledException) {
-					logger.error { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
+					// With its throwable: the stall is a FATAL the capture counts (Issue #1625 review).
+					logger.error(e) { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
 					RunOutcome.ENGINE_STALLED
+				} catch (e: SimulationException) {
+					// Logged in the run, so the capture counts it -- the context logs a process's raw failure, which
+					// carries no FATAL marker; loadSim's catch, after the run JSON, logs no throwable (Issue #1625).
+					logger.error(e) { "Simulation failed: ${e.message}" }
+					throw e
 				} finally {
 					SimRunPersistence.persist(context, runName)
 				}
@@ -342,7 +350,8 @@ class Main {
 				}
 				RunFailureEnd.of(e)
 			} catch (e: WatchdogStopException) {
-				logger.error {
+				// With its throwable: a watchdog stop is a FATAL the capture counts (Issue #1625 review).
+				logger.error(e) {
 					"Example simulation ended early: ${e.message} " +
 						"Exiting ${outcomeOfEarlyEnd(RunFailureEnd.of(e)).exitCode}."
 				}
