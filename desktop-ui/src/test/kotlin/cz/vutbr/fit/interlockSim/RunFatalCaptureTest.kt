@@ -19,6 +19,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private val logger = KotlinLogging.logger {}
 
@@ -39,8 +41,8 @@ class RunFatalCaptureTest {
 	fun `a capture that never started measured nothing`() {
 		logger.error(fatal("before any start")) { "a FATAL logged while no capture runs" }
 
-		assertThat(capture.count, name = "count").isNull()
-		assertThat(capture.firstMessage, name = "first message").isNull()
+		assertThat(capture.snapshot().count, name = "count").isNull()
+		assertThat(capture.snapshot().firstMessage, name = "first message").isNull()
 	}
 
 	@Test
@@ -48,8 +50,8 @@ class RunFatalCaptureTest {
 		capture.start()
 		capture.bound { logger.error(IllegalStateException("not a simulation exception")) { "an error that is no FATAL" } }
 
-		assertThat(capture.count, name = "count").isEqualTo(0L)
-		assertThat(capture.firstMessage, name = "first message").isNull()
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(0L)
+		assertThat(capture.snapshot().firstMessage, name = "first message").isNull()
 	}
 
 	@Test
@@ -61,8 +63,8 @@ class RunFatalCaptureTest {
 			logger.warn(fatal("second")) { "another one" }
 		}
 
-		assertThat(capture.count, name = "count").isEqualTo(2L)
-		assertThat(capture.firstMessage, name = "first message").isEqualTo(failure.toString())
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(2L)
+		assertThat(capture.snapshot().firstMessage, name = "first message").isEqualTo(failure.toString())
 	}
 
 	@Test
@@ -71,8 +73,8 @@ class RunFatalCaptureTest {
 		val failure = fatal("pathToSemaphore null")
 		capture.bound { logger.warn(failure) { "caught $failure" } }
 
-		assertThat(capture.count, name = "count").isEqualTo(1L)
-		assertThat(capture.firstMessage, name = "first message").isEqualTo("caught $failure")
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(1L)
+		assertThat(capture.snapshot().firstMessage, name = "first message").isEqualTo("caught $failure")
 	}
 
 	@Test
@@ -81,8 +83,8 @@ class RunFatalCaptureTest {
 		val cause = fatal("inner")
 		capture.bound { logger.error(RuntimeException("wrapper", cause)) { "wrapped failure" } }
 
-		assertThat(capture.count, name = "count").isEqualTo(1L)
-		assertThat(capture.firstMessage, name = "first message").isEqualTo(cause.toString())
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(1L)
+		assertThat(capture.snapshot().firstMessage, name = "first message").isEqualTo(cause.toString())
 	}
 
 	@Test
@@ -94,7 +96,7 @@ class RunFatalCaptureTest {
 			worker.join()
 		}
 
-		assertThat(capture.count, name = "count").isEqualTo(1L)
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(1L)
 	}
 
 	@Test
@@ -106,7 +108,7 @@ class RunFatalCaptureTest {
 			logger.error(fatal("after the run")) { "after the run" }
 		}
 
-		assertThat(capture.count, name = "count").isEqualTo(1L)
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(1L)
 	}
 
 	@Test
@@ -115,7 +117,7 @@ class RunFatalCaptureTest {
 		capture.bound { logger.error(fatal("first")) { "first" } }
 		capture.start()
 
-		assertThat(capture.count, name = "count").isEqualTo(1L)
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(1L)
 	}
 
 	@Test
@@ -126,7 +128,7 @@ class RunFatalCaptureTest {
 		outsider.join()
 		logger.error(fatal("from the test thread, unbound")) { "unbound failure" }
 
-		assertThat(capture.count, name = "count").isEqualTo(0L)
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(0L)
 	}
 
 	@Test
@@ -149,7 +151,7 @@ class RunFatalCaptureTest {
 		}
 		stale.join()
 
-		assertThat(capture.count, name = "count").isEqualTo(0L)
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(0L)
 	}
 
 	@Test
@@ -162,8 +164,40 @@ class RunFatalCaptureTest {
 		}
 		capture.bound { logger.error(fatal("under this token")) { "this failure" } }
 
-		assertThat(capture.count, name = "count").isEqualTo(1L)
+		assertThat(capture.snapshot().count, name = "count").isEqualTo(1L)
+	}
+
+	@Test
+	fun `a reader never sees a count of one or more without its first message`() {
+		val torn = AtomicReference<RunFatalCapture.Snapshot?>(null)
+		repeat(SNAPSHOT_ROUNDS) {
+			val round = RunFatalCapture()
+			round.start()
+			val done = AtomicBoolean(false)
+			val reader =
+				Thread({
+					while (!done.get()) {
+						// One read: the count and the first message of one moment.
+						val seen = round.snapshot()
+						if ((seen.count ?: 0L) >= 1L && seen.firstMessage == null) torn.compareAndSet(null, seen)
+					}
+				}, "fatal-capture-reader").also { it.start() }
+			try {
+				round.bound { logger.error(fatal("round FATAL")) { "a FATAL of the round" } }
+			} finally {
+				done.set(true)
+				reader.join()
+				round.stop()
+			}
+			assertThat(round.snapshot().count, name = "count of the round").isEqualTo(1L)
+		}
+
+		assertThat(torn.get(), name = "a torn snapshot").isNull()
 	}
 
 	private fun fatal(message: String): SimulationException = SimulationException(Severity.FATAL, message, null, null)
+
+	private companion object {
+		const val SNAPSHOT_ROUNDS = 200
+	}
 }

@@ -79,12 +79,12 @@ class SimulationRunnerFatalCaptureTest : KoinTestBase() {
 			while (runner.isRunning()) Thread.sleep(POLL_MILLIS)
 
 			val capture = checkNotNull(RunFatalCapture.of(context.scope))
-			val counted = checkNotNull(capture.count)
+			val counted = checkNotNull(capture.snapshot().count)
 			repeat(OUTSIDE_FATALS) { logger.error(fatal("after the run, outside it")) { "another outside FATAL" } }
 
 			assertThat(counted, name = "the run's process FATAL").isGreaterThanOrEqualTo(1L)
-			assertThat(capture.count, name = "unchanged by the outside FATALs").isEqualTo(counted)
-			assertThat(capture.firstMessage, name = "first FATAL").isNotNull().contains("T-fault")
+			assertThat(capture.snapshot().count, name = "unchanged by the outside FATALs").isEqualTo(counted)
+			assertThat(capture.snapshot().firstMessage, name = "first FATAL").isNotNull().contains("T-fault")
 		} finally {
 			context.close()
 		}

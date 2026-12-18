@@ -18,7 +18,6 @@ import ch.qos.logback.core.AppenderBase
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.FatalExceptionScanner
 import org.koin.core.scope.Scope
 import org.slf4j.LoggerFactory
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -41,8 +40,10 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * ## Absent is not zero
  *
- * [count] is `null` until [start] (not measured), then the count, `0` included. [firstMessage] is the first matching
- * text, trimmed; `null` while [count] is `null` or `0`.
+ * [snapshot] reads the count and the first message as one value ([Snapshot]): its count is `null` until [start] (not
+ * measured), then the count, `0` included; its first message is the first matching text, trimmed, `null` while the
+ * count is `null` or `0`. Both change in one atomic step, so a reader on another thread (the engine-liveness
+ * watchdog's minimal run JSON) never sees a count without its first message.
  *
  * Per run: bound `scoped` in the simulation context's scope ([cz.vutbr.fit.interlockSim.di.runFatalCaptureModule]),
  * never `single`.
@@ -65,22 +66,26 @@ import java.util.concurrent.atomic.AtomicReference
  * counted: the filter can miss an event, never count another run's.
  */
 class RunFatalCapture {
-	private val counted = AtomicLong(0L)
+	/**
+	 * The count and the first message of a capture at one moment.
+	 *
+	 * @property count The FATAL log events counted since [start]; `null` before it (not measured).
+	 * @property firstMessage The first matching text since [start], trimmed; `null` when [count] is `null` or `0`.
+	 */
+	data class Snapshot(
+		val count: Long?,
+		val firstMessage: String?
+	)
 
-	private val first = AtomicReference<String?>(null)
+	private val counted = AtomicReference(Snapshot(0L, null))
 
 	private val started = AtomicReference<FatalAppender?>(null)
 
 	/** This capture's run token; the run's threads carry it in [RUN_TOKEN]. */
 	private val token = Any()
 
-	/** The FATAL log events counted since [start]; `null` before it. */
-	val count: Long?
-		get() = if (started.get() == null) null else counted.get()
-
-	/** The first matching text since [start], trimmed; `null` when [count] is `null` or `0`. */
-	val firstMessage: String?
-		get() = first.get()
+	/** The count and the first message as one value; read it once per use (Issue #1625 review). */
+	fun snapshot(): Snapshot = if (started.get() == null) NOT_MEASURED else counted.get()
 
 	/** Attaches the appender to the root logger. A second call keeps the first count. */
 	fun start() {
@@ -93,7 +98,7 @@ class RunFatalCapture {
 		root.addAppender(appender)
 	}
 
-	/** Detaches the appender; [count] and [firstMessage] stay readable. Idempotent, and a no-op before [start]. */
+	/** Detaches the appender; the [snapshot] stays readable. Idempotent, and a no-op before [start]. */
 	fun stop() {
 		val appender = started.get() ?: return
 		rootLogger()?.detachAppender(appender)
@@ -117,8 +122,7 @@ class RunFatalCapture {
 	private fun record(event: ILoggingEvent) {
 		if (RUN_TOKEN.get() !== token) return
 		val match = fatalText(event) ?: return
-		counted.incrementAndGet()
-		first.compareAndSet(null, match.trim())
+		counted.updateAndGet { Snapshot((it.count ?: 0L) + 1L, it.firstMessage ?: match.trim()) }
 	}
 
 	/** The appender that feeds [record]; one per [start]. */
@@ -131,6 +135,9 @@ class RunFatalCapture {
 	companion object {
 		/** The name of the appender on the root logger. */
 		const val APPENDER_NAME: String = "RUN_FATAL_CAPTURE"
+
+		/** The [snapshot] of a capture that never started. */
+		private val NOT_MEASURED = Snapshot(null, null)
 
 		/** The run token of the capture whose run the current thread belongs to; inherited by new threads. */
 		private val RUN_TOKEN = InheritableThreadLocal<Any?>()

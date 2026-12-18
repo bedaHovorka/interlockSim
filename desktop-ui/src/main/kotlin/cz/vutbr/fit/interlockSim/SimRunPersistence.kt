@@ -96,7 +96,7 @@ internal object SimRunPersistence {
 		}
 		val config = context.scope.getOrNull<DispatcherRunConfig>() ?: DispatcherRunConfig.fromProperties()
 		val failure = (context as? DefaultSimulationContext)?.runEnd?.value?.failure
-		val capture = RunFatalCapture.of(context.scope)
+		val fatal = RunFatalCapture.of(context.scope)?.snapshot()
 		val run =
 			RecordedRun(
 				record = record,
@@ -106,8 +106,8 @@ internal object SimRunPersistence {
 				processFailure = (failure as? ProcessFailedException)?.processFailure,
 				engineRetryBound = failure is EngineRetryBoundException,
 				watchdogStop = (failure as? WatchdogStopException)?.stopCause,
-				capturedFatalSimExceptionCount = capture?.count,
-				capturedFatalSimExceptionFirstMessage = capture?.firstMessage,
+				capturedFatalSimExceptionCount = fatal?.count,
+				capturedFatalSimExceptionFirstMessage = fatal?.firstMessage,
 				endedEarly = failure != null || !record.endTimeReached
 			)
 		return run to runsRootOf(config)

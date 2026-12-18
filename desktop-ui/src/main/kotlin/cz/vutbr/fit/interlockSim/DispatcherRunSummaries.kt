@@ -561,10 +561,9 @@ object DispatcherRunSummaries {
 		if (capture == null) {
 			this
 		} else {
-			copy(
-				capturedFatalSimExceptionCount = capture.count,
-				capturedFatalSimExceptionFirstMessage = capture.firstMessage
-			)
+			// One read: the count and its first message of one moment (Issue #1625 review).
+			val fatal = capture.snapshot()
+			copy(capturedFatalSimExceptionCount = fatal.count, capturedFatalSimExceptionFirstMessage = fatal.firstMessage)
 		}
 
 	/** [snapshot] under [DispatcherArm.NO_DISPATCHER] (see [withDispatcherArm]). */
