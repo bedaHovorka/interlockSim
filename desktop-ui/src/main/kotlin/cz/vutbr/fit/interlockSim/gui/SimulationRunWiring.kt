@@ -113,6 +113,14 @@ internal class SimulationRunWiring(
 	}
 
 	/**
+	 * The shown context was replaced (Issue #1622): a manual stop's run end still handed off for the old context no
+	 * longer reaches the operator display.
+	 */
+	fun contextReplaced() {
+		runEndDisplay?.contextReplaced()
+	}
+
+	/**
 	 * The RUNNING transition: capture this run's scope-bound collaborators, wire the dispatcher
 	 * panel and start the KPI dashboard. [context] and [runner] are read by [Frame] as
 	 * `currentSimulationContext` / `simulationController.runner` at the transition.
@@ -259,7 +267,9 @@ internal class SimulationRunWiring(
 	/**
 	 * Hands the run end [persisted] recorded to the operator display (Issue #1622): its end cause and snapshot now; a
 	 * manual stop's handed-off run end delivers its snapshot again on the EDT when it completes, and only then lists
-	 * the run-end notices. A failed hand-off shows nothing more (its failure is logged where it happened).
+	 * the run-end notices. A failed hand-off shows nothing more (its failure is logged where it happened). The
+	 * deferred delivery carries the display generation of this run end, so it is dropped once the next run started or
+	 * the context was replaced.
 	 */
 	private fun showRunEnd(
 		persisted: DispatcherRunSummaries.Persisted,
@@ -267,9 +277,10 @@ internal class SimulationRunWiring(
 	) {
 		val display = runEndDisplay ?: return
 		val pending = persisted.pendingSnapshot
-		display.runEnded(persisted.endCause, persisted.snapshot, endTime, final = pending == null)
+		val generation = display.generation
+		display.runEnded(persisted.endCause, persisted.snapshot, endTime, final = pending == null, generation)
 		pending?.thenAccept { snapshot ->
-			SwingUtilities.invokeLater { display.runEnded(persisted.endCause, snapshot, endTime, final = true) }
+			SwingUtilities.invokeLater { display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation) }
 		}
 	}
 

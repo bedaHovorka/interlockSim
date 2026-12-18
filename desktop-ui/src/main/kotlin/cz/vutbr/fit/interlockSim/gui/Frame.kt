@@ -687,6 +687,8 @@ class Frame internal constructor(
 		// Closing the same context that was just set would invalidate the Koin scope we just wired.
 		// Issue #1586: during a stop, after the run's STOPPED wrote its run JSON from that context's scope.
 		if (previousSimulationContext !== null && previousSimulationContext !== context) {
+			// Issue #1622: after the old run's STOPPED, its handed-off run end no longer reaches the display.
+			runEnds.whenStopped { runWiring.contextReplaced() }
 			runEnds.whenStopped { previousSimulationContext.close() }
 		}
 		// Issue #1585 (ruling F4): a newly shown context has not run; Start again waits for its stopped run.

@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
+import io.github.oshai.kotlinlogging.KotlinLogging
 import javax.swing.SwingUtilities
 
 /**
@@ -33,6 +34,13 @@ import javax.swing.SwingUtilities
  * state, or any simulation object, on the EDT. Everything else here is **EDT-only**. The two observers are the same
  * instances for every run, so a context started again installs them again without a refusal.
  *
+ * ## Generations
+ *
+ * A manual stop's handed-off run end delivers its snapshot up to a second later, when the next run may already have
+ * started or the context been replaced. Each run and each replaced context opens a new [generation]; a run end
+ * delivered for an older one is dropped, so it never shows its lines, its notices or its summaries (built against the
+ * next run's counts) on the next run's display. Only the display drops it: the run JSON is written all the same.
+ *
  * No entry and no line opens a dialog: every notice is [CollisionWarning.Severity.WARNING], which the presenter only
  * lists.
  *
@@ -45,7 +53,12 @@ internal class RunEndDisplay(
 	private val showNotice: (CollisionWarning.RunNotice) -> Unit,
 	private val toEdt: (() -> Unit) -> Unit = { SwingUtilities.invokeLater(it) }
 ) {
+	private val logger = KotlinLogging.logger {}
 	private val log = RunNoticeLog()
+
+	/** The display generation (EDT-only): opened anew by [runStarting] and [contextReplaced]. */
+	var generation: Long = 0L
+		private set
 
 	/** Sees the reservation expiry's counted acts (rows C1-C3), on the simulation thread. */
 	val expiryObserver: ExpiryActObserver =
@@ -60,6 +73,7 @@ internal class RunEndDisplay(
 	 * the context's expiry slot and on its published sweeper, when it has them.
 	 */
 	fun runStarting(context: SimulationContext) {
+		generation++
 		log.reset()
 		dashboard.clearRunEnd()
 		context.scope.getOrNull<ExpiryActObservers>()?.install(expiryObserver)
@@ -69,17 +83,28 @@ internal class RunEndDisplay(
 			?.install(sweepObserver)
 	}
 
+	/** The shown context was replaced: a run end still handed off for the old one no longer reaches the display. */
+	fun contextReplaced() {
+		generation++
+	}
+
 	/**
 	 * The run ended with [cause]: the dashboard shows the run-health lines of [snapshot]. Once the snapshot is
 	 * [final] (a manual stop's deferred write delivers it a second time, later), the R9 entries and the summaries of
-	 * the kinds past their bound are listed, stamped [runEndTime].
+	 * the kinds past their bound are listed, stamped [runEndTime]. A run end of a [forGeneration] older than the
+	 * current [generation] is dropped.
 	 */
 	fun runEnded(
 		cause: RunEndCause?,
 		snapshot: DispatcherRunSnapshot?,
 		runEndTime: Double,
-		final: Boolean
+		final: Boolean,
+		forGeneration: Long = generation
 	) {
+		if (forGeneration != generation) {
+			logger.debug { "A run end of display generation $forGeneration arrived in generation $generation; dropped" }
+			return
+		}
 		dashboard.showRunEnd(cause, snapshot)
 		if (final) log.runEnd(snapshot, runEndTime).forEach(showNotice)
 	}

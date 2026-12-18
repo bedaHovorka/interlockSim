@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
@@ -325,6 +326,60 @@ class SimulationRunWiringTest : KoinTestBase() {
 
 		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run not clean: 0 expiries, 0 sweeps")
 		assertThat(dashboardText(MetricsDashboardPanel.FAILURE_NAME)).isEqualTo("")
+	}
+
+	/** Runs and manual-stops a run whose run end is handed off: the snapshot arrives when the returned future completes. */
+	private fun finishWithPendingSnapshot(): CompletableFuture<DispatcherRunSnapshot?> {
+		SwingUtilities.invokeAndWait { displayedWiring.onRunning(context, runner) }
+		val pending = CompletableFuture<DispatcherRunSnapshot?>()
+		mockkObject(DispatcherRunSummaries)
+		try {
+			every { DispatcherRunSummaries.finishAndPersist(any(), any(), any(), any(), any()) } returns
+				DispatcherRunSummaries.Persisted(
+					null,
+					RunEndCause.MANUAL_STOP,
+					RailwayOutcome.UNMEASURED,
+					CompletableFuture(),
+					pendingSnapshot = pending
+				)
+			SwingUtilities.invokeAndWait { displayedWiring.finishRun(RunEndCause.MANUAL_STOP) }
+		} finally {
+			unmockkObject(DispatcherRunSummaries)
+		}
+		return pending
+	}
+
+	/** A late snapshot of the stopped run, with a row past the bound, so a delivered one would list a summary. */
+	private val lateSnapshot: DispatcherRunSnapshot
+		get() = RunHealthTextTest.llmSnapshot(RunEndCause.MANUAL_STOP, mapOf(CountedAutomatic.SWEEP_PHANTOM to 21L))
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a stopped run's late snapshot does not reach the next run's display (Issue #1622)")
+	fun lateSnapshotDoesNotReachTheNextRun() {
+		val pending = finishWithPendingSnapshot()
+		SwingUtilities.invokeAndWait { displayedWiring.prepareRun(context) }
+		runEndNotices.clear()
+
+		pending.complete(lateSnapshot)
+		flushEDT()
+
+		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run: –")
+		assertThat(runEndNotices).isEmpty()
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a stopped run's late snapshot does not reach the display of a replaced context (Issue #1622)")
+	fun lateSnapshotDoesNotReachAReplacedContext() {
+		val pending = finishWithPendingSnapshot()
+		SwingUtilities.invokeAndWait { displayedWiring.contextReplaced() }
+
+		pending.complete(lateSnapshot)
+		flushEDT()
+
+		assertThat(dashboardText(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run: –")
+		assertThat(runEndNotices).isEmpty()
 	}
 
 	@Test
