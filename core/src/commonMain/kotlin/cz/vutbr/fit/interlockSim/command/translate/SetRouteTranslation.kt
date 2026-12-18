@@ -48,8 +48,10 @@ private val ADMISSION_CODES =
  *   aliases. No tie is broken by cost;
  * - the planned route carries its [RoutePrecondition], which the kernel re-checks at the drain (#1465).
  *
- * Only elementary routes (one route from the origin) are planned here; a target further on is refused
- * `TARGET_NOT_NEXT_SECTION` with the targets one route ahead. Multi-route chains are a later V2 leaf (SP11).
+ * A target one route from the origin is planned as that elementary route. A target further on is planned as a
+ * multi-route chain of route-table routes, at most [MAX_CHAIN_ROUTES] long ([chainTo], Issue #1639): one `SetRoute`
+ * per route in travel order, each later one linked to the route before it. A target no chain reaches is refused
+ * `TARGET_NOT_NEXT_SECTION` with the targets one route ahead.
  *
  * @since Issue #1480 (Goal 9B SP5.7)
  */
@@ -382,7 +384,14 @@ internal class SetRouteTranslation(
 		chain: List<RouteTableEntry>
 	): List<LowLevelCommand> =
 		chain.mapIndexed { index, entry ->
-			setRouteOf(train, entry).copy(afterSetRouteOf = chain.getOrNull(index - 1)?.routeKey)
+			// A later route is never set without the one before it (Issue #1639): it is linked by that key.
+			val after =
+				chain.getOrNull(index - 1)?.let { previous ->
+					requireNotNull(previous.routeKey) {
+						"Route ${previous.fromName} -> ${previous.toName} has no key to chain the next route on"
+					}
+				}
+			setRouteOf(train, entry).copy(afterSetRouteOf = after)
 		}
 
 	private fun setRouteOf(
