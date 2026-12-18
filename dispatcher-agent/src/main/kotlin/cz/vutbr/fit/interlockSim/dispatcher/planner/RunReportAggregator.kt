@@ -69,7 +69,7 @@ import java.util.Locale
  *
  * | Section | Content |
  * |---|---|
- * | Arm Comparison | one row per arm, headline metrics |
+ * | Arm Comparison | one row per arm, headline metrics; then one line per run that fails the arm clean term |
  * | Logged FATAL Simulation Exceptions | FATAL runs per arm, then each run that logged one |
  * | Per-Run Detail | one row per run, outcome histogram |
  * | Failure Modes | [RejectionCode] × arm — most actionable for prompt iteration |
@@ -515,6 +515,30 @@ class RunReportAggregator(
 					"| ${fmtLatency(r.p95LatencyMs)} " +
 					"| ${boolSymbol(r.allC7Clean)} |"
 			)
+		}
+		sb.appendLine()
+		appendCleanTermFailures(sb, reports)
+	}
+
+	/**
+	 * One footnote line under Arm Comparison for each run that fails its arm's clean term
+	 * ([armCleanTermPassed]), so an arm FAIL from that term names its cause: the [CleanRunRule.violations] of a
+	 * run in the rule's scope, `c7Clean = false` for any other run. Nothing is rendered when no run fails it.
+	 */
+	private fun appendCleanTermFailures(
+		sb: StringBuilder,
+		reports: List<ArmReport>
+	) {
+		val failures = reports.flatMap { r -> r.snapshots.filterNot(::armCleanTermPassed) }
+		if (failures.isEmpty()) return
+		for (snap in failures) {
+			val cause =
+				if (snap.commandSource?.kind in CleanRunRule.SCOPE) {
+					CleanRunRule.violations(snap).joinToString(", ")
+				} else {
+					"c7Clean = false"
+				}
+			sb.appendLine("- Clean term failed: run `${snap.runId}` (${snap.arm}): $cause")
 		}
 		sb.appendLine()
 	}

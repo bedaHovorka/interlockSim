@@ -10,6 +10,8 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
@@ -137,6 +139,22 @@ class CleanRunRuleGateTest {
 
 		assertThat(report.passingRuns).isEqualTo(9)
 		assertThat(report.gatePassed).isFalse()
+	}
+
+	/** An arm FAIL from the clean term is explained in the report: the run and the rule's violations it failed. */
+	@Test
+	fun `the report names each run that fails the arm clean term and its violations`() {
+		val aborted =
+			abortedSnapshot("timed-out", DispatcherArm.LLM_TOOL_CALLING, params, RunEndCause.TIMEOUT_ABORT)
+		val runs = (1..8).map { llmRun(runId = "clean-$it") } + llmRun(runId = "operator", operatorActions = 1) + aborted
+
+		val markdown = aggregator.renderMarkdown(listOf(aggregator.aggregate(runs)))
+
+		assertThat(markdown.lines())
+			.contains("- Clean term failed: run `operator` (LLM_TOOL_CALLING): COUNTED_AUTHOR_ACTED")
+		assertThat(markdown, name = "a run that ended early fails only its own pass").doesNotContain("`timed-out`")
+		assertThat(aggregator.renderMarkdown(listOf(aggregator.aggregate((1..10).map { llmRun(runId = "c-$it") }))))
+			.doesNotContain("Clean term failed")
 	}
 
 	@Test
