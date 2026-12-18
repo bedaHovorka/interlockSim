@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SkippedTrainsNote
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
@@ -86,7 +87,9 @@ import java.util.concurrent.TimeUnit
  *
  * 1. no command of cycle k or later reaches the low-level queue (the batch of cycle k−1 may still drain), at least
  *    one `LLM` command drained before k, every drained command is the model's and no rule, safety-net or operator
- *    author acted (no hidden rule action), and no train is admitted after the last drained command;
+ *    author acted (no hidden rule action), the run JSON counts the expiry and orphan-sweep acts under their authors
+ *    as their own sources counted them and the watchdog's stop once, and no train is admitted after the last drained
+ *    command;
  * 2. every cycle from k on is silent with `TRANSPORT` (a failed call, #1635) or `BREAKER_OPEN` (an open
  *    `LlmCircuitBreaker`, #1413), the first one `TRANSPORT`; the per-cause totals of the history equal
  *    `silentCyclesByCause` of the run JSON; the skipped-trains note of #1413 is recorded for each cycle, and every
@@ -118,7 +121,9 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		val aggregatorRunPassed: Boolean,
 		val drainGateTimeouts: Int,
 		/** The run's own skipped-trains note after each cycle ([DispatcherCycleLatch.notesAfterCycles]). */
-		val notes: List<String>
+		val notes: List<String>,
+		/** The automatics' acts per author, read from their own sources after the run (expiry, orphan sweep). */
+		val automaticActs: Map<ActionAuthor, Long>
 	) {
 		val cycles: List<CycleTickHistory.Cycle> = history.cycles()
 		val cycleK: Int get() = requestCycles[K_CHAT_REQUEST - 1]
@@ -194,6 +199,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 			}
 			val admissions = recordAdmissions(loop)
 			val pipeline = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>())
+			val sweeper = checkNotNull(context.scope.publishedOrNull<OrphanReservationSweeper>())
+			val expiry = context.getRoutingServices().getExpiryTotalsQuery()
 
 			get<Main>().runExampleContext(context, END_TIME, ExampleNames.CERVENY_UJEZD_AI)
 			// The run has ended and its dispatcher thread is joined: the note of the last cycle is final.
@@ -210,7 +217,14 @@ class LostOllamaCiGateTest : KoinTestBase() {
 				endSnapshot = latch.endSnapshot,
 				aggregatorRunPassed = RunReportAggregator(DefaultRunSnapshotStore(root)).runPassed(snapshot),
 				drainGateTimeouts = latch.drainGateTimeouts,
-				notes = latch.notesAfterCycles
+				notes = latch.notesAfterCycles,
+				automaticActs =
+					mapOf(
+						ActionAuthor.EXPIRY to
+							(expiry.wholeHoldingExpiryActs + expiry.tailExpiryActs + expiry.requestExpiryActs).toLong(),
+						ActionAuthor.ORPHAN_SWEEP to
+							(sweeper.staleActCount + sweeper.partialActCount + sweeper.phantomActCount).toLong()
+					)
 			)
 		}
 
@@ -252,7 +266,13 @@ class LostOllamaCiGateTest : KoinTestBase() {
 				.map { it.name }
 				.filter { (run.snapshot.actionsByAuthor[it] ?: 0L) != 0L }
 		assertThat(hiddenActions, name = "rule, safety-net and operator authors that acted (run JSON)").isEmpty()
-		// An automatic that still acts after k (expiry, sweep) is counted by its author, never unattributed.
+		// An automatic that still acts after k (expiry, sweep) is counted by its author: the run JSON's count under
+		// that author equals the acts its own source counted. The watchdog's one act is the stop of the run.
+		run.automaticActs.forEach { (author, acts) ->
+			assertThat(run.snapshot.actionsByAuthor[author.name] ?: 0L, name = "$author actions vs its source's acts")
+				.isEqualTo(acts)
+		}
+		assertThat(run.snapshot.actionsByAuthor[ActionAuthor.WATCHDOG.name], name = "WATCHDOG actions").isEqualTo(1L)
 		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isEqualTo(0L)
 		val lastDrain = run.stamps.maxOf { it.drainTick }
 		val admittedAtLastDrain = run.admittedAtStep.last { it.first <= lastDrain }.second
