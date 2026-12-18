@@ -54,7 +54,7 @@ class ScriptedQueueRunTest {
 				CountedAutomatic.EXPIRY_WHOLE_HOLDING.name to 1L,
 				CountedAutomatic.EXPIRY_OCCUPYING_TAIL.name to 2L,
 				CountedAutomatic.EXPIRY_ON_REQUEST.name to 3L,
-				// No sweeper is wired in a scripted run: C4-C6 cannot act, their rows stay 0.
+				// No sweeper is passed to finishScriptedRun here: C4-C6 have no source, their rows stay 0.
 				CountedAutomatic.SWEEP_STALE.name to 0L,
 				CountedAutomatic.SWEEP_PARTIAL.name to 0L,
 				CountedAutomatic.SWEEP_PHANTOM.name to 0L,
