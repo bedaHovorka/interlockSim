@@ -32,7 +32,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.net.ConnectException
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Issue #1413: every cycle ending without a command is silent — nothing acts, the command queue stays empty, the tick
@@ -136,7 +138,9 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 	}
 
 	@Test
-	@DisplayName("an empty plan acts on nothing, is TIMEOUT_NOOP with EMPTY_UNPARSEABLE and names the skipped train")
+	@DisplayName(
+		"an answer with no tool call acts on nothing, is TIMEOUT_NOOP with NO_TOOL_CALL and names the skipped train"
+	)
 	fun emptyPlan() {
 		val run = run(silentAgent())
 
@@ -144,7 +148,7 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 
 		val record = run.recorded.single()
 		assertThat(record.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
-		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.EMPTY_UNPARSEABLE)
+		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.NO_TOOL_CALL)
 		assertThat(record.nextSectionOffers?.skippedTrainIds).isEqualTo(setOf(TRAIN))
 		assertThat(run.history.skippedTrainsNote.renderPromptBlock())
 			.contains("- $TRAIN\nCycles in a row without any command: 1\n")
@@ -178,7 +182,9 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 	}
 
 	@Test
-	@DisplayName("an agent-creation failure acts on nothing, is LLM_EXCEPTION, counts no offer and feeds no breaker")
+	@DisplayName(
+		"a non-transport agent-creation failure acts on nothing, is LLM_EXCEPTION, counts no offer, feeds no breaker"
+	)
 	fun agentCreationFailure() {
 		val agentFactory =
 			mockk<KoogAgentFactory>().also { coEvery { it.createAgent(any()) } throws IllegalStateException("unreachable") }
@@ -190,10 +196,55 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 		val record = run.recorded.single()
 		assertThat(record.outcome).isEqualTo(TickOutcome.LLM_EXCEPTION)
 		assertThat(record.nextSectionOffers, name = "no cycle message was shown").isNull()
-		// Ruling on #1413, decision 5: a creation failure does not feed the breaker (out of scope).
+		// Issue #1635 (decision 5 of the #1413 ruling): only a transport failure at creation feeds the breaker.
 		assertThat(breaker.consecutiveFailures).isEqualTo(0)
 		// No message, so no train is named; the silence is still counted for a later note.
 		assertThat(run.history.skippedTrainsNote.renderPromptBlock()).isEmpty()
+	}
+
+	@Test
+	@DisplayName(
+		"a refused connection at agent creation is TRANSPORT, feeds the breaker, and an open breaker creates no agent"
+	)
+	fun agentCreationTransportFailure() {
+		val creations = AtomicInteger()
+		val agentFactory =
+			mockk<KoogAgentFactory>().also {
+				coEvery { it.createAgent(any()) } answers {
+					creations.incrementAndGet()
+					throw IllegalStateException("warm-up", ConnectException("Connection refused"))
+				}
+			}
+		val run = run(agentFactory = agentFactory)
+
+		repeat(LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD + 1) { run.planOnce(observationAt(it.toDouble())) }
+
+		assertThat(run.recorded.map { it.timeoutNoOpCause }).containsExactly(
+			TimeoutNoOpCause.TRANSPORT,
+			TimeoutNoOpCause.TRANSPORT,
+			TimeoutNoOpCause.TRANSPORT,
+			TimeoutNoOpCause.CIRCUIT_OPEN
+		)
+		assertThat(run.recorded.first().nextSectionOffers, name = "no cycle message was shown").isNull()
+		assertThat(run.planAdapter.circuitBreaker.state).isEqualTo(LlmCircuitBreaker.State.OPEN)
+		assertThat(creations.get(), name = "the open breaker spared the fourth creation").isEqualTo(3)
+	}
+
+	@Test
+	@DisplayName("a non-transport creation failure in a HALF_OPEN probe releases the probe")
+	fun agentCreationFailureReleasesTheProbe() {
+		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 1.0)
+		breaker.recordFailure(0.0)
+		val agentFactory =
+			mockk<KoogAgentFactory>().also { coEvery { it.createAgent(any()) } throws IllegalStateException("local") }
+		val run = run(agentFactory = agentFactory, circuitBreaker = breaker)
+
+		run.planOnce(observationAt(5.0))
+		run.planOnce(observationAt(6.0))
+
+		assertThat(run.recorded.map { it.outcome })
+			.containsExactly(TickOutcome.LLM_EXCEPTION, TickOutcome.LLM_EXCEPTION)
+		assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.HALF_OPEN)
 	}
 
 	@Test
