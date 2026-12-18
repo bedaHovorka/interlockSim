@@ -65,7 +65,7 @@ class KoogDispatchAgentImpl(
 	/**
 	 * The budgets the dynamic parts of the cycle message are cut to (Issue #1637): the train list and the outcome
 	 * lines (from their end) and the history block (from its oldest end). A part within its budget renders byte for
-	 * byte as before.
+	 * byte as before. Its [PromptBudget.surface] must be [toolSurface].
 	 */
 	private val promptBudget: PromptBudget = PromptBudget(toolSurface),
 	/**
@@ -76,6 +76,12 @@ class KoogDispatchAgentImpl(
 ) : KoogDispatchAgent {
 	companion object {
 		private val logger = KotlinLogging.logger {}
+	}
+
+	init {
+		require(promptBudget.surface == toolSurface) {
+			"promptBudget.surface ${promptBudget.surface} must equal toolSurface $toolSurface"
+		}
 	}
 
 	/** Set once by [close]; guards that the Koog close is called at most once per instance. */
