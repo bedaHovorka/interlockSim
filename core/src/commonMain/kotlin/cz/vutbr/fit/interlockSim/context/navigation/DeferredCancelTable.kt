@@ -73,13 +73,16 @@ data class CompletedDeferredCancel(
  * @property releaseTrain [RouteReleaser.releasePathDetailed]
  * @property releaseChain [RouteReleaser.releaseRouteChain]
  * @property chainIdsOf [RouteReleaser.chainIdsOf]: the ids of a live route's chain, as its chain release takes it
+ * @property inBookingWindow [RouteReleaser.inBookingWindow]: whether a block's booking window is still open, so a
+ *   release now would only defer again; checked first, so an open window costs no release and no INFO line
  * @since Issue #1664
  */
 internal class DeferredCancelTable(
 	private val registry: PathReservationRegistry,
 	private val releaseTrain: (String) -> PathRelease,
 	private val releaseChain: (Long) -> RouteChainRelease,
-	private val chainIdsOf: (Long) -> List<Long>
+	private val chainIdsOf: (Long) -> List<Long>,
+	private val inBookingWindow: (DynamicTrackBlock) -> Boolean
 ) {
 	private class Pending(
 		val trainId: String,
@@ -122,11 +125,7 @@ internal class DeferredCancelTable(
 		author: ActionAuthor?
 	): Boolean {
 		val route = registry.heldRoute(routeId) ?: return false
-		val chainBlocks =
-			registry
-				.heldRoutes()
-				.filter { it.trainId == route.trainId && it.id >= routeId }
-				.flatMap { it.blocks }
+		val chainBlocks = chainIdsOf(routeId).flatMap { registry.heldRoute(it)?.blocks.orEmpty() }
 		return remember(route.trainId, routeId, chainBlocks, author)
 	}
 
@@ -207,7 +206,7 @@ internal class DeferredCancelTable(
 		val held = registry.getBlocks(trainId)
 		val kept = entry.blocks.filter { it in held }
 		if (kept.isEmpty()) {
-			pending.remove(trainId)
+			drop(entry)
 			logger.debug { "deferred cancel of ${entry.label}: its blocks were freed by another release" }
 			return
 		}
@@ -224,6 +223,8 @@ internal class DeferredCancelTable(
 			void(entry, "the train has entered a deferred block")
 			return
 		}
+		// Same windows the release reads: a release now would only defer again (and log it again).
+		if (kept.any(inBookingWindow)) return
 		val release =
 			try {
 				releaseOf(entry) ?: return
@@ -234,7 +235,7 @@ internal class DeferredCancelTable(
 			}
 		// Done once none of the entry's blocks is kept any more; the occupied head a by-train release keeps is not one.
 		if (release.refused || release.deferred.any { it in entry.blocks }) return
-		pending.remove(trainId)
+		drop(entry)
 		val now = currentSimulationTime()
 		completed += CompletedDeferredCancel(trainId, entry.routeId, entry.author, entry.deferredAt, now, release.released)
 		val keptReplacement = replacement?.let { "; replacement R${it.id} kept" }.orEmpty()
@@ -270,11 +271,16 @@ internal class DeferredCancelTable(
 		return chain.release
 	}
 
+	/** Removes [entry] only while it is still the train's entry (a re-entrant call may have replaced it). */
+	private fun drop(entry: Pending) {
+		if (pending[entry.trainId] === entry) pending.remove(entry.trainId)
+	}
+
 	private fun void(
 		entry: Pending,
 		reason: String
 	) {
-		pending.remove(entry.trainId)
+		drop(entry)
 		logger.info {
 			"deferred cancel of ${entry.label} by ${entry.author} voided: $reason; nothing freed, a re-issued cancel " +
 				"or the expiry frees it (Issue #1664)"

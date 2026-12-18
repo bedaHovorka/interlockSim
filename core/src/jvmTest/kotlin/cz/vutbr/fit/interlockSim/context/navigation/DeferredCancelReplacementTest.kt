@@ -53,6 +53,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 	private val trainCalls = mutableListOf<String>()
 	private var chainIds: (Long) -> List<Long> = { listOf(it) }
 	private var chainState = RouteChainState.LIVE
+	private var bookingWindowOpen = false
 
 	/** A table over the real registry whose releases are recorded and always go through. */
 	private fun table() =
@@ -66,7 +67,8 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 				chainCalls += id
 				RouteChainRelease(chainState, listOf(id), PathRelease(registry.heldRoute(id)?.blocks.orEmpty(), emptyList()))
 			},
-			{ id -> chainIds(id) }
+			{ id -> chainIds(id) },
+			{ bookingWindowOpen }
 		)
 
 	private val k1: DynamicTrackBlock get() = blockBetween("A", "s1")
@@ -156,6 +158,7 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 		assertReservationSuccess(service.reservePath(TRAIN, findSemaphoreByName("s1"), findSemaphoreByName("s3")))
 		val r1b = registry.heldRoutes().last().id
 		val table = table()
+		chainIds = { listOf(r1, r1b) }
 		table.rememberRouteCancel(r1, ActionAuthor.LLM)
 		// The chain's last block leaves R1b and comes back as the replacement, so it lies in the entry's blocks.
 		val shared = registry.heldRoute(r1b)!!.blocks.last()
@@ -166,7 +169,6 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 			assertThat(registry.unregisterBlock(TRAIN, shared), "the block leaves R1b").isTrue()
 			registry.registerAtomic(TRAIN, listOf(shared))
 			val r2 = registry.openRoute(TRAIN, findSemaphoreByName("s1"), findSemaphoreByName("s3"), listOf(shared))
-			chainIds = { listOf(r1, r1b) }
 			table.onGrant(TRAIN, r2, r1)
 			noted += table.replacementsOf(TRAIN)
 			table.complete(null)
@@ -276,6 +278,45 @@ class DeferredCancelReplacementTest : PathReservationServiceTestBase() {
 
 		assertThat(chainCalls, "the chain release of R1").containsExactly(r1)
 		assertThat(table.completed().single().author, "the re-issue's author").isEqualTo(ActionAuthor.OPERATOR)
+	}
+
+	@Test
+	fun `a route cancel waits only for the blocks of the cancelled route's chain`() {
+		// R2 is a later route of the train outside R1's chain: it is not part of the cancel of R1. Once another
+		// release freed R1's block, nothing of the cancel is left and the entry is dropped without a release.
+		val r1 = reserveR1()
+		openRoute(k6)
+		val table = table()
+		table.rememberRouteCancel(r1, ActionAuthor.LLM)
+		val freed = mutableListOf<Boolean>()
+
+		simulate {
+			k1.cancelPathSetup(inOutNamed("A"))
+			freed += registry.unregisterBlock(TRAIN, k1)
+			table.complete(null)
+		}
+
+		assertThat(freed.single(), "R1's block freed by another release").isTrue()
+
+		assertThat(chainCalls, "no chain release").isEmpty()
+		assertThat(table.completed(), "no completion").isEmpty()
+		assertThat(table.isPending(TRAIN), "dropped").isFalse()
+	}
+
+	@Test
+	fun `no release is tried while a block of the entry is inside its booking window`() {
+		val r1 = reserveR1()
+		val table = table()
+		table.rememberRouteCancel(r1, ActionAuthor.LLM)
+		bookingWindowOpen = true
+
+		table.complete(null)
+
+		assertThat(chainCalls, "no release inside the window").isEmpty()
+		assertThat(table.isPending(TRAIN), "the entry stays").isTrue()
+		bookingWindowOpen = false
+		table.complete(null)
+		assertThat(chainCalls, "the release once the window has ended").containsExactly(r1)
 	}
 
 	@Test

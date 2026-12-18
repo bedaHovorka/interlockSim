@@ -425,6 +425,13 @@ internal class RouteReleaser(
 		if (logged.add(trainId)) logger.info(message) else logger.debug(message)
 	}
 
+	/**
+	 * Whether [block]'s booking window ([approachLockDeferredUntil]) is still open now, by the same `>=` rule as
+	 * [keptBlocks]: a release now would keep it. Read-only (Issue #1664, the deferred-cancel table's early check).
+	 */
+	fun inBookingWindow(block: DynamicTrackBlock): Boolean =
+		approachLockDeferredUntil[block]?.let { it >= currentSimulationTime() } == true
+
 	/** Forgets [trainId]'s logged refusal and deferral lines (Issue #1242). */
 	private fun forgetUntrimmable(trainId: String) {
 		refusalLogged.remove(trainId)

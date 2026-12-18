@@ -181,7 +181,13 @@ class DefaultPathReservationService(
 	 * `internal` so tests can read whether an entry is pending.
 	 */
 	internal val deferredCancels =
-		DeferredCancelTable(registry, releaser::releasePathDetailed, releaser::releaseRouteChain, releaser::chainIdsOf)
+		DeferredCancelTable(
+			registry,
+			releaser::releasePathDetailed,
+			releaser::releaseRouteChain,
+			releaser::chainIdsOf,
+			releaser::inBookingWindow
+		)
 
 	/**
 	 * The one kernel-side reservation expiry (Issue #1174): the TTL, the candidate query and the
