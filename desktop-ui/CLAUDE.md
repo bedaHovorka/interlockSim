@@ -68,10 +68,12 @@ a run JSON (`example`, `exampleGui`, `sim`) records `capturedFatalSimExceptionCo
 `capturedFatalSimExceptionFirstMessage`, counted inside the run by `RunFatalCapture`, a run-scoped Logback appender
 over `FatalExceptionScanner.FATAL_MARKER_PATTERN` that counts only the run's threads (the run thread bound by
 `RunFatalCapture.bound` and the threads it creates); a native `fast-sim` run writes both as `null`. `aiSweep` keeps its
-log scan (`loggedFatalSimExceptionCount`) and its report lists the runs whose two counts differ. The `sim` mode writes
+log scan (`loggedFatalSimExceptionCount`) and its report lists the runs whose two counts differ, marking only an
+in-run count below the scan as a discrepancy (`captured >= scanned` is expected). The `sim` mode writes
 its run JSON through `RunRecordJsonWriter` (`SimRunPersistence`), for a natural end and for a failed run, with
 command source `NONE`: to `<runs root>/no_dispatcher/<yyyyMMdd-HHmmss>-<run id>.json`, the runs root being
-`-Dinterlocksim.dispatcher.runsRoot` or else `build/reports/dispatcher-runs`, filed under `sim-<file name>`.
+`-Dinterlocksim.dispatcher.runsRoot` or else `build/reports/dispatcher-runs`, filed under `sim-<file name>`; a run
+that spins past the watchdog's grace gets the stall sink's minimal `ENGINE_STALLED` JSON instead (one claim per run).
 
 ## Run and Package Tasks
 

@@ -1006,7 +1006,8 @@ that failed shows its FATAL in its own run JSON, whoever launched it: every JVM 
 Logback appender (`RunFatalCapture`, bound `scoped` per context) over the one constant
 `FatalExceptionScanner.FATAL_MARKER_PATTERN`; a native `fast-sim` run writes both as `null` (not measured). The end
 cause stays the run's one end cause (#1586) and no exit code changes. `aiSweep` keeps its log scan as a cross-check
-and its report lists the runs whose two counts differ. By owner ruling R39 the JVM `sim` mode writes a run JSON too,
+and its report lists the runs whose two counts differ; the in-run count is expected to be the higher (it also sees
+a FATAL logged as a throwable), so only an in-run count below the scan is marked a discrepancy. By owner ruling R39 the JVM `sim` mode writes a run JSON too,
 with command source `NONE`, which `CleanRunRule` does not judge.
 
 ---
