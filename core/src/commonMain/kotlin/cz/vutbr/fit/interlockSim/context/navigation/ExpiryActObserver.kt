@@ -54,10 +54,11 @@ fun interface ExpiryActObserver {
  * console, `:fast-sim`, the synchronous wiring and the sweep never install one, and with none the expiry does no
  * work for it.
  *
- * Set once, before the run (ruling F1 condition 4): the run reads the slot through [observerForRun], and from that
- * read on [install] refuses any observer but the one it had. [install] also takes one observer, and the same one
- * again (a GUI start of a context that has run), but
- * refuses a different one, so the observer cannot change during a run.
+ * Set once, before the run (ruling F1 condition 4). The slot seals at the run's first counted act, which reads it
+ * through [observerForRun], not at `run()`: from that read on [install] refuses any observer but the one it had. A
+ * different observer installed after `run()` but before the first act would still be taken; the GUI, the only
+ * installer, installs before `run()`, so that window is never used. [install] also takes one observer, and the same
+ * one again (a GUI start of a context that has run), but refuses a different one.
  *
  * @since Issue #1622 (Goal 9B SP10.7)
  */
@@ -67,7 +68,7 @@ class ExpiryActObservers {
 	var observer: ExpiryActObserver? = null
 		private set
 
-	/** Whether the run has read the slot ([observerForRun]); from then on the observer cannot change. */
+	/** Whether a counted act has read the slot ([observerForRun]); from then on the observer cannot change. */
 	@Volatile
 	private var sealed: Boolean = false
 
@@ -85,8 +86,8 @@ class ExpiryActObservers {
 	}
 
 	/**
-	 * The run's read of the slot (simulation thread): the installed observer, or `null`. It seals the slot, so a later
-	 * [install] can no longer change what the run sees.
+	 * The expiry's read of the slot at each counted act (simulation thread): the installed observer, or `null`. The
+	 * first read seals the slot, so a later [install] can no longer change what the run sees.
 	 */
 	fun observerForRun(): ExpiryActObserver? {
 		if (!sealed) sealed = true
