@@ -83,7 +83,8 @@ import java.util.concurrent.TimeUnit
  * silent cycle. Then, all in one test:
  *
  * 1. no command of cycle k or later reaches the low-level queue (the batch of cycle k−1 may still drain), at least
- *    one `LLM` command drained before k, and no train is admitted after the last drained command;
+ *    one `LLM` command drained before k, every drained command is the model's and no rule, safety-net or operator
+ *    author acted (no hidden rule action), and no train is admitted after the last drained command;
  * 2. every cycle from k on is silent with `TRANSPORT` (a failed call, #1635) or `BREAKER_OPEN` (an open
  *    `LlmCircuitBreaker`, #1413), the first one `TRANSPORT`; the per-cause totals of the history equal
  *    `silentCyclesByCause` of the run JSON; the skipped-trains note of #1413 is recorded for each cycle, and every
@@ -237,6 +238,14 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		assertThat(llmBeforeK, name = "LLM commands drained before cycle k").isNotEmpty()
 		assertThat(run.snapshot.actionsByAuthor[ActionAuthor.LLM.name] ?: 0L, name = "LLM actions in the run JSON")
 			.isGreaterThan(0L)
+		// No hidden rule action: every drained command is the model's; no rule, safety-net or operator author acted.
+		assertThat(run.stamps.map { it.command.author }.toSet(), name = "authors of the drained commands")
+			.containsOnly(ActionAuthor.LLM)
+		val hiddenActions =
+			listOf(ActionAuthor.RULE_BASED, ActionAuthor.RULE_FALLBACK, ActionAuthor.SAFETY_NET, ActionAuthor.OPERATOR)
+				.map { it.name }
+				.filter { (run.snapshot.actionsByAuthor[it] ?: 0L) != 0L }
+		assertThat(hiddenActions, name = "rule, safety-net and operator authors that acted (run JSON)").isEmpty()
 		// An automatic that still acts after k (expiry, sweep) is counted by its author, never unattributed.
 		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isEqualTo(0L)
 		val lastDrain = run.stamps.maxOf { it.drainTick }
