@@ -850,7 +850,10 @@ class DispatchDecisionApplier(
 			}
 		}
 		return try {
-			commandExecutor.execute(command, snapshotTick, drainTick)
+			// Issue #1639 review: a part that reached the kernel is counted like a single set_route.
+			commandExecutor.execute(command, snapshotTick, drainTick).also {
+				if (command is LowLevelCommand.SetRoute) countRouteRequest(command.train, it)
+			}
 		} catch (e: IllegalArgumentException) {
 			logger.warn(e) { "executePart: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
 			CommitResult.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
@@ -1134,7 +1137,12 @@ class DispatchDecisionApplier(
 			is HighLevelCommand.HoldTrain,
 			is HighLevelCommand.ReleaseHold -> {
 				val result = commit(command, correlation)
-				if (command is HighLevelCommand.SetRoute) countRouteRequest(command.train, result)
+				// An inline reroute commits its set part last; a part not carried out counts neither (Issue #1639).
+				when (command) {
+					is HighLevelCommand.SetRoute -> countRouteRequest(command.train, result)
+					is HighLevelCommand.Reroute -> countRouteRequest(command.train, result)
+					else -> Unit
+				}
 				val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
 				refusedAtTranslation = false
 				ApplyResult(true, denialOf(result), refusedAt)
