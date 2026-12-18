@@ -686,7 +686,8 @@ class KoogAgentFactory(
 			val topologyPrompt =
 				when (surface) {
 					ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples)
-					ToolSurface.V2 -> V2SystemPrompt.topologyText(topology)
+					ToolSurface.V2 ->
+						V2SystemPrompt.topologyText(topology, V2SystemPrompt.stationTrackNames(v2Inputs().routeTable))
 				}
 			// Budget is read from this factory's own sinkHolder, not a hardcoded literal — see
 			// buildSystemPrompt's KDoc for why that is safe. The topology half is variant-independent

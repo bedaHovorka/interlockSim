@@ -14,7 +14,9 @@ import assertk.assertions.contains
 import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isNotEmpty
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.CancelRouteByIdTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.RenewRouteTool
@@ -62,6 +64,22 @@ class V2PromptTest : DispatcherKoinTestBase() {
 		assertNoV1Vocabulary(prompt, "system prompt")
 		assertNoV1Vocabulary(topology, "topology")
 		assertThat(Regex("""(?m)^\s*\d+[.)]\s""").containsMatchIn(prompt + topology), name = "numbered lines").isFalse()
+	}
+
+	@Test
+	fun `the V2 topology lists the station tracks as set_route targets and not as track sections`() {
+		lateinit var tracks: List<String>
+		val topology =
+			loadShuntingLoopContext().use { context ->
+				tracks = V2SystemPrompt.stationTrackNames(buildRouteTable(context))
+				V2SystemPrompt.topologyText(StationTopologySerializer.describe(context), tracks)
+			}
+		val stationLine = topology.lines().single { it.startsWith("  Station tracks: ") }
+		val sectionLine = topology.lines().single { it.startsWith("Track sections (never a set_route target): ") }
+
+		assertThat(tracks, name = "station tracks of the shunting loop").isNotEmpty()
+		assertThat(stationLine).isEqualTo("  Station tracks: " + tracks.joinToString(", ") { "\"$it\"" })
+		tracks.forEach { assertThat(sectionLine).doesNotContain("\"$it\"") }
 	}
 
 	@Test

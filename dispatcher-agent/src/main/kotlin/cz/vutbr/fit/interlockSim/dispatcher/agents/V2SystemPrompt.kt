@@ -9,6 +9,10 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.ports.RouteLookup
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
+
 /**
  * The system prompt of [PromptVariant.V2], the minimum (Issue #1588; agent-architect, 2026-12-08).
  *
@@ -89,17 +93,35 @@ object V2SystemPrompt {
 		}.trimEnd('\n')
 
 	/**
-	 * The STATION TOPOLOGY block of [PromptVariant.V2]: the names a `set_route` target may take (exits and signals)
-	 * and the track sections, which are never a target. No worked example: the V1 examples call `request_route`.
+	 * The STATION TOPOLOGY block of [PromptVariant.V2]: the names a `set_route` target may take (exits, signals and
+	 * the [stationTracks], which `set_route` accepts as a target it crosses) and the other track sections, which are
+	 * never a target. A platform block is named after its station track (`k1`, ...), so the station tracks are left
+	 * out of the track sections. No worked example: the V1 examples call `request_route`.
 	 */
-	fun topologyText(topology: StationTopology): String =
+	fun topologyText(
+		topology: StationTopology,
+		stationTracks: List<String> = emptyList()
+	): String =
 		buildString {
 			append("=== STATION TOPOLOGY (static) ===\n")
 			append("set_route targets — copy them character-for-character:\n")
 			append("  Exits and entries: ").append(quoted(topology.inOuts)).append('\n')
 			append("  Signals: ").append(quoted(topology.signals.map { it.name })).append('\n')
-			append("Track sections (never a set_route target): ").append(quoted(topology.blocks.map { it.name }))
+			append("  Station tracks: ").append(quoted(stationTracks)).append('\n')
+			val sections = topology.blocks.map { it.name }.filterNot { it in stationTracks }
+			append("Track sections (never a set_route target): ").append(quoted(sections))
 		}
+
+	/**
+	 * The distinct station-track names a `set_route` may target in [routeTable] (the
+	 * [RouteTableEntry.stationTrackName] of its elementary routes), sorted.
+	 */
+	fun stationTrackNames(routeTable: RouteTable): List<String> =
+		routeTable.routes.values
+			.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+			.mapNotNull(RouteTableEntry::stationTrackName)
+			.distinct()
+			.sorted()
 
 	/**
 	 * The V2 tail clause (Issue #1588; agent-architect, 2026-12-08): the NEXT SECTION is offered as a `set_route`
