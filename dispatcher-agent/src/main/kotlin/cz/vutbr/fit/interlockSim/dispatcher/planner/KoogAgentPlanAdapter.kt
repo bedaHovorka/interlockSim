@@ -857,8 +857,8 @@ class KoogAgentPlanAdapter(
 
 	/**
 	 * Classifies an acting cycle from its emissions: [TickOutcome.LLM_ACTIONS], or
-	 * [TickOutcome.LLM_NO_OP] when every emission this cycle was an explicit `no_op` (Issue #834,
-	 * required change 2). Shared by the success path ([handleSuccess]) and the failure path
+	 * [TickOutcome.LLM_NO_OP] when every emission this cycle was an explicit `no_op` and the cycle posted no
+	 * emergency command (Issue #834, required change 2; review of #1639 row b). Shared by the success path ([handleSuccess]) and the failure path
 	 * ([recordFailureAndEndCycle]) since the #1058 review round, so the two classify identically.
 	 *
 	 * An empty emission list classifies as [TickOutcome.LLM_ACTIONS]: [handleSuccess] also calls
@@ -868,8 +868,12 @@ class KoogAgentPlanAdapter(
 	 */
 	private fun outcomeFromEmissions(): TickOutcome {
 		val emitted = sinkHolder.emittedActionsThisCycle()
-		// Issue #1588: a V2 command is an action, so a cycle with one is no no_op cycle.
-		val v2Actions = sinkHolder.emittedCommandsThisCycle().any { it !is HighLevelCommand.NoOp }
+		// Issue #1588: a V2 command is an action, so a cycle with one is no no_op cycle. So is an emergency the
+		// cycle posted (review of #1639 row b), which is outside the batch and the cap, also next to a no_op.
+		val v2Actions =
+			sinkHolder.emittedCommandsThisCycle().any { it !is HighLevelCommand.NoOp } ||
+				sinkHolder.emergenciesThisCycle().isNotEmpty() ||
+				postedEmergencyThisCycle()
 		return if (!v2Actions && emitted.isNotEmpty() && emitted.all { it is DispatchAction.NoOp }) {
 			TickOutcome.LLM_NO_OP
 		} else {

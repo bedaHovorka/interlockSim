@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.CancelRouteByIdTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.EMERGENCY_ENTERED
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2NoOpTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -323,6 +324,39 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 
 		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.LLM_ACTIONS)
 		assertThat(history.snapshot().single().calls).containsExactly("cancel_route(R1, emergency)")
+	}
+
+	@Test
+	fun `pin 12 - a cycle with an emergency cancel and a no_op is LLM_ACTIONS`() {
+		// Review of #1639 row b: the no_op made the cycle silent although its emergency post acted.
+		val snapshot =
+			DispatchLoopSnapshot.EMPTY.copy(
+				tick = published,
+				snapshot =
+					SimulationSnapshot.EMPTY.copy(
+						routes = listOf(RouteReading("R1", "Train #2", "S1", "S2", listOf("s1"), entered = false))
+					)
+			)
+		val sinkHolder = SinkHolder()
+		val cancel = CancelRouteByIdTool(sinkHolder, V2ToolInputs(RouteTable.EMPTY, { snapshot }) { poster })
+		val noOp = V2NoOpTool(sinkHolder)
+		val planAdapter =
+			adapter(
+				agent(timesOut = false) {
+					cancel.execute(mapOf("route" to "R1", "emergency" to true))
+					noOp.execute(mapOf("reason" to "nothing else to do"))
+				},
+				Duration.ofSeconds(5),
+				sinkHolder = sinkHolder,
+				cycleHistory = CycleHistory(capacity = 3),
+				circuitBreaker = circuitBreaker,
+				emergencyQueue = queue
+			)
+		planAdapter.addTickListener { ticks += it }
+
+		plan(planAdapter)
+
+		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.LLM_ACTIONS)
 	}
 
 	private companion object {
