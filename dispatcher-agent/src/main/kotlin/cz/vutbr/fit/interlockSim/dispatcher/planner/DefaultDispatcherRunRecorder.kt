@@ -684,11 +684,21 @@ class DefaultDispatcherRunRecorder(
 
 	/**
 	 * [this] with the tool surface the LLM was given (Issue #1588), derived from the run's prompt variant (one
-	 * source); unchanged (both keys `null`) for an arm with no LLM.
+	 * source); unchanged (both keys `null`) for an arm with no LLM. A variant that names no [PromptVariant] records
+	 * the default surface with a WARN; a blank or untracked variant ([RunParameters.DEFAULT_PROMPT_VARIANT]) records
+	 * it silently.
 	 */
 	private fun DispatcherRunSnapshot.withToolSurface(): DispatcherRunSnapshot {
 		if (arm !in LLM_ARMS) return this
-		val surface = PromptVariant.parse(params.promptVariant)?.toolSurface ?: ToolSurface.DEFAULT
+		val variant = params.promptVariant
+		val parsed = PromptVariant.parse(variant)
+		if (parsed == null && variant.isNotBlank() && variant != RunParameters.DEFAULT_PROMPT_VARIANT) {
+			logger.warn {
+				"Run $runId: the prompt variant '$variant' names no PromptVariant; recording the default tool " +
+					"surface ${ToolSurface.DEFAULT}"
+			}
+		}
+		val surface = parsed?.toolSurface ?: ToolSurface.DEFAULT
 		return copy(toolSurface = surface.name, toolNames = surface.toolNames)
 	}
 
