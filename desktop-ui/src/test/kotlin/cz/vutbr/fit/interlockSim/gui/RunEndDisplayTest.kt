@@ -109,6 +109,18 @@ class RunEndDisplayTest : KoinTestBase() {
 	}
 
 	@Test
+	fun `the run line counts at least the acts the Warnings tab saw`() {
+		setUpDisplay()
+		repeat(3) { display.expiryObserver.onAct("T$it", ExpiryActRow.OCCUPYING_TAIL, it.toDouble()) }
+		// A timed-out run-end hand-off: the frozen snapshot counts no expiry.
+		val frozen = RunHealthTextTest.llmSnapshot(RunEndCause.MANUAL_STOP)
+
+		onEdt { display.runEnded(RunEndCause.MANUAL_STOP, frozen, runEndTime = 5.0, final = true) }
+
+		assertThat(text(MetricsDashboardPanel.RUN_NAME)).isEqualTo("Run not clean: 3 expiries, 0 sweeps")
+	}
+
+	@Test
 	fun `a new run clears the previous run's lines and counts`() {
 		setUpDisplay()
 		repeat(20) { display.expiryObserver.onAct("T", ExpiryActRow.WHOLE_HOLDING, 1.0) }

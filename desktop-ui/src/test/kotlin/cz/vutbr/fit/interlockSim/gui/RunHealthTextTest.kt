@@ -85,6 +85,17 @@ class RunHealthTextTest {
 	}
 
 	@Test
+	fun `the run line counts at least the acts the GUI saw`() {
+		// A timed-out run-end hand-off freezes 0 expiries; the acts the Warnings tab saw are a lower bound.
+		val observed = mapOf(CountedAutomatic.EXPIRY_OCCUPYING_TAIL to 3L, CountedAutomatic.SWEEP_STALE to 1L)
+		val snapshot = llmSnapshot(RunEndCause.MANUAL_STOP, mapOf(CountedAutomatic.SWEEP_STALE to 2L))
+
+		val text = RunHealthText.of(snapshot, RunEndCause.MANUAL_STOP, observed)
+
+		assertThat(text.run).isEqualTo("Run not clean: 3 expiries, 2 sweeps")
+	}
+
+	@Test
 	fun `a clean finished run shows Run clean and no failure`() {
 		val text = RunHealthText.of(llmSnapshot(RunEndCause.NATURAL_COMPLETION), RunEndCause.NATURAL_COMPLETION)
 

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricGroup
@@ -312,16 +313,18 @@ class MetricsDashboardPanel : JPanel() {
 
 	/**
 	 * Show the run-health lines of an ended run (Issue #1622): [snapshot] is the run's frozen dispatcher snapshot
-	 * (`null` for a run with no dispatcher), [cause] the one end cause the run end recorded. Called at STOPPED, and
-	 * again when a manual stop's deferred write delivers the snapshot; nothing here reads the simulation.
+	 * (`null` for a run with no dispatcher), [cause] the one end cause the run end recorded, [observed] the counted acts
+	 * the Warnings tab saw (a lower bound of the figures, see [RunHealthText.of]). Called at STOPPED, and again when a
+	 * manual stop's deferred write delivers the snapshot; nothing here reads the simulation.
 	 *
 	 * @since Issue #1622 (Goal 9B SP10.7)
 	 */
 	fun showRunEnd(
 		cause: RunEndCause?,
-		snapshot: DispatcherRunSnapshot?
+		snapshot: DispatcherRunSnapshot?,
+		observed: Map<CountedAutomatic, Long> = emptyMap()
 	) {
-		showHealth(RunHealthText.of(snapshot, cause))
+		showHealth(RunHealthText.of(snapshot, cause, observed))
 	}
 
 	/** Clear the run-health lines for a run about to start: dashes, no failure line. @since Issue #1622 */

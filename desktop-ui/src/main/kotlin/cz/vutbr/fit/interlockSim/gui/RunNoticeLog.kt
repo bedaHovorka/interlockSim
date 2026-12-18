@@ -22,7 +22,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * Bounded (qa-engineer and kotlin-tech-lead ruling, 2026-12-12): at most [LIST_BOUND] entries per kind, then, at run
  * end, one summary entry per kind with the count, so the Warnings list stays bounded on the EDT. An automatic's
- * summary takes its total from the run snapshot's `countedAutomatics` when there is one, else from the acts seen.
+ * summary takes its total from the run snapshot's `countedAutomatics`, never below the acts seen.
  *
  * Pure bookkeeping, no Swing; **EDT-only** like the Warnings tab it feeds.
  *
@@ -33,6 +33,9 @@ internal class RunNoticeLog {
 
 	/** The acts seen this run, per row. */
 	private val seen = mutableMapOf<CountedAutomatic, Long>()
+
+	/** The acts seen this run, per row (a copy). */
+	val observed: Map<CountedAutomatic, Long> get() = seen.toMap()
 
 	/** Forget the previous run's acts. */
 	fun reset() {
@@ -79,7 +82,8 @@ internal class RunNoticeLog {
 			if (recorded != null && recorded != observed) {
 				logger.warn { "The Warnings tab saw $observed acts of $row; the run record counts $recorded" }
 			}
-			val total = recorded ?: observed
+			// The acts seen are a lower bound: a manual stop whose run-end hand-off timed out freezes no expiry count.
+			val total = maxOf(recorded ?: 0L, observed)
 			if (total > LIST_BOUND) summary(row.name, label(row), total, minOf(observed, LIST_BOUND), runEndTime) else null
 		}
 

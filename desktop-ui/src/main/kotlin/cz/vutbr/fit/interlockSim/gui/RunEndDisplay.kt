@@ -105,7 +105,7 @@ internal class RunEndDisplay(
 			logger.debug { "A run end of display generation $forGeneration arrived in generation $generation; dropped" }
 			return
 		}
-		dashboard.showRunEnd(cause, snapshot)
+		dashboard.showRunEnd(cause, snapshot, log.observed)
 		if (final) log.runEnd(snapshot, runEndTime).forEach(showNotice)
 	}
 

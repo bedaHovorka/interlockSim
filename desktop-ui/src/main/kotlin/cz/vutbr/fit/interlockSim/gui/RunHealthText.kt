@@ -87,13 +87,16 @@ internal data class RunHealthText(
 
 		/**
 		 * The lines of an ended run: [snapshot] is the run's frozen snapshot (`null` for a run with no dispatcher),
-		 * [endCause] the cause the run end recorded (`null` when none was recorded).
+		 * [endCause] the cause the run end recorded (`null` when none was recorded), [observed] the counted acts the
+		 * Warnings tab saw per row, a lower bound of the expiry and sweep figures (a manual stop whose run-end hand-off
+		 * timed out freezes no expiry count).
 		 */
 		fun of(
 			snapshot: DispatcherRunSnapshot?,
-			endCause: RunEndCause?
+			endCause: RunEndCause?,
+			observed: Map<CountedAutomatic, Long> = emptyMap()
 		): RunHealthText {
-			val (run, detail) = runLine(snapshot)
+			val (run, detail) = runLine(snapshot, observed)
 			return RunHealthText(
 				run = run,
 				runDetail = detail,
@@ -134,15 +137,19 @@ internal data class RunHealthText(
 			}
 
 		/** The run line and its tooltip. */
-		private fun runLine(snapshot: DispatcherRunSnapshot?): Pair<String, String?> {
+		private fun runLine(
+			snapshot: DispatcherRunSnapshot?,
+			observed: Map<CountedAutomatic, Long>
+		): Pair<String, String?> {
 			if (snapshot == null) return "Run: $NONE" to null
 			val violations = CleanRunRule.violations(snapshot)
 			// Ruling F4: a dash only when the run is out of the rule's scope and nothing else is wrong.
 			if (violations == listOf(CleanRunRule.Violation.NO_COMMAND_SOURCE)) return "Run: $NONE" to null
 			if (violations.isEmpty()) return "Run clean" to null
 			val counted = snapshot.countedAutomatics.orEmpty()
-			val expiries = EXPIRY_ROWS.sumOf { counted.getOrElse(it.name) { 0L } }
-			val sweeps = SWEEP_ROWS.sumOf { counted.getOrElse(it.name) { 0L } }
+			val count = { row: CountedAutomatic -> maxOf(counted.getOrElse(row.name) { 0L }, observed[row] ?: 0L) }
+			val expiries = EXPIRY_ROWS.sumOf(count)
+			val sweeps = SWEEP_ROWS.sumOf(count)
 			val allowed = CleanRunRule.ALLOWED_AUTHORS.map(ActionAuthor::name).toSet()
 			val authors =
 				snapshot.actionsByAuthor

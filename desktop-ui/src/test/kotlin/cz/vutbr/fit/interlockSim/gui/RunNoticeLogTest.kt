@@ -168,6 +168,16 @@ class RunNoticeLogTest {
 	}
 
 	@Test
+	fun `21 acts the GUI saw still give a summary when the run record counts none`() {
+		// A manual stop whose run-end hand-off timed out freezes no expiry count: the acts seen are a lower bound.
+		repeat(21) { log.act(CountedAutomatic.EXPIRY_WHOLE_HOLDING, "T$it", it.toDouble()) }
+
+		val end = log.runEnd(snapshot(automatics = mapOf(CountedAutomatic.EXPIRY_WHOLE_HOLDING to 0L)), runEndTime = 9.0)
+
+		assertThat(end.map { it.text }).containsExactly("Expiry (whole holding): 21 acts, 20 listed")
+	}
+
+	@Test
 	fun `each R9 breach is one entry, a system command and an in-time command none`() {
 		val late = emergency(0L, snapshotTick = 3L, drainTick = 6L)
 		val inTime = emergency(1L, snapshotTick = 6L, drainTick = 7L)
