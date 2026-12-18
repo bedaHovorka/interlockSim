@@ -24,7 +24,9 @@ object ScriptedOllamaModel {
 	private const val CYCLE_MARK = "Dispatch cycle at simTime="
 	private const val TOOLS_KEY = "],\"tools\":"
 	private const val ACTION_BUDGET = 3
-	private const val MODEL = "qwen2.5:7b-instruct"
+
+	/** The model tag the scripted replies name; a test that wires a model profile takes the profile of this tag. */
+	const val MODEL = "qwen2.5:7b-instruct"
 	private val TOOL_CALL = Regex("\"tool_calls\"")
 	private val ACTIVE = Regex("""Active \(approved\) trains right now: (\d+) / (\d+)""")
 	private val QUEUED = Regex("""- (Train #\d+) \(queued\)""")

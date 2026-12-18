@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -42,11 +43,12 @@ import kotlin.concurrent.withLock
  * holds each chat request of a cycle in [awaitDrainOf] (from `MockOllamaServer.onChatRequest`) until step 2 of the
  * cycle's own control step. A cycle that sends no chat request (an open-breaker skip, or a cycle with no message)
  * gives no command and needs no gate. So a batch observed at tick N is drained at the next control step, never at
- * N. The waits are conditions bounded only against a broken run; nothing sleeps. At the step that ends the run the
- * latch still waits for that step's cycle (so the run JSON, written after the run, holds every cycle of the
- * history), and then captures a fresh perception snapshot on the simulation thread as [endSnapshot]: the state after
- * that step's drain and sweep, at the step at which the end cause is written. (The published snapshot is older: it
- * is the one the step's dispatcher cycle observed, from before the drain.)
+ * N. The waits are conditions bounded only against a broken run (the polled ones park with a short back-off); no
+ * fixed sleep decides an outcome. At the step that ends the run the latch still waits for that step's cycle (so
+ * the run JSON, written after the run, holds every cycle of the history), and then captures a fresh perception
+ * snapshot on the simulation thread as [endSnapshot]: the state after that step's drain and sweep, at the step at
+ * which the end cause is written. (The published snapshot is older: it is the one the step's dispatcher cycle
+ * observed, from before the drain.)
  *
  * The latch also keeps the skipped-trains note of #1413 as the run itself renders it
  * ([CycleHistory.skippedTrainsNote], the instance the next cycle message reads), after the hand-over of each cycle
@@ -159,14 +161,20 @@ class DispatcherCycleLatch private constructor(
 		condition: () -> Boolean
 	) {
 		val deadline = System.nanoTime() + WAIT_BOUND_NANOS
+		var pause = MIN_PAUSE_NANOS
 		while (!condition()) {
 			check(System.nanoTime() < deadline) { "No progress of $what within the latch bound" }
-			Thread.yield()
+			LockSupport.parkNanos(pause)
+			pause = minOf(pause * 2, MAX_PAUSE_NANOS)
 		}
 	}
 
 	companion object {
 		private const val WAIT_BOUND_NANOS = 30_000_000_000L
+
+		/** The first and the longest pause of a polled wait: a short back-off, not a sleep the outcome depends on. */
+		private const val MIN_PAUSE_NANOS = 10_000L
+		private const val MAX_PAUSE_NANOS = 1_000_000L
 
 		/** Installs a latch on the LLM run of [context] (wired, not yet run), paced by [history]. */
 		fun installOn(

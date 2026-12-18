@@ -151,7 +151,7 @@ class LostOllamaCiGateTest : KoinTestBase() {
 					single<DispatcherRunConfig> { DispatcherRunConfig(idleBoundSimSeconds = SHORT_IDLE_BOUND) }
 					// A live LLM run takes its idle bound from its model profile (Issue #1587).
 					single<DispatcherModelProfile> {
-						checkNotNull(DispatcherModelProfiles.shipped.byTag(MODEL_TAG))
+						checkNotNull(DispatcherModelProfiles.shipped.byTag(ScriptedOllamaModel.MODEL))
 							.copy(idleBoundSimSeconds = SHORT_IDLE_BOUND)
 					}
 				}
@@ -296,6 +296,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		}
 		assertThat(run.snapshot.actionsByAuthor[ActionAuthor.WATCHDOG.name], name = "WATCHDOG actions").isEqualTo(1L)
 		assertThat(run.snapshot.unattributedApplies, name = "unattributed actions").isEqualTo(0L)
+		// A train is admitted by a drained approval, so the last drain is the last step at which an admission may
+		// still follow from a command; anchoring on cycle k instead would also forbid the drain of cycle k-1's batch.
 		val lastDrain = run.stamps.maxOf { it.drainTick }
 		val admittedAtLastDrain = run.admittedAtStep.last { it.first <= lastDrain }.second
 		val admittedLater = run.admittedAtStep.last().second - admittedAtLastDrain
@@ -333,6 +335,7 @@ class LostOllamaCiGateTest : KoinTestBase() {
 	 * empty note is no block at all, so such a request must carry no note block.
 	 */
 	private fun assertNotesTravel(run: GateRun) {
+		check(run.cycleK > 0) { "Cycle k is the run's first cycle: no cycle before it has a note to carry" }
 		assertThat(run.notes.size, name = "cycles with a recorded note").isEqualTo(run.cycles.size)
 		val fromK = run.requestCycles.indices.filter { it >= K_CHAT_REQUEST - 1 }
 		fromK.forEach { request ->
@@ -409,7 +412,6 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		/** Simulated seconds of the idle-work trigger: short, so the run ends soon after the drop; no sleep. */
 		const val SHORT_IDLE_BOUND = 30.0
 		const val END_TIME = 600.0
-		const val MODEL_TAG = "qwen2.5:7b-instruct"
 
 		/**
 		 * The clearance short of a signal at STOP at which the engine stops a train's front (the stop line the
