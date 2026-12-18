@@ -565,16 +565,17 @@ class SimulationRunner(
 	}
 
 	/**
-	 * [throttle] at [speedMultiplier] instead of the user's [speedMultiplier] (Issue #1618, [RateThrottle]): the pacing
+	 * [throttle] at [rate] instead of the user's [speedMultiplier] (Issue #1618, [RateThrottle]): the pacing
 	 * controller of an LLM run applies its rate here, so the paced gap the GUI clock follows stays exact.
 	 */
 	@Throws(InterruptedException::class)
 	override fun throttleAt(
 		simDeltaSeconds: Double,
-		speedMultiplier: Double
+		rate: Double
 	) {
+		RateThrottle.requireThrottleRate(rate)
 		if (simDeltaSeconds <= 0.0) return
-		val speed = speedMultiplier
+		val speed = rate
 		val sleepMs = Math.round(simDeltaSeconds / speed * MILLIS_PER_SECOND)
 		// Publish the gap before sleeping through it, so the GUI clock can follow it (Issue
 		// #1421). Published only with an authoritative engine timestamp on the calling thread:

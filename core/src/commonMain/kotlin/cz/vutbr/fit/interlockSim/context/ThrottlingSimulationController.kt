@@ -93,13 +93,14 @@ class ThrottlingSimulationController(
 		throttleAt(simDeltaSeconds, speedMultiplierBacking)
 	}
 
-	/** The throttle at [speedMultiplier] instead of [speedMultiplier] of this controller (Issue #1618, [RateThrottle]). */
+	/** The throttle at [rate] instead of this controller's own [speedMultiplier] (Issue #1618, [RateThrottle]). */
 	override fun throttleAt(
 		simDeltaSeconds: Double,
-		speedMultiplier: Double
+		rate: Double
 	) {
+		RateThrottle.requireThrottleRate(rate)
 		if (simDeltaSeconds <= 0.0) return
-		val sleepMs = (simDeltaSeconds / speedMultiplier * MILLIS_PER_SECOND).roundToLong()
+		val sleepMs = (simDeltaSeconds / rate * MILLIS_PER_SECOND).roundToLong()
 		if (sleepMs > 0) {
 			sleeper(sleepMs)
 		}

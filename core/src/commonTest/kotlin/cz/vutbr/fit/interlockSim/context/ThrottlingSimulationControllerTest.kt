@@ -51,6 +51,16 @@ class ThrottlingSimulationControllerTest {
 	}
 
 	@Test
+	fun `throttleAt rejects a rate that is not positive - Issue 1618`() {
+		val slept = mutableListOf<Long>()
+		val controller = ThrottlingSimulationController(sleeper = { slept += it })
+
+		assertFailure { controller.throttleAt(2.0, 0.0) }.isInstanceOf(IllegalArgumentException::class)
+		assertFailure { controller.throttleAt(2.0, -1.0) }.isInstanceOf(IllegalArgumentException::class)
+		assertThat(slept, name = "nothing slept").isEqualTo(emptyList())
+	}
+
+	@Test
 	fun `isPaused returns false`() {
 		val controller = ThrottlingSimulationController()
 		assertThat(controller.isPaused()).isFalse()

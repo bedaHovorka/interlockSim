@@ -19,11 +19,20 @@ package cz.vutbr.fit.interlockSim.context
  */
 fun interface RateThrottle {
 	/**
-	 * Sleeps the wall time of [simDeltaSeconds] simulated seconds at [speedMultiplier] (simulated seconds per wall
-	 * second), on the calling thread. Zero or negative deltas are a no-op.
+	 * Sleeps the wall time of [simDeltaSeconds] simulated seconds at [rate] (simulated seconds per wall second), on
+	 * the calling thread. Zero or negative deltas are a no-op.
+	 *
+	 * @throws IllegalArgumentException when [rate] is not positive (see [requireThrottleRate])
 	 */
 	fun throttleAt(
 		simDeltaSeconds: Double,
-		speedMultiplier: Double
+		rate: Double
 	)
+
+	companion object {
+		/** The precondition of [throttleAt]: a rate that is not positive would sleep for ever or not at all. */
+		fun requireThrottleRate(rate: Double) {
+			require(rate > 0.0) { "The throttle rate must be > 0, was $rate" }
+		}
+	}
 }

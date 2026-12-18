@@ -27,9 +27,9 @@ internal class RecordingPacedDelegate(
 
 	override fun throttleAt(
 		simDeltaSeconds: Double,
-		speedMultiplier: Double
+		rate: Double
 	) {
-		ratedThrottles += simDeltaSeconds to speedMultiplier
+		ratedThrottles += simDeltaSeconds to rate
 	}
 
 	override suspend fun awaitIfPaused() {
