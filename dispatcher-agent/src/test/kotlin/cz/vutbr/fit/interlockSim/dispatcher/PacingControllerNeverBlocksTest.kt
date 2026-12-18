@@ -33,7 +33,8 @@ class PacingControllerNeverBlocksTest {
 		delegate.userSpeed = 0.1
 		repeat(5) { controller.throttle(2.0) }
 
-		// No published latency paces nothing below the user's speed, and the user's speed is never below the minimum.
+		// No published latency paces nothing below the user's speed. Both user speeds here are at least the minimum, so
+		// the applied rate is too; a user's speed below the minimum would be applied as it is.
 		assertThat(delegate.ratedThrottles.map { it.second }.distinct()).containsExactly(1.0, 0.1)
 		delegate.ratedThrottles.forEach { (_, rate) -> assertThat(rate).isGreaterThanOrEqualTo(0.1) }
 		assertThat(delegate.pauseCalls, name = "pause calls on the controller path").isEmpty()

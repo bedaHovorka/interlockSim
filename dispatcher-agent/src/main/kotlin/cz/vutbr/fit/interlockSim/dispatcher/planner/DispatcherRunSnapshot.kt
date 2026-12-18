@@ -309,7 +309,7 @@ import kotlinx.serialization.Serializable
  *   per control step) per effective rate, keyed by the rate with two decimals (ascending; rates that round to one key
  *   are summed), in the form of [drainLagDnDistribution]. A
  *   wall-time-driven figure, left out of `ReplayOutcome`. `null` for a run without pacing (every arm but the LLM arm)
- *   and in files before schema 37.
+ *   and in files before schema 49.
  * @property secondsAtMinimumSpeed The time the applied rate was the paced minimum speed, in **simulated** seconds
  *   (machine-independent, comparable with the horizon). `null` exactly when [pacingRateDistribution] is.
  * @property ollamaReplyStats `eval_count` and the character lengths of `thinking` and `content` of the run's

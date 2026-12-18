@@ -33,7 +33,11 @@ import kotlin.math.min
  * cycle or a snapshot, and nothing pauses. **C4:** a recompute settles the rate in a `finally`: a source that throws
  * or has published nothing leaves the rate at its last clamped value, never zero. Before the first published value
  * (no model-call cycle yet and no expected p95 in the profile, e.g. a run whose Ollama is down) nothing is paced below
- * the user's speed, which is never below [minimumSpeed]. A p95 of zero paces at the user's speed.
+ * the user's speed. A p95 of zero paces at the user's speed.
+ *
+ * **A user's speed below the minimum.** The user may set a speed below [minimumSpeed]. The paced rate is then clamped
+ * at the minimum (`max(minimumSpeed, userSpeed)` is the clamp's upper bound), the applied rate is the smaller one, the
+ * user's speed, and that time is not counted as time at the minimum ([PacingFigures.secondsAtMinimumSpeed]).
  *
  * Driven by the simulation thread ([effectiveRate], through [PacingSimulationController.throttle]); [pacedRate],
  * [followedP95Seconds] and [figures] are safe to read from any thread (the GUI indicator, the run recorder).
