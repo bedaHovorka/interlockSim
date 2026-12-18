@@ -165,26 +165,37 @@ class SemiAutoRowHolder(
 	fun takeDue(drainTick: Long): SemiAutoRowsDue {
 		val toPost = mutableListOf<SemiAutoRow>()
 		val rejected = mutableListOf<SemiAutoRow>()
-		synchronized(lock) {
-			lastDrainTick.value = drainTick
-			for (entry in entries.values) {
-				val expired = drainTick - entry.row.batch.snapshotTick > stalenessBound
-				when {
-					entry.state == SemiAutoRowState.APPROVED ||
-						(entry.state == SemiAutoRowState.WAITING && expired) -> {
-						entry.row = entry.row.restampedByOperator()
-						entry.state = SemiAutoRowState.POSTED
-						toPost += entry.row
-					}
-					entry.state == SemiAutoRowState.REJECTED && entry.outcome == null -> {
-						entry.outcome = OUTCOME_REJECTED
-						rejected += entry.row
-					}
+		val aged =
+			synchronized(lock) {
+				val previous = lastDrainTick.getAndSet(drainTick)
+				takeDueLocked(drainTick, toPost, rejected)
+				previous != drainTick && entries.values.any { it.state == SemiAutoRowState.WAITING }
+			}
+		// The GUI rebuilds nothing it need not: a drain that changed no row and aged no waiting row is silent.
+		if (aged || toPost.isNotEmpty() || rejected.isNotEmpty()) notifyListeners()
+		return SemiAutoRowsDue(toPost, rejected)
+	}
+
+	private fun takeDueLocked(
+		drainTick: Long,
+		toPost: MutableList<SemiAutoRow>,
+		rejected: MutableList<SemiAutoRow>
+	) {
+		for (entry in entries.values) {
+			val expired = drainTick - entry.row.batch.snapshotTick > stalenessBound
+			when {
+				entry.state == SemiAutoRowState.APPROVED ||
+					(entry.state == SemiAutoRowState.WAITING && expired) -> {
+					entry.row = entry.row.restampedByOperator()
+					entry.state = SemiAutoRowState.POSTED
+					toPost += entry.row
+				}
+				entry.state == SemiAutoRowState.REJECTED && entry.outcome == null -> {
+					entry.outcome = OUTCOME_REJECTED
+					rejected += entry.row
 				}
 			}
 		}
-		notifyListeners()
-		return SemiAutoRowsDue(toPost, rejected)
 	}
 
 	/** The simulation thread settles a posted row [id] with its final [state] and [outcome] text. */

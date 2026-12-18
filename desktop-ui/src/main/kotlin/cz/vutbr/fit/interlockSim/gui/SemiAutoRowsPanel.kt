@@ -44,6 +44,7 @@ class SemiAutoRowsPanel : JPanel() {
 	private var holder: SemiAutoRowHolder? = null
 	private val listener: () -> Unit = { SwingUtilities.invokeLater { render() } }
 	private val warnedStale = mutableSetOf<Long>()
+	private val shownRows = LinkedHashMap<Long, RowPanel>()
 
 	/** Called on the EDT once for each row that went stale (approved or not): the Warnings entry. */
 	var onStaleRow: ((SemiAutoRowView) -> Unit)? = null
@@ -71,46 +72,55 @@ class SemiAutoRowsPanel : JPanel() {
 		holder?.removeListener(listener)
 		holder = rows
 		warnedStale.clear()
+		shownRows.clear()
+		rowsBox.removeAll()
+		rowsBox.revalidate()
 		rows?.addListener(listener)
 		isVisible = rows != null
 		render()
 	}
 
-	/** Rebuilds the rows from the holder; EDT only. */
+	/**
+	 * Brings the rows up to the holder; EDT only. A row already shown is updated in place (its text, buttons and
+	 * greying), so a button the operator is on keeps the keyboard focus; only a new or a cleared row changes the
+	 * panel's layout.
+	 */
 	fun render() {
 		val views = holder?.views().orEmpty()
-		rowsBox.removeAll()
-		views.forEach { rowsBox.add(rowOf(it)) }
+		val shown = views.mapTo(HashSet()) { it.id }
+		val cleared = shownRows.values.filter { it.rowId !in shown }
+		cleared.forEach { rowsBox.remove(it) }
+		shownRows.keys.retainAll(shown)
+		var changed = cleared.isNotEmpty()
+		for (view in views) {
+			val row = shownRows[view.id]
+			if (row == null) {
+				shownRows[view.id] = rowOf(view).also { rowsBox.add(it) }
+				changed = true
+			} else {
+				row.show(view)
+			}
+		}
 		views
 			.filter { it.state == SemiAutoRowState.STALE && warnedStale.add(it.id) }
 			.forEach { onStaleRow?.invoke(it) }
-		rowsBox.revalidate()
-		rowsBox.repaint()
+		if (changed) {
+			rowsBox.revalidate()
+			rowsBox.repaint()
+		}
 	}
 
 	/** The buttons and labels of row [id], for tests and keyboard checks. */
-	internal fun rowComponents(id: Long): RowComponents? =
-		rowsBox.components
-			.filterIsInstance<RowPanel>()
-			.firstOrNull { it.rowId == id }
-			?.components
+	internal fun rowComponents(id: Long): RowComponents? = shownRows[id]?.components
 
 	private fun rowOf(view: SemiAutoRowView): RowPanel {
-		val plain = rowText(view)
-		val text = JLabel(htmlWrapped(plain, ROW_TEXT_WIDTH))
-		text.toolTipText = plain
 		val approve = JButton("Approve")
 		val reject = JButton("Reject")
 		val clear = JButton("Clear")
-		val waiting = view.state == SemiAutoRowState.WAITING
-		approve.isVisible = waiting
-		reject.isVisible = waiting
-		clear.isVisible = view.settled
-		text.isEnabled = !view.settled
 		approve.addActionListener { holder?.approve(view.id) }
 		reject.addActionListener { holder?.reject(view.id) }
 		clear.addActionListener { holder?.clear(view.id) }
-		return RowPanel(view.id, RowComponents(text, approve, reject, clear))
+		return RowPanel(view.id, RowComponents(JLabel(), approve, reject, clear)).also { it.show(view) }
 	}
 
 	/** The components of one row. */
@@ -139,6 +149,20 @@ class SemiAutoRowsPanel : JPanel() {
 			buttons.add(components.clear)
 			add(components.text, BorderLayout.NORTH)
 			add(buttons, BorderLayout.SOUTH)
+		}
+
+		/** Shows [view]: the text, the buttons its state offers and the greying of a settled row. */
+		fun show(view: SemiAutoRowView) {
+			val plain = rowText(view)
+			if (components.text.toolTipText != plain) {
+				components.text.text = htmlWrapped(plain, ROW_TEXT_WIDTH)
+				components.text.toolTipText = plain
+			}
+			val waiting = view.state == SemiAutoRowState.WAITING
+			components.approve.isVisible = waiting
+			components.reject.isVisible = waiting
+			components.clear.isVisible = view.settled
+			components.text.isEnabled = !view.settled
 		}
 
 		/** The row takes the dock's width but never more than its own height in the rows' box. */

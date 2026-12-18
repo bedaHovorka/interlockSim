@@ -17,6 +17,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
@@ -91,12 +92,37 @@ class SemiAutoRowsPanelTest {
 	}
 
 	@Test
-	fun `a new row does not take the keyboard focus`() {
+	fun `a drain and a new row keep the existing row's components, so its focus is never lost`() {
+		val first = hold("T1")
 		val panel = onEdt { SemiAutoRowsPanel().also { it.bind(holder) } }
-		hold("T1")
+		val before = checkNotNull(onEdt { panel.rowComponents(first.id) })
+
+		holder.takeDue(N + 1)
+		val second = hold("T2")
 		onEdt { panel.render() }
 
+		val after = checkNotNull(onEdt { panel.rowComponents(first.id) })
+		assertThat(after.approve, name = "the same Approve button").isSameInstanceAs(before.approve)
+		assertThat(after.text, name = "the same label").isSameInstanceAs(before.text)
+		assertThat(after.text.toolTipText, name = "updated in place").isEqualTo("admit train T1 (1/2 steps, 1 left)")
+		assertThat(onEdt { panel.rowComponents(second.id) }, name = "the new row is added").isNotNull()
 		assertThat(onEdt { KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner }).isNull()
+	}
+
+	@Test
+	fun `a cleared row leaves the panel and the others stay`() {
+		val first = hold("T1")
+		val second = hold("T2")
+		val panel = onEdt { SemiAutoRowsPanel().also { it.bind(holder) } }
+		val kept = checkNotNull(onEdt { panel.rowComponents(second.id) })
+		holder.reject(first.id)
+		holder.takeDue(N + 1)
+		holder.clear(first.id)
+
+		onEdt { panel.render() }
+
+		assertThat(onEdt { panel.rowComponents(first.id) }).isNull()
+		assertThat(checkNotNull(onEdt { panel.rowComponents(second.id) }).approve).isSameInstanceAs(kept.approve)
 	}
 
 	@Test

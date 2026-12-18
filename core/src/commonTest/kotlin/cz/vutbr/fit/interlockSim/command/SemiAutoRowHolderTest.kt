@@ -166,4 +166,27 @@ class SemiAutoRowHolderTest {
 			taken += holder.takeDue(12L).toPost.map { it.id }
 			assertThat(taken.sorted()).isEqualTo(rows.map { it.id })
 		}
+
+	@Test
+	fun `a drain notifies the listeners only when a row changed or a waiting row aged`() {
+		val holder = SemiAutoRowHolder()
+		var notified = 0
+		holder.addListener { notified++ }
+		holder.takeDue(10L)
+		assertThat(notified, name = "no rows: nothing changed").isEqualTo(0)
+
+		val row = holder.hold(batch(10L, "T1"), "admit T1")
+		notified = 0
+		holder.takeDue(11L)
+		assertThat(notified, name = "a waiting row aged").isEqualTo(1)
+		holder.takeDue(11L)
+		assertThat(notified, name = "the same drain tick again: nothing moved").isEqualTo(1)
+
+		holder.approve(row.id)
+		holder.takeDue(12L)
+		holder.settle(row.id, SemiAutoRowState.COMMITTED, SemiAutoRowHolder.OUTCOME_COMMITTED)
+		notified = 0
+		holder.takeDue(13L)
+		assertThat(notified, name = "only a settled row: nothing changed").isEqualTo(0)
+	}
 }
