@@ -148,6 +148,54 @@ class RunPreflightGateTest : KoinTestBase() {
 		assertThat(events).containsExactly("start on EDT=true")
 	}
 
+	/** A gate whose checks wait in [tasks] until the test runs them; the verdict comes back on the calling thread. */
+	private fun manualGate(
+		tasks: MutableList<Runnable>,
+		verdict: () -> PreflightVerdict?
+	) = RunPreflightGate(presenter, worker = { tasks += it }, toEdt = { it() }, check = { verdict() })
+
+	private fun recordStart(name: String): () -> Unit = { events += "start $name" }
+
+	@Test
+	fun `a cancelled preflight's late pass starts no run`() {
+		val tasks = mutableListOf<Runnable>()
+		val gate = manualGate(tasks) { PreflightVerdict.Passed }
+
+		gate.startAfterPreflight(llmContext(), recordStart("first"))
+		assertThat(gate.cancel(), name = "was pending").isTrue()
+		tasks.single().run()
+
+		assertThat(events, name = "starts and dialogs").isEmpty()
+		assertThat(gate.isPending).isFalse()
+	}
+
+	@Test
+	fun `a cancelled preflight's late failure shows no dialog`() {
+		val tasks = mutableListOf<Runnable>()
+		val gate = manualGate(tasks) { PreflightVerdict.Failed("LLM preflight failed: obsolete") }
+
+		gate.startAfterPreflight(llmContext(), recordStart("first"))
+		gate.cancel()
+		tasks.single().run()
+
+		assertThat(events, name = "starts and dialogs").isEmpty()
+	}
+
+	@Test
+	fun `after a cancel the next Start runs its own preflight and starts, and the stale verdict is dropped`() {
+		val tasks = mutableListOf<Runnable>()
+		val gate = manualGate(tasks) { PreflightVerdict.Passed }
+
+		gate.startAfterPreflight(llmContext(), recordStart("first"))
+		gate.cancel()
+		gate.startAfterPreflight(llmContext(), recordStart("second"))
+		tasks[1].run()
+		tasks[0].run()
+
+		assertThat(events).containsExactly("start second")
+		assertThat(gate.cancel(), name = "pending after both verdicts").isFalse()
+	}
+
 	private companion object {
 		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"
 		const val WAIT_SECONDS = 30L

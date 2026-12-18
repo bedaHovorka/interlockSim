@@ -957,6 +957,8 @@ class Frame internal constructor(
 		// Issue #1586: the STOPPED handler runs once the run has ended; until then nothing can be stopped or started.
 		controlPanel.setStopEnabled(false)
 		showStartAgain(false)
+		// Issue #1626: a Stop (also a context replaced) cancels a pending LLM run preflight, which has no run to wait for.
+		if (preflightGate.cancel()) showStartAgain(freshContexts.canStartAgain(currentSimulationContext, false))
 		// Detach SimulationControlPanel from runner when simulation stops
 		simulationControlPanel.runner = null
 		// Clear the paused indicator when the simulation stops.

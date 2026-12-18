@@ -42,6 +42,10 @@ fun interface PreflightFailurePresenter {
  * starts the run or hands the failure message to the presenter, and then no run starts. A run with no LLM starts at
  * once, as before.
  *
+ * **One request at a time.** Each preflight is a request with its own generation. [cancel] (a Stop, a context
+ * replaced) ends the pending one: its verdict, when it comes, is dropped with no dialog and no start, and a new
+ * Start may run its own preflight at once.
+ *
  * EDT only, except the [check] on the worker.
  *
  * @param presenter shows a failure (on the EDT)
@@ -58,6 +62,9 @@ internal class RunPreflightGate(
 	private val toEdt: (() -> Unit) -> Unit = { SwingUtilities.invokeLater(it) },
 	private val check: (Scope) -> PreflightVerdict? = LlmRunPreflight::check
 ) {
+	/** The generation of the newest request; a verdict of an older one is stale. EDT only. */
+	private var generation: Long = 0L
+
 	/** `true` while a preflight runs: a second Start meanwhile is refused by the caller. EDT only. */
 	var isPending: Boolean = false
 		private set
@@ -71,6 +78,7 @@ internal class RunPreflightGate(
 			start()
 			return
 		}
+		val request = ++generation
 		isPending = true
 		worker {
 			val verdict =
@@ -80,15 +88,36 @@ internal class RunPreflightGate(
 					logger.error(e) { "The LLM run preflight could not run" }
 					PreflightVerdict.Failed("LLM preflight failed: ${e.message ?: e.javaClass.simpleName}")
 				}
-			toEdt {
-				isPending = false
-				if (verdict is PreflightVerdict.Failed) {
-					logger.error { "${verdict.message} No run started." }
-					presenter.present(verdict.message)
-				} else {
-					start()
-				}
-			}
+			toEdt { complete(request, verdict, start) }
+		}
+	}
+
+	/**
+	 * Ends the pending preflight, if any (a Stop, a context replaced): its verdict will be dropped. Returns whether
+	 * one was pending. EDT only.
+	 */
+	fun cancel(): Boolean {
+		val wasPending = isPending
+		generation++
+		isPending = false
+		return wasPending
+	}
+
+	private fun complete(
+		request: Long,
+		verdict: PreflightVerdict?,
+		start: () -> Unit
+	) {
+		if (request != generation) {
+			logger.info { "A cancelled LLM run preflight finished; its verdict is dropped" }
+			return
+		}
+		isPending = false
+		if (verdict is PreflightVerdict.Failed) {
+			logger.error { "${verdict.message} No run started." }
+			presenter.present(verdict.message)
+		} else {
+			start()
 		}
 	}
 
