@@ -59,19 +59,27 @@ internal suspend fun preCheckAndEmit(
 		return refused(refusal.denial)
 	}
 	cutReplyToolRefusal()?.let { return it }
-	return when (sinkHolder.tryEmitCommand(command)) {
-		CommandEmission.EMITTED -> ToolResult.Success(ACCEPTED)
-		CommandEmission.CAP_EXCEEDED ->
-			refused(
-				Denial.Plain(
-					DenialCode.ACTION_LIMIT_EXCEEDED,
-					"this tick's budget of ${sinkHolder.maxActionsPerTick} actions is spent; end your turn"
-				)
+	if (!sinkHolder.tryEmitCommand(command)) {
+		notHandedOver(sinkHolder)?.let { return it }
+		val denial =
+			Denial.Plain(
+				DenialCode.ACTION_LIMIT_EXCEEDED,
+				"this tick's budget of ${sinkHolder.maxActionsPerTick} actions is spent; end your turn"
 			)
-		// Not the model's error, so no coded refusal: the run has ended and nothing more is carried out.
-		CommandEmission.NOT_HANDED_OVER -> ToolResult.Error(NOT_HANDED_OVER)
+		return refused(denial)
 	}
+	return ToolResult.Success(ACCEPTED)
 }
+
+/**
+ * The result of a call [SinkHolder.tryEmitCommand] just refused because the hand-off's run has ended
+ * ([SinkHolder.lastCommandEmission] is [CommandEmission.NOT_HANDED_OVER]), or `null` for a cap refusal. Not the
+ * model's error, so no coded refusal: nothing more of the run is carried out.
+ */
+private fun notHandedOver(sinkHolder: SinkHolder): ToolResult.Error? =
+	ToolResult.Error(NOT_HANDED_OVER).takeIf {
+		sinkHolder.lastCommandEmission == CommandEmission.NOT_HANDED_OVER
+	}
 
 /**
  * The result of an accepted V2 call (ADR part 2 §2.3: at most about 25 tokens). The call is not echoed: the result

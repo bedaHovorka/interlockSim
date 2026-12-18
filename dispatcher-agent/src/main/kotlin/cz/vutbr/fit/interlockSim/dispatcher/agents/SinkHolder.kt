@@ -167,15 +167,36 @@ class SinkHolder(
 	}
 
 	/**
+	 * What the last [emitCommand] (or [tryEmitCommand]) of this holder gave, so a caller of the Boolean
+	 * [tryEmitCommand] can tell a cap refusal from a refused hand-off; `null` before the first command and after
+	 * [resetCycleEmissionCount]. Read it on the thread that emitted, right after the call (the driver thread).
+	 */
+	@Volatile
+	var lastCommandEmission: CommandEmission? = null
+		private set
+
+	/**
+	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588): [emitCommand]
+	 * as a Boolean.
+	 *
+	 * @return `true` if the command was emitted, `false` if it was not, for any reason (the per-cycle cap, or a
+	 *   [commandSink] that refused it); [lastCommandEmission] says which
+	 */
+	fun tryEmitCommand(command: HighLevelCommand): Boolean = emitCommand(command) == CommandEmission.EMITTED
+
+	/**
 	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588). It shares the
 	 * cap and the counters with [tryEmit]: a `renew_route` counts against the cap like every other action (open
 	 * point of #1588, recommendation recorded in its PR); a [HighLevelCommand.NoOp] never does. A command the sink
 	 * refuses (the hand-off of an ended run) gives its cap slot back and is not recorded as emitted.
 	 *
 	 * @return [CommandEmission.EMITTED], [CommandEmission.CAP_EXCEEDED] when the per-cycle cap refused the command,
-	 *   or [CommandEmission.NOT_HANDED_OVER] when [commandSink] refused it
+	 *   or [CommandEmission.NOT_HANDED_OVER] when [commandSink] refused it; also kept in [lastCommandEmission]
 	 */
-	fun tryEmitCommand(command: HighLevelCommand): CommandEmission {
+	fun emitCommand(command: HighLevelCommand): CommandEmission =
+		emitCommandOnce(command).also { lastCommandEmission = it }
+
+	private fun emitCommandOnce(command: HighLevelCommand): CommandEmission {
 		val counted = command !is HighLevelCommand.NoOp
 		if (counted) {
 			while (true) {
@@ -211,6 +232,7 @@ class SinkHolder(
 		actionCount.set(0)
 		emittedThisCycle.clear()
 		commandsThisCycle.clear()
+		lastCommandEmission = null
 	}
 }
 

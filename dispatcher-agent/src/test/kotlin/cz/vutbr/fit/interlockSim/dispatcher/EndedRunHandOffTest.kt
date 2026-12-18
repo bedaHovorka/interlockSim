@@ -105,7 +105,7 @@ class EndedRunHandOffTest {
 		holder.commandSink = { handOff.postCommands(listOf(it), ActionAuthor.LLM) }
 		handOff.endRun()
 
-		val emission = holder.tryEmitCommand(HighLevelCommand.SetRoute("T1", "k1"))
+		val emission = holder.emitCommand(HighLevelCommand.SetRoute("T1", "k1"))
 
 		assertThat(emission, name = "emission").isEqualTo(CommandEmission.NOT_HANDED_OVER)
 		assertThat(handOff.refusedPosts, name = "refused posts").isEqualTo(1L)
@@ -116,6 +116,10 @@ class EndedRunHandOffTest {
 		assertThat(handOff.refusedPosts, name = "a no_op is not counted").isEqualTo(1L)
 		assertThat(handOff.pendingBatches(), name = "batches handed over").isEqualTo(0)
 		assertThat(inbox.isEmpty(), name = "inbox of the ended run").isTrue()
+		// The Boolean form refuses alike, and the holder keeps the reason for the tool's result text.
+		assertThat(holder.tryEmitCommand(HighLevelCommand.SetRoute("T1", "k2")), name = "Boolean form").isFalse()
+		assertThat(holder.lastCommandEmission, name = "its reason").isEqualTo(CommandEmission.NOT_HANDED_OVER)
+		assertThat(handOff.refusedPosts, name = "refused posts after the Boolean form").isEqualTo(2L)
 	}
 
 	@Test
@@ -125,8 +129,8 @@ class EndedRunHandOffTest {
 		val holder = SinkHolder(maxActionsPerTick = 1)
 		holder.commandSink = { handOff.postCommands(listOf(it), ActionAuthor.LLM) }
 
-		assertThat(holder.tryEmitCommand(HighLevelCommand.RenewRoute("R1"))).isEqualTo(CommandEmission.EMITTED)
-		assertThat(holder.tryEmitCommand(HighLevelCommand.RenewRoute("R2"))).isEqualTo(CommandEmission.CAP_EXCEEDED)
+		assertThat(holder.emitCommand(HighLevelCommand.RenewRoute("R1"))).isEqualTo(CommandEmission.EMITTED)
+		assertThat(holder.emitCommand(HighLevelCommand.RenewRoute("R2"))).isEqualTo(CommandEmission.CAP_EXCEEDED)
 		assertThat(handOff.refusedPosts, name = "refused posts").isEqualTo(0L)
 		assertThat(handOff.handOverCycle(1L, emptyList(), ActionAuthor.LLM, "")?.entries?.size).isEqualTo(1)
 	}
