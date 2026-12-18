@@ -99,7 +99,8 @@ data class SemiAutoRowsDue(
  *   approval, and every unapproved row with D − N > K ([stalenessBound]): both re-stamped with author `OPERATOR`,
  *   so the drain refuses the late ones `STALE_SNAPSHOT` with that author through the existing refusal reporting.
  *   It also takes the rejected rows, which it records as `operatorRejected` and never reports as a refusal.
- * - **Settled rows** stay visible, with their outcome, until the operator [clear]s them.
+ * - **Settled rows** stay visible, with their outcome, until the operator [clear]s them; only the newest
+ *   [MAX_SETTLED_ROWS] are kept, so they never pile up in the dock. A waiting row is never dropped.
  *
  * K counts control steps (drains), never wall time: a GUI pause stops the drains, so it freezes a row's age.
  * Listeners ([addListener]) are called after each change on the thread that made it; a GUI listener hands over to
@@ -185,6 +186,7 @@ class SemiAutoRowHolder(
 			synchronized(lock) {
 				val previous = lastDrainTick.getAndSet(drainTick)
 				takeDueLocked(drainTick, toPost, rejected)
+				if (rejected.isNotEmpty()) dropOldSettledLocked()
 				previous != drainTick && entries.values.any { it.state == SemiAutoRowState.WAITING }
 			}
 		// The GUI rebuilds nothing it need not: a drain that changed no row and aged no waiting row is silent.
@@ -228,8 +230,15 @@ class SemiAutoRowHolder(
 				entry.state = state
 				entry.outcome = outcome
 			}
+			dropOldSettledLocked()
 		}
 		notifyListeners()
+	}
+
+	/** Drops the oldest settled rows beyond [MAX_SETTLED_ROWS]; a row not settled is never dropped. */
+	private fun dropOldSettledLocked() {
+		val settled = entries.values.filter { it.outcome != null }
+		settled.take((settled.size - MAX_SETTLED_ROWS).coerceAtLeast(0)).forEach { entries.remove(it.row.id) }
 	}
 
 	/** The operator clears a settled row [id]; `true` when it was settled and is gone. */
@@ -294,6 +303,7 @@ class SemiAutoRowHolder(
 					else -> entry.endRunLocked()
 				}
 			}
+			dropOldSettledLocked()
 		}
 		notifyListeners()
 	}
@@ -324,6 +334,9 @@ class SemiAutoRowHolder(
 	}
 
 	companion object {
+		/** The settled rows kept for the operator to read; an older one is dropped as a newer one settles. */
+		const val MAX_SETTLED_ROWS = 5
+
 		/** The outcome text of a committed row. */
 		const val OUTCOME_COMMITTED = "committed"
 

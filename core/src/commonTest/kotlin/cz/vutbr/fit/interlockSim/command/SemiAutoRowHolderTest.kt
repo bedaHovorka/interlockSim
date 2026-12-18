@@ -212,4 +212,17 @@ class SemiAutoRowHolderTest {
 		assertThat(holder.takeDue(12L).toPost, name = "nothing due after the run end").isEmpty()
 		assertThat(holder.pendingCycleIds().toList(), name = "the routed row was never drained").containsExactly(7L)
 	}
+
+	@Test
+	fun `at most five settled rows are kept with the oldest dropped first and a waiting row never dropped`() {
+		val holder = SemiAutoRowHolder()
+		val waiting = holder.hold(batch(10L, "T0"), "admit T0")
+		val settled = (1..7).map { holder.hold(batch(10L, "T$it"), "admit T$it") }
+		settled.forEach { holder.approve(it.id) }
+		holder.takeDue(11L)
+
+		settled.forEach { holder.settle(it.id, SemiAutoRowState.COMMITTED, SemiAutoRowHolder.OUTCOME_COMMITTED) }
+
+		assertThat(holder.views().map { it.id }).containsExactly(waiting.id, *settled.drop(2).map { it.id }.toTypedArray())
+	}
 }
