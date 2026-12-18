@@ -133,21 +133,45 @@ class MainLlmRunPreflightTest : KoinTestBase() {
 		assertThat(LlmRunPreflight.check(llmContext().scope)).isEqualTo(PreflightVerdict.Passed)
 	}
 
+	private fun ruleBasedContext(): DefaultSimulationContext =
+		createExampleContext(
+			get<ExampleRegistry>(),
+			get<SimulationContextFactory>(),
+			"createShuntingLoopExample",
+			ExampleNames.SHUNTING_LOOP
+		).tracked()
+
 	@Test
 	fun `a rule-based run is no LLM run and is not checked`() {
-		val ruleBased =
-			createExampleContext(
-				get<ExampleRegistry>(),
-				get<SimulationContextFactory>(),
-				"createShuntingLoopExample",
-				ExampleNames.SHUNTING_LOOP
-			).tracked()
+		assertThat(LlmRunPreflight.check(ruleBasedContext().scope)).isEqualTo(null)
+	}
 
-		assertThat(LlmRunPreflight.check(ruleBased.scope)).isEqualTo(null)
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a rule-based run with an unshipped -D model is not checked and runs`(
+		@TempDir root: Path
+	) {
+		val previousModel = System.getProperty(DispatcherRunConfig.PROP_MODEL)
+		System.setProperty(DispatcherRunConfig.PROP_MODEL, UNSHIPPED_MODEL)
+		try {
+			System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, root.toString())
+			assertThat(LlmRunPreflight.check(ruleBasedContext().scope), name = "verdict").isEqualTo(null)
+			val outcome = get<Main>().runExampleContext(ruleBasedContext(), END_TIME, ExampleNames.SHUNTING_LOOP)
+			assertThat(outcome).isEqualTo(RunOutcome.COMPLETED)
+		} finally {
+			if (previousModel == null) {
+				System.clearProperty(DispatcherRunConfig.PROP_MODEL)
+			} else {
+				System.setProperty(DispatcherRunConfig.PROP_MODEL, previousModel)
+			}
+		}
 	}
 
 	private companion object {
 		const val END_TIME = 60.0
+
+		/** A model tag with no shipped profile: resolving its profile throws. */
+		const val UNSHIPPED_MODEL = "no-such-model:1b"
 
 		/** A closed local port: nothing answers there. */
 		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"

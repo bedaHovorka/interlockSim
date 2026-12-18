@@ -51,13 +51,18 @@ object LlmRunPreflight {
 	/**
 	 * The preflight of the run in [scope]: `null` when the run is no LLM run (its [ModelProfileHolder] did not start
 	 * a read), else the verdict on the run's one `/api/show` read. Blocks for at most the holder's bound.
+	 *
+	 * The run's profile and executor configuration are resolved only once the holder shows an LLM run: a rule-based
+	 * run never resolves them, so an unshipped `-D` model (whose profile resolution throws) cannot stop it.
 	 */
-	fun check(scope: Scope): PreflightVerdict? =
-		check(
-			scope.getOrNull<ModelProfileHolder>(),
+	fun check(scope: Scope): PreflightVerdict? {
+		val holder = scope.getOrNull<ModelProfileHolder>()?.takeIf { it.isStarted } ?: return null
+		return check(
+			holder,
 			scope.getOrNull<DispatcherModelProfile>()?.think,
 			scope.getOrNull<OllamaExecutorConfig>()?.ollamaEndpoint ?: "(unknown)"
 		)
+	}
 
 	/**
 	 * The preflight on [holder]'s read for a run whose profile sets [think], against the Ollama at [endpoint]: `null`
