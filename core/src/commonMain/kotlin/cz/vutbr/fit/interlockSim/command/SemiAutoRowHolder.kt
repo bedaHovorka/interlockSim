@@ -34,7 +34,10 @@ enum class SemiAutoRowState {
 	STALE,
 
 	/** Refused at commit with another code. */
-	REFUSED
+	REFUSED,
+
+	/** The run ended before a drain carried it out or refused it: it was never drained and can no longer be. */
+	RUN_ENDED
 }
 
 /**
@@ -121,6 +124,10 @@ class SemiAutoRowHolder(
 	private val listeners = mutableListOf<() -> Unit>()
 	private var nextId = 1L
 	private val lastDrainTick = atomic(NO_DRAIN)
+	private var runEnded = false
+
+	/** The routing cycles of the rows the run ended before they were drained; kept when such a row is cleared. */
+	private val endedCycleIds = LinkedHashSet<Long>()
 
 	/**
 	 * Holds [batch] as a new waiting row described by [summary]; any producer thread. [routed]: the routing thread
@@ -134,7 +141,9 @@ class SemiAutoRowHolder(
 		val row =
 			synchronized(lock) {
 				SemiAutoRow(nextId++, batch.copy(commands = batch.commands.toList()), summary, routed = routed).also {
-					entries[it.id] = Entry(it, SemiAutoRowState.WAITING)
+					val entry = Entry(it, SemiAutoRowState.WAITING)
+					if (runEnded) entry.endRunLocked()
+					entries[it.id] = entry
 				}
 			}
 		notifyListeners()
@@ -213,8 +222,12 @@ class SemiAutoRowHolder(
 	) {
 		synchronized(lock) {
 			val entry = entries[id] ?: return
-			entry.state = state
-			entry.outcome = outcome
+			if (state == SemiAutoRowState.RUN_ENDED) {
+				entry.endRunLocked()
+			} else {
+				entry.state = state
+				entry.outcome = outcome
+			}
 		}
 		notifyListeners()
 	}
@@ -251,20 +264,46 @@ class SemiAutoRowHolder(
 
 	/**
 	 * The routing cycles of the rows not drained yet (Issue #1619, review thread 3): routed rows waiting, approved,
-	 * or posted with no outcome. A row the routing thread held left the hand-off's outstanding count, so the run end
+	 * or posted with no outcome, and those the run ended before a drain ([endRun]). A row the routing thread held left the hand-off's outstanding count, so the run end
 	 * reads it here; an inline row has no routing cycle and is never counted.
 	 */
 	fun pendingCycleIds(): Set<Long> =
 		synchronized(lock) {
 			entries.values
 				.filter { it.row.routed && it.isUndrained() }
-				.mapTo(LinkedHashSet()) { it.row.batch.cycleId }
+				.mapTo(LinkedHashSet(endedCycleIds)) { it.row.batch.cycleId }
 		}
 
 	private fun Entry.isUndrained(): Boolean =
 		state == SemiAutoRowState.WAITING ||
 			state == SemiAutoRowState.APPROVED ||
 			(state == SemiAutoRowState.POSTED && outcome == null)
+
+	/**
+	 * The run ended (simulation thread, at `RunEnded`; Issue #1619): every open row is settled [OUTCOME_RUN_ENDED]
+	 * (a rejected one [OUTCOME_REJECTED]), so after a Stop the panel stays readable and offers Clear, never Approve
+	 * or Reject; a row held later (a batch routed after the last drain) is settled at once. Idempotent.
+	 */
+	fun endRun() {
+		synchronized(lock) {
+			runEnded = true
+			for (entry in entries.values) {
+				when {
+					entry.outcome != null -> Unit
+					entry.state == SemiAutoRowState.REJECTED -> entry.outcome = OUTCOME_REJECTED
+					else -> entry.endRunLocked()
+				}
+			}
+		}
+		notifyListeners()
+	}
+
+	/** Settles this open row [SemiAutoRowState.RUN_ENDED]; its routing cycle stays counted undrained. */
+	private fun Entry.endRunLocked() {
+		state = SemiAutoRowState.RUN_ENDED
+		outcome = OUTCOME_RUN_ENDED
+		if (row.routed) endedCycleIds += row.batch.cycleId
+	}
 
 	/** The number of rows waiting for the operator. */
 	fun waitingRows(): Int = synchronized(lock) { entries.values.count { it.state == SemiAutoRowState.WAITING } }
@@ -290,6 +329,9 @@ class SemiAutoRowHolder(
 
 		/** The outcome text of a stale row: the LLM's next cycle plans it again. */
 		const val OUTCOME_STALE = "stale: replanned"
+
+		/** The outcome text of a row the run ended before it was drained. */
+		const val OUTCOME_RUN_ENDED = "run ended"
 
 		/** The outcome text of a rejected row. */
 		const val OUTCOME_REJECTED = "rejected"

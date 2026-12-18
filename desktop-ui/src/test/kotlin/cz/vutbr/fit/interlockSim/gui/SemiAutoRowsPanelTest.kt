@@ -200,6 +200,20 @@ class SemiAutoRowsPanelTest {
 		assertThat(c.text.toolTipText).isEqualTo("admit train <b>T1</b> & co (0/2 steps, 2 left)")
 	}
 
+	@Test
+	fun `after the run end a waiting row offers Clear and no longer Approve or Reject`() {
+		val row = hold("T1")
+		val panel = onEdt { SemiAutoRowsPanel().also { it.bind(holder) } }
+
+		holder.endRun()
+		onEdt { panel.render() }
+
+		val c = checkNotNull(onEdt { panel.rowComponents(row.id) })
+		assertThat(c.approve.isVisible || c.reject.isVisible, name = "Approve or Reject").isFalse()
+		assertThat(c.clear.isVisible).isTrue()
+		assertThat(c.text.toolTipText).isEqualTo("admit train T1: run ended")
+	}
+
 	private companion object {
 		const val N = 10L
 	}

@@ -231,9 +231,13 @@ class RoutedPipeline(
 	/**
 	 * At the end of the run (the simulation side's `RunEnded`, or the runtime's stop): marks the run
 	 * [RoutingRun.closed], so no later control step drains it, and ends its hand-off's run. It does not wait: the
-	 * run's routing thread is stopped by its driver's bracket ([withRoutingThread]). See [closeRunsAtRunEnd].
+	 * run's routing thread is stopped by its driver's bracket ([withRoutingThread]). See [closeRunsAtRunEnd]. Every
+	 * open SEMI_AUTO row is settled run ended ([SemiAutoRowHolder.endRun], Issue #1619).
 	 */
-	fun endRun() = current.markClosed()
+	fun endRun() {
+		current.markClosed()
+		semiAutoRows?.endRun()
+	}
 }
 
 private val logger = KotlinLogging.logger {}

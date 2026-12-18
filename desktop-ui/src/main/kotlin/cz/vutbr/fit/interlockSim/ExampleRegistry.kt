@@ -88,6 +88,7 @@ import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.ThreeTrainLoop
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
+import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
@@ -1352,6 +1353,9 @@ class ExampleRegistry {
 		// DispatcherControlPanel (the "Why this route?" button). Null-tolerant: console runs
 		// resolve the hub but never attach a sink, so onDecisionApplied is a no-op there.
 		val decisionListener = context.scope.getOrNull<DispatchDecisionListenerHub>()
+		val semiAutoRows = context.scope.getOrNull<SemiAutoRowHolder>()
+		// Issue #1619: the run end settles the open SEMI_AUTO rows; a routed arm's pipeline does it at its endRun.
+		if (routed == null && semiAutoRows != null) context.onRunEnded { semiAutoRows.endRun() }
 		return DispatchDecisionApplier(
 			queue = decisions,
 			networkActuator = actuatorPort,
@@ -1378,7 +1382,7 @@ class ExampleRegistry {
 			onDecisionApplied = decisionListener,
 			modeState = context.scope.getOrNull<DispatcherModeState>(),
 			// Issue #1619: the scoped SEMI_AUTO row holder; a reject is counted by the run recorder (operatorRejected).
-			semiAutoRows = context.scope.getOrNull<SemiAutoRowHolder>(),
+			semiAutoRows = semiAutoRows,
 			operatorRejectionSink =
 				context.scope.getOrNull<DispatcherRunRecorder>()?.let { OperatorRejectionSink(it::onOperatorRejected) },
 			correlationMap = context.scope.getOrNull<CommandCorrelationMap>(),

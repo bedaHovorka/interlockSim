@@ -195,6 +195,21 @@ class SemiAutoRoutedRowTest {
 		pipeline.endRun()
 
 		assertThat(pipeline.current.undrainedCycles()).isEqualTo(1L)
+		assertThat(rows.views().single().state, name = "settled at the run end").isEqualTo(SemiAutoRowState.RUN_ENDED)
+	}
+
+	@Test
+	fun `an approved row taken after its run closed is settled run ended, never left posted`() {
+		val id = hold(parent(DispatchDecision.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
+		rows.approve(id)
+		pipeline.current.markClosed()
+
+		step()
+
+		val view = rows.views().single()
+		assertThat(view.state).isEqualTo(SemiAutoRowState.RUN_ENDED)
+		assertThat(view.outcome).isEqualTo(SemiAutoRowHolder.OUTCOME_RUN_ENDED)
+		assertThat(admitted).isEmpty()
 	}
 
 	@Test

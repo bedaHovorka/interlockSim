@@ -189,4 +189,27 @@ class SemiAutoRowHolderTest {
 		holder.takeDue(13L)
 		assertThat(notified, name = "only a settled row: nothing changed").isEqualTo(0)
 	}
+
+	@Test
+	fun `the run end settles every open row and a row held after it at once`() {
+		val holder = SemiAutoRowHolder()
+		val waiting = holder.hold(batch(10L, "T1"), "admit T1", routed = true)
+		val approved = holder.hold(batch(10L, "T2"), "admit T2")
+		val rejected = holder.hold(batch(10L, "T3"), "admit T3")
+		holder.approve(approved.id)
+		holder.reject(rejected.id)
+
+		holder.endRun()
+		val late = holder.hold(batch(11L, "T4"), "admit T4")
+
+		val views = holder.views().associateBy { it.id }
+		listOf(waiting.id, approved.id, late.id).forEach { id ->
+			assertThat(views.getValue(id).state, name = "row $id").isEqualTo(SemiAutoRowState.RUN_ENDED)
+			assertThat(views.getValue(id).outcome, name = "row $id").isEqualTo(SemiAutoRowHolder.OUTCOME_RUN_ENDED)
+		}
+		assertThat(views.getValue(rejected.id).outcome).isEqualTo(SemiAutoRowHolder.OUTCOME_REJECTED)
+		assertThat(holder.approve(waiting.id), name = "no Approve after the run end").isFalse()
+		assertThat(holder.takeDue(12L).toPost, name = "nothing due after the run end").isEmpty()
+		assertThat(holder.pendingCycleIds().toList(), name = "the routed row was never drained").containsExactly(7L)
+	}
 }

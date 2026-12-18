@@ -89,8 +89,8 @@ internal class SemiAutoRowDrain(
 
 	/**
 	 * The rows due at drain [tick]: rejected ones are recorded, inline ones are carried out or refused through
-	 * [inline], routed ones are posted to [run]'s queue for its drain at this tick (dropped when [run] is `null`, a
-	 * closed run).
+	 * [inline], routed ones are posted to [run]'s queue for its drain at this tick; when [run] is `null` (a closed run)
+	 * they are settled [SemiAutoRowHolder.OUTCOME_RUN_ENDED], never left posted with no outcome.
 	 */
 	fun drainAt(
 		tick: Long,
@@ -104,6 +104,7 @@ internal class SemiAutoRowDrain(
 			when {
 				inlineRow != null -> commitInline(row, inlineRow, tick, inline)
 				run != null -> postRouted(row, run)
+				else -> holder.settle(row.id, SemiAutoRowState.RUN_ENDED, SemiAutoRowHolder.OUTCOME_RUN_ENDED)
 			}
 		}
 	}
