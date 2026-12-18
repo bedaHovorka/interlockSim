@@ -74,5 +74,12 @@ data class WatchdogSettings(
 
 		/** The committed values of ruling R1 and R4. */
 		val DEFAULT: WatchdogSettings = WatchdogSettings()
+
+		/**
+		 * The seconds a run end may spend joining its dispatcher thread (Issues #1586, #1673 review), in one place:
+		 * the committed [DEFAULT_GRACE_SECONDS] when the run's watchdog settings are not known, else their
+		 * [graceSeconds], which is the committed default when the settings carry it.
+		 */
+		fun joinBoundSeconds(graceSeconds: Double? = null): Double = graceSeconds ?: DEFAULT_GRACE_SECONDS
 	}
 }

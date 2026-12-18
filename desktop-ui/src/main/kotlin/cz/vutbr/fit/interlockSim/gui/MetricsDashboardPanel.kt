@@ -178,9 +178,9 @@ internal data class DashboardText(
  * A [Timer] ticks on the EDT; each tick starts a [SwingWorker] that does the reads off the EDT and
  * hands the result to `done()` on the EDT (the pattern of `PathPreviewPanel`). At most one poll runs
  * at a time. [stop] makes one last poll that also reads the run record, set at `RunEnded`, and then
- * ends the polling. A manual stop reports STOPPED before the simulation thread delivers `RunEnded`,
- * so a final poll without a record reads it again from a one-shot [Timer], up to [RECORD_RETRIES]
- * times [RECORD_RETRY_MS] apart, before it gives up (Issue #1326).
+ * ends the polling. Since Issue #1586 STOPPED comes after the simulation thread ended, so `RunEnded` has come
+ * for a run that returned; a final poll without a record (an abandoned run) reads it again from a one-shot
+ * [Timer], up to [RECORD_RETRIES] times [RECORD_RETRY_MS] apart, before it gives up (Issue #1326).
  *
  * All public methods must be called from the EDT.
  *

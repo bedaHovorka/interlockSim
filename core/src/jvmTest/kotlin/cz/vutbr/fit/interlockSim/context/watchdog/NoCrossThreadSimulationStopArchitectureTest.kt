@@ -77,6 +77,12 @@ class NoCrossThreadSimulationStopArchitectureTest {
 
 		val SIMULATION_STOP = Regex("""\b(sim|simulation|kernel)\??\.stop\s*\(""")
 		val FUNCTION_DECLARATION = Regex("""\bfun\s+(?:<[^>]*>\s*)?(?:\w+\.)?(\w+)\s*\(""")
+
+		/**
+		 * kDisco's stop flag (Issue #1586): a user stop and a process failure set the same flag, so the two guards of
+		 * `DefaultSimulationContext` decide by the host's own end cause (`FirstRunEnd`) and nothing asks the flag.
+		 */
+		val IS_STOP_REQUESTED = Regex("""\bisStopRequested\s*\(""")
 		val WATCHDOG_FORBIDDEN = Regex("""\.stop\s*\(|\berrorStop\b|\brequestPause\b|\binterrupt\b""")
 
 		/** Every main source file as `label/…` → its code lines. */
@@ -133,6 +139,18 @@ class NoCrossThreadSimulationStopArchitectureTest {
 				.flatMap { (file, code) -> code.filter(WATCHDOG_FORBIDDEN::containsMatchIn).map { "$file: ${it.trim()}" } }
 
 		assertThat(offending, "stop, errorStop, requestPause or interrupt in the watchdog package").isEmpty()
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("(d) no main source asks kDisco isStopRequested(): the host's end cause decides (Issue #1586)")
+	fun noIsStopRequestedCaller() {
+		val callers =
+			SCANNED_SOURCES.flatMap { (file, code) ->
+				code.filter(IS_STOP_REQUESTED::containsMatchIn).map { "$file: ${it.trim()}" }
+			}
+
+		assertThat(callers, "isStopRequested() callers").isEmpty()
 	}
 
 	@Test

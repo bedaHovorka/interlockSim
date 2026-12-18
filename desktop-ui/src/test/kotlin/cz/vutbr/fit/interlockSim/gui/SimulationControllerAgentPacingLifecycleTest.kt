@@ -89,7 +89,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 
 				assertThat(pacingDelegateOf(it)).isSameInstanceAs(controller.runner!!)
 			} finally {
-				controller.stop()
+				controller.stopAndAwaitStopped()
 			}
 		}
 	}
@@ -104,11 +104,11 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 				controller.start(it)
 				assertThat(pacingDelegateOf(it)).isSameInstanceAs(controller.runner!!)
 
-				controller.stop()
+				controller.stopAndAwaitStopped()
 
 				assertThat(pacingDelegateOf(it)).isSameInstanceAs(NoOpSimulationController)
 			} finally {
-				controller.stop()
+				controller.stopAndAwaitStopped()
 			}
 		}
 	}
@@ -132,7 +132,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 
 				assertThat(pacingDelegateOf(it)).isSameInstanceAs(NoOpSimulationController)
 			} finally {
-				controller.stop()
+				controller.stopAndAwaitStopped()
 			}
 		}
 	}
@@ -148,7 +148,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 			val runnerA = controller.runner!!
 			assertThat(pacingDelegateOf(ctxA)).isSameInstanceAs(runnerA)
 
-			controller.stop()
+			controller.stopAndAwaitStopped()
 			assertThat(pacingDelegateOf(ctxA)).isSameInstanceAs(NoOpSimulationController)
 
 			// Re-start on a fresh context: a new runner is created and attached to ctxB's
@@ -159,7 +159,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 			assertThat(pacingDelegateOf(ctxB)).isSameInstanceAs(runnerB)
 			assertThat(pacingDelegateOf(ctxA)).isSameInstanceAs(NoOpSimulationController)
 		} finally {
-			controller.stop()
+			controller.stopAndAwaitStopped()
 			ctxA.close()
 			ctxB.close()
 		}
@@ -183,7 +183,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 				// dispatcher-agent driver would outlive the run (Issue #1032).
 				assertThat(loop.isSimActive()).isFalse()
 			} finally {
-				controller.stop()
+				controller.stopAndAwaitStopped()
 			}
 		}
 	}
@@ -230,7 +230,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 				assertThat(builtInDeliveriesWhileActive.get(), "built-in kDisco events while active").isGreaterThan(0)
 				assertThat(loop.isSimActive()).isFalse()
 			} finally {
-				controller.stop()
+				controller.stopAndAwaitStopped()
 			}
 		}
 	}

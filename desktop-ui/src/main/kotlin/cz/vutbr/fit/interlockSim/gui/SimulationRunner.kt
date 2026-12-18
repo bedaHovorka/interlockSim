@@ -11,10 +11,13 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.FirstRunEnd
+import cz.vutbr.fit.interlockSim.context.HostRunEnd
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
 import cz.vutbr.fit.interlockSim.context.watchdog.EngineStallReport
+import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
@@ -93,23 +96,48 @@ class SimulationRunner(
 	private var simThread: Thread? = null
 
 	/**
-	 * The failure that ended the latest run (Issue #1112): the process failure or kernel retry bound
-	 * `context.run()` threw, itself or as suppressed by a run-end cancellation ([RunFailureEnd.failureOf]), kept so the GUI records the run as failed instead of
-	 * as a natural completion; `null` when the run ended without one. Written by the simulation thread before
-	 * it ends, so a reader that saw [isRunning] turn `false` sees it.
+	 * The one end cause of the latest run (Issue #1586, closing #1549): first writer wins. A fresh value per [start],
+	 * the context's own ([DefaultSimulationContext.prepareRunEnd]) when the context is one, so the context's writers
+	 * (process failure, run watchdog, graceful stop, the return of `run()`) and this runner's (the user stop of
+	 * [stop], how the simulation thread's `run()` returned, the abandon of [abandonStalledRun]) write into one value.
+	 * Every writer writes before [isRunning] turns `false`, so a reader that saw it turn `false` sees the cause.
 	 */
 	@Volatile
-	var lastFailure: SimulationException? = null
+	var runEnd: FirstRunEnd = FirstRunEnd()
 		private set
 
 	/**
+	 * The failure that ended the latest run (Issue #1112): a view of [runEnd]. The process failure or kernel retry
+	 * bound `context.run()` threw, itself or as suppressed by a run-end cancellation ([RunFailureEnd.failureOf]), a
+	 * run-watchdog stop or the abandon of a spinning run; `null` for a user stop (written first, Issue #1586) and a
+	 * run that ended without one.
+	 */
+	val lastFailure: SimulationException? get() = runEnd.value?.failure
+
+	/**
 	 * The last simulated time of this run when the engine-liveness watchdog abandoned its spinning thread
-	 * (Issue #1485), else `null`; a stall whose run returned stays `null`. Written by the watchdog's thread by
-	 * [abandonStalledRun] before [isRunning] turns `false`.
+	 * (Issue #1485), else `null`; a stall whose run returned stays `null`. A view of [runEnd].
+	 */
+	val abandonedAt: Double? get() = runEnd.value?.abandonedAt
+
+	/**
+	 * The bound of the join of the dispatcher thread at the run's end (Issue #1586), in seconds; `null` (the default)
+	 * takes the run watchdog's grace period ([WatchdogSettings.graceSeconds] of the run's settings). Set before
+	 * [start]; a test sets a few milliseconds.
 	 */
 	@Volatile
-	var abandonedAt: Double? = null
+	internal var joinBoundOverride: Double? = null
+
+	/** The join bound of the current run (Issue #1586), resolved at [start]. */
+	@Volatile
+	var joinBoundSeconds: Double = WatchdogSettings.DEFAULT_GRACE_SECONDS
 		private set
+
+	/**
+	 * The join bound when the join of the dispatcher thread at the latest run's end timed out (Issue #1586), else
+	 * `null`: the run JSON records it as `dispatcherJoinTimeoutSeconds`.
+	 */
+	val dispatcherJoinTimeoutSeconds: Double? get() = dispatcherRuntime?.joinTimeoutSeconds
 
 	/**
 	 * One paced gap between two events: the run sleeps [sleepNanos] from [startNanos] while the
@@ -298,22 +326,24 @@ class SimulationRunner(
 				logger.debug { "start() ignored — simulation thread already alive" }
 				return
 			}
-			lastFailure = null
-			abandonedAt = null
+			runEnd = (context as? DefaultSimulationContext)?.prepareRunEnd() ?: FirstRunEnd()
 			armEngineWatchdog()
 			dispatcherRuntime = dispatcherRuntimeOf(context)
+			val end = runEnd
+			val joinBound = joinBoundSeconds
 			val thread =
 				Thread(
 					@Suppress("TooGenericExceptionCaught") {
 						try {
-							// Issue #1585: the dispatcher thread starts before the run and stops in the finally below.
-							runWithDispatcher(dispatcherRuntime) { context.run(controller = this) }
+							// Issue #1585: the dispatcher thread starts before the run and stops in the finally below;
+							// Issue #1586: that finally also joins it, bounded, before this thread ends.
+							runWithDispatcher(dispatcherRuntime, joinBound) { runRecordingItsEnd(end) }
 						} catch (e: InterruptedException) {
 							logger.debug { "Simulation thread interrupted: ${e.message}" }
 							Thread.currentThread().interrupt()
 						} catch (t: Throwable) {
 							// Also a failure a run-end cancellation carries as suppressed (Issue #1324), as headless.
-							lastFailure = RunFailureEnd.failureOf(t)
+							// A cause written during the run (a user stop, a process failure) stays (Issue #1586).
 							logger.error(t) { "Simulation thread terminated unexpectedly" }
 						} finally {
 							// Issue #1032 review follow-up (PR #1071): clear the dispatcher-agent
@@ -343,21 +373,39 @@ class SimulationRunner(
 	}
 
 	/**
+	 * Runs the context and records how its `run()` returned into [end] (Issue #1586), before the dispatcher join
+	 * that follows: a Stop during the join finds the run's own cause. An interrupt is no failure.
+	 */
+	@Suppress("TooGenericExceptionCaught") // rethrown: only recorded here
+	private fun runRecordingItsEnd(end: FirstRunEnd) {
+		try {
+			context.run(controller = this)
+		} catch (t: Throwable) {
+			end.record(HostRunEnd.ended(if (t is InterruptedException) null else RunFailureEnd.failureOf(t)))
+			throw t
+		}
+		end.record(HostRunEnd.ended(null))
+	}
+
+	/**
 	 * The GUI variant of the run watchdog's engine-liveness trigger (Issue #1485, ruling R5 and R8): the
 	 * [DispatcherRunConfig] settings, no exit action -- the editor is never killed -- and a sink that abandons a
 	 * simulation thread that spins past the grace period ([abandonStalledRun]). Paused time and an open SEMI_AUTO
 	 * modal do not count ([isWallClockExempt]).
 	 */
 	private fun armEngineWatchdog() {
+		joinBoundSeconds = joinBoundOverride ?: WatchdogSettings.joinBoundSeconds()
 		val harnessed = context as? DefaultSimulationContext ?: return
 		// Optional bindings; a test double's scope may not be a real Koin registry (see SimulationController.start).
 		approvalGateway = runCatching { harnessed.scope.getOrNull<SemiAutoApprovalGateway>() }.getOrNull()
 		val config =
 			runCatching { harnessed.scope.getOrNull<DispatcherRunConfig>() }.getOrNull()
 				?: DispatcherRunConfig.fromProperties()
+		val watchdog = config.watchdogSettings()
+		joinBoundSeconds = joinBoundOverride ?: WatchdogSettings.joinBoundSeconds(watchdog.graceSeconds)
 		harnessed.runHarnessSettings =
 			harnessed.runHarnessSettings.copy(
-				watchdog = config.watchdogSettings(),
+				watchdog = watchdog,
 				engineStallSink = ::abandonStalledRun,
 				exitAction = null
 			)
@@ -376,10 +424,14 @@ class SimulationRunner(
 		// discard guard reads; the dispatcher thread is driven by the dispatcher runtime, Issue #1585, and is
 		// stopped below). One @Volatile write, safe from this watchdog thread.
 		((context as? DefaultSimulationContext)?.mainProcess as? ShuntingLoop)?.signalStopped()
-		// The abandoned thread never reaches the finally that stops the dispatcher runtime (Issue #1585).
-		dispatcherRuntime?.stop()
-		lastFailure = EngineStalledException(report.simTime)
-		abandonedAt = report.simTime
+		// The abandoned thread never reaches the finally that stops and joins the dispatcher runtime (Issues #1585,
+		// #1586): this watchdog thread does both, the join bounded, before it lets go of the simulation thread.
+		dispatcherRuntime?.let { runtime ->
+			runtime.stop()
+			runtime.join(joinBoundSeconds)
+		}
+		// Replaces the simulation thread's own cause; a user stop stays the cause and carries the time (#1586, #1673).
+		runEnd.recordAbandon(EngineStalledException(report.simTime), report.simTime)
 		logger.error { "Abandoning the simulation thread: simulated time stopped at t=${report.simTime}" }
 		synchronized(lifecycleLock) { simThread = null }
 	}
@@ -405,10 +457,13 @@ class SimulationRunner(
 	override fun isWallClockExempt(): Boolean = isPaused() || approvalGateway?.isApprovalOpen() == true
 
 	/**
-	 * Request simulation shutdown. Interrupts the simulation thread and
-	 * wakes any paused wait. Safe to call when not started. Idempotent.
+	 * Request simulation shutdown. Records the user stop as the run's end cause first (Issue #1586: before the
+	 * interrupt, so a failure the interrupt surfaces is never the first writer), then interrupts the simulation
+	 * thread and wakes any paused wait. Returns at once: the simulation thread stops and joins the dispatcher
+	 * thread in its own finally. Safe to call when not started. Idempotent.
 	 */
 	fun stop() {
+		if (simThread != null) runEnd.record(HostRunEnd.USER_STOP)
 		// Issue #1585: stop the dispatcher first (stop posting, close the routing run, cancel an LLM call in
 		// flight); the simulation thread's own finally stops it again, idempotently.
 		dispatcherRuntime?.stop()
