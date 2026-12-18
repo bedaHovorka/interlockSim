@@ -18,6 +18,9 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Latches a wired LLM run of the `:desktop-ui` examples to its dispatcher (Issue #1621), so its outcome does not
@@ -25,16 +28,21 @@ import cz.vutbr.fit.interlockSim.sim.onRunEnded
  * hand-wired routed run in `:dispatcher-agent` test sources, out of reach of an example built by `ExampleRegistry`.
  * This latch wraps the wired control step instead and changes no production code:
  *
- * 1. the wired step runs (it signals the dispatcher for the tick just published, then drains);
- * 2. the simulation thread waits until the dispatcher cycle of that tick has finished ([CycleTickHistory]);
- * 3. it waits until the driver has handed that cycle over (the driver loop started its next attempt) and the
+ * 1. the wired step runs: it signals the dispatcher for the tick just published, then drains the low-level queue;
+ * 2. the step is marked drained, which opens [awaitDrainOf] for its cycle;
+ * 3. the simulation thread waits until the dispatcher cycle of that tick has finished ([CycleTickHistory]);
+ * 4. it waits until the driver has handed that cycle over (the driver loop started its next attempt) and the
  *    routing thread has posted every batch handed over (nothing outstanding on the routed pipeline).
  *
- * So each control step is one dispatcher cycle, and a batch observed at tick N is drained at the next control step
- * on every machine. The simulation is never faster than the dispatcher. The waits are conditions bounded only
- * against a broken run; nothing sleeps. At the step that ends the run the latch still waits for that step's cycle
- * (so the run JSON, written after the run, holds every cycle of the history), and at the run end it keeps the
- * perception snapshot of that last step as [endSnapshot].
+ * The wired step signals the dispatcher **before** its drain, so the control step alone cannot keep a fast
+ * dispatcher (a loopback mock answers in a few milliseconds) from posting its batch before that same drain when
+ * the simulation thread is descheduled between the signal and the drain. The model side closes that gap: the test
+ * holds each chat request of a cycle in [awaitDrainOf] (from `MockOllamaServer.onChatRequest`) until step 2 of the
+ * cycle's own control step. A cycle that sends no chat request (an open-breaker skip, or a cycle with no message)
+ * gives no command and needs no gate. So a batch observed at tick N is drained at the next control step, never at
+ * N. The waits are conditions bounded only against a broken run; nothing sleeps. At the step that ends the run the
+ * latch still waits for that step's cycle (so the run JSON, written after the run, holds every cycle of the
+ * history), and at the run end it keeps the perception snapshot of that last step as [endSnapshot].
  */
 class DispatcherCycleLatch private constructor(
 	private val loop: ShuntingLoop,
@@ -46,6 +54,15 @@ class DispatcherCycleLatch private constructor(
 	var endSnapshot: SimulationSnapshot? = null
 		private set
 
+	/** How many [awaitDrainOf] waits ran out of their bound; a sound run has none. */
+	val drainGateTimeouts: Int get() = gateTimeouts.get()
+
+	private val gateLock = ReentrantLock()
+	private val drained = gateLock.newCondition()
+	private var drainedSteps = 0
+	private var runEnded = false
+	private val gateTimeouts = AtomicInteger()
+
 	private val pipeline: RoutedPipeline
 		get() = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>()) { "not a routed LLM run" }
 
@@ -55,6 +72,7 @@ class DispatcherCycleLatch private constructor(
 			ControlStepListener {
 				val cycleIndex = history.size
 				wired.onControlStep()
+				markDrained(cycleIndex + 1)
 				val cycle = history.awaitCycle(cycleIndex)
 				if (loop.isSimActive()) {
 					awaitCondition("the cycle hand-over") { driverAttempt() > cycle.driverAttempt }
@@ -64,7 +82,37 @@ class DispatcherCycleLatch private constructor(
 		// No control step runs after the step that wrote the end cause, so the latest perception snapshot at the
 		// run end is the one of that step.
 		val perception = context.scope.get<NetworkPerceptionPort>()
-		context.onRunEnded { endSnapshot = perception.snapshot() }
+		context.onRunEnded {
+			endSnapshot = perception.snapshot()
+			gateLock.withLock {
+				runEnded = true
+				drained.signalAll()
+			}
+		}
+	}
+
+	/**
+	 * Holds the calling (model) thread until the control step of cycle [cycleIndex] has drained, or the run has
+	 * ended. Returns `false`, and counts it in [drainGateTimeouts], only when the bound against a broken run ran out.
+	 */
+	fun awaitDrainOf(cycleIndex: Int): Boolean =
+		gateLock.withLock {
+			var remaining = WAIT_BOUND_NANOS
+			while (drainedSteps <= cycleIndex && !runEnded) {
+				if (remaining <= 0L) {
+					gateTimeouts.incrementAndGet()
+					return@withLock false
+				}
+				remaining = drained.awaitNanos(remaining)
+			}
+			true
+		}
+
+	private fun markDrained(steps: Int) {
+		gateLock.withLock {
+			drainedSteps = steps
+			drained.signalAll()
+		}
 	}
 
 	private fun driverAttempt(): Long = context.scope.agentDriverLoopOrNull()?.cycleCount ?: 0L

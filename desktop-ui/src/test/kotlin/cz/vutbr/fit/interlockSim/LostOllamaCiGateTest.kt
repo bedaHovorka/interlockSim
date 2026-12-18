@@ -74,8 +74,9 @@ import java.util.concurrent.TimeUnit
  * preflight of #1626 passes. `/api/chat` is answered by [ScriptedOllamaModel] (it approves and routes as the prompt
  * asks) until the [K_CHAT_REQUEST]-th chat request; from then on every chat request is read and its connection
  * dropped. Only `/api/chat` requests count: one cycle may make several in its tool loop, and the transport retries
- * a dropped one. The run is latched to its dispatcher ([DispatcherCycleLatch]): each control step is one cycle, so the
- * test never relies on the simulation being slower than the dispatcher, and nothing sleeps.
+ * a dropped one. The run is latched to its dispatcher ([DispatcherCycleLatch]): each control step is one cycle, and
+ * each chat request waits until the control step of its own cycle has drained, so a batch observed at a tick drains
+ * at the next step and the test never relies on the simulation being slower than the dispatcher. Nothing sleeps.
  *
  * The per-cycle causes come from the run's per-cycle tick history ([CycleTickHistory], the reader of every cycle's
  * `TickRecord`); cycle k is the cycle of the k-th chat request, and the test checks it is the first `TRANSPORT`
@@ -111,7 +112,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		val stamps: List<CommandStamp>,
 		val admittedAtStep: List<Pair<Long, Set<String>>>,
 		val endSnapshot: SimulationSnapshot?,
-		val aggregatorRunPassed: Boolean
+		val aggregatorRunPassed: Boolean,
+		val drainGateTimeouts: Int
 	) {
 		val cycles: List<CycleTickHistory.Cycle> = history.cycles()
 		val notes: List<String> = history.skippedTrainsNotes()
@@ -178,8 +180,14 @@ class LostOllamaCiGateTest : KoinTestBase() {
 			val loop = context.mainProcess as ShuntingLoop
 			val history = CycleTickHistory.attachTo(context)
 			val requestCycles = CopyOnWriteArrayList<Int>()
-			ollama.onChatRequest = { _, _ -> requestCycles += history.size }
 			val latch = DispatcherCycleLatch.installOn(context, history)
+			// The cycle in progress is the next one the history records. Its chat request waits for the drain of its
+			// own control step, so the batch it leads to cannot reach that same drain (see DispatcherCycleLatch).
+			ollama.onChatRequest = { _, _ ->
+				val cycle = history.size
+				requestCycles += cycle
+				latch.awaitDrainOf(cycle)
+			}
 			val admissions = recordAdmissions(loop)
 			val pipeline = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>())
 
@@ -194,7 +202,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 				stamps = pipeline.stamps.stamps(),
 				admittedAtStep = admissions.toList(),
 				endSnapshot = latch.endSnapshot,
-				aggregatorRunPassed = RunReportAggregator(DefaultRunSnapshotStore(root)).runPassed(snapshot)
+				aggregatorRunPassed = RunReportAggregator(DefaultRunSnapshotStore(root)).runPassed(snapshot),
+				drainGateTimeouts = latch.drainGateTimeouts
 			)
 		}
 
@@ -205,6 +214,7 @@ class LostOllamaCiGateTest : KoinTestBase() {
 	) {
 		val run = runGate(root)
 
+		assertThat(run.drainGateTimeouts, name = "chat requests not released by their cycle's drain").isEqualTo(0)
 		assertThat(run.requestCycles.size, name = "chat requests").isGreaterThan(K_CHAT_REQUEST)
 		val firstTransport = run.cycles.firstOrNull { it.silentCause == SilentCycleCause.TRANSPORT }
 		assertThat(firstTransport?.index, name = "the first TRANSPORT cycle is the cycle of the k-th chat request")
@@ -218,6 +228,9 @@ class LostOllamaCiGateTest : KoinTestBase() {
 
 	/** Clause 1 and the acceptance's "at least one LLM command drained before cycle k". */
 	private fun assertNoCommandFromCycleK(run: GateRun) {
+		// The latch's drain gate: no batch reaches the drain of the step that observed it.
+		assertThat(run.stamps.filter { it.drainTick <= it.observedTick }, name = "commands drained at their own tick")
+			.isEmpty()
 		assertThat(run.stamps.filter { it.observedTick >= run.tickK }, name = "commands of cycle k or later")
 			.isEmpty()
 		val llmBeforeK = run.stamps.filter { it.observedTick < run.tickK && it.command.author == ActionAuthor.LLM }
