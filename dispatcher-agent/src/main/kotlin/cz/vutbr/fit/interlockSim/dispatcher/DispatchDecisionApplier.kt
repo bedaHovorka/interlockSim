@@ -1124,7 +1124,8 @@ class DispatchDecisionApplier(
 			// drives actionOutcomeSink's phase/code — varies with the actual result. A translator refusal
 			// never reached the actuator, so it is not applied ([refusedV1Route]).
 			is HighLevelCommand.RequestRoute -> applyRequestRoute(command, correlation, rationale)
-			// V2 commands: no producer reaches this applier yet (SP11); carried out with their typed denial.
+			// V2 commands, carried out with their typed denial. A set_route the port answered is counted like a V1
+			// route request: a grant as a block transition, a refusal as a failed reservation ([countRouteRequest]).
 			is HighLevelCommand.SetRoute,
 			is HighLevelCommand.Reroute,
 			is HighLevelCommand.CancelRoute,
@@ -1132,11 +1133,28 @@ class DispatchDecisionApplier(
 			is HighLevelCommand.HoldTrain,
 			is HighLevelCommand.ReleaseHold -> {
 				val result = commit(command, correlation)
+				if (command is HighLevelCommand.SetRoute) countRouteRequest(command.train, result)
 				val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
 				refusedAtTranslation = false
 				ApplyResult(true, denialOf(result), refusedAt)
 			}
 		}
+
+	/**
+	 * The run bookkeeping of a V2 `set_route` of [train] that [committed] (review of #1588 PR 2): a reservation the
+	 * port granted counts one block transition and one it refused counts one failed reservation, as the V1
+	 * `ReservePath` and `RequestRoute` paths count theirs. A refusal before the port counts neither.
+	 */
+	private fun countRouteRequest(
+		train: String,
+		committed: CommitResult
+	) {
+		when (val result = (committed as? CommitResult.RouteRequested)?.result) {
+			null -> Unit
+			is RouteRequestResult.Reserved -> onBlockTransition(train)
+			is RouteRequestResult.Denied -> onFailedReservation(train, result)
+		}
+	}
 
 	/**
 	 * Carries out the high-level [commands] a CI twin hands in directly, inline and in order, each with
