@@ -128,6 +128,22 @@ class PromptPartCutTest {
 	}
 
 	@Test
+	fun `after a train cut the name rule says the lists are cut, and without a cut it says they are complete`() {
+		val (cutPrompt, _) = render(PromptBudget(ToolSurface.V2, tokenFactor = 60.0), observation(active = 6, queued = 2))
+		val (wholePrompt, _) = render(PromptBudget(ToolSurface.V2), observation(active = 6, queued = 2))
+
+		assertThat(cutPrompt).doesNotContain("complete set of trains")
+		assertThat(cutPrompt).contains(
+			"The two lists above are cut to fit the prompt; a train not shown may not be named this cycle. Pass a " +
+				"trainId/trainName exactly as written there, never one you inferred."
+		)
+		assertThat(wholePrompt).contains(
+			"The two lists above are the complete set of trains you may name this cycle; pass a trainId/trainName " +
+				"exactly as written there, never one you inferred."
+		)
+	}
+
+	@Test
 	fun `outcome lines over their budget are cut from their end and end with the left-out line`() {
 		val budget = PromptBudget(ToolSurface.V1, tokenFactor = 30.0)
 

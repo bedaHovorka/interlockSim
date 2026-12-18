@@ -229,17 +229,24 @@ class KoogDispatchAgentImpl(
 			// in this method's KDoc: TrainPositionReading.frontSectionName is a *block* name, and
 			// rendering it here got it copied straight back as a request_route endpoint. The NEXT
 			// SECTION clause added here uses signal/InOut names only — see renderActiveTrainLine.
-			appendTrainLists(observation, nextHopOutcomes, cuts)
+			val trainsCut = appendTrainLists(observation, nextHopOutcomes, cuts)
 			// Constrains the *data* the model may name, and keeps the switch/signal side-effect
 			// rule. It deliberately makes no claim about which tools exist: that belongs in the
 			// system prompt (KoogAgentFactory), which is built alongside the tool surface and
 			// knows it, whereas this method is generic. An earlier cut asserted "no tool to query
 			// state" here and contradicted callers that legitimately supply one — see
 			// KoogRealOllamaToolCallingTest's failing-tool harness.
+			// Issue #1637: after a train cut the lists are not complete, and the line must not claim they are.
+			val nameRule =
+				if (trainsCut) {
+					"The two lists above are cut to fit the prompt; a train not shown may not be named this cycle. " +
+						"Pass a trainId/trainName exactly as written there, never one you inferred."
+				} else {
+					"The two lists above are the complete set of trains you may name this cycle; pass a " +
+						"trainId/trainName exactly as written there, never one you inferred."
+				}
 			appendLine(
-				"The two lists above are the complete set of trains you may name this cycle; pass a " +
-					"trainId/trainName exactly as written there, never one you inferred. Switch and " +
-					"signal aspects change as a side effect of requesting and canceling routes — " +
+				"$nameRule Switch and signal aspects change as a side effect of requesting and canceling routes — " +
 					"there is no tool to set them directly."
 			)
 			if (observation.unapprovedTrains.isNotEmpty()) {
@@ -264,12 +271,14 @@ class KoogDispatchAgentImpl(
 	 * [PromptPart.TRAINS] budget (Issue #1637): active trains first, in snapshot order, then queued ones; a cut
 	 * keeps the longest prefix that fits and ends the list with the left-out line. The queued count line is part
 	 * of [PromptPart.CYCLE_FRAME] and stays. A cut is recorded on [cuts] with the active trains it left out.
+	 *
+	 * @return whether the lists were cut.
 	 */
 	private fun StringBuilder.appendTrainLists(
 		observation: DispatchObservation,
 		nextHopOutcomes: Map<String, NextHopOutcome>,
 		cuts: CyclePromptCuts?
-	) {
+	): Boolean {
 		val activeIds = observation.snapshot.trainPositions.map { it.trainId }
 		val activeLines = activeIds.map { renderActiveTrainLine(it, observation, nextHopOutcomes.getValue(it)) }
 		val queuedLines = observation.unapprovedTrains.map { renderQueuedTrainLine(it.trainId) }
@@ -282,6 +291,7 @@ class KoogDispatchAgentImpl(
 			appendLine(fitted.lines.last())
 			cuts?.record(PromptPart.TRAINS, activeIds.drop(shown.size))
 		}
+		return fitted.cut
 	}
 
 	/**
