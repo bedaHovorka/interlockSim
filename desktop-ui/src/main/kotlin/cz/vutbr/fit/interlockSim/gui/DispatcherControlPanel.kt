@@ -292,13 +292,6 @@ class DispatcherControlPanel : JPanel() {
 		modelLabel.toolTipText = line
 	}
 
-	/** Escapes [text] for the label's HTML wrapper: the ampersand and the angle brackets. */
-	private fun htmlEscaped(text: String): String =
-		text
-			.replace("&", "&amp;")
-			.replace("<", "&lt;")
-			.replace(">", "&gt;")
-
 	/**
 	 * Updates the UI to reflect a new effective mode.
 	 *

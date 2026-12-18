@@ -10,9 +10,11 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
@@ -24,6 +26,7 @@ import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowView
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.awt.Container
 import java.awt.KeyboardFocusManager
 import javax.swing.SwingUtilities
 
@@ -36,11 +39,29 @@ import javax.swing.SwingUtilities
 class SemiAutoRowsPanelTest {
 	private val holder = SemiAutoRowHolder()
 
-	private fun hold(train: String) =
-		holder.hold(
-			LowLevelBatch(1L, N, N, listOf(LowLevelCommand.AdmitTrain(train, ActionAuthor.LLM, 0L))),
-			"admit train $train"
-		)
+	private fun hold(train: String) = hold(train, "admit train $train")
+
+	private fun hold(
+		train: String,
+		summary: String
+	) = holder.hold(
+		LowLevelBatch(1L, N, N, listOf(LowLevelCommand.AdmitTrain(train, ActionAuthor.LLM, 0L))),
+		summary
+	)
+
+	/** Lays [container] out at [width] and its preferred height, then every nested container (no peer needed). */
+	private fun layOut(
+		container: Container,
+		width: Int
+	) {
+		container.setSize(width, container.preferredSize.height)
+		layOutNested(container)
+	}
+
+	private fun layOutNested(container: Container) {
+		container.doLayout()
+		container.components.filterIsInstance<Container>().forEach(::layOutNested)
+	}
 
 	private fun <T> onEdt(block: () -> T): T {
 		var result: Result<T>? = null
@@ -57,7 +78,7 @@ class SemiAutoRowsPanelTest {
 		val components = onEdt { panel.rowComponents(row.id) }
 		assertThat(components).isNotNull()
 		val c = checkNotNull(components)
-		assertThat(c.text.text).isEqualTo("admit train T1 (1/2 steps, 1 left)")
+		assertThat(c.text.toolTipText).isEqualTo("admit train T1 (1/2 steps, 1 left)")
 		assertThat(c.approve.isVisible && c.reject.isVisible).isTrue()
 		assertThat(c.approve.isFocusable && c.reject.isFocusable, name = "keyboard reachable").isTrue()
 	}
@@ -102,7 +123,7 @@ class SemiAutoRowsPanelTest {
 		onEdt { panel.render() }
 
 		val c = checkNotNull(onEdt { panel.rowComponents(row.id) })
-		assertThat(c.text.text).isEqualTo("admit train T1: stale: replanned")
+		assertThat(c.text.toolTipText).isEqualTo("admit train T1: stale: replanned")
 		assertThat(c.text.isEnabled, name = "greyed").isFalse()
 		assertThat(c.approve.isVisible).isFalse()
 		assertThat(c.clear.isVisible).isTrue()
@@ -110,6 +131,47 @@ class SemiAutoRowsPanelTest {
 
 		onEdt { c.clear.doClick() }
 		assertThat(holder.views().isEmpty()).isTrue()
+	}
+
+	@Test
+	fun `a long row wraps its text and shows its buttons whole within the dock width`() {
+		val summary = "route for Train #3 from zB to doA1"
+		val rows = listOf("T1", "T2", "T3").map { hold(it, summary) }
+		val panel = onEdt { SemiAutoRowsPanel().also { it.bind(holder) } }
+		val width = SideDock.DOCK_WIDTH - 40
+
+		onEdt { layOut(panel, width) }
+
+		rows.forEach { row ->
+			val c = checkNotNull(onEdt { panel.rowComponents(row.id) })
+			val rowPanel = checkNotNull(c.text.parent)
+			assertThat(rowPanel.width, name = "width of row ${row.id}").isEqualTo(width)
+			assertThat(c.text.x + c.text.width, name = "text right edge of row ${row.id}")
+				.isLessThanOrEqualTo(rowPanel.width)
+			assertThat(c.text.preferredSize.width, name = "wrapped text width of row ${row.id}")
+				.isLessThanOrEqualTo(rowPanel.width)
+			assertThat(c.text.toolTipText).isEqualTo("$summary (0/2 steps, 2 left)")
+			listOf(c.approve, c.reject).forEach { button ->
+				val bounds = SwingUtilities.convertRectangle(button.parent, button.bounds, rowPanel)
+				assertThat(button.height, name = "${button.text} height of row ${row.id}")
+					.isEqualTo(button.preferredSize.height)
+				assertThat(bounds.y + bounds.height, name = "${button.text} bottom of row ${row.id}")
+					.isLessThanOrEqualTo(rowPanel.height)
+				assertThat(bounds.x + bounds.width, name = "${button.text} right edge of row ${row.id}")
+					.isLessThanOrEqualTo(rowPanel.width)
+			}
+		}
+	}
+
+	@Test
+	fun `a row name with markup is escaped in the label and kept plain in the tooltip`() {
+		val row = hold("T1", "admit train <b>T1</b> & co")
+		val panel = onEdt { SemiAutoRowsPanel().also { it.bind(holder) } }
+
+		val c = checkNotNull(onEdt { panel.rowComponents(row.id) })
+
+		assertThat(c.text.text).contains("admit train &lt;b&gt;T1&lt;/b&gt; &amp; co")
+		assertThat(c.text.toolTipText).isEqualTo("admit train <b>T1</b> & co (0/2 steps, 2 left)")
 	}
 
 	private companion object {

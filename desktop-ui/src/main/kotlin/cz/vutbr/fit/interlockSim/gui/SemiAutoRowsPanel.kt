@@ -12,6 +12,9 @@ package cz.vutbr.fit.interlockSim.gui
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowView
+import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.Dimension
 import java.awt.FlowLayout
 import javax.swing.BoxLayout
 import javax.swing.JButton
@@ -48,10 +51,15 @@ class SemiAutoRowsPanel : JPanel() {
 	init {
 		layout = BoxLayout(this, BoxLayout.PAGE_AXIS)
 		isOpaque = false
+		// Aligned like the dock's other rows; inside, every part starts at the left edge, so a mixed alignment
+		// never offsets the rows and makes them narrower than the dock.
+		alignmentX = Component.CENTER_ALIGNMENT
 		rowsBox.layout = BoxLayout(rowsBox, BoxLayout.PAGE_AXIS)
 		rowsBox.isOpaque = false
+		rowsBox.alignmentX = Component.LEFT_ALIGNMENT
 		val headerRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 2))
 		headerRow.isOpaque = false
+		headerRow.alignmentX = Component.LEFT_ALIGNMENT
 		headerRow.add(header)
 		add(headerRow)
 		add(rowsBox)
@@ -88,7 +96,9 @@ class SemiAutoRowsPanel : JPanel() {
 			?.components
 
 	private fun rowOf(view: SemiAutoRowView): RowPanel {
-		val text = JLabel(rowText(view))
+		val plain = rowText(view)
+		val text = JLabel(htmlWrapped(plain, ROW_TEXT_WIDTH))
+		text.toolTipText = plain
 		val approve = JButton("Approve")
 		val reject = JButton("Reject")
 		val clear = JButton("Clear")
@@ -111,22 +121,39 @@ class SemiAutoRowsPanel : JPanel() {
 		val clear: JButton
 	)
 
+	/**
+	 * One row: the text on top, wrapped at [ROW_TEXT_WIDTH], and the buttons on their own line below it. A single
+	 * flow line reported a one-line height in the narrow dock, so the wrapped buttons were cut off (Issue #1619).
+	 */
 	private class RowPanel(
 		val rowId: Long,
 		val components: RowComponents
-	) : JPanel(FlowLayout(FlowLayout.LEFT, 6, 2)) {
+	) : JPanel(BorderLayout(0, 2)) {
 		init {
 			isOpaque = false
-			add(components.text)
-			add(components.approve)
-			add(components.reject)
-			add(components.clear)
+			alignmentX = Component.LEFT_ALIGNMENT
+			val buttons = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0))
+			buttons.isOpaque = false
+			buttons.add(components.approve)
+			buttons.add(components.reject)
+			buttons.add(components.clear)
+			add(components.text, BorderLayout.NORTH)
+			add(buttons, BorderLayout.SOUTH)
 		}
+
+		/** The row takes the dock's width but never more than its own height in the rows' box. */
+		override fun getMaximumSize(): Dimension = Dimension(Int.MAX_VALUE, preferredSize.height)
 	}
 
 	companion object {
 		/** The row header's hint (Issue #1619). */
 		const val PAUSE_HINT = "Pause to judge a row"
+
+		/**
+		 * The width a row's text wraps at, in points: the dock width ([SideDock.DOCK_WIDTH]) minus its borders, the
+		 * row insets and a vertical scrollbar.
+		 */
+		const val ROW_TEXT_WIDTH: Int = SideDock.DOCK_WIDTH - 40
 
 		/** One row in words: the command, its age in control steps and the steps left, or its outcome. */
 		fun rowText(view: SemiAutoRowView): String =
