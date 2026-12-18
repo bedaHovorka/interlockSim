@@ -449,17 +449,23 @@ data class DispatcherRunSnapshot(
 	/**
 	 * The commands handed over to the routing thread and not yet taken, sampled once per control step just before
 	 * the drain (Issue #1624, schema 51): the depth (as a string, increasing) to the count of steps that
-	 * saw it, in the form of [drainLagDnDistribution]. `null` for a run without the routing thread.
+	 * saw it, in the form of [drainLagDnDistribution]. `null` for a run without the routing thread. Not
+	 * replay-comparable: it depends on when the routing thread takes a batch (wall-clock thread timing), and a replay
+	 * has no routing thread.
 	 */
 	val queueDepthHighDistribution: Map<String, Long>? = null,
 	/**
-	 * The commands in the low-level queue at each control step's drain, sampled with [queueDepthHighDistribution] and
-	 * keyed alike; the emergency queue is not counted. `null` for a run without the routing thread.
+	 * The commands each control step's drain took from the low-level queue, read inside the drain's critical section
+	 * (Issue #1624, review thread 2), keyed like [queueDepthHighDistribution]; the emergency queue is not counted.
+	 * Replay-comparable: a replay's drains take what its recording's drains took. `null` for a run without the
+	 * routing thread.
 	 */
 	val queueDepthLowDistribution: Map<String, Long>? = null,
 	/**
-	 * The largest age in control steps (D − O) of the oldest waiting batch, high or low, over the run's samples (Issue
-	 * #1624); `0` when no batch ever waited at a sample. `null` for a run without the routing thread.
+	 * The largest age in control steps (D − O) of the oldest waiting batch over the run's samples (Issue #1624): of
+	 * the high hand-off's oldest batch at the sample and of the oldest batch the step's drain took; `0` when no batch
+	 * ever waited at a sample. Not replay-comparable, because its high part is not. `null` for a run without the
+	 * routing thread.
 	 */
 	val queueOldestAgeMax: Long? = null
 ) {

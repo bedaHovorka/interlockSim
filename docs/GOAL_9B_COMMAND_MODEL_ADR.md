@@ -1010,12 +1010,19 @@ and its report lists the runs whose two counts differ; the in-run count is expec
 a FATAL logged as a throwable), so only an in-run count below the scan is marked a discrepancy. By owner ruling R39 the JVM `sim` mode writes a run JSON too,
 with command source `NONE`, which `CleanRunRule` does not judge.
 
-**Queue depths and the dispatcher-dock line (#1624, SP10.8; run JSON schema 51).** `LowLevelCommandQueue`, `EmergencyCommandQueue` and the `RoutingInbox` of `RoutingHandOff` publish
-their waiting commands (and the observed tick O of the oldest waiting batch) as atomics written inside their existing
-locks and read without them (ruling B of 2026-12-14). The `DispatcherQueueGauge` of the context's `DispatcherRuntime`
-samples them once per control step on the simulation thread, after the lock-step barrier and the replay feeder and
-just before the drain, so a sample counts the commands waiting at that drain and a replay samples what its recording
-sampled; nothing in a run decision reads them. The run JSON records `queueDepthHighDistribution`,
+**Queue depths and the dispatcher-dock line (#1624, SP10.8; run JSON schema 51).** `LowLevelCommandQueue` and the `RoutingInbox` of `RoutingHandOff` publish
+their waiting commands and the observed tick O of the oldest waiting batch as one immutable `QueueDepth` through one
+atomic reference, and `EmergencyCommandQueue` its waiting posts, each written inside the queue's existing lock and
+read without it (ruling B of 2026-12-14); `LowLevelCommandQueue.lastDrain` is published the same way inside each
+drain: the commands that drain took and O of the oldest batch it took, which is exactly what waited at that drain.
+The `DispatcherQueueGauge` of the context's `DispatcherRuntime` samples once per control step on the simulation
+thread, after the lock-step barrier and the replay feeder, around the drain: the high hand-off and the emergency
+queue just before the drain, the low-level queue at the drain's own boundary. So the low-level figures of a recording
+and its replay agree exactly, even when the routing thread posts a batch between the high read and the drain (the
+replay's feeder posts it before the step). The high hand-off's depth, and so `queueOldestAgeMax`, which includes its
+oldest batch, depend on when the routing thread takes a batch (wall-clock thread timing) and a replay has no routing
+thread: they are not replay-comparable. The replay comparator compares the command stream, not these run JSON keys.
+Nothing in a run decision reads them. The run JSON records `queueDepthHighDistribution`,
 `queueDepthLowDistribution` and `queueOldestAgeMax` for a run with the routing thread, `null` otherwise; a routed run
 in which no batch ever waited at a sample records `queueOldestAgeMax` 0 (measured, nothing waited), never `null`. The
 `DispatcherControlPanel` shows "Queues: high n / low m (+E e), oldest a steps" and "Last cycle: silent (CAUSE) at T,

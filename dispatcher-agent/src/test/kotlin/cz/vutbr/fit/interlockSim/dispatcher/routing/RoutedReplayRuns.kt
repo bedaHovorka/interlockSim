@@ -154,9 +154,8 @@ class RoutedReplayRuns(
 		loop.controlStepListener =
 			ControlStepListener {
 				lockStep.publish(loop.getLatestObservation().tick)
-				// Issue #1624: the production sample point, just before the drain.
-				queueGauge?.sample(loop.latestDispatchLoopSnapshot().tick)
-				applier.onControlStep()
+				// Issue #1624: the production sample, around the drain.
+				sampled(queueGauge, loop) { applier.onControlStep() }
 				lockStep.step(signal)
 			}
 	}
@@ -211,10 +210,18 @@ class RoutedReplayRuns(
 		loop.controlStepListener =
 			ControlStepListener {
 				feeder.feed(loop.latestDispatchLoopSnapshot())
-				// Issue #1624 (ruling D6): after the feeder, as in production, so the replay samples what the run did.
-				queueGauge?.sample(loop.latestDispatchLoopSnapshot().tick)
-				applier.onControlStep()
+				// Issue #1624 (ruling D6): after the feeder and around the drain, as in production.
+				sampled(queueGauge, loop) { applier.onControlStep() }
 			}
+	}
+
+	/** The step's [drain], sampled by [queueGauge] around it when one is given (Issue #1624). */
+	private fun sampled(
+		queueGauge: DispatcherQueueGauge?,
+		loop: ShuntingLoop,
+		drain: () -> Unit
+	) {
+		if (queueGauge == null) drain() else queueGauge.sample(loop.latestDispatchLoopSnapshot().tick, drain)
 	}
 
 	private fun applier(

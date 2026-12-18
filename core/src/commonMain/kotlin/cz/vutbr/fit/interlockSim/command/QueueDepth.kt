@@ -52,3 +52,21 @@ class QueueDepth private constructor(
 		}
 	}
 }
+
+/**
+ * What one drain of a [LowLevelCommandQueue] took (Issue #1624, review thread 2): its [number] (1 for a queue's first
+ * drain, counting empty drains; 0 before any drain) and the [depth] of the batches it took, published as one value
+ * inside the drain's critical section. A drain takes every queued batch, so [depth] is also exactly what waited in
+ * the queue at that drain: the commands taken and O of the oldest batch taken ([QueueDepth.EMPTY] for an empty drain).
+ *
+ * @since Issue #1624 (Goal 9B SP10.8)
+ */
+data class DrainedDepth(
+	val number: Long,
+	val depth: QueueDepth
+) {
+	companion object {
+		/** The value of a queue that was never drained. */
+		val NEVER: DrainedDepth = DrainedDepth(0L, QueueDepth.EMPTY)
+	}
+}

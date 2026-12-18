@@ -1253,9 +1253,10 @@ class ExampleRegistry {
 				runtime.awaitControlStep()
 				// Issue #1482: a replay posts the recording's batches of this tick before the drain.
 				replayFeeder?.feed(loop.latestDispatchLoopSnapshot())
-				// Issue #1624 (ruling D6): the dock's queue figures, after the feeder and just before the drain.
-				runtime.sampleQueues(loop.latestDispatchLoopSnapshot().tick)
-				withDispatcherModeSampled(capture) { applier.onControlStep() }
+				// Issue #1624 (ruling D6): the queue figures around the drain; low at the drain's own boundary.
+				runtime.sampleQueues(loop.latestDispatchLoopSnapshot().tick) {
+					withDispatcherModeSampled(capture) { applier.onControlStep() }
+				}
 				// After the applier, so a route requested this tick is not judged stale before it
 				// has had a single tick to be travelled.
 				orphanSweeper.sweep()

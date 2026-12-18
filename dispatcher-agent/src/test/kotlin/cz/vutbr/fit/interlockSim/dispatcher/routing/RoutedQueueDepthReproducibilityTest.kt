@@ -23,9 +23,12 @@ import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
 /**
- * The queue figures of a lock-stepped routed run (Issue #1624, ruling tests 5 and 6): sampled before the drain, so a
- * step that drains a posted batch sees it waiting; equal over two runs of the same lock-step; and equal between a
- * recording and its replay, whose feeder posts before the sample as the routing thread did.
+ * The queue figures of a lock-stepped routed run (Issue #1624, ruling tests 5 and 6): the low-level figures are what
+ * each step's drain took, at the drain's own boundary (review thread 2), so a step that drains a posted batch counts
+ * it; the figures are equal over two runs of the same lock-step; and the low-level figures are equal between a
+ * recording and its replay, because the replay's feeder posts exactly the batches the recording's drains took. The
+ * high-level figures (the routing inbox, and so `oldestAgeMax`, which includes it) depend on wall-clock thread timing
+ * in a free run and a replay has no routing thread, so they are not compared across a replay.
  */
 @Timeout(value = 120, unit = TimeUnit.SECONDS)
 class RoutedQueueDepthReproducibilityTest : DispatcherKoinTestBase() {
@@ -37,19 +40,19 @@ class RoutedQueueDepthReproducibilityTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
-	fun `a lock-stepped run samples posted batches before their drain and repeats its figures`() {
+	fun `a lock-stepped run counts the batches its drains take and repeats its figures`() {
 		val (first, _) = recordWithGauge()
 		val (second, _) = recordWithGauge()
 
 		val figures = first.figures()
 		val low = checkNotNull(figures.lowDistribution) { "low-level depths of a routed run" }
-		assertThat(low.keys.any { it != "0" }, name = "a step saw a posted batch waiting at its drain").isTrue()
+		assertThat(low.keys.any { it != "0" }, name = "a step's drain took a posted batch").isTrue()
 		assertThat(figures.highDistribution, name = "high-level depths").isNotNull()
 		assertThat(second.figures(), name = "the second run's figures").isEqualTo(figures)
 	}
 
 	@Test
-	fun `a replay samples the figures its recording sampled`() {
+	fun `a replay has the low-level figures of its recording`() {
 		val (recorded, recording) = recordWithGauge()
 		val replayed = DispatcherQueueGauge()
 
@@ -58,7 +61,7 @@ class RoutedQueueDepthReproducibilityTest : DispatcherKoinTestBase() {
 		assertThat(verdict).isInstanceOf(ReplayVerdict.Equal::class)
 		assertThat(replayed.figures().lowDistribution, name = "low-level depths")
 			.isEqualTo(recorded.figures().lowDistribution)
-		assertThat(replayed.figures().oldestAgeMax, name = "largest oldest age")
-			.isEqualTo(recorded.figures().oldestAgeMax)
+		assertThat(replayed.figures().lowOldestAgeMax, name = "largest low-level oldest age")
+			.isEqualTo(recorded.figures().lowOldestAgeMax)
 	}
 }

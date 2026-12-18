@@ -273,10 +273,15 @@ class DispatcherRuntime(
 	}
 
 	/**
-	 * Simulation thread, once per control step, after the lock-step barrier and the replay feeder and just before the
-	 * drain (Issue #1624, ruling D6): samples the queues at the step's tick D into [queueGauge]. No lock, no wait.
+	 * Simulation thread, once per control step, after the lock-step barrier and the replay feeder (Issue #1624, ruling
+	 * D6): runs the step's [drain] and samples the queues around it at the step's tick D into [queueGauge], the high
+	 * hand-off before the drain and the low-level queue at the drain's own boundary (review thread 2). No lock, no
+	 * wait.
 	 */
-	fun sampleQueues(tick: Long) = queueGauge.sample(tick)
+	fun sampleQueues(
+		tick: Long,
+		drain: () -> Unit
+	) = queueGauge.sample(tick, drain)
 
 	/**
 	 * Simulation thread, at the control step: ends the run through [SimulationEnvironment.endRunByWatchdog] with

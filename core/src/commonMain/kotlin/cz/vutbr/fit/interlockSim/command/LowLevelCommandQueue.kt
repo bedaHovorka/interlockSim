@@ -57,8 +57,9 @@ data class LowLevelBatch(
  * - **Published depth** (Issue #1624, ruling D5): [published] is one immutable [QueueDepth] (the waiting commands
  *   and O of the oldest waiting batch together), written through one atomic reference inside the lock after each
  *   post and drain and read without it: a single atomic load that never waits on a producer and never pairs a count
- *   of one moment with an O of another. The dispatcher dock's gauge reads it at the control step; nothing in a
- *   simulation, planner or drain decision reads it.
+ *   of one moment with an O of another. [lastDrain] is published the same way by each drain: what that drain took.
+ *   The dispatcher gauge reads them at the control step; nothing in a simulation, planner or drain decision reads
+ *   them.
  *
  * @since Issue #1478 (Goal 9B SP5.5)
  */
@@ -67,12 +68,21 @@ class LowLevelCommandQueue {
 	private val pending = ArrayDeque<LowLevelBatch>()
 	private var commandCount = 0
 	private val publishedDepth = atomic(QueueDepth.EMPTY)
+	private val publishedDrain = atomic(DrainedDepth.NEVER)
 
 	/**
 	 * The queued commands (not batches) and O of the oldest queued batch, as the last post or drain published them
 	 * under the lock; one atomic load, read without the lock (Issue #1624).
 	 */
 	val published: QueueDepth get() = publishedDepth.value
+
+	/**
+	 * What the last [drain] took, numbered, published as one value inside the drain's critical section (Issue #1624,
+	 * review thread 2): the commands and O of the oldest batch at the drain's atomic boundary, so a reader on the
+	 * draining thread sees exactly what that drain took, whatever a producer posted before or after it. One atomic
+	 * load, read without the lock.
+	 */
+	val lastDrain: DrainedDepth get() = publishedDrain.value
 
 	/** Enqueues [batch] whole, behind every batch posted before it. A copy of its command list is kept. */
 	fun post(batch: LowLevelBatch) {
@@ -87,9 +97,12 @@ class LowLevelCommandQueue {
 	/** Takes every queued batch, whole and in posting order; an empty list when nothing is queued. */
 	fun drain(): List<LowLevelBatch> =
 		synchronized(lock) {
+			val number = publishedDrain.value.number + 1
 			if (pending.isEmpty()) {
+				publishedDrain.value = DrainedDepth(number, QueueDepth.EMPTY)
 				emptyList()
 			} else {
+				publishedDrain.value = DrainedDepth(number, QueueDepth.of(commandCount, pending.first().observedTick))
 				val taken = pending.toList()
 				pending.clear()
 				commandCount = 0

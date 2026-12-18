@@ -21,6 +21,9 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * The queue gauge of the dispatcher dock and the run JSON (Issue #1624, ruling D5-D7): one sample per control step,
@@ -114,5 +117,48 @@ class DispatcherQueueGaugeTest {
 		gauge.sample(tick = 2L)
 
 		assertThat(gauge.latest === first, name = "same instance").isEqualTo(true)
+	}
+
+	/**
+	 * Review thread 2 (option a): the low figures are taken at the drain's atomic boundary, so a recording and its
+	 * replay agree even when the routing thread posts a batch after the high sample and before the drain. Latched:
+	 * the "routing thread" posts only once the step is past the old sample point, and the drain waits for the post.
+	 * The replay's feeder posts the same batch before the sample, as `RoutedReplayFeeder` does.
+	 */
+	@Test
+	fun `a batch posted between the sample point and the drain gives the recording the replay's low figures`() {
+		val batch =
+			LowLevelBatch(1L, 3L, 3L, listOf("T1", "T2").map { LowLevelCommand.AdmitTrain(it, ActionAuthor.LLM, 0L) })
+		val recorded = DispatcherQueueGauge()
+		val recordedLow = LowLevelCommandQueue()
+		recorded.attach(RoutingHandOff(), recordedLow, emergency = null)
+		val pastSamplePoint = CountDownLatch(1)
+		val posted = CountDownLatch(1)
+		val routingThread =
+			thread(name = "routing-thread", isDaemon = true) {
+				pastSamplePoint.await()
+				recordedLow.post(batch)
+				posted.countDown()
+			}
+		recorded.sample(tick = 5L) {
+			pastSamplePoint.countDown()
+			check(posted.await(10, TimeUnit.SECONDS)) { "the routing thread did not post" }
+			recordedLow.drain()
+		}
+		routingThread.join(TimeUnit.SECONDS.toMillis(10))
+		val replayed = DispatcherQueueGauge()
+		val replayedLow = LowLevelCommandQueue()
+		replayed.attach(RoutingHandOff(), replayedLow, emergency = null)
+		replayedLow.post(batch)
+		replayed.sample(tick = 5L) { replayedLow.drain() }
+
+		val recordedFigures = recorded.figures()
+		assertThat(recordedFigures.lowDistribution, name = "recorded low depths")
+			.isEqualTo(replayed.figures().lowDistribution)
+		assertThat(recordedFigures.lowDistribution, name = "the drain took 2 commands").isEqualTo(mapOf("2" to 1L))
+		assertThat(recordedFigures.lowOldestAgeMax, name = "recorded low oldest age")
+			.isEqualTo(replayed.figures().lowOldestAgeMax)
+		assertThat(recordedFigures.lowOldestAgeMax, name = "D - O of the batch taken").isEqualTo(2L)
+		assertThat(recorded.latest?.low, name = "the dock's low figure").isEqualTo(2)
 	}
 }

@@ -142,4 +142,20 @@ class LowLevelCommandQueueTest {
 		assertFailure { QueueDepth.of(2, QueueDepth.NONE) }.isInstanceOf(IllegalArgumentException::class)
 		assertFailure { QueueDepth.of(-1, 3L) }.isInstanceOf(IllegalArgumentException::class)
 	}
+
+	// Issue #1624 (review thread 2): the depth a drain took, published inside the drain's critical section.
+
+	@Test
+	fun `a drain publishes the depth it took and its number and an empty drain counts too`() {
+		val queue = LowLevelCommandQueue()
+		assertThat(queue.lastDrain, name = "never drained").isEqualTo(DrainedDepth.NEVER)
+		queue.post(observed(1L, 4L, admit("T1"), admit("T2")))
+		queue.post(observed(2L, 6L, admit("T3")))
+
+		queue.drain()
+
+		assertThat(queue.lastDrain, name = "the first drain").isEqualTo(DrainedDepth(1L, QueueDepth.of(3, 4L)))
+		queue.drain()
+		assertThat(queue.lastDrain, name = "an empty drain").isEqualTo(DrainedDepth(2L, QueueDepth.EMPTY))
+	}
 }

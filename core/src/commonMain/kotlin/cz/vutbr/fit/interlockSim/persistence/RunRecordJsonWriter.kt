@@ -186,7 +186,9 @@ object RunRecordJsonWriter {
 
 	/**
 	 * The keys of the dispatcher queue depths (Issue #1624, schema 51): `null` for a run without the
-	 * routing thread, so `null` in every file this writer produces.
+	 * routing thread, so `null` in every file this writer produces. In a routed run `queueDepthLowDistribution` is what
+	 * each drain took (replay-comparable); `queueDepthHighDistribution` and `queueOldestAgeMax` depend on the routing
+	 * thread's wall-clock timing and are not.
 	 */
 	val QUEUE_DEPTH_KEYS: List<String> =
 		listOf("queueDepthHighDistribution", "queueDepthLowDistribution", "queueOldestAgeMax")
