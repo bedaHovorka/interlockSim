@@ -106,20 +106,20 @@ class LowLevelCommandQueueTest {
 	fun `an empty queue publishes no waiting command and no oldest observed tick`() {
 		val queue = LowLevelCommandQueue()
 
-		assertThat(queue.waitingCommands).isZero()
-		assertThat(queue.oldestObservedTick).isEqualTo(LowLevelCommandQueue.NONE)
+		assertThat(queue.published).isEqualTo(QueueDepth.EMPTY)
+		assertThat(queue.published.oldestObservedTick).isEqualTo(QueueDepth.NONE)
 	}
 
 	@Test
-	fun `the published counters follow the posts and the head batch's observed tick`() {
+	fun `the published depth follows the posts and the head batch's observed tick`() {
 		val queue = LowLevelCommandQueue()
 
 		queue.post(observed(1L, 4L, admit("T1"), admit("T2")))
 		queue.post(observed(2L, 6L, admit("T3")))
 
-		assertThat(queue.waitingCommands, name = "waiting").isEqualTo(queue.approximateSize())
-		assertThat(queue.waitingCommands).isEqualTo(3)
-		assertThat(queue.oldestObservedTick, name = "O of the head batch").isEqualTo(4L)
+		val published = queue.published
+		assertThat(published.count, name = "waiting").isEqualTo(queue.approximateSize())
+		assertThat(published, name = "3 commands, O of the head batch").isEqualTo(QueueDepth.of(3, 4L))
 	}
 
 	@Test
@@ -129,9 +129,17 @@ class LowLevelCommandQueueTest {
 
 		queue.drain()
 
-		assertThat(queue.waitingCommands).isZero()
-		assertThat(queue.oldestObservedTick).isEqualTo(LowLevelCommandQueue.NONE)
+		assertThat(queue.published).isEqualTo(QueueDepth.EMPTY)
 		queue.post(observed(2L, 9L, admit("T2")))
-		assertThat(queue.oldestObservedTick, name = "the next head after the drain").isEqualTo(9L)
+		assertThat(queue.published, name = "the next head after the drain").isEqualTo(QueueDepth.of(1, 9L))
+	}
+
+	// Issue #1624 (review thread 4): one immutable depth, never a count without an O or an O without a count.
+
+	@Test
+	fun `a queue depth with no command is EMPTY and one with commands names an O`() {
+		assertThat(QueueDepth.of(0, 7L), name = "no command, an O given").isEqualTo(QueueDepth.EMPTY)
+		assertFailure { QueueDepth.of(2, QueueDepth.NONE) }.isInstanceOf(IllegalArgumentException::class)
+		assertFailure { QueueDepth.of(-1, 3L) }.isInstanceOf(IllegalArgumentException::class)
 	}
 }

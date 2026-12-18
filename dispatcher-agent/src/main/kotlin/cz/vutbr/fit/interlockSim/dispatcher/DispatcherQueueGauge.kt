@@ -13,7 +13,6 @@ import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
-import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingInbox
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -56,10 +55,10 @@ data class QueueDepthFigures(
  *
  * The wiring hands it the arm's queues ([attach]); the simulation thread calls [sample] once per control step, after
  * the lock-step barrier and the replay feeder and just before the drain, so a sample counts the commands waiting at
- * that drain. A sample reads only the queues' published counters ([RoutingHandOff.waitingCommands],
- * [LowLevelCommandQueue.waitingCommands], [EmergencyCommandQueue.waitingPosts] and the oldest observed ticks):
- * single atomic loads that take no queue lock and never wait. The figures are recorded and shown; no simulation,
- * planner, translator or drain decision reads them.
+ * that drain. A sample reads only the queues' published values ([RoutingHandOff.published],
+ * [LowLevelCommandQueue.published], each a count and its oldest O as one value, and
+ * [EmergencyCommandQueue.waitingPosts]): single atomic loads that take no queue lock and never wait. The figures
+ * are recorded and shown; no simulation, planner, translator or drain decision reads them.
  *
  * The dock reads [latest], an immutable value replaced only when it changed. The run end reads [figures] after the
  * simulation thread ended.
@@ -98,17 +97,18 @@ class DispatcherQueueGauge {
 	/** Simulation thread, once per control step before the drain: samples the queues at the step's tick D. */
 	fun sample(tick: Long) {
 		val current = sources ?: return
-		val high = current.high?.waitingCommands
-		val low = current.low?.waitingCommands
+		// One load per queue: a count and its O always come from the same publication (review thread 4).
+		val high = current.high?.published
+		val low = current.low?.published
 		val oldest =
-			listOfNotNull(current.high?.oldestObservedTick, current.low?.oldestObservedTick)
-				.filter { it != RoutingInbox.NONE && it != LowLevelCommandQueue.NONE }
-				.minOrNull()
+			listOfNotNull(high, low)
+				.filter { it.count > 0 }
+				.minOfOrNull { it.oldestObservedTick }
 		val age = oldest?.let { (tick - it).coerceAtLeast(0L) }
-		if (high != null) highDepths.computeIfAbsent(high) { AtomicLong() }.incrementAndGet()
-		if (low != null) lowDepths.computeIfAbsent(low) { AtomicLong() }.incrementAndGet()
+		if (high != null) highDepths.computeIfAbsent(high.count) { AtomicLong() }.incrementAndGet()
+		if (low != null) lowDepths.computeIfAbsent(low.count) { AtomicLong() }.incrementAndGet()
 		if (age != null) oldestAgeMax.accumulateAndGet(age, ::maxOf)
-		val figures = DockQueueFigures(high, low ?: 0, current.emergency?.waitingPosts ?: 0, age)
+		val figures = DockQueueFigures(high?.count, low?.count ?: 0, current.emergency?.waitingPosts ?: 0, age)
 		if (published.get() != figures) published.set(figures)
 	}
 

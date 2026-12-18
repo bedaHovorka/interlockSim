@@ -54,10 +54,11 @@ data class LowLevelBatch(
  * Nothing is wired into a run yet: until #1483 removes `ActuatorCommandQueue`, an arm drains exactly one
  * of the two queues (#1480 wires this one).
  *
- * - **Published counters** (Issue #1624, ruling D5): [waitingCommands] and [oldestObservedTick] are written inside the
- *   lock, after each post and drain, and read without it: a single atomic load that never waits on a producer. The
- *   dispatcher dock's gauge reads them at the control step; nothing in a simulation, planner or drain decision
- *   reads them.
+ * - **Published depth** (Issue #1624, ruling D5): [published] is one immutable [QueueDepth] (the waiting commands
+ *   and O of the oldest waiting batch together), written through one atomic reference inside the lock after each
+ *   post and drain and read without it: a single atomic load that never waits on a producer and never pairs a count
+ *   of one moment with an O of another. The dispatcher dock's gauge reads it at the control step; nothing in a
+ *   simulation, planner or drain decision reads it.
  *
  * @since Issue #1478 (Goal 9B SP5.5)
  */
@@ -65,17 +66,13 @@ class LowLevelCommandQueue {
 	private val lock = SynchronizedObject()
 	private val pending = ArrayDeque<LowLevelBatch>()
 	private var commandCount = 0
-	private val publishedCount = atomic(0)
-	private val publishedOldest = atomic(NONE)
-
-	/** The queued commands (not batches), published by the last post or drain; read without the lock (Issue #1624). */
-	val waitingCommands: Int get() = publishedCount.value
+	private val publishedDepth = atomic(QueueDepth.EMPTY)
 
 	/**
-	 * The observed tick O of the oldest queued batch, [NONE] when the queue is empty; published by the last post or
-	 * drain and read without the lock (Issue #1624).
+	 * The queued commands (not batches) and O of the oldest queued batch, as the last post or drain published them
+	 * under the lock; one atomic load, read without the lock (Issue #1624).
 	 */
-	val oldestObservedTick: Long get() = publishedOldest.value
+	val published: QueueDepth get() = publishedDepth.value
 
 	/** Enqueues [batch] whole, behind every batch posted before it. A copy of its command list is kept. */
 	fun post(batch: LowLevelBatch) {
@@ -110,14 +107,8 @@ class LowLevelCommandQueue {
 	 */
 	fun pendingBatches(): Int = synchronized(lock) { pending.size }
 
-	/** Publishes the counters from the queue's state; the caller holds the lock. */
+	/** Publishes the queue's depth as one value; the caller holds the lock. */
 	private fun publishLocked() {
-		publishedCount.value = commandCount
-		publishedOldest.value = pending.firstOrNull()?.observedTick ?: NONE
-	}
-
-	companion object {
-		/** [oldestObservedTick] of an empty queue. */
-		const val NONE: Long = -1L
+		publishedDepth.value = QueueDepth.of(commandCount, pending.firstOrNull()?.observedTick ?: QueueDepth.NONE)
 	}
 }

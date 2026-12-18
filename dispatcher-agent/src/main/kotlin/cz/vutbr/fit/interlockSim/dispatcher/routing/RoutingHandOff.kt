@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.QueueDepth
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
@@ -19,9 +20,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.EndedRunRefusals
 import cz.vutbr.fit.interlockSim.dispatcher.RunHandOff
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * One command of a cycle with its attribution: the author, the reason, the run JSON's tick index and the id the
@@ -273,13 +275,10 @@ class RoutingHandOff(
 	fun pendingBatches(): Int = synchronized(lock) { inbox.pending() }
 
 	/**
-	 * The commands handed over and not yet taken by the routing thread (Issue #1624): published inside the inbox
-	 * lock, read without any lock. The dispatcher dock's "high n".
+	 * The commands handed over and not yet taken by the routing thread and O of the oldest such batch, as one value
+	 * (Issue #1624): published inside the inbox lock, read without any lock. The dispatcher dock's "high n".
 	 */
-	val waitingCommands: Int get() = inbox.waitingCommands
-
-	/** The observed tick O of the oldest batch not yet taken, [RoutingInbox.NONE] when none waits (Issue #1624). */
-	val oldestObservedTick: Long get() = inbox.oldestObservedTick
+	val published: QueueDepth get() = inbox.published
 }
 
 /**
@@ -294,63 +293,61 @@ class RoutingHandOff(
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 class RoutingInbox internal constructor() {
-	private val batches = LinkedBlockingQueue<HighLevelCycleBatch>()
-	private val lock = Any()
+	private val batches = ArrayDeque<HighLevelCycleBatch>()
+	private val lock = ReentrantLock()
+	private val handedOver = lock.newCondition()
 	private var outstanding = 0
 	private var waiting = 0
-	private val publishedWaiting = AtomicInteger(0)
-	private val publishedOldest = AtomicLong(NONE)
+	private val publishedDepth = AtomicReference(QueueDepth.EMPTY)
 
 	/**
-	 * The commands of the batches not yet taken (Issue #1624, ruling D5): published inside [lock] by every [put] and
-	 * [take], read without it.
+	 * The commands of the batches not yet taken and O of the oldest of them, as one value (Issue #1624, ruling D5):
+	 * published inside [lock] by every [put] and [take], read without it.
 	 */
-	internal val waitingCommands: Int get() = publishedWaiting.get()
-
-	/** The observed tick O of the oldest batch not yet taken, [NONE] when none waits; published like [waitingCommands]. */
-	internal val oldestObservedTick: Long get() = publishedOldest.get()
+	internal val published: QueueDepth get() = publishedDepth.get()
 
 	/** Dispatcher thread: hands [batch] over; it is outstanding until settled. */
 	internal fun put(batch: HighLevelCycleBatch) {
-		synchronized(lock) {
+		lock.withLock {
 			outstanding++
-			batches.put(batch)
+			batches.addLast(batch)
 			waiting += batch.entries.size
 			publishLocked()
+			handedOver.signalAll()
 		}
 	}
 
 	/**
-	 * Routing thread only: the next batch, waiting until one arrives. The wait is outside the lock; the counters are
-	 * then published again under it from the queue's actual head, so the last writer is always right.
+	 * Routing thread only: the next batch, waiting until one arrives (interruptibly: [RoutingThread.close] interrupts
+	 * it). The dequeue and the publication of the depth left behind share one critical section with [put] (review
+	 * thread 6), so a hand-over racing a take never publishes a count that still holds the taken batch.
 	 */
-	fun take(): HighLevelCycleBatch {
-		val batch = batches.take()
-		synchronized(lock) {
+	fun take(): HighLevelCycleBatch =
+		lock.withLock {
+			while (batches.isEmpty()) handedOver.await()
+			val batch = batches.removeFirst()
 			waiting -= batch.entries.size
 			publishLocked()
+			batch
 		}
-		return batch
-	}
 
-	/** Publishes the counters; the caller holds [lock]. */
+	/** Publishes the depth as one value; the caller holds [lock]. */
 	private fun publishLocked() {
-		publishedWaiting.set(waiting)
-		publishedOldest.set(batches.peek()?.observedTick ?: NONE)
+		publishedDepth.set(QueueDepth.of(waiting, batches.firstOrNull()?.observedTick ?: QueueDepth.NONE))
 	}
 
 	/** The batches handed over and not yet taken. */
-	internal fun pending(): Int = batches.size
+	internal fun pending(): Int = lock.withLock { batches.size }
 
 	/** Whether no batch is waiting to be taken. */
-	internal fun isEmpty(): Boolean = batches.isEmpty()
+	internal fun isEmpty(): Boolean = lock.withLock { batches.isEmpty() }
 
 	/**
 	 * Routing thread: [post]s the batch it took (or does nothing for one it does not post) and marks it settled,
 	 * both under one lock with [undrained].
 	 */
 	internal fun settle(post: () -> Unit = {}) {
-		synchronized(lock) {
+		lock.withLock {
 			post()
 			outstanding--
 		}
@@ -360,10 +357,5 @@ class RoutingInbox internal constructor() {
 	 * The cycles of the run not drained: the outstanding batches (handed over, taken or not, and not settled) plus
 	 * [queuedBatches], the batches posted and not drained, read under the lock [settle] posts under.
 	 */
-	internal fun undrained(queuedBatches: () -> Int): Int = synchronized(lock) { outstanding + queuedBatches() }
-
-	companion object {
-		/** [oldestObservedTick] when no batch waits. */
-		const val NONE: Long = -1L
-	}
+	internal fun undrained(queuedBatches: () -> Int): Int = lock.withLock { outstanding + queuedBatches() }
 }

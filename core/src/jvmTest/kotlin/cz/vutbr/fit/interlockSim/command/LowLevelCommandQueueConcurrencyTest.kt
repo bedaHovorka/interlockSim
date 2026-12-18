@@ -75,8 +75,7 @@ class LowLevelCommandQueueConcurrencyTest {
 		val reader =
 			thread(name = "counter-reader", isDaemon = true) {
 				while (!readerStop.get()) {
-					check(queue.waitingCommands >= 0)
-					check(queue.oldestObservedTick >= LowLevelCommandQueue.NONE)
+					check(queue.published.count >= 0)
 					reads.incrementAndGet()
 				}
 			}
@@ -96,13 +95,12 @@ class LowLevelCommandQueueConcurrencyTest {
 
 		assertThat(reader.isAlive, name = "reader ended").isEqualTo(false)
 		assertThat(reads.get() > 0L, name = "the reader read during the posts").isTrue()
-		assertThat(queue.waitingCommands).isEqualTo(queue.approximateSize())
-		assertThat(queue.waitingCommands).isEqualTo(producers * batchesPerProducer * commandsPerBatch)
-		val publishedOldest = queue.oldestObservedTick
+		assertThat(queue.published.count).isEqualTo(queue.approximateSize())
+		assertThat(queue.published.count).isEqualTo(producers * batchesPerProducer * commandsPerBatch)
+		val publishedOldest = queue.published.oldestObservedTick
 		val head = queue.drain().first()
 		assertThat(publishedOldest, name = "published O = head O").isEqualTo(head.observedTick)
 		assertThat(head.observedTick, name = "head O").isEqualTo(10L)
-		assertThat(queue.waitingCommands, name = "after the drain").isEqualTo(0)
-		assertThat(queue.oldestObservedTick, name = "after the drain").isEqualTo(LowLevelCommandQueue.NONE)
+		assertThat(queue.published, name = "after the drain").isEqualTo(QueueDepth.EMPTY)
 	}
 }
