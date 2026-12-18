@@ -143,8 +143,9 @@ internal data class RunHealthText(
 		): Pair<String, String?> {
 			if (snapshot == null) return "Run: $NONE" to null
 			val violations = CleanRunRule.violations(snapshot)
-			// Ruling F4: a dash only when the run is out of the rule's scope and nothing else is wrong.
-			if (violations == listOf(CleanRunRule.Violation.NO_COMMAND_SOURCE)) return "Run: $NONE" to null
+			// Ruling F4: a dash for a run out of the rule's scope, whatever else it violates -- a rule-based run also
+			// counts its RULE_BASED actions, so "only NO_COMMAND_SOURCE" would never hold for one.
+			if (CleanRunRule.Violation.NO_COMMAND_SOURCE in violations) return "Run: $NONE" to null
 			if (violations.isEmpty()) return "Run clean" to null
 			val counted = snapshot.countedAutomatics.orEmpty()
 			val count = { row: CountedAutomatic -> maxOf(counted.getOrElse(row.name) { 0L }, observed[row] ?: 0L) }

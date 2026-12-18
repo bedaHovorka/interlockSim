@@ -154,14 +154,14 @@ class RunHealthTextTest {
 	}
 
 	@Test
-	fun `a run with no command source and another violation shows the violations, not Run dash`() {
+	fun `a run with no command source shows Run dash, whatever else it violates`() {
+		// Ruling F4: such a run is out of the clean rule's scope; a rule-based run also counts its RULE_BASED actions.
 		val ruleBased = llmSnapshot(RunEndCause.MANUAL_STOP, unclean).copy(commandSource = null)
 
 		val text = RunHealthText.of(ruleBased, RunEndCause.MANUAL_STOP)
 
-		assertThat(text.run).isEqualTo("Run not clean: 3 expiries, 2 sweeps")
-		assertThat(checkNotNull(text.runDetail)).contains("NO_COMMAND_SOURCE")
-		assertThat(checkNotNull(text.runDetail)).contains("NOT_NATURAL_COMPLETION")
+		assertThat(text.run).isEqualTo("Run: –")
+		assertThat(text.runDetail).isNull()
 	}
 
 	@Test
