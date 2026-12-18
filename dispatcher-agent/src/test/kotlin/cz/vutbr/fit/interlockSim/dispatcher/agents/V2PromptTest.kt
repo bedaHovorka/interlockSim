@@ -67,6 +67,17 @@ class V2PromptTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `the V2 prompt does not claim a refused reroute changed nothing`() {
+		val prompt = V2SystemPrompt.build(3, 2)
+
+		assertThat(prompt).doesNotContain("A REFUSED call changed nothing and needs no cancel_route.")
+		assertThat(prompt).contains(
+			"A REFUSED call changed nothing unless its line says 'still changed'; then it needs no cancel_route for " +
+				"what it did not set."
+		)
+	}
+
+	@Test
 	fun `the V2 topology lists the station tracks as set_route targets and not as track sections`() {
 		lateinit var tracks: List<String>
 		val topology =

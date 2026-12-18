@@ -74,7 +74,8 @@ object V2SystemPrompt {
 			appendLine(
 				"- Call cancel_route with a route id only for a route that is no longer needed and that its " +
 					"train has not entered. Call renew_route with a route id only for a route a train still needs " +
-					"while it waits. A REFUSED call changed nothing and needs no cancel_route."
+					"while it waits. A REFUSED call changed nothing unless its line says 'still changed'; then it " +
+					"needs no cancel_route for what it did not set."
 			)
 			appendLine(
 				"- Call reroute only to send a train whose route it has not entered to another target. Call " +
