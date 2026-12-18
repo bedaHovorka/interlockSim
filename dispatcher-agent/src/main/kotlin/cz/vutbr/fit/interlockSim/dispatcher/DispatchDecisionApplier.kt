@@ -23,8 +23,6 @@ import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.commandExecutorWithoutContext
-import cz.vutbr.fit.interlockSim.command.rowSummary
-import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -604,41 +602,12 @@ class DispatchDecisionApplier(
 		drainRouted(routedDrainOf(run))
 	}
 
-	/**
-	 * Whether [decision] of an inline arm waits as a SEMI_AUTO row (Issue #1619, ruling F2): in SEMI_AUTO with a holder
-	 * wired, an actuating decision that is not the operator's own is translated now (O = N = D) and held. A decision
-	 * the translator refuses, or one that gives an emergency command (ruling E: the emergency channel never waits for
-	 * approval), is not held and takes the per-decision path. A decision with no command form has no row; it is
-	 * dropped with a WARN only, accepted as is: no production producer emits one (`SetSignalAspect` and
-	 * `SetSwitchPosition`, see the routing thread's `translateOne`), so nothing reaches the operator or the run
-	 * record for it.
-	 */
+	/** Whether [decision] of an inline arm waits as a SEMI_AUTO row ([SemiAutoRowDrain.holdsInline], Issue #1619). */
 	private fun holdsRow(
 		decision: DispatchDecision,
 		correlation: CommandCorrelationMap.CommandAndTick?
-	): Boolean {
-		val drain = rowDrain ?: return false
-		if (decision is DispatchDecision.NoAction || correlation?.author == ActionAuthor.OPERATOR) return false
-		if (modeState?.getEffectiveMode() != DispatcherMode.SEMI_AUTO) return false
-		val command =
-			decision.toHighLevelCommand() ?: run {
-				logger.warn { "Dropping ${decision::class.simpleName} under SEMI_AUTO: it has no command form for a row" }
-				return true
-			}
-		val translation =
-			CommandTranslator.translate(
-				snapshotSource(),
-				routeTable,
-				listOf(command),
-				correlation?.author,
-				cycleId = correlation?.tickIndex ?: 0L
-			)
-		if (translation.refusals.isNotEmpty() || translation.emergency.isNotEmpty() || translation.batch.commands.isEmpty()) {
-			return false
-		}
-		drain.holdInline(decision, correlation, translation.batch, command.rowSummary())
-		return true
-	}
+	): Boolean =
+		rowDrain?.holdsInline(decision, correlation, { modeState?.getEffectiveMode() }, snapshotSource, routeTable) == true
 
 	/** What the row drain does with a due inline row (Issue #1619). */
 	private val heldRowActions =

@@ -18,12 +18,21 @@ import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.SemiAutoRow
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
+import cz.vutbr.fit.interlockSim.command.rowSummary
+import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingRun
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.sim.DispatcherMode
+import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.IdentityHashMap
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * The simulation thread's side of the SEMI_AUTO rows of one [DispatchDecisionApplier] (Issue #1619; ADR part 1 §4):
@@ -33,7 +42,7 @@ import java.util.IdentityHashMap
  *   the run's ledger to its `OPERATOR` commands and parent, and posted to the run's low-level queue just before that
  *   drain, so it commits at the first drain after approval, or is refused `STALE_SNAPSHOT` there with author
  *   `OPERATOR` through the existing refusal reporting. [noteCommit] and [settleRouted] give each row its outcome.
- * - **Inline arm (ruling F2).** The applier held the row at O = N = D ([holdInline]); at D an approved row within K
+ * - **Inline arm (ruling F2).** The applier held the row at O = N = D ([holdsInline]); at D an approved row within K
  *   is carried out through the applier's per-decision path with its held batch, and a row past K is refused stale.
  * - **Reject (ruling F4).** The row's ledger entries are taken and forgotten, one [OperatorRejection] per parent goes
  *   to [rejectionSink], and nothing else is published: no refusal, no action outcome, no stamp.
@@ -83,15 +92,43 @@ internal class SemiAutoRowDrain(
 		val results = mutableListOf<CommitResult>()
 	}
 
-	/** Holds [decision] translated to [batch] as an inline row described by [summary]. */
-	fun holdInline(
+	/**
+	 * Whether [decision] of an inline arm waits as a SEMI_AUTO row (ruling F2), and holds it if so: when [mode] is
+	 * SEMI_AUTO, an actuating decision that is not the operator's own is translated now against [snapshot] (O = N = D)
+	 * and held. A decision the translator refuses, or one that gives an emergency command (ruling E: the emergency
+	 * channel never waits for approval), is not held and takes the applier's per-decision path. A decision with no
+	 * command form has no row; it is dropped with a WARN only (`true`), accepted as is: no production producer emits
+	 * one (`SetSignalAspect` and `SetSwitchPosition`, see the routing thread's `translateOne`), so nothing reaches the
+	 * operator or the run record for it.
+	 */
+	fun holdsInline(
 		decision: DispatchDecision,
 		correlation: CommandCorrelationMap.CommandAndTick?,
-		batch: LowLevelBatch,
-		summary: String
-	) {
-		val row = holder.hold(batch, summary)
+		mode: () -> DispatcherMode?,
+		snapshot: () -> DispatchLoopSnapshot,
+		routeTable: RouteTable
+	): Boolean {
+		if (decision is DispatchDecision.NoAction || correlation?.author == ActionAuthor.OPERATOR) return false
+		if (mode() != DispatcherMode.SEMI_AUTO) return false
+		val command =
+			decision.toHighLevelCommand() ?: run {
+				logger.warn { "Dropping ${decision::class.simpleName} under SEMI_AUTO: it has no command form for a row" }
+				return true
+			}
+		val translation =
+			CommandTranslator.translate(
+				snapshot(),
+				routeTable,
+				listOf(command),
+				correlation?.author,
+				cycleId = correlation?.tickIndex ?: 0L
+			)
+		if (translation.refusals.isNotEmpty() || translation.emergency.isNotEmpty() || translation.batch.commands.isEmpty()) {
+			return false
+		}
+		val row = holder.hold(translation.batch, command.rowSummary())
 		inlineRows[row.id] = InlineRow(decision, correlation)
+		return true
 	}
 
 	/**
