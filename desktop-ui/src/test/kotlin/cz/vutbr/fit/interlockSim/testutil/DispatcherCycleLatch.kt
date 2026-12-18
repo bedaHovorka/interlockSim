@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
@@ -18,6 +19,7 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -43,6 +45,11 @@ import kotlin.concurrent.withLock
  * N. The waits are conditions bounded only against a broken run; nothing sleeps. At the step that ends the run the
  * latch still waits for that step's cycle (so the run JSON, written after the run, holds every cycle of the
  * history), and at the run end it keeps the perception snapshot of that last step as [endSnapshot].
+ *
+ * The latch also keeps the skipped-trains note of #1413 as the run itself renders it
+ * ([CycleHistory.skippedTrainsNote], the instance the next cycle message reads), after the hand-over of each cycle
+ * ([notesAfterCycles]); the note of the cycle of the run-ending step, which the latch does not wait to see handed
+ * over, is read by [recordRemainingNotes] once the dispatcher thread is joined.
  */
 class DispatcherCycleLatch private constructor(
 	private val loop: ShuntingLoop,
@@ -54,6 +61,12 @@ class DispatcherCycleLatch private constructor(
 	var endSnapshot: SimulationSnapshot? = null
 		private set
 
+	/**
+	 * The skipped-trains note after each cycle, in cycle order: element `i` is the note block the run rendered after
+	 * cycle `i` was handed over, the block the cycle message of cycle `i + 1` carries.
+	 */
+	val notesAfterCycles: List<String> get() = notes.toList()
+
 	/** How many [awaitDrainOf] waits ran out of their bound; a sound run has none. */
 	val drainGateTimeouts: Int get() = gateTimeouts.get()
 
@@ -62,6 +75,8 @@ class DispatcherCycleLatch private constructor(
 	private var drainedSteps = 0
 	private var runEnded = false
 	private val gateTimeouts = AtomicInteger()
+	private val cycleHistory = context.scope.get<CycleHistory>()
+	private val notes = CopyOnWriteArrayList<String>()
 
 	private val pipeline: RoutedPipeline
 		get() = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>()) { "not a routed LLM run" }
@@ -77,6 +92,9 @@ class DispatcherCycleLatch private constructor(
 				if (loop.isSimActive()) {
 					awaitCondition("the cycle hand-over") { driverAttempt() > cycle.driverAttempt }
 					awaitCondition("the routing thread") { routingQuiet() }
+					// Handed over: the adapter has recorded the cycle into the note (after its tick listener ran).
+					check(notes.size == cycle.index) { "Note of cycle ${cycle.index} recorded out of order" }
+					notes += cycleHistory.skippedTrainsNote.renderPromptBlock()
 				}
 			}
 		// No control step runs after the step that wrote the end cause, so the latest perception snapshot at the
@@ -107,6 +125,16 @@ class DispatcherCycleLatch private constructor(
 			}
 			true
 		}
+
+	/**
+	 * Records the note after the last cycle, whose hand-over no control step waited for. Call it after the run, once
+	 * the dispatcher thread is joined; only that one cycle may be missing.
+	 */
+	fun recordRemainingNotes() {
+		val missing = history.size - notes.size
+		check(missing in 0..1) { "$missing cycles have no recorded note; only the run-ending one may" }
+		if (missing == 1) notes += cycleHistory.skippedTrainsNote.renderPromptBlock()
+	}
 
 	private fun markDrained(steps: Int) {
 		gateLock.withLock {

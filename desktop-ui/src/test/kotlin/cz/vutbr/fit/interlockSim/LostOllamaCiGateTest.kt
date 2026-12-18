@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SkippedTrainsNote
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
@@ -115,10 +116,11 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		val admittedAtStep: List<Pair<Long, Set<String>>>,
 		val endSnapshot: SimulationSnapshot?,
 		val aggregatorRunPassed: Boolean,
-		val drainGateTimeouts: Int
+		val drainGateTimeouts: Int,
+		/** The run's own skipped-trains note after each cycle ([DispatcherCycleLatch.notesAfterCycles]). */
+		val notes: List<String>
 	) {
 		val cycles: List<CycleTickHistory.Cycle> = history.cycles()
-		val notes: List<String> = history.skippedTrainsNotes()
 		val cycleK: Int get() = requestCycles[K_CHAT_REQUEST - 1]
 		val tickK: Long get() = cycles[cycleK].observedTick
 	}
@@ -194,6 +196,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 			val pipeline = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>())
 
 			get<Main>().runExampleContext(context, END_TIME, ExampleNames.CERVENY_UJEZD_AI)
+			// The run has ended and its dispatcher thread is joined: the note of the last cycle is final.
+			latch.recordRemainingNotes()
 
 			val snapshot = DefaultRunSnapshotStore(root).readAll(root).single()
 			GateRun(
@@ -205,7 +209,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 				admittedAtStep = admissions.toList(),
 				endSnapshot = latch.endSnapshot,
 				aggregatorRunPassed = RunReportAggregator(DefaultRunSnapshotStore(root)).runPassed(snapshot),
-				drainGateTimeouts = latch.drainGateTimeouts
+				drainGateTimeouts = latch.drainGateTimeouts,
+				notes = latch.notesAfterCycles
 			)
 		}
 
@@ -281,15 +286,25 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		assertNotesTravel(run)
 	}
 
-	/** Every chat request from k on carries the skipped-trains note of the cycle before it. */
+	/**
+	 * Every chat request from k on carries the skipped-trains note of the cycle before it, as the run rendered it. An
+	 * empty note is no block at all, so such a request must carry no note block.
+	 */
 	private fun assertNotesTravel(run: GateRun) {
+		assertThat(run.notes.size, name = "cycles with a recorded note").isEqualTo(run.cycles.size)
 		val fromK = run.requestCycles.indices.filter { it >= K_CHAT_REQUEST - 1 }
 		fromK.forEach { request ->
 			val cycle = run.requestCycles[request]
 			assertThat(run.cycles[cycle].silentCause, name = "cause of the cycle of chat request ${request + 1}")
 				.isEqualTo(SilentCycleCause.TRANSPORT)
-			val carried = run.requestBodies[request].contains(jsonEscaped(run.notes[cycle - 1]))
-			assertThat(carried, name = "note of cycle ${cycle - 1} in chat request ${request + 1}").isTrue()
+			val note = run.notes[cycle - 1]
+			val body = run.requestBodies[request]
+			if (note.isEmpty()) {
+				assertThat(body.contains(NOTE_HEADER), name = "a note block in chat request ${request + 1}").isFalse()
+			} else {
+				val carried = body.contains(jsonEscaped(note))
+				assertThat(carried, name = "note of cycle ${cycle - 1} in chat request ${request + 1}").isTrue()
+			}
 		}
 		val namedTrains = fromK.map { run.notes[run.requestCycles[it] - 1] }.filter { it.isNotEmpty() }
 		assertThat(namedTrains, name = "requests from k on whose note names a skipped train").isNotEmpty()
@@ -363,6 +378,14 @@ class LostOllamaCiGateTest : KoinTestBase() {
 
 		/** How far short of the stop line a stopped front may still stand (the braking law ends asymptotically). */
 		const val STOP_LINE_TOLERANCE_METRES = 0.5
+
+		/** The first line of every non-empty skipped-trains note, taken from the note's own rendering. */
+		val NOTE_HEADER: String =
+			SkippedTrainsNote()
+				.apply { recordCycle(setOf("any train"), silent = false) }
+				.renderPromptBlock()
+				.lineSequence()
+				.first()
 
 		/** [text] as it appears inside a JSON string of the request body. */
 		fun jsonEscaped(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")

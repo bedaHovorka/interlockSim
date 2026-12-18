@@ -11,7 +11,6 @@ package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
-import cz.vutbr.fit.interlockSim.dispatcher.agents.SkippedTrainsNote
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
@@ -74,26 +73,6 @@ class CycleTickHistory private constructor(
 			.groupingBy { it }
 			.eachCount()
 			.mapValues { it.value.toLong() }
-
-	/**
-	 * The skipped-trains note (#1413) as the cycle message after each cycle renders it: element `i` is the note block
-	 * after cycle `i`, replayed from the history by the note's own rules (a cycle that showed no message, an
-	 * open-breaker skip, keeps the trains of the last message).
-	 */
-	fun skippedTrainsNotes(): List<String> {
-		val note = SkippedTrainsNote()
-		return cycles().map { cycle ->
-			val record = cycle.record
-			val skipped =
-				when {
-					record.nextSectionOffers != null -> record.nextSectionOffers?.skippedTrainIds
-					record.nextSectionOffersFailed -> emptySet()
-					else -> null
-				}
-			note.recordCycle(skipped, silent = SilentCycleCause.isSilent(record.outcome))
-			note.renderPromptBlock()
-		}
-	}
 
 	private fun record(tick: TickRecord) {
 		lock.withLock {
