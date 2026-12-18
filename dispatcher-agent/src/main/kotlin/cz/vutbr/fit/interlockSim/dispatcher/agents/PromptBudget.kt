@@ -47,7 +47,11 @@ enum class PromptPart(
 	/** The YOUR ROUTES block of V2 (#1249; reserved here, rendered by that leaf). */
 	YOUR_ROUTES(false),
 
-	/** The fixed lines of the cycle message: the time, the active count, the name rule and the closing line. */
+	/**
+	 * The fixed lines of the cycle message: the dispatch-cycle time line, the active count line, the queued-count
+	 * line, the name rule with its switch-and-signal sentence, the approve reminder (when a train is queued), the
+	 * closing line, the header of the outcome block and the header and closing line of the history block.
+	 */
 	CYCLE_FRAME(false);
 
 	companion object {
@@ -71,8 +75,10 @@ enum class PromptPart(
  *   newest entries matter most, is cut from its oldest end by [fitNewestLines], which puts that line first; the cut
  *   is counted in the run JSON (`promptPartCuts`).
  *
- * The budgets were set on the parts measured with [PromptTokenEstimate] at #1637 (V1 / V2): procedure 761 / 622,
- * STATION TOPOLOGY on Praha 5,316 / 1,624, worked examples 238 / none, tool schemas 732 / 594 (`ToolSurfaceVersionTest`).
+ * The budgets were set on the static parts measured with [PromptTokenEstimate] (V1 / V2, as
+ * `PromptStaticPartsBudgetTest` prints them): procedure 592 / 640; STATION TOPOLOGY on vyhybna 357 / 138, on Červený
+ * Újezd 3,073 / 396, on Praha 5,316 / 1,630; worked examples 221 to 238 / none; tool schemas 744 on vyhybna, 752 on
+ * Červený Újezd, 748 on Praha / 595 on every station.
  *
  * @property surface The tool surface the budgets are read for.
  * @property tokenFactor The profile's calibration factor: measured `prompt_eval_count` per estimated token.

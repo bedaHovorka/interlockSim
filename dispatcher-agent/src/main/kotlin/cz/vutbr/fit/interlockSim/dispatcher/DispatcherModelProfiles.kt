@@ -29,7 +29,8 @@ private val logger = KotlinLogging.logger {}
  * load stops the LLM run (the rule-based arms never read it). It fails to load when a value is malformed, when it
  * names a tool mode this build does not have, when its lead time is not below the route TTL
  * ([ROUTE_TTL_SIM_SECONDS]), or when its `num_ctx` cannot hold the prompt budget of its surface plus its
- * `num_predict` (`PromptBudget.fits`, Issue #1637; checked again after the `-D` overrides). A `-D` override of the lead time at or above the TTL gives one WARN instead.
+ * `num_predict` (`PromptBudget.fits`, Issue #1637; checked again after the `-D` overrides). A `-D` override of the
+ * lead time at or above the TTL gives one WARN instead.
  */
 class DispatcherModelProfiles private constructor(
 	/**
