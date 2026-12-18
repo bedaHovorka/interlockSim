@@ -47,8 +47,8 @@ object V2SystemPrompt {
 			appendLine(
 				"Copy every train name verbatim from the cycle message and every target name character-for-" +
 					"character from a NEXT SECTION line or the STATION TOPOLOGY section below. A route id looks " +
-					"like R17; copy it from the cycle message or an outcome line. You never name where a route " +
-					"starts: the interlocking starts it where the train is."
+					"like R17; copy it from the outcome line of your granted set_route. You never name where a " +
+					"route starts: the interlocking starts it where the train is."
 			)
 			appendLine(
 				"At most $maxActions actions besides no_op are accepted this tick, renew_route included; no_op " +
