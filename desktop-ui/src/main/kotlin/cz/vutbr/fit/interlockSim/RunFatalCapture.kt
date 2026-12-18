@@ -81,17 +81,28 @@ class RunFatalCapture {
 
 	private val started = AtomicReference<FatalAppender?>(null)
 
-	/** This capture's run token; the run's threads carry it in [RUN_TOKEN]. */
-	private val token = Any()
+	/** This capture's run token; the run's threads carry it in [RUN_TOKEN]. A new one per run ([start] after [stop]). */
+	@Volatile
+	private var token = Any()
 
 	/** The count and the first message as one value; read it once per use (Issue #1625 review). */
 	fun snapshot(): Snapshot = if (started.get() == null) NOT_MEASURED else counted.get()
 
-	/** Attaches the appender to the root logger. A second call keeps the first count. */
+	/**
+	 * Attaches the appender to the root logger. A second call while attached keeps the count. A call after [stop]
+	 * begins a new run on the same context: a fresh count and a fresh token, so a thread of the earlier run is not
+	 * counted (Issue #1625 review; the GUI's Start again builds a fresh context anyway, `FreshContextPerStart`).
+	 */
 	fun start() {
 		val root = rootLogger() ?: return
+		val previous = started.get()
+		if (previous != null && previous.isStarted) return
 		val appender = FatalAppender()
-		if (!started.compareAndSet(null, appender)) return
+		if (!started.compareAndSet(previous, appender)) return
+		if (previous != null) {
+			token = Any()
+			counted.set(Snapshot(0L, null))
+		}
 		appender.context = root.loggerContext
 		appender.name = APPENDER_NAME
 		appender.start()

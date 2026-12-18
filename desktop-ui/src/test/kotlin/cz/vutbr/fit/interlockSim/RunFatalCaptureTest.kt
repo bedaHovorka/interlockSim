@@ -125,6 +125,35 @@ class RunFatalCaptureTest {
 	}
 
 	@Test
+	fun `a start after a stop begins a new run with a fresh count and a fresh token`() {
+		capture.start()
+		val release = CountDownLatch(1)
+		val logged = CountDownLatch(1)
+		val firstRunThread =
+			capture.bound {
+				logger.error(fatal("first run")) { "first run" }
+				Thread({
+					release.await()
+					logger.error(fatal("from the first run's thread")) { "first run's late failure" }
+					logged.countDown()
+				}, "fatal-capture-first-run").also { it.start() }
+			}
+		capture.stop()
+
+		capture.start()
+		capture.bound {
+			release.countDown()
+			logged.await()
+			logger.error(fatal("second run")) { "second run" }
+		}
+		firstRunThread.join()
+
+		assertThat(capture.snapshot().count, name = "count of the second run").isEqualTo(1L)
+		assertThat(capture.snapshot().firstMessage, name = "first message of the second run")
+			.isEqualTo(fatal("second run").toString())
+	}
+
+	@Test
 	fun `a FATAL logged outside the run's threads is not counted`() {
 		capture.start()
 		val outsider = Thread({ logger.error(fatal("from an outsider")) { "outsider failure" } }, "fatal-capture-outsider")
