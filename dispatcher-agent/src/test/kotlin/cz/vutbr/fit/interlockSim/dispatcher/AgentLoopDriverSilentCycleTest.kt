@@ -10,9 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import assertk.assertThat
-import assertk.assertions.containsExactly
-import assertk.assertions.isEqualTo
-import assertk.assertions.isNotNull
+import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -25,9 +23,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
-import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.inOutCandidate
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
@@ -41,18 +36,15 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 
 /**
- * Issue #1343 wiring: [AgentLoopDriver] installs a reader over its own sensor port as its
- * `plannerTickSource`'s [KoogAgentPlanAdapter.latestObservationReader], so in production the
- * post-failure fallback decides on the latest record published through the very port the
- * driver senses from.
+ * Issue #1413: a timed-out LLM cycle driven by [AgentLoopDriver] is silent. Until #1413 the rule
+ * fallback posted a request after it, decided on the latest published state (Issue #1343, which
+ * this test pinned before); now nothing is posted, and the train waits for a later cycle.
  *
- * Since Issue #1354 the record carries the perception snapshot of its own tick. The
- * [NetworkPerceptionPort] is a strict mock with no answers at all: any read or sim-thread
- * capture request would throw, and [confirmVerified] proves none was made on the whole cycle
- * (C3).
+ * The [NetworkPerceptionPort] is a strict mock with no answers at all: any read or sim-thread
+ * capture request would throw, and [confirmVerified] proves none was made on the whole cycle (C3).
  */
-@DisplayName("AgentLoopDriver wires the latest published state into the LLM fallback (#1343)")
-class AgentLoopDriverLatestStateFallbackTest {
+@DisplayName("AgentLoopDriver: a timed-out LLM cycle posts nothing (no rule fallback, #1413)")
+class AgentLoopDriverSilentCycleTest {
 	private val train = "Train #4"
 
 	private val trainOnKb =
@@ -100,7 +92,6 @@ class AgentLoopDriverLatestStateFallbackTest {
 		return KoogAgentPlanAdapter(
 			agentFactory = agentFactory,
 			context = mockk<DefaultSimulationContext>(),
-			fallbackDispatcher = RuleBasedDispatcher(),
 			inferenceTimeout = Duration.ofMillis(50),
 			commandQueue = ActuatorCommandQueue(),
 			sinkHolder = SinkHolder()
@@ -121,25 +112,8 @@ class AgentLoopDriverLatestStateFallbackTest {
 		)
 
 	@Test
-	@DisplayName("the driver installs a reader over its own sensor port on its plannerTickSource")
-	fun driverInstallsReaderOverItsPorts() {
-		val koogAdapter = adapter(mockk())
-
-		driver(koogAdapter)
-
-		assertThat(koogAdapter.latestObservationReader?.read()).isNotNull().isEqualTo(
-			DispatchObservation(
-				snapshot = publishedTick.snapshot,
-				unapprovedTrains = emptyList(),
-				innerBlockInputs = emptyList(),
-				outerBlockInputs = listOf(trainOnKb)
-			)
-		)
-	}
-
-	@Test
-	@DisplayName("a timed-out cycle posts the fallback request from the train's new position, with no capture")
-	fun timedOutCyclePostsTheFreshRequest() {
+	@DisplayName("a timed-out cycle posts nothing, with no capture")
+	fun timedOutCyclePostsNothing() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
 			// The simulation keeps running during the inference: Train #4 moves from kB onto k1.
@@ -158,7 +132,7 @@ class AgentLoopDriverLatestStateFallbackTest {
 
 		runBlocking { driver(adapter(koogAgent), commandQueue).runCycle() }
 
-		assertThat(commandQueue.drain()).containsExactly(DispatchDecision.ReservePath(train, "doA1", "A"))
+		assertThat(commandQueue.drain()).isEmpty()
 		confirmVerified(perceptionPort)
 	}
 }

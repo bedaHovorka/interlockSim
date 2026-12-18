@@ -21,9 +21,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.RunOutcome.Running
  * **Non-production reference implementation (Issue #990).** This class has no production
  * construction site; the production LLM loop is
  * [AgentLoopDriver][cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver], wired in
- * `desktop-ui/.../ExampleRegistry.kt` `wireDispatcherAgent`. Its fallback handling is a per-tick
- * call to `KoogAgentPlanAdapter.runFallback` on inference timeout/exception, not a
- * threshold-based terminal guard like this one — production has no terminal fallback.
+ * `desktop-ui/.../ExampleRegistry.kt` `wireDispatcherAgent`. Production has no fallback at all since
+ * Issue #1413: an inference timeout or exception is a silent cycle, and the run watchdog's idle-work
+ * trigger ends a run that stays silent — not a threshold-based terminal guard like this one.
  * It is kept because
  * [DispatchTickLoop][cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] — driven by the P10
  * determinism gate (`RuleBasedDispatcherDeterminismRunner`) and the `PausedClockSpikeHarness` /

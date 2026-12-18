@@ -32,7 +32,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -57,17 +56,15 @@ import kotlin.concurrent.thread
  * timeout, and cycle 3 onwards can only be answered if the cycle timeout really freed the slot
  * (Issue #1341). The chain is the production one: [KoogAgentPlanAdapter] → [DefaultAgentService] →
  * [OllamaSimpleExecutor] over the CIO client. Only the agent factory, the simulation context it
- * would receive, and the fallback dispatcher (always `NoAction`) are mocked; the agent, the executor
+ * would receive are mocked (there is no rule fallback since Issue #1413); the agent, the executor
  * and the HTTP client are real. Mocking the factory also skips the pre-warm request, which would
  * shift the held-request index.
  *
  * Measured, per run:
- * - **fallback cycles**: [TickRecord]s with outcome [TickOutcome.RULE_FALLBACK], read through
- *   [KoogAgentPlanAdapter.addTickListener] (not `fallback.decide` calls: a silent cycle consults the
- *   fallback too);
+ * - **fallback cycles** (the name predates #1413): timed-out cycles, [TickRecord]s with
+ *   [TimeoutNoOpCause.DEADLINE_MISS], read through [KoogAgentPlanAdapter.addTickListener];
  * - **breaker openings**: [LlmCircuitBreaker.openCount] (default threshold 3);
- * - **first answered cycle after the runaway**: the first cycle after cycle 2 whose tick is not a
- *   fallback.
+ * - **first answered cycle after the runaway**: the first cycle after cycle 2 that did not time out.
  *
  * Expected and pinned: 1 fallback cycle, 0 breaker openings, cycle 3 answered. The pins are cycle
  * counts, never wall-clock bounds (the ruling in [OllamaTimeoutAbortTest]'s KDoc). The cycle
@@ -99,6 +96,9 @@ import kotlin.concurrent.thread
 @DisplayName("A forced runaway Ollama generation costs one dispatcher tick (Issue #1340)")
 class ForcedRunawayCostTest {
 	private companion object {
+		/** A tick's kind: its timeout cause when it has one, else its outcome. */
+		fun TickRecord.kind(): String = timeoutNoOpCause?.name ?: outcome.name
+
 		val CYCLE_TIMEOUT: Duration = Duration.ofSeconds(5)
 		const val SLOT_RELEASE_DELAY_MILLIS = 167L
 
@@ -108,11 +108,14 @@ class ForcedRunawayCostTest {
 		const val RUNAWAY_CYCLE = 2
 
 		/**
-		 * The tick of an answered cycle here: the reply has no tool call, and the observation is the
-		 * [SimulationSnapshot.EMPTY] sentinel, which is never an idle station, so the adapter consults the
-		 * fallback as an oracle; it finds only [DispatchDecision.NoAction], so the cycle is not a fallback.
+		 * The kind of an answered cycle here: the reply has no tool call, and the observation is the
+		 * [SimulationSnapshot.EMPTY] sentinel, which is never an idle station, so the cycle is an empty plan
+		 * (Issue #1413: `TIMEOUT_NOOP` with `EMPTY_UNPARSEABLE`).
 		 */
-		val ANSWERED = TickOutcome.LLM_SILENT_NONACTIONABLE
+		val ANSWERED = TimeoutNoOpCause.EMPTY_UNPARSEABLE.name
+
+		/** The kind of the runaway cycle: it hit the cycle timeout (`TIMEOUT_NOOP` with `DEADLINE_MISS`). */
+		val RUNAWAY = TimeoutNoOpCause.DEADLINE_MISS.name
 
 		/**
 		 * Driver-level tests: the sim runs 4 sim s per wall second, so the timeout is 20 sim s and a
@@ -148,13 +151,13 @@ class ForcedRunawayCostTest {
 
 				repeat(CYCLES) { runBlocking { adapter.plan(observation) } }
 
-				val outcomes = ticks.map { it.outcome }
-				val fallbackCycles = outcomes.count { it == TickOutcome.RULE_FALLBACK }
+				val outcomes = ticks.map { it.kind() }
+				val fallbackCycles = outcomes.count { it == RUNAWAY }
 				val breakerOpenings = adapter.circuitBreaker.openCount
 				val firstAnsweredAfterRunaway =
 					outcomes
 						.withIndex()
-						.firstOrNull { (i, outcome) -> i + 1 > RUNAWAY_CYCLE && outcome != TickOutcome.RULE_FALLBACK }
+						.firstOrNull { (i, outcome) -> i + 1 > RUNAWAY_CYCLE && outcome != RUNAWAY }
 						?.let { it.index + 1 }
 				println(
 					"Issue #1340: forced runaway on cycle $RUNAWAY_CYCLE of $CYCLES " +
@@ -165,7 +168,7 @@ class ForcedRunawayCostTest {
 
 				assertThat(outcomes, "tick outcome per cycle").containsExactly(
 					ANSWERED,
-					TickOutcome.RULE_FALLBACK,
+					RUNAWAY,
 					ANSWERED,
 					ANSWERED,
 					ANSWERED
@@ -196,13 +199,10 @@ class ForcedRunawayCostTest {
 		val retained = ClosingCountingAgent()
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } throws IllegalStateException("agent built, pre-warm request failed")
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val adapter =
 			KoogAgentPlanAdapter(
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
-				fallback,
 				CYCLE_TIMEOUT,
 				ActuatorCommandQueue(),
 				SinkHolder()
@@ -213,7 +213,7 @@ class ForcedRunawayCostTest {
 			runBlocking { adapter.plan(observation) }
 
 			assertThat(ticks.map { it.outcome }, "tick outcome of the failed cycle")
-				.containsExactly(TickOutcome.RULE_FALLBACK)
+				.containsExactly(TickOutcome.LLM_EXCEPTION)
 			assertThat(adapter.circuitBreaker.openCount, "circuit-breaker openings").isEqualTo(0L)
 			coVerify(exactly = 1) { agentFactory.createAgent(any()) }
 		} finally {
@@ -271,9 +271,9 @@ class ForcedRunawayCostTest {
 
 				runProcessedCycles(driver, CYCLES)
 
-				val outcomes = ticks.map { it.outcome }
+				val outcomes = ticks.map { it.kind() }
 				val periods = ticks.map { it.simTime }.zipWithNext { a, b -> b - a }
-				val fallbackCycles = outcomes.count { it == TickOutcome.RULE_FALLBACK }
+				val fallbackCycles = outcomes.count { it == RUNAWAY }
 				val breakerOpenings = adapter.circuitBreaker.openCount
 				val perCycleBound = CONTROL_STEP * (1 + if (signalled) SIGNAL_LAG_STEPS else 0)
 				println(
@@ -285,7 +285,7 @@ class ForcedRunawayCostTest {
 				)
 
 				assertThat(outcomes.size, "cycles").isEqualTo(CYCLES)
-				assertThat(outcomes[RUNAWAY_CYCLE - 1], "the runaway cycle").isEqualTo(TickOutcome.RULE_FALLBACK)
+				assertThat(outcomes[RUNAWAY_CYCLE - 1], "the runaway cycle").isEqualTo(RUNAWAY)
 				assertThat(fallbackCycles, "fallback cycles").isEqualTo(1)
 				assertThat(breakerOpenings, "circuit-breaker openings").isEqualTo(0L)
 				// PACE never sleeps again for the sim time the runaway already spent on the wall clock.
@@ -358,8 +358,7 @@ class ForcedRunawayCostTest {
 
 	/**
 	 * The production planner wired to a real Koog agent built by [DefaultAgentService] over
-	 * [executor]; only the agent factory (which would also pre-warm a real Ollama) is mocked. The
-	 * fallback returns [DispatchDecision.NoAction], so a fallback cycle is visible only in its tick.
+	 * [executor]; only the agent factory (which would also pre-warm a real Ollama) is mocked.
 	 * Returns the adapter together with the agent instance the factory hands it, so the tests'
 	 * finally can close the agent even when the adapter never cached it.
 	 */
@@ -377,12 +376,9 @@ class ForcedRunawayCostTest {
 			}
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } returns agent
-		val fallback = mockk<Dispatcher>()
-		every { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		return KoogAgentPlanAdapter(
 			agentFactory,
 			mockk<DefaultSimulationContext>(),
-			fallback,
 			CYCLE_TIMEOUT,
 			ActuatorCommandQueue(),
 			SinkHolder()

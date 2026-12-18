@@ -151,7 +151,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 40
+	const val SCHEMA_VERSION: Int = 41
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -197,7 +197,8 @@ object RunRecordJsonWriter {
 		)
 
 	/** The `SilentCycleCause` names, as `silentCyclesByCause` spells them; held to the enum like [AUTHOR_KEYS]. */
-	val SILENT_CYCLE_CAUSE_KEYS: List<String> = listOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP")
+	val SILENT_CYCLE_CAUSE_KEYS: List<String> =
+		listOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP", "EXCEPTION", "BREAKER_OPEN")
 
 	/**
 	 * The `GEOMETRICALLY_IMPOSSIBLE/<reason>` reason of a geometric denial built without a [GeometricReason]

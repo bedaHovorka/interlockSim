@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
@@ -40,8 +41,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Pins the admission cap of every [RuleBasedDispatcher] the dispatcher-agent stack builds: the
- * rule-based planner of the control arms (`shuntingLoop`, `cervenyUjezd`) and the fallback of the
- * LLM arms (`shuntingLoopAI`, `cervenyUjezdAI`). Each takes its own station's capacity — 4 on
+ * rule-based planner of the control arms (`shuntingLoop`, `cervenyUjezd`), and the capacity the
+ * LLM arms (`shuntingLoopAI`, `cervenyUjezdAI`) publish for their prompt (they have no rule
+ * fallback since Issue #1413). Each takes its own station's capacity — 4 on
  * Červený Újezd, 2 on vyhybna — instead of the vyhybna default
  * [RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS].
  *
@@ -78,13 +80,15 @@ class StationCapacityDispatcherWiringTest : KoinTestBase() {
 		return dispatcher as RuleBasedDispatcher
 	}
 
-	/** The rule-based fallback of an LLM-arm context. */
-	private fun llmFallbackDispatcher(ctx: DefaultSimulationContext): RuleBasedDispatcher {
+	/**
+	 * The station capacity an LLM-arm context publishes for its agent's prompt. Issue #1413 removed the
+	 * rule fallback these tests pinned before, so the LLM arm has no dispatcher whose cap could drift;
+	 * the published capacity is what the prompt states and the applier enforces.
+	 */
+	private fun llmStationCapacity(ctx: DefaultSimulationContext): Int {
 		val planner = checkNotNull(ctx.scope.publishedOrNull<AgentLoopDriver>()).planner
 		assertThat(planner).isInstanceOf<MeasuringPlanAdapter>()
-		val fallback = (planner as MeasuringPlanAdapter).inner.fallbackDispatcher
-		assertThat(fallback).isInstanceOf<RuleBasedDispatcher>()
-		return fallback as RuleBasedDispatcher
+		return checkNotNull(ctx.scope.publishedOrNull<StationCapacity>()).value
 	}
 
 	/** Five queued trains and an empty station: a dispatcher approves exactly as many as its cap. */
@@ -115,17 +119,13 @@ class StationCapacityDispatcherWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `cervenyUjezdAI rule fallback admits up to the four-track station capacity`() {
-		val fallback = llmFallbackDispatcher(console(ExampleNames.CERVENY_UJEZD_AI))
-
-		assertThat(fallback.maxConcurrentTrains).isEqualTo(CERVENY_UJEZD_STATION_CAPACITY)
-		assertThat(fallback.decide(fiveQueuedTrainsOnAnEmptyStation()))
-			.containsExactly(*approvals(CERVENY_UJEZD_STATION_CAPACITY).toTypedArray())
+	fun `cervenyUjezdAI publishes the four-track station capacity for its agent`() {
+		assertThat(llmStationCapacity(console(ExampleNames.CERVENY_UJEZD_AI))).isEqualTo(CERVENY_UJEZD_STATION_CAPACITY)
 	}
 
 	@Test
-	fun `cervenyUjezdAI GUI rule fallback takes the four-track station capacity`() {
-		assertThat(llmFallbackDispatcher(gui(ExampleNames.CERVENY_UJEZD_AI)).maxConcurrentTrains)
+	fun `cervenyUjezdAI GUI arm publishes the four-track station capacity`() {
+		assertThat(llmStationCapacity(gui(ExampleNames.CERVENY_UJEZD_AI)))
 			.isEqualTo(CERVENY_UJEZD_STATION_CAPACITY)
 	}
 
@@ -133,7 +133,7 @@ class StationCapacityDispatcherWiringTest : KoinTestBase() {
 	fun `vyhybna arms keep the two-track cap`() {
 		assertThat(ruleBasedPlannerDispatcher(console(ExampleNames.SHUNTING_LOOP)).maxConcurrentTrains)
 			.isEqualTo(VYHYBNA_STATION_CAPACITY)
-		assertThat(llmFallbackDispatcher(console(ExampleNames.SHUNTING_LOOP_AI)).maxConcurrentTrains)
+		assertThat(llmStationCapacity(console(ExampleNames.SHUNTING_LOOP_AI)))
 			.isEqualTo(VYHYBNA_STATION_CAPACITY)
 	}
 
@@ -165,11 +165,11 @@ class StationCapacityDispatcherWiringTest : KoinTestBase() {
 		val vyhybna = console(ExampleNames.SHUNTING_LOOP_AI)
 		val cervenyUjezdAgain = console(ExampleNames.CERVENY_UJEZD_AI)
 
-		assertThat(llmFallbackDispatcher(cervenyUjezd).maxConcurrentTrains, "Cerveny Ujezd")
+		assertThat(llmStationCapacity(cervenyUjezd), "Cerveny Ujezd")
 			.isEqualTo(CERVENY_UJEZD_STATION_CAPACITY)
-		assertThat(llmFallbackDispatcher(vyhybna).maxConcurrentTrains, "vyhybna")
+		assertThat(llmStationCapacity(vyhybna), "vyhybna")
 			.isEqualTo(VYHYBNA_STATION_CAPACITY)
-		assertThat(llmFallbackDispatcher(cervenyUjezdAgain).maxConcurrentTrains, "Cerveny Ujezd after vyhybna")
+		assertThat(llmStationCapacity(cervenyUjezdAgain), "Cerveny Ujezd after vyhybna")
 			.isEqualTo(CERVENY_UJEZD_STATION_CAPACITY)
 	}
 

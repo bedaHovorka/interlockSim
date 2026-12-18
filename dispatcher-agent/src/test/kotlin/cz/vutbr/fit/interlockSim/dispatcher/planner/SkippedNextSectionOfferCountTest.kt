@@ -26,10 +26,8 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -38,14 +36,15 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 
 /**
- * Issue #1302 step 1 (record, #992 F8): a cycle that emits anything — one `no_op` is enough —
- * counts as acted and skips the rule-based fallback, so a NEXT SECTION hop the cycle message
- * offered and the LLM did not request waits for a later cycle. [KoogAgentPlanAdapter] counts those
- * skipped offers on every cycle ending that skips the fallback and reports them on
- * [TickRecord.nextSectionOffers]. The count is reporting only: no decision, emission or history
- * entry may change because of it.
+ * Issue #1302 step 1 (record, #992 F8): a NEXT SECTION hop the cycle message offered and the LLM
+ * did not request waits for a later cycle. [KoogAgentPlanAdapter] counts those skipped offers on
+ * every cycle ending that showed the model a cycle message and reports them on
+ * [TickRecord.nextSectionOffers]. Since Issue #1413 there is no rule fallback, so every such ending
+ * counts (only an agent-creation failure and a breaker skip, which show no message, do not), and
+ * the skipped trains also feed the skipped-trains note of the next message; no decision or
+ * emission changes because of the count.
  */
-@DisplayName("Skipped NEXT SECTION offers are counted on fallback-skipping cycle ends (#1302)")
+@DisplayName("Skipped NEXT SECTION offers are counted on every cycle end with a cycle message (#1302, #1413)")
 class SkippedNextSectionOfferCountTest {
 	private companion object {
 		const val TRAIN = "Train #4"
@@ -115,12 +114,10 @@ class SkippedNextSectionOfferCountTest {
 	@DisplayName("one no_op and one offered NEXT SECTION: the offer is counted as skipped")
 	fun noOpWithOneOfferCountsOne() {
 		val sinkHolder = SinkHolder()
-		val fallback = mockk<Dispatcher>()
 		val (decisions, record) =
 			planOnce(
 				adapter(
 					emittingAgent(sinkHolder, DispatchAction.NoOp),
-					fallback = fallback,
 					sinkHolder = sinkHolder
 				)
 			)
@@ -128,7 +125,6 @@ class SkippedNextSectionOfferCountTest {
 		assertThat(decisions).isEmpty()
 		assertThat(record.outcome).isEqualTo(TickOutcome.LLM_NO_OP)
 		assertThat(record.nextSectionOffers).isEqualTo(offers(1, TRAIN))
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
@@ -174,13 +170,11 @@ class SkippedNextSectionOfferCountTest {
 					throw IllegalStateException("tool loop broke")
 				}
 			}
-		val fallback = mockk<Dispatcher>()
-		val (decisions, record) = planOnce(adapter(koogAgent, fallback = fallback, sinkHolder = sinkHolder))
+		val (decisions, record) = planOnce(adapter(koogAgent, sinkHolder = sinkHolder))
 
 		assertThat(decisions).isEmpty()
 		assertThat(record.outcome).isEqualTo(TickOutcome.LLM_NO_OP)
 		assertThat(record.nextSectionOffers).isEqualTo(offers(1, TRAIN))
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
@@ -210,19 +204,18 @@ class SkippedNextSectionOfferCountTest {
 	}
 
 	@Test
-	@DisplayName("a fallback cycle carries no count: the fallback was not skipped")
-	fun fallbackCycleCarriesNoCount() {
+	@DisplayName("an exception cycle counts its skipped offer: the model was shown the message (#1413)")
+	fun exceptionCycleCountsTheOffer() {
 		val sinkHolder = SinkHolder()
-		val fallback = mockk<Dispatcher>()
-		coEvery { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val koogAgent =
 			mockk<KoogDispatchAgent>().also { agent ->
 				coEvery { agent.decideAsync(any()) } throws IllegalStateException("no answer")
 			}
-		val (_, record) = planOnce(adapter(koogAgent, fallback = fallback, sinkHolder = sinkHolder))
+		val (decisions, record) = planOnce(adapter(koogAgent, sinkHolder = sinkHolder))
 
-		assertThat(record.outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
-		assertThat(record.nextSectionOffers).isNull()
+		assertThat(decisions).isEmpty()
+		assertThat(record.outcome).isEqualTo(TickOutcome.LLM_EXCEPTION)
+		assertThat(record.nextSectionOffers).isEqualTo(offers(1, TRAIN))
 	}
 
 	@Test
@@ -333,12 +326,10 @@ class SkippedNextSectionOfferCountTest {
 					emptyList()
 				}
 			}
-		val fallback = mockk<Dispatcher>()
 		val (decisions, record) =
 			planOnce(
 				adapter(
 					koogAgent,
-					fallback = fallback,
 					sinkHolder = sinkHolder,
 					inferenceTimeout = Duration.ofMillis(50L)
 				)
@@ -348,15 +339,12 @@ class SkippedNextSectionOfferCountTest {
 		assertThat(record.outcome).isEqualTo(TickOutcome.LLM_NO_OP)
 		assertThat(record.nextSectionOffers)
 			.isEqualTo(offers(1, TRAIN))
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 
 	@Test
-	@DisplayName("a circuit-breaker skip carries no count: the fallback ran")
+	@DisplayName("a circuit-breaker skip carries no count: no cycle message was shown")
 	fun breakerSkipCarriesNoCount() {
 		val sinkHolder = SinkHolder()
-		val fallback = mockk<Dispatcher>()
-		coEvery { fallback.decide(any()) } returns listOf(DispatchDecision.NoAction)
 		val koogAgent =
 			mockk<KoogDispatchAgent>().also { agent ->
 				coEvery { agent.decideAsync(any()) } throws IllegalStateException("no answer")
@@ -364,7 +352,6 @@ class SkippedNextSectionOfferCountTest {
 		val planAdapter =
 			adapter(
 				koogAgent,
-				fallback = fallback,
 				sinkHolder = sinkHolder,
 				circuitBreaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
 			)
@@ -375,13 +362,13 @@ class SkippedNextSectionOfferCountTest {
 		runBlocking { planAdapter.plan(offeringObservation) }
 
 		assertThat(planAdapter.circuitBreaker.totalSkips).isEqualTo(1L)
-		assertThat(recorded.map { it.outcome }).containsExactly(TickOutcome.RULE_FALLBACK, TickOutcome.RULE_FALLBACK)
-		assertThat(recorded.map { it.nextSectionOffers }).containsExactly(null, null)
+		assertThat(recorded.map { it.outcome }).containsExactly(TickOutcome.LLM_EXCEPTION, TickOutcome.TIMEOUT_NOOP)
+		assertThat(recorded.map { it.nextSectionOffers }).containsExactly(offers(1, TRAIN), null)
 	}
 
 	@Test
-	@DisplayName("a silent cycle on an idle station carries no count")
-	fun idleStationSilentCycleCarriesNoCount() {
+	@DisplayName("a silent cycle on an idle station counts zero offers (#1413)")
+	fun idleStationSilentCycleCountsZero() {
 		val sinkHolder = SinkHolder()
 		val idle =
 			DispatchObservation(
@@ -393,21 +380,19 @@ class SkippedNextSectionOfferCountTest {
 		val (_, record) = planOnce(adapter(emittingAgent(sinkHolder), sinkHolder = sinkHolder), idle)
 
 		assertThat(record.outcome).isEqualTo(TickOutcome.LLM_NO_OP)
-		assertThat(record.nextSectionOffers).isNull()
+		assertThat(record.nextSectionOffers).isEqualTo(offers(0))
 	}
 
 	@Test
-	@DisplayName("a silent non-idle cycle that consults the fallback carries no count")
-	fun silentNonIdleCycleCarriesNoCount() {
+	@DisplayName("an empty plan on a busy station counts its skipped offer and acts on nothing (#1413)")
+	fun emptyPlanCountsTheOffer() {
 		val sinkHolder = SinkHolder()
-		val fallback = mockk<Dispatcher>()
-		coEvery { fallback.decide(any()) } returns listOf(DispatchDecision.ReservePath(TRAIN, ORIGIN, TARGET))
-		val (decisions, record) =
-			planOnce(adapter(emittingAgent(sinkHolder), fallback = fallback, sinkHolder = sinkHolder))
+		val (decisions, record) = planOnce(adapter(emittingAgent(sinkHolder), sinkHolder = sinkHolder))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath(TRAIN, ORIGIN, TARGET))
-		assertThat(record.outcome).isEqualTo(TickOutcome.RULE_FALLBACK)
-		assertThat(record.nextSectionOffers).isNull()
+		assertThat(decisions).isEmpty()
+		assertThat(record.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
+		assertThat(record.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.EMPTY_UNPARSEABLE)
+		assertThat(record.nextSectionOffers).isEqualTo(offers(1, TRAIN))
 	}
 
 	/**
