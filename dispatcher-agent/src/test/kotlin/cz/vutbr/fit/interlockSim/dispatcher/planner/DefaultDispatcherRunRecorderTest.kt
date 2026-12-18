@@ -131,7 +131,7 @@ class DefaultDispatcherRunRecorderTest {
 
 	@Test
 	fun `a watchdog end cause is the WATCHDOG author's one act under the WATCHDOG_STOP row - Issue 1485`() {
-		listOf(RunEndCause.DISPATCHER_IDLE, RunEndCause.ENGINE_STALLED).forEach { cause ->
+		WATCHDOG_CAUSES.forEach { cause ->
 			val r = recorder()
 			r.finish(cause)
 			// A second finish returns the frozen snapshot and counts nothing twice.
@@ -147,7 +147,7 @@ class DefaultDispatcherRunRecorderTest {
 	@Test
 	fun `no other end cause counts a watchdog act - Issue 1485`() {
 		RunEndCause.entries
-			.filter { it != RunEndCause.DISPATCHER_IDLE && it != RunEndCause.ENGINE_STALLED }
+			.filter { it !in WATCHDOG_CAUSES }
 			.forEach { cause ->
 				val snap = recorder().finish(cause)
 
@@ -1085,3 +1085,7 @@ class DefaultDispatcherRunRecorderTest {
 				)
 		)
 }
+
+/** The end causes of the run watchdog (Issue #1485) and of the dispatcher failure bound (Issue #1585). */
+private val WATCHDOG_CAUSES =
+	setOf(RunEndCause.DISPATCHER_IDLE, RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_FAILURE_BOUND)

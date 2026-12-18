@@ -10,7 +10,8 @@
 package cz.vutbr.fit.interlockSim.exceptions
 
 /**
- * Why the run watchdog of Issue #1485 ended a run; each one is its own end cause of the run JSON.
+ * Why the run watchdog of Issue #1485 ended a run; each one is its own end cause of the run JSON. The dispatcher
+ * failure bound of Issue #1585 ends a run the same way, at the control step, with its own constant.
  *
  * @since Issue #1485 (Goal 9B SP5.12)
  */
@@ -25,7 +26,15 @@ enum class WatchdogStopCause {
 	 * Trigger 2, idle work: some train had actionable work and no command was carried out for longer than the
 	 * idle bound, counted in simulated seconds at the control step (`IdleWorkWatchdog`).
 	 */
-	DISPATCHER_IDLE
+	DISPATCHER_IDLE,
+
+	/**
+	 * The dispatcher failure bound (Issue #1585, closing #1574): the dispatcher thread or the routing thread failed
+	 * too often in a row (an exception that escaped a driver cycle or a routing batch; a silent LLM cycle is no
+	 * failure). The failing thread only requests the end; the simulation thread ends the run at its next control
+	 * step, so a paused run ends after its resume. Producer: `DispatcherRuntime`.
+	 */
+	DISPATCHER_FAILURE_BOUND
 }
 
 /**
@@ -54,6 +63,7 @@ sealed class WatchdogStopException(
 			when (cause) {
 				WatchdogStopCause.ENGINE_STALLED -> EngineStalledException(simTime)
 				WatchdogStopCause.DISPATCHER_IDLE -> DispatcherIdleException(simTime)
+				WatchdogStopCause.DISPATCHER_FAILURE_BOUND -> DispatcherFailureBoundException(simTime)
 			}
 	}
 }
@@ -68,6 +78,19 @@ class DispatcherIdleException(
 		simTime,
 		WatchdogStopCause.DISPATCHER_IDLE,
 		"The run watchdog ended the run at t=$simTime: no command was carried out while work was pending (Issue #1485)"
+	)
+
+/**
+ * The dispatcher failure bound ended the run at [simTime] (Issue #1585): the dispatcher thread or the routing thread
+ * failed too often in a row. The run ran and its run end was delivered.
+ */
+class DispatcherFailureBoundException(
+	simTime: Double
+) : WatchdogStopException(
+		simTime,
+		WatchdogStopCause.DISPATCHER_FAILURE_BOUND,
+		"The dispatcher failure bound ended the run at t=$simTime: a dispatcher thread failed too often in a row " +
+			"(Issue #1585)"
 	)
 
 /**
