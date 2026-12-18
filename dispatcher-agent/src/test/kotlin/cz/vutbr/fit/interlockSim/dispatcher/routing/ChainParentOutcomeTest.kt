@@ -115,4 +115,24 @@ class ChainParentOutcomeTest {
 
 		assertThat(line).isEqualTo("applied — 3 routes set, S1 -> B.")
 	}
+
+	@Test
+	fun `a refused first route names that route and its start signal as the stop`() {
+		val actuator =
+			mockk<NetworkActuatorPort>(relaxed = true) {
+				every { requestRoute("T1", "S1", "S2") } returns RouteRequestResult.Conflict("s2", "T2")
+			}
+
+		val line =
+			outcomeLine(
+				actuator,
+				HighLevelCommand.SetRoute("T1", "B"),
+				child("S1", "S2", null),
+				child("S2", "B", "S1-S2")
+			)
+
+		assertThat(line).isEqualTo("REFUSED (CONFLICT, ${conflictClass()}) — to S2 not set, stops at S1.")
+	}
+
+	private fun conflictClass(): String = RouteRequestResult.Conflict("x", "T2").denial.denialClass.name
 }

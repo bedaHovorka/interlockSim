@@ -459,7 +459,8 @@ sealed interface AppliedOutcome {
 		val call: String? = null,
 		/**
 		 * For a refused multi-route `set_route` (Issue #1639): the target of the first refused route, and the signal
-		 * where the train stands (the end of the last granted route); `null` when no route part was refused or set.
+		 * where the train stands (the end of the last granted route, or the start signal of a chain refused at its
+		 * first route); `null` when no route part was refused or set.
 		 */
 		val firstRefusedTo: String? = null,
 		val standsAt: String? = null
