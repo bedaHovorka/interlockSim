@@ -47,6 +47,9 @@ internal class SimulationClock(
 
 	private var updateTimer: Timer? = null
 
+	/** Whether the 10 Hz update timer runs (between [startUpdates] and [stopUpdates]). */
+	val updating: Boolean get() = updateTimer != null
+
 	/**
 	 * Replaces [tracker] with a fresh one on [context], or with none when [context] is `null`
 	 * (editing mode). A fresh tracker per run starts the clock at zero again (Issue #1421).

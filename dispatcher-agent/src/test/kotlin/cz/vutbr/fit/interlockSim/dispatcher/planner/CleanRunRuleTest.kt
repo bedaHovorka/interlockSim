@@ -433,7 +433,7 @@ class CleanRunRuleTest {
 			SilentCycleCause.TRANSPORT,
 			SilentCycleCause.ITERATIONS_EXHAUSTED
 		).forEach { assertThat(it.sinceSchema, name = it.name).isEqualTo(SCHEMA_OF_1635) }
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1585)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1586)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -588,8 +588,11 @@ class CleanRunRuleTest {
 		const val SCHEMA_OF_1413 = 41
 		const val SCHEMA_OF_1635 = 42
 
-		/** Issue #1585 (provisional): the end cause of the dispatcher failure bound. */
+		/** Issue #1585: the end cause of the dispatcher failure bound. */
 		const val SCHEMA_OF_1585 = 43
+
+		/** Issue #1586: the join time-out of the dispatcher thread. */
+		const val SCHEMA_OF_1586 = 44
 
 		/** Every cause of the current schema at zero, with [counts] laid over it. */
 		fun causes(vararg counts: Pair<SilentCycleCause, Long>): Map<String, Long> =

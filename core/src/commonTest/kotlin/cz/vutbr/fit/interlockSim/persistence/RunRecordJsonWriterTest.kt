@@ -296,6 +296,13 @@ class RunRecordJsonWriterTest {
 	}
 
 	@Test
+	fun `a run without a dispatcher thread writes no join time-out - Issue 1586`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		assertThat(json.getValue("dispatcherJoinTimeoutSeconds")).isEqualTo(JsonNull)
+	}
+
+	@Test
 	fun `a run without a usable horizon counts as having reached it`() {
 		assertThat(RunRecordJsonWriter.endCause(run(record(endTime = 1.0), requestedEndTime = null)))
 			.isEqualTo(RunRecordJsonWriter.END_NATURAL_COMPLETION)
@@ -555,7 +562,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(43)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(44)
 	}
 
 	@Test
@@ -724,6 +731,7 @@ class RunRecordJsonWriterTest {
 				.jsonPrimitive.long
 		).isEqualTo(1L)
 		assertThat(json.getValue("processFailure"), name = "process failure").isEqualTo(JsonNull)
+		assertThat(json.getValue("dispatcherJoinTimeoutSeconds"), name = "join time-out").isEqualTo(JsonNull)
 	}
 
 	private companion object {

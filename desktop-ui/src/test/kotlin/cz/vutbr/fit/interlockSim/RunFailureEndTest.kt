@@ -14,6 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import cz.ksimulantenbande.kdisco.DiscoException
+import cz.vutbr.fit.interlockSim.context.HostRunEnd
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
@@ -82,7 +83,7 @@ class RunFailureEndTest {
 
 		assertThat(RunFailureEnd.failureOf(idle)).isSameInstanceAs(idle)
 		assertThat(RunFailureEnd.failureOf(cancellation)).isSameInstanceAs(idle)
-		assertThat(RunFailureEnd.guiRunEndCause(stoppedOnItsOwn = true, failure = idle))
+		assertThat(RunFailureEnd.guiRunEndCause(HostRunEnd.ended(idle)))
 			.isEqualTo(RunEndCause.DISPATCHER_IDLE)
 	}
 
@@ -106,18 +107,31 @@ class RunFailureEndTest {
 
 	@Test
 	fun `a GUI run that a process failure ended is PROCESS_FAILED, not a natural completion`() {
-		assertThat(RunFailureEnd.guiRunEndCause(stoppedOnItsOwn = true, failure = processFailure))
+		assertThat(RunFailureEnd.guiRunEndCause(HostRunEnd.ended(processFailure)))
 			.isEqualTo(RunEndCause.PROCESS_FAILED)
-		assertThat(RunFailureEnd.guiRunEndCause(stoppedOnItsOwn = true, failure = retryBound))
+		assertThat(RunFailureEnd.guiRunEndCause(HostRunEnd.ended(retryBound)))
 			.isEqualTo(RunEndCause.ENGINE_RETRY_BOUND)
 	}
 
 	@Test
 	fun `a GUI run without a failure keeps the natural and the manual cause`() {
-		assertThat(RunFailureEnd.guiRunEndCause(stoppedOnItsOwn = true, failure = null))
+		assertThat(RunFailureEnd.guiRunEndCause(HostRunEnd.ended(null)))
 			.isEqualTo(RunEndCause.NATURAL_COMPLETION)
-		assertThat(RunFailureEnd.guiRunEndCause(stoppedOnItsOwn = false, failure = null))
+		assertThat(RunFailureEnd.guiRunEndCause(HostRunEnd.USER_STOP))
 			.isEqualTo(RunEndCause.MANUAL_STOP)
+	}
+
+	@Test
+	fun `a GUI run the engine-liveness watchdog abandoned is ENGINE_STALLED - Issue 1586`() {
+		val stalled = EngineStalledException(IDLE_AT)
+
+		assertThat(RunFailureEnd.guiRunEndCause(HostRunEnd.abandoned(stalled, IDLE_AT)))
+			.isEqualTo(RunEndCause.ENGINE_STALLED)
+	}
+
+	@Test
+	fun `a GUI run with no recorded end cause is a natural completion - Issue 1586`() {
+		assertThat(RunFailureEnd.guiRunEndCause(null)).isEqualTo(RunEndCause.NATURAL_COMPLETION)
 	}
 
 	private companion object {

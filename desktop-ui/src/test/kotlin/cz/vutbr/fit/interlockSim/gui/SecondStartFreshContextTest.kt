@@ -66,7 +66,7 @@ class SecondStartFreshContextTest : IntegrationKoinTestBase() {
 		assertThat(second, name = "context of the second Start").isNotSameInstanceAs(first)
 		assertThat((second.mainProcess as ShuntingLoop).getLatestObservation().tick).isGreaterThan(0L)
 		assertThat(controller.lastRunFinalPacedTime, name = "time the second run reached").isGreaterThan(0.0)
-		assertThat(controller.lastRunFailure).isNull()
+		assertThat(controller.lastRunEnd?.failure).isNull()
 		val firstRuntime = checkNotNull((first as DefaultSimulationContext).scope.dispatcherRuntimeOrNull())
 		assertFailure { firstRuntime.start() }.isInstanceOf(IllegalStateException::class)
 		first.close()
@@ -88,7 +88,7 @@ class SecondStartFreshContextTest : IntegrationKoinTestBase() {
 
 		assertThat(second, name = "context of the second Start").isNotSameInstanceAs(first)
 		assertThat(controller.lastRunFinalPacedTime, name = "time the second run reached").isGreaterThan(0.0)
-		assertThat(controller.lastRunFailure).isNull()
+		assertThat(controller.lastRunEnd?.failure).isNull()
 		first.close()
 		second.close()
 	}
@@ -136,7 +136,7 @@ class SecondStartFreshContextTest : IntegrationKoinTestBase() {
 	) {
 		controller.start(context)
 		while (controller.runner?.pacedSimulationTime()?.let { it > 0.0 } != true) Thread.sleep(POLL_MILLIS)
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	private companion object {

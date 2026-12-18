@@ -575,5 +575,6 @@ internal fun startSimulationFromFile(
 	frame.modificationTracker.markClean()
 	frame.modificationTracker.setCurrentFile(null)
 	frame.setContext(simContext)
-	frame.startSimulation(runName, recipe)
+	// Issue #1586: setContext stops a running run, which ends only when its STOPPED is handled; start after it.
+	frame.startSimulationWhenStopped(runName, recipe)
 }

@@ -158,8 +158,9 @@ internal class SimulationRunWiring(
 
 	/**
 	 * One last dashboard poll, then stop (Issue #675). It reads the run record after any stop and
-	 * retries a missing one briefly, since a manual stop reports STOPPED before the simulation
-	 * thread delivers RunEnded (Issue #1326). The cause only picks the label when no record comes:
+	 * retries a missing one briefly (Issue #1326): since Issue #1586 STOPPED comes after the simulation thread
+	 * ended, so only a run whose RunEnded never came (an abandoned run) misses it. The cause only picks the label
+	 * when no record comes:
 	 * "stopped manually" for a manual stop, else a dash.
 	 */
 	fun stopDashboard(manual: Boolean) {
@@ -180,11 +181,14 @@ internal class SimulationRunWiring(
 	 * @param stalledAt The last simulated time of a run the engine-liveness watchdog abandoned (Issue #1485), or
 	 *   `null`. Its run thread still spins, so the recorder is not finished: the same minimal run JSON the `example`
 	 *   sink writes ([DispatcherRunSummaries.persistEngineStall]) records the stall time instead.
+	 * @param dispatcherJoinTimeoutSeconds The join bound when the join of the dispatcher thread at the run's end timed
+	 *   out (Issue #1586), recorded in the run JSON; `null` when the join completed or the run had no dispatcher thread.
 	 */
 	fun finishRun(
 		runEndCause: RunEndCause,
 		processFailure: ProcessFailure? = null,
-		stalledAt: Double? = null
+		stalledAt: Double? = null,
+		dispatcherJoinTimeoutSeconds: Double? = null
 	): RunEndCause? {
 		// Log the dispatcher's final PlannerMetricsSnapshot for the run that just
 		// ended (captured at RUNNING time). Null for every example except
@@ -204,10 +208,17 @@ internal class SimulationRunWiring(
 		val runScope = wiredRunScope
 		val persistedEndCause: RunEndCause? =
 			if (runScope != null && stalledAt != null) {
-				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName)
+				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName, dispatcherJoinTimeoutSeconds)
 				RunEndCause.ENGINE_STALLED
 			} else if (runScope != null) {
-				val persisted = DispatcherRunSummaries.finishAndPersist(runScope, runEndCause, wiredRunName, processFailure)
+				val persisted =
+					DispatcherRunSummaries.finishAndPersist(
+						runScope,
+						runEndCause,
+						wiredRunName,
+						processFailure,
+						dispatcherJoinTimeoutSeconds
+					)
 				persisted.endCause
 			} else {
 				// No scope captured: fall back to the recorder alone so the run is still

@@ -1,6 +1,6 @@
 # CLAUDE.md — :dispatcher-agent
 
-**Last Updated:** 2026-12-12
+**Last Updated:** 2026-12-17
 
 Guidance for Claude Code when working in `:dispatcher-agent`. Repo-wide rules
 (English-only output, heavy-test policy, Koin rules, code quality) live in the
@@ -16,6 +16,11 @@ must not pull LLM dependencies. `RuleBasedDispatcher` and `DispatchDecision`
 deliberately live in `:core` to avoid a dependency cycle. Which
 `DispatchDecision` subtypes are live in production is audited in
 [../docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md](../docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md).
+
+**AWT dependency (deliberate).** This module was AWT-free until `DispatcherRuntime.join` (Issue #1586) gained its
+`java.awt.EventQueue.isDispatchThread()` refusal: a join on the EDT would freeze the GUI, so every GUI-side caller
+returns at once and stops the runtime without waiting, and the join refuses the EDT instead. The guard is correct
+and pinned by `DispatcherRuntimeJoinTest`; do not remove it, and keep this module otherwise AWT-free.
 
 ## Build and Test
 

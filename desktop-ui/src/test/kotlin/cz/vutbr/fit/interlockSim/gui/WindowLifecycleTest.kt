@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
@@ -83,6 +84,13 @@ class WindowLifecycleTest {
 		store: WindowStateStore? = null,
 		bottomPane: BottomPane = newBottomPane(),
 		teardown: () -> Unit = {}
+	): WindowLifecycle = newDeferringLifecycle(handle, store, bottomPane) { proceed -> teardown().also { proceed() } }
+
+	private fun newDeferringLifecycle(
+		handle: WindowHandle,
+		store: WindowStateStore? = null,
+		bottomPane: BottomPane = newBottomPane(),
+		teardown: (proceed: () -> Unit) -> Unit
 	): WindowLifecycle =
 		WindowLifecycle(
 			handle = handle,
@@ -114,6 +122,29 @@ class WindowLifecycleTest {
 		// The saved layout carries the handle's bounds through the real store.
 		assertThat(node.getInt("width", -1)).isEqualTo(1600)
 		assertThat(node.getInt("height", -1)).isEqualTo(900)
+	}
+
+	@Test
+	@Timeout(value = 5, unit = TimeUnit.SECONDS)
+	@DisplayName("a teardown that continues later disposes and exits only then, once (Issue 1586)")
+	fun deferredTeardownExitsOnlyWhenItContinues() {
+		val events = mutableListOf<String>()
+		val handle = FakeHandle(Rectangle(10, 10, 1600, 900))
+		var proceed: (() -> Unit)? = null
+
+		SwingUtilities.invokeAndWait {
+			val lifecycle = newDeferringLifecycle(handle) { later -> proceed = later }
+			lifecycle.exit = { code -> events.add("exit:$code") }
+			lifecycle.requestClose()
+		}
+
+		assertThat(events, "events before the teardown continued").isEmpty()
+		assertThat(handle.disposed, "disposed before the teardown continued").isFalse()
+
+		SwingUtilities.invokeAndWait { checkNotNull(proceed).invoke() }
+
+		assertThat(events.joinToString(",")).isEqualTo("exit:0")
+		assertThat(handle.disposed).isTrue()
 	}
 
 	@Test

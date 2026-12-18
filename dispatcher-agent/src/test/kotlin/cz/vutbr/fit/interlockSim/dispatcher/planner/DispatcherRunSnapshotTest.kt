@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the dispatcher failure bound`() {
+	fun `the current schema version is the one introducing the dispatcher join time-out`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT)
+		// Issue #1586: the join time-out follows #1585's failure bound.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND + 1)
 		// Issue #1585: the failure bound's end cause follows #1635's SP11 causes.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES + 1)
@@ -359,9 +362,9 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the dispatcher failure bound`() {
+	fun `the run JSON schema stays at the version of the dispatcher join time-out`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */

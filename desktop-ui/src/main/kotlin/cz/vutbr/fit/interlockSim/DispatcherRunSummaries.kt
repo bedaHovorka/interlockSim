@@ -167,8 +167,9 @@ object DispatcherRunSummaries {
 	 *
 	 * Issue #1482 (fix round 1): the LLM arm's command stream is never read from the simulation's state
 	 * here. The simulation thread freezes it at the run's `RunEnded` ([CommandStreamCapture]); this
-	 * call only takes the frozen run. A [RunEndCause.MANUAL_STOP] that comes before the run end (the GUI
-	 * reports STOPPED first, #1326) hands the accounting, the finish and the write off to a background
+	 * call only takes the frozen run. A [RunEndCause.MANUAL_STOP] that comes before the run end (before Issue #1586
+	 * the GUI reported STOPPED first, #1326; now only a run whose `RunEnded` never came) hands the accounting, the
+	 * finish and the write off to a background
 	 * thread, which waits for the run end as the KPI dashboard does ([runEndWait], 10 × 100 ms) and
 	 * writes the run without a stream if it does not come; the call returns at once with
 	 * [Persisted.pending]. Every other cause has its run end delivered already.
@@ -179,6 +180,9 @@ object DispatcherRunSummaries {
 	 *   does not know it.
 	 * @param processFailure The process failure that ended the run (Issue #1112), persisted as
 	 *   [DispatcherRunSnapshot.processFailure]; `null` when no process failed.
+	 * @param dispatcherJoinTimeoutSeconds The join bound when the join of the dispatcher thread at the run's end
+	 *   timed out (Issue #1586), persisted as [DispatcherRunSnapshot.dispatcherJoinTimeoutSeconds]; `null` when the
+	 *   join completed or the run had no dispatcher thread.
 	 * @param runEndWait How long a handed-off manual stop waits for the run end.
 	 * @return what was recorded, including the file written (`null` if this context has no
 	 *   dispatcher recorder or store, the run was already persisted, or the write was handed off).
@@ -188,6 +192,7 @@ object DispatcherRunSummaries {
 		cause: RunEndCause,
 		example: String? = null,
 		processFailure: ProcessFailure? = null,
+		dispatcherJoinTimeoutSeconds: Double? = null,
 		runEndWait: RunEndWait = RunEndWait.DEFAULT
 	): Persisted {
 		val outcome = railwayOutcomeFrom(scope)
@@ -203,7 +208,14 @@ object DispatcherRunSummaries {
 				recorder = recorder,
 				cause = effectiveCause,
 				outcome = outcome,
-				labelled = { it.copy(example = example, processFailure = processFailure).withTraffic(traffic) },
+				labelled = {
+					it
+						.copy(
+							example = example,
+							processFailure = processFailure,
+							dispatcherJoinTimeoutSeconds = dispatcherJoinTimeoutSeconds
+						).withTraffic(traffic)
+				},
 				metrics = scope.getOrNull<MetricsCollectionService>(),
 				sweeper = scope.publishedOrNull<OrphanReservationSweeper>(),
 				capture = scope.publishedOrNull<CommandStreamCapture>(),
@@ -213,8 +225,8 @@ object DispatcherRunSummaries {
 		val capture = end.capture
 		if (capture == null || isAccounted(recorder)) return complete(end, stream = null)
 		// Issue #1482 (fix round 1, Copilot thread Asm1y): the command stream is frozen on the simulation thread at
-		// RunEnded; this thread only takes the frozen run. A manual stop reports STOPPED before RunEnded (#1326):
-		// its write is handed off to a background thread that waits for the run end, never the EDT.
+		// RunEnded; this thread only takes the frozen run. A manual stop without RunEnded yet (#1326; since #1586 only
+		// a run whose RunEnded never came) has its write handed off to a background thread, never the EDT.
 		val stream = capture.tryClaim()
 		if (stream != null || cause != RunEndCause.MANUAL_STOP) return complete(end, stream)
 		val pending = CompletableFuture<Path?>()
@@ -244,7 +256,7 @@ object DispatcherRunSummaries {
 		val recorder: DispatcherRunRecorder,
 		val cause: RunEndCause,
 		val outcome: RailwayOutcome,
-		/** The snapshot with the run's example and process failure. */
+		/** The snapshot with the run's example, process failure and join time-out. */
 		val labelled: (DispatcherRunSnapshot) -> DispatcherRunSnapshot,
 		val metrics: MetricsCollectionService?,
 		val sweeper: OrphanReservationSweeper?,
@@ -388,12 +400,15 @@ object DispatcherRunSummaries {
 	 * sweep pointed at its own runs root, and at most once per recorder.
 	 *
 	 * @param simTime The simulated time at which simulated time stopped.
+	 * @param dispatcherJoinTimeoutSeconds The join bound when the join of the dispatcher thread timed out
+	 *   (Issue #1586); `null` when it completed or was not done.
 	 * @return The written file, or `null` when nothing was written.
 	 */
 	fun persistEngineStall(
 		scope: Scope,
 		simTime: Double,
-		example: String? = null
+		example: String? = null,
+		dispatcherJoinTimeoutSeconds: Double? = null
 	): Path? {
 		val recorder = scope.getOrNull<DispatcherRunRecorder>() ?: return null
 		if (scope.agentDriverLoopOrNull() == null && !sweepConfiguredStore(scope)) return null
@@ -406,8 +421,10 @@ object DispatcherRunSummaries {
 		return try {
 			store.write(
 				withDispatcherArm(scope, snapshot)
-					.copy(example = example)
-					.withTraffic(scope.publishedOrNull<TrafficIdentity>())
+					.copy(
+						example = example,
+						dispatcherJoinTimeoutSeconds = dispatcherJoinTimeoutSeconds
+					).withTraffic(scope.publishedOrNull<TrafficIdentity>())
 			)
 		} catch (e: IOException) {
 			logger.error(e) { "Failed to persist the stalled run ${recorder.runId}" }

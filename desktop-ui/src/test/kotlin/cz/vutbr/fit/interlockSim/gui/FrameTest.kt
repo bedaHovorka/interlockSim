@@ -424,7 +424,7 @@ class FrameTest : AbstractFrameTestBase() {
 			// The EventTimelinePanel replaces the placeholder (Issue #1421)
 			assertThat(frame.bottomTabs.getComponentAt(BottomPane.TAB_TIMELINE)).isInstanceOf(EventTimelinePanel::class)
 		}
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context.close()
 	}
 
@@ -469,7 +469,7 @@ class FrameTest : AbstractFrameTestBase() {
 			frame.warningPanel.clearWarnings()
 			assertThat(frame.bottomTabs.getTitleAt(BottomPane.TAB_WARNINGS)).isEqualTo(BottomPane.TAB_TITLE_WARNINGS)
 		}
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context.close()
 	}
 
@@ -490,7 +490,7 @@ class FrameTest : AbstractFrameTestBase() {
 			frame.showCollisionWarning(critical, autoPause = true, sound = false)
 			assertThat(frame.bottomTabs.selectedIndex).isEqualTo(BottomPane.TAB_WARNINGS)
 		}
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context.close()
 	}
 
@@ -525,7 +525,7 @@ class FrameTest : AbstractFrameTestBase() {
 			split.doLayout()
 			assertThat(frame.bottomTabs.height).isGreaterThan(0)
 		}
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context.close()
 	}
 
@@ -591,7 +591,7 @@ class FrameTest : AbstractFrameTestBase() {
 			frame.setContext(context2)
 		}
 		assertThat(context1.closeCount).isEqualTo(1)
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context2.close()
 	}
 
@@ -637,7 +637,7 @@ class FrameTest : AbstractFrameTestBase() {
 			frame.setContext(context)
 			assertThat(frame.conflictResolutionPanel.isVisible).isFalse()
 		}
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context.close()
 	}
 

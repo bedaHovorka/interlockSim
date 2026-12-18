@@ -81,7 +81,7 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 	 */
 	@AfterEach
 	fun closeContexts() {
-		frames.forEach { frame -> SwingUtilities.invokeAndWait { frame.stopSimulation() } }
+		frames.forEach { frame -> frame.stopSimulationAndAwaitStopped() }
 		contexts.forEach { it.close() }
 		FIXTURE_COPY_DIR.deleteRecursively()
 	}
