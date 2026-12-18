@@ -210,16 +210,21 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
 				.map { it.toName }
 				.maxBy { PromptTokenEstimate.of(it) }
-		val chainCall = "set_route($TRAIN, ${CommandOutcomeText.echo(longestSignal)})"
+		val chainCall = "reroute($TRAIN, ${CommandOutcomeText.echo(longestSignal)}, via $longestAlias)"
+		// Issue #1639 review: a broken chain also names what still changed, here a reroute's release and two routes.
 		val brokenChain =
 			"$chainCall: " +
 				CommandOutcomeText.ofParent(
 					AppliedOutcome.ParentOutcome(
-						commandType = "set_route",
+						commandType = "reroute",
 						trainId = TRAIN,
 						applied = false,
 						denial = RouteRequestResult.Conflict(longest, OTHER_TRAIN).denial,
-						stillChanged = emptyList(),
+						stillChanged =
+							listOf(
+								"routes $ROUTE, $EXITED_ROUTE, $ENTERED_ROUTE released",
+								"2 routes set, $longestSignal -> $longestSignal"
+							),
 						id = CommandId(2L),
 						tickIndex = 1L,
 						call = chainCall,

@@ -121,23 +121,47 @@ object CommandOutcomeText {
 		if (denial != null && brokenChain != null) {
 			// Issue #1639: a chain that broke names the route refused and where the train stops; the kernel's detail
 			// would not fit the refused-line cap with long names (ADR part 2 §2.3), so the code and class stand alone.
-			return "${head(denial)} — to ${brokenChain.first} not set, stops at ${brokenChain.second}."
+			// What the earlier parts still changed follows (review of row b): the prompt says a refused call changed
+			// nothing unless its line says "still changed".
+			val broken = { cap: Int -> brokenChain(denial, brokenChain.first, brokenChain.second, cap) }
+			return if (parts.isEmpty()) {
+				"${broken(MAX_REFUSAL_TOKENS - 1)}."
+			} else {
+				refusedParent(broken, parts, MAX_REFUSED_LINE_TOKENS - header)
+			}
 		}
 		return when {
 			denial == null ->
 				if (parts.isEmpty()) "applied." else fitted("applied — ", parts, MAX_GRANTED_LINE_TOKENS - header)
 			parts.isEmpty() -> refusal(denial)
-			else -> refusedParent(denial, parts, MAX_REFUSED_LINE_TOKENS - header)
+			else -> refusedParent({ refusal(denial, it) }, parts, MAX_REFUSED_LINE_TOKENS - header)
 		}
 	}
 
 	/**
-	 * A refused parent whose carried-out [parts] changed something, within [budget] tokens: what changed comes
+	 * The body of a broken chain within [cap] tokens: the route refused ([refusedTo]) and the signal the train stops
+	 * at ([standsAt]); over the cap both names are cut as echoed arguments are ([echo]), then the end.
+	 */
+	private fun brokenChain(
+		denial: Denial,
+		refusedTo: String,
+		standsAt: String,
+		cap: Int
+	): String {
+		val text = { to: String, at: String -> "${head(denial)} — to $to not set, stops at $at" }
+		val whole = text(refusedTo, standsAt)
+		if (PromptTokenEstimate.of(whole) <= cap) return whole
+		val echoed = text(echo(refusedTo), echo(standsAt))
+		return if (PromptTokenEstimate.of(echoed) <= cap) echoed else cut(echoed, cap - 1)
+	}
+
+	/**
+	 * A refused parent whose carried-out [parts] changed something, within [budget] tokens: what changed is sized
 	 * first, cut to at least [MIN_CHANGED_TOKENS] (the released route must stay visible, its signal shows STOP),
-	 * and the refusal takes the rest, at most [MAX_REFUSAL_TOKENS].
+	 * and the [refusal] body, given its cap, takes the rest, at most [MAX_REFUSAL_TOKENS].
 	 */
 	private fun refusedParent(
-		denial: Denial,
+		refusal: (cap: Int) -> String,
 		parts: List<String>,
 		budget: Int
 	): String {
@@ -145,7 +169,7 @@ object CommandOutcomeText {
 		val partsRoom = maxOf(MIN_CHANGED_TOKENS, budget - MAX_REFUSAL_TOKENS - PromptTokenEstimate.of("$label."))
 		val changed = closed(fitted("", parts, partsRoom).removeSuffix("."))
 		val refusalRoom = budget - PromptTokenEstimate.of("$label$changed")
-		return "${refusal(denial, minOf(MAX_REFUSAL_TOKENS, refusalRoom))}$label$changed"
+		return "${refusal(minOf(MAX_REFUSAL_TOKENS, refusalRoom))}$label$changed"
 	}
 
 	/** [text] with its closing `.`, unless a cut already ends it with `…`. */

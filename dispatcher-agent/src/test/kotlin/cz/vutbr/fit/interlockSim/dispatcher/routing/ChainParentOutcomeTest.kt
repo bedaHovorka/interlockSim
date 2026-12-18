@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import io.mockk.every
 import io.mockk.mockk
@@ -32,7 +33,8 @@ import org.junit.jupiter.api.Test
 /**
  * A multi-route `set_route` on the routed drain (Issue #1639; traffic-simulation-expert ruling 2026-12-12): one
  * parent, several `SetRoute` children, one outcome. A refused middle child keeps the earlier route, the later child
- * is not carried out, and the one outcome line names the route refused and the signal where the train stands.
+ * is not carried out, and the one outcome line names the route refused, the signal where the train stands and what
+ * the parent still changed (the earlier routes set, the routes a reroute released).
  */
 class ChainParentOutcomeTest {
 	private val fixture = RoutedDrainFixture()
@@ -79,7 +81,8 @@ class ChainParentOutcomeTest {
 		val outcome = channel.drainSince(0L).filterIsInstance<AppliedOutcome.ParentOutcome>().single()
 		assertThat(outcome.call).isEqualTo("set_route(T1, B)")
 		assertThat(CommandOutcomeText.ofParent(outcome)).isEqualTo(
-			"REFUSED (CONFLICT, ${outcome.denial!!.denialClass.name}) — to S5 not set, stops at S2."
+			"REFUSED (CONFLICT, ${outcome.denial!!.denialClass.name}) — to S5 not set, stops at S2; " +
+				"still changed: route S1 -> S2 of train T1 set."
 		)
 	}
 
@@ -134,5 +137,32 @@ class ChainParentOutcomeTest {
 		assertThat(line).isEqualTo("REFUSED (CONFLICT, ${conflictClass()}) — to S2 not set, stops at S1.")
 	}
 
-	private fun conflictClass(): String = RouteRequestResult.Conflict("x", "T2").denial.denialClass.name
+	@Test
+	fun `a reroute broken at its second route names the release and the route set as still changed`() {
+		val actuator =
+			mockk<NetworkActuatorPort>(relaxed = true) {
+				every { releaseRouteById("R1") } returns RouteRelease(anyReleased = true, deferredBlockIds = emptyList())
+				every { requestRoute("T1", "A", "S2") } returns RouteRequestResult.Reserved("T1", 1)
+				every { requestRoute("T1", "S2", "C") } returns RouteRequestResult.Conflict("c1", "T2")
+			}
+
+		val line =
+			outcomeLine(
+				actuator,
+				HighLevelCommand.Reroute("T1", "C"),
+				LowLevelCommand.ReleaseRoute("R1", ActionAuthor.LLM, 0L),
+				child("A", "S2", null).copy(afterReleaseOf = "R1"),
+				child("S2", "C", "A-S2")
+			)
+
+		assertThat(line).isEqualTo(
+			"REFUSED (CONFLICT, ${conflictClass()}) — to C not set, stops at S2; " +
+				"still changed: route R1 released; route A -> S2 of train T1 set."
+		)
+	}
+
+	private fun conflictClass(): String =
+		RouteRequestResult
+			.Conflict("x", "T2")
+			.denial.denialClass.name
 }
