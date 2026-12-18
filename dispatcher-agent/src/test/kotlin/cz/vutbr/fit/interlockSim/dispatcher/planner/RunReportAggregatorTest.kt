@@ -1308,6 +1308,49 @@ class RunReportAggregatorTest {
 		assertThat(report.runCount).isEqualTo(1)
 	}
 
+	/** The Latency section of [md], up to the next section. */
+	private fun latencySection(md: String): String = md.substringAfter("## Latency").substringBefore("\n## ")
+
+	/**
+	 * Since #1413 an empty plan (`EMPTY_UNPARSEABLE`) and an open breaker (`CIRCUIT_OPEN`) are also
+	 * `TIMEOUT_NOOP` ticks; the Deadline misses column counts only `timeoutNoOpByCause[DEADLINE_MISS]`.
+	 */
+	@Test
+	fun `the deadline misses count only DEADLINE_MISS ticks, not every TIMEOUT_NOOP tick`() {
+		val base = runSnapshot(runId = "mixed", arm = DispatcherArm.LLM_TOOL_CALLING)
+		val mixed =
+			base.copy(
+				totalTicks = base.totalTicks + 3L,
+				ticksByOutcome = base.ticksByOutcome + (TickOutcome.TIMEOUT_NOOP.name to 3L),
+				timeoutNoOpByCause =
+					base.timeoutNoOpByCause +
+						mapOf(
+							TimeoutNoOpCause.DEADLINE_MISS.name to 1L,
+							TimeoutNoOpCause.EMPTY_UNPARSEABLE.name to 1L,
+							TimeoutNoOpCause.CIRCUIT_OPEN.name to 1L
+						)
+			)
+		val section = latencySection(aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(mixed)))))
+
+		assertThat(tableRowCells(section, DispatcherArm.LLM_TOOL_CALLING.name).last()).isEqualTo("1")
+	}
+
+	@Test
+	fun `an empty-plan or open-breaker tick alone counts no deadline miss`() {
+		listOf(TimeoutNoOpCause.EMPTY_UNPARSEABLE, TimeoutNoOpCause.CIRCUIT_OPEN).forEach { cause ->
+			val base = runSnapshot(runId = "only-$cause", arm = DispatcherArm.LLM_TOOL_CALLING)
+			val snapshot =
+				base.copy(
+					totalTicks = base.totalTicks + 1L,
+					ticksByOutcome = base.ticksByOutcome + (TickOutcome.TIMEOUT_NOOP.name to 1L),
+					timeoutNoOpByCause = base.timeoutNoOpByCause + (cause.name to 1L)
+				)
+			val section = latencySection(aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(snapshot)))))
+
+			assertThat(tableRowCells(section, DispatcherArm.LLM_TOOL_CALLING.name).last(), cause.name).isEqualTo("0")
+		}
+	}
+
 	// ── Helpers ──────────────────────────────────────────────────────────────
 
 	/**

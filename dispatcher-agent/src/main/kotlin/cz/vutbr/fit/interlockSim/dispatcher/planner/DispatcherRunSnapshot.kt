@@ -586,9 +586,23 @@ data class DispatcherRunSnapshot(
 		 *   still decodes, with them absent; a replay refuses a version 39 recording
 		 *   (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 41 (Issue #1413; provisional 29, the chain-Y join renumbers it), no rule fallback in the LLM
+		 *   runtime: [silentCyclesByCause] gained the keys
+		 *   `EXCEPTION` and `BREAKER_OPEN` (`SilentCycleCause`), and [timeoutNoOpByCause] the key `CIRCUIT_OPEN`
+		 *   (`TimeoutNoOpCause.CIRCUIT_OPEN`, an open-breaker skip). `RULE_FALLBACK` and `LLM_SILENT_NONACTIONABLE`
+		 *   keep their keys but have no producer in an LLM run any more; `LLM_EXCEPTION` gained one. Every version
+		 *   1-40 file still decodes, and [CleanRunRule] requires the new cause keys only from this version on.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 40
+		const val CURRENT_SCHEMA_VERSION: Int = 41
+
+		/**
+		 * Schema version that introduced the silent-cycle causes `EXCEPTION` and `BREAKER_OPEN` and the
+		 * `CIRCUIT_OPEN` timeout cause (Issue #1413; provisional 29, the chain-Y join renumbers it). Pinned, in the
+		 * style of [SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL], so a later bump does not move it.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES: Int = 41
 
 		/**
 		 * Schema version that introduced the refused-entry waits of [RailwayOutcome] (Issue #1627; provisional 28, the
