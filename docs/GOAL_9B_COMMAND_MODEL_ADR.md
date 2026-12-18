@@ -1299,8 +1299,11 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
       (`LowLevelDrain`); the replacement reaches the kernel with `RouteRecheck.replacesRouteId`, and every
       planned section must then be FREE (`PlannedRoute.sectionsMustBeFree`), not merely free or the train's
       own. A section the approach lock still holds refuses it `PRECONDITION_CHANGED` at D with that section as
-      the conflict; a replacement that needs none of the locked sections is granted in the same drain. Nothing
-      is set later by itself (`RerouteApproachLockRecheckTest`). A switch is covered by the sections it joins.
+      the conflict. Nothing is set later by itself. After a release that went through (start signal at STOP,
+      nothing kept) the replacement from the same origin is granted in the same drain under that FREE rule
+      (`RerouteApproachLockRecheckTest`). A replacement needing none of the locked sections while they stay
+      reserved is not shown: it starts at the released route's origin, and the approach lock keeps the whole
+      route from there. A switch is covered by the sections it joins.
     - *Hold tools on the wired LLM arm:* `hold_train` then `release_hold`, a hold that ends by itself when
       `for_train` has cleared `clear_of`, and a hold never released that ends the run `DISPATCHER_IDLE` by the
       hold clock (`V2ToolsWiredRunCiTest`).
