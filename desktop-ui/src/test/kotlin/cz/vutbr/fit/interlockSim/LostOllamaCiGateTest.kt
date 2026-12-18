@@ -44,6 +44,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStamp
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.CycleTickHistory
@@ -297,7 +298,9 @@ class LostOllamaCiGateTest : KoinTestBase() {
 	/**
 	 * Clause 3, at the step at which the end cause is written. A train is inside a route it holds while it still has
 	 * that route ahead of it: an entered route of its own that covers its front block, unless it stands at that
-	 * route's target signal (the route is then travelled to its end and only its last block is still held).
+	 * route's target signal (the route is then travelled to its end and only its last block is still held). A train
+	 * stands at a signal only when it is stopped at that signal's stop line ([standsAtSignal]), never somewhere short
+	 * of it.
 	 */
 	private fun assertTrainsStandAtStop(run: GateRun) {
 		val end = checkNotNull(run.endSnapshot) { "no snapshot of the end step" }
@@ -307,7 +310,7 @@ class LostOllamaCiGateTest : KoinTestBase() {
 			end.trainPositions.filterNot { train ->
 				val section = sectionOfBlock[train.frontSectionName]
 				val perception = perceptions[train.trainId]
-				val standingAt = perception?.signalAheadName?.takeIf { perception.velocity == 0.0 }
+				val standingAt = perception?.takeIf { standsAtSignal(it) }?.signalAheadName
 				end.routes.any {
 					it.trainId == train.trainId && it.entered && section in it.sectionIds && it.toName != standingAt
 				}
@@ -315,15 +318,24 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		val notAtStop =
 			outsideOwnRoute.filterNot { train ->
 				val perception = perceptions[train.trainId]
-				perception != null &&
-					perception.velocity == 0.0 &&
-					perception.signalAheadName != null &&
-					perception.signalAheadAspect == Signal.STOP
+				perception != null && standsAtSignal(perception) && perception.signalAheadAspect == Signal.STOP
 			}
-		assertThat(notAtStop.map { it.trainId }, name = "trains outside a route they hold, not standing at STOP")
-			.isEmpty()
+		val seen =
+			notAtStop.map { train ->
+				perceptions[train.trainId]?.let {
+					"${train.trainId} (v=${it.velocity}, ${it.distanceToSignalAheadMetres} m to " +
+						"${it.signalAheadName} at ${it.signalAheadAspect})"
+				} ?: "${train.trainId} (no perception)"
+			}
+		assertThat(seen, name = "trains outside a route they hold, not standing at a signal at STOP").isEmpty()
 		assertThat(outsideOwnRoute, name = "trains standing at a signal at STOP").isNotEmpty()
 	}
+
+	/** Stopped, with a signal ahead whose stop line its front has reached (clearance plus the stop's tolerance). */
+	private fun standsAtSignal(perception: TrainPerceptionReading): Boolean =
+		perception.velocity == 0.0 &&
+			perception.signalAheadName != null &&
+			perception.distanceToSignalAheadMetres <= STOP_LINE_CLEARANCE_METRES + STOP_LINE_TOLERANCE_METRES
 
 	/** Clause 4. */
 	private fun assertEndedIdle(run: GateRun) {
@@ -341,6 +353,16 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		const val SHORT_IDLE_BOUND = 30.0
 		const val END_TIME = 600.0
 		const val MODEL_TAG = "qwen2.5:7b-instruct"
+
+		/**
+		 * The clearance short of a signal at STOP at which the engine stops a train's front (the stop line the
+		 * engine's braking law aims at, `Engine.clearanceStopLineDistance`; `Train.SEMAPHORE_STOP_CLEARANCE_METERS`,
+		 * internal to `:core`).
+		 */
+		const val STOP_LINE_CLEARANCE_METRES = 1.0
+
+		/** How far short of the stop line a stopped front may still stand (the braking law ends asymptotically). */
+		const val STOP_LINE_TOLERANCE_METRES = 0.5
 
 		/** [text] as it appears inside a JSON string of the request body. */
 		fun jsonEscaped(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
