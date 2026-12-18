@@ -151,7 +151,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 41
+	const val SCHEMA_VERSION: Int = 42
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -196,9 +196,22 @@ object RunRecordJsonWriter {
 			"WATCHDOG_STOP"
 		)
 
-	/** The `SilentCycleCause` names, as `silentCyclesByCause` spells them; held to the enum like [AUTHOR_KEYS]. */
+	/**
+	 * The `SilentCycleCause` names a file of [SCHEMA_VERSION] carries, as `silentCyclesByCause` spells them; held to
+	 * the enum like [AUTHOR_KEYS]. Schema 42 (Issue #1635) retired `EMPTY_PLAN` and added the four SP11 causes.
+	 */
 	val SILENT_CYCLE_CAUSE_KEYS: List<String> =
-		listOf("TIMEOUT", "THINKING_TRUNCATED", "EMPTY_PLAN", "NO_OP", "EXCEPTION", "BREAKER_OPEN")
+		listOf(
+			"TIMEOUT",
+			"THINKING_TRUNCATED",
+			"NO_OP",
+			"EXCEPTION",
+			"BREAKER_OPEN",
+			"NO_TOOL_CALL",
+			"PARSE_ERROR",
+			"TRANSPORT",
+			"ITERATIONS_EXHAUSTED"
+		)
 
 	/**
 	 * The `GEOMETRICALLY_IMPOSSIBLE/<reason>` reason of a geometric denial built without a [GeometricReason]
@@ -431,6 +444,8 @@ object RunRecordJsonWriter {
 			// same figure a JVM recorder publishes for the run (RunRecordJsonReadBackTest compares
 			// the whole snapshots).
 			put("generationCutCycles", 0L)
+			// Schema 42 (Issue #1635): a run without an LLM has no Ollama replies to describe.
+			putAbsent("ollamaReplyStats")
 			putJsonObject("commandSource") {
 				put("kind", if (arm(run.record) == ARM_RULE_BASED) SOURCE_RULE_BASED else SOURCE_NONE)
 				put("name", "")
@@ -506,7 +521,7 @@ object RunRecordJsonWriter {
 				"longestSkippedOfferStreakSimSeconds"
 			)
 			put("example", run.example)
-			putAbsent("processWallSeconds", "modelProfile", "generationCutCycles")
+			putAbsent("processWallSeconds", "modelProfile", "generationCutCycles", "ollamaReplyStats")
 			putJsonObject("commandSource") {
 				put("kind", if (arm == ARM_RULE_BASED) SOURCE_RULE_BASED else SOURCE_NONE)
 				put("name", "")

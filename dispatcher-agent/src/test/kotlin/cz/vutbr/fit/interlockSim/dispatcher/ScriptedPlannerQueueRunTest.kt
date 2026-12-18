@@ -125,14 +125,8 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 		assertThat(run.controlTicks, name = "control ticks").isGreaterThan(0L)
 		// A scripted silence is an explicit decision to do nothing: an LLM no_op cycle.
 		assertThat(run.snapshot.silentCyclesByCause).isEqualTo(
-			mapOf(
-				SilentCycleCause.TIMEOUT.name to 0L,
-				SilentCycleCause.THINKING_TRUNCATED.name to 0L,
-				SilentCycleCause.EMPTY_PLAN.name to 0L,
-				SilentCycleCause.NO_OP.name to run.controlTicks,
-				SilentCycleCause.EXCEPTION.name to 0L,
-				SilentCycleCause.BREAKER_OPEN.name to 0L
-			)
+			SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).associate { it.name to 0L } +
+				(SilentCycleCause.NO_OP.name to run.controlTicks)
 		)
 		assertThat(run.snapshot.totalTicks).isEqualTo(run.controlTicks)
 		assertThat(run.snapshot.commandSource).isEqualTo(CommandSource(CommandSourceKind.SCRIPTED, SILENT_SCRIPT))

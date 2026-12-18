@@ -168,6 +168,7 @@ class ThinkingTruncatedCycleTest {
 	): T {
 		val config = OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/'))
 		val executor = OllamaSimpleExecutor(config)
+		var adapter: KoogAgentPlanAdapter? = null
 		try {
 			val agent =
 				runBlocking {
@@ -204,7 +205,7 @@ class ThinkingTruncatedCycleTest {
 						queue.postAll(decisions, ActionAuthor.LLM)
 					}
 			}
-			val adapter =
+			val planAdapter =
 				KoogAgentPlanAdapter(
 					agentFactory,
 					mockk<DefaultSimulationContext>(),
@@ -212,14 +213,17 @@ class ThinkingTruncatedCycleTest {
 					queue,
 					sinkHolder
 				)
+			adapter = planAdapter
 			val recorder = recorder()
 			val ticks = mutableListOf<TickRecord>()
-			adapter.addTickListener { record ->
+			planAdapter.addTickListener { record ->
 				ticks.add(record)
 				recorder.onTick(record)
 			}
-			return block(Stack(adapter, queue, recorder, ticks, executor, sinkHolder))
+			return block(Stack(planAdapter, queue, recorder, ticks, executor, sinkHolder))
 		} finally {
+			// Release the cached Koog agent before its executor closes; releaseAgent is idempotent.
+			adapter?.releaseAgent()
 			executor.close()
 		}
 	}
@@ -348,7 +352,7 @@ class ThinkingTruncatedCycleTest {
 
 			assertThat(decisions).isEmpty()
 			assertThat(stack.ticks.map { it.outcome to it.timeoutNoOpCause })
-				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.EMPTY_UNPARSEABLE)
+				.containsExactly(TickOutcome.TIMEOUT_NOOP to TimeoutNoOpCause.NO_TOOL_CALL)
 			assertThat(chatRequests.get()).isEqualTo(1)
 			assertThat(stack.adapter.circuitBreaker.consecutiveFailures).isEqualTo(0)
 			assertThat(stack.recorder.snapshot().timeoutNoOpByCause[TimeoutNoOpCause.THINKING_TRUNCATED.name])
@@ -551,7 +555,7 @@ class ThinkingTruncatedAdapterRulesTest {
 
 		assertThat(ticks.map { it.timeoutNoOpCause }).containsExactly(
 			TimeoutNoOpCause.THINKING_TRUNCATED,
-			TimeoutNoOpCause.EMPTY_UNPARSEABLE
+			TimeoutNoOpCause.NO_TOOL_CALL
 		)
 	}
 }

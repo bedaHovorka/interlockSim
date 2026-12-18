@@ -123,7 +123,11 @@ class SilentLlmRunCiTwinTest : KoinTestBase() {
 		val causes = checkNotNull(snapshot.silentCyclesByCause) { "no silent-cycle counts" }
 		assertThat(snapshot.totalTicks, name = "cycles").isGreaterThan(0L)
 		assertThat(causes.values.sum(), name = "silent cycles by cause, summed").isEqualTo(snapshot.totalTicks)
-		assertThat(causes[SilentCycleCause.EMPTY_PLAN.name], name = "empty plans").isNotNull().isGreaterThan(0L)
+		// Issue #1635: a finished answer without a tool call is NO_TOOL_CALL (the empty plan of #1413).
+		assertThat(causes[SilentCycleCause.NO_TOOL_CALL.name], name = "answers without a tool call")
+			.isNotNull()
+			.isGreaterThan(0L)
+		assertThat(causes[SilentCycleCause.TRANSPORT.name], name = "transport failures").isEqualTo(0L)
 		assertThat(causes[SilentCycleCause.EXCEPTION.name], name = "exceptions").isEqualTo(0L)
 		assertThat(causes[SilentCycleCause.BREAKER_OPEN.name], name = "breaker skips").isEqualTo(0L)
 		assertThat(CleanRunRule.violations(snapshot), name = "why a silent run is not clean").isEqualTo(

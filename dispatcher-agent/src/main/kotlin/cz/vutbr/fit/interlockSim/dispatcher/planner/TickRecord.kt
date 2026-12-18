@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyFacts
+
 /**
  * Immutable record of a single dispatcher tick's [TickOutcome], reported to a
  * [PlannerTickListener].
@@ -59,6 +61,9 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *   no-emission cut ending is the [TickOutcome.TIMEOUT_NOOP] tick with
  *   [TimeoutNoOpCause.THINKING_TRUNCATED]. True only for cut cycles —
  *   [DefaultDispatcherRunRecorder] counts them into [DispatcherRunSnapshot.generationCutCycles].
+ * @param ollamaReplies The Ollama `/api/chat` replies this cycle made, as the cycle's
+ *   `OllamaCycleReplies` observed them (Issue #1635); empty for a cycle with no inference. Feeds
+ *   [DispatcherRunSnapshot.ollamaReplyStats] in [DefaultDispatcherRunRecorder].
  *
  * @see PlannerTickListener
  * @see TickOutcome
@@ -76,7 +81,8 @@ data class TickRecord(
 	val silentNonIdleCycleIndex: Long? = null,
 	val nextSectionOffers: NextSectionOfferCount? = null,
 	val nextSectionOffersFailed: Boolean = false,
-	val generationCut: Boolean = false
+	val generationCut: Boolean = false,
+	val ollamaReplies: List<OllamaReplyFacts> = emptyList()
 ) {
 	init {
 		val expectsCause = outcome == TickOutcome.TIMEOUT_NOOP
