@@ -1881,7 +1881,7 @@ open class DefaultSimulationContext(
 	 * ## Behavior
 	 *
 	 * 1. **Graceful shutdown**: Calls [stop] to terminate all simulation processes
-	 * 2. **Error reporting**: Logs the error through the logger, so the run's FATAL capture counts it (Issue #1625)
+	 * 2. **Error reporting**: [logErrorStop] logs it (the FATAL capture counts it); native prints it to stderr too
 	 * 3. **No JVM exit**: Does not call `System.exit()` - allows JVM to continue running
 	 *
 	 * ## Lifecycle
@@ -1922,7 +1922,7 @@ open class DefaultSimulationContext(
 	 */
 	override fun errorStop(error: Throwable) {
 		stop()
-		logger.error(error) { "The run is stopped by an error: $error" }
+		logErrorStop(error)
 	}
 
 	/**
