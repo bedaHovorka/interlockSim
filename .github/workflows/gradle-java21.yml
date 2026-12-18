@@ -158,7 +158,12 @@ jobs:
       # grew past the suite even before runner variance. 10 gives honest headroom; a real
       # native-test failure still fails far under it (the suite reports verdicts in seconds).
       # 2026-12-03: 6m49s, 8m19s and 8m34s (cut by the job limit) — 10 was near dead again; 15.
-      timeout-minutes: 15
+      # 2026-12-18: the slow-runner tail trips 15 again across campaigns (#1661 #1666 of stack
+      # #1682, #1690 of #1689, #1663 #1669 #1665 attempt 1 of #1683, #1700 attempt 2 of #1697
+      # with 2178/2178 native tests passed in 15m 1s before the kill) — all env-class, all green
+      # on `gh run rerun --failed`. Issue #1720: 30, matching the integration step (c2244bbe,
+      # 10 -> 20). Rollback: revert the line.
+      timeout-minutes: 30
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
