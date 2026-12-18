@@ -151,7 +151,16 @@ class EmergencyCancelToolTest : DispatcherKoinTestBase() {
 			handOff.openRun()
 			holder.commandSink = { command -> handOff.postCommands(listOf(command), ActionAuthor.LLM) }
 			holder.emergencyCycleSource = { handOff.claimEmergencyCycle() }
+			holder.runEnded = { handOff.isRunEnded }
 		}
+
+	@Test
+	fun `after the run has ended an emergency cancel is not carried out and nothing is posted`() {
+		wiredHandOff().endRun()
+
+		assertThat(cancel("R1")).isEqualTo(ToolResult.Error(NOT_HANDED_OVER))
+		assertThat(posted()).isEmpty()
+	}
 
 	@Test
 	fun `an emergency carries its cycle's batch id and the cycle's O as O and N`() {

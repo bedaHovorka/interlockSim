@@ -104,6 +104,13 @@ class SinkHolder(
 	@Volatile
 	var emergencyCycleSource: () -> EmergencyCycle? = { null }
 
+	/**
+	 * Whether the run of the arm's hand-off has ended (Issue #1639 review): an emergency post is then refused like a
+	 * refused [commandSink] post. Installed by `KoogAgentFactory` next to [commandSink]; `false` with no hand-off.
+	 */
+	@Volatile
+	var runEnded: () -> Boolean = { false }
+
 	/** V2 commands emitted this cycle, in emission order (Issue #1588); cleared by [resetCycleEmissionCount]. */
 	private val commandsThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
 

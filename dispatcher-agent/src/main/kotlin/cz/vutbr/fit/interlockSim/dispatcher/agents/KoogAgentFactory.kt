@@ -661,6 +661,7 @@ class KoogAgentFactory(
 			}
 			// Issue #1639 review: an emergency a V2 tool posts carries its cycle's id and O from the same hand-off.
 			sinkHolder.emergencyCycleSource = { commandPoster?.claimEmergencyCycle() }
+			sinkHolder.runEnded = { commandPoster?.isRunEnded ?: false }
 
 			// Assemble the four-tool actuator surface for this context. Both ports are passed through so
 			// the actuator tools can pre-validate train ids in-turn: perceptionPort supplies the active

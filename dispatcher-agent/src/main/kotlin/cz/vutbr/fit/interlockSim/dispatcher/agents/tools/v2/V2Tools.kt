@@ -189,6 +189,8 @@ class CancelRouteByIdTool(
 			.preCheck(snapshot, inputs.routeTable, HighLevelCommand.CancelRoute(route, emergency = true))
 			?.let { return refused(it.denial) }
 		cutReplyToolRefusal()?.let { return it }
+		// Issue #1639 review: as a routed post after the end of the run, an emergency post then is not carried out.
+		if (sinkHolder.runEnded()) return ToolResult.Error(NOT_HANDED_OVER)
 		val poster =
 			inputs.emergencyPoster()
 				?: return refused(Denial.Plain(DenialCode.DROPPED_INVALID, "no emergency channel on this arm"))
