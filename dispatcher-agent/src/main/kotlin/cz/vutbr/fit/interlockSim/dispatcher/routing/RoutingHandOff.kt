@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
@@ -53,7 +54,8 @@ data class RoutedDecision(
  * One dispatcher cycle handed to the routing thread (command-model ADR part 1 §1, requirement 3): every
  * decision the cycle made, in the order it made them, observed at tick [observedTick] (O).
  *
- * @property cycleId the hand-off's own cycle number, 1 for the first batch; the stamps' cycle id
+ * @property cycleId the hand-off's own cycle number, 1 for the first batch; the stamps' cycle id, shared with the
+ *   cycle's emergency posts ([RoutingHandOff.claimEmergencyCycle])
  * @property observedTick O, the tick of the snapshot the cycle read
  * @property entries the decisions, actuator-tool emissions first, then the returned batch
  * @since Issue #1481 (Goal 9B SP5.8)
@@ -82,6 +84,12 @@ data class HighLevelCycleBatch(
  *   .dispatcher.DispatcherRuntime] stops) the hand-off refuses every later post and hand-over, counts it in
  *   [refusedPosts] and logs it, so a late cycle of a driver that outlived its run is dropped.
  *
+ * - **Emergency cycle** (Issue #1639 review, traffic-simulation-expert ruling; #1484 convention). An emergency a V2
+ *   tool posts carries its own cycle's id and stamps: the dispatcher thread names the cycle's observed tick O
+ *   ([beginCycle]) before the planner runs, and the cycle's first emergency post reserves the next cycle id
+ *   ([claimEmergencyCycle]). [handOverCycle] gives the cycle's batch that reserved id, or mints one when none was
+ *   reserved; every hand-over and [discardCycle] ends the cycle, so a reserved id is never used twice.
+ *
  * A [DispatchDecision.NoAction] is not an action and is not handed over; a cycle with nothing else hands nothing
  * over. Every decision gets a fresh [CommandId] and the tick index [tickIndexSource] gives at post time, so its
  * outcome is attributed exactly as the old `ActuatorCommandQueue` path attributed it.
@@ -100,6 +108,12 @@ class RoutingHandOff(
 	private val endedRun = EndedRunRefusals("routing hand-off")
 	private val commandIds = AtomicLong(0L)
 	private val cycleIds = AtomicLong(0L)
+
+	/** O of the cycle in progress ([beginCycle]); `null` between cycles. Under [lock]. */
+	private var cycleObservedTick: Long? = null
+
+	/** The id an emergency post of the cycle in progress reserved ([claimEmergencyCycle]), or `null`. Under [lock]. */
+	private var reservedCycleId: Long? = null
 
 	override val isRunEnded: Boolean get() = endedRun.ended
 
@@ -178,6 +192,34 @@ class RoutingHandOff(
 	}
 
 	/**
+	 * Dispatcher thread, before the planner runs (Issue #1639 review): the cycle in progress observed tick
+	 * [observedTick] (O), the tick it later hands over with ([handOverCycle]).
+	 */
+	fun beginCycle(observedTick: Long) {
+		synchronized(lock) { cycleObservedTick = observedTick }
+	}
+
+	/**
+	 * The cycle of an emergency a V2 tool posts during the cycle in progress (Issue #1639 review; ADR part 1 §4): the
+	 * cycle's id, reserved by its first emergency post ([claimCycleId]), and the cycle's O as both O and N, because a
+	 * tool post belongs to the cycle that observed O. `null` when no cycle is in progress ([beginCycle] not called).
+	 */
+	fun claimEmergencyCycle(): EmergencyCycle? =
+		synchronized(lock) {
+			val observed = cycleObservedTick ?: return null
+			EmergencyCycle(claimCycleId(), observed, observed)
+		}
+
+	/**
+	 * The id of the cycle in progress, reserved on the first call of the cycle (Issue #1639 review): the batch
+	 * [handOverCycle] hands over carries it, so an emergency of the cycle and its routed commands share one id.
+	 */
+	fun claimCycleId(): Long =
+		synchronized(lock) {
+			reservedCycleId ?: cycleIds.incrementAndGet().also { reservedCycleId = it }
+		}
+
+	/**
 	 * Hands the cycle over: the collected decisions, then [decisions] (the cycle's returned batch, by [author] for
 	 * [reason]), observed at [observedTick]. Returns the batch, or `null` when the cycle has no action or the run
 	 * has ended (the post is then refused, counted and logged).
@@ -188,8 +230,12 @@ class RoutingHandOff(
 		author: ActionAuthor,
 		reason: String
 	): HighLevelCycleBatch? {
-		if (!postAll(decisions, author, reason)) return null
+		val posted = postAll(decisions, author, reason)
 		return synchronized(lock) {
+			// Issue #1639 review: the hand-over ends the cycle; its reserved id is used here or never.
+			val reserved = reservedCycleId
+			endCycle()
+			if (!posted) return@synchronized null
 			val entries =
 				collected.toList().also { collected.clear() }.filterNot {
 					it.decision is DispatchDecision.NoAction || it.command is HighLevelCommand.NoOp
@@ -202,14 +248,24 @@ class RoutingHandOff(
 				// posts' refusals and this hand-over's early return on a refused post handle; the drop of an in-flight
 				// cycle here is the discard-cycle contract, never counted.
 				endedRun.ended -> null.also { endedRun.refuse(entries.size, author) }
-				else -> HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { inbox.put(it) }
+				else ->
+					HighLevelCycleBatch(reserved ?: cycleIds.incrementAndGet(), observedTick, entries).also { inbox.put(it) }
 			}
 		}
 	}
 
 	/** Drops the collected decisions of a cycle that is discarded (the run stopped while it was in flight). */
 	fun discardCycle() {
-		synchronized(lock) { collected.clear() }
+		synchronized(lock) {
+			collected.clear()
+			endCycle()
+		}
+	}
+
+	/** Ends the cycle in progress: its O and its reserved id are forgotten. Under [lock]. */
+	private fun endCycle() {
+		cycleObservedTick = null
+		reservedCycleId = null
 	}
 
 	/** The number of batches of the current run handed over and not yet taken; a hint only. */

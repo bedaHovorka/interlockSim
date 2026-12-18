@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
@@ -93,6 +94,15 @@ class SinkHolder(
 	 */
 	@Volatile
 	var commandSink: (HighLevelCommand) -> Boolean = { true }
+
+	/**
+	 * The cycle an emergency a V2 tool posts belongs to (Issue #1639 review; ADR part 1 §4): the LLM arm's hand-off
+	 * ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff.claimEmergencyCycle]), installed by
+	 * `KoogAgentFactory` next to [commandSink]. `null` with no hand-off or no cycle in progress; the tool then stamps
+	 * the snapshot it read.
+	 */
+	@Volatile
+	var emergencyCycleSource: () -> EmergencyCycle? = { null }
 
 	/** V2 commands emitted this cycle, in emission order (Issue #1588); cleared by [resetCycleEmissionCount]. */
 	private val commandsThisCycle = CopyOnWriteArrayList<HighLevelCommand>()

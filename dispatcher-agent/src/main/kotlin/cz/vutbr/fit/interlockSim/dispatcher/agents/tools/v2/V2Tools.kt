@@ -192,7 +192,11 @@ class CancelRouteByIdTool(
 		val poster =
 			inputs.emergencyPoster()
 				?: return refused(Denial.Plain(DenialCode.DROPPED_INVALID, "no emergency channel on this arm"))
-		val cycle = EmergencyCycle(cycleId = snapshot.tick, observedTick = snapshot.tick, snapshotTick = snapshot.tick)
+		// Issue #1639 review (traffic-simulation-expert ruling): the post carries its own cycle's id, with the cycle's
+		// O as both O and N; only an arm with no hand-off cycle stamps the snapshot the tool read.
+		val cycle =
+			sinkHolder.emergencyCycleSource()
+				?: EmergencyCycle(cycleId = snapshot.tick, observedTick = snapshot.tick, snapshotTick = snapshot.tick)
 		if (!poster.post(LowLevelCommand.EmergencyCancel(route, ActionAuthor.LLM, 0L), cycle)) {
 			return refused(Denial.Plain(DenialCode.DROPPED_INVALID, "dropped by the dispatcher mode"))
 		}

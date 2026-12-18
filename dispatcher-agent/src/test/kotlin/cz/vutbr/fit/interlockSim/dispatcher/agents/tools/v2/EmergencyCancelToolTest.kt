@@ -13,6 +13,8 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isGreaterThan
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.EmergencyChannel
@@ -24,6 +26,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.dispatcher.EmergencyPoster
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteReading
@@ -38,9 +41,13 @@ import org.junit.jupiter.api.Test
 /**
  * `cancel_route(route, emergency = true)` from the V2 tool (Issue #1639; ADR part 2 §2.6): the tool posts an
  * `EmergencyCancel` with author `LLM` to the emergency queue as soon as it runs, outside the cycle batch and the
- * per-cycle cap; the pre-check refuses only an unknown id (`NO_ROUTE_HELD`), at O and at N alike. On a route its
- * train has entered the result says that only the STOP half is carried out. Without an emergency channel, or under
- * MANUAL, nothing is posted.
+ * per-cycle cap; the pre-check on the snapshot the tool reads refuses only an unknown id (`NO_ROUTE_HELD`). On a
+ * route its train has entered the result says that only the STOP half is carried out. Without an emergency channel,
+ * or under MANUAL, nothing is posted.
+ *
+ * On the LLM arm the post carries its own cycle (traffic-simulation-expert ruling on the #1639 review): the id of the
+ * batch the cycle hands over, and the cycle's O as both O and N, from the [RoutingHandOff] `KoogAgentFactory`
+ * installs as [SinkHolder.emergencyCycleSource].
  */
 class EmergencyCancelToolTest : DispatcherKoinTestBase() {
 	private val queue = EmergencyCommandQueue { TICK }
@@ -78,7 +85,7 @@ class EmergencyCancelToolTest : DispatcherKoinTestBase() {
 		).drainAt(TICK + 1)
 
 	@Test
-	fun `an emergency cancel posts at once with author LLM and the cycle of its snapshot, not into the batch`() {
+	fun `with no hand-off cycle an emergency cancel posts at once with the cycle of its snapshot, not into the batch`() {
 		assertThat(cancel("R1")).isEqualTo(ToolResult.Success(EMERGENCY_POSTED))
 
 		val commit = posted().single()
@@ -138,7 +145,47 @@ class EmergencyCancelToolTest : DispatcherKoinTestBase() {
 		assertThat(posted()).isEmpty()
 	}
 
+	/** A hand-off wired as `KoogAgentFactory` wires it: commands to [RoutingHandOff.postCommands], the cycle from it. */
+	private fun wiredHandOff(): RoutingHandOff =
+		RoutingHandOff().also { handOff ->
+			handOff.openRun()
+			holder.commandSink = { command -> handOff.postCommands(listOf(command), ActionAuthor.LLM) }
+			holder.emergencyCycleSource = { handOff.claimEmergencyCycle() }
+		}
+
+	@Test
+	fun `an emergency carries its cycle's batch id and the cycle's O as O and N`() {
+		val handOff = wiredHandOff()
+		handOff.beginCycle(OBSERVED)
+
+		// The tool reads the snapshot of tick 7, later than the cycle's O = 5.
+		cancel("R1")
+		runBlocking { ReleaseHoldTool(holder, V2ToolInputs(RouteTable.EMPTY, { snapshot })).execute(mapOf("train" to "T1")) }
+		val batch = checkNotNull(handOff.handOverCycle(OBSERVED, emptyList(), ActionAuthor.LLM, ""))
+
+		val commit = posted().single()
+		assertThat(Triple(commit.cycleId, commit.observedTick, commit.snapshotTick))
+			.isEqualTo(Triple(batch.cycleId, OBSERVED, OBSERVED))
+	}
+
+	@Test
+	fun `an emergency-only cycle reserves an id the next batch does not reuse`() {
+		val handOff = wiredHandOff()
+		handOff.beginCycle(OBSERVED)
+		cancel("R1")
+		assertThat(handOff.handOverCycle(OBSERVED, emptyList(), ActionAuthor.LLM, ""), name = "no routed command").isNull()
+
+		handOff.beginCycle(OBSERVED + 1)
+		runBlocking { ReleaseHoldTool(holder, V2ToolInputs(RouteTable.EMPTY, { snapshot })).execute(mapOf("train" to "T1")) }
+		val next = checkNotNull(handOff.handOverCycle(OBSERVED + 1, emptyList(), ActionAuthor.LLM, ""))
+
+		assertThat(next.cycleId, name = "the next batch").isGreaterThan(posted().single().cycleId)
+	}
+
 	private companion object {
+		/** The tick the cycle observed (O), before the tool's snapshot. */
+		const val OBSERVED = 5L
+
 		const val TICK = 7L
 	}
 }
