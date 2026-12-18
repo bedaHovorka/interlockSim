@@ -274,6 +274,9 @@ class Main {
 	 * one that does not return within the grace period gets the minimal run JSON
 	 * ([DispatcherRunSummaries.persistEngineStall]) and then [exitAction] with [ENGINE_STALLED_EXIT_CODE].
 	 *
+	 * A failed LLM run preflight (Issue #1626) starts no run and never calls [exitAction]: it returns
+	 * [RunOutcome.PREFLIGHT_FAILED], and `main` exits with that outcome's code itself.
+	 *
 	 * @param exitAction Ends the process after the minimal run JSON. `null` (in-process callers such as tests)
 	 *   abandons a spinning simulation thread instead; only `main` passes [PROCESS_EXIT], through [runExample].
 	 */
@@ -322,6 +325,7 @@ class Main {
 	/**
 	 * A failed LLM run preflight (Issue #1626): logs [verdict]'s English message, closes [context] without running it
 	 * (no run JSON: no run started) and returns [RunOutcome.PREFLIGHT_FAILED], which `main` turns into exit code 5.
+	 * It takes no exit action: nothing is left running, so `main` exits itself with the outcome's code.
 	 */
 	private fun refusePreflight(
 		context: SimulationContext,
