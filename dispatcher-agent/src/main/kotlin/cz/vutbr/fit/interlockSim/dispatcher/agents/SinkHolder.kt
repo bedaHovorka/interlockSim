@@ -92,7 +92,7 @@ class SinkHolder(
 	 * for it.
 	 */
 	@Volatile
-	var commandSink: (HighLevelCommand) -> Unit = {}
+	var commandSink: (HighLevelCommand) -> Boolean = { true }
 
 	/** V2 commands emitted this cycle, in emission order (Issue #1588); cleared by [resetCycleEmissionCount]. */
 	private val commandsThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
@@ -169,22 +169,28 @@ class SinkHolder(
 	/**
 	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588). It shares the
 	 * cap and the counters with [tryEmit]: a `renew_route` counts against the cap like every other action (open
-	 * point of #1588, recommendation recorded in its PR); a [HighLevelCommand.NoOp] never does.
+	 * point of #1588, recommendation recorded in its PR); a [HighLevelCommand.NoOp] never does. A command the sink
+	 * refuses (the hand-off of an ended run) gives its cap slot back and is not recorded as emitted.
 	 *
-	 * @return `true` if the command was emitted, `false` if the per-cycle cap refused it
+	 * @return [CommandEmission.EMITTED], [CommandEmission.CAP_EXCEEDED] when the per-cycle cap refused the command,
+	 *   or [CommandEmission.NOT_HANDED_OVER] when [commandSink] refused it
 	 */
-	fun tryEmitCommand(command: HighLevelCommand): Boolean {
-		if (command !is HighLevelCommand.NoOp) {
+	fun tryEmitCommand(command: HighLevelCommand): CommandEmission {
+		val counted = command !is HighLevelCommand.NoOp
+		if (counted) {
 			while (true) {
 				val currentCount = actionCount.get()
-				if (currentCount >= maxActionsPerTick) return false
+				if (currentCount >= maxActionsPerTick) return CommandEmission.CAP_EXCEEDED
 				if (actionCount.compareAndSet(currentCount, currentCount + 1)) break
 			}
 		}
-		commandSink(command)
+		if (!commandSink(command)) {
+			if (counted) actionCount.decrementAndGet()
+			return CommandEmission.NOT_HANDED_OVER
+		}
 		emissionCount.incrementAndGet()
 		commandsThisCycle.add(command)
-		return true
+		return CommandEmission.EMITTED
 	}
 
 	/** V2 commands emitted since the last [resetCycleEmissionCount], in emission order (Issue #1588). */
@@ -206,4 +212,16 @@ class SinkHolder(
 		emittedThisCycle.clear()
 		commandsThisCycle.clear()
 	}
+}
+
+/** What became of a V2 command offered to [SinkHolder.tryEmitCommand] (Issue #1588). */
+enum class CommandEmission {
+	/** Handed to the command sink and counted this cycle. */
+	EMITTED,
+
+	/** Refused: this cycle's action cap is spent. */
+	CAP_EXCEEDED,
+
+	/** Refused by the command sink: the hand-off's run has ended, so the command goes nowhere. */
+	NOT_HANDED_OVER
 }

@@ -153,22 +153,28 @@ class RoutingHandOff(
 
 	/**
 	 * Collects [commands] for the cycle in progress, by [author] for [reason] (Issue #1588): the V2 tools' path.
-	 * A [HighLevelCommand.NoOp] is not an action and is not collected.
+	 * A [HighLevelCommand.NoOp] is not an action and is not collected. Like [postAll], accepted until the run has
+	 * ended, then refused (`false`), counted and logged.
 	 */
 	fun postCommands(
 		commands: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String = ""
-	) {
+	): Boolean {
 		val actions = commands.filterNot { it is HighLevelCommand.NoOp }
-		if (actions.isEmpty()) return
+		if (actions.isEmpty()) return true
 		val tickIndex = tickIndexSource()
 		synchronized(lock) {
+			if (endedRun.ended) {
+				endedRun.refuse(actions.size, author)
+				return false
+			}
 			for (command in actions) {
 				val id = CommandId(commandIds.incrementAndGet())
 				collected += RoutedDecision(command, CommandCorrelationMap.CommandAndTick(id, tickIndex, author, reason))
 			}
 		}
+		return true
 	}
 
 	/**
@@ -191,10 +197,10 @@ class RoutingHandOff(
 			when {
 				entries.isEmpty() -> null
 				// Unreachable belt-and-braces: under the lock invariant an ended run's collected is empty (endRun sets
-				// ended and clears collected under this lock, postAll refuses and counts once ended), so non-empty
-				// entries implies not ended. The refusal counter counts arrivals after the end, which postAll's
-				// refusal and this hand-over's early return on a refused post handle; the drop of an in-flight cycle
-				// here is the discard-cycle contract, never counted.
+				// ended and clears collected under this lock; postAll and postCommands refuse and count once ended), so
+				// non-empty entries implies not ended. The refusal counter counts arrivals after the end, which the two
+				// posts' refusals and this hand-over's early return on a refused post handle; the drop of an in-flight
+				// cycle here is the discard-cycle contract, never counted.
 				endedRun.ended -> null.also { endedRun.refuse(entries.size, author) }
 				else -> HighLevelCycleBatch(cycleIds.incrementAndGet(), observedTick, entries).also { inbox.put(it) }
 			}

@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandEmission
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
@@ -58,15 +59,18 @@ internal suspend fun preCheckAndEmit(
 		return refused(refusal.denial)
 	}
 	cutReplyToolRefusal()?.let { return it }
-	if (!sinkHolder.tryEmitCommand(command)) {
-		val denial =
-			Denial.Plain(
-				DenialCode.ACTION_LIMIT_EXCEEDED,
-				"this tick's budget of ${sinkHolder.maxActionsPerTick} actions is spent; end your turn"
+	return when (sinkHolder.tryEmitCommand(command)) {
+		CommandEmission.EMITTED -> ToolResult.Success(ACCEPTED)
+		CommandEmission.CAP_EXCEEDED ->
+			refused(
+				Denial.Plain(
+					DenialCode.ACTION_LIMIT_EXCEEDED,
+					"this tick's budget of ${sinkHolder.maxActionsPerTick} actions is spent; end your turn"
+				)
 			)
-		return refused(denial)
+		// Not the model's error, so no coded refusal: the run has ended and nothing more is carried out.
+		CommandEmission.NOT_HANDED_OVER -> ToolResult.Error(NOT_HANDED_OVER)
 	}
-	return ToolResult.Success(ACCEPTED)
 }
 
 /**
@@ -74,6 +78,9 @@ internal suspend fun preCheckAndEmit(
  * answers it; the outcome line of the next cycle message names the call with the model's own arguments.
  */
 internal const val ACCEPTED: String = "accepted; its outcome comes in the next cycle message."
+
+/** The result of a V2 call the hand-off refused because its run has ended (Issue #1588). */
+internal const val NOT_HANDED_OVER: String = "not carried out: the run has ended; end your turn."
 
 private fun refused(denial: Denial): ToolResult.Error =
 	ToolResult.Error(

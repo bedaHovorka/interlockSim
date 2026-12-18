@@ -655,7 +655,10 @@ class KoogAgentFactory(
 			// Issue #1588: a V2 tool's command goes to the hand-off as it is, with author LLM. A V2 factory has a
 			// RoutingHandOff ([checkWiring], called at wiring and again at the start of this function).
 			val commandPoster = emissionPoster as? RoutingHandOff
-			sinkHolder.commandSink = { command -> commandPoster?.postCommands(listOf(command), ActionAuthor.LLM) }
+			// A refused post (the run has ended) reaches the tool, which then reports the command as not carried out.
+			sinkHolder.commandSink = { command ->
+				commandPoster?.postCommands(listOf(command), ActionAuthor.LLM) ?: false
+			}
 
 			// Assemble the four-tool actuator surface for this context. Both ports are passed through so
 			// the actuator tools can pre-validate train ids in-turn: perceptionPort supplies the active
