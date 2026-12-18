@@ -10,6 +10,4 @@
 package cz.vutbr.fit.interlockSim.context
 
 /** The JVM reports through the log event of [logErrorStop] alone: Logback has it, and the FATAL capture counts it. */
-internal actual fun reportErrorStop(error: Throwable) {
-	// Nothing beside the log event.
-}
+internal actual fun errorStopSink(): ((String) -> Unit)? = null

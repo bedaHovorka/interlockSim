@@ -16,10 +16,11 @@ import platform.posix.fputs
 import platform.posix.stderr
 
 /**
- * Native prints the stack trace to stderr whatever the log level: `:fast-sim` runs with logging off unless
+ * Native writes the stack trace to stderr whatever the log level: `:fast-sim` runs with logging off unless
  * `--debug`, and an `errorStop` diagnostic must not vanish with it (Issue #1625 review).
  */
-internal actual fun reportErrorStop(error: Throwable) {
-	fputs(error.stackTraceToString(), stderr)
-	fflush(stderr)
-}
+internal actual fun errorStopSink(): ((String) -> Unit)? =
+	{ text ->
+		fputs(text, stderr)
+		fflush(stderr)
+	}

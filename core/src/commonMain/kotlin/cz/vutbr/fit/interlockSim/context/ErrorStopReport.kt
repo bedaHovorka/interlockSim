@@ -15,16 +15,16 @@ private val logger = KotlinLogging.logger {}
 
 /**
  * Reports the error that [DefaultSimulationContext.errorStop] stops a run with (Issue #1625 review): logs it, so the
- * JVM run's FATAL capture counts the event, and hands it to [reportErrorStop], so a run whose logging is off still
- * shows the diagnostic.
+ * JVM run's FATAL capture counts the event, and writes its stack trace to the platform's [errorStopSink], so a run
+ * whose logging is off still shows the diagnostic.
  */
 internal fun logErrorStop(error: Throwable) {
 	logger.error(error) { "The run is stopped by an error: $error" }
-	reportErrorStop(error)
+	errorStopSink()?.invoke(error.stackTraceToString())
 }
 
 /**
- * The platform's own report of an `errorStop` error, beside the log event of [logErrorStop]: nothing on the JVM, where
- * Logback has the event; the stack trace on stderr on native, where `:fast-sim` turns logging off unless `--debug`.
+ * The platform's own sink for an `errorStop` stack trace, beside the log event of [logErrorStop]: `null` on the JVM,
+ * where Logback has the event; stderr on native, where `:fast-sim` turns logging off unless `--debug`.
  */
-internal expect fun reportErrorStop(error: Throwable)
+internal expect fun errorStopSink(): ((String) -> Unit)?
