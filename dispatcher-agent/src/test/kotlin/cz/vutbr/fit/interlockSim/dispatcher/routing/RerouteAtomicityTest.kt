@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
+import cz.vutbr.fit.interlockSim.dispatcher.changedBy
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RoutePrecondition
@@ -118,5 +119,41 @@ class RerouteAtomicityTest {
 		assertThat(outcome.stillChanged).containsExactly("route R1 released", "route A -> C of train T1 set")
 		assertThat(CommandOutcomeText.ofParent(outcome))
 			.isEqualTo("applied — route R1 released; route A -> C of train T1 set.")
+	}
+
+	@Test
+	fun `a reroute whose release took a chain names every released route`() {
+		val actuator =
+			mockk<NetworkActuatorPort>(relaxed = true) {
+				every { releaseRouteById("R1") } returns
+					RouteRelease(
+						anyReleased = true,
+						deferredBlockIds = emptyList(),
+						chainRouteIds = listOf("R1", "R2", "R3")
+					)
+				every { requestRoute("T1", "A", "C", any()) } returns RouteRequestResult.Reserved("T1", 1)
+			}
+		val applier = fixture.routedApplier(actuator, outcomeSink = channel)
+		val parent =
+			RoutedDecision(reroute, CommandCorrelationMap.CommandAndTick(CommandId(1L), 0L, ActionAuthor.LLM, ""))
+		fixture.post(LowLevelCommand.ReleaseRoute("R1", ActionAuthor.LLM, 0L) to parent, setHalf() to parent)
+
+		fixture.drain(applier)
+
+		val outcome = channel.drainSince(0L).filterIsInstance<AppliedOutcome.ParentOutcome>().single()
+		assertThat(outcome.stillChanged).containsExactly("routes R1, R2, R3 released", "route A -> C of train T1 set")
+	}
+
+	@Test
+	fun `a release chain longer than three names its first and last route and the count`() {
+		val release =
+			RouteRelease(
+				anyReleased = true,
+				deferredBlockIds = emptyList(),
+				chainRouteIds = listOf("R1", "R2", "R3", "R4", "R5")
+			)
+
+		assertThat(changedBy(LowLevelCommand.ReleaseRoute("R1", ActionAuthor.LLM, 0L), CommitResult.RouteReleased(release)))
+			.isEqualTo("routes R1 to R5 (5) released")
 	}
 }

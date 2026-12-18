@@ -144,12 +144,27 @@ private fun released(
 	if (!release.changedState) return null
 	val what =
 		when (command) {
-			is LowLevelCommand.ReleaseRoute -> "route ${command.routeId} released"
+			is LowLevelCommand.ReleaseRoute -> releasedRoutes(release.chainRouteIds.ifEmpty { listOf(command.routeId) })
 			is LowLevelCommand.ReleaseTrainRoutes -> "routes of train ${command.train} released"
 			else -> "${command::class.simpleName} released"
 		}
 	return if (release.deferred) "$what, blocks ${release.deferredBlockIds.joinToString(", ")} kept" else what
 }
+
+/** At most this many released route ids are named one by one; a longer chain names its ends and its count. */
+private const val NAMED_CHAIN_IDS = 3
+
+/**
+ * The released routes of a release by id: every route of its chain (ADR part 2 §2.4, Issue #1639), the given route
+ * first; a chain longer than [NAMED_CHAIN_IDS] names its first and last route and the count, within the token cap of
+ * a result line (ADR part 2 §2.3).
+ */
+private fun releasedRoutes(ids: List<String>): String =
+	when {
+		ids.size == 1 -> "route ${ids.single()} released"
+		ids.size <= NAMED_CHAIN_IDS -> "routes ${ids.joinToString(", ")} released"
+		else -> "routes ${ids.first()} to ${ids.last()} (${ids.size}) released"
+	}
 
 private fun routeSet(command: LowLevelCommand): String =
 	when (command) {

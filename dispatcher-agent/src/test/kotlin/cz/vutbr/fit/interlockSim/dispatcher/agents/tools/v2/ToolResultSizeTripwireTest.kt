@@ -215,7 +215,8 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 	 * ([PreconditionChangedText], every tail on every Praha section, switch, route key and signal), the replacement
 	 * of a reroute the real [LowLevelDrain] does not carry out, the `release_hold` refusal of the hold port and a
 	 * reroute parent whose release kept the longest Praha route in the approach lock. Each is measured as the line
-	 * the model reads: the worst-case call header, the body, and for a reroute the released route.
+	 * the model reads: the worst-case call header, the body, and for a reroute the released routes (a chain of three,
+	 * the longest one named id by id).
 	 */
 	@Test
 	fun `every drain-time V2 refusal and parent line stays within its cap`() {
@@ -258,7 +259,13 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 			checkNotNull(
 				changedBy(
 					LowLevelCommand.ReleaseRoute(ROUTE, ActionAuthor.LLM, 0L),
-					CommitResult.RouteReleased(RouteRelease(anyReleased = true, longestRoute.sectionIds))
+					CommitResult.RouteReleased(
+						RouteRelease(
+							anyReleased = true,
+							longestRoute.sectionIds,
+							chainRouteIds = listOf(ROUTE, EXITED_ROUTE, ENTERED_ROUTE)
+						)
+					)
 				)
 			)
 		val routeSet =
