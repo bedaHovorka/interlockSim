@@ -105,7 +105,9 @@ class RoutingThread(
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
-		private const val THREAD_NAME = "dispatcher-routing"
+
+		/** The name of the routing thread, which a test waits on to see it end. */
+		const val THREAD_NAME = "dispatcher-routing"
 
 		/** How long [close] waits for the thread to end after interrupting it. */
 		const val CLOSE_WAIT_MILLIS: Long = 5_000L

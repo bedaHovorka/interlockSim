@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
@@ -56,7 +57,8 @@ class RuleBasedArmEmitsOnlyV1DecisionKindsTest : KoinTestBase() {
 			createExampleContext(get<ExampleRegistry>(), get<SimulationContextFactory>(), factoryMethod, exampleName, "600")
 		val loop = context.mainProcess as ShuntingLoop
 
-		context.run()
+		// Issue #1585: the lock-stepped console arm needs its dispatcher runtime started around the run.
+		context.runWithItsDispatcher()
 
 		assertThat(loop.getTrainsExited(), name = "trains exited").isGreaterThan(0)
 		val recorder = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>()) { "no run recorder" }

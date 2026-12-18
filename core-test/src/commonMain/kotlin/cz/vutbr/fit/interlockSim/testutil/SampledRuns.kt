@@ -43,10 +43,13 @@ import cz.vutbr.fit.interlockSim.sim.events.BlockEventListener
  * @param context the context to run; must already have its main process set
  * @param reportTypes the report types that trigger a frame; every other report is ignored
  * @param onFrame called once per accepted report event and once per block event
+ * @param run how the context is run; a wired example passes its host bracket, which starts the context's
+ *   dispatcher runtime around `run()` (Issue #1585)
  */
 fun runSampled(
 	context: SimulationContext,
 	reportTypes: Set<ReportType> = setOf(ReportType.TRAIN_EVENTS),
+	run: (SimulationContext) -> Unit = { it.run() },
 	onFrame: (message: String?) -> Unit
 ) {
 	val acceptedNames = reportTypes.map { it.name }.toSet()
@@ -65,7 +68,7 @@ fun runSampled(
 	context.addPropertyChangeListener(reportListener)
 	context.addBlockEventListener(blockListener)
 	try {
-		context.run()
+		run(context)
 	} finally {
 		context.removePropertyChangeListener(reportListener)
 		context.removeBlockEventListener(blockListener)

@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.PlanningSnapshotLiveComparator
+import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -66,7 +67,7 @@ class ContentionReadingLiveEqualityTest : KoinTestBase() {
 		val comparator = PlanningSnapshotLiveComparator(ctx, loop)
 		loop.controlStepListener = comparator.wrap(dispatcherStep)
 
-		ctx.run()
+		ctx.runWithItsDispatcher()
 
 		assertThat(comparator.mismatches, name = "snapshot vs live mismatches").isEmpty()
 		assertThat(comparator.comparedTicks, name = "compared ticks").isGreaterThan(0)

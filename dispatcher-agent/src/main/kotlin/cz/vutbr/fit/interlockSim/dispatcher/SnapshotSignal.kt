@@ -73,8 +73,8 @@ import java.util.concurrent.atomic.AtomicLong
  * `iteration()` entirely the moment the simulation ends — its `interLoopSleep` sets
  * `isSimActive() == false` and simply never runs another iteration — so whatever hook
  * [signal] is wired into (`controlStepListener` in production; see the protocol above)
- * is never called again. [AgentLoopDriver]'s run loop is `while (isSimActive()) { runCycle() }`
- * (see [cz.vutbr.fit.interlockSim.sim.ShuntingLoop.agentDriverAction]); if [await] were
+ * is never called again. [AgentLoopDriver]'s run loop is `while (isActive()) { runCycle() }`
+ * ([AgentDriverLoop] on the context's [DispatcherRuntime]); if [await] were
  * an unconditional block, a driver thread that re-entered [AgentLoopDriver.runCycle]
  * for one last time in the (very narrow but real) window between the last real signal
  * being consumed and `isSimActive()` flipping to `false` would then wait on a signal
@@ -109,8 +109,7 @@ interface SnapshotSignal {
 	 *
 	 * Blocks the calling thread until [signal] is called, then returns `true` so the
 	 * driver can read the freshly published snapshot. The driver runs on its own
-	 * dedicated thread (started via
-	 * [cz.vutbr.fit.interlockSim.sim.ShuntingLoop.agentDriverAction]), so blocking here
+	 * dedicated thread (started by the context's [DispatcherRuntime]), so blocking here
 	 * is intentional and never stalls the kDisco kernel thread.
 	 *
 	 * Returns `false` if no signal arrived within an implementation-defined bounded

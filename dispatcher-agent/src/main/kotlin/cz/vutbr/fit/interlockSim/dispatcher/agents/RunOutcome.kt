@@ -69,8 +69,8 @@ enum class FailureReason {
  * - [Failed] — an unrecoverable failure occurred (see [FailureReason]).
  *
  * The outcome is updated by [TerminalFallbackGuard] inside [DispatchTickLoop.runTick];
- * callers of the loop (e.g. the `agentDriverAction` in
- * [cz.vutbr.fit.interlockSim.sim.ShuntingLoop]) may inspect it after each tick to decide
+ * callers of the loop (e.g. a driver action run by a [cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime])
+ * may inspect it after each tick to decide
  * whether to continue.
  *
  * ## C7 gate protection
