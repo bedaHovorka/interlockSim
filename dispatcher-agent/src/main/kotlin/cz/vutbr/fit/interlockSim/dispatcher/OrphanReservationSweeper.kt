@@ -291,17 +291,34 @@ class OrphanReservationSweeper(
 		if (refusalLogged.add(owner)) logger.info(message) else logger.debug(message)
 	}
 
+	/**
+	 * R38 (Issue #1584): a release counts in [phantomReleaseCount] or [staleReleaseCount] only when it released
+	 * something and was not refused; a typed refusal (`RELEASE_REFUSED`) reports its kept route as deferred, which
+	 * alone would read as released.
+	 */
+	private fun RouteRelease.countsAsRelease(): Boolean = anyReleased && refused == null
+
 	private fun heldSignature(blocks: List<BlockOccupancyReading>) =
 		blocks
 			.map {
 				it.blockId to it.state
 			}.sortedBy { it.first }
 
-	/** Routes cancelled because their owner matched no known train. */
+	/**
+	 * Routes cancelled because their owner matched no known train.
+	 *
+	 * R38 (ruling of the traffic-simulation-expert, 2026-12-12, Issue #1584): counts released routes only, a release
+	 * with `RouteRelease.anyReleased` and no `RouteRelease.refused` denial. A refused release changes no state, so it
+	 * counts in neither release counter nor in any act counter.
+	 */
 	var phantomReleaseCount: Int = 0
 		private set
 
-	/** Routes cancelled because they were held un-travelled past [staleAfterSimSeconds]. */
+	/**
+	 * Routes cancelled because they were held un-travelled past [staleAfterSimSeconds]. Counted like
+	 * [phantomReleaseCount] (R38): a refused release is not counted and emits no STALE
+	 * [RunAccountingEvent.SweeperReleased].
+	 */
 	var staleReleaseCount: Int = 0
 		private set
 
@@ -320,7 +337,7 @@ class OrphanReservationSweeper(
 	 * Acts of the phantom branch (row C6 of the #1475 counted automatics, author `ORPHAN_SWEEP`, Issue
 	 * #1476): counted once per episode, on its first release call that changed railway state (a freed
 	 * block or a signal set to STOP, `RouteRelease.changedState`; a refused release changes
-	 * nothing). Unlike [phantomReleaseCount], a
+	 * nothing, so under R38 it is no act either). Unlike [phantomReleaseCount], a
 	 * deferred release retried on the next sweep is not counted again. An episode ends when its release
 	 * completes or its owner holds nothing any more.
 	 */
@@ -435,7 +452,7 @@ class OrphanReservationSweeper(
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
 		noteRefusal(owner, blocks, simTime, release)
-		if (release.anyReleased) {
+		if (release.countsAsRelease()) {
 			phantomReleaseCount++
 		}
 		countAct(SweepBranch.PHANTOM, owner, release.changedState, completed = !release.deferred)
@@ -485,7 +502,7 @@ class OrphanReservationSweeper(
 		val release = actuatorPort.releaseRouteDetailed(owner)
 		noteRefusal(owner, blocks, simTime, release)
 		countAct(SweepBranch.STALE, owner, release.changedState, completed = !release.deferred)
-		if (release.anyReleased) {
+		if (release.countsAsRelease()) {
 			staleReleaseCount++
 			// Issue #1304: the same release for the metrics' run-end accounting; record only.
 			emitRunAccountingEvent(RunAccountingEvent.SweeperReleased(owner, SweeperReleaseKind.STALE, simTime))
