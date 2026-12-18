@@ -249,6 +249,21 @@ object TestFixtures {
 			}
 		}
 
+	/**
+	 * Loads `cerveny_ujezd.xml` into a fresh [DefaultSimulationContext] **without Koin**: the
+	 * [newShuntingSimulationContext] chain on the Červený Újezd station (Issue #1584, the SP6 scripted proof).
+	 * The caller owns the returned context and must close it.
+	 */
+	fun newCervenyUjezdSimulationContext(
+		xmlContextFactory: JvmEditingContextFactory = XMLContextFactory(),
+		processFactory: SimulationProcessFactory = DefaultSimulationProcessFactory()
+	): DefaultSimulationContext =
+		loadCervenyUjezdXml().use { xmlStream ->
+			Util.assertInstanceOf<EditingContext>(xmlContextFactory.createContext(xmlStream)).use { editingContext ->
+				DefaultSimulationContext.fromEditingContext(editingContext, processFactory)
+			}
+		}
+
 	private fun mainResource(name: String): InputStream =
 		Resources.read("cz/vutbr/fit/interlockSim/resource/$name").byteInputStream()
 
