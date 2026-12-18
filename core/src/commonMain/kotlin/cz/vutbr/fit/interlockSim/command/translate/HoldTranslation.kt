@@ -26,6 +26,8 @@ import cz.vutbr.fit.interlockSim.ports.passes
  * section with a live route of `for_train`, or with a route-table route of `for_train`, from where it may
  * start next, that passes `clear_of`. The refusal names that route of `train`; the way out is to cancel it.
  *
+ * `clear_of` names a signal, switch or exit (ADR part 2 §2.3); a station track is refused `UNKNOWN_ENDPOINT`.
+ *
  * The far-side rule (owner ruling 2026-11-28, #1483): a hold whose `for_train` X will never pass `clear_of` P is
  * refused `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN`, at O and at N alike
  * ([cz.vutbr.fit.interlockSim.ports.forTrainWillPass]). The port refuses the same
@@ -51,6 +53,8 @@ internal object HoldTranslation {
 			!view.isKnown(forTrain) -> Denial.Plain(DenialCode.UNKNOWN_TRAIN, "for_train: $NOT_IN_RUN")
 			!view.isKnownName(command.clearOf) ->
 				Denial.Plain(DenialCode.UNKNOWN_ENDPOINT, "clear_of names no signal or track")
+			isStationTrackOnly(view, command.clearOf) ->
+				Denial.Plain(DenialCode.UNKNOWN_ENDPOINT, "clear_of takes a signal, switch or exit")
 			!clearOfAhead(view.snapshot, view.routeTable, forTrain, command.clearOf) ->
 				Denial.Plain(
 					DenialCode.CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN,
@@ -58,6 +62,23 @@ internal object HoldTranslation {
 				)
 			else -> conflictOf(view, command)
 		}
+	}
+
+	/**
+	 * Whether [name] is a station track and no signal, switch or exit: ADR part 2 §2.3 (the `hold_train` row) lets
+	 * `clear_of` name a signal, switch or InOut only. A station track is no point the give-way release latches on
+	 * (Issue #1639 review), so a hold for it would never end by itself.
+	 */
+	private fun isStationTrackOnly(
+		view: PlanningView,
+		name: String
+	): Boolean {
+		val entries = view.elementaryEntries()
+		val endpoints = view.routeTable.routes.keys
+		return entries.any { it.stationTrackName == name } &&
+			!view.isInOut(name) &&
+			endpoints.none { it.fromName == name || it.toName == name } &&
+			entries.none { entry -> name in entry.signalNames || entry.switchSettings.any { it.switchName == name } }
 	}
 
 	private fun conflictOf(

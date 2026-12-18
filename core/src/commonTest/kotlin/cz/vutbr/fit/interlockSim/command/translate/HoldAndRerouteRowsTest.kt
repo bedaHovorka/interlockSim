@@ -84,6 +84,22 @@ class HoldAndRerouteRowsTest {
 		)
 
 	@Test
+	fun `hold_train with a station track as clear_of is refused UNKNOWN_ENDPOINT`() =
+		assertRow(
+			HighLevelCommand.HoldTrain("T2", "T1", "k3"),
+			DenialCode.UNKNOWN_ENDPOINT,
+			"clear_of takes a signal, switch or exit"
+		)
+
+	@Test
+	fun `hold_train with a signal on the way of for_train as clear_of passes the pre-check`() {
+		val hold = HighLevelCommand.HoldTrain("T1", "T2", "S2")
+
+		assertThat(CommandTranslator.preCheck(TranslatorFixtures.snapshot(tick = O), TranslatorFixtures.routeTable, hold))
+			.isNull()
+	}
+
+	@Test
 	fun `reroute of an unknown train is refused UNKNOWN_TRAIN`() =
 		assertRow(HighLevelCommand.Reroute("T9", "S2"), DenialCode.UNKNOWN_TRAIN, NOT_IN_RUN)
 

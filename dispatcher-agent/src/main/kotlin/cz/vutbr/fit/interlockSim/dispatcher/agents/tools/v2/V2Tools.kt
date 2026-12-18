@@ -234,7 +234,7 @@ class HoldTrainTool(
 			DomainToolParameter("for_train", "The train that goes first", DomainToolParameterType.String),
 			DomainToolParameter(
 				"clear_of",
-				"The signal or station track the other train must pass before the hold ends",
+				"The signal, switch or exit the other train must pass before the hold ends",
 				DomainToolParameterType.String
 			)
 		)
