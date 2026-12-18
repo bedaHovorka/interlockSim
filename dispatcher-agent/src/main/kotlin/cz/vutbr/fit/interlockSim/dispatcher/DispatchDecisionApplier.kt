@@ -854,7 +854,9 @@ class DispatchDecisionApplier(
 		return try {
 			// Issue #1639 review: a part that reached the kernel is counted like a single set_route.
 			commandExecutor.execute(command, snapshotTick, drainTick).also {
-				if (command is LowLevelCommand.SetRoute) countRouteRequest(command.train, it)
+				if (command is LowLevelCommand.SetRoute && parent.command.countsItsRouteParts()) {
+					countRouteRequest(command.train, it)
+				}
 			}
 		} catch (e: IllegalArgumentException) {
 			logger.warn(e) { "executePart: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
@@ -1138,13 +1140,8 @@ class DispatchDecisionApplier(
 			is HighLevelCommand.RenewRoute,
 			is HighLevelCommand.HoldTrain,
 			is HighLevelCommand.ReleaseHold -> {
+				// [commit] counts each set part that reached the kernel ([countSetRoutes]).
 				val result = commit(command, correlation)
-				// An inline reroute commits its set part last; a part not carried out counts neither (Issue #1639).
-				when (command) {
-					is HighLevelCommand.SetRoute -> countRouteRequest(command.train, result)
-					is HighLevelCommand.Reroute -> countRouteRequest(command.train, result)
-					else -> Unit
-				}
 				val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
 				refusedAtTranslation = false
 				ApplyResult(true, denialOf(result), refusedAt)
@@ -1232,13 +1229,15 @@ class DispatchDecisionApplier(
 		command: HighLevelCommand,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): CommitResult {
-		routedInFlight?.let { return executeInFlight(it) }
+		val countsRouteParts = command.countsItsRouteParts()
+		routedInFlight?.let { return executeInFlight(it, countsRouteParts) }
 		val planning = snapshotSource()
 		val cycle = pipeline.run(planning, listOf(command), correlation?.author, cycleId = correlation?.tickIndex ?: 0L)
 		cycle.refusals.firstOrNull()?.let {
 			refusedAtTranslation = true
 			return CommitResult.Refused(it.denial)
 		}
+		if (countsRouteParts) countSetRoutes(cycle.commits)
 		return cycle.commits.lastOrNull()?.result
 			?: CommitResult.Refused(
 				Denial.Plain(DenialCode.DROPPED_INVALID, "${command::class.simpleName} translated to no command")
@@ -1246,10 +1245,27 @@ class DispatchDecisionApplier(
 	}
 
 	/** Carries out the routed command [inFlight] through the one fail-closed executor (Issue #1481). */
-	private fun executeInFlight(inFlight: RoutedInFlight): CommitResult {
+	private fun executeInFlight(
+		inFlight: RoutedInFlight,
+		countsRouteParts: Boolean = false
+	): CommitResult {
 		check(inFlight.result == null) { "A routed command reached its port twice" }
 		return commandExecutor.execute(inFlight.command, inFlight.snapshotTick, inFlight.drainTick).also {
 			inFlight.result = it
+			if (countsRouteParts) {
+				(inFlight.command as? LowLevelCommand.SetRoute)?.let { route -> countRouteRequest(route.train, it) }
+			}
+		}
+	}
+
+	/**
+	 * Counts every V2 `SetRoute` part of an inline cycle's [commits] that reached the kernel (Issue #1639 review: one
+	 * LLM command per tool call, the kernel figures per part): a reroute's set part, and each route of a set_route
+	 * chain; a later route of a broken chain, not carried out, counts nothing ([countRouteRequest]).
+	 */
+	private fun countSetRoutes(commits: List<CommandCommit>) {
+		commits.forEach { commit ->
+			(commit.command as? LowLevelCommand.SetRoute)?.let { countRouteRequest(it.train, commit.result) }
 		}
 	}
 
@@ -1715,3 +1731,11 @@ internal fun denialOf(result: CommitResult): Denial? =
 		is CommitResult.RouteReleased -> result.release.refused
 		CommitResult.Admitted, CommitResult.Done, CommitResult.Held, CommitResult.NoTrainLifecyclePort -> null
 	}
+
+/**
+ * Whether the run bookkeeping counts this parent's low-level `SetRoute` parts (Issue #1639 review): only the V2
+ * route parents, `set_route` and `reroute`. The V1 family (`ReservePath`, `RequestRoute`) counts its own route
+ * request in its own branch, so counting its parts here as well would count each grant twice.
+ */
+private fun HighLevelCommand?.countsItsRouteParts(): Boolean =
+	this is HighLevelCommand.SetRoute || this is HighLevelCommand.Reroute
