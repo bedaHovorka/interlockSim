@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 @Timeout(LOW_LEVEL_QUEUE_CONCURRENCY_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
@@ -63,43 +64,64 @@ class LowLevelCommandQueueConcurrencyTest {
 	}
 
 	/**
-	 * Issue #1624 (ruling D5, test 2): the published counters are read by a third thread while the producers post,
-	 * without waiting on the lock; once the producers are done they match the locked figures and the head batch.
+	 * Issue #1624 (ruling D5, test 2; review thread 1): a third thread reads the published depth while the producers
+	 * post, without waiting on the lock, and every value it loads is one true state of the queue: posts only, so the
+	 * count only grows, in whole batches, and from the first post on the O of the head batch (observed at 10) stays.
+	 * A failed check of the reader or a producer fails the test on the test thread; the producers start only after
+	 * the reader's first read. At quiescence the depth matches the locked figures and the head batch.
 	 */
 	@Test
-	fun `the published counters match the queue at quiescence and are read while producers post`() {
+	fun `every published depth read while producers post is one true state of the queue`() {
 		val queue = LowLevelCommandQueue()
-		val start = CountDownLatch(1)
+		val firstRead = CountDownLatch(1)
 		val readerStop = AtomicBoolean(false)
+		val failure = AtomicReference<Throwable?>(null)
 		val reads = AtomicLong(0L)
-		val reader =
-			thread(name = "counter-reader", isDaemon = true) {
-				while (!readerStop.get()) {
-					check(queue.published.count >= 0)
-					reads.incrementAndGet()
-				}
+
+		fun guarded(block: () -> Unit) =
+			try {
+				block()
+			} catch (e: Throwable) {
+				failure.compareAndSet(null, e)
 			}
-		val posters =
-			(0 until producers).map { p ->
-				thread(name = "counter-producer-$p", isDaemon = true) {
-					start.await()
-					repeat(batchesPerProducer) { b ->
-						queue.post(batchOf(p, b).copy(observedTick = 10L + b, snapshotTick = 10L + b))
+		val reader =
+			thread(name = "depth-reader", isDaemon = true) {
+				guarded {
+					var last = QueueDepth.EMPTY
+					while (!readerStop.get()) {
+						val depth = queue.published
+						check(depth.count >= last.count) { "the count went down with posts only: $last then $depth" }
+						check(depth.count % commandsPerBatch == 0) { "a count that splits a batch: $depth" }
+						check(depth == QueueDepth.EMPTY || depth.oldestObservedTick == 10L) { "not the head's O: $depth" }
+						last = depth
+						reads.incrementAndGet()
+						firstRead.countDown()
 					}
 				}
 			}
-		start.countDown()
+		assertThat(firstRead.await(30, TimeUnit.SECONDS), name = "the reader read before the posts").isTrue()
+		val posters =
+			(0 until producers).map { p ->
+				thread(name = "depth-producer-$p", isDaemon = true) {
+					guarded {
+						repeat(batchesPerProducer) { b ->
+							queue.post(batchOf(p, b).copy(observedTick = 10L + b, snapshotTick = 10L + b))
+						}
+					}
+				}
+			}
 		posters.forEach { it.join(TimeUnit.SECONDS.toMillis(30)) }
 		readerStop.set(true)
 		reader.join(TimeUnit.SECONDS.toMillis(30))
 
+		failure.get()?.let { throw it }
 		assertThat(reader.isAlive, name = "reader ended").isEqualTo(false)
 		assertThat(reads.get() > 0L, name = "the reader read during the posts").isTrue()
-		assertThat(queue.published.count).isEqualTo(queue.approximateSize())
-		assertThat(queue.published.count).isEqualTo(producers * batchesPerProducer * commandsPerBatch)
-		val publishedOldest = queue.published.oldestObservedTick
+		val published = queue.published
+		assertThat(published.count).isEqualTo(queue.approximateSize())
+		assertThat(published.count).isEqualTo(producers * batchesPerProducer * commandsPerBatch)
 		val head = queue.drain().first()
-		assertThat(publishedOldest, name = "published O = head O").isEqualTo(head.observedTick)
+		assertThat(published.oldestObservedTick, name = "published O = head O").isEqualTo(head.observedTick)
 		assertThat(head.observedTick, name = "head O").isEqualTo(10L)
 		assertThat(queue.published, name = "after the drain").isEqualTo(QueueDepth.EMPTY)
 	}
