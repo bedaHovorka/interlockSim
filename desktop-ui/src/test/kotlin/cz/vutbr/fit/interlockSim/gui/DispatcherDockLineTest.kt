@@ -13,12 +13,19 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherQueueGauge
 import cz.vutbr.fit.interlockSim.dispatcher.DockQueueFigures
 import cz.vutbr.fit.interlockSim.dispatcher.planner.LastSilentCycle
+import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.testutil.findAllComponents
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JLabel
@@ -117,6 +124,67 @@ class DispatcherDockLineTest {
 	}
 
 	/**
+	 * Review thread 3: a stopped refresher keeps the run's last values but not the run. Its source is frozen to the
+	 * values read at the stop, so the gauge (whose emergency queue's tick source holds the run's loop and context) and
+	 * the silent-cycle board can be collected after the run ends.
+	 */
+	@Test
+	fun `a stopped refresher keeps the last values and lets the gauge and the board go`() {
+		val panel = onEdtResult { DispatcherControlPanel() }
+		val refresher = onEdtResult { DispatcherDockRefresher(panel) }
+		val (gauge, board) = bindRunValues(refresher)
+
+		onEdt { refresher.stop() }
+
+		awaitCollected(gauge, "the gauge")
+		awaitCollected(board, "the silent-cycle board")
+		onEdt {
+			val shown =
+				DispatcherDockValues(
+					DockQueueFigures(high = null, low = 0, emergency = 1, oldestAgeSteps = null),
+					LastSilentCycle(SilentCycleCause.TRANSPORT, simTime = 3_725.0, skippedTrains = 2)
+				)
+			assertThat(panel.dockSource?.invoke(), name = "the frozen source").isEqualTo(shown)
+			panel.refreshDockLines()
+			assertThat(panel.queueText).isEqualTo("Queues: low 0 +E 1")
+			assertThat(panel.lastCycleText).isEqualTo("Last cycle: silent (TRANSPORT) at T=01:02:05, 2 trains skipped")
+		}
+	}
+
+	/** Binds [refresher] to a run's gauge and board with fixed values; only weak references leave this frame. */
+	private fun bindRunValues(
+		refresher: DispatcherDockRefresher
+	): Pair<WeakReference<DispatcherQueueGauge>, WeakReference<SilentCycleBoard>> {
+		val emergency = EmergencyCommandQueue { 0L }
+		emergency.post(LowLevelCommand.EmergencyHold("T1", ActionAuthor.EMERGENCY_SYSTEM, 0L))
+		val gauge = DispatcherQueueGauge().apply { attach(high = null, low = null, emergency = emergency) }
+		gauge.sample(tick = 1L)
+		val board = SilentCycleBoard()
+		board.publish(LastSilentCycle(SilentCycleCause.TRANSPORT, simTime = 3_725.0, skippedTrains = 2))
+		onEdt { refresher.bind(gauge, board) }
+		return WeakReference(gauge) to WeakReference(board)
+	}
+
+	private fun awaitCollected(
+		ref: WeakReference<*>,
+		name: String
+	) {
+		repeat(GC_ATTEMPTS) {
+			if (ref.get() == null) return
+			System.gc()
+			Thread.sleep(GC_PAUSE_MILLIS)
+		}
+		assertThat(ref.get(), name = "$name after the stop").isNull()
+	}
+
+	private fun <T> onEdtResult(block: () -> T): T {
+		var result: T? = null
+		onEdt { result = block() }
+		@Suppress("UNCHECKED_CAST")
+		return result as T
+	}
+
+	/**
 	 * Tripwire (criteria 3 and 6 of #1624): the dock code reads only the published values. It names no queue, no
 	 * queue lock and no simulation object; the refresher reads only the gauge's and the board's published value.
 	 */
@@ -147,6 +215,8 @@ class DispatcherDockLineTest {
 	}
 
 	private companion object {
+		const val GC_ATTEMPTS = 50
+		const val GC_PAUSE_MILLIS = 20L
 		val GUI_SOURCES: Path = Path.of("src/main/kotlin/cz/vutbr/fit/interlockSim/gui")
 		val DOCK_SOURCES = listOf("DispatcherControlPanel.kt", "DispatcherDockLines.kt", "DispatcherDockRefresher.kt")
 	}

@@ -10,8 +10,10 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherQueueGauge
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleBoard
 import javax.swing.Timer
 
 /**
@@ -32,16 +34,30 @@ internal class DispatcherDockRefresher(
 
 	/** Binds the line to the run of [context] (`null`: no run values) and starts refreshing it. */
 	fun start(context: SimulationContext?) {
-		val gauge = context?.scope?.dispatcherRuntimeOrNull()?.queueGauge
-		val board = context?.scope?.getOrNull<CycleHistory>()?.silentCycleBoard
+		bind(
+			context?.scope?.dispatcherRuntimeOrNull()?.queueGauge,
+			context?.scope?.getOrNull<CycleHistory>()?.silentCycleBoard
+		)
+	}
+
+	/** Binds the line to a run's [gauge] and [board] (either `null`: no such values) and starts refreshing it. */
+	internal fun bind(
+		gauge: DispatcherQueueGauge?,
+		board: SilentCycleBoard?
+	) {
 		panel.dockSource = { DispatcherDockValues(gauge?.latest, board?.latest) }
 		panel.refreshDockLines()
 		timer.restart()
 	}
 
-	/** Stops refreshing; the line keeps the run's last values. */
+	/**
+	 * Stops refreshing; the line keeps the run's last values. The source is frozen to the values read now (review
+	 * thread 3), so the panel no longer holds the run's gauge and board, and through them the run's loop and context.
+	 */
 	fun stop() {
 		timer.stop()
+		val frozen = panel.dockSource?.invoke()
+		panel.dockSource = frozen?.let { values -> { values } }
 		panel.refreshDockLines()
 	}
 
