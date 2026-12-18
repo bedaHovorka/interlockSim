@@ -20,6 +20,8 @@ import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.MainProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
+import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import kotlin.coroutines.cancellation.CancellationException
@@ -61,6 +63,16 @@ class RunFailureEndTest {
 		assertThat(RunFailureEnd.of(DispatcherIdleException(IDLE_AT)).cause).isEqualTo(RunEndCause.DISPATCHER_IDLE)
 		assertThat(RunFailureEnd.of(EngineStalledException(IDLE_AT)).cause).isEqualTo(RunEndCause.ENGINE_STALLED)
 		assertThat(RunFailureEnd.of(DispatcherIdleException(IDLE_AT)).processFailure).isNull()
+	}
+
+	@Test
+	fun `a failure-bound stop ends as DISPATCHER_FAILURE_BOUND - Issue 1585`() {
+		val failure = WatchdogStopException.of(WatchdogStopCause.DISPATCHER_FAILURE_BOUND, IDLE_AT)
+
+		assertThat(failure.stopCause).isEqualTo(WatchdogStopCause.DISPATCHER_FAILURE_BOUND)
+		assertThat(failure.simTime).isEqualTo(IDLE_AT)
+		assertThat(RunFailureEnd.of(failure).cause).isEqualTo(RunEndCause.DISPATCHER_FAILURE_BOUND)
+		assertThat(RunFailureEnd.of(failure).processFailure).isNull()
 	}
 
 	@Test
