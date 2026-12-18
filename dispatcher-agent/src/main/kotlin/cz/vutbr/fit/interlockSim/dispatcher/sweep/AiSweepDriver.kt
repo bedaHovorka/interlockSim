@@ -79,7 +79,8 @@ private val logger = KotlinLogging.logger {}
  * @param processRunner Seam for launching a run; the default forks a JVM. Tests substitute it so
  *   the driver's skip/timeout/report logic can be exercised without an LLM.
  * @param preflight The campaign's preflight (Issue #1626), run once before the first child of a launching sweep
- *   (never on a dry run); `main` passes [OllamaSweepPreflight].
+ *   over its pending LLM cells (never on a dry run, never when no LLM run is pending); `main` passes
+ *   [OllamaSweepPreflight].
  */
 class AiSweepDriver(
 	private val store: RunSnapshotStore = DefaultRunSnapshotStore(),
@@ -112,17 +113,12 @@ class AiSweepDriver(
 			return SweepSummary(planned = runs.size, skipped = 0, completed = 0, failed = 0, aborted = 0)
 		}
 
-		// Issue #1626: once before the first child; a failure stops the campaign before run 1.
-		preflight.check(grid)?.let { message ->
-			logger.error { "[aiSweep] preflight failed, no run launched: $message" }
-			throw SweepPreflightFailedException(message)
-		}
-
 		Files.createDirectories(outputRoot)
 		val alreadyPresent = existingRunIds(outputRoot)
 		if (alreadyPresent.isNotEmpty()) {
 			logger.info { "[aiSweep] resuming: ${alreadyPresent.size} run(s) already present under $outputRoot" }
 		}
+		preflightPendingLlmCells(runs, alreadyPresent)
 
 		var skipped = 0
 		var completed = 0
@@ -154,6 +150,28 @@ class AiSweepDriver(
 		logger.info { "[aiSweep] finished: $summary" }
 		renderReport(outputRoot)
 		return summary
+	}
+
+	/**
+	 * The campaign's preflight (Issue #1626), once before the first child: only over the distinct LLM cells that still
+	 * have a pending run, and not at all when there is none (a resumed sweep whose LLM runs are present).
+	 *
+	 * @throws SweepPreflightFailedException when it fails: no run is launched.
+	 */
+	private fun preflightPendingLlmCells(
+		runs: List<SweepRun>,
+		alreadyPresent: Set<String>
+	) {
+		val pendingLlmCells =
+			runs
+				.filter { it.runId !in alreadyPresent && it.cell.arm == DispatcherArm.LLM_TOOL_CALLING }
+				.map { it.cell }
+				.distinct()
+		if (pendingLlmCells.isEmpty()) return
+		preflight.check(pendingLlmCells)?.let { message ->
+			logger.error { "[aiSweep] preflight failed, no run launched: $message" }
+			throw SweepPreflightFailedException(message)
+		}
 	}
 
 	/**

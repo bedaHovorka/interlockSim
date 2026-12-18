@@ -19,12 +19,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 
 /**
  * The `aiSweep` campaign's preflight (Issue #1626): run once before the first child, it returns `null` when every
- * LLM cell of the grid may start, else the English message of the first failure. A failure stops the campaign before
- * run 1; it is not counted as a run.
+ * pending LLM cell may start, else the English message of the first failure. A failure stops the campaign before
+ * run 1; it is not counted as a run. The driver asks it only about the LLM cells that still have a pending run, so a
+ * resumed sweep whose LLM runs are all present is never stopped by it.
  */
 fun interface SweepPreflight {
-	/** `null` when the grid's runs may start; else why not, with the next step. */
-	fun check(grid: SweepGrid): String?
+	/** `null` when the runs of [cells] (the distinct pending LLM cells) may start; else why not, with the next step. */
+	fun check(cells: List<SweepCell>): String?
 }
 
 /** The campaign's preflight failed (Issue #1626): no run was launched. [message] is the preflight's English line. */
@@ -33,9 +34,9 @@ class SweepPreflightFailedException(
 ) : RuntimeException(message)
 
 /**
- * The production [SweepPreflight] (Issue #1626): for each distinct model tag the grid's LLM cells resolve (the same
- * shipped-profile resolution the forked child makes from the cell's `-D` flags), one `/api/show` read through
- * [source] and the verdict of [LlmRunPreflight.evaluate]. A grid without an LLM cell checks nothing.
+ * The production [SweepPreflight] (Issue #1626): for each distinct model tag and `think` the LLM cells resolve (the
+ * same shipped-profile resolution the forked child makes from the cell's `-D` flags), one `/api/show` read through
+ * [source] and the verdict of [LlmRunPreflight.evaluate]. No LLM cell, no check.
  *
  * @param endpoint the Ollama base URL the children use (`OllamaExecutorConfig.default().ollamaEndpoint`)
  * @param source the `/api/show` reader; the default reads [endpoint]
@@ -44,10 +45,8 @@ class OllamaSweepPreflight(
 	private val endpoint: String = OllamaExecutorConfig.default().ollamaEndpoint,
 	private val source: ModelfileHashSource = OllamaModelfileHashSource(endpoint)
 ) : SweepPreflight {
-	override fun check(grid: SweepGrid): String? =
-		grid
-			.axes
-			.cells()
+	override fun check(cells: List<SweepCell>): String? =
+		cells
 			.filter { it.arm == DispatcherArm.LLM_TOOL_CALLING }
 			.map { cell ->
 				val flags = cell.systemProperties(runId = "", runsRoot = "")

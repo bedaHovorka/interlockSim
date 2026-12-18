@@ -12,12 +12,14 @@ package cz.vutbr.fit.interlockSim.dispatcher.sweep
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.containsExactly
 import assertk.assertions.hasMessage
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.context.watchdog.PREFLIGHT_FAILED_EXIT_CODE
@@ -30,6 +32,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -90,6 +93,65 @@ class AiSweepPreflightTest {
 	}
 
 	@Test
+	fun `a resumed sweep with no pending run runs no preflight and renders the report`() {
+		AiSweepDriver(DefaultRunSnapshotStore(outputRoot), runnerExiting(0), preflight = { null })
+			.run(grid(), outputRoot, mainClass)
+		val launchedBefore = launched.size
+		Files.deleteIfExists(outputRoot.resolve(REPORT_FILE))
+
+		val summary =
+			AiSweepDriver(
+				store = DefaultRunSnapshotStore(outputRoot),
+				processRunner = runnerExiting(0),
+				preflight = { "LLM preflight failed: Ollama is not reachable" }
+			).run(grid(), outputRoot, mainClass)
+
+		assertThat(summary.skipped, name = "skipped").isEqualTo(2)
+		assertThat(launched.size, name = "children launched on resume").isEqualTo(launchedBefore)
+		assertThat(Files.exists(outputRoot.resolve(REPORT_FILE)), name = "report rendered").isTrue()
+	}
+
+	@Test
+	fun `a mixed grid with only rule-based runs pending runs no preflight`() {
+		AiSweepDriver(DefaultRunSnapshotStore(outputRoot), runnerExiting(0), preflight = { null })
+			.run(grid(), outputRoot, mainClass)
+		val checked = mutableListOf<List<SweepCell>>()
+		val mixed =
+			grid().copy(axes = SweepAxes(example = listOf(ExampleNames.SHUNTING_LOOP_AI, ExampleNames.SHUNTING_LOOP)))
+
+		val summary =
+			AiSweepDriver(
+				store = DefaultRunSnapshotStore(outputRoot),
+				processRunner = runnerExiting(0),
+				preflight = { cells ->
+					checked += cells
+					"LLM preflight failed: must not be asked"
+				}
+			).run(mixed, outputRoot, mainClass)
+
+		assertThat(checked, name = "preflight calls").isEmpty()
+		assertThat(summary.skipped, name = "skipped LLM runs").isEqualTo(2)
+	}
+
+	@Test
+	fun `the preflight is given the distinct pending LLM cells only`() {
+		val checked = mutableListOf<List<SweepCell>>()
+		val mixed =
+			grid().copy(axes = SweepAxes(example = listOf(ExampleNames.SHUNTING_LOOP_AI, ExampleNames.SHUNTING_LOOP)))
+
+		AiSweepDriver(
+			store = DefaultRunSnapshotStore(outputRoot),
+			processRunner = runnerExiting(0),
+			preflight = { cells ->
+				checked += cells
+				null
+			}
+		).run(mixed, outputRoot, mainClass)
+
+		assertThat(checked.single().map { it.example }).containsExactly(ExampleNames.SHUNTING_LOOP_AI)
+	}
+
+	@Test
 	fun `a dry run runs no preflight`() {
 		val driver =
 			AiSweepDriver(
@@ -122,14 +184,17 @@ class AiSweepPreflightTest {
 		val preflight =
 			OllamaSweepPreflight(ENDPOINT, source(ModelAvailability.Shown(setOf("tools", "thinking")), reads))
 
-		assertThat(preflight.check(grid())).isNull()
+		assertThat(preflight.check(grid().axes.cells())).isNull()
 		assertThat(reads.get(), name = "/api/show reads").isEqualTo(1)
 	}
 
 	@Test
 	fun `the Ollama preflight names the base URL when Ollama is down`() {
 		val message =
-			OllamaSweepPreflight(ENDPOINT, source(ModelAvailability.Unreachable("Connection refused"))).check(grid())
+			OllamaSweepPreflight(
+				ENDPOINT,
+				source(ModelAvailability.Unreachable("Connection refused"))
+			).check(grid().axes.cells())
 
 		assertThat(message).isNotNull().contains("OLLAMA_BASE_URL")
 		assertThat(message).isNotNull().contains(ENDPOINT)
@@ -140,19 +205,21 @@ class AiSweepPreflightTest {
 		val reads = AtomicInteger()
 		val preflight = OllamaSweepPreflight(ENDPOINT, source(ModelAvailability.NotPulled, reads))
 
-		assertThat(preflight.check(grid(ExampleNames.SHUNTING_LOOP))).isNull()
+		assertThat(preflight.check(grid(ExampleNames.SHUNTING_LOOP).axes.cells())).isNull()
 		assertThat(reads.get(), name = "/api/show reads").isEqualTo(0)
 	}
 
 	@Test
 	fun `a model that is not pulled fails with the pull command`() {
 		assertFailure {
-			val message = OllamaSweepPreflight(ENDPOINT, source(ModelAvailability.NotPulled)).check(grid())
+			val message = OllamaSweepPreflight(ENDPOINT, source(ModelAvailability.NotPulled)).check(grid().axes.cells())
 			throw SweepPreflightFailedException(checkNotNull(message))
 		}.messageContains("ollama pull")
 	}
 
 	private companion object {
 		const val ENDPOINT = "http://127.0.0.1:9"
+		const val REPORT_FILE = "report.md"
+		const val UNSHIPPED = "no-such-model:1b"
 	}
 }
