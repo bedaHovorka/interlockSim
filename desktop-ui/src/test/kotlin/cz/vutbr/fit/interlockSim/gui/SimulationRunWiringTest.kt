@@ -353,6 +353,30 @@ class SimulationRunWiringTest : KoinTestBase() {
 
 	@Test
 	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("a manual stop's late R9 entries are built off the EDT, which only lists them (Issue #1622)")
+	fun lateBreachNoticesAreBuiltOffTheEdt() {
+		val pending = finishWithPendingSnapshot()
+		val onEdt = mutableListOf<Boolean>()
+
+		mockkObject(RunNoticeLog.Companion)
+		try {
+			every { RunNoticeLog.breachNotices(any(), any()) } answers {
+				synchronized(onEdt) { onEdt += SwingUtilities.isEventDispatchThread() }
+				callOriginal()
+			}
+			// Completed by the run-end persistence thread in production; any thread but the EDT here.
+			pending.complete(lateSnapshot)
+			flushEDT()
+		} finally {
+			unmockkObject(RunNoticeLog.Companion)
+		}
+
+		assertThat(onEdt.toList()).containsExactly(false)
+		assertThat(runEndNotices.map { it.text }).containsExactly("Sweep (phantom): 21 acts, 0 listed")
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
 	@DisplayName("a stopped run's late snapshot does not reach the next run's display (Issue #1622)")
 	fun lateSnapshotDoesNotReachTheNextRun() {
 		val pending = finishWithPendingSnapshot()

@@ -92,21 +92,24 @@ internal class RunEndDisplay(
 	 * The run ended with [cause]: the dashboard shows the run-health lines of [snapshot]. Once the snapshot is
 	 * [final] (a manual stop's deferred write delivers it a second time, later), the R9 entries and the summaries of
 	 * the kinds past their bound are listed, stamped [runEndTime]. A run end of a [forGeneration] older than the
-	 * current [generation] is dropped.
+	 * current [generation] is dropped. [breaches] are the R9 entries ([RunNoticeLog.breachNotices]); a caller off the
+	 * EDT builds them before the hand-off, so the EDT only lists them.
 	 */
 	fun runEnded(
 		cause: RunEndCause?,
 		snapshot: DispatcherRunSnapshot?,
 		runEndTime: Double,
 		final: Boolean,
-		forGeneration: Long = generation
+		forGeneration: Long = generation,
+		breaches: List<CollisionWarning.RunNotice> =
+			if (final) RunNoticeLog.breachNotices(snapshot, runEndTime) else emptyList()
 	) {
 		if (forGeneration != generation) {
 			logger.debug { "A run end of display generation $forGeneration arrived in generation $generation; dropped" }
 			return
 		}
 		dashboard.showRunEnd(cause, snapshot, log.observed)
-		if (final) log.runEnd(snapshot, runEndTime).forEach(showNotice)
+		if (final) log.runEnd(snapshot, runEndTime, breaches).forEach(showNotice)
 	}
 
 	private fun listAct(

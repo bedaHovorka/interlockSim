@@ -208,6 +208,18 @@ class RunNoticeLogTest {
 	}
 
 	@Test
+	fun `the R9 entries built before the hand-off equal the entries the run end lists`() {
+		val late = emergency(0L, snapshotTick = 3L, drainTick = 6L)
+		val run = snapshot((1L..21L).map { emergency(it, snapshotTick = it, drainTick = it + 2) } + late + systemHold)
+
+		val built = RunNoticeLog.breachNotices(run, runEndTime = 600.0)
+
+		assertThat(built).hasSize(21)
+		assertThat(built).isEqualTo(RunNoticeLog().runEnd(run, runEndTime = 600.0))
+		assertThat(log.runEnd(run, runEndTime = 600.0, breaches = built)).isEqualTo(built)
+	}
+
+	@Test
 	fun `a run without the routing thread gives no R9 entry`() {
 		assertThat(log.runEnd(snapshot(), runEndTime = 600.0)).isEmpty()
 	}

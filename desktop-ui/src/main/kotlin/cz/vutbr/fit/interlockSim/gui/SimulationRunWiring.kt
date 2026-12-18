@@ -270,7 +270,7 @@ internal class SimulationRunWiring(
 	 * manual stop's handed-off run end delivers its snapshot again on the EDT when it completes, and only then lists
 	 * the run-end notices. A failed hand-off shows nothing more (its failure is logged where it happened). The
 	 * deferred delivery carries the display generation of this run end, so it is dropped once the next run started or
-	 * the context was replaced.
+	 * the context was replaced. Its R9 entries are built on the completing thread, before the hand-off to the EDT.
 	 */
 	private fun showRunEnd(
 		persisted: DispatcherRunSummaries.Persisted,
@@ -281,8 +281,10 @@ internal class SimulationRunWiring(
 		val generation = display.generation
 		display.runEnded(persisted.endCause, persisted.snapshot, endTime, final = pending == null, generation)
 		pending?.thenAccept { snapshot ->
+			// On the run-end persistence thread: the R9 entries convert the whole command stream, so not on the EDT.
+			val breaches = RunNoticeLog.breachNotices(snapshot, endTime)
 			SwingUtilities.invokeLater {
-				showSafely { display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation) }
+				showSafely { display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation, breaches) }
 			}
 		}
 	}
