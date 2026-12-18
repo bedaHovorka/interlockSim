@@ -11,13 +11,17 @@ package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
+import ch.qos.logback.classic.LoggerContext
+import ch.qos.logback.core.UnsynchronizedAppenderBase
 import cz.vutbr.fit.interlockSim.exceptions.Severity
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -165,6 +169,17 @@ class RunFatalCaptureTest {
 		capture.bound { logger.error(fatal("under this token")) { "this failure" } }
 
 		assertThat(capture.snapshot().count, name = "count").isEqualTo(1L)
+	}
+
+	@Test
+	fun `the appender takes no lock per log event`() {
+		capture.start()
+		val root =
+			(LoggerFactory.getILoggerFactory() as LoggerContext).getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)
+
+		// AppenderBase synchronizes doAppend: every thread's every event would contend while a capture is attached.
+		assertThat(root.getAppender(RunFatalCapture.APPENDER_NAME), name = "appender")
+			.isInstanceOf(UnsynchronizedAppenderBase::class)
 	}
 
 	@Test

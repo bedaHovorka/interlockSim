@@ -14,7 +14,7 @@ import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.IThrowableProxy
 import ch.qos.logback.classic.spi.ThrowableProxy
-import ch.qos.logback.core.AppenderBase
+import ch.qos.logback.core.UnsynchronizedAppenderBase
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.FatalExceptionScanner
 import org.koin.core.scope.Scope
 import org.slf4j.LoggerFactory
@@ -125,8 +125,8 @@ class RunFatalCapture {
 		counted.updateAndGet { Snapshot((it.count ?: 0L) + 1L, it.firstMessage ?: match.trim()) }
 	}
 
-	/** The appender that feeds [record]; one per [start]. */
-	private inner class FatalAppender : AppenderBase<ILoggingEvent>() {
+	/** The appender that feeds [record]; one per [start]. Unsynchronized: [record] is lock-free, so no event waits. */
+	private inner class FatalAppender : UnsynchronizedAppenderBase<ILoggingEvent>() {
 		override fun append(eventObject: ILoggingEvent) {
 			record(eventObject)
 		}
