@@ -21,6 +21,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationController
@@ -117,18 +118,29 @@ class LostOllamaCiGateTest : KoinTestBase() {
 		val requestBodies: List<String>,
 		val stamps: List<CommandStamp>,
 		val admittedAtStep: List<Pair<Long, Set<String>>>,
-		val endSnapshot: SimulationSnapshot?,
 		val aggregatorRunPassed: Boolean,
-		val drainGateTimeouts: Int,
-		/** The run's own skipped-trains note after each cycle ([DispatcherCycleLatch.notesAfterCycles]). */
-		val notes: List<String>,
-		/** The automatics' acts per author, read from their own sources after the run (expiry, orphan sweep). */
-		val automaticActs: Map<ActionAuthor, Long>
+		val latch: DispatcherCycleLatch,
+		val leftovers: RunLeftovers
 	) {
 		val cycles: List<CycleTickHistory.Cycle> = history.cycles()
+		val endSnapshot: SimulationSnapshot? get() = latch.endSnapshot
+		val drainGateTimeouts: Int get() = latch.drainGateTimeouts
+
+		/** The run's own skipped-trains note after each cycle ([DispatcherCycleLatch.notesAfterCycles]). */
+		val notes: List<String> = latch.notesAfterCycles
+		val automaticActs: Map<ActionAuthor, Long> get() = leftovers.automaticActs
+		val leftoverBatches: List<LowLevelBatch> get() = leftovers.batches
 		val cycleK: Int get() = requestCycles[K_CHAT_REQUEST - 1]
 		val tickK: Long get() = cycles[cycleK].observedTick
 	}
+
+	/** What is read from the run's own sources once it ended and its threads were joined. */
+	private class RunLeftovers(
+		/** The automatics' acts per author, from their own sources (expiry, orphan sweep). */
+		val automaticActs: Map<ActionAuthor, Long>,
+		/** The batches still on the low-level queue. */
+		val batches: List<LowLevelBatch>
+	)
 
 	private fun useOllamaAt(endpoint: String) {
 		getKoin().loadModules(
@@ -205,6 +217,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 			get<Main>().runExampleContext(context, END_TIME, ExampleNames.CERVENY_UJEZD_AI)
 			// The run has ended and its dispatcher thread is joined: the note of the last cycle is final.
 			latch.recordRemainingNotes()
+			// Nothing drains any more: what is still queued never reached the railway.
+			val leftoverBatches = pipeline.queue.drain()
 
 			val snapshot = DefaultRunSnapshotStore(root).readAll(root).single()
 			GateRun(
@@ -214,16 +228,19 @@ class LostOllamaCiGateTest : KoinTestBase() {
 				requestBodies = ollama.chatBodies,
 				stamps = pipeline.stamps.stamps(),
 				admittedAtStep = admissions.toList(),
-				endSnapshot = latch.endSnapshot,
 				aggregatorRunPassed = RunReportAggregator(DefaultRunSnapshotStore(root)).runPassed(snapshot),
-				drainGateTimeouts = latch.drainGateTimeouts,
-				notes = latch.notesAfterCycles,
-				automaticActs =
-					mapOf(
-						ActionAuthor.EXPIRY to
-							(expiry.wholeHoldingExpiryActs + expiry.tailExpiryActs + expiry.requestExpiryActs).toLong(),
-						ActionAuthor.ORPHAN_SWEEP to
-							(sweeper.staleActCount + sweeper.partialActCount + sweeper.phantomActCount).toLong()
+				latch = latch,
+				leftovers =
+					RunLeftovers(
+						automaticActs =
+							mapOf(
+								ActionAuthor.EXPIRY to
+									(expiry.wholeHoldingExpiryActs + expiry.tailExpiryActs + expiry.requestExpiryActs)
+										.toLong(),
+								ActionAuthor.ORPHAN_SWEEP to
+									(sweeper.staleActCount + sweeper.partialActCount + sweeper.phantomActCount).toLong()
+							),
+						batches = leftoverBatches
 					)
 			)
 		}
@@ -254,6 +271,11 @@ class LostOllamaCiGateTest : KoinTestBase() {
 			.isEmpty()
 		assertThat(run.stamps.filter { it.observedTick >= run.tickK }, name = "commands of cycle k or later")
 			.isEmpty()
+		// Nor is one left on the queue at the run end, and the run JSON's undrained cycles are only those left there.
+		val queuedFromK = run.leftoverBatches.filter { it.observedTick >= run.tickK }
+		assertThat(queuedFromK, name = "batches of cycle k or later left on the queue").isEmpty()
+		assertThat(run.snapshot.cyclesUndrained, name = "undrained cycles in the run JSON")
+			.isEqualTo(run.leftoverBatches.size.toLong())
 		val llmBeforeK = run.stamps.filter { it.observedTick < run.tickK && it.command.author == ActionAuthor.LLM }
 		assertThat(llmBeforeK, name = "LLM commands drained before cycle k").isNotEmpty()
 		assertThat(run.snapshot.actionsByAuthor[ActionAuthor.LLM.name] ?: 0L, name = "LLM actions in the run JSON")
