@@ -281,7 +281,8 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 
 	/**
 	 * Reserves the first planned `set_route`'s route for another train through the kernel before the batch is posted,
-	 * so its sections are held at D (the routing thread waits in the lock-step while the simulation is paused).
+	 * so its sections are held at D. It runs on the routing thread while the simulation thread is parked in
+	 * [RoutedLockStep.step], which waits until the routing thread has posted the tool-emitted batch.
 	 */
 	private class Intrusion(
 		private val separators: Map<String, DynamicPathSeparator>,
@@ -364,7 +365,9 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		val driver =
 			AgentLoopDriver(
 				perceptionPort = perception,
-				planner = lockStep.planner(adapter),
+				// Every action of this run is tool-emitted (approve_train through the holder's sink, the V2 tools
+				// through its command sink), so the lock-step counts the hand-over from the holder's action count.
+				planner = lockStep.planner(adapter, holder::actionsThisCycle),
 				commandQueue = oldQueue,
 				controller = NoOpSimulationController,
 				dispatchLoopSensorPort = sensor,
