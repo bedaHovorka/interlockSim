@@ -78,22 +78,36 @@ class RejectionRecordingTool(
 		return result
 	}
 
+	/**
+	 * The subject of a call with [args]: the V1 argument names, or the V2 ones (Issue #1588) spelt as the drain
+	 * records the same command (`recordedAs`): `train` as the train, `via` as `from`, `target` as `to`, and the
+	 * `route` id of `cancel_route` and `renew_route` as `to`, so refusals of two routes or two trains never merge.
+	 */
 	private fun subjectOf(
 		toolName: String,
 		args: Map<String, Any?>
 	): ActionSubject =
 		ActionSubject(
 			command = toolName,
-			trainId = (args[TRAIN_ID_ARG] ?: args[TRAIN_NAME_ARG])?.toString().orEmpty(),
-			from = args[FROM_ARG]?.toString().orEmpty(),
-			to = args[TO_ARG]?.toString().orEmpty()
+			trainId = firstArg(args, TRAIN_ID_ARG, TRAIN_NAME_ARG, TRAIN_ARG),
+			from = firstArg(args, FROM_ARG, VIA_ARG),
+			to = firstArg(args, TO_ARG, TARGET_ARG, ROUTE_ARG)
 		)
+
+	private fun firstArg(
+		args: Map<String, Any?>,
+		vararg names: String
+	): String = names.firstNotNullOfOrNull { args[it] }?.toString().orEmpty()
 
 	private companion object {
 		const val TRAIN_ID_ARG = "trainId"
 		const val TRAIN_NAME_ARG = "trainName"
 		const val FROM_ARG = "fromEndpointName"
 		const val TO_ARG = "toEndpointName"
+		const val TRAIN_ARG = "train"
+		const val TARGET_ARG = "target"
+		const val VIA_ARG = "via"
+		const val ROUTE_ARG = "route"
 	}
 }
 
