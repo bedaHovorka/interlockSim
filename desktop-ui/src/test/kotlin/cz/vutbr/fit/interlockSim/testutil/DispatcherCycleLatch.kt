@@ -44,7 +44,9 @@ import kotlin.concurrent.withLock
  * gives no command and needs no gate. So a batch observed at tick N is drained at the next control step, never at
  * N. The waits are conditions bounded only against a broken run; nothing sleeps. At the step that ends the run the
  * latch still waits for that step's cycle (so the run JSON, written after the run, holds every cycle of the
- * history), and at the run end it keeps the perception snapshot of that last step as [endSnapshot].
+ * history), and then captures a fresh perception snapshot on the simulation thread as [endSnapshot]: the state after
+ * that step's drain and sweep, at the step at which the end cause is written. (The published snapshot is older: it
+ * is the one the step's dispatcher cycle observed, from before the drain.)
  *
  * The latch also keeps the skipped-trains note of #1413 as the run itself renders it
  * ([CycleHistory.skippedTrainsNote], the instance the next cycle message reads), after the hand-over of each cycle
@@ -56,7 +58,7 @@ class DispatcherCycleLatch private constructor(
 	private val history: CycleTickHistory,
 	private val context: DefaultSimulationContext
 ) {
-	/** The perception snapshot of the control step at which the run ended, `null` until then. */
+	/** The perception snapshot captured at the end of the control step that ended the run, `null` until then. */
 	@Volatile
 	var endSnapshot: SimulationSnapshot? = null
 		private set
@@ -78,6 +80,8 @@ class DispatcherCycleLatch private constructor(
 	private val cycleHistory = context.scope.get<CycleHistory>()
 	private val notes = CopyOnWriteArrayList<String>()
 
+	private val perception = context.scope.get<NetworkPerceptionPort>()
+
 	private val pipeline: RoutedPipeline
 		get() = checkNotNull(context.scope.publishedOrNull<RoutedPipeline>()) { "not a routed LLM run" }
 
@@ -95,13 +99,12 @@ class DispatcherCycleLatch private constructor(
 					// Handed over: the adapter has recorded the cycle into the note (after its tick listener ran).
 					check(notes.size == cycle.index) { "Note of cycle ${cycle.index} recorded out of order" }
 					notes += cycleHistory.skippedTrainsNote.renderPromptBlock()
+				} else {
+					// The step ended the run: its cycle has finished, so a fresh capture changes no observation.
+					endSnapshot = perception.captureSnapshot()
 				}
 			}
-		// No control step runs after the step that wrote the end cause, so the latest perception snapshot at the
-		// run end is the one of that step.
-		val perception = context.scope.get<NetworkPerceptionPort>()
 		context.onRunEnded {
-			endSnapshot = perception.snapshot()
 			gateLock.withLock {
 				runEnded = true
 				drained.signalAll()
