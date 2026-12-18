@@ -29,6 +29,9 @@ import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.EditingContextFactory
 import cz.vutbr.fit.interlockSim.context.RailwayNetGrid
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherPacing
+import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.cells.AbstractCell
@@ -320,6 +323,27 @@ class FrameTest : AbstractFrameTestBase() {
 			// StatusBar must be accessible and correctly initialised
 			assertThat(frame.statusBar).isInstanceOf(StatusBar::class)
 			assertThat(frame.statusBar.isVisible).isTrue()
+		}
+	}
+
+	@Test
+	@Timeout(value = 5, unit = TimeUnit.SECONDS)
+	@DisplayName("setContext with an editing context hides the pacing indicator of the replaced run (Issue #1618)")
+	fun setContextHidesPacingIndicator() {
+		val throttle = ThrottlingSimulationController(2.0, sleeper = {})
+		val pacing =
+			PacingSimulationController(throttle, throttle, DispatcherPacing({ 7.5 }, minimumSpeed = 0.1))
+		pacing.throttle(2.0)
+		runOnEDT {
+			frame.statusBar.updatePacingIndicator(pacing)
+			assertThat(frame.statusBar.isPacingIndicatorVisible(), name = "shown while the LLM run paced").isTrue()
+
+			editingContextFactory.createEmptyContext().use { context ->
+				// The editing context starts no clock, so nothing else would refresh the badge.
+				frame.setContext(context)
+
+				assertThat(frame.statusBar.isPacingIndicatorVisible(), name = "after the context replacement").isFalse()
+			}
 		}
 	}
 
