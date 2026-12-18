@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
 import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
@@ -36,13 +37,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * The frame's side of the LLM run preflight (Issue #1626 review): a Stop or a replaced context cancels a pending
- * preflight, so its late verdict neither starts a run nor shows a dialog, and the next Start runs its own preflight.
+ * The frame's side of the LLM run preflight (Issue #1626 review): a failed preflight enables Start again, whose fresh
+ * context reads `/api/show` again; a Stop or a replaced context cancels a pending preflight, so its late verdict
+ * neither starts a run nor shows a dialog, and the next Start runs its own preflight.
  *
  * Needs a display ([AbstractFrameTestBase]). The run's `/api/show` read comes from a scripted source, and the
  * executor points at a closed port: no live Ollama is called.
  */
-@DisplayName("Frame: the LLM run preflight's cancel (Issue #1626)")
+@DisplayName("Frame: the LLM run preflight's retry and cancel (Issue #1626)")
 class FrameRunPreflightTest : AbstractFrameTestBase() {
 	private lateinit var frame: Frame
 
@@ -129,6 +131,34 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 		assertThat(returned.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the held read returned").isTrue()
 		Thread.sleep(SETTLE_MILLIS)
 		runOnEDT { }
+	}
+
+	private fun startAgainEnabled(): Boolean {
+		var enabled = false
+		runOnEDT { enabled = (frame.jMenuBar as MenuBar).startAgainEnabled }
+		return enabled
+	}
+
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a failed preflight enables Start again, whose fresh read passes and starts the run`() {
+		val returned = CountDownLatch(1)
+		reads += held(CountDownLatch(0), returned, ::unreachable)
+		val recipe = RunRecipe { llmContext() }
+		val first = llmContext()
+
+		runOnEDT {
+			frame.setContext(first)
+			frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI, recipe)
+		}
+		settle(returned)
+
+		assertThat(presented.size, name = "dialogs").isEqualTo(1)
+		assertThat(isRunning(), name = "running after the failure").isFalse()
+		assertThat(startAgainEnabled(), name = "Start again after the failure").isTrue()
+
+		runOnEDT { frame.startAgain() }
+		awaitRunning()
 	}
 
 	@Test

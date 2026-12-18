@@ -69,9 +69,14 @@ internal class RunPreflightGate(
 	var isPending: Boolean = false
 		private set
 
-	/** Calls [start] for [context] once its preflight passed (at once for a run with no LLM). EDT only. */
+	/**
+	 * Calls [start] for [context] once its preflight passed (at once for a run with no LLM). On a failure the
+	 * presenter shows the message, no run starts, and then [onRefused] runs: the frame enables Start again, which
+	 * builds a fresh context with a fresh `/api/show` read. EDT only.
+	 */
 	fun startAfterPreflight(
 		context: SimulationContext,
+		onRefused: () -> Unit = {},
 		start: () -> Unit
 	) {
 		if (context.scope.getOrNull<ModelProfileHolder>()?.isStarted != true) {
@@ -88,7 +93,7 @@ internal class RunPreflightGate(
 					logger.error(e) { "The LLM run preflight could not run" }
 					PreflightVerdict.Failed("LLM preflight failed: ${e.message ?: e.javaClass.simpleName}")
 				}
-			toEdt { complete(request, verdict, start) }
+			toEdt { complete(request, verdict, onRefused, start) }
 		}
 	}
 
@@ -106,6 +111,7 @@ internal class RunPreflightGate(
 	private fun complete(
 		request: Long,
 		verdict: PreflightVerdict?,
+		onRefused: () -> Unit,
 		start: () -> Unit
 	) {
 		if (request != generation) {
@@ -116,6 +122,7 @@ internal class RunPreflightGate(
 		if (verdict is PreflightVerdict.Failed) {
 			logger.error { "${verdict.message} No run started." }
 			presenter.present(verdict.message)
+			onRefused()
 		} else {
 			start()
 		}

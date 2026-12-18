@@ -157,11 +157,26 @@ class RunPreflightGateTest : KoinTestBase() {
 	private fun recordStart(name: String): () -> Unit = { events += "start $name" }
 
 	@Test
+	fun `a failed preflight calls onRefused after the presenter, a passed one does not`() {
+		val tasks = mutableListOf<Runnable>()
+		var verdict: PreflightVerdict = PreflightVerdict.Failed("LLM preflight failed: down")
+		val gate = manualGate(tasks) { verdict }
+
+		gate.startAfterPreflight(llmContext(), onRefused = { events += "refused" }, start = recordStart("first"))
+		tasks.removeFirst().run()
+		verdict = PreflightVerdict.Passed
+		gate.startAfterPreflight(llmContext(), onRefused = { events += "refused" }, start = recordStart("retry"))
+		tasks.removeFirst().run()
+
+		assertThat(events).containsExactly("present on EDT=false: LLM preflight failed: down", "refused", "start retry")
+	}
+
+	@Test
 	fun `a cancelled preflight's late pass starts no run`() {
 		val tasks = mutableListOf<Runnable>()
 		val gate = manualGate(tasks) { PreflightVerdict.Passed }
 
-		gate.startAfterPreflight(llmContext(), recordStart("first"))
+		gate.startAfterPreflight(llmContext(), start = recordStart("first"))
 		assertThat(gate.cancel(), name = "was pending").isTrue()
 		tasks.single().run()
 
@@ -174,7 +189,7 @@ class RunPreflightGateTest : KoinTestBase() {
 		val tasks = mutableListOf<Runnable>()
 		val gate = manualGate(tasks) { PreflightVerdict.Failed("LLM preflight failed: obsolete") }
 
-		gate.startAfterPreflight(llmContext(), recordStart("first"))
+		gate.startAfterPreflight(llmContext(), start = recordStart("first"))
 		gate.cancel()
 		tasks.single().run()
 
@@ -186,9 +201,9 @@ class RunPreflightGateTest : KoinTestBase() {
 		val tasks = mutableListOf<Runnable>()
 		val gate = manualGate(tasks) { PreflightVerdict.Passed }
 
-		gate.startAfterPreflight(llmContext(), recordStart("first"))
+		gate.startAfterPreflight(llmContext(), start = recordStart("first"))
 		gate.cancel()
-		gate.startAfterPreflight(llmContext(), recordStart("second"))
+		gate.startAfterPreflight(llmContext(), start = recordStart("second"))
 		tasks[1].run()
 		tasks[0].run()
 

@@ -857,10 +857,12 @@ class Frame internal constructor(
 			}
 		if (context !== shown) setContext(context)
 		lastRunName = runName
-		// Issue #1626: an LLM run starts only after its preflight passed, checked off the EDT.
-		preflightGate.startAfterPreflight(context) {
-			if (currentSimulationContext === context) launchRun(context, runName)
-		}
+		// Issue #1626: an LLM run starts only after its preflight passed, checked off the EDT; a failed one can be
+		// retried with Start again, which builds a fresh context with a fresh read.
+		preflightGate.startAfterPreflight(
+			context,
+			onRefused = { showStartAgain(freshContexts.canStartAgain(currentSimulationContext, running = false)) }
+		) { if (currentSimulationContext === context) launchRun(context, runName) }
 	}
 
 	/** The rest of [startSimulation] for [context], once its LLM run preflight passed (Issue #1626). EDT only. */
