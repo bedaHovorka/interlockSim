@@ -83,16 +83,27 @@ class PacedGuiRunTest : KoinTestBase() {
 
 			// Pause once the simulation thread has recomputed the rate, so the pause comes between two recomputes.
 			waitUntil { runner.activePacing != null && readers.isNotEmpty() }
+			val simThread = readers.first()
 			runner.isPaused = true
+			// The pause is acknowledged: the simulation thread really waits on the pause before the next event, not
+			// merely in a throttle wait that a resume would overtake.
+			waitUntil { isSuspendedInPause(simThread) || !runner.isRunning() }
+			assertThat(isSuspendedInPause(simThread), name = "the simulation thread waits on the pause").isTrue()
 			val readsBeforeResume = readers.size
 			// The user changes the speed while the pacing is active: the effective rate is the smaller of both values.
 			runner.speedMultiplier = 10.0
 			assertThat(runner.activePacing?.currentSpeedMultiplier(), name = "the user's speed").isEqualTo(10.0)
 			assertThat(runner.activePacing?.pacing?.pacedRate, name = "the paced rate").isNotNull()
+			assertThat(readers.size, name = "recomputes while paused").isEqualTo(readsBeforeResume)
 			runner.isPaused = false
 
 			assertThat(completion.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "run completed").isTrue()
 			assertThat(readers.size, name = "recomputes after the resume").isGreaterThan(readsBeforeResume)
+			// Engine rule (c): the thread that paused is the thread that recomputes after the resume.
+			assertThat(
+				readers.toList().drop(readsBeforeResume).all { it === simThread },
+				name = "every recompute after the resume is on the paused simulation thread"
+			).isTrue()
 			val threads = readers.toList().distinct()
 			assertThat(threads.size, name = "threads that recomputed the rate").isEqualTo(1)
 			assertThat(threads.single().name, name = "the recomputing thread").startsWith("SimulationRunner-sim")
@@ -104,6 +115,15 @@ class PacedGuiRunTest : KoinTestBase() {
 		}
 	}
 
+	/**
+	 * Whether [thread] is suspended in the runner's pause wait: an untimed wait ([Thread.State.WAITING]) in the pause
+	 * check before an event ([SimulationRunner.awaitIfPaused]). A throttle's timed wait is
+	 * [Thread.State.TIMED_WAITING].
+	 */
+	private fun isSuspendedInPause(thread: Thread): Boolean =
+		thread.state == Thread.State.WAITING &&
+			thread.stackTrace.any { it.className == SimulationRunner::class.java.name && it.methodName == PAUSE_WAIT }
+
 	/** Polls [condition] until it holds; the class `@Timeout` is the deadlock guard. */
 	private fun waitUntil(condition: () -> Boolean) {
 		while (!condition()) Thread.sleep(POLL_MS)
@@ -111,3 +131,6 @@ class PacedGuiRunTest : KoinTestBase() {
 }
 
 private const val POLL_MS = 10L
+
+/** The [SimulationRunner] method that holds a pause. */
+private const val PAUSE_WAIT = "awaitIfPaused"
