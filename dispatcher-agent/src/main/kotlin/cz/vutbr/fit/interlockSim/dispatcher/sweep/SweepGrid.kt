@@ -143,11 +143,16 @@ data class SweepGrid(
  * through [cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.promptVariant] into
  * [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory] (Issue #834).
  *
- * There is deliberately **no `seed` axis**. SP2c.27 (Issue #850) and #894 established that Koog
- * 1.1.1's `OllamaClient` is `final` with `internal` DTOs and provides no path to seed the Ollama
- * sampler from the production tool-calling path — a seed column would claim a reproducibility
- * guarantee the runs cannot have. P8's guarantee is therefore scoped to the prompt half only:
- * same recorded snapshot sequence ⇒ byte-identical prompt sequence.
+ * There is no `seed` axis yet. SP2c.27 (Issue #850) and #894 established that Koog 1.1.1's `OllamaClient` is `final`
+ * with `internal` DTOs and provides no path to seed the Ollama sampler from the tool-calling path, so a seed column
+ * there would claim a reproducibility guarantee the runs cannot have. The JSON-plan mode (Issue #1632,
+ * `ToolMode.JSON_PLAN`) is the seeded path: it sends the run's sampling seed
+ * ([cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.samplingSeed]) as `options.seed` and records it as
+ * `params.seed`; its axis is Issue #1636. Even there a seed makes one *message* repeatable (same message, seed, jar,
+ * model digest, `num_ctx` and `OLLAMA_NUM_PARALLEL=1`), not a wired *run*: the observations a run shows the model
+ * depend on cycle latency and pacing, so a run is repeatable only where its observation sequence is (a lock-stepped
+ * run). P8's guarantee for a free-running run stays scoped to the prompt half: same recorded snapshot sequence ⇒
+ * byte-identical prompt sequence.
  */
 @kotlinx.serialization.Serializable
 data class SweepAxes(

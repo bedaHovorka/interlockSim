@@ -61,7 +61,7 @@ import org.junit.jupiter.params.provider.EnumSource
  *    (`buildSystemPrompt` + [StationTopologySerializer.toPromptText]), captured through the
  *    same `CapturingAgentService` seam [KoogAgentFactoryTest] uses.
  * 2. [TopologySurface] — [StationTopologySerializer.toPromptText] alone.
- * 3. [CycleMessageSurface] — a representative [KoogDispatchAgentImpl.buildUserPrompt] rendering
+ * 3. [CycleMessageSurface] — a representative [CycleMessageRenderer.render] rendering
  *    carrying queued *and* active trains, a NEXT SECTION fact (task B1), a drained
  *    "OUTCOMES OF YOUR PREVIOUS ACTIONS" block (task B0), and non-empty cycle history.
  *
@@ -70,7 +70,7 @@ import org.junit.jupiter.params.provider.EnumSource
  * This class was written and run **before** [KoogAgentFactory.buildSystemPrompt] was rewritten
  * (task B2). [TopologySurface] and [CycleMessageSurface] were already green against the
  * pre-existing renderers — [StationTopologySerializer.toPromptText] is untouched by #893 entirely
- * (#834's own acceptance criterion), and [KoogDispatchAgentImpl.buildUserPrompt]'s task-B0/B1 output
+ * (#834's own acceptance criterion), and [CycleMessageRenderer.render]'s task-B0/B1 output
  * was already dash-bulleted with no menu verbs. [SystemPromptSurface] passed against the *old*
  * prompt too — the old prompt happened not to trip the regex/verb checks — so it served as this
  * task's regression lock for the B2 rewrite rather than a RED signal in the classic sense: any
@@ -162,7 +162,7 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 	// ── Surface 3: a representative rendered cycle message ─────────────────────────────────
 
 	@Nested
-	@DisplayName("Surface 3 — KoogDispatchAgentImpl.buildUserPrompt (queued+active, NEXT SECTION, OUTCOMES, history)")
+	@DisplayName("Surface 3 — CycleMessageRenderer.render (queued+active, NEXT SECTION, OUTCOMES, history)")
 	inner class CycleMessageSurface {
 		private fun blockInput(
 			towardSemaphoreName: String,

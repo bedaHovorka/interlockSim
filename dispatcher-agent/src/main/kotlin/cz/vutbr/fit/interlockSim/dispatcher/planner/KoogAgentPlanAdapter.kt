@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CyclePromptCuts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SingleAttemptDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SkippedTrainsNote
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
@@ -507,11 +508,16 @@ class KoogAgentPlanAdapter(
 			return reportCutCycle(attempt, observation)
 		}
 		// Issue #1484: an emergency post is an emission too; no retry after it either.
-		if (attempt is InferenceAttempt.Failed && !sinkHolder.actedThisCycle() && !postedEmergencyThisCycle()) {
+		if (attempt is InferenceAttempt.Failed &&
+			a !is SingleAttemptDispatchAgent &&
+			!sinkHolder.actedThisCycle() &&
+			!postedEmergencyThisCycle()
+		) {
 			// One bounded retry (Issue #1058) on a plain failure only — never on a timeout,
 			// which would double the 30s stall the breaker exists to avoid, and never after a
 			// partial emission: those actions are already posted, and a retry could
-			// double-dispatch a second action for the same train. Only the cycle's final
+			// double-dispatch a second action for the same train. Never for an agent that declines it
+			// (SingleAttemptDispatchAgent: the JSON-plan mode has no repair call). Only the cycle's final
 			// outcome (this retry included) is reported to the circuit breaker below.
 			attempt = attemptInference(a, observation, cycleStart, replies)
 			if (replies.generationCut) {

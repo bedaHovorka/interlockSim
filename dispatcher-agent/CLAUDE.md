@@ -134,7 +134,7 @@ profile, resolved synchronously at wiring with no Ollama call; a tag with no
 shipped profile does not start an LLM run unless
 `-Dinterlocksim.dispatcher.profile=<id>` names one (`name` and `name:latest`
 are one tag). A shipped profile with a malformed value, an unknown key, an
-unbuilt tool mode or a lead time not below the 60 s route TTL fails to load;
+unknown tool mode, `JSON_PLAN` on a V1 variant or a lead time not below the 60 s route TTL fails to load;
 a `-D` lead time at or above the TTL gives one WARN. The rule-based arms read
 no profile. The run JSON records the profile once (`RunParameters` holds the
 effective values, `modelProfile` the rest, with `profileMatch` against the
@@ -152,9 +152,25 @@ cycle, cycle p95 and max, the `TIMEOUT_NOOP` count, real sim s per wall s and pe
 timed-out cycle, breaker opens, idle-trigger fires, and `enforced.power.limit`
 of at least 95 W.
 
+**JSON-plan mode (Issue #1632).** `toolMode=JSON_PLAN` (a profile value, or
+`-Dinterlocksim.dispatcher.toolMode=JSON_PLAN` together with
+`-Dinterlocksim.dispatcher.promptVariant=V2`; V2 only, a V1 variant does not load)
+selects `JsonPlanAgentService` in the `KoogAgentFactory` binding: one `/api/chat`
+call per cycle with `format` = `JsonPlanSchema` (derived from the V2 tools) and
+the run's sampling seed (`-Dinterlocksim.dispatcher.samplingSeed`, default 42) in
+`options`, never `tools`. `JsonPlanDispatchAgent` sits behind the same
+`KoogDispatchAgent` seam as the tool-calling agent, so `KoogAgentPlanAdapter`
+keeps every cycle ending unchanged; each parsed action runs its V2 tool (an
+`emergency` cancel first), and the results lead the next cycle message. An
+unparseable answer is `PARSE_ERROR`, an empty one `NO_TOOL_CALL`, a cut one
+`THINKING_TRUNCATED`; nothing acts and there is no repair call. The run JSON
+records `modelProfile.toolMode = JSON_PLAN` and the seed as `params.seed`
+(`null` in the tool-calling mode).
+
 **Koog limitation** (version comes from `koogVersion` in
 [../gradle.properties](../gradle.properties)): no sampling seed can reach Ollama
-on the tool-calling path, and `format` must never be combined with `tools`.
+on the tool-calling path, and `format` must never be combined with `tools`
+(`ConstrainedJsonMutualExclusivityTest`).
 Details and evidence:
 [../docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md](../docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md).
 
@@ -184,9 +200,9 @@ shipped default — or `REVISED_STRUCTURAL`, REVISED's instructions with worked 
 from the station's structure, Issue #1301; `V2`, the eight V2 tools `approve_train`, `set_route`
 (also multi-route chains), `reroute`, `cancel_route` by route id (with `emergency`), `renew_route`,
 `hold_train`, `release_hold` and `no_op(reason?)`, Issues #1588 and #1639, selected by `-D` or by the
-ThinkingCap profile); there is deliberately no
-`seed` axis, because the pinned Koog version has no path to Ollama's `seed`
-option. An axis omitted from a grid keeps its default — the example below omits
+ThinkingCap profile); there is no
+`seed` axis yet: the pinned Koog version has no path to Ollama's `seed` option on
+the tool-calling path, and the JSON-plan mode's seed axis is Issue #1636. An axis omitted from a grid keeps its default — the example below omits
 `inferenceTimeoutSeconds` and `promptVariant` on purpose.
 
 ```jsonc

@@ -9,52 +9,45 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import ai.koog.agents.core.agent.AIAgent
 import ai.koog.prompt.llm.LLMCapability
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.doesNotContain
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
-import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
-import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
-import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgentImpl
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanDispatchAgent
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanSchema
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelFactory
-import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
-import kotlinx.coroutines.runBlocking
+import cz.vutbr.fit.interlockSim.dispatcher.executor.SeededOllamaJsonClient
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 /**
- * Proves the SP2c.13 (Issue #836) mutual-exclusivity-by-construction requirement: the
- * tool-calling arm and the constrained-JSON arm cannot simultaneously be active because they are
- * separate code paths with separate model descriptors, not a runtime flag.
+ * `format` and `tools` never meet in one request (SP2c.13, Issue #836; since Issue #1632 the JSON-plan mode): the
+ * failure mode would be silent quality degradation on `qwen2.5:7b-instruct` (SP2c.27 spike 2 finding, Issue #850).
  *
- * ## What is being protected
+ * 1. **Model descriptors.** `OllamaModelFactory.toolCapableModel` declares [LLMCapability.Tools];
+ *    `OllamaModelFactory.constrainedJsonCapableModel` does not, so it cannot drive Koog's tool-calling loop.
+ * 2. **The JSON-plan path is no Koog agent.** [JsonPlanDispatchAgent] holds no Koog [AIAgent] (it builds its own
+ *    `/api/chat` request through [SeededOllamaJsonClient]), and that request carries `format` and never `tools`.
+ * 3. **The retired reference is gone.** `ConstrainedJsonEmissionStrategy` and its `EmissionStrategy` seam were
+ *    deleted by Issue #1632; neither loads.
  *
- * SP2c.13 requires that `format` and `tools` are **never** sent in the same request. The
- * failure mode would be silent quality degradation on `qwen2.5:7b-instruct` (SP2c.27 spike 2
- * finding, Issue #850). This test enforces the separation at the model-descriptor level:
- *
- * 1. **Tool-calling model** (`OllamaModelFactory.toolCapableModel`) declares [LLMCapability.Tools]
- *    — appropriate for [DefaultAgentService]'s `AIAgent` loop and meaningless for
- *    [ConstrainedJsonEmissionStrategy].
- * 2. **Constrained-JSON model** (`OllamaModelFactory.constrainedJsonCapableModel`) does **not**
- *    declare [LLMCapability.Tools] — it cannot be used with Koog's `AIAgent` tool-calling
- *    machinery, and [ConstrainedJsonEmissionStrategy] never passes it to `AIAgent`.
- * 3. **[ConstrainedJsonEmissionStrategy]** is **not** a Koog `AIAgent` implementation — it
- *    produces no `ToolRegistry`, passes no `tools` JSON field, and never calls
- *    `DefaultAgentService.createDispatchAgent`.
- * 4. **[DefaultAgentService]/[KoogDispatchAgentImpl]** is **not** a [EmissionStrategy] — it
- *    does not implement the [cz.vutbr.fit.interlockSim.dispatcher.agents.EmissionStrategy]
- *    interface and therefore could not be installed in the reference loop (`DispatchTickLoop`, removed by
- *    Issue #1620) alongside a [ConstrainedJsonEmissionStrategy].
- *
- * @since Issue #836 (SP2c.13 — Goal 10 constrained-JSON A/B arm)
+ * @since Issue #836 (SP2c.13 — Goal 10 constrained-JSON A/B arm); rewritten for the JSON-plan mode in Issue #1632
  */
-@DisplayName("SP2c.13 mutual exclusivity — tool-calling and constrained-JSON are separate builds")
+@DisplayName("format and tools never meet — tool-calling and JSON-plan are separate builds")
 class ConstrainedJsonMutualExclusivityTest {
 	// ── Model descriptor separation ───────────────────────────────────────────
 
@@ -90,53 +83,49 @@ class ConstrainedJsonMutualExclusivityTest {
 		assertThat(toolModel.capabilities).isEqualTo((jsonModel.capabilities ?: emptyList()) + LLMCapability.Tools)
 	}
 
-	// ── Type-system separation ────────────────────────────────────────────────
+	// ── The JSON-plan path ────────────────────────────────────────────────────
 
 	@Test
-	@DisplayName("ConstrainedJsonEmissionStrategy implements EmissionStrategy")
-	fun constrainedJsonStrategyImplementsEmissionStrategy() {
-		val strategy =
-			ConstrainedJsonEmissionStrategy(
-				config = OllamaExecutorConfig(),
-				systemPrompt = "test",
-				seed = 0L
-			)
-		// Type-system proof: if this assignment compiles, it implements EmissionStrategy.
-		val asInterface: cz.vutbr.fit.interlockSim.dispatcher.agents.EmissionStrategy = strategy
-		assertThat(asInterface).isInstanceOf(ConstrainedJsonEmissionStrategy::class)
+	@DisplayName("JsonPlanDispatchAgent holds no Koog AIAgent")
+	fun jsonPlanAgentHoldsNoKoogAgent() {
+		val koogFields =
+			JsonPlanDispatchAgent::class.java.declaredFields.filter { AIAgent::class.java.isAssignableFrom(it.type) }
+		assertThat(koogFields).isEmpty()
 	}
 
 	@Test
-	@DisplayName("KoogDispatchAgentImpl does NOT implement EmissionStrategy")
-	fun koogDispatchAgentIsNotEmissionStrategy() {
-		val config = OllamaExecutorConfig.forLocalTesting()
-		val service = DefaultAgentService(OllamaSimpleExecutor(config), config)
-
-		val agent =
-			runBlocking { service.createDispatchAgent(config.modelName, emptyList(), null) }
-				as KoogDispatchAgentImpl
-
-		// KoogDispatchAgentImpl must NOT implement EmissionStrategy — that is the type-system
-		// enforcement of mutual exclusivity: you cannot accidentally install a KoogDispatchAgent
-		// in an EmissionStrategy slot (the removed reference loop had one), so format + tools can
-		// never co-exist in the same request by construction.
-		// Checked via reflection (rather than a Kotlin `is` check) so this stays a genuine
-		// regression guard: the Kotlin compiler already proves the `is` form statically false
-		// from the declared types, which would make it a no-op assertion.
-		val isEmissionStrategy =
-			cz.vutbr.fit.interlockSim.dispatcher.agents.EmissionStrategy::class.java
-				.isAssignableFrom(agent.javaClass)
-		assertThat(isEmissionStrategy).isFalse()
+	@DisplayName("the JSON-plan request carries format and no tools")
+	fun jsonPlanRequestHasFormatAndNoTools() {
+		val tools =
+			ToolGroupRegistry().assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder())
+		val body =
+			Json
+				.parseToJsonElement(
+					SeededOllamaJsonClient.buildRequestBody(
+						OllamaExecutorConfig(),
+						"system",
+						"user",
+						JsonPlanSchema.of(tools, maxActions = 3),
+						seed = 1L,
+						think = true
+					)
+				).jsonObject
+		assertThat(body.containsKey("format")).isTrue()
+		assertThat(body.containsKey("tools")).isFalse()
 	}
 
-	// ── Schema presence in constrained-JSON request ───────────────────────────
+	// ── The retired reference ─────────────────────────────────────────────────
 
 	@Test
-	@DisplayName("ACTION_BATCH_SCHEMA is a non-empty JsonObject suitable for the Ollama 'format' field")
-	fun actionBatchSchemaIsNonEmpty() {
-		val schema = ConstrainedJsonEmissionStrategy.ACTION_BATCH_SCHEMA
-		assertThat(schema.isEmpty()).isFalse()
-		// Verify the key that distinguishes it from an empty schema
-		assertThat(schema.containsKey("properties")).isTrue()
+	@DisplayName("ConstrainedJsonEmissionStrategy and EmissionStrategy are gone (Issue #1632)")
+	fun retiredReferenceIsGone() {
+		val loadable =
+			listOf(
+				"cz.vutbr.fit.interlockSim.dispatcher.ConstrainedJsonEmissionStrategy",
+				"cz.vutbr.fit.interlockSim.dispatcher.agents.EmissionStrategy"
+			).filter { runCatching { Class.forName(it, false, javaClass.classLoader) }.isSuccess }
+		assertThat(loadable).isEmpty()
+		assertThat(javaClass.getResource("/cz/vutbr/fit/interlockSim/dispatcher/action_batch_schema.json") == null)
+			.isTrue()
 	}
 }
