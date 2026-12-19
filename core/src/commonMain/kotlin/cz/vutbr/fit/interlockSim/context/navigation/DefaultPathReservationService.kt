@@ -88,6 +88,8 @@ private data class ExhaustedRequest(
  * @property expiryClocks The context's [ExpiryClocks] (Issue #1484): a held train's expiry clocks stand still and
  *   restart from the end of the hold; [ExpiryClockReading.NONE] (nothing frozen, no floor) for a service built
  *   outside a simulation scope
+ * @property expiryActObservers The context's [ExpiryActObservers] (Issue #1622): the slot the expiry's counted acts
+ *   are reported to; an empty slot (the default, and every run but the GUI's) reports nothing
  * @since Issue #294 (Phase 2 of Issue #292)
  */
 class DefaultPathReservationService(
@@ -98,7 +100,8 @@ class DefaultPathReservationService(
 	private val routeFinder: RouteFinder,
 	private val reservationTtlSimSeconds: Double = DEFAULT_RESERVATION_TTL_SIM_SECONDS,
 	internal val nextTargetsOverride: ((DynamicPathSeparator, TrackSection) -> List<DynamicPathSeparator>)? = null,
-	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE,
+	private val expiryActObservers: ExpiryActObservers = ExpiryActObservers()
 ) : PathReservationService,
 	ReservationTargetQuery,
 	HeldSignalMarks,
@@ -185,7 +188,8 @@ class DefaultPathReservationService(
 			candidateScreen = candidateScreen,
 			ttlSimSeconds = reservationTtlSimSeconds,
 			expiryRelease = releaser::releasePathDetailed,
-			expiryClocks = expiryClocks
+			expiryClocks = expiryClocks,
+			actObservers = expiryActObservers
 		)
 
 	/**

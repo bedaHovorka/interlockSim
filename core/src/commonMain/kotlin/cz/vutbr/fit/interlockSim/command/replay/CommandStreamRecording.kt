@@ -63,6 +63,17 @@ data class RecordedCommand(
 	/** D − O, in control steps. */
 	val drainLagFromObservation: Long get() = drainTick - observedTick
 
+	/** The train [command] names, or `null` for one that names a route or a switch (Issue #1622). */
+	val trainName: String? get() = command.trainName()
+
+	/**
+	 * Whether this command is an R9 latency breach (Issue #1484; ADR part 1 §4): a command of the emergency channel of
+	 * a dispatcher cycle with D − N > 1. A command of `EMERGENCY_SYSTEM` belongs to no cycle and is never one. The one
+	 * definition, shared by [CommandStreamFigures.emergencyLatencyBreaches] and the GUI's breach entries (Issue #1622).
+	 */
+	val isEmergencyLatencyBreach: Boolean
+		get() = emergencyPostedTick != null && cycleId != EmergencyCycle.SYSTEM_CYCLE_ID && drainLagFromSnapshot > 1
+
 	companion object {
 		/**
 		 * The record of [commit], drained as number [seq], translated from [parent]. A command of `EMERGENCY_SYSTEM`
@@ -113,7 +124,13 @@ data class CommandStreamRecording(
 	val commands: List<RecordedCommand>,
 	val outcome: ReplayOutcome,
 	val dispatcherModeAlwaysAuto: Boolean? = true
-)
+) {
+	/**
+	 * The simulated time of [command]'s drain: D × the header's control step (Issue #1622). The GUI shows it as the
+	 * time of an R9 breach entry; the breach itself is defined in ticks.
+	 */
+	fun drainSimTime(command: RecordedCommand): Double = command.drainTick * header.controlStepSimSeconds
+}
 
 /**
  * Collects the drained commands of a run in drain order (Issue #1482), on the simulation thread.
@@ -192,13 +209,7 @@ data class CommandStreamFigures(
 				cyclesRefused = (refused + refusedWhole).toLong(),
 				cyclesStale = stale.toLong(),
 				// Issue #1484 (ADR part 1 §4): an emergency command of a dispatcher cycle with D - N > 1.
-				emergencyLatencyBreaches =
-					commands
-						.count {
-							it.emergencyPostedTick != null &&
-								it.cycleId != EmergencyCycle.SYSTEM_CYCLE_ID &&
-								it.drainLagFromSnapshot > 1
-						}.toLong()
+				emergencyLatencyBreaches = commands.count { it.isEmergencyLatencyBreach }.toLong()
 			)
 		}
 

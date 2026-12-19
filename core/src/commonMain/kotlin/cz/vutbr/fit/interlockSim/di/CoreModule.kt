@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationProcessFactory
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTrainNavigationService
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryActObservers
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
@@ -203,9 +204,14 @@ val navigationModule: Module =
 					registry,
 					pathInfoBuilder,
 					routeFinder,
-					expiryClocks = get<ExpiryClocks>()
+					expiryClocks = get<ExpiryClocks>(),
+					expiryActObservers = get<ExpiryActObservers>()
 				)
 			}
+
+			// ExpiryActObservers: scoped, ONE slot per simulation context (Issue #1622), never single. The reservation
+			// expiry reports its counted acts to it; only the GUI installs an observer, before run().
+			scoped<ExpiryActObservers> { ExpiryActObservers() }
 
 			// ExpiryClocks: scoped, ONE instance per simulation context (Issue #1484), never single. The reservation
 			// expiry reads it, the train-lifecycle port freezes and thaws it, the orphan sweeper reads it.

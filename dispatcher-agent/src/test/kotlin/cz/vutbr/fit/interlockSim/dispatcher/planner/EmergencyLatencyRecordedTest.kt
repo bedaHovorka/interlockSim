@@ -12,6 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
@@ -22,6 +24,7 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamFigures
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
@@ -131,6 +134,16 @@ class EmergencyLatencyRecordedTest {
 		assertThat(Triple(commit.observedTick, commit.snapshotTick, commit.emergencyPostedTick))
 			.isEqualTo(Triple(10L, 10L, 11L))
 		assertThat(recorder.snapshot().emergencyLatencyBreaches, name = "D - N = 2").isEqualTo(1L)
+	}
+
+	@Test
+	fun `the shared breach predicate picks exactly the commands the breach figure counts (Issue 1622)`() {
+		assertThat(late.isEmergencyLatencyBreach, name = "late").isTrue()
+		assertThat(inTime.isEmergencyLatencyBreach, name = "in time").isFalse()
+		assertThat(system.isEmergencyLatencyBreach, name = "EMERGENCY_SYSTEM").isFalse()
+		val figures = CommandStreamFigures.of(listOf(late, inTime, system))
+		assertThat(listOf(late, inTime, system).count { it.isEmergencyLatencyBreach }.toLong())
+			.isEqualTo(figures.emergencyLatencyBreaches)
 	}
 
 	@Test

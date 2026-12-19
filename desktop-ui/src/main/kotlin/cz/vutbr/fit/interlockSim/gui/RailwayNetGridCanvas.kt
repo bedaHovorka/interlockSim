@@ -725,6 +725,7 @@ class RailwayNetGridCanvas :
 				is CollisionWarning.ReservationConflict -> warning.conflictingBlock?.name
 				is CollisionWarning.PredictiveCollision -> null
 				is CollisionWarning.EmergencyAct -> null
+				is CollisionWarning.RunNotice -> null
 			}
 
 		if (blockName == null) {

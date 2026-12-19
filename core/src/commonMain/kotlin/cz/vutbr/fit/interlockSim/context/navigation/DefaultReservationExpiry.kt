@@ -79,6 +79,8 @@ import kotlin.math.round
  * @param expiryClocks The context's expiry clocks seam (Issue #1484, ruling C1): a frozen train (a hold is live on
  *   it) is in neither phase's candidates, and both phases count from the train's floor at the earliest (the end of
  *   its latest hold). [ExpiryClockReading.NONE] changes nothing
+ * @param actObservers The context's expiry act observer slot (Issue #1622): its observer, when one is installed, sees
+ *   each counted act right after its counter; an empty slot costs one read per act and nothing else
  * @since Issue #1174
  */
 internal class DefaultReservationExpiry(
@@ -86,7 +88,8 @@ internal class DefaultReservationExpiry(
 	private val candidateScreen: RouteCandidateScreen,
 	private val ttlSimSeconds: Double,
 	private val expiryRelease: (String) -> PathRelease,
-	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE,
+	private val actObservers: ExpiryActObservers = ExpiryActObservers()
 ) {
 	companion object {
 		/** Rounding factor of the logged expiry age (one decimal). */
@@ -383,7 +386,22 @@ internal class DefaultReservationExpiry(
 			kind == ReservationExpired.Kind.WHOLE_HOLDING -> wholeHoldingExpiryActs++
 			else -> tailExpiryActs++
 		}
+		// Issue #1622: the observer last, after the counter; with none installed nothing is evaluated.
+		actObservers.observerForRun()?.let { observer ->
+			val row =
+				when {
+					onRequest -> ExpiryActRow.ON_REQUEST
+					kind == ReservationExpired.Kind.WHOLE_HOLDING -> ExpiryActRow.WHOLE_HOLDING
+					else -> ExpiryActRow.OCCUPYING_TAIL
+				}
+			if (notifyExpiryAct(observer, trainId, row, currentSimulationTime(), actObserverWarned)) {
+				actObserverWarned = true
+			}
+		}
 	}
+
+	/** Whether a failing act observer was logged at WARN already (Issue #1622): later failures log at DEBUG. */
+	private var actObserverWarned = false
 
 	/** Log a deferral of [trainId] at INFO the first time, at DEBUG afterwards (Issue #1220 ruling D5, #1228). */
 	private fun logDeferral(

@@ -483,6 +483,35 @@ class ReservationExpiryOccupyingTrainTest : ReservationExpiryTestBase() {
 	}
 
 	@Test
+	fun `a deferred tail expiry reports one C2 act at its first call, not again at completion (Issue 1622)`() {
+		val acts = observeExpiryActs()
+		val returned = mutableListOf<Int>()
+
+		runInOrder(
+			listOf(0.0 to { reserveWholeRouteStandingOnKa(TRAIN, ProgressStub(TRAIN)) }),
+			listOf(
+				0.0 to { returned += service.expireStaleReservations() },
+				TTL to { expireAtTtlDeferred(returned) },
+				PAST_TTL to { returned += service.expireStaleReservations() },
+				(PAST_TTL + TICK) to { returned += service.expireStaleReservations() }
+			)
+		)
+
+		assertThat(acts).containsExactly(ObservedExpiryAct(TRAIN, ExpiryActRow.OCCUPYING_TAIL, TTL))
+		assertThat(service.tailExpiryActs).isEqualTo(1)
+	}
+
+	@Test
+	fun `a refused tail release reports no act (Issue 1622)`() {
+		val acts = observeExpiryActs()
+
+		runInOrder(listOf(0.0 to { grantAndStandBeforeSwitchVa() }), ticks(0.0, 4 * TTL + TICK))
+
+		assertThat(acts).isEmpty()
+		assertThat(service.tailExpiryActs).isEqualTo(0)
+	}
+
+	@Test
 	fun `a train whose PathInfo cannot be trimmed defers forever, logging INFO once and DEBUG afterwards`() {
 		withExpiryAndReleaserLogs { expiryLog, releaserLog ->
 			lateinit var stand: GrantedStand

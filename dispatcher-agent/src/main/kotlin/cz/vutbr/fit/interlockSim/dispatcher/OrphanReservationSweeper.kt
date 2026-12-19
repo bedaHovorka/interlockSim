@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClockReading
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.BlockOccupancyReading
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
@@ -376,8 +377,20 @@ class OrphanReservationSweeper(
 	 */
 	private val countedEpisodes = mutableMapOf<SweepBranch, MutableSet<String>>()
 
-	/** The three branches that release, one act counter each. */
-	private enum class SweepBranch { PHANTOM, STALE, PARTIAL }
+	/** The three branches that release, one act counter each, with their counted-automatic row. */
+	private enum class SweepBranch(
+		val row: CountedAutomatic
+	) {
+		PHANTOM(CountedAutomatic.SWEEP_PHANTOM),
+		STALE(CountedAutomatic.SWEEP_STALE),
+		PARTIAL(CountedAutomatic.SWEEP_PARTIAL)
+	}
+
+	/**
+	 * The act observer slot of this sweeper (Issue #1622): its observer, when the GUI installed one before the run,
+	 * sees each counted act right after its counter.
+	 */
+	val actObservers = SweepActObservers()
 
 	/** End the current [branch] episode of [owner]: its next state-changing call is a new act. */
 	private fun endEpisode(
@@ -389,13 +402,14 @@ class OrphanReservationSweeper(
 
 	/**
 	 * Count one act of [branch] for [owner] if [changedState] and the episode is not yet counted; end the
-	 * episode when [completed]. Returns nothing: the counters are the result.
+	 * episode when [completed]. A counted act goes to the [actObservers] observer with [simTime] (Issue #1622).
 	 */
 	private fun countAct(
 		branch: SweepBranch,
 		owner: String,
 		changedState: Boolean,
-		completed: Boolean
+		completed: Boolean,
+		simTime: Double
 	) {
 		val counted = countedEpisodes.getOrPut(branch) { mutableSetOf() }
 		if (changedState && counted.add(owner)) {
@@ -404,6 +418,8 @@ class OrphanReservationSweeper(
 				SweepBranch.STALE -> staleActCount++
 				SweepBranch.PARTIAL -> partialActCount++
 			}
+			// Issue #1622: the observer after the counter; with none installed nothing is evaluated.
+			actObservers.observerForRun()?.let { actObservers.notify(it, owner, branch.row, simTime) }
 		}
 		if (completed) counted.remove(owner)
 	}
@@ -476,7 +492,7 @@ class OrphanReservationSweeper(
 		if (release.countsAsRelease()) {
 			phantomReleaseCount++
 		}
-		countAct(SweepBranch.PHANTOM, owner, release.changedState, completed = !release.deferred)
+		countAct(SweepBranch.PHANTOM, owner, release.changedState, completed = !release.deferred, simTime)
 		// Issue #1050: a deferred release kept blocks reserved; the phantom is offered again next
 		// sweep like any unknown owner, so there is no clock to keep -- until a refusal defers
 		// the next offer by staleAfterSimSeconds (Issue #1258).
@@ -522,7 +538,7 @@ class OrphanReservationSweeper(
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
 		noteRefusal(owner, blocks, simTime, release)
-		countAct(SweepBranch.STALE, owner, release.changedState, completed = !release.deferred)
+		countAct(SweepBranch.STALE, owner, release.changedState, completed = !release.deferred, simTime)
 		if (release.countsAsRelease()) {
 			staleReleaseCount++
 			// Issue #1304: the same release for the metrics' run-end accounting; record only.
@@ -598,7 +614,8 @@ class OrphanReservationSweeper(
 			SweepBranch.PARTIAL,
 			owner,
 			outcome.deferred || outcome.released.isNotEmpty(),
-			completed = !outcome.deferred
+			completed = !outcome.deferred,
+			simTime
 		)
 		if (outcome.deferred) {
 			// Approach lock (Issue #1025): the signals are now at STOP but the tail is still held.

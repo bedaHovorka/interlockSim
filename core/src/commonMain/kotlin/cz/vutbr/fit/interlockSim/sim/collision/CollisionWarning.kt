@@ -164,4 +164,28 @@ sealed class CollisionWarning {
 			"Emergency act by ${author ?: "an unattributed command"}: $act; train $trainId, " +
 				"signal $signalName at STOP"
 	}
+
+	/**
+	 * A run notice of the operator display (Issue #1622, Goal 9B SP10.7): a counted automatic that acted (rows C1-C6
+	 * of the #1475 table), an R9 latency breach, or the summary of a kind past its listing bound. Always
+	 * [Severity.WARNING]: it pauses nothing, lights no indicator, takes no focus and opens no dialog.
+	 *
+	 * Built only by the GUI and shown through its warning presenter; never sent through the collision service's
+	 * emit, so its listeners and counters never see it.
+	 *
+	 * @property trainId the train the notice is about; `null` for a summary or a command that names no train
+	 * @property author who acted (`EXPIRY`, `ORPHAN_SWEEP`, `LLM`, ...); `null` for a summary or an unattributed command
+	 * @property kind the notice's kind (a counted-automatic row name, or `R9_LATENCY_BREACH`)
+	 * @property text the entry's one English line
+	 * @property time simulation time of the act, or of the run end for a summary
+	 */
+	data class RunNotice(
+		val trainId: String?,
+		val author: String?,
+		val kind: String,
+		val text: String,
+		override val time: Double
+	) : CollisionWarning() {
+		override val severity: Severity get() = Severity.WARNING
+	}
 }
