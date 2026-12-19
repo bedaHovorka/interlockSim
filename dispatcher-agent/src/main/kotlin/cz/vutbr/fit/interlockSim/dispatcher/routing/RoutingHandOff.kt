@@ -37,12 +37,16 @@ import kotlin.concurrent.withLock
  *
  * @property command the high-level command; `null` only for a V1 decision with no command form
  *   (`SetSignalAspect`, `SetSwitchPosition`), which the routing thread refuses
+ * @property v2Call the V2 tool call a V2 tool posted as a V1 [decision] (Issue #1630: V2's `approve_train` reuses
+ *   the V1 tool), as the model made it, so an operator reject names the call; `null` for a V1 producer's decision
+ *   and for a V2 command, whose call is its [command]'s
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 data class RoutedDecision(
 	val command: HighLevelCommand?,
 	val correlation: CommandCorrelationMap.CommandAndTick,
-	val decision: DispatchDecision? = command?.toDispatchDecision()
+	val decision: DispatchDecision? = command?.toDispatchDecision(),
+	val v2Call: String? = null
 ) {
 	/** A V1 [decision] posted as it is, with its command form (Issue #1480). */
 	constructor(decision: DispatchDecision, correlation: CommandCorrelationMap.CommandAndTick) :
@@ -151,6 +155,23 @@ class RoutingHandOff(
 		decisions: List<DispatchDecision>,
 		author: ActionAuthor,
 		reason: String
+	): Boolean = collect(decisions, author, reason) { null }
+
+	/**
+	 * Collects [decisions] a V2 tool posted in their V1 form (Issue #1630: V2's `approve_train` reuses the V1 tool),
+	 * each with the V2 call [callOf] names ([RoutedDecision.v2Call]), by [author]; otherwise as [postAll].
+	 */
+	fun postV2Decisions(
+		decisions: List<DispatchDecision>,
+		author: ActionAuthor,
+		callOf: (DispatchDecision) -> String?
+	): Boolean = collect(decisions, author, "", callOf)
+
+	private fun collect(
+		decisions: List<DispatchDecision>,
+		author: ActionAuthor,
+		reason: String,
+		callOf: (DispatchDecision) -> String?
 	): Boolean {
 		if (decisions.isEmpty()) return true
 		val tickIndex = tickIndexSource()
@@ -162,7 +183,7 @@ class RoutingHandOff(
 			for (decision in decisions) {
 				val id = CommandId(commandIds.incrementAndGet())
 				val correlation = CommandCorrelationMap.CommandAndTick(id, tickIndex, author, reason)
-				collected += RoutedDecision(decision, correlation)
+				collected += RoutedDecision(decision.toHighLevelCommand(), correlation, decision, callOf(decision))
 			}
 		}
 		return true

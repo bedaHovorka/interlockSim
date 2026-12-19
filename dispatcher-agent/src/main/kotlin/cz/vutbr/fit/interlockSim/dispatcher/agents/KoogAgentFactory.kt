@@ -651,6 +651,10 @@ class KoogAgentFactory(
 			// emitted by an actuator tool is converted to a DispatchDecision and posted to
 			// commandQueue (fire-and-forget). The SinkHolder is shared by all four tools and with
 			// KoogAgentPlanAdapter, which reads its per-cycle emission counter.
+			// Issue #1588: a V2 tool's command goes to the hand-off as it is, with author LLM. A V2 factory has a
+			// RoutingHandOff ([checkWiring], called at wiring and again at the start of this function).
+			val commandPoster = emissionPoster as? RoutingHandOff
+			val v2CommandPoster = commandPoster?.takeIf { promptVariant.toolSurface == ToolSurface.V2 }
 			sinkHolder.current =
 				EmittedActionSink { action ->
 					val decisions: List<DispatchDecision> =
@@ -672,11 +676,14 @@ class KoogAgentFactory(
 					// Issue #1477: every command an actuator tool emits is the LLM's (a scripted
 					// test planner calling the tools is LLM too; the run's command source tells
 					// the two apart).
-					emissionPoster.postAll(decisions, ActionAuthor.LLM)
+					// Issue #1630: V2's approve_train reuses this tool; its decision goes over with the V2 call beside
+					// it, so an operator reject names the call. A V1 decision goes over as before (V1 text unchanged).
+					if (v2CommandPoster != null) {
+						v2CommandPoster.postV2Decisions(decisions, ActionAuthor.LLM, CommandOutcomeText::v2CallOf)
+					} else {
+						emissionPoster.postAll(decisions, ActionAuthor.LLM)
+					}
 				}
-			// Issue #1588: a V2 tool's command goes to the hand-off as it is, with author LLM. A V2 factory has a
-			// RoutingHandOff ([checkWiring], called at wiring and again at the start of this function).
-			val commandPoster = emissionPoster as? RoutingHandOff
 			// A refused post (the run has ended) reaches the tool, which then reports the command as not carried out.
 			sinkHolder.commandSink = { command ->
 				commandPoster?.postCommands(listOf(command), ActionAuthor.LLM) ?: false

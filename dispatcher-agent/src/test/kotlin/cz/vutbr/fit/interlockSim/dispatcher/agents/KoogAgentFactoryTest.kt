@@ -17,8 +17,10 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
@@ -168,6 +170,42 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 				runBlocking { factory.createAgent(context) }
 
 				assertThat(agentService.capturedV2Inputs, name = "V2 inputs of a $variant agent").isEqualTo(expected)
+			}
+		}
+	}
+
+	/**
+	 * Issue #1630: V2's `approve_train` reuses the V1 tool, so the V2 factory hands its decision over with the V2
+	 * call beside it (an operator reject names the call); a V1 factory hands the same decision over with no call,
+	 * so the V1 text stays byte-equal.
+	 */
+	@Test
+	fun `a V2 approve_train reaches the hand-off with its V2 call, a V1 one with none`() {
+		listOf(PromptVariant.V2 to "approve_train(T1)", PromptVariant.REVISED to null).forEach { (variant, expected) ->
+			loadShuntingLoopContext().use { context ->
+				val sinkHolder = SinkHolder()
+				val handOff = RoutingHandOff()
+				val factory =
+					KoogAgentFactory(
+						toolRegistry = ToolGroupRegistry(),
+						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
+						agentService = CapturingAgentService(),
+						perceptionPort = fakePerceptionPort(),
+						commandQueue = ActuatorCommandQueue(),
+						dispatchLoopSensorPort = fakeSensorPort(),
+						sinkHolder = sinkHolder,
+						emissionPoster = handOff,
+						promptVariant = variant,
+						v2InputsProvider = { V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }) }
+					)
+				runBlocking { factory.createAgent(context) }
+
+				sinkHolder.emit(DispatchAction.ApproveTrain("T1"))
+				val batch = handOff.handOverCycle(0L, emptyList(), ActionAuthor.LLM, "")
+
+				val entry = checkNotNull(batch).entries.single()
+				assertThat(entry.decision, name = "$variant decision").isEqualTo(DispatchDecision.ApproveTrain("T1"))
+				assertThat(entry.v2Call, name = "$variant call").isEqualTo(expected)
 			}
 		}
 	}
