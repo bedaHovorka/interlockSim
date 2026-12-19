@@ -146,6 +146,13 @@ internal class TailStallTracker(
 	 */
 	fun backingOff(): Set<String> = progress.entries.filter { it.value.afterRefusal }.mapTo(HashSet()) { it.key }
 
+	/**
+	 * When [trainId]'s stall clock started, as the last [stalled] call left it, or `null` when it keeps none
+	 * (Issue #1249, the expiry deadline). A snapshot taken before the train's floor counts from the floor; the caller
+	 * applies it.
+	 */
+	fun clockStart(trainId: String): Double? = progress[trainId]?.sinceSimTime
+
 	/** Drop [trainId]'s clock: its tail is gone, so a new tail starts a clock of its own. */
 	fun forget(trainId: String) {
 		progress.remove(trainId)

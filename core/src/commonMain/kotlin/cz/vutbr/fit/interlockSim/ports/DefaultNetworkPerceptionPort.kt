@@ -408,8 +408,13 @@ class DefaultNetworkPerceptionPort(
 	 *
 	 * @throws IllegalStateException if a route holds a block outside the network graph
 	 */
-	private fun allRoutes(): List<RouteReading> =
-		heldRoutes().map { route ->
+	private fun allRoutes(): List<RouteReading> {
+		// Issue #1249: one deadline per owner, read once per capture.
+		val routes = heldRoutes()
+		if (routes.isEmpty()) return emptyList()
+		val deadlines = env.getRoutingServices().getExpiryDeadlineQuery()
+		val deadlineByOwner = routes.map { it.trainId }.distinct().associateWith(deadlines::expiresAt)
+		return routes.map { route ->
 			RouteReading(
 				routeId = RouteIds.format(route.id),
 				trainId = route.trainId,
@@ -423,9 +428,13 @@ class DefaultNetworkPerceptionPort(
 						}
 					},
 				entered = route.entered,
-				innerPointNames = innerPointNames(route.blocks)
+				innerPointNames = innerPointNames(route.blocks),
+				setAtSimTime = route.setAtSimTime,
+				renewals = route.renewals,
+				expiresAtSimTime = deadlineByOwner[route.trainId]
 			)
 		}
+	}
 
 	/**
 	 * The names of the points between consecutive [blocks] of a route, in path order (Issue #1483): the shared

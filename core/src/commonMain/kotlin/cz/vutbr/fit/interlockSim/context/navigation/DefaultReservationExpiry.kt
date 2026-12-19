@@ -185,6 +185,27 @@ internal class DefaultReservationExpiry(
 		return stale.count { expireHolding(it, onRequest) } + stalled.count { expireTail(it, onRequest) }
 	}
 
+	/**
+	 * The answer of the service's [ExpiryDeadlineQuery.expiresAt] (Issue #1249): phase 1's deadline for an
+	 * un-entered holding of a train that stands on nothing, else phase 2's from the train's stall clock; both
+	 * counted from the clock floor at the earliest. A plain member, not an implemented [ExpiryDeadlineQuery]:
+	 * [DefaultPathReservationService] is the one facade that answers the query.
+	 */
+	fun expiresAt(trainId: String): Double? {
+		if (expiryClocks.isFrozen(trainId)) return null
+		val start = unenteredClockStart(trainId) ?: stallTracker.clockStart(trainId) ?: return null
+		val floor = expiryClocks.floor(trainId)
+		return (if (floor != null) maxOf(start, floor) else start) + ttlSimSeconds
+	}
+
+	/** The newest registration of [trainId]'s holding when every block of it is un-entered and the train stands on none. */
+	private fun unenteredClockStart(trainId: String): Double? {
+		val blocks = registry.getBlocks(trainId)
+		if (blocks.isEmpty() || !blocks.all(::isUnenteredReservation)) return null
+		if (trainId in candidateScreen.standingTrainIds()) return null
+		return blocks.mapNotNull(registry::getRegisteredAtSimTime).maxOrNull()
+	}
+
 	/** Phase 1's candidates: stale whole-route holdings of trains that stand on nothing. */
 	private fun staleHoldings(exceptTrainId: String?): List<ExpiredHolding> {
 		val reported = onRunningClocks(registry.expiredHoldings(ttl = ttlSimSeconds))

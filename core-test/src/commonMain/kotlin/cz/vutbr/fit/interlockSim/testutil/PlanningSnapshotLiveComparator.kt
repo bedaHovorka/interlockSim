@@ -301,7 +301,10 @@ class PlanningSnapshotLiveComparator(
 			innerPointNames =
 				blocks.zipWithNext().mapNotNull { (current, next) ->
 					current.ends().firstOrNull { it in next.ends() }?.let(::liveNameOrNull)
-				}
+				},
+			setAtSimTime = setAtSimTime,
+			renewals = renewals,
+			expiresAtSimTime = context.getRoutingServices().getExpiryDeadlineQuery().expiresAt(trainId)
 		)
 
 	/**

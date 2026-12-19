@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
@@ -60,7 +61,8 @@ import org.junit.jupiter.api.Test
  *
  * The worst case: [PEAK_TRAINS] trains present at once, all active, each standing at a signal with an exit and a
  * NEXT SECTION clause on the station's longest names; [WORST_OUTCOME_LINES] refused outcome lines; and the
- * skipped-trains note naming every train. For Praha it is an upper bound on the #1489 peak (all 24 trains at once);
+ * skipped-trains note naming every train; on V2 the YOUR ROUTES block with one route per train (Issue #1249). For
+ * Praha it is an upper bound on the #1489 peak (all 24 trains at once);
  * the count is a test constant because the timetable data of #1590 is in chain Y. vyhybna and Červený Újezd get the
  * same upper bound. The history block is off (`historyN = 0` ships): every worst-case message must then render whole
  * (no part cut) and the largest call must fit. With a history on (the sweep's [SWEEP_HISTORY_N], and
@@ -130,7 +132,14 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 
 	private fun longestFirst(names: List<String>): List<String> = names.sortedByDescending { PromptTokenEstimate.of(it) }
 
-	private fun worstObservation(topology: StationTopology): DispatchObservation {
+	/**
+	 * The worst-case observation; with [orphanRoutes] every route belongs to a train that is neither active nor
+	 * queued (an equally long name), so every YOUR ROUTES line also carries ORPHAN.
+	 */
+	private fun worstObservation(
+		topology: StationTopology,
+		orphanRoutes: Boolean
+	): DispatchObservation {
 		val signals = longestFirst(topology.signals.map { it.name })
 		val exit = longestFirst(topology.inOuts).first()
 		val trains = (1..PEAK_TRAINS).map { "Train #${1000 + it}" }
@@ -154,6 +163,22 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 								destinationInOutName = exit,
 								scheduledArrivalTime = 0.0,
 								isDwelling = true
+							)
+						},
+					// Issue #1249: every train holds one route on the longest names, inside the warning lead time, with
+					// three-digit ids and ages and two-digit renewals.
+					routes =
+						trains.mapIndexed { index, train ->
+							RouteReading(
+								routeId = "R${100 + index}",
+								trainId = if (orphanRoutes) "Train #${2000 + index}" else train,
+								fromName = signals[index % signals.size],
+								toName = exit,
+								sectionIds = listOf("s$index"),
+								entered = false,
+								setAtSimTime = 86_399.5 - 999,
+								renewals = 99,
+								expiresAtSimTime = 86_399.5 + 40
 							)
 						}
 				),
@@ -236,6 +261,8 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 	private fun worstMessage(
 		budget: PromptBudget,
 		topology: StationTopology,
+		leadSimSeconds: Double?,
+		orphanRoutes: Boolean = false,
 		historyN: Int = 0
 	): Pair<String, CyclePromptCuts> {
 		val aiAgent = mockk<AIAgent<String, String>>()
@@ -247,7 +274,7 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 		val channel = AppliedOutcomeChannel()
 		worstOutcomes(budget.surface, topology).forEach(channel::publish)
 		val history = worstHistory(historyN, topology)
-		val observation = worstObservation(topology)
+		val observation = worstObservation(topology, orphanRoutes)
 		history.skippedTrainsNote.recordCycle(
 			observation.snapshot.trainPositions
 				.map { it.trainId }
@@ -261,7 +288,8 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 				channel,
 				stationCapacity = PEAK_TRAINS,
 				toolSurface = budget.surface,
-				promptBudget = budget
+				promptBudget = budget,
+				yourRoutes = YourRoutesBlock(leadSimSeconds)
 			)
 		val cuts = CyclePromptCuts()
 		runBlocking { withContext(cuts) { agent.decideAsync(observation) } }
@@ -275,7 +303,7 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 			val budget = profile.promptBudget
 			stations.forEach { (station, xml) ->
 				val wired = wire(profile, xml)
-				val (message, cuts) = worstMessage(budget, wired.topology)
+				val (message, cuts) = worstMessage(budget, wired.topology, profile.warningLeadTimeSimSeconds)
 
 				val result =
 					PromptPeakCheck.check(
@@ -287,7 +315,11 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 						profile.expectedNumPredict
 					)
 
-				println("PromptPeakCheckTest: ${budget.surface} ${profile.id} on $station: $result peak=${result.peakTokens}")
+				val routesBlock = message.lines().filter { it.startsWith("YOUR ROUTES") || it.startsWith("- R1") }
+				println(
+					"PromptPeakCheckTest: ${budget.surface} ${profile.id} on $station: $result peak=${result.peakTokens} " +
+						"yourRoutes=${budget.tokensOf(routesBlock.joinToString("\n"))}"
+				)
 				assertThat(cuts.cutParts, name = "${profile.id} on $station: cut parts").isEmpty()
 				assertThat(
 					message.lines().count {
@@ -295,6 +327,9 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 					},
 					name = "train lines"
 				).isEqualTo(PEAK_TRAINS)
+				val routeLines = message.lines().count { it.startsWith("- R1") }
+				val expectedRouteLines = if (budget.surface == ToolSurface.V2) PEAK_TRAINS else 0
+				assertThat(routeLines, name = "YOUR ROUTES lines").isEqualTo(expectedRouteLines)
 				assertThat(result.fits, name = "${profile.id} on $station: ${result.peakTokens} < ${profile.numCtx}").isTrue()
 			}
 		}
@@ -308,7 +343,7 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 			stations.forEach { (station, xml) ->
 				val wired = wire(profile, xml)
 				listOf(SWEEP_HISTORY_N, LARGE_HISTORY_N).forEach { historyN ->
-					val (message, cuts) = worstMessage(budget, wired.topology, historyN)
+					val (message, cuts) = worstMessage(budget, wired.topology, profile.warningLeadTimeSimSeconds, historyN = historyN)
 
 					val result =
 						PromptPeakCheck.check(
@@ -328,6 +363,27 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 					assertThat(result.fits, name = "$label: ${result.peakTokens} < ${profile.numCtx}").isTrue()
 				}
 			}
+		}
+	}
+
+	@Test
+	fun `the V2 worst case with ORPHAN on every route line still renders whole`() {
+		val profile = checkNotNull(DispatcherModelProfiles.shipped.byId("thinkingcap-qwen-dispatcher"))
+		stations.forEach { (station, xml) ->
+			val wired = wire(profile, xml)
+			val (message, cuts) =
+				worstMessage(profile.promptBudget, wired.topology, profile.warningLeadTimeSimSeconds, orphanRoutes = true)
+
+			val routeLines = message.lines().filter { it.startsWith("- R1") }
+			println(
+				"PromptPeakCheckTest: ORPHAN variant on $station: yourRoutes=" +
+					profile.promptBudget.tokensOf(
+						message.lines().filter { it.startsWith("YOUR ROUTES") || it.startsWith("- R1") }.joinToString("\n")
+					)
+			)
+			assertThat(cuts.cutParts, name = "$station: cut parts").isEmpty()
+			assertThat(routeLines.size, name = "$station: route lines").isEqualTo(PEAK_TRAINS)
+			assertThat(routeLines.all { it.endsWith(", ORPHAN") }, name = "$station: every line ORPHAN").isTrue()
 		}
 	}
 

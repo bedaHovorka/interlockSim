@@ -96,6 +96,7 @@ class DefaultAgentService(
 			stationCapacity,
 			messageParts.promptBudget.surface,
 			messageParts.promptBudget,
+			messageParts.yourRoutes,
 			messageParts.v2Inputs
 		)
 	}

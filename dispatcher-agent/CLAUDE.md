@@ -78,15 +78,22 @@ The run JSON keys: `ollamaReplyStats.promptEvalCount` (p50, p95, max of each cal
 from Ollama's own reply by `OllamaReplyObserver`, never through a proxy), `ollamaReplyStats.contextShiftCalls`
 (calls with `prompt_eval_count + eval_count >= num_ctx` of the run's profile; absent without a profile),
 `ollamaReplyStats.maxPromptPlusEvalCount` (the largest such sum), and `promptPartCuts` (cycles whose message cut
-a dynamic part, by part: `CYCLE_HISTORY`, `OUTCOME_LINES`, `TRAINS`). `PromptBudget` holds the token budget of every prompt
-part (`PromptPart`) for V1 and V2 in one place; the budgets plus the profile's `expectedNumPredict` stay below
-its `numCtx` or the profile does not load. A static part over its budget fails the run start at wiring
-(`KoogAgentFactory.checkWiring`); the train list and the outcome lines are cut from their end and end with one
-"… n more … not shown" line; the history block is cut from its oldest end, "… n older cycles not shown" right
-after its header.
+a dynamic part, by part: `CYCLE_HISTORY`, `OUTCOME_LINES`, `TRAINS`, and `YOUR_ROUTES` since schema 48, #1249).
+`PromptBudget` holds the token budget of every prompt part (`PromptPart`) for V1 and V2 in one place; the budgets
+plus the profile's `expectedNumPredict` stay below its `numCtx` or the profile does not load. A static part over
+its budget fails the run start at wiring (`KoogAgentFactory.checkWiring`); the train list, the outcome lines and
+the V2 YOUR ROUTES block are cut from their end and end with one "… n more … not shown" line; the history block is
+cut from its oldest end, "… n older cycles not shown" right after its header.
 Tokens are `PromptTokenEstimate` times the profile's `promptTokenFactor` (with `promptTokenFactorSource` and
 `promptTokenFactorProvisional`; both shipped factors are provisional until measured). `PromptPeakCheck` checks
 rendered cycle messages against `num_ctx` without a model (`PromptPeakCheckTest`, the hand-built worst case).
+
+**YOUR ROUTES (Issue #1249, V2 only).** `YourRoutesBlock` renders one line per live route of the snapshot: id,
+owner, `from -> to`, state (`approach` / `occupied` / `clear`), age since set, renewals and `expires_in_s` (the
+earlier of the owner's kernel deadline `RouteReading.expiresAtSimTime` and the orphan sweeper's
+`OrphanReservationSweeper.deadlineOf`, minus the snapshot time; one value per owner, `none` when no clock runs),
+ordered soonest first, flagged `EXPIRES SOON` inside the profile's `warningLeadTimeSimSeconds` and `ORPHAN`
+when the owner is neither active nor queued. The V1 cycle message has no such block and stays byte-equal.
 
 ## Configuration
 

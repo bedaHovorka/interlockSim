@@ -101,7 +101,8 @@ class DefaultPathReservationService(
 	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
 ) : PathReservationService,
 	ReservationTargetQuery,
-	HeldSignalMarks {
+	HeldSignalMarks,
+	ExpiryDeadlineQuery {
 	companion object {
 		/**
 		 * Default reservation TTL, in simulated seconds (Issue #1174).
@@ -830,6 +831,9 @@ class DefaultPathReservationService(
 
 	/** Delegates to [ReservationContentionTracker.blockedSeconds] (Issue #1305). */
 	override fun blockedSeconds(now: Double): Map<String, Double> = contention.blockedSeconds(now)
+
+	/** See [ExpiryDeadlineQuery.expiresAt] (Issue #1249); answered by [DefaultReservationExpiry]. */
+	override fun expiresAt(trainId: String): Double? = expiry.expiresAt(trainId)
 
 	/** The total of [DefaultReservationExpiry.expiredHoldingCount] (Issue #1360). */
 	override val expiredHoldingCount: Int

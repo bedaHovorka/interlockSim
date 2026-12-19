@@ -1082,8 +1082,16 @@ All named tests belong to other leaves; this section adds no code.
   otherwise fire trigger 1. Also for #1485: the idle-work predicate counts a held train with no route as
   actionable work, so a hold that never clears still ends the run (#1486 §2.5).
 - **O5 — #1413:** fix the stale `ShuntingLoop.approveQueuedTrain` comment. **Done in #1413.**
-- **O6 — #1249:** the YOUR ROUTES block shows the remaining time per route (`expires_in_s` does not occur in
-  `:dispatcher-agent` main code today), including the routes of queued and exited owners.
+- **O6 — #1249:** the YOUR ROUTES block shows the remaining time of the owner's holding on every route line
+  (`expires_in_s`), including the routes of queued and exited owners. The expiry clocks are per train
+  (traffic-simulation-expert ruling on #1589, 2026-12-08), so every route line of one owner shows the same
+  `expires_in_s`. **Built (#1249):** the kernel's deadline (`ExpiryDeadlineQuery`, rows C1 and C2) is published on
+  each `RouteReading` (`expiresAtSimTime`, with the route record's `setAtSimTime` and `renewals`), and
+  `YourRoutesBlock` renders it on V2 only; the V1 cycle message stays byte-equal (`YourRoutesBlockTest`). The
+  kernel query is C1/C2 only; the value shown is the earlier of it and the orphan sweeper's C4/C5 deadline
+  (`OrphanReservationSweeper.deadlineOf`), because for a train creeping inside one block C2 keeps restarting while C5
+  runs (agent-architect ruling D3 on #1249; `YourRoutesSweeperFirstScenarioTest`). The lines are ordered by soonest
+  `expires_in_s` (`none` last, ties by route id), so a cut drops the routes with the most time left (ruling D2).
 
 ## Part 2 — command vocabulary and LLM tools (#1486)
 
@@ -1170,8 +1178,9 @@ questions. Each such case is marked.
   publishes `RouteReading(routeId, …)`.
 - **Lifetime:** from the grant until the last block of the route is freed, by any path (E1, E2, a cancel,
   C1–C6). An id is never reused.
-- **Shown** in YOUR ROUTES (#1249), including the routes of queued and exited owners (#1475 O6). Example line:
-  `R17 Train 5 S3→k5 not entered, expires in 34 s` (about 18 tokens, estimate).
+- **Shown** in YOUR ROUTES (#1249), including the routes of queued and exited owners (#1475 O6). Built line:
+  `- R17 Train 5: S3 -> k5, approach, age 12 s, renewed 0, expires_in_s=34` (flags `EXPIRES SOON` inside the
+  profile's warning lead time, `ORPHAN` for an owner neither active nor queued; about 30-50 tokens, estimate).
 - **Taken by** `cancel_route` and `renew_route`.
 
 ### 2.3 The tool table, judged row by row
@@ -1333,8 +1342,9 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
   - **Built (#1637, SP11.6): prompt tokens and the prompt budget.** Each `/api/chat` reply's `prompt_eval_count`
     is recorded with its `eval_count` (`OllamaReplyFacts`); the run JSON (schema 47) gains
     `ollamaReplyStats.promptEvalCount` (p50, p95, max), `contextShiftCalls`, `maxPromptPlusEvalCount` and
-    `promptPartCuts`. `PromptBudget` holds the budget of every `PromptPart` for V1 and V2 (V2 reserves YOUR
-    ROUTES for #1249); budgets plus `num_predict` stay below `num_ctx` at profile load. Static parts over budget
+    `promptPartCuts`. `PromptBudget` holds the budget of every `PromptPart` for V1 and V2 (V2 YOUR ROUTES:
+    1,300 since #1249, which took 300 of the train list's 2,000 and added `YOUR_ROUTES` to `promptPartCuts`,
+    schema 48); budgets plus `num_predict` stay below `num_ctx` at profile load. Static parts over budget
     fail at wiring; the train list and the outcome lines are cut from their end with one "left out" line (the
     agent-architect decision of the issue), the history block (`historyN`) from its oldest end with that line
     right after its header. Tokens are `PromptTokenEstimate.of` times the profile's

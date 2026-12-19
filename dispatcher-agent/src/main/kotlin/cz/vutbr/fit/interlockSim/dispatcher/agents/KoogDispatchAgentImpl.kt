@@ -69,6 +69,11 @@ class KoogDispatchAgentImpl(
 	 */
 	private val promptBudget: PromptBudget = PromptBudget(toolSurface),
 	/**
+	 * The V2 YOUR ROUTES block (Issue #1249): the model profile's warning lead time (#1587) and the orphan sweeper's
+	 * deadline source. V1 never renders it.
+	 */
+	private val yourRoutes: YourRoutesBlock = YourRoutesBlock(),
+	/**
 	 * What the V2 tools pre-check against (ruling D2 on #1639): on [ToolSurface.V2] a NEXT SECTION whose target more
 	 * than one route reaches names the resolver's route as `via` ([V2NextHopVia]); `null` offers no `via`.
 	 */
@@ -255,6 +260,8 @@ class KoogDispatchAgentImpl(
 						"approve_train(trainId) for each queued train above once you want it to depart."
 				)
 			}
+			// Issue #1249: the live routes with their expiry clocks, on V2 only (the V1 message stays byte-equal).
+			if (toolSurface == ToolSurface.V2) append(yourRoutes.render(observation, promptBudget, cuts))
 			// Replaces the legacy "Then use the tools available to you to reserve routes, release
 			// routes, or approve queued trains as needed. ... Respond with plain text when
 			// finished." boilerplate, which never told the model a tick has a hard end.

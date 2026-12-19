@@ -44,19 +44,24 @@ enum class PromptPart(
 	/** The active trains with their NEXT SECTION clause and the queued trains; cut by [PromptBudget.fitLines]. */
 	TRAINS(false),
 
-	/** The YOUR ROUTES block of V2 (#1249; reserved here, rendered by that leaf). */
+	/**
+	 * The YOUR ROUTES block of V2 (`YourRoutesBlock`, #1249) with its header; cut by [PromptBudget.fitLines], which
+	 * measures the header with the kept lines. The header counts here, not in [CYCLE_FRAME]: at about 75 tokens it
+	 * is too big for V2's 250-token frame budget.
+	 */
 	YOUR_ROUTES(false),
 
 	/**
 	 * The fixed lines of the cycle message: the dispatch-cycle time line, the active count line, the queued-count
 	 * line, the name rule with its switch-and-signal sentence, the approve reminder (when a train is queued), the
-	 * closing line, the header of the outcome block and the header and closing line of the history block.
+	 * closing line, the header of the outcome block and the header and closing line of the history block. The
+	 * YOUR ROUTES header is not one of them: it counts in [YOUR_ROUTES].
 	 */
 	CYCLE_FRAME(false);
 
 	companion object {
 		/** The dynamic parts that have a cut rule; the run JSON counts their cuts. */
-		val CUT_PARTS: List<PromptPart> = listOf(CYCLE_HISTORY, OUTCOME_LINES, TRAINS)
+		val CUT_PARTS: List<PromptPart> = listOf(CYCLE_HISTORY, OUTCOME_LINES, TRAINS, YOUR_ROUTES)
 	}
 }
 
@@ -118,12 +123,17 @@ class PromptBudget(
 	 * The lines of the dynamic list part [part] within its budget: [lines] whole when they fit, else the longest
 	 * prefix that fits together with the left-out line [leftOutLine] (called with the number of lines left out),
 	 * which ends the kept lines. The lines are measured joined by line breaks, as the cycle message renders them.
+	 *
+	 * A [header] the caller renders above the lines is measured with them, in the "fits whole" check and in the
+	 * cut, so the rendered block stays within the budget; it is not part of the returned lines. A part whose
+	 * header is counted in [PromptPart.CYCLE_FRAME] passes none.
 	 */
 	fun fitLines(
 		part: PromptPart,
 		lines: List<String>,
+		header: String? = null,
 		leftOutLine: (Int) -> String
-	): FittedLines = fit(part, lines) { kept -> lines.take(kept) + leftOutLine(lines.size - kept) }
+	): FittedLines = fit(part, lines, header) { kept -> lines.take(kept) + leftOutLine(lines.size - kept) }
 
 	/**
 	 * Like [fitLines], but keeps the newest lines: [lines] (oldest first) whole when they fit, else the longest
@@ -133,18 +143,23 @@ class PromptBudget(
 		part: PromptPart,
 		lines: List<String>,
 		leftOutLine: (Int) -> String
-	): FittedLines = fit(part, lines) { kept -> listOf(leftOutLine(lines.size - kept)) + lines.takeLast(kept) }
+	): FittedLines = fit(part, lines, null) { kept -> listOf(leftOutLine(lines.size - kept)) + lines.takeLast(kept) }
 
-	/** [lines] whole when they fit [part]'s budget, else [withLeftOut] of the most kept lines that fits. */
+	/**
+	 * [lines] whole when they fit [part]'s budget, else [withLeftOut] of the most kept lines that fits; a [header]
+	 * is measured above the lines in both checks.
+	 */
 	private fun fit(
 		part: PromptPart,
 		lines: List<String>,
+		header: String?,
 		withLeftOut: (kept: Int) -> List<String>
 	): FittedLines {
 		val limit = budgetOf(part)
-		if (tokensOf(lines.joinToString("\n")) <= limit) return FittedLines(lines, 0)
+		val tokensWithHeader = { body: List<String> -> tokensOf((listOfNotNull(header) + body).joinToString("\n")) }
+		if (tokensWithHeader(lines) <= limit) return FittedLines(lines, 0)
 		var kept = lines.size - 1
-		while (kept > 0 && tokensOf(withLeftOut(kept).joinToString("\n")) > limit) {
+		while (kept > 0 && tokensWithHeader(withLeftOut(kept)) > limit) {
 			kept--
 		}
 		return FittedLines(withLeftOut(kept), lines.size - kept)
@@ -179,7 +194,9 @@ class PromptBudget(
 				PromptPart.CYCLE_FRAME to 250
 			)
 
-		// V2: no route block and no worked examples in the system prompt; YOUR ROUTES (#1249) is reserved. With the
+		// V2: no route block and no worked examples in the system prompt. YOUR ROUTES (#1249) took 300 of the trains'
+		// 2,000: at the hand-built peak (24 trains, one route each, PromptPeakCheckTest) the block is 1,059 / 1,179 /
+		// 1,239 tokens and the train list 1,399 / 1,483 / 1,479 on vyhybna / Červený Újezd / Praha. With the
 		// ThinkingCap profile's num_predict of 8,192 the sum (8,100) leaves 92 tokens of its 16,384 num_ctx.
 		private val V2_BUDGETS: Map<PromptPart, Int> =
 			mapOf(
@@ -190,8 +207,8 @@ class PromptBudget(
 				PromptPart.CYCLE_HISTORY to 300,
 				PromptPart.OUTCOME_LINES to 800,
 				PromptPart.SKIPPED_TRAINS to 150,
-				PromptPart.TRAINS to 2_000,
-				PromptPart.YOUR_ROUTES to 1_000,
+				PromptPart.TRAINS to 1_700,
+				PromptPart.YOUR_ROUTES to 1_300,
 				PromptPart.CYCLE_FRAME to 250
 			)
 
