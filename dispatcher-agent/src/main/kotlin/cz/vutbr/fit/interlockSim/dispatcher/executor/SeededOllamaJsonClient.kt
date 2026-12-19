@@ -15,6 +15,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -125,7 +126,8 @@ object SeededOllamaJsonClient {
 		val done: Boolean = false,
 		@SerialName("done_reason") val doneReason: String? = null,
 		@SerialName("eval_count") val evalCount: Int? = null,
-		@SerialName("prompt_eval_count") val promptEvalCount: Int? = null
+		@SerialName("prompt_eval_count") val promptEvalCount: Int? = null,
+		val error: String? = null
 	)
 
 	/**
@@ -204,10 +206,12 @@ object SeededOllamaJsonClient {
 	 *
 	 * Unlike [requestJson] it is cancellable (the HTTP exchange runs on `sendAsync`, so the dispatcher's cycle deadline
 	 * aborts it instead of waiting for the reply; Issue #1341 for the tool-calling path) and it names its failures the
-	 * way `InferenceFailureClassifier` reads them: an HTTP error status is an [IOException] (a transport failure), a
-	 * body that is no Ollama reply a [kotlinx.serialization.SerializationException].
+	 * way `InferenceFailureClassifier` reads them: an HTTP error status, or an `error` field in an HTTP 200 body, is an
+	 * [IOException] (a transport failure); a body that is no Ollama reply, a message-less one (`{}`,
+	 * `{"message":null}`) included, a [SerializationException]. Neither is the model's answer.
 	 *
-	 * @throws IOException on a refused connection or an HTTP error status
+	 * @throws IOException on a refused connection, an HTTP error status or an `error` field
+	 * @throws SerializationException on a body that is no Ollama reply with a message
 	 */
 	suspend fun chat(
 		config: OllamaExecutorConfig,
@@ -237,9 +241,12 @@ object SeededOllamaJsonClient {
 			throw IOException("Ollama $CHAT_PATH answered HTTP ${response.statusCode()}: ${response.body()}")
 		}
 		val reply = json.decodeFromString<ChatResponse>(response.body())
+		reply.error?.let { throw IOException("Ollama $CHAT_PATH answered an error with HTTP $HTTP_OK: $it") }
+		// Every field of ChatResponse has a default, so `{}` decodes: a reply without a message is no Ollama reply.
+		val message = reply.message ?: throw SerializationException("Ollama $CHAT_PATH reply has no message")
 		return Reply(
-			content = reply.message?.content.orEmpty(),
-			thinking = reply.message?.thinking.orEmpty(),
+			content = message.content,
+			thinking = message.thinking,
 			doneReason = reply.doneReason,
 			evalCount = reply.evalCount,
 			promptEvalCount = reply.promptEvalCount

@@ -52,6 +52,8 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -317,6 +319,19 @@ class JsonPlanDispatchAgentTest {
 
 		failure.given { assertThat(InferenceFailureClassifier.classify(it, replies)).isEqualTo(SilentCycleCause.TRANSPORT) }
 		assertThat(replies.replyFacts.firstOrNull()).isNull()
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = ["{}", "{\"message\":null}", "{\"error\":\"model not found\"}"])
+	fun `an HTTP 200 body without a message is a TRANSPORT failure and no model reply`(body: String) {
+		server.enqueue(MockResponse().setResponseCode(200).setBody(body).setHeader("Content-Type", "application/json"))
+		val replies = OllamaCycleReplies()
+
+		val failure = assertFailure { decide(agent(), replies) }
+
+		failure.given { assertThat(InferenceFailureClassifier.classify(it, replies)).isEqualTo(SilentCycleCause.TRANSPORT) }
+		assertThat(replies.replyFacts.firstOrNull()).isNull()
+		assertThat(calls.toList()).isEmpty()
 	}
 
 	private companion object {
