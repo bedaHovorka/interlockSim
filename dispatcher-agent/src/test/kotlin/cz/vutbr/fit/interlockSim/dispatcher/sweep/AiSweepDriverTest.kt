@@ -364,7 +364,8 @@ class AiSweepDriverTest {
 	private fun runnerWritingLogAndSnapshot(
 		logContent: String,
 		endCause: RunEndCause = RunEndCause.NATURAL_COMPLETION,
-		exitCode: Int = 0
+		exitCode: Int = 0,
+		capturedFatalCount: Long? = null
 	): SweepProcessRunner =
 		SweepProcessRunner { request ->
 			Files.writeString(request.logFile, logContent)
@@ -375,7 +376,10 @@ class AiSweepDriverTest {
 					DispatcherArm.LLM_TOOL_CALLING,
 					SweepAxes().cells().single().runParameters(),
 					endCause
-				).copy(completedNaturally = endCause == RunEndCause.NATURAL_COMPLETION)
+				).copy(
+					completedNaturally = endCause == RunEndCause.NATURAL_COMPLETION,
+					capturedFatalSimExceptionCount = capturedFatalCount
+				)
 			)
 			SweepProcessResult(exitCode = exitCode, timedOut = false)
 		}
@@ -506,6 +510,45 @@ class AiSweepDriverTest {
 		val written = DefaultRunSnapshotStore(outputRoot).readAll(outputRoot)
 		assertThat(written).hasSize(1)
 		assertThat(written.single().loggedFatalSimExceptionCount).isEqualTo(0L)
+	}
+
+	/**
+	 * Issue #1625: the child counted its FATALs from inside the run; the driver keeps its log scan as a cross-check,
+	 * and the sweep report names a run whose two counts differ (Logback renders a logged throwable without the marker,
+	 * and an uncaught one bypasses Logback, so the two can differ).
+	 */
+	@Test
+	@DisplayName("the sweep report names a run whose in-run FATAL count differs from its log scan")
+	fun reportNamesARunWhoseInRunCountDiffersFromItsLogScan() {
+		val realLine =
+			TrackOperationException("track operation failed", mockk<StaticTrack>(relaxed = true)).toString()
+		driverWith(runnerWritingLogAndSnapshot("$realLine\n", capturedFatalCount = 3L))
+			.run(grid(repeat = 1), outputRoot, mainClass)
+
+		val written = DefaultRunSnapshotStore(outputRoot).readAll(outputRoot).single()
+		assertThat(written.capturedFatalSimExceptionCount, "in-run count, kept").isEqualTo(3L)
+		assertThat(written.loggedFatalSimExceptionCount, "log scan").isEqualTo(1L)
+		val section =
+			Files
+				.readString(outputRoot.resolve("report.md"))
+				.substringAfter("## FATAL Count Cross-Check")
+				.substringBefore("## ")
+		// Arm | RunId | In-run count | Log-scan count
+		assertThat(section).contains("| ${DispatcherArm.LLM_TOOL_CALLING} | ${written.runId} | 3 | 1 |")
+	}
+
+	@Test
+	@DisplayName("the sweep report names no run when the in-run FATAL count equals the log scan")
+	fun reportNamesNoRunWhenTheCountsAgree() {
+		driverWith(runnerWritingLogAndSnapshot("Simulation completed normally\n", capturedFatalCount = 0L))
+			.run(grid(repeat = 1), outputRoot, mainClass)
+
+		val section =
+			Files
+				.readString(outputRoot.resolve("report.md"))
+				.substringAfter("## FATAL Count Cross-Check")
+				.substringBefore("## ")
+		assertThat(section).contains("No run's in-run FATAL count differs from its log scan.")
 	}
 
 	@Test

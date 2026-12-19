@@ -329,6 +329,14 @@ class AiSweepDriver(
 				Files.deleteIfExists(tmp)
 				throw e
 			}
+			val captured = original.capturedFatalSimExceptionCount
+			if (captured != null && fatalCount != null && captured != fatalCount) {
+				// Issue #1625: the in-run capture stays as the child wrote it; the report lists the difference.
+				logger.warn {
+					"[aiSweep] $runId counted $captured FATAL SimulationException(s) in the run but its log scan " +
+						"found $fatalCount"
+				}
+			}
 			if (fatalCount != null && fatalCount > 0) {
 				logger.error {
 					"[aiSweep] $runId recorded $fatalCount FATAL SimulationException occurrence(s) — " +

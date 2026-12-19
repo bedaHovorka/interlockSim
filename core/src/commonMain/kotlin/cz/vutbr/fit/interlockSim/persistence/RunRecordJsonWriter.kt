@@ -50,6 +50,14 @@ import kotlin.uuid.Uuid
  *   Issue #1485); `null` when it did not.
  * @property traffic The traffic the run ran (Issue #1641): its four keys `trafficSeed`, `timetableRevision`,
  *   `timetableLevel` and `disturbanceRange`; `null` when the run ran no known traffic, which writes all four as null.
+ * @property capturedFatalSimExceptionCount The FATAL `SimulationException` log events the run counted from inside
+ *   the run (Issue #1625; the JVM `sim` mode's `RunFatalCapture`); `null` when not measured -- always on the native
+ *   `fast-sim`, which has no Logback -- and never `0` for that.
+ * @property capturedFatalSimExceptionFirstMessage The first text the capture matched; `null` when its count is
+ *   `null` or `0`.
+ * @property endedEarly Whether the host knows the run stopped before its main loop reached its end time, for a
+ *   cause none of the specific fields above names (an `errorStop`, a drained event queue). It stands in for the
+ *   horizon of a run started without one (the JVM `sim` mode, Issue #1625): the run is then `TERMINATED_EARLY`.
  */
 data class RecordedRun(
 	val record: RunRecord,
@@ -59,7 +67,10 @@ data class RecordedRun(
 	val processFailure: ProcessFailure? = null,
 	val engineRetryBound: Boolean = false,
 	val watchdogStop: WatchdogStopCause? = null,
-	val traffic: TrafficIdentity? = null
+	val traffic: TrafficIdentity? = null,
+	val capturedFatalSimExceptionCount: Long? = null,
+	val capturedFatalSimExceptionFirstMessage: String? = null,
+	val endedEarly: Boolean = false
 )
 
 /**
@@ -75,6 +86,11 @@ data class RecordedRun(
  * @property capacityShownToDispatcher The capacity a dispatcher wiring recorded before the run; it decides the arm
  *   as [RunRecordJsonWriter.arm] does. `null` when no dispatcher was wired.
  * @property traffic The traffic the run ran (Issue #1641), as [RecordedRun.traffic].
+ * @property capturedFatalSimExceptionCount The in-run FATAL count at the stall, as
+ *   [RecordedRun.capturedFatalSimExceptionCount]: the JVM `sim` mode's stall sink passes its capture (Issue #1625
+ *   review); `null` (not measured) on native.
+ * @property capturedFatalSimExceptionFirstMessage The first text the capture matched, as
+ *   [RecordedRun.capturedFatalSimExceptionFirstMessage].
  */
 data class StalledRun(
 	val runId: String,
@@ -82,7 +98,9 @@ data class StalledRun(
 	val simTime: Double,
 	val latest: MetricsSnapshot,
 	val capacityShownToDispatcher: Int?,
-	val traffic: TrafficIdentity? = null
+	val traffic: TrafficIdentity? = null,
+	val capturedFatalSimExceptionCount: Long? = null,
+	val capturedFatalSimExceptionFirstMessage: String? = null
 )
 
 /**
@@ -150,8 +168,15 @@ object RunRecordJsonWriter {
 			"commandStream"
 		)
 
+	/**
+	 * The keys of the in-run FATAL capture (Issue #1625, schema 50): written from [RecordedRun] and [StalledRun],
+	 * `null` when not measured (every native run).
+	 */
+	val FATAL_CAPTURE_KEYS: List<String> =
+		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
+
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 49
+	const val SCHEMA_VERSION: Int = 50
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -323,6 +348,7 @@ object RunRecordJsonWriter {
 			run.watchdogStop == WatchdogStopCause.ENGINE_STALLED -> END_ENGINE_STALLED
 			run.watchdogStop == WatchdogStopCause.DISPATCHER_IDLE -> END_DISPATCHER_IDLE
 			run.watchdogStop == WatchdogStopCause.DISPATCHER_FAILURE_BOUND -> END_DISPATCHER_FAILURE_BOUND
+			run.endedEarly -> END_TERMINATED_EARLY
 			!reachedHorizon(run.record.endTime, run.requestedEndTime) -> END_TERMINATED_EARLY
 			run.record.trainsExited == 0 -> END_STARVED
 			else -> END_NATURAL_COMPLETION
@@ -472,6 +498,9 @@ object RunRecordJsonWriter {
 			putAbsent("dispatcherJoinTimeoutSeconds")
 			// Schema 49 (Issue #1618): a run without an LLM dispatcher is never paced.
 			putAbsent("pacingRateDistribution", "secondsAtMinimumSpeed")
+			// Schema 50 (Issue #1625): the in-run FATAL capture, null when not measured.
+			put("capturedFatalSimExceptionCount", run.capturedFatalSimExceptionCount)
+			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
 		}
 	}
 
@@ -547,6 +576,8 @@ object RunRecordJsonWriter {
 			putAbsent("silentCyclesByCause", "processFailure")
 			putTraffic(run.traffic)
 			putAbsent("dispatcherJoinTimeoutSeconds", "pacingRateDistribution", "secondsAtMinimumSpeed")
+			put("capturedFatalSimExceptionCount", run.capturedFatalSimExceptionCount)
+			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
 		}
 	}
 
