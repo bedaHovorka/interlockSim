@@ -346,9 +346,9 @@ internal class SimulationRunWiring(
 				// marshal the update onto the EDT before touching the panel.
 				val hub = context.scope.getOrNull<DispatchDecisionListenerHub>()
 				if (hub != null) {
-					hub.setSink { decision ->
+					hub.setSink { _ ->
 						SwingUtilities.invokeLater {
-							dispatcherControlPanel.updateDecisionRationale(decision)
+							dispatcherControlPanel.updateDecisionRationale()
 						}
 					}
 					wiredDecisionHub = hub

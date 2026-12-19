@@ -776,7 +776,7 @@ class DefaultNetworkActuatorPortTest {
 
 	@Nested
 	@DisplayName("setSwitchPosition()")
-	inner class SetSwitchPosition {
+	inner class SwitchPositionWrites {
 		@Test
 		@DisplayName("returns false for unknown switch name")
 		fun unknownSwitchReturnsFalse() {
@@ -813,7 +813,7 @@ class DefaultNetworkActuatorPortTest {
 
 	@Nested
 	@DisplayName("setSignalAspect()")
-	inner class SetSignalAspect {
+	inner class SignalAspectWrites {
 		@Test
 		@DisplayName("returns false for unknown semaphore name")
 		fun unknownSemaphoreReturnsFalse() {

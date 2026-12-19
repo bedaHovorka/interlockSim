@@ -14,6 +14,7 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
@@ -21,7 +22,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerTickListener
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
 import io.mockk.every
@@ -64,7 +64,7 @@ class AgentLoopDriverTickRecordingTest {
 		every { koogAdapter.addTickListener(capture(tickListenerSlot)) } returns Unit
 		coEvery { koogAdapter.plan(any()) } coAnswers {
 			tickListenerSlot.captured.onTick(TickRecord(TickOutcome.LLM_ACTIONS, 1.0))
-			listOf(DispatchDecision.ApproveTrain("T1"))
+			listOf(HighLevelCommand.ApproveTrain("T1"))
 		}
 		val recorded = mutableListOf<TickRecord>()
 
@@ -96,7 +96,7 @@ class AgentLoopDriverTickRecordingTest {
 		val koogAdapter = mockk<KoogAgentPlanAdapter>(relaxed = true)
 		val tickListenerSlot = slot<PlannerTickListener>()
 		every { koogAdapter.addTickListener(capture(tickListenerSlot)) } returns Unit
-		val decision = DispatchDecision.ApproveTrain("T1")
+		val decision = HighLevelCommand.ApproveTrain("T1")
 		coEvery { koogAdapter.plan(any()) } coAnswers {
 			tickListenerSlot.captured.onTick(TickRecord(TickOutcome.RULE_FALLBACK, 1.0))
 			listOf(decision)
@@ -130,7 +130,7 @@ class AgentLoopDriverTickRecordingTest {
 		val perceptionPort = mockk<NetworkPerceptionPort>(relaxed = true)
 		every { perceptionPort.snapshot() } returns emptySnapshot(1.0)
 		val planner = mockk<DispatcherPlanner>(relaxed = true)
-		coEvery { planner.plan(any()) } returns listOf(DispatchDecision.ApproveTrain("T1"))
+		coEvery { planner.plan(any()) } returns listOf(HighLevelCommand.ApproveTrain("T1"))
 		val recorded = mutableListOf<TickRecord>()
 
 		val driver =

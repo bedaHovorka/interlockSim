@@ -18,6 +18,7 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
@@ -34,7 +35,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import io.mockk.every
@@ -137,7 +137,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 			capturedSystemPrompt = systemPrompt
 			capturedCycleHistory = cycleHistory
 			return object : KoogDispatchAgent {
-				override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+				override suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand> = emptyList()
 			}
 		}
 	}
@@ -201,7 +201,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 				val batch = handOff.handOverCycle(0L, emptyList(), ActionAuthor.LLM, "")
 
 				val entry = checkNotNull(batch).entries.single()
-				assertThat(entry.decision, name = "$variant decision").isEqualTo(DispatchDecision.ApproveTrain("T1"))
+				assertThat(entry.decision, name = "$variant decision").isEqualTo(HighLevelCommand.ApproveTrain("T1"))
 				assertThat(entry.v2Call, name = "$variant call").isEqualTo(expected)
 			}
 		}
@@ -714,7 +714,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 	 * `execute → sinkHolder.emit → wrapper → DecisionPoster.postAll` path can be exercised.
 	 *
 	 * The wrapper converts each [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction] to a
-	 * [DispatchDecision] and posts it to [commandQueue]; the drained decisions are the assertions.
+	 * [HighLevelCommand] and posts it to [commandQueue]; the drained decisions are the assertions.
 	 * `request_route` is already covered by the marshalling integration test, so this nested class
 	 * covers the other three mappings (`approve_train`, `cancel_route`, `no_op`).
 	 */
@@ -738,15 +738,15 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 	}
 
 	@Nested
-	@DisplayName("SinkHolder wrapper maps each actuator tool's DispatchAction to a DispatchDecision")
+	@DisplayName("SinkHolder wrapper maps each actuator tool's DispatchAction to a HighLevelCommand")
 	inner class SinkHolderWrapperMapping {
 		/**
-		 * `approve_train` → [DispatchDecision.ApproveTrain]. Would fail if the wrapper's `when`
+		 * `approve_train` → [HighLevelCommand.ApproveTrain]. Would fail if the wrapper's `when`
 		 * branch for [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.ApproveTrain] were dropped
 		 * or mapped to the wrong decision subtype.
 		 */
 		@Test
-		@DisplayName("approve_train posts DispatchDecision.ApproveTrain")
+		@DisplayName("approve_train posts HighLevelCommand.ApproveTrain")
 		fun approveTrainMapsToApproveTrainDecision() {
 			val agentService = CapturingAgentService()
 			val commandQueue = DirectDecisionHandOff()
@@ -755,17 +755,17 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 
 			runBlocking { approveTrain.execute(mapOf("trainId" to "T1")) }
 
-			assertThat(commandQueue.drain()).containsExactly(DispatchDecision.ApproveTrain("T1"))
+			assertThat(commandQueue.drain()).containsExactly(HighLevelCommand.ApproveTrain("T1"))
 			assertThat(commandQueue.drain()).isEmpty()
 		}
 
 		/**
-		 * `cancel_route` → [DispatchDecision.ReleaseRoute] (note the rename: the LLM speaks
+		 * `cancel_route` → [HighLevelCommand.CancelTrainRoutes] (note the rename: the LLM speaks
 		 * `cancel_route`; the rule engine speaks `ReleaseRoute`). Would fail if the wrapper mapped
 		 * CancelRoute to a same-named decision or dropped the rename.
 		 */
 		@Test
-		@DisplayName("cancel_route posts DispatchDecision.ReleaseRoute")
+		@DisplayName("cancel_route posts HighLevelCommand.CancelTrainRoutes")
 		fun cancelRouteMapsToReleaseRouteDecision() {
 			val agentService = CapturingAgentService()
 			val commandQueue = DirectDecisionHandOff()
@@ -774,7 +774,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 
 			runBlocking { cancelRoute.execute(mapOf("trainId" to "T1")) }
 
-			assertThat(commandQueue.drain()).containsExactly(DispatchDecision.ReleaseRoute(trainName = "T1"))
+			assertThat(commandQueue.drain()).containsExactly(HighLevelCommand.CancelTrainRoutes(train = "T1"))
 			assertThat(commandQueue.drain()).isEmpty()
 		}
 

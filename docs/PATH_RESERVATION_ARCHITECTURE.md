@@ -434,7 +434,7 @@ when (val result = registry.registerAtomic(trainId, blocks)) {
 | G2 | `unregisterBlock` (per-block tail-clearance) must return the released block's governing semaphores to STOP, not just update the registry. | A4 | impl `RouteReleaser.unregisterBlock` (the semaphore reset runs before `registry.unregisterBlock`, and `emitBlockReleased` comes last) |
 | G3 | A signal-config failure in `reservePath` Step 2g must undo any PARTIAL aspect write (START may be physically lit though `recordClearedSemaphore` never ran) via `resetSemaphoreSet` + `resetUnrecordedStartSignal`. | A5 | `CandidateCommitter.configureCandidateStartSignal`, undo in `CandidateCommitter.rollbackFailedStartSignalCandidate` (through `ClearedSignalLedger.resetCandidateSignals`); resets in `ClearedSignalLedger.resetSemaphoreSet` / `resetUnrecordedStartSignal` |
 | G4 | A route whose START semaphore faces AWAY from the requested direction must be rejected outright (a rear-facing START grants no proceed authority — a #566-class stall). Since Issue #1378 the rule is applied before any block, switch or signal is touched (Step 1.4), so it also refuses a switch-free reversal onto the train's own block (Praha `S9 -> S15` on `k6`, formerly granted by the already-owned early return) and an already-owned sub-route re-requested from a signal the train has passed (the SP2b.9 no-op re-issue, formerly `Success`). The screen fails open on an unresolvable pair and does not judge an InOut start. The reason names the signals or exits that do face the train (`none` when there are none). The Step 2g check and the already-owned SKIP arm stay as defence in depth; all three share one facing rule, `semaphoreFacesNextBlockOrOpen`. | A1, #1378 | `RouteCandidateScreen.rearFacingStartReason` / `screenRearFacingStarts` (`reservePath` Step 1.4); `RouteSignalConfigurator.configureStartSignal` (`StartSignalResult.RejectedG4`) |
-| G5 | `DispatchDecision.SetSignalAspect` carries an optional `trainName`; `DefaultNetworkActuatorPort.setSignalAspect` has an attributed 3-arg overload recording through the same single ledger — closing the tracking-contract hole for any future caller. (Attribution-only; no live behaviour change.) | A6 | PR #899 (squash `8082f900`) |
+| G5 | History: `DispatchDecision.SetSignalAspect` (retired in #1634) carried an optional `trainName`; `DefaultNetworkActuatorPort.setSignalAspect` has an attributed 3-arg overload recording through the same single ledger — closing the tracking-contract hole for any future caller. (Attribution-only; no live behaviour change.) | A6 | PR #899 (squash `8082f900`) |
 | G6 | Every cleared signal — including ones written by external paths (`DefaultNetworkActuatorPort.setSignalAspect`; until Issue #1460 also the deleted facade's `clearSignal` and block-list `requestRoute`) — must be folded into the single service ledger (`recordExternalClearedSemaphore`) so a later `releasePath`/sweeper reset can find and drop it. | A6 | `PathReservationService.recordExternalClearedSemaphore`; impl `DefaultPathReservationService.recordExternalClearedSemaphore` (delegates to `ClearedSignalLedger`) |
 | G7 | `releasePath` must reset a train's cleared signals BEFORE its `blocks.isEmpty()` early return, and `releaseRoute` must report truthfully (via `hasClearedSignals`) when a train holds cleared signals but zero blocks — a signals-only reclaim counts as work done. | A7 | impl `RouteReleaser.release` (the signal reset runs before the empty-blocks early return), `PathReservationService.hasClearedSignals` |
 | G8 | A route whose END semaphore faces AWAY from the direction of travel at arrival must be rejected before any block, switch or signal is touched (a rear-facing end leaves the train standing at its last facing signal, holding track it cannot use — the #1031/#1060 stall). InOut ends are exempt; the direction is judged per candidate at the target's own cell. Recorded as a geometric failure, so a request whose every candidate ends rear-facing is `GeometricallyImpossible`. | #1064 | `RouteCandidateScreen.rearFacingEndReason` (`reservePath` Step 1.5) |
@@ -918,19 +918,25 @@ sequenceDiagram
 
 ### Cancel-Route (releaseRoute) Flow (Issue #893, G7)
 
-The `cancel_route` tool path. The G7 invariant — `hasClearedSignals` is read BEFORE `releasePath` purges the bookkeeping — ensures a signals-only reclaim (train holds cleared signals but zero blocks, reachable after a partial release reclaimed its un-travelled tail) is reported truthfully as work done.
+The `cancel_route` tool path. Until #1634 the applier took a `DispatchDecision.ReleaseRoute` and called the port
+directly; that decision type is retired, and the by-train release now reaches the port as
+`HighLevelCommand.CancelTrainRoutes` → `CommandTranslator` (`LowLevelCommand.ReleaseTrainRoutes`) →
+`NetworkCommandExecutor`. The G7 invariant — `hasClearedSignals` is read BEFORE `releasePath` purges the bookkeeping — ensures a signals-only reclaim (train holds cleared signals but zero blocks, reachable after a partial release reclaimed its un-travelled tail) is reported truthfully as work done.
 
 ```mermaid
 sequenceDiagram
     participant LLM as LLM dispatcher
     participant Applier as DispatchDecisionApplier
+    participant Executor as NetworkCommandExecutor
     participant Port as NetworkActuatorPort
     participant Service as PathReservationService
     participant Releaser as RouteReleaser
     participant Registry
 
-    LLM->>Applier: DispatchDecision.ReleaseRoute(trainName)
-    Applier->>Port: releaseRouteDetailed(trainName)
+    LLM->>Applier: HighLevelCommand.CancelTrainRoutes(train)
+    Note over Applier,Executor: CommandTranslator: LowLevelCommand.ReleaseTrainRoutes(train)
+    Applier->>Executor: commit(ReleaseTrainRoutes)
+    Executor->>Port: releaseRouteDetailed(trainName)
 
     Note over Port,Service: G7: read hasClearedSignals BEFORE releasePathDetailed<br/>purges the bookkeeping this reads
     Port->>Service: hasClearedSignals(trainName)
@@ -952,7 +958,9 @@ sequenceDiagram
     Service-->>Port: PathRelease
 
     Note over Port: RouteRelease.anyReleased = released or deferred non-empty<br/>or hadClearedSignals (signals-only reclaim = work done)
-    Port-->>Applier: RouteRelease(anyReleased, deferredBlockIds)
+    Port-->>Executor: RouteRelease(anyReleased, deferredBlockIds)
+    Note over Executor: a deferral registers the deferred train cancel
+    Executor-->>Applier: CommitResult.RouteReleased(release)
     Applier-->>LLM: outcome
 ```
 

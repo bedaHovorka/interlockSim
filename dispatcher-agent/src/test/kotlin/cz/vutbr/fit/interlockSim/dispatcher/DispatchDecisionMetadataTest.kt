@@ -12,9 +12,6 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
-import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
-import cz.vutbr.fit.interlockSim.objects.cells.Signal
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -24,31 +21,30 @@ import org.junit.jupiter.params.provider.MethodSource
 /**
  * Exhaustive-branch coverage for the SP2c.17 (#840) decision-metadata projections
  * [commandTypeName] and [extractTrainId] — top-level `internal` extensions over the sealed
- * [DispatchDecision] type. Since #969 both read the common [DispatchDecision.kind] and
- * [DispatchDecision.trainName] members. This table pins the
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecisionKind] tool names and the train identifier per
- * subtype, so a rename is caught here rather than producing a wrong
+ * [HighLevelCommand] type (over the retired decision type until Issue #1634). This table pins the
+ * tool names and the train identifier of the V1 decision family, so a rename is caught here rather than
+ * producing a wrong
  * [cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome.DroppedInvalid] payload.
  *
  * @since Issue #840 (SP2c.17 — correlated async outcome channel)
  */
-@DisplayName("DispatchDecision metadata projections — commandTypeName / extractTrainId (#840)")
+@DisplayName("HighLevelCommand metadata projections — commandTypeName / extractTrainId (#840)")
 class DispatchDecisionMetadataTest {
-	@DisplayName("commandTypeName() maps every DispatchDecision subtype to its tool name")
+	@DisplayName("commandTypeName() maps every HighLevelCommand subtype to its tool name")
 	@ParameterizedTest(name = "{0} -> \"{1}\"")
 	@MethodSource("commandTypeNameCases")
 	fun commandTypeNameMapsEverySubtype(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		expectedName: String
 	) {
 		assertThat(decision.commandTypeName()).isEqualTo(expectedName)
 	}
 
-	@DisplayName("extractTrainId() maps every DispatchDecision subtype to its train identifier")
+	@DisplayName("extractTrainId() maps every HighLevelCommand subtype to its train identifier")
 	@ParameterizedTest(name = "{0} -> \"{1}\"")
 	@MethodSource("extractTrainIdCases")
 	fun extractTrainIdMapsEverySubtype(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		expectedTrainId: String
 	) {
 		assertThat(decision.extractTrainId()).isEqualTo(expectedTrainId)
@@ -68,29 +64,19 @@ class DispatchDecisionMetadataTest {
 			}
 
 		/**
-		 * One example of every [DispatchDecision] subtype paired with its expected
-		 * [commandTypeName] and [extractTrainId] outputs. A new subtype must implement the
-		 * abstract `kind` and `trainName` members; extend this table to keep its mapping pinned.
+		 * One example of every V1 [HighLevelCommand] subtype paired with its expected
+		 * [commandTypeName] and [extractTrainId] outputs (the V2 rows are in `CommandWireNamesTest`).
 		 */
-		private fun decisionsWithExpected(): List<Triple<DispatchDecision, String, String>> =
+		private fun decisionsWithExpected(): List<Triple<HighLevelCommand, String, String>> =
 			listOf(
-				Triple(DispatchDecision.RequestRoute("T-1", "zA", "InOut-B"), "request_route", "T-1"),
+				Triple(HighLevelCommand.RequestRoute("T-1", "zA", "InOut-B"), "request_route", "T-1"),
 				// The LLM speaks `cancel_route` (SP2c.6, Issue #829); the rule engine speaks
 				// `ReleaseRoute`. commandTypeName() projects the LLM-facing tool name, so it must
 				// return "cancel_route" — not the retired "release_route".
-				Triple(DispatchDecision.ReleaseRoute("T-2"), "cancel_route", "T-2"),
-				Triple(DispatchDecision.ApproveTrain("T-3"), "approve_train", "T-3"),
-				Triple(DispatchDecision.ReservePath("T-4", "zA", "InOut-B"), "reserve_path", "T-4"),
-				Triple(DispatchDecision.SetSignalAspect("doA1", Signal.STOP), "set_signal_aspect", ""),
-				// A train-attributed SetSignalAspect still reports "" (#969): its trainName is
-				// reservation-tracker attribution, and DroppedInvalid.trainId must not change.
-				Triple(
-					DispatchDecision.SetSignalAspect("doA1", Signal.FREE, trainName = "T-6"),
-					"set_signal_aspect",
-					""
-				),
-				Triple(DispatchDecision.SetSwitchPosition("vA", RailSwitch.Conf.MAIN), "set_switch_position", ""),
-				Triple(DispatchDecision.NoAction, "no_action", "")
+				Triple(HighLevelCommand.CancelTrainRoutes("T-2"), "cancel_route", "T-2"),
+				Triple(HighLevelCommand.ApproveTrain("T-3"), "approve_train", "T-3"),
+				Triple(HighLevelCommand.ReservePath("T-4", "zA", "InOut-B"), "reserve_path", "T-4"),
+				Triple(HighLevelCommand.NoOp(), "no_action", "")
 			)
 	}
 

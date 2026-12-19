@@ -311,7 +311,7 @@ class RoutingThread(
 			progress.registered += translation.commands
 			if (holdsRow(translation)) {
 				val row = LowLevelBatch(batch.cycleId, batch.observedTick, snapshot.tick, translation.commands)
-				rows += row to (entry.command?.rowSummary() ?: entry.decision.toString())
+				rows += row to entry.command.rowSummary()
 			} else {
 				commands += translation.commands
 			}
@@ -339,16 +339,9 @@ class RoutingThread(
 	)
 
 	/**
-	 * The low-level commands of [entry], each registered with its parent before the batch is posted. A decision
-	 * with no command form, a translator refusal or a restricting command (whose emergency channel is #1484's) is
-	 * recorded as a refusal for the next drain and translates to nothing.
-	 *
-	 * The decisions with no command form are `SetSignalAspect` and `SetSwitchPosition`. On the inline path they
-	 * keep today's direct port call; here they are refused, deliberately: no production producer emits either
-	 * (the LLM tools are `approve_train`, `request_route`, `cancel_route` and `no_op`, and their only producer,
-	 * `PathCommandTranslator`, was deleted in #1480; docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md §3), so the
-	 * LLM arm loses no capability, and a routed parent of either type never reaches the applier's direct port
-	 * branch, which would bypass the fail-closed executor.
+	 * The low-level commands of [entry], each registered with its parent before the batch is posted. A translator
+	 * refusal or a restricting command (whose emergency channel is #1484's) is recorded as a refusal for the next
+	 * drain and translates to nothing. Every parent has a command form since the decision type retired (Issue #1634).
 	 */
 	private fun translateOne(
 		snapshot: DispatchLoopSnapshot,
@@ -357,10 +350,6 @@ class RoutingThread(
 		entry: RoutedDecision
 	): EntryTranslation {
 		val command = entry.command
-		if (command == null) {
-			ledger.refuse(entry, refusal("${entry.decision?.let { it::class.simpleName }} has no command form"), batch.cycleId)
-			return EntryTranslation(emptyList(), refused = true)
-		}
 		val translation =
 			CommandTranslator.translate(
 				snapshot,

@@ -17,6 +17,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.CONTROL_STEP
@@ -30,7 +31,6 @@ import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -85,7 +85,7 @@ class AgentLoopDriverTest {
 
 		// Default: snapshot at simTime=0.0; planner returns NoAction
 		every { perceptionPort.snapshot() } returns emptySnapshot(0.0)
-		coEvery { planner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { planner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 	}
 
 	private fun makeDriver(): AgentLoopDriver = AgentLoopDriver(perceptionPort, planner, commandQueue, controller)
@@ -116,7 +116,7 @@ class AgentLoopDriverTest {
 				// Sense must have happened before decide
 				assertThat(callOrder.last()).isEqualTo("sense")
 				callOrder += "decide"
-				listOf(DispatchDecision.ApproveTrain("T1"))
+				listOf(HighLevelCommand.ApproveTrain("T1"))
 			}
 
 			val controllerWithOrder =
@@ -203,8 +203,8 @@ class AgentLoopDriverTest {
 		fun decisionsArePosted() {
 			val expected =
 				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
+					HighLevelCommand.ApproveTrain("T1"),
+					HighLevelCommand.ReservePath("T1", "zA", "doA1")
 				)
 			coEvery { planner.plan(any()) } returns expected
 
@@ -217,7 +217,7 @@ class AgentLoopDriverTest {
 		@Test
 		@DisplayName("driver does not apply decisions itself — queue holds them until drained")
 		fun driverDoesNotApplyDecisions() {
-			coEvery { planner.plan(any()) } returns listOf(DispatchDecision.ApproveTrain("T1"))
+			coEvery { planner.plan(any()) } returns listOf(HighLevelCommand.ApproveTrain("T1"))
 
 			// No actuator ports or approval callbacks are involved — this driver only posts.
 			// Verify that the queue grows after runCycle and that the driver returned normally.
@@ -230,12 +230,12 @@ class AgentLoopDriverTest {
 		@Test
 		@DisplayName("NoAction is posted to queue (dispatcher always returns at least NoAction)")
 		fun noActionIsPosted() {
-			coEvery { planner.plan(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { planner.plan(any()) } returns listOf(HighLevelCommand.NoOp())
 
 			runBlocking { makeDriver().runCycle() }
 
 			val posted = commandQueue.drain()
-			assertThat(posted).containsExactly(DispatchDecision.NoAction)
+			assertThat(posted).containsExactly(HighLevelCommand.NoOp())
 		}
 
 		@Test
@@ -288,7 +288,7 @@ class AgentLoopDriverTest {
 			every { perceptionPort.snapshot() } returns expectedSnapshot
 
 			val capturedObs = slot<DispatchObservation>()
-			coEvery { planner.plan(capture(capturedObs)) } returns listOf(DispatchDecision.NoAction)
+			coEvery { planner.plan(capture(capturedObs)) } returns listOf(HighLevelCommand.NoOp())
 
 			runBlocking { makeDriver().runCycle() }
 
@@ -396,7 +396,7 @@ class AgentLoopDriverTest {
 			val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, controller, sensorPort)
 
 			val capturedObs = slot<DispatchObservation>()
-			coEvery { planner.plan(capture(capturedObs)) } returns listOf(DispatchDecision.NoAction)
+			coEvery { planner.plan(capture(capturedObs)) } returns listOf(HighLevelCommand.NoOp())
 
 			runBlocking { driver.runCycle() }
 
@@ -435,7 +435,7 @@ class AgentLoopDriverTest {
 					DefaultDispatchLoopSensorPort { record5 }
 				)
 			val capturedObs = slot<DispatchObservation>()
-			coEvery { planner.plan(capture(capturedObs)) } returns listOf(DispatchDecision.NoAction)
+			coEvery { planner.plan(capture(capturedObs)) } returns listOf(HighLevelCommand.NoOp())
 
 			runBlocking { driver.runCycle() }
 
@@ -457,7 +457,7 @@ class AgentLoopDriverTest {
 			every { perceptionPort.snapshot() } returns wired
 			val driver = makeDriver()
 			val capturedObs = slot<DispatchObservation>()
-			coEvery { planner.plan(capture(capturedObs)) } returns listOf(DispatchDecision.NoAction)
+			coEvery { planner.plan(capture(capturedObs)) } returns listOf(HighLevelCommand.NoOp())
 
 			val ran = runBlocking { driver.runCycle() }
 
@@ -545,7 +545,7 @@ class AgentLoopDriverTest {
 			every { perceptionPort.snapshot() } returns emptySnapshot(10.0)
 			coEvery { planner.plan(any()) } coAnswers {
 				delay(100L)
-				listOf(DispatchDecision.NoAction)
+				listOf(HighLevelCommand.NoOp())
 			}
 
 			val processed = runBlocking { makeDriver().runCycle() }
@@ -677,13 +677,13 @@ class AgentLoopDriverTest {
 		@DisplayName("runCycle returns true and posts decisions when the signal is delivered")
 		fun runCycleProcessesNormallyWhenSignalled() {
 			val signal = mockk<SnapshotSignal> { every { await() } returns true }
-			coEvery { planner.plan(any()) } returns listOf(DispatchDecision.ApproveTrain("T1"))
+			coEvery { planner.plan(any()) } returns listOf(HighLevelCommand.ApproveTrain("T1"))
 			val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, controller, snapshotSignal = signal)
 
 			val processed = runBlocking { driver.runCycle() }
 
 			assertThat(processed).isTrue()
-			assertThat(commandQueue.drain()).containsExactly(DispatchDecision.ApproveTrain("T1"))
+			assertThat(commandQueue.drain()).containsExactly(HighLevelCommand.ApproveTrain("T1"))
 			coVerify(exactly = 1) { planner.plan(any()) }
 		}
 
@@ -764,7 +764,7 @@ class AgentLoopDriverTest {
 			coEvery { planner.plan(any()) } answers {
 				// Simulate the simulation stopping while this cycle's plan() call was in flight.
 				simActive = false
-				listOf(DispatchDecision.ApproveTrain("T1"))
+				listOf(HighLevelCommand.ApproveTrain("T1"))
 			}
 			val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, controller, isSimActive = { simActive })
 
@@ -779,13 +779,13 @@ class AgentLoopDriverTest {
 		@Test
 		@DisplayName("isSimActive defaults to always-true, so existing callers are unaffected")
 		fun defaultIsSimActiveDoesNotAffectNormalCycle() {
-			coEvery { planner.plan(any()) } returns listOf(DispatchDecision.ApproveTrain("T1"))
+			coEvery { planner.plan(any()) } returns listOf(HighLevelCommand.ApproveTrain("T1"))
 			val driver = makeDriver()
 
 			val processed = runBlocking { driver.runCycle() }
 
 			assertThat(processed).isTrue()
-			assertThat(commandQueue.drain()).containsExactly(DispatchDecision.ApproveTrain("T1"))
+			assertThat(commandQueue.drain()).containsExactly(HighLevelCommand.ApproveTrain("T1"))
 			assertThat(controller.awaitCalls).isEqualTo(1)
 			assertThat(controller.throttleCalls).isEqualTo(0)
 		}
@@ -825,7 +825,7 @@ class AgentLoopDriverTest {
 		coEvery { planner.plan(any()) } coAnswers {
 			decidedAt += firstArg<DispatchObservation>().snapshot.simTime
 			if (decidedAt.size == 1) Thread.sleep((LONG_CYCLE_SIM_SECONDS / PACE_TEST_SPEED * 1_000).toLong())
-			listOf(DispatchDecision.NoAction)
+			listOf(HighLevelCommand.NoOp())
 		}
 		val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, pacing)
 

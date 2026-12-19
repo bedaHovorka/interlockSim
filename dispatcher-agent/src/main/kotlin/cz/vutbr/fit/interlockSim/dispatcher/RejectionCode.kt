@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 
 /**
@@ -88,7 +89,7 @@ enum class RejectionCode {
 	 * The outer [ActionValidator] gate fires **before** any post to a decision hand-off, and
 	 * before [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService] is
 	 * reached, so the redundant request never becomes a
-	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision], never enters the queue, and never
+	 * [cz.vutbr.fit.interlockSim.command.HighLevelCommand], never enters the queue, and never
 	 * reaches `reservePath`.
 	 */
 	ROUTE_ALREADY_HELD_TO_SAME_TARGET,

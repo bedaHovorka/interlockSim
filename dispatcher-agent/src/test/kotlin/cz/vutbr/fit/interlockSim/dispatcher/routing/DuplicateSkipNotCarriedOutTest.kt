@@ -16,6 +16,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
@@ -27,7 +28,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -63,7 +63,7 @@ class DuplicateSkipNotCarriedOutTest {
 				routed = fixture.pipeline,
 				routeTable = RouteTable.EMPTY
 			)
-		val decision = DispatchDecision.RequestRoute("T1", "A", "B")
+		val decision = HighLevelCommand.RequestRoute("T1", "A", "B")
 		val first = LowLevelCommand.RequestTrainRoute("T1", "A", "B", ActionAuthor.LLM, 0L)
 		fixture.post(first to fixture.parent(decision), first.copy(parentSeq = 1L) to fixture.parent(decision))
 
@@ -107,7 +107,7 @@ class DuplicateSkipNotCarriedOutTest {
 			)
 
 		queue.postAll(
-			listOf(DispatchDecision.ReservePath("T1", "zB", "doA1"), DispatchDecision.ReservePath("T1", "zB", "doA1")),
+			listOf(HighLevelCommand.ReservePath("T1", "zB", "doA1"), HighLevelCommand.ReservePath("T1", "zB", "doA1")),
 			ActionAuthor.RULE_FALLBACK
 		)
 		applier.onControlStep()

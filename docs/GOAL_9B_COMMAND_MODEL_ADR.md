@@ -1498,7 +1498,8 @@ from, to)` with no precondition.
 - **Track sections** are reserved only as routes. A one-section hop is a `SetRoute` over a route of one section.
 
 **`ReservePath` and its discriminant (#1456 Q2, audit §10).**
-- `ReservePath` stays as it is in the inline rule-based arm until SP11. #1483 does not touch it.
+- `ReservePath` stays as it is in the inline rule-based arm until SP11. #1483 does not touch it. Since #1634 it is
+  the `HighLevelCommand` the rule-based `Dispatcher` returns (the decision type retired).
 - The discriminant moves into the low-level vocabulary as `SetRoute.countsBlockTransition`. Only the
   translation of a `ReservePath` sets it to true.
 - When the flag is true, the low-level applier keeps all of today's behaviour (TSE 4):
@@ -1530,6 +1531,27 @@ from, to)` with no precondition.
 - **Delete it**, together with `PathCommandTranslatorTest`. This ADR is the ruling its #978 KDoc asks for.
 - `SetSignalAspect` and `SetSwitchPosition` lose their only constructor. They are replaced by the STOP that
   `EmergencyCancel` gives and by `SetSwitch`. They are deleted when `DispatchDecision` retires (SP11).
+
+**Update (#1634, SP11.13): the V1 decision family is retired.**
+- `DispatchDecision`, its kind enum and its subtypes are deleted, with `toHighLevelCommand`, the inverse
+  `toDispatchDecision` and the shared tool-driven actuator helper (`applyToolDrivenToActuator`). `SetSignalAspect`
+  and `SetSwitchPosition` are gone with them, and with them the direct port call of the synchronous wiring and of
+  `DispatchDecisionApplier`. A switch moves only by `SetSwitch` (MANUAL); a signal clears only with a route.
+- **The `Dispatcher` seam returns `HighLevelCommand`** (traffic-simulation-expert ruling, 2026-12-12), so the
+  translator is the single path of every arm. `RuleBasedDispatcher` returns `ApproveTrain` and `ReservePath`; a quiet
+  tick returns one shared `NoOp` instance (`RuleBasedDispatcher.NO_ACTION`), so the identity-keyed
+  `CommandCorrelationMap` sees one instance, as it saw the singleton `NoAction`. `ReservePath` stays the rule-based
+  hop; only its translation sets `countsBlockTransition`.
+- Every hand-off, the applier, the listener hub and the planners carry `HighLevelCommand`. The applier tells the V1
+  family (`approve_train`, the hop, the V1 route request and by-train release, `no_op`) from a V2 command by
+  `isDecisionFamily`, which is what "has a decision" meant before.
+- **Wire names stay** (kotlin-tech-lead and traffic-simulation-expert rulings): every run-JSON key, every metric
+  name `Sp2c21MetricsRecorder` reads and every recorded kind keeps its value. A by-train release is still recorded
+  `ReleaseRoute` / `cancel_route`, a quiet tick `NoAction` / `no_action` (`CommandWireNamesTest`). The schema
+  number does not move.
+- The decision-side rationale list had no production producer and is gone; the GUI "Why this route?" button shows
+  the empty list it always showed. `CandidatePathRuleEngine.selectWithRationale` stays (dormant, #978).
+- `RetiredDispatchDecisionArchitectureTest` pins that no source of any module names the retired types.
 
 ### 2.5 The hold on `TrainLifecyclePort` (unblocks #1483, #1484)
 
@@ -1711,6 +1733,16 @@ the V2 tools. The V1 tools map onto it as follows, keeping today's behaviour:
 difference is inherent to R8 and applies to every threaded command: a V1 command commits at the first drain D after
 it arrives, and is refused with `STALE_SNAPSHOT` when D−N > K (requirement 1).
 
+**Status (#1634, SP11.13).** The V1 tools' commands reach every applier as `HighLevelCommand` (`ApproveTrain`,
+`RequestRoute`, `CancelTrainRoutes`, `NoOp`); the decision type between them is retired (§2.4 update). `DispatchAction`
+itself is not removed by #1634: it is still the unvalidated V1 intent `ActionValidator`, the working memory and the
+cycle history read, and it carries `RouteScope`, which `HighLevelCommand.RequestRoute` has no field for.
+Ruling (traffic-simulation-expert, 2026-12-16): `DispatchAction` stays as the V1 tool-intent type, mapped to
+commands at the sink. This is a named deviation from #1634's scope bullet; §2.7 (V1 freeze, byte-equal cycle
+message) and §2.4 (`RouteScope` stays a separate validator fact) rule out a scope field on `HighLevelCommand`.
+Its retirement moves to SP11.14, #1709: `RouteScope` becomes a validator input and `HighLevelCommand` gets no new
+field.
+
 > **Amendment (2026-12-01, #1461 and #1415; agent-architect and traffic-simulation-expert, arbitrated by
 > the traffic-simulation-expert, owner question P21).** "Today's behaviour" is the behaviour at `goal-9B`
 > 1ddaa1a4, with one named exception.
@@ -1743,7 +1775,7 @@ it arrives, and is refused with `STALE_SNAPSHOT` when D−N > K (requirement 1).
 > anything the fallback did (`RULE_FALLBACK`, `LLM_SILENT_NONACTIONABLE`, trains admitted or routed by it).
 
 **`KoogAgentPlanAdapter`.**
-- Today `plan` returns `List<DispatchDecision>`. On the LLM path the list is always empty, because the tools emit
+- `plan` returns `List<HighLevelCommand>` since #1634 (`List<DispatchDecision>` before). On the LLM path the list is always empty, because the tools emit
   through `SinkHolder`. Since #1413 there is no `runFallback`, so no ending returns rule-based decisions.
 - After #1413 and #1481 the adapter produces **one high-level batch per cycle**. Tools append to the batch, and
   the adapter posts it once at the end of the cycle. A timed-out cycle drops its batch. Emergency commands it

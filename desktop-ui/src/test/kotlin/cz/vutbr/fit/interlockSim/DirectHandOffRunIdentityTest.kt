@@ -16,11 +16,11 @@ import assertk.assertions.isFalse
 import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContextFromMap
 import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
@@ -61,7 +61,7 @@ class DirectHandOffRunIdentityTest : KoinTestBase() {
 		first.runWithItsDispatcher()
 		val refusedAtTheEnd = firstHandOff.refusedPosts
 
-		val latePost = firstHandOff.postAll(listOf(DispatchDecision.ApproveTrain("LATE")), ActionAuthor.RULE_BASED, "")
+		val latePost = firstHandOff.postAll(listOf(HighLevelCommand.ApproveTrain("LATE")), ActionAuthor.RULE_BASED, "")
 		val second = shuntingLoop()
 		val secondHandOff = checkNotNull(second.scope.publishedOrNull<DirectDecisionHandOff>())
 

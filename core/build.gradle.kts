@@ -471,6 +471,12 @@ sonarModule {
             "build/test-results/docLineAnchorCheck",
             "build/test-results/dtMaxSingleSiteCheck",
             "build/test-results/navListingCallersCheck",
+            "build/test-results/crossThreadStopCheck",
+            "build/test-results/armCommandExecutionFactoryCheck",
+            "build/test-results/emptyRouteTableCheck",
+            "build/test-results/renewRouteProducerCheck",
+            "build/test-results/deferredCancelRegistrationCheck",
+            "build/test-results/retiredDecisionTypesCheck",
         ),
     )
 }
@@ -992,6 +998,65 @@ val deferredCancelRegistrationCheck by tasks.registering(Test::class) {
     }
 }
 
+// ===========================================
+// Retired decision types tripwire task (Issue #1634; cloned from dtMaxSingleSiteCheck, #1377)
+// ===========================================
+// RetiredDispatchDecisionArchitectureTest (#1634) and RetiredHoldDecisionArchitectureTest (#1483) scan the
+// .kt files of every module's src trees; only core/src is an input of :core:jvmTest, so a retired name brought
+// back in desktop-ui or dispatcher-agent alone left jvmTest UP-TO-DATE and both tripwires unchecked.
+
+val retiredDecisionTypesCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description =
+        "Run the retired decision type tripwires (Issues #1483, #1634) with every module's src trees as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.RetiredDispatchDecisionArchitectureTest")
+        includeTestsMatching("*.RetiredHoldDecisionArchitectureTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        kotlin
+            .jvm()
+            .compilations["test"]
+            .output.classesDirs
+    classpath = kotlin.jvm().compilations["test"].runtimeDependencyFiles
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(anchorSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("retiredDecisionTypesScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(
+            file("${layout.buildDirectory.get()}/test-results/retiredDecisionTypesCheck"),
+        )
+        html.required.set(true)
+        html.outputLocation.set(
+            file("${layout.buildDirectory.get()}/reports/tests/retiredDecisionTypesCheck"),
+        )
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.DocLineAnchorTripwireTest")
     filter.excludeTestsMatching("*.DtMaxSingleSiteTripwireTest")
@@ -1001,6 +1066,8 @@ tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.EmptyRouteTableTripwireTest")
     filter.excludeTestsMatching("*.RenewRouteProducerArchitectureTest")
     filter.excludeTestsMatching("*.DeferredCancelRegistrationArchitectureTest")
+    filter.excludeTestsMatching("*.RetiredDispatchDecisionArchitectureTest")
+    filter.excludeTestsMatching("*.RetiredHoldDecisionArchitectureTest")
     finalizedBy(
         docLineAnchorCheck,
         dtMaxSingleSiteCheck,
@@ -1010,6 +1077,7 @@ tasks.named<Test>("jvmTest") {
         emptyRouteTableCheck,
         renewRouteProducerCheck,
         deferredCancelRegistrationCheck,
+        retiredDecisionTypesCheck,
     )
 }
 
@@ -1023,6 +1091,7 @@ tasks.named("check") {
         emptyRouteTableCheck,
         renewRouteProducerCheck,
         deferredCancelRegistrationCheck,
+        retiredDecisionTypesCheck,
     )
 }
 

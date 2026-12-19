@@ -24,7 +24,7 @@ package cz.vutbr.fit.interlockSim.sim
  *   warning is logged.
  * - [MANUAL] — Monitor only.  The planner may still run for observability (rationale
  *   recording, logging) but no actuating decisions are applied.  Only
- *   [DispatchDecision.NoAction] passes through as a legitimate no-op.
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp] passes through as a legitimate no-op.
  *
  * ## Human override (Issue #532 §B1)
  *
@@ -60,7 +60,7 @@ enum class DispatcherMode {
 
 	/**
 	 * Monitor only — the planner may still run for observability, but no actuating
-	 * decisions are applied.  Only [DispatchDecision.NoAction] flows through as a
+	 * decisions are applied.  Only [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp] flows through as a
 	 * legitimate no-op.
 	 */
 	MANUAL;

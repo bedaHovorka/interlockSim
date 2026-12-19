@@ -30,7 +30,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.ApproveTrain] to the
  * active [sinkHolder] (fire-and-forget). The sink the agent factory installs converts the emission to a
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ApproveTrain] and posts it to the arm's hand-off
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ApproveTrain] and posts it to the arm's hand-off
  * ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]), which carries it to the kDisco thread.
  *
  * Approving a train that is already active or that does not exist in the queue is idempotent

@@ -13,11 +13,11 @@ import ai.koog.agents.core.agent.AIAgent
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgentImpl
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -41,7 +41,7 @@ class DuplicateSkipV1CycleMessageTest {
 				outcomeSink = channel,
 				actionOutcomesSink = null
 			)
-		val decision = DispatchDecision.RequestRoute("T1", "A", "B")
+		val decision = HighLevelCommand.RequestRoute("T1", "A", "B")
 		val first = LowLevelCommand.RequestTrainRoute("T1", "A", "B", ActionAuthor.LLM, 0L)
 		fixture.post(first to fixture.parent(decision), first.copy(parentSeq = 1L) to fixture.parent(decision))
 		fixture.drain(applier)

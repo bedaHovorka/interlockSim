@@ -85,6 +85,11 @@ sealed interface HighLevelCommand {
 	/**
 	 * V1 `request_route(train, from, to)` only: today's endpoint request. The translator passes the
 	 * endpoints through unchanged into [LowLevelCommand.RequestTrainRoute] (ADR part 2 §2.4, §2.7).
+	 *
+	 * A granted request does not count a block transition, unlike [ReservePath]: that counter is
+	 * test-observability only (Issue #365); trains follow their reserved route through the
+	 * `PathReservationRegistry`, not the counter, so a route set by this command is followed regardless
+	 * (moved here from the retired decision type, Issue #1634).
 	 */
 	data class RequestRoute(
 		val train: String,
@@ -101,9 +106,9 @@ sealed interface HighLevelCommand {
 	) : HighLevelCommand
 
 	/**
-	 * The inline rule-based arm's hop from the semaphore [fromSemaphoreName] to [toTargetName], today's
-	 * `DispatchDecision.ReservePath`. Only its translation sets [LowLevelCommand.SetRoute.countsBlockTransition]
-	 * (ADR part 2 §2.4). It stays until SP11.
+	 * The rule-based arm's hop from the semaphore [fromSemaphoreName] to [toTargetName]; the rule-based
+	 * `Dispatcher` returns it since the decision type retired (Issue #1634). Only its translation sets
+	 * [LowLevelCommand.SetRoute.countsBlockTransition] (ADR part 2 §2.4).
 	 */
 	data class ReservePath(
 		val train: String,

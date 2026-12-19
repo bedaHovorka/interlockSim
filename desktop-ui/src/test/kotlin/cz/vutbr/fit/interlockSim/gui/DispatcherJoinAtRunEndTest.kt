@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.ExampleRegistry
 import cz.vutbr.fit.interlockSim.Main
 import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -41,7 +42,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.gui.SimulationController.SimulationStatus.STOPPED
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.testutil.DispatcherThreads
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -335,7 +335,7 @@ class DispatcherJoinAtRunEndTest : KoinTestBase() {
 						entered.countDown()
 						release.acquireUninterruptibly()
 						lateLeakedPostAccepted.set(
-							handOff.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.RULE_BASED, "leaked")
+							handOff.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.RULE_BASED, "leaked")
 						)
 						posted.countDown()
 					}

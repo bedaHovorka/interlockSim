@@ -20,6 +20,7 @@ import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.BuiltinNetworks
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.replay.RailwayEventKind
@@ -41,7 +42,6 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -230,13 +230,13 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 		val tick = run.loop.latestDispatchLoopSnapshot().tick
 		val parent =
 			RoutedDecision(
-				DispatchDecision.ApproveTrain("${LEFTOVER}1"),
+				HighLevelCommand.ApproveTrain("${LEFTOVER}1"),
 				CommandCorrelationMap.CommandAndTick(CommandId(Long.MAX_VALUE), 0L, ActionAuthor.LLM, "")
 			)
 		val command = LowLevelCommand.AdmitTrain("${LEFTOVER}1", ActionAuthor.LLM, 0L)
 		run.pipeline.ledger.register(command, parent)
 		run.pipeline.queue.post(LowLevelBatch(cycleId = 1L, observedTick = tick, snapshotTick = tick, listOf(command)))
-		val lateCycle = listOf(DispatchDecision.ApproveTrain("${LEFTOVER}2"))
+		val lateCycle = listOf(HighLevelCommand.ApproveTrain("${LEFTOVER}2"))
 		return run.pipeline.handOff.handOverCycle(tick, lateCycle, ActionAuthor.LLM, "")
 	}
 

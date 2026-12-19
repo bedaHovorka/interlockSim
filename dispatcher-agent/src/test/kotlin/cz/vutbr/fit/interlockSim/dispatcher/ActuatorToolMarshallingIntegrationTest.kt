@@ -14,6 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EmittedActionSink
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
@@ -22,7 +23,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit
  *
  * 1. **Actuator marshalling** — an actuator [DomainTool][cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool]
  *    invoked on a **background (non-sim) thread** emits a [DispatchAction] to an [EmittedActionSink]
- *    (SP2c.6) which converts it to a [DispatchDecision] and posts it to the hand-off (`DecisionPoster`)
+ *    (SP2c.6) which converts it to a [HighLevelCommand] and posts it to the hand-off (`DecisionPoster`)
  *    (fire-and-forget), mirroring the conversion [KoogAgentFactory][cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory]
  *    performs in production. The tool returns a queued-success [ToolResult.Success] *without*
  *    mutating live state. The live state only changes once [DispatchDecisionApplier.onControlStep]
@@ -92,10 +92,10 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 						when (action) {
 							is DispatchAction.RequestRoute ->
 								listOf(
-									DispatchDecision.RequestRoute(
-										trainName = action.trainId,
-										fromEndpointName = action.fromEndpointName,
-										toEndpointName = action.toEndpointName
+									HighLevelCommand.RequestRoute(
+										train = action.trainId,
+										fromName = action.fromEndpointName,
+										toName = action.toEndpointName
 									)
 								)
 							else -> error("Unexpected action in this test: $action")

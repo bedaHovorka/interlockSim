@@ -33,6 +33,7 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
@@ -46,7 +47,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.LastSilentCycle
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
@@ -188,7 +188,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("decision hub feeds an applied decision's rationale to the panel (Critical 1)")
+	@DisplayName("decision hub feeds an applied command to the panel, whose rationale is empty (Critical 1, Issue #1634)")
 	fun decisionHubFeedsRationaleToPanel() {
 		val context = buildContext()
 		context.use {
@@ -202,16 +202,18 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 				// (installed by wireDispatcherControlPanel) marshals the update onto the EDT
 				// via invokeLater. The subsequent runOnEDT (invokeAndWait) is an EDT barrier that
 				// lets that queued update run before we override onRationale and click the button.
-				hub.onDecisionApplied(DispatchDecision.ApproveTrain(trainId = "T1", rationale = listOf("reason")))
+				hub.onDecisionApplied(HighLevelCommand.ApproveTrain(train = "T1"))
 
-				val captured = AtomicReference<List<String>>(emptyList())
+				val captured = AtomicReference<List<String>?>(null)
 				runOnEDT {
 					val panel = frame.dispatcherControlPanel
 					panel.onRationale = { rationale -> captured.set(rationale) }
 					findWhyButton(panel).doClick()
 				}
 
-				assertThat(captured.get()).isEqualTo(listOf("reason"))
+				// Issue #1634: a command carries no rationale (the decision-side list retired, no production producer);
+				// the wiring still delivers the applied command, and the button shows the empty list.
+				assertThat(captured.get()).isEqualTo(emptyList<String>())
 			} finally {
 				frame.stopSimulationAndAwaitStopped()
 			}
@@ -343,7 +345,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 					assertThat(panel.queueText).isEqualTo(DispatcherDockLines.QUEUES_EMPTY)
 					assertThat(panel.lastCycleText).isEqualTo(DispatcherDockLines.NO_SILENT_CYCLE)
 				}
-				handOff.handOverCycle(2L, listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "")
+				handOff.handOverCycle(2L, listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, "")
 				low.post(LowLevelBatch(1L, 1L, 1L, listOf(LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L))))
 				emergency.post(LowLevelCommand.EmergencyHold("T3", ActionAuthor.EMERGENCY_SYSTEM, 0L))
 				runtime.queueGauge.sample(tick = 5L)

@@ -17,9 +17,9 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * ## Purpose
  *
  * `DispatchAction` is the *input* type for [ActionValidator]. It is deliberately distinct from
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecision]: the latter is an already-validated,
- * sim-thread-bound command; this type is an unvalidated *intent* that may be rejected before it
- * ever becomes a `DispatchDecision`.
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand]: the latter is an already-validated
+ * command bound for the translator; this type is an unvalidated *intent* that may be rejected before it
+ * ever becomes a `HighLevelCommand`.
  *
  * ## Four actions only — sealed
  *
@@ -113,7 +113,7 @@ sealed interface DispatchAction {
  * destination ([TrainView.destinationInOutName][cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView.destinationInOutName]).
  * That is correct for the LLM's `request_route` tool, but `RuleBasedEmissionStrategy` (removed by
  * Issue #1620) mapped the
- * rule-based dispatcher's **hop-level** `DispatchDecision.ReservePath` (one block-boundary
+ * rule-based dispatcher's **hop-level** `HighLevelCommand.ReservePath` (one block-boundary
  * separator at a time — see [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher.checkInput]) onto
  * the same verb. Validating every hop's target against the *final* destination rejected nearly
  * every rule-based `RequestRoute` with `RejectionCode.TARGET_NOT_TRAIN_DESTINATION`, deadlocking

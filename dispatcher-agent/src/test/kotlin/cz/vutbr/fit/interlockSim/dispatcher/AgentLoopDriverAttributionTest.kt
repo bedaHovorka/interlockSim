@@ -24,6 +24,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
@@ -38,7 +39,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TimeoutNoOpCause
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
 import io.mockk.every
@@ -64,7 +64,7 @@ import ch.qos.logback.classic.Logger as LogbackLogger
 class AgentLoopDriverAttributionTest {
 	private fun authorFor(
 		correlationMap: CommandCorrelationMap,
-		decision: DispatchDecision
+		decision: HighLevelCommand
 	): ActionAuthor? = correlationMap.correlate(decision)?.author
 
 	@Test
@@ -73,7 +73,7 @@ class AgentLoopDriverAttributionTest {
 		val perceptionPort = mockk<NetworkPerceptionPort>(relaxed = true)
 		every { perceptionPort.snapshot() } returns emptySnapshot(1.0)
 		val planner = mockk<DispatcherPlanner>(relaxed = true)
-		val decision = DispatchDecision.ApproveTrain("T1")
+		val decision = HighLevelCommand.ApproveTrain("T1")
 		coEvery { planner.plan(any()) } returns listOf(decision)
 		val correlationMap = CommandCorrelationMap()
 		val commandQueue = DirectDecisionHandOff(correlationMap)
@@ -101,7 +101,7 @@ class AgentLoopDriverAttributionTest {
 		val koogAdapter = mockk<KoogAgentPlanAdapter>(relaxed = true)
 		val tickListenerSlot = slot<PlannerTickListener>()
 		every { koogAdapter.addTickListener(capture(tickListenerSlot)) } returns Unit
-		val decision = DispatchDecision.ApproveTrain("T1")
+		val decision = HighLevelCommand.ApproveTrain("T1")
 		coEvery { koogAdapter.plan(any()) } coAnswers {
 			tickListenerSlot.captured.onTick(TickRecord(TickOutcome.LLM_ACTIONS, 1.0))
 			listOf(decision)
@@ -132,7 +132,7 @@ class AgentLoopDriverAttributionTest {
 		val koogAdapter = mockk<KoogAgentPlanAdapter>(relaxed = true)
 		val tickListenerSlot = slot<PlannerTickListener>()
 		every { koogAdapter.addTickListener(capture(tickListenerSlot)) } returns Unit
-		val decision = DispatchDecision.ApproveTrain("T1")
+		val decision = HighLevelCommand.ApproveTrain("T1")
 		coEvery { koogAdapter.plan(any()) } coAnswers {
 			tickListenerSlot.captured.onTick(TickRecord(TickOutcome.RULE_FALLBACK, 1.0))
 			listOf(decision)
@@ -163,7 +163,7 @@ class AgentLoopDriverAttributionTest {
 		val koogAdapter = mockk<KoogAgentPlanAdapter>(relaxed = true)
 		val tickListenerSlot = slot<PlannerTickListener>()
 		every { koogAdapter.addTickListener(capture(tickListenerSlot)) } returns Unit
-		val decision = DispatchDecision.ApproveTrain("T1")
+		val decision = HighLevelCommand.ApproveTrain("T1")
 		coEvery { koogAdapter.plan(any()) } coAnswers {
 			tickListenerSlot.captured.onTick(
 				TickRecord(TickOutcome.TIMEOUT_NOOP, 1.0, TimeoutNoOpCause.DEADLINE_MISS)
@@ -196,8 +196,8 @@ class AgentLoopDriverAttributionTest {
 	 */
 	private class UnreportedCycleRig(
 		outcomes: List<TickOutcome?>,
-		val batches: List<List<DispatchDecision>> =
-			outcomes.indices.map { listOf(DispatchDecision.ApproveTrain("T$it")) },
+		val batches: List<List<HighLevelCommand>> =
+			outcomes.indices.map { listOf(HighLevelCommand.ApproveTrain("T$it")) },
 		droppedActionSink: ActionOutcomeSink? = null
 	) {
 		constructor(vararg outcomes: TickOutcome?) : this(outcomes.toList())
@@ -294,16 +294,16 @@ class AgentLoopDriverAttributionTest {
 	)
 	fun droppedBatchOfUnreportedCycleIsUnattributed() {
 		val recorder = recorder()
-		val next = DispatchDecision.ApproveTrain("T9")
+		val next = HighLevelCommand.ApproveTrain("T9")
 		val rig =
 			UnreportedCycleRig(
 				outcomes = listOf(null, TickOutcome.LLM_ACTIONS),
 				batches =
 					listOf(
 						listOf(
-							DispatchDecision.ApproveTrain("T1"),
-							DispatchDecision.ReservePath("T1", "zA", "doA1"),
-							DispatchDecision.NoAction
+							HighLevelCommand.ApproveTrain("T1"),
+							HighLevelCommand.ReservePath("T1", "zA", "doA1"),
+							HighLevelCommand.NoOp()
 						),
 						listOf(next)
 					),

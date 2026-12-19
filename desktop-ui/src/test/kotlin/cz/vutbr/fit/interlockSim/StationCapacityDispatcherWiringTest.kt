@@ -15,6 +15,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -23,7 +24,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -101,7 +101,7 @@ class StationCapacityDispatcherWiringTest : KoinTestBase() {
 			outerBlockInputs = emptyList()
 		)
 
-	private fun approvals(count: Int): List<DispatchDecision> = (1..count).map { DispatchDecision.ApproveTrain("T$it") }
+	private fun approvals(count: Int): List<HighLevelCommand> = (1..count).map { HighLevelCommand.ApproveTrain("T$it") }
 
 	@Test
 	fun `cervenyUjezd control arm admits up to the four-track station capacity`() {

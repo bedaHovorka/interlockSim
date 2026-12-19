@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
@@ -25,13 +26,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingRun
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
-import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
-import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.IdentityHashMap
-
-private val logger = KotlinLogging.logger {}
 
 /**
  * The simulation thread's side of the SEMI_AUTO rows of one [DispatchDecisionApplier] (Issue #1619; ADR part 1 §4):
@@ -54,7 +50,7 @@ internal class SemiAutoRowDrain(
 ) {
 	/** A decision held as a row by an inline arm, with its correlation. */
 	class InlineRow(
-		val decision: DispatchDecision,
+		val decision: HighLevelCommand,
 		val correlation: CommandCorrelationMap.CommandAndTick?
 	) {
 		/** The correlation the row commits with: author `OPERATOR` (#1475 C12). */
@@ -95,37 +91,29 @@ internal class SemiAutoRowDrain(
 	 * Whether [decision] of an inline arm waits as a SEMI_AUTO row (ruling F2), and holds it if so: when [mode] is
 	 * SEMI_AUTO, an actuating decision that is not the operator's own is translated now against [snapshot] (O = N = D)
 	 * and held. A decision the translator refuses, or one that gives an emergency command (ruling E: the emergency
-	 * channel never waits for approval), is not held and takes the applier's per-decision path. A decision with no
-	 * command form has no row; it is dropped with a WARN only (`true`), accepted as is: no production producer emits
-	 * one (`SetSignalAspect` and `SetSwitchPosition`, see the routing thread's `translateOne`), so nothing reaches the
-	 * operator or the run record for it.
+	 * channel never waits for approval), is not held and takes the applier's per-decision path.
 	 */
 	fun holdsInline(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		correlation: CommandCorrelationMap.CommandAndTick?,
 		mode: () -> DispatcherMode?,
 		snapshot: () -> DispatchLoopSnapshot,
 		routeTable: RouteTable
 	): Boolean {
-		if (decision is DispatchDecision.NoAction || correlation?.author == ActionAuthor.OPERATOR) return false
+		if (decision is HighLevelCommand.NoOp || correlation?.author == ActionAuthor.OPERATOR) return false
 		if (mode() != DispatcherMode.SEMI_AUTO) return false
-		val command =
-			decision.toHighLevelCommand() ?: run {
-				logger.warn { "Dropping ${decision::class.simpleName} under SEMI_AUTO: it has no command form for a row" }
-				return true
-			}
 		val translation =
 			CommandTranslator.translate(
 				snapshot(),
 				routeTable,
-				listOf(command),
+				listOf(decision),
 				correlation?.author,
 				cycleId = correlation?.tickIndex ?: 0L
 			)
 		if (translation.refusals.isNotEmpty() || translation.emergency.isNotEmpty() || translation.batch.commands.isEmpty()) {
 			return false
 		}
-		val row = holder.hold(translation.batch, command.rowSummary())
+		val row = holder.hold(translation.batch, decision.rowSummary())
 		inlineRows[row.id] = InlineRow(decision, correlation)
 		return true
 	}

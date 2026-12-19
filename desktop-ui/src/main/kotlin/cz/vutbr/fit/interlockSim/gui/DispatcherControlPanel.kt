@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import java.awt.Color
@@ -67,7 +67,7 @@ import javax.swing.JPanel
  *
  * @since Issue #561 (SP2b.6 — Goal 10)
  * @see DispatcherModeState
- * @see DispatchDecision
+ * @see HighLevelCommand
  */
 class DispatcherControlPanel : JPanel() {
 	/** Mode selector dropdown. */
@@ -329,16 +329,15 @@ class DispatcherControlPanel : JPanel() {
 	/**
 	 * Updates the last decision's rationale from the dispatcher.
 	 *
-	 * Call this method when a new [DispatchDecision] is applied by the dispatcher.
-	 * The rationale is stored for later display when the user clicks the
-	 * "Why this route?" button.
+	 * Call this method when a [HighLevelCommand] is applied by the dispatcher. A command carries no
+	 * rationale: the decision-side rationale list retired with the decision type (Issue #1634), and no
+	 * production dispatcher ever filled it, so the stored rationale is empty, as the
+	 * "Why this route?" button has always shown it.
 	 *
 	 * Must be called from the EDT.
-	 *
-	 * @param decision The decision returned by the dispatcher
 	 */
-	fun updateDecisionRationale(decision: DispatchDecision) {
-		lastDecisionRationale = decision.rationale
+	fun updateDecisionRationale() {
+		lastDecisionRationale = emptyList()
 	}
 
 	/**

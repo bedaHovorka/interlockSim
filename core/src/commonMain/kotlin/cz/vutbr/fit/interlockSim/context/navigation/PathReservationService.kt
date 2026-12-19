@@ -718,7 +718,7 @@ interface PathReservationService :
 	 * [ReservationTargetQuery.findReservationTargetCandidates]: the dispatch shell
 	 * ([cz.vutbr.fit.interlockSim.sim.ShuntingLoop]) publishes that candidate list and the
 	 * [cz.vutbr.fit.interlockSim.sim.Dispatcher] chooses the `to` of its from→to
-	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ReservePath] from it
+	 * [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ReservePath] from it
 	 * ([cz.vutbr.fit.interlockSim.sim.ReservationTargetPolicy]); the shell then applies the
 	 * decision with [reservePath]. This single-pick form stays for callers that need only the
 	 * pick. The target is a semaphore, or the destination
@@ -729,7 +729,7 @@ interface PathReservationService :
 	 * section from [start]'s orientation, enumerate reachable separators via that
 	 * section (InOuts prioritized over semaphores), and return the first whose path
 	 * is currently available ([isPathAvailable]). `null` when no FREE next separator
-	 * exists — the caller then emits [cz.vutbr.fit.interlockSim.sim.DispatchDecision.NoAction]
+	 * exists — the caller then emits [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp]
 	 * and the train waits, matching the prior `AllPathsBlocked` outcome.
 	 *
 	 * Note: unlike [reservePathToAnyNextSemaphore], this does not validate that the

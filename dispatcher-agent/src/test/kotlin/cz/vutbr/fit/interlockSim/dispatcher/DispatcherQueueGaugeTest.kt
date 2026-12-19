@@ -15,11 +15,11 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -37,7 +37,7 @@ class DispatcherQueueGaugeTest {
 	private fun handOver(
 		tick: Long,
 		vararg trains: String
-	) = handOff.handOverCycle(tick, trains.map { DispatchDecision.ApproveTrain(it) }, ActionAuthor.LLM, "")
+	) = handOff.handOverCycle(tick, trains.map { HighLevelCommand.ApproveTrain(it) }, ActionAuthor.LLM, "")
 
 	private fun postLow(
 		observedTick: Long,

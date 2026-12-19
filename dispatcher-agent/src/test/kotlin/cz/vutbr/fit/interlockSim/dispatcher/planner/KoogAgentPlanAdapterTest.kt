@@ -20,6 +20,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
@@ -30,7 +31,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
@@ -51,7 +51,7 @@ import java.time.Duration
  * ## SP2c.8 (Issue #831) — admission safety net deleted
  *
  * The admission safety net (`maybeForceAdmission`) has been deleted. These tests verify the
- * P3 principle: no non-LLM component originates a [DispatchDecision.ApproveTrain] during an
+ * P3 principle: no non-LLM component originates a [HighLevelCommand.ApproveTrain] during an
  * LLM run. With a no-op LLM (acting via tools but emitting no decisions), zero admission
  * decisions are force-posted to the command queue.
  *
@@ -128,7 +128,7 @@ class KoogAgentPlanAdapterTest {
 	/** Runs one silent cycle on [observation]; returns its tick record. */
 	private fun silentCycleRecord(
 		observation: DispatchObservation,
-		result: (List<DispatchDecision>) -> Unit = {}
+		result: (List<HighLevelCommand>) -> Unit = {}
 	): TickRecord {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns emptyList()
@@ -157,7 +157,7 @@ class KoogAgentPlanAdapterTest {
 
 	@Test
 	fun `silent cycle with every train moving and a path ahead reports LLM_SILENT_ALL_MOVING`() {
-		var returned: List<DispatchDecision>? = null
+		var returned: List<HighLevelCommand>? = null
 
 		val record = silentCycleRecord(observationWithPerceptions(mapOf("t1" to 5.0, "t2" to 3.0))) { returned = it }
 
@@ -247,7 +247,7 @@ class KoogAgentPlanAdapterTest {
 
 	@Test
 	fun `silent cycle with a queued train is an empty plan even when all active trains move`() {
-		var returned: List<DispatchDecision>? = null
+		var returned: List<HighLevelCommand>? = null
 
 		val record =
 			silentCycleRecord(
@@ -271,13 +271,13 @@ class KoogAgentPlanAdapterTest {
 
 	@Test
 	fun `non-empty decisions from the LLM are returned as-is`() {
-		val decisions = listOf(DispatchDecision.NoAction)
+		val decisions = listOf(HighLevelCommand.NoOp())
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } returns decisions
 
 		val result = runBlocking { adapter(koogAgent).plan(observation) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -491,10 +491,10 @@ class KoogAgentPlanAdapterTest {
 	}
 
 	/**
-	 * P3 — no non-LLM component originates a [DispatchDecision.ApproveTrain] during an LLM run
+	 * P3 — no non-LLM component originates a [HighLevelCommand.ApproveTrain] during an LLM run
 	 * (SP2c.8, Issue #831 — admission safety net deleted).
 	 *
-	 * The old `maybeForceAdmission()` would have force-posted [DispatchDecision.ApproveTrain]
+	 * The old `maybeForceAdmission()` would have force-posted [HighLevelCommand.ApproveTrain]
 	 * after every successful LLM cycle. With it removed, the command queue stays empty even
 	 * when the LLM emits a no_op (via tools) while trains are queued and capacity is free.
 	 */
@@ -674,11 +674,11 @@ class KoogAgentPlanAdapterTest {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } throws
 			RuntimeException("transient") andThen
-			listOf(DispatchDecision.NoAction)
+			listOf(HighLevelCommand.NoOp())
 
 		val result = runBlocking { adapter(koogAgent).plan(observation) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).containsExactly(HighLevelCommand.NoOp())
 		coVerify(exactly = 2) { koogAgent.decideAsync(any()) }
 	}
 
@@ -770,7 +770,7 @@ class KoogAgentPlanAdapterTest {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
 			callCount++
-			if (callCount <= 2) throw RuntimeException("boom") else listOf(DispatchDecision.NoAction)
+			if (callCount <= 2) throw RuntimeException("boom") else listOf(HighLevelCommand.NoOp())
 		}
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
 		val planAdapter = adapter(koogAgent, circuitBreaker = breaker)
@@ -782,7 +782,7 @@ class KoogAgentPlanAdapterTest {
 		// successful cycle returning a real decision).
 		val result = runBlocking { planAdapter.plan(observationAt(100.0)) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).containsExactly(HighLevelCommand.NoOp())
 		assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.CLOSED)
 		coVerify(exactly = 3) { koogAgent.decideAsync(any()) }
 	}
@@ -922,7 +922,7 @@ class KoogAgentPlanAdapterTest {
 				// Cycle 2: the HALF_OPEN probe, cancelled from the outside mid-inference.
 				3 -> throw CancellationException("parent cancelled mid-probe")
 				// Cycle 3: the probe re-granted after abandonProbe, this time completing.
-				else -> listOf(DispatchDecision.NoAction)
+				else -> listOf(HighLevelCommand.NoOp())
 			}
 		}
 		val breaker = LlmCircuitBreaker(failureThreshold = 1, cooldownSeconds = 60.0)
@@ -937,7 +937,7 @@ class KoogAgentPlanAdapterTest {
 
 		val result = runBlocking { planAdapter.plan(observationAt(101.0)) }
 
-		assertThat(result).containsExactly(DispatchDecision.NoAction)
+		assertThat(result).containsExactly(HighLevelCommand.NoOp())
 		assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.CLOSED)
 		coVerify(exactly = 4) { koogAgent.decideAsync(any()) }
 	}
@@ -998,7 +998,7 @@ class KoogAgentPlanAdapterTest {
 	@Test
 	fun `a later cycle retries agent creation after an earlier failure`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } throws IllegalStateException("transient") andThen koogAgent
 		val planAdapter =
@@ -1014,7 +1014,7 @@ class KoogAgentPlanAdapterTest {
 		val second = runBlocking { planAdapter.plan(observation) }
 
 		assertThat(first, "first cycle acts on nothing").isEmpty()
-		assertThat(second, "second cycle reaches the LLM").containsExactly(DispatchDecision.NoAction)
+		assertThat(second, "second cycle reaches the LLM").containsExactly(HighLevelCommand.NoOp())
 	}
 
 	// ── Cycle latency (Issue #834, SP2c.11) ────────────────────────────────────
@@ -1151,7 +1151,7 @@ class KoogAgentPlanAdapterTest {
 	@DisplayName("releaseAgent closes the cached Koog agent and is idempotent")
 	fun `releaseAgent closes the cached agent and is idempotent`() {
 		val koogAgent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val planAdapter = adapter(koogAgent)
 
 		runBlocking { planAdapter.plan(observation) }
@@ -1166,8 +1166,8 @@ class KoogAgentPlanAdapterTest {
 	fun `after releaseAgent the next plan recreates the agent`() {
 		val firstAgent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
 		val secondAgent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
-		coEvery { firstAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		coEvery { secondAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { firstAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
+		coEvery { secondAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val agentFactory = mockk<KoogAgentFactory>()
 		coEvery { agentFactory.createAgent(any()) } returnsMany listOf(firstAgent, secondAgent)
 		val planAdapter =
@@ -1195,7 +1195,7 @@ class KoogAgentPlanAdapterTest {
 	)
 	fun `releaseAgent blocks until an in-flight creation finishes then closes it`() {
 		val freshAgent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
-		coEvery { freshAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { freshAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val agentFactory = mockk<KoogAgentFactory>()
 		val createEntered = CompletableDeferred<Unit>()
 		// The create runs on its own thread and pauses (real delay, not gated on a release call)

@@ -13,6 +13,7 @@ import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
@@ -24,7 +25,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
@@ -85,7 +85,7 @@ class CompositeTickListenerTest {
 	@DisplayName("two listeners on one adapter both receive every tick")
 	fun `two listeners on one adapter both receive every tick`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val adapter = koogAdapter(koogAgent)
 
 		val seenByA = mutableListOf<TickOutcome>()
@@ -106,7 +106,7 @@ class CompositeTickListenerTest {
 	@DisplayName("a listener registered before AgentLoopDriver still receives ticks")
 	fun `a listener registered before AgentLoopDriver still receives ticks`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val adapter = koogAdapter(koogAgent)
 
 		val seenByEarly = mutableListOf<TickOutcome>()
@@ -163,7 +163,7 @@ class CompositeTickListenerTest {
 	@DisplayName("a throwing listener cannot break plan(): it returns, history records, outcome is unaffected")
 	fun `a throwing listener cannot break plan`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val history = CycleHistory(capacity = 5)
 		val adapter = koogAdapter(koogAgent, cycleHistory = history)
 

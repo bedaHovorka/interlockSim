@@ -16,7 +16,6 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import assertk.fail
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.testutil.findAllComponents
@@ -178,14 +177,13 @@ class DispatcherControlPanelTest {
 	// ── Decision rationale ──────────────────────────────────────────────────────
 
 	@Test
-	fun `updateDecisionRationale stores rationale for display`() {
-		val rationale = listOf("Rule 1", "Rule 2")
-		val decision = DispatchDecision.ApproveTrain(trainId = "T1", rationale = rationale)
-
+	fun `updateDecisionRationale stores the empty rationale of a command for display`() {
+		// Issue #1634: a command carries no rationale (the decision-side list retired with the decision type, and no
+		// production dispatcher filled it), so the button shows the empty list it has always shown in production.
 		SwingUtilities.invokeAndWait {
 			// Wire modeState so the button is enabled
 			panel.modeState = modeState
-			panel.updateDecisionRationale(decision)
+			panel.updateDecisionRationale()
 		}
 
 		// Can't directly inspect the private field, but we can verify through the callback
@@ -195,24 +193,23 @@ class DispatcherControlPanelTest {
 			findButton("Why this route?").doClick()
 		}
 
-		assertThat(capturedRationales).isEqualTo(listOf(rationale))
+		assertThat(capturedRationales).isEqualTo(listOf(emptyList<String>()))
 	}
 
 	@Test
 	fun `clicking 'Why this route' calls onRationale callback`() {
 		val capturedRationales = mutableListOf<List<String>>()
-		val rationale = listOf("Path available", "Shortest route")
 
 		SwingUtilities.invokeAndWait {
 			// Wire modeState so the button is enabled
 			panel.modeState = modeState
 			panel.onRationale = { r -> capturedRationales.add(r) }
-			panel.updateDecisionRationale(DispatchDecision.ApproveTrain(trainId = "T1", rationale = rationale))
+			panel.updateDecisionRationale()
 
 			findButton("Why this route?").doClick()
 		}
 
-		assertThat(capturedRationales).isEqualTo(listOf(rationale))
+		assertThat(capturedRationales).isEqualTo(listOf(emptyList<String>()))
 	}
 
 	@Test
@@ -223,7 +220,7 @@ class DispatcherControlPanelTest {
 			// Wire modeState so the button is enabled
 			panel.modeState = modeState
 			panel.onRationale = { r -> capturedRationales.add(r) }
-			panel.updateDecisionRationale(DispatchDecision.ApproveTrain(trainId = "T1", rationale = listOf("Rule 1")))
+			panel.updateDecisionRationale()
 			panel.clearRationale()
 
 			findButton("Why this route?").doClick()

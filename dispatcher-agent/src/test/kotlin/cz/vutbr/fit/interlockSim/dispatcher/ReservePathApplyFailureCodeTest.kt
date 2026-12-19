@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
@@ -24,7 +25,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
@@ -100,7 +100,7 @@ class ReservePathApplyFailureCodeTest {
 		recorder.onTick(
 			TickRecord(TickOutcome.RULE_FALLBACK, simTime = 100.0, silentNonIdleCycleIndex = correlationMap.currentCycle())
 		)
-		queue.postAll(listOf(DispatchDecision.ReservePath(TRAIN, "zA", "doA1")), ActionAuthor.RULE_FALLBACK, "fallback")
+		queue.postAll(listOf(HighLevelCommand.ReservePath(TRAIN, "zA", "doA1")), ActionAuthor.RULE_FALLBACK, "fallback")
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
