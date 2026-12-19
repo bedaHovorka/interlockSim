@@ -745,15 +745,15 @@ data class DispatcherRunSnapshot(
 		 * - Version 53 (Issue #1616; provisional, the join renumbers), the R40 count: [RailwayOutcome] gained
 		 *   [RailwayOutcome.conflictOverlaps], written by every run that wired the count (every arm that writes a run
 		 *   JSON, the native `fast-sim` run included) and `null` otherwise. A nullable field with a default, so every
-		 *   version 1-52 file still decodes. A replay accepts a version 52 recording, the one older schema it accepts
-		 *   (`RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION`, `ReplayHeader`), because this bump only adds the
+		 *   version 1-52 file still decodes. A replay accepts a version 52 recording (from
+		 *   `RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION` on, `ReplayHeader`), because this bump only adds the
 		 *   figure, and the replay comparison takes a recording without the figure as not recorded.
 		 *
 		 * - Version 54 (Issue #1714; provisional, the join renumbers), failures after a partial emission: added
 		 *   [cyclesFailedAfterEmissionByCause], filled for an LLM arm and `null` otherwise; [cyclesTimedOut] now counts
 		 *   the deadline misses after a partial emission too, and [llmSuccessRate] and [actionableTickRate] no longer
 		 *   count those cycles as successes. A nullable field with a default, so every version 1-53 file still decodes;
-		 *   a replay refuses a version 53 recording (`ReplayHeader`, schema mismatch).
+		 *   a replay accepts a version 53 (and 52) recording, since none of these is a figure the replay compares.
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */

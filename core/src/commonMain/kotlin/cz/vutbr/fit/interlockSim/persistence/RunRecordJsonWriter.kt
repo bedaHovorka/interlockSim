@@ -179,10 +179,10 @@ object RunRecordJsonWriter {
 	const val SCHEMA_VERSION: Int = 54
 
 	/**
-	 * The one older run JSON schema whose recordings a replay under [SCHEMA_VERSION] accepts (`ReplayHeader`, Issue
-	 * #1616): the bump from it only added the R40 count, which the replay comparison takes as not recorded when a
-	 * recording lacks it. Next to [SCHEMA_VERSION] so a join renumbers both; a later bump that changes what a
-	 * recording means sets it to [SCHEMA_VERSION] (no older schema accepted).
+	 * The oldest run JSON schema whose recordings a replay under [SCHEMA_VERSION] accepts (`ReplayHeader`, Issues
+	 * #1616, #1714): every bump since only added figures the replay comparison takes as not recorded (53: the R40
+	 * count) or does not compare (54: the counters of cycles that failed after an emission). Next to [SCHEMA_VERSION]
+	 * so a join renumbers both; a later bump that changes what a recording means sets it to [SCHEMA_VERSION].
 	 */
 	const val REPLAYABLE_OLDER_SCHEMA_VERSION: Int = 52
 

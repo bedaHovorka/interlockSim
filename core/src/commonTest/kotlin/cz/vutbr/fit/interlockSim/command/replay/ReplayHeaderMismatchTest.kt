@@ -120,6 +120,16 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		assertThat(runs.replay(older), name = "verdict").isInstanceOf(ReplayVerdict.Equal::class)
 	}
 
+	/** Issue #1714: schema 54 only added counters the replay does not compare, so a schema-53 recording is replayed. */
+	@Test
+	fun `a recording of the schema before the running one is replayed and compares equal`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val older = recording.copy(header = recording.header.copy(schemaVersion = RunRecordJsonWriter.SCHEMA_VERSION - 1))
+
+		assertThat(older.header.schemaVersion, name = "older schema").isEqualTo(53)
+		assertThat(runs.replay(older), name = "verdict").isInstanceOf(ReplayVerdict.Equal::class)
+	}
+
 	@Test
 	fun `a recording of a schema older than the one before the R40 count is refused`() {
 		val older = running.copy(schemaVersion = RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION - 1)
