@@ -12,10 +12,21 @@ package cz.vutbr.fit.interlockSim.dispatcher.trial
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
+import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import java.security.MessageDigest
 
 /**
@@ -300,6 +311,59 @@ object TrialJudge {
 			"release_hold" -> HighLevelCommand.ReleaseHold(a.getValue("train"))
 			else -> null
 		}
+
+	/**
+	 * Judges one call of [tool] with its JSON [arguments] as the model sent them on [snapshot]; [held] are the trains
+	 * held at that step. Each argument's JSON type is checked against the tool schema before the arguments become
+	 * strings ([typesValid]).
+	 */
+	fun judge(
+		tool: String,
+		arguments: JsonObject,
+		snapshot: DispatchLoopSnapshot,
+		table: RouteTable,
+		held: Set<String>,
+		result: String? = null
+	): Judged {
+		val strings = arguments.mapValues { (_, v) -> (v as? JsonPrimitive)?.contentOrNull ?: v.toString() }
+		val judged = judge(tool, strings, snapshot, table, held, result)
+		return if (!judged.schemaValid || typesValid(tool, arguments)) {
+			judged
+		} else {
+			judged.copy(schemaValid = false, preCheckCode = null, legal = false)
+		}
+	}
+
+	/**
+	 * The JSON type of each argument the V2 tool schema of [tool] has ([PARAMETER_TYPES]): a string where it asks for
+	 * a string, a boolean for a boolean, a number for a number; `null` is never a valid value. A name the schema does
+	 * not have is the arity check's ([judge]).
+	 */
+	fun typesValid(
+		tool: String,
+		arguments: JsonObject
+	): Boolean {
+		val types = PARAMETER_TYPES[tool] ?: return false
+		return arguments.all { (name, value) ->
+			val type = types[name] ?: return@all true
+			val primitive = value as? JsonPrimitive
+			when {
+				primitive == null || value is JsonNull -> false
+				type is DomainToolParameterType.String -> primitive.isString
+				type is DomainToolParameterType.Enum -> primitive.isString && primitive.content in type.entries
+				type is DomainToolParameterType.Boolean -> !primitive.isString && primitive.booleanOrNull != null
+				type is DomainToolParameterType.Integer -> !primitive.isString && primitive.longOrNull != null
+				type is DomainToolParameterType.Float -> !primitive.isString && primitive.doubleOrNull != null
+				else -> false
+			}
+		}
+	}
+
+	/** The parameter types of each V2 tool, read from the production tools of `ToolGroupRegistry.assembleV2Tools`. */
+	private val PARAMETER_TYPES: Map<String, Map<String, DomainToolParameterType>> =
+		ToolGroupRegistry()
+			.assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder())
+			.associate { tool -> tool.name to tool.parameters.associate { it.name to it.type } }
 
 	/** Judges one call of [tool] with [arguments] on [snapshot]; [held] are the trains held at that step. */
 	fun judge(

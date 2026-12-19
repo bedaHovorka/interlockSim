@@ -11,8 +11,6 @@ package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
@@ -98,14 +96,13 @@ class V2TrialRunner(
 		val calls =
 			atStep.flatMapIndexed { i, exchange ->
 				V2TrialRun.toolCallsOf(exchange.replyBody).map { (tool, json) ->
-					val args = json.mapValues { (_, v) -> ((v as? JsonPrimitive)?.contentOrNull ?: v.toString()) }
 					val result =
 						atStep
 							.getOrNull(i + 1)
 							?.turn
 							?.lastContent
 							?.takeIf { V2TrialRun.TOOL_RESULT.containsMatchIn(it) }
-					val judged = TrialJudge.judge(tool, args, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result)
+					val judged = TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result)
 					judged.copy(
 						arguments = judged.arguments.mapValues { (_, v) -> names.canonical(v) },
 						result = judged.result?.let(names::canonical)
