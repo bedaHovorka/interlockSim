@@ -26,6 +26,7 @@ package cz.vutbr.fit.interlockSim.context.navigation
  * - [getReservationExpiry] - Kernel-side reservation expiry trigger (Issue #1174)
  * - [getContentionQuery] - Read-only view of the open contentions and blocked time (Issue #1305)
  * - [getExpiryTotalsQuery] - Read-only view of the reservation expiry's own totals (Issue #1360)
+ * - [getRouteRenewalStep] - The route renewal step, read for its run figures (Issue #1589)
  * - [getTrainNavigationService] - Train-specific navigation over RESERVED paths only
  *
  * @see cz.vutbr.fit.interlockSim.context.SimulationEnvironment.getRoutingServices
@@ -120,6 +121,48 @@ interface RoutingServices {
 	 * @since Issue #1360
 	 */
 	fun getExpiryTotalsQuery(): ExpiryTotalsQuery = getPathReservationService()
+
+	/**
+	 * Get the route renewal step (Issue #1589) alone, for the run-end metrics, which read only its renewal figures
+	 * ([RouteRenewalStep.routeRenewalTotals]) and must not hold the whole [PathReservationService] (Issue #1152).
+	 * Served by the same instance as [getPathReservationService], whose superinterface it is.
+	 *
+	 * @return the RouteRenewalStep of this simulation context's reservation service
+	 * @since Issue #1589
+	 */
+	fun getRouteRenewalStep(): RouteRenewalStep = getPathReservationService()
+
+	/**
+	 * Get the held-signal marks (Issue #1484) alone, for the train-lifecycle port and the proceed writers outside
+	 * the kernel (the actuator, the legacy path set-up). Served by the same instance as [getPathReservationService],
+	 * whose ledger holds the marks, so an implementation need not override it. A reservation service that keeps no
+	 * marks (a test double) gets [HeldSignalMarks.NONE], which gates nothing, as `DefaultNetworkActuatorPort` does.
+	 *
+	 * @return the HeldSignalMarks of this simulation context's reservation service
+	 * @see HeldSignalMarks
+	 * @since Issue #1484
+	 */
+	fun getHeldSignalMarks(): HeldSignalMarks = getPathReservationService() as? HeldSignalMarks ?: HeldSignalMarks.NONE
+
+	/**
+	 * Get the expiry deadline of a train's holding (Issue #1249): when the kernel reservation expiry acts on it. Served
+	 * by the same instance as [getPathReservationService]; a reservation service without a kernel expiry (a test
+	 * double) gets [ExpiryDeadlineQuery.NONE], which reports no running clock.
+	 *
+	 * @return the ExpiryDeadlineQuery of this simulation context's reservation service
+	 * @since Issue #1249
+	 */
+	fun getExpiryDeadlineQuery(): ExpiryDeadlineQuery =
+		getPathReservationService() as? ExpiryDeadlineQuery ?: ExpiryDeadlineQuery.NONE
+
+	/**
+	 * Get the expiry clocks seam (Issue #1484): the per-context [ExpiryClocks] that a live hold freezes and a
+	 * renewal restarts. The same instance the context's reservation expiry reads.
+	 *
+	 * @return the ExpiryClocks of this simulation context
+	 * @since Issue #1484
+	 */
+	fun getExpiryClocks(): ExpiryClocks
 
 	/**
 	 * Get train navigation service for train-specific path following.

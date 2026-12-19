@@ -18,6 +18,8 @@ import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.agents.Affordance
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CompactTextRenderer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.RenderContext
@@ -25,7 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.WorkingMemory
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListener
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import io.mockk.mockk
@@ -52,7 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * - AC: The refusal surfaces in the next tick's `applied_outcomes` block (SP2c.17 channel).
  * - AC: Apply-time refusal ([ApplyFailureCode.CAP_EXCEEDED_APPLY]) and pre-queue rejection
  *   ([RejectionCode.CAPACITY_FULL]) are separate types — distinguishable in metrics.
- * - AC: P3 — the component never originates an [DispatchDecision.ApproveTrain]; with a
+ * - AC: P3 — the component never originates an [HighLevelCommand.ApproveTrain]; with a
  *   no-op queue (no LLM commands posted), zero admissions occur.
  *
  * @since Issue #841 (SP2c.18 — Goal 10)
@@ -90,8 +92,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 	 */
 	private fun makeCapApplier(
 		maxConcurrentTrains: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
-	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+	): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff(correlationMap)
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -103,7 +105,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				activeTrainCountProvider = { liveActiveCount.get() },
 				maxConcurrentTrains = maxConcurrentTrains,
 				correlationMap = correlationMap,
-				outcomeSink = outcomeSink
+				outcomeSink = outcomeSink,
+				routeTable = RouteTable.EMPTY
 			)
 		return queue to applier
 	}
@@ -121,8 +124,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 2)
 
 			// Two commands queued in the same driver tick
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("Train-A")))
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("Train-B")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("Train-A")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("Train-B")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -153,8 +156,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 2)
 
 			// Post in deliberate order: Alpha before Beta
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("Alpha")))
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("Beta")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("Alpha")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("Beta")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -174,8 +177,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			correlationMap.newCycle()
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 3)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("Train-A")))
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("Train-B")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("Train-A")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("Train-B")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -198,10 +201,11 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-1"),
-					DispatchDecision.ApproveTrain("T-2"),
-					DispatchDecision.ApproveTrain("T-3")
-				)
+					HighLevelCommand.ApproveTrain("T-1"),
+					HighLevelCommand.ApproveTrain("T-2"),
+					HighLevelCommand.ApproveTrain("T-3")
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
@@ -230,7 +234,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			correlationMap.newCycle()
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 2)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-99")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-99")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// The outcome channel holds the refusal
@@ -251,7 +255,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			correlationMap.newCycle()
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 2)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-77")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-77")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -282,7 +286,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			correlationMap.newCycle()
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 2)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-10")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-10")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -384,7 +388,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			assertThat(admittedTrains).hasSize(0)
 
 			// Step 2: post a command — exactly one admission
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-LLM")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-LLM")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(admittedTrains).hasSize(1)
 			assertThat(admittedTrains[0]).isEqualTo("T-LLM")
@@ -404,22 +408,24 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 		@DisplayName("without activeTrainCountProvider, onApproveTrain is always called (pre-SP2c.18 behaviour)")
 		fun withoutProvider_onApproveTrainAlwaysCalled() {
 			// Construct an applier WITHOUT the activeTrainCountProvider (backward-compat path)
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { trainId -> admittedTrains.add(trainId) }
+					onApproveTrain = { trainId -> admittedTrains.add(trainId) },
 					// no activeTrainCountProvider — pre-SP2c.18 behaviour
+					routeTable = RouteTable.EMPTY
 				)
 
 			// Even if the "logical" count would exceed the default cap, no apply-time check runs
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-A"),
-					DispatchDecision.ApproveTrain("T-B"),
-					DispatchDecision.ApproveTrain("T-C")
-				)
+					HighLevelCommand.ApproveTrain("T-A"),
+					HighLevelCommand.ApproveTrain("T-B"),
+					HighLevelCommand.ApproveTrain("T-C")
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -442,9 +448,10 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-first"),
-					DispatchDecision.ApproveTrain("T-second")
-				)
+					HighLevelCommand.ApproveTrain("T-first"),
+					HighLevelCommand.ApproveTrain("T-second")
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -466,7 +473,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			correlationMap.newCycle()
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 2)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-refused")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-refused")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(admittedTrains).hasSize(0)
@@ -484,14 +491,14 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			correlationMap.newCycle()
 			val (queue, applier) = makeCapApplier(maxConcurrentTrains = 2)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-late")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-late")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(admittedTrains).hasSize(0)
 
 			// A train exits; the agent re-issues the same admission on the next tick.
 			liveActiveCount.set(1)
 			correlationMap.newCycle()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-late")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-late")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(admittedTrains).isEqualTo(listOf("T-late"))
@@ -510,9 +517,10 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-1"),
-					DispatchDecision.ApproveTrain("T-2")
-				)
+					HighLevelCommand.ApproveTrain("T-1"),
+					HighLevelCommand.ApproveTrain("T-2")
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -540,11 +548,12 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-a"),
-					DispatchDecision.ApproveTrain("T-b"),
-					DispatchDecision.ApproveTrain("T-c"),
-					DispatchDecision.ApproveTrain("T-d")
-				)
+					HighLevelCommand.ApproveTrain("T-a"),
+					HighLevelCommand.ApproveTrain("T-b"),
+					HighLevelCommand.ApproveTrain("T-c"),
+					HighLevelCommand.ApproveTrain("T-d")
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -562,10 +571,11 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-a"),
-					DispatchDecision.ApproveTrain("T-b"),
-					DispatchDecision.ApproveTrain("T-c")
-				)
+					HighLevelCommand.ApproveTrain("T-a"),
+					HighLevelCommand.ApproveTrain("T-b"),
+					HighLevelCommand.ApproveTrain("T-c")
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -586,9 +596,10 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-in"),
-					DispatchDecision.ApproveTrain("T-out")
-				)
+					HighLevelCommand.ApproveTrain("T-in"),
+					HighLevelCommand.ApproveTrain("T-out")
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -631,7 +642,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			liveActiveCount.set(3)
 			correlationMap.newCycle()
 			val callbackEntries = AtomicInteger(0)
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -640,10 +651,11 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 					activeTrainCountProvider = { liveActiveCount.get() },
 					maxConcurrentTrains = 3,
 					correlationMap = correlationMap,
-					outcomeSink = outcomeSink
+					outcomeSink = outcomeSink,
+					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-blocked")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-blocked")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(callbackEntries.get()).isEqualTo(0)
@@ -669,8 +681,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 		fun onDecisionApplied_firesForAdmittedNotRefused() {
 			liveActiveCount.set(1) // cap=2, 1 slot free
 			correlationMap.newCycle()
-			val fired = mutableListOf<DispatchDecision>()
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val fired = mutableListOf<HighLevelCommand>()
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -683,14 +695,16 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 					maxConcurrentTrains = 2,
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
-					onDecisionApplied = DispatchDecisionListener { fired.add(it) }
+					onDecisionApplied = DispatchDecisionListener { fired.add(it) },
+					routeTable = RouteTable.EMPTY
 				)
 
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T-in"),
-					DispatchDecision.ApproveTrain("T-out")
-				)
+					HighLevelCommand.ApproveTrain("T-in"),
+					HighLevelCommand.ApproveTrain("T-out")
+				),
+				ActionAuthor.LLM
 			)
 			applier.onControlStep()
 
@@ -701,7 +715,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 
 			// The listener heard only the admitted decision, not the refused one
 			assertThat(fired).hasSize(1)
-			assertThat((fired[0] as DispatchDecision.ApproveTrain).trainId).isEqualTo("T-in")
+			assertThat((fired[0] as HighLevelCommand.ApproveTrain).train).isEqualTo("T-in")
 		}
 
 		@Test
@@ -709,8 +723,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 		fun onDecisionApplied_doesNotFireForNoAction() {
 			liveActiveCount.set(0)
 			correlationMap.newCycle()
-			val fired = mutableListOf<DispatchDecision>()
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val fired = mutableListOf<HighLevelCommand>()
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -720,10 +734,11 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 					maxConcurrentTrains = 2,
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
-					onDecisionApplied = DispatchDecisionListener { fired.add(it) }
+					onDecisionApplied = DispatchDecisionListener { fired.add(it) },
+					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(fired).hasSize(0)
@@ -738,11 +753,12 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 		fun maxConcurrentTrainsZeroOrNegativeThrowsAtConstruction() {
 			assertThrows<IllegalArgumentException> {
 				DispatchDecisionApplier(
-					queue = ActuatorCommandQueue(),
+					queue = DirectDecisionHandOff(),
 					networkActuator = networkActuator,
 					onApproveTrain = { },
 					activeTrainCountProvider = { liveActiveCount.get() },
-					maxConcurrentTrains = 0
+					maxConcurrentTrains = 0,
+					routeTable = RouteTable.EMPTY
 				)
 			}
 		}

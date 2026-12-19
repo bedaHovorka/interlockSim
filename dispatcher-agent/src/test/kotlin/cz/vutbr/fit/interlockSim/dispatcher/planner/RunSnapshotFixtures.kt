@@ -9,9 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 
 /**
  * Builds a synthetic [DispatcherRunSnapshot] for report tests: one `LLM_ACTIONS` tick (plus
@@ -41,7 +41,7 @@ internal fun runSnapshot(
 	model: String = "",
 	seed: Long? = null,
 	temperature: Double = 0.0,
-	inferenceTimeoutSeconds: Long = KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS,
+	inferenceTimeoutSeconds: Long = RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS,
 	promptVariant: String = RunParameters.DEFAULT_PROMPT_VARIANT,
 	circuitBreakerFailureThreshold: Int = LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD,
 	circuitBreakerCooldownSeconds: Double = LlmCircuitBreaker.DEFAULT_COOLDOWN_SECONDS,

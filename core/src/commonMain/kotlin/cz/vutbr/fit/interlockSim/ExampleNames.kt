@@ -59,4 +59,44 @@ object ExampleNames {
 
 	/** The LLM arm on the Praha hlavni nadrazi Station variant (Issue #1366), twin of [PRAHA_HLAVNI_NADRAZI]; JVM only. */
 	const val PRAHA_HLAVNI_NADRAZI_AI = "prahaHlavniNadraziAI"
+
+	/**
+	 * The rule-based control arm on the Praha Station variant with the peak timetable (Goal 9B SP13.2, Issue #1590):
+	 * the 24 trains of `PrahaPeakTimetable` enter at their planned times under the normal arrival disturbance of the
+	 * seed, stand their planned dwell and are steered to their planned station track. JVM only.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_PEAK = "prahaHlavniNadraziPeak"
+
+	/**
+	 * The LLM arm of [PRAHA_HLAVNI_NADRAZI_PEAK] (Issue #1590); JVM only. R51: no live model drives it before the
+	 * #1593 sign-off; no `aiSweep` cell, no `ollama-test`.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_PEAK_AI = "prahaHlavniNadraziPeakAI"
+
+	/**
+	 * The rule-based control arm on the Praha Station variant with the 16-train level of the peak timetable (Goal 9B
+	 * SP13.4, Issue #1643): the [PRAHA_HLAVNI_NADRAZI_PEAK] wiring with the 16 trains of
+	 * `PrahaPeakTimetable.Level.LEVEL_16`. Since the owner decision of 2026-12-12 (R12) the thinner timetable and the
+	 * exit level of #1593 and #1448. JVM only.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16 = "prahaHlavniNadraziLevel16"
+
+	/**
+	 * The LLM arm of [PRAHA_HLAVNI_NADRAZI_LEVEL_16] (Issue #1643); JVM only. R51: no live model drives it before the
+	 * #1593 sign-off; not in the GUI map, no `aiSweep` cell, no `ollama-test`.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI = "prahaHlavniNadraziLevel16AI"
+
+	/**
+	 * The rule-based control arm of the late-and-bunched range on the 16-train level (Goal 9B SP13.5, Issue #1642):
+	 * the [PRAHA_HLAVNI_NADRAZI_LEVEL_16] wiring with `LateAndBunched` of the seed in place of the normal range.
+	 * Reported in its own right, never an exit gate (R45): no `ExitPassBars` entry. JVM only.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED = "prahaHlavniNadraziLevel16LateBunched"
+
+	/**
+	 * The LLM arm of [PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED] (Issue #1642; its campaign is Order 10); JVM only.
+	 * R51: no live model drives it before the #1593 sign-off; not in the GUI map, no `aiSweep` cell, no `ollama-test`.
+	 */
+	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI = "prahaHlavniNadraziLevel16LateBunchedAI"
 }

@@ -62,10 +62,25 @@ class KoogDispatchAgentImplTest {
 						)
 					}
 			),
-		unapprovedTrains = queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "exitA") },
+		unapprovedTrains =
+			queuedTrainIds.map {
+				QueuedTrainObservation(trainId = it, destinationInOutName = "exitA", entryInOutName = "entryA")
+			},
 		innerBlockInputs = emptyList(),
 		outerBlockInputs = emptyList()
 	)
+
+	@Test
+	fun `a prompt budget of another tool surface than the agent's is refused`() {
+		assertFailure {
+			KoogDispatchAgentImpl(
+				mockk<AIAgent<String, String>>(),
+				toolSurface = ToolSurface.V1,
+				promptBudget = PromptBudget(ToolSurface.V2)
+			)
+		}.isInstanceOf(IllegalArgumentException::class)
+			.messageContains("promptBudget.surface V2 must equal toolSurface V1")
+	}
 
 	// ── Issue #893 (phase beta, task B1): NEXT SECTION facts on active-train lines ────────────
 
@@ -250,7 +265,7 @@ class KoogDispatchAgentImplTest {
 			DispatchObservation(
 				snapshot = SimulationSnapshot.EMPTY,
 				unapprovedTrains =
-					listOf(QueuedTrainObservation(trainId = "T9", destinationInOutName = "zZZ_no_leak")),
+					listOf(QueuedTrainObservation(trainId = "T9", destinationInOutName = "zZZ_no_leak", entryInOutName = "zZZ_entry")),
 				innerBlockInputs = emptyList(),
 				outerBlockInputs = emptyList()
 			)
@@ -261,7 +276,7 @@ class KoogDispatchAgentImplTest {
 			aiAgent.run(
 				match { prompt ->
 					val queuedLine = prompt.lineSequence().first { it.contains("T9") }
-					queuedLine.contains("needs approve_train only") && !queuedLine.contains("zZZ_no_leak")
+					queuedLine.contains("needs approve_train only") && !queuedLine.contains("zZZ")
 				},
 				null
 			)
@@ -520,6 +535,35 @@ class KoogDispatchAgentImplTest {
 	}
 
 	@Test
+	fun `decideAsync renders the skipped-trains note before the current state, also with the history disabled`() {
+		// Issue #1413: the next cycle message names the trains with no accepted route request in the previous cycle.
+		val aiAgent = mockk<AIAgent<String, String>>()
+		coEvery { aiAgent.run(any(), null) } returns "done"
+		val history = CycleHistory(capacity = 0)
+		history.skippedTrainsNote.recordCycle(skippedTrainIds = setOf("T7"), silent = true)
+		val agent = KoogDispatchAgentImpl(aiAgent, cycleHistory = history)
+		val observationAtT =
+			DispatchObservation(
+				snapshot = SimulationSnapshot.EMPTY.copy(simTime = 42.5),
+				unapprovedTrains = emptyList(),
+				innerBlockInputs = emptyList(),
+				outerBlockInputs = emptyList()
+			)
+
+		runBlocking { agent.decideAsync(observationAtT) }
+
+		coVerify {
+			aiAgent.run(
+				match { prompt ->
+					prompt.contains("- T7\n") &&
+						prompt.indexOf("TRAINS WITH NO ACCEPTED ROUTE REQUEST") in 0 until prompt.indexOf("Dispatch cycle at simTime")
+				},
+				null
+			)
+		}
+	}
+
+	@Test
 	fun `decideAsync passes a prompt stating the simTime of the dispatch cycle`() {
 		// Locks the simTime line of buildUserPrompt (the cycle's only dynamic timestamp).
 		val aiAgent = mockk<AIAgent<String, String>>()
@@ -542,7 +586,7 @@ class KoogDispatchAgentImplTest {
 
 	@Test
 	fun `decideAsync passes a prompt that does not offer a direct set-switches-or-signals action`() {
-		// SP2b.9 review follow-up (PR #811 Minor #1): the SetSignalAspect/SetSwitchPosition tools
+		// SP2b.9 review follow-up (PR #811 Minor #1): the set-signal and set-switch tools
 		// were removed (the LLM may not mutate switches/signals outside the reservation flow), so
 		// the per-cycle user prompt must not instruct the LLM to "set switches/signals" as a
 		// direct actuator action — that would contradict the system prompt and invite the LLM to

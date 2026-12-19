@@ -26,7 +26,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
  * Nothing in this codebase claims [REVISED] is an improvement on its own — the sweep does. The
  * sweep has now run (#834; evidence restated in docs/GOAL_10_SP2C14_RELIABILITY_REPORT.md §12.1),
  * REVISED ships as the committed default
- * through `dispatcher-defaults.properties` (`interlocksim.dispatcher.promptVariant=REVISED`), and
+ * through the model profile (`dispatcher-model-profiles.properties`, `<profileId>.promptVariant=REVISED`,
+ * Issue #1587), and
  * [DEFAULT] stays [BASELINE] only as the parse-failure safety net, not the shipped default.
  *
  * @since Issue #834 (SP2c.11 — prompt rebuild as a swept parameter)
@@ -60,7 +61,24 @@ enum class PromptVariant {
 	 * Origin, target and destination of the examples change together, so the arm measures
 	 * "structural vs alphabetical examples", not one name.
 	 */
-	REVISED_STRUCTURAL;
+	REVISED_STRUCTURAL,
+
+	/**
+	 * The V2 prompt, the minimum (Issue #1588; agent-architect, 2026-12-08): [REVISED]'s framing with the V2 tool
+	 * procedure. It names no `request_route` and no `from` argument; the NEXT SECTION of an active train is
+	 * offered as a `set_route` target. Its surface is [ToolSurface.V2], the ADR's eight tools (Issue #1639). The one
+	 * V2 variant (agent-architect ruling, 2026-12-13): `-Dinterlocksim.dispatcher.promptVariant=V2` selects it, and
+	 * the provisional ThinkingCap profile ships it; the default profile stays V1 through Order 9 (R35).
+	 */
+	V2;
+
+	/** The tool surface this variant's prompt describes (Issue #1588): [ToolSurface.V2] for [V2], else [ToolSurface.V1]. */
+	val toolSurface: ToolSurface
+		get() =
+			when (this) {
+				BASELINE, REVISED, REVISED_STRUCTURAL -> ToolSurface.V1
+				V2 -> ToolSurface.V2
+			}
 
 	companion object {
 		/**

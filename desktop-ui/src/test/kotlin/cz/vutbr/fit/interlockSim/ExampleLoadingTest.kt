@@ -18,6 +18,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import assertk.assertions.message
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
@@ -25,7 +26,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.assertPlannerPacingCompatible
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -96,7 +96,7 @@ class ExampleLoadingTest : KoinTestBase() {
 			val exampleNames = registry.getAvailableExamples()
 
 			// Assert
-			assertThat(exampleNames).hasSize(10)
+			assertThat(exampleNames).hasSize(16)
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP_AI)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.SHUNTING_LOOP_SYNC)).isTrue()
@@ -107,6 +107,12 @@ class ExampleLoadingTest : KoinTestBase() {
 			assertThat(exampleNames.contains(ExampleNames.CERVENY_UJEZD_SYNC)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI)).isTrue()
 			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_AI)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED)).isTrue()
+			assertThat(exampleNames.contains(ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI)).isTrue()
 		}
 	}
 
@@ -425,7 +431,7 @@ class ExampleLoadingTest : KoinTestBase() {
 							maxSpeedMultiplier = PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER
 						)
 
-					override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+					override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> = emptyList()
 				}
 			// Must not throw — ThrottlingSimulationController is a real pacing controller, not NoOp
 			assertPlannerPacingCompatible(asyncPlanner, ThrottlingSimulationController())
@@ -446,7 +452,7 @@ class ExampleLoadingTest : KoinTestBase() {
 							maxSpeedMultiplier = PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER
 						)
 
-					override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+					override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> = emptyList()
 				}
 			assertFailure {
 				assertPlannerPacingCompatible(asyncPlanner, NoOpSimulationController)
@@ -478,6 +484,12 @@ class ExampleLoadingTest : KoinTestBase() {
 					ExampleNames.MULTI_TRAIN_LOOP,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI,
 					ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+					ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
 					ExampleNames.SHUNTING_LOOP,
 					ExampleNames.SHUNTING_LOOP_AI,
 					ExampleNames.SHUNTING_LOOP_SYNC,

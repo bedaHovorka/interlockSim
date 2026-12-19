@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.core.TrackOccupant
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
@@ -33,7 +34,6 @@ import cz.vutbr.fit.interlockSim.util.cellsOfType
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.platformSleep
-import cz.vutbr.fit.interlockSim.util.platformStartDaemonThread
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.component.KoinComponent
 
@@ -71,7 +71,13 @@ import org.koin.core.component.KoinComponent
  *
  * @see ControlStepListener
  * @see docs/PATH_RESERVATION_ARCHITECTURE.md
+ *
+ * The loop keeps every sim-thread operation on itself as one facade (the capacity gate, its Start side
+ * [recordCapacityRefusedEntry] and the admission End stay pairs on the same object); the facade exceeds
+ * detekt's function limit, the way [cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry]
+ * documents its own. `@Suppress("TooManyFunctions")` here, deliberately and only for that.
  */
+@Suppress("TooManyFunctions")
 class ShuntingLoop(
 	context: SimulationContext,
 	private val endTime: Long,
@@ -115,7 +121,15 @@ class ShuntingLoop(
 	 * `false` (the default) keeps every opposite-side pair, as before; read-only, so a caller can
 	 * verify an example's wiring.
 	 */
-	val switchLegalPairsOnly: Boolean = false
+	val switchLegalPairsOnly: Boolean = false,
+	/**
+	 * The planned entries this loop runs instead of its random train generator (Issue #1590): each
+	 * planned train is queued at its entry InOut at its entry second, bound for its planned exit.
+	 * `null` (the default) keeps the random generator, so every existing scenario runs as before. The
+	 * random generator's settings ([seed], [maxTrains], [switchLegalPairsOnly]) do not apply to a
+	 * plan, and giving one of them with a plan is rejected; the plan carries its own disturbance.
+	 */
+	private val plannedArrivals: PlannedArrivals? = null
 ) : Interlocking(context),
 	SpeedControllable,
 	KoinComponent,
@@ -135,7 +149,14 @@ class ShuntingLoop(
 		require(maxConcurrentTrains == null || maxConcurrentTrains > 0) {
 			"maxConcurrentTrains must be positive, got: $maxConcurrentTrains"
 		}
+		require(plannedArrivals == null || (seed == 0L && maxTrains == null && !switchLegalPairsOnly)) {
+			"Planned arrivals replace the random train generator: seed, maxTrains and switchLegalPairsOnly " +
+				"do not apply (got seed $seed, maxTrains $maxTrains, switchLegalPairsOnly $switchLegalPairsOnly)"
+		}
 	}
+
+	/** Whether this loop runs planned entries instead of its random train generator (Issue #1590). */
+	val usesPlannedArrivals: Boolean get() = plannedArrivals != null
 
 	// Inject registry for idempotent path reservation checks
 	private val registry: PathReservationRegistry by lazy {
@@ -240,8 +261,37 @@ class ShuntingLoop(
 	 */
 	@kotlin.concurrent.Volatile
 	private var approwedTrains: List<Train> = emptyList()
-	private val generator: InnerGenerator = InnerGenerator(context, seed, maxTrains)
+	private val generator: Generator =
+		plannedArrivals?.let { PlannedGenerator(context, it) } ?: InnerGenerator(context, seed, maxTrains)
+
+	/** The planned trains queued so far, in queue order (Issue #1590); written on the simulation thread. */
+	private val plannedEntryLog: MutableList<EnteredPlannedTrain> = mutableListOf()
+
+	/**
+	 * The timetable number of each planned train by its run-local name (Issue #1644), republished whole on the
+	 * simulation thread when the train is queued, before any snapshot names it; read from any thread.
+	 */
+	@kotlin.concurrent.Volatile
+	private var plannedTrainNumbers: Map<String, Int> = emptyMap()
+
+	/**
+	 * Issue #1627: the queued trains whose `approve_train` the capacity gate of [approveQueuedTrain] refused and that
+	 * are not approved yet: each one's refused-entry wait is open. Only a record; nothing re-issues the approval.
+	 */
+	private val capacityRefusedTrains: MutableSet<String> = mutableSetOf()
 	private val innerTrackBlocks: MutableList<DynamicTrackBlock> = mutableListOf()
+
+	/** The station tracks by block, for the planned stops of planned trains (Issue #1590); filled in `init`. */
+	private val stationTracks: MutableMap<TrackSection, StationTrack> = mutableMapOf()
+
+	/** The signal names of each station track by its `Station` name, for the planned-track pick (Issue #1590). */
+	private val stationTrackSignalNames: MutableMap<String, Set<String>> = mutableMapOf()
+
+	/**
+	 * The usable length of the station track each of its two signals bounds (Issue #1640), by signal name; filled in
+	 * `init` from `Station.StationBlock.usableLengthMetres`, topology only.
+	 */
+	private val stationTrackLengthBySignal: MutableMap<String, Double> = mutableMapOf()
 
 	/**
 	 * The admission cap this loop enforces: the scenario override, else the station's topology
@@ -290,17 +340,6 @@ class ShuntingLoop(
 	var snapshotCaptureHook: (() -> SimulationSnapshot)? = null
 
 	/**
-	 * SP0.11: Coroutine block started in a daemon thread alongside [startAction].
-	 * Set this to the agent-driver's run loop before `context.run()`. The block is
-	 * expected to loop while [isSimActive] returns `true` and call
-	 * [AgentLoopDriver.runCycle][cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver.runCycle]
-	 * on each iteration.
-	 *
-	 * @since Issue #733 (SP0.11 — Goal 10)
-	 */
-	var agentDriverAction: (suspend () -> Unit)? = null
-
-	/**
 	 * `true` from [startAction] to the moment [interLoopSleep] detects the end condition,
 	 * or until [signalStopped] is called from the GUI manual-stop path (Issue #1032).
 	 */
@@ -335,6 +374,8 @@ class ShuntingLoop(
 	 *   per control step; 0 means nothing has been published. Not simulation time.
 	 * @property snapshot The perception snapshot [snapshotCaptureHook] returned in the same
 	 *   tick; [SimulationSnapshot.EMPTY] before the first publish or without a hook.
+	 * @property plannedStopPendingTrains The queued and approved trains whose `awaitsPlannedDeparture` holds this
+	 *   tick, sorted (#1678 chain ruling, 2026-12-15); read-only bookkeeping, no decision of this loop reads it.
 	 *
 	 * @since Issue #733 (SP0.11 — Goal 10); single-snapshot publication added by the
 	 *   SP0.11 review follow-up; made public by the tearing-fix follow-up; [tick] and
@@ -345,7 +386,8 @@ class ShuntingLoop(
 		val innerBlockInputs: List<BlockInputObservation>,
 		val outerBlockInputs: List<BlockInputObservation>,
 		val tick: Long = 0L,
-		val snapshot: SimulationSnapshot = SimulationSnapshot.EMPTY
+		val snapshot: SimulationSnapshot = SimulationSnapshot.EMPTY,
+		val plannedStopPendingTrains: List<String> = emptyList()
 	)
 
 	// Test-observability counters (#365) — incremented from existing lifecycle sites only.
@@ -440,14 +482,110 @@ class ShuntingLoop(
 		): Boolean = !switchLegalPairsOnly || legalPairs.accepts(from, to)
 
 		override fun placeTrain(train: Train) {
-			unapprowedTrains.addLast(train)
-			trainsEnteredCount++
-			blockTransitionsByTrain[train.name] = 0
-			// Goal 6 SP2 (Issue #673): the train waits at its entry InOut from here; record only.
-			emitTrainJourneyEvent(
-				TrainJourneyEvent.Queued(train.name, train.timetableOriginName, train.timetableDestinationName, time())
-			)
+			queueGeneratedTrain(train)
 		}
+	}
+
+	/**
+	 * Queues [PlannedArrivals] entries at their entry second (Issue #1590). The plan is drawn once in
+	 * [startAction], on the simulation thread; the generator then holds until the next entry second
+	 * and queues every train due by then, so a train enters exactly at its second.
+	 */
+	private inner class PlannedGenerator(
+		context: SimulationEnvironment,
+		private val arrivals: PlannedArrivals
+	) : Generator(context, shuffleInOuts = false) {
+		private val pending: ArrayDeque<PlannedEntry> = ArrayDeque()
+
+		/** The loop's InOuts by name (Issue #1590), as [semaphoresByName] does for the semaphore grid. */
+		private val inOutsByName: Map<String, DynamicInOut> by lazy { env.getInOuts().associateBy { it.name } }
+
+		override suspend fun startAction() {
+			super.startAction()
+			val drawn = arrivals.draw()
+			validateDrawn(drawn)
+			pending.addAll(drawn.sortedWith(PlannedEntry.ENTRY_ORDER))
+			holdUntilNextEntry()
+		}
+
+		/**
+		 * Rejects a plan the loop cannot run, before anything is queued (Issue #1590). [PlannedEntry]
+		 * already makes a run-invariant entry unrepresentable: its seconds are finite and its entry
+		 * second is not negative, enforced at construction. The list-level rules stay here: a repeated
+		 * train number would break the train's identity across runs ([PlannedEntry.number]), and the
+		 * entry and exit names must be InOuts of this network, or the plan would fail mid-run, at the
+		 * train's entry second, instead of here at t=0.
+		 */
+		private fun validateDrawn(drawn: List<PlannedEntry>) {
+			val duplicateNumbers = drawn.groupBy { it.number }.filterValues { it.size > 1 }.keys
+			require(duplicateNumbers.isEmpty()) {
+				"Planned train numbers must be unique, found these more than once: ${duplicateNumbers.joinToString(", ")}"
+			}
+			drawn.forEach { entry ->
+				listOf(entry.entry, entry.exit).forEach { name ->
+					require(name in inOutsByName) { "Planned train ${entry.number}: no InOut named $name" }
+				}
+			}
+		}
+
+		override suspend fun iteration() {
+			while (pending.isNotEmpty() && pending.first().entrySecond <= time()) {
+				enter(pending.removeFirst())
+			}
+		}
+
+		override suspend fun interLoopSleep() {
+			if (pending.isEmpty()) {
+				passivate() // wakes only through terminate()
+				return
+			}
+			holdUntilNextEntry()
+		}
+
+		private suspend fun holdUntilNextEntry() {
+			val wait = (pending.firstOrNull() ?: return).entrySecond - time()
+			if (wait > 0.0) hold(wait)
+		}
+
+		override fun placeTrain(train: Train) {
+			queueGeneratedTrain(train)
+		}
+
+		private fun enter(entry: PlannedEntry) {
+			val from = inOutsByName[entry.entry] ?: error("Planned train ${entry.number}: no InOut named ${entry.entry}")
+			val to = inOutsByName[entry.exit] ?: error("Planned train ${entry.number}: no InOut named ${entry.exit}")
+			val departure = maxOf(entry.plannedDepartureSecond, entry.entrySecond)
+			val train = Train(env, Timetable(from, to, Time(entry.entrySecond), Time(departure), entry.length))
+			entry.plannedTrack?.let { planned ->
+				requireSimulation(planned in stationTrackSignalNames) {
+					"Planned train ${entry.number}: no station track named $planned"
+				}
+				train.plannedStop =
+					PlannedStop(entry.number, planned, entry.minimumDwellSeconds, entry.plannedDepartureSecond, stationTracks)
+			}
+			// The name -> number map is published before the entry, so a reader that pairs getPlannedEntryLog()
+			// with plannedTrainNumberOf is never halfway behind: the map never misses a queued train.
+			plannedTrainNumbers = plannedTrainNumbers + (train.name to entry.number)
+			plannedEntryLog +=
+				EnteredPlannedTrain(entry.number, train.name, train.timetableOriginName, train.timetableDestinationName, time())
+			placeTrain(train)
+			trains.add(train)
+		}
+	}
+
+	/** Queues a generated [train] at its entry InOut; both generators end here. */
+	private fun queueGeneratedTrain(train: Train) {
+		// Issue #1580: the train reads this loop's hold table for the hold-aware stall horizon.
+		train.holdEvaluatorSource = { holdEvaluator }
+		// Issue #1675: the train asks this loop's stall deferral at its 180 s horizon; null unless armed.
+		train.stallDeferralSource = { stallDeferral }
+		unapprowedTrains.addLast(train)
+		trainsEnteredCount++
+		blockTransitionsByTrain[train.name] = 0
+		// Goal 6 SP2 (Issue #673): the train waits at its entry InOut from here; record only.
+		emitTrainJourneyEvent(
+			TrainJourneyEvent.Queued(train.name, train.timetableOriginName, train.timetableDestinationName, time())
+		)
 	}
 
 	init {
@@ -483,6 +621,11 @@ class ShuntingLoop(
 		val signalledEntryExitBlocks = station.entryExitBlocks.filter { it.signals.isNotEmpty() }
 
 		innerTrackBlocks.addAll(station.platformTracks.map { it.block })
+		for (track in station.platformTracks) {
+			stationTracks[track.block] = StationTrack(track.name, track.signals)
+			stationTrackSignalNames[track.name] = track.signals.map { it.name }.toSet()
+			track.signals.forEach { stationTrackLengthBySignal[it.name] = track.usableLengthMetres }
+		}
 		for (entryExit in signalledEntryExitBlocks) {
 			// single() stays a loud failure: direction-aware signals (Issue #1192) may add a
 			// second entry/exit signal, and then this must be decided, not silently picked.
@@ -500,14 +643,9 @@ class ShuntingLoop(
 		}
 
 		Process.activate(generator)
-
-		// SP0.11: Launch the external agent-driver coroutine alongside the kDisco kernel.
-		// The action runs in a daemon thread so the JVM can exit cleanly when the
-		// simulation finishes; the loop inside the action checks [isSimActive].
-		// KMP: thread creation is JVM-only, hence the expect/actual indirection.
-		agentDriverAction?.let { action ->
-			platformStartDaemonThread("dispatcher-agent-driver", action)
-		}
+		// Issue #1585: no dispatcher thread starts here. The host starts the dispatcher runtime of
+		// :dispatcher-agent before `context.run()` and stops it after; this loop only publishes the observation
+		// and runs the control-step listener.
 	}
 
 	override suspend fun iteration() {
@@ -521,6 +659,19 @@ class ShuntingLoop(
 			terminated.forEach(::classifyWrongOut)
 		}
 		env.getRoutingServices().getReservationExpiry().expireStaleReservations() // Issue #1174
+		// Issue #1483 (ADR part 2 §2.5): end the holds that are due, before the publication, so the snapshot shows
+		// the released state. A no-op with an empty hold table.
+		val activeBeforeHolds = simActive
+		holdEvaluator?.evaluateHolds()
+		// Issue #1580 review: the hold clock may have ended the run in the evaluation just made. The kDisco stop is
+		// only a request, so this iteration would go on into the control step, which a console barrier blocks for a
+		// permit that the stopped driver never releases. Only a stop made by THIS evaluation counts: after the natural
+		// end `simActive` is false when the iteration starts, and that last iteration's closing hold is what lets the
+		// kernel take the stop. The hold is kept here for the same reason.
+		if (activeBeforeHolds && !simActive) {
+			hold(1.0)
+			return
+		}
 
 		// SP0.11: Publish a fresh snapshot and per-block observation data for the off-kernel
 		// driver thread.  Published before the applier fires so the applier's callbacks and
@@ -530,14 +681,20 @@ class ShuntingLoop(
 		val captured = snapshotCaptureHook?.invoke() ?: SimulationSnapshot.EMPTY
 		latestObservation =
 			TickObservation(
-				queuedTrains = unapprowedTrains.map { QueuedTrainObservation(it.name, it.timetableDestinationName) },
+				queuedTrains =
+					unapprowedTrains.map {
+						QueuedTrainObservation(it.name, it.timetableDestinationName, it.timetableOriginName)
+					},
 				innerBlockInputs =
 					innerTrackBlocks.flatMap { block ->
 						block.ends().map { end -> toBlockInputObservation(block, Util.assertInstanceOf<DynamicRailSemaphore>(end)) }
 					},
 				outerBlockInputs = outerTrackblocks.map { (block, sem) -> toBlockInputObservation(block, sem) },
 				tick = ++publishedTickCount,
-				snapshot = captured
+				snapshot = captured,
+				// #1678 chain ruling: read-only bookkeeping for the V2 translator; sorted, never in hash-set order.
+				plannedStopPendingTrains =
+					(approwedTrains + unapprowedTrains).filter { it.awaitsPlannedDeparture }.map { it.name }.sorted()
 			)
 		ownExitWaitingSince = ownExitWaitsThisTick.toMap()
 		ownExitWaitsThisTick.clear()
@@ -613,9 +770,22 @@ class ShuntingLoop(
 			)
 		val (destinationName, destinationReachableVia) =
 			destinationReachableViaFor(ownerTrainId, candidateTargets, awaitingRouteExtension)
+		// Issue #1590: the planned-track pick and the planned dwell, read only for a planned train.
+		val plannedOwner =
+			ownerTrainId?.let { owner -> approwedTrains.firstOrNull { it.name == owner } }?.takeIf { it.plannedStop != null }
+		val plannedVia = plannedViaFor(plannedOwner, destinationReachableVia)
+		val ownerAwaitsPlannedDeparture =
+			plannedOwner != null && block in stationTracks && plannedOwner.awaitsPlannedDeparture
 		val blockId = requireNotNull(block.name) { "ShuntingLoop-owned blocks are always named" }
+		// Issue #1590 (Copilot review round): while the owner awaits its planned departure its own-exit wait is
+		// not measured at all, so the clock — rebuilt every tick from the reads above — starts only at the
+		// ready second. Otherwise a blocked own exit would age toward OWN_EXIT_WAIT_BOUND_SECONDS during the
+		// dwell and the first ready tick would hand the departure to another exit instead of holding out.
 		val destinationWaitSeconds =
-			if (ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)) {
+			if (
+				!ownerAwaitsPlannedDeparture &&
+				ReservationTargetPolicy.isWaitingForOwnExit(candidateTargets, destinationName)
+			) {
 				ownExitWaitSeconds("$ownerTrainId@$blockId>${to.name}")
 			} else {
 				null
@@ -634,7 +804,11 @@ class ShuntingLoop(
 				heldRouteEndName = heldRouteEndName,
 				destinationName = destinationName,
 				destinationWaitSeconds = destinationWaitSeconds,
-				destinationReachableVia = destinationReachableVia
+				destinationReachableVia = destinationReachableVia,
+				plannedVia = plannedVia,
+				ownerAwaitsPlannedDeparture = ownerAwaitsPlannedDeparture,
+				ownerReadySecond = if (ownerAwaitsPlannedDeparture) plannedOwner.plannedReadySecond else null,
+				tooShortVia = tooShortViaFor(ownerTrainId, candidateTargets)
 			)
 		// Issue #1387: the class-A fallback record's per-observation update ([WrongOutFallbackRecorder]).
 		wrongOutFallbackRecorder.observe(observation)
@@ -678,6 +852,37 @@ class ShuntingLoop(
 					.toSet()
 			}
 		return destinationName to destinationReachableVia
+	}
+
+	/**
+	 * Issue #1640 (traffic-simulation-expert ruling, fork B): the signal candidates that lead onto a station track
+	 * shorter than [ownerTrainId]'s train; empty without candidates, without a known owner, and whenever every track
+	 * is long enough (every shipped network). Reads topology and the train length only.
+	 */
+	private fun tooShortViaFor(
+		ownerTrainId: String?,
+		candidateTargets: List<CandidateTarget>
+	): Set<String> {
+		if (candidateTargets.isEmpty()) return emptySet()
+		val trainLength = approwedTrains.firstOrNull { it.name == ownerTrainId }?.trainLength ?: return emptySet()
+		return candidateTargets
+			.filter { candidate ->
+				candidate.kind == SeparatorKind.SEMAPHORE &&
+					stationTrackLengthBySignal[candidate.name]?.let { it < trainLength } == true
+			}.mapTo(mutableSetOf()) { it.name }
+	}
+
+	/**
+	 * Issue #1590 (traffic-simulation-expert ruling, decision 4): the signal candidates of [destinationReachableVia]
+	 * (the switch-legal set) that are signals of [owner]'s planned station track; empty for a train without one.
+	 */
+	private fun plannedViaFor(
+		owner: Train?,
+		destinationReachableVia: Set<String>
+	): Set<String> {
+		val planned = owner?.plannedStop?.plannedTrack ?: return emptySet()
+		if (destinationReachableVia.isEmpty()) return emptySet()
+		return destinationReachableVia intersect stationTrackSignalNames[planned].orEmpty()
 	}
 
 	/**
@@ -869,10 +1074,8 @@ class ShuntingLoop(
 	 * The GUI manual-stop path never reaches [interLoopSleep]'s end-time branch — the runner
 	 * interrupts the simulation thread instead — so the flag would otherwise stay `true`
 	 * forever after a manual stop: an in-flight driver cycle would still post its stale
-	 * decision and the dispatcher-agent daemon loop would spin no-op cycles on the bounded
-	 * SnapshotSignal timeout until JVM exit. Clearing the flag is the designed shutdown
-	 * mechanism for that companion thread (see DelegatingSimulationController's note on the
-	 * driver loop exiting via its own `isSimActive()` check).
+	 * decision. The dispatcher thread itself ends by the stop of its dispatcher runtime
+	 * (Issue #1585); this flag is what the driver's post-plan discard guard reads.
 	 *
 	 * Deliberately does NOT terminate [generator] or stop the env: kernel teardown belongs to
 	 * the natural-end branch and to the interrupted thread's own unwinding. Safe to call
@@ -885,6 +1088,89 @@ class ShuntingLoop(
 	}
 
 	/**
+	 * The hold table (Issue #1483, ADR part 2 §2.5): evaluated in [iteration] after `expireStaleReservations`
+	 * and before the tick's observation is published, and read by clause (c) of [hasActionableWork]. Set it
+	 * before `context.run()`; `null` (no hold port) holds nothing. Read on the simulation thread only.
+	 */
+	var holdEvaluator: TrainHoldEvaluator? = null
+
+	/** The stall deferral of Issue #1675, or `null` (the 180 s stop of Issue #943); see [installStallDeferral]. */
+	private var stallDeferral: StallDeferral? = null
+
+	/**
+	 * Arms the stall deferral of Issue #1675 for a run with planned entries and a planned dwell: a train's wait that a
+	 * train ahead backs ([PlannedRunStallDeferral]) is not stopped at 180 s but re-checked every 60 s, up to
+	 * [StallDeferral.hardBoundFor] of [longestPlannedDwellSeconds], the longest planned dwell of the run's train list.
+	 * A no-op without planned entries or with no positive dwell, so every other run keeps the 180 s stop byte for
+	 * byte. Call it before `context.run()`, on the thread that builds the context.
+	 */
+	fun installStallDeferral(longestPlannedDwellSeconds: Double) {
+		if (plannedArrivals == null || longestPlannedDwellSeconds <= 0.0) return
+		val routing = env.getRoutingServices()
+		stallDeferral =
+			PlannedRunStallDeferral(
+				hardBoundSeconds = StallDeferral.hardBoundFor(longestPlannedDwellSeconds),
+				trains = { approwedTrains },
+				held = { holdEvaluator?.isHeld(it) == true },
+				inputs = { latestObservation.innerBlockInputs + latestObservation.outerBlockInputs },
+				targetQuery = reservationTargetQuery,
+				navigator = routing.getTopologyNavigator(),
+				registry = registry
+			)
+	}
+
+	/** The hard bound of a deferred wait (Issue #1675); `null` while no stall deferral is armed. */
+	val stallDeferralBoundSeconds: Double? get() = stallDeferral?.hardBoundSeconds
+
+	/** Clause (c) of [hasActionableWork] (ADR part 1b O4): whether a held train has no route ahead. */
+	private fun heldWithoutRoute(): Boolean = holdEvaluator?.hasHeldTrainWithoutRoute() == true
+
+	/**
+	 * Whether some train has work that only a dispatcher command can move on (Issue #1485, the predicate of
+	 * the watchdog's idle-work trigger; traffic-simulation-expert ruling R3). True when any of these holds:
+	 *
+	 * - (a) a queued train could be admitted: the queue is not empty and fewer trains than the station
+	 *   capacity are approved, so an `approve_train` would pass the capacity gate of [approveQueuedTrain]
+	 *   (a queue full to capacity is a correct wait);
+	 * - (b) an approved train that has entered (front section set) and not terminated stands still, not in a
+	 *   station dwell, with the signal ahead within [STANDING_AT_SEPARATOR_TOLERANCE]
+	 *   (`distanceToSignalAhead() <= tolerance`, the test of [isStandingAwaitingExtension]); the code reads
+	 *   neither the signal's aspect nor a route, so a train held at a signal that shows free counts too;
+	 * - (c) a held train has no route ahead ([heldWithoutRoute], the hold table of [holdEvaluator]);
+	 * - (d) an InOut refuses a train's entry ([hasRefusedEntry], Issue #1457).
+	 *
+	 * Reads only kernel state that the simulation thread owns, so the verdict replays. **Simulation thread
+	 * only**, at the control step. `false` while the loop is not active ([isSimActive]): before its start and
+	 * after its end or stop nothing is actionable (and the InOut workers may not exist yet).
+	 */
+	fun hasActionableWork(): Boolean =
+		simActive &&
+			(
+				canAdmitQueuedTrain() ||
+					approwedTrains.any(::isStandingAtStopSignal) ||
+					heldWithoutRoute() ||
+					hasRefusedEntry()
+			)
+
+	/** Clause (a) of [hasActionableWork]: a queued train would pass the capacity gate. */
+	private fun canAdmitQueuedTrain(): Boolean = unapprowedTrains.isNotEmpty() && approwedTrains.size < stationCapacity
+
+	/**
+	 * Clause (b) of [hasActionableWork]: [train] has a front section, is not terminated, has velocity 0, is in no
+	 * station dwell and has `distanceToSignalAhead() <= STANDING_AT_SEPARATOR_TOLERANCE`. It does not read the
+	 * aspect or the route. Known limit: it over-counts a train standing before a signal that shows free.
+	 */
+	private fun isStandingAtStopSignal(train: Train): Boolean =
+		train.frontSection != null &&
+			!train.terminated() &&
+			train.getVelocity() == 0.0 &&
+			!train.isStationDwelling &&
+			train.distanceToSignalAhead() <= STANDING_AT_SEPARATOR_TOLERANCE
+
+	/** Clause (d) of [hasActionableWork]: some InOut worker refuses a train's entry (Issue #1457). */
+	internal fun hasRefusedEntry(): Boolean = env.getInOuts().any { env.getWorkerFor(it).refusedEntry != null }
+
+	/**
 	 * Public entry point for the SP0.9 applier to approve a queued train.
 	 *
 	 * Moves the train named [trainId] from the unapproved queue into the approved set and
@@ -892,8 +1178,8 @@ class ShuntingLoop(
 	 * [DispatchObservation.unapprovedTrains] in queue order.
 	 *
 	 * **Idempotency (SP0.11):** if no unapproved train named [trainId] exists (e.g. the
-	 * async driver posted a duplicate [DispatchDecision.ApproveTrain] decision), the call is silently
-	 * ignored. The train was already approved by an earlier decision in the same drain.
+	 * async driver posted a duplicate [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ApproveTrain]
+	 * command), the call is silently ignored. The train was already approved by an earlier decision in the same drain.
 	 *
 	 * Must be called on the kDisco simulation thread (typically from
 	 * [ControlStepListener.onControlStep]).
@@ -905,25 +1191,62 @@ class ShuntingLoop(
 		val train = unapprowedTrains.firstOrNull { it.name == trainId } ?: return
 		// SP2b.9 review follow-up (PR #811): hard capacity gate. approwedTrains is the single
 		// source of truth for the number of currently-admitted trains, owned by this sim-thread
-		// method. The LLM `approve_train` tool and the KoogAgentPlanAdapter admission safety net
-		// both read an off-thread approved-count snapshot that can go stale within one cycle
-		// (multiple tool calls see the same count), so without this gate the LLM path could
-		// admit more trains than the station has physical tracks (stationCapacity). The
+		// method. The LLM `approve_train` tool reads an off-thread approved-count snapshot that can
+		// go stale within one cycle (multiple tool calls see the same count), so without this gate
+		// the LLM path could admit more trains than the station has physical tracks
+		// (stationCapacity). (The KoogAgentPlanAdapter admission safety net this comment once named
+		// was deleted in SP2c.8, #831, and the adapter has had no rule fallback since #1413.) The
 		// rule-based path never hits this branch: it produces exactly `cap - approvedCount`
 		// ApproveTrain decisions per cycle. Refusing here is a safe, idempotent no-op — the
-		// train stays queued and is admitted on a later tick once a slot frees (terminated
-		// trains are pruned from approwedTrains at the start of each iteration). Enforces the
-		// capacity invariant documented on getMaxConcurrentTrains.
+		// train stays queued until the dispatcher asks again once a slot frees (terminated
+		// trains are pruned from approwedTrains at the start of each iteration); the kernel never
+		// re-issues the refused approval by itself (Issue #1627). Enforces the capacity invariant
+		// documented on getMaxConcurrentTrains.
 		if (approwedTrains.size >= stationCapacity) {
-			logger.warn {
-				"approveQueuedTrain: refusing to admit '$trainId' — $stationCapacity train(s) " +
-					"already approved (station capacity reached); train stays queued"
-			}
+			// Issue #1627: a refused entry is a normal retry, not an error: recordCapacityRefusedEntry
+			// keeps the INFO line, the wait events and the capacity-refused record.
+			recordCapacityRefusedEntry(trainId)
 			return
 		}
 		unapprowedTrains.remove(train)
 		approwedTrains = approwedTrains + train
+		if (capacityRefusedTrains.remove(trainId)) {
+			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitEnded(trainId, currentSimulationTime()))
+		}
 		activate(train)
+	}
+
+	/**
+	 * The Start side of [approveQueuedTrain]'s capacity gate (Issue #1627): records the capacity refusal of
+	 * [trainId] — on the [capacityRefusedTrains] record and to the run end
+	 * ([RunAccountingEvent.RefusedEntryWaitStarted]) — once per wait, with the refusal's one INFO line.
+	 *
+	 * Public so the apply-time cap refusal of
+	 * [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] ([ApplyFailureCode.CAP_EXCEEDED_APPLY])
+	 * can delegate to it before refusing: with the live active-train count provider wired, that applier
+	 * refuses before its callback reaches [approveQueuedTrain], so the gate itself would never fire and the
+	 * wait would never open. The wait's End stays the delegation's pair: at the gate's admission side, the
+	 * eventual approval of the train. Only a train this loop still queues is recorded, so an applier ask for
+	 * an unknown or already-approved train records nothing.
+	 *
+	 * Must be called on the kDisco simulation thread, like the gate it delegates from. The kernel does not
+	 * re-issue the refused approval by itself (Issue #1627): the train stays queued until the dispatcher
+	 * asks again.
+	 *
+	 * @since Issue #1627 (Goal 9B SP10.5)
+	 */
+	fun recordCapacityRefusedEntry(trainId: String) {
+		if (unapprowedTrains.none { queuedTrain -> queuedTrain.name == trainId }) return
+		// SP2b.9 review follow-up (PR #811): `approwedTrains` is the single source of truth for the number
+		// of currently-admitted trains, owned by this sim-thread method; a full station refuses the ask.
+		if (capacityRefusedTrains.add(trainId)) {
+			logger.info {
+				"refused entry of '$trainId' at t=${currentSimulationTime()} — $stationCapacity train(s) " +
+					"already approved (station capacity reached); the train stays queued until the " +
+					"dispatcher asks again"
+			}
+			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitStarted(trainId, currentSimulationTime()))
+		}
 	}
 
 	/**
@@ -1001,6 +1324,19 @@ class ShuntingLoop(
 	 * polling loop is introduced.
 	 */
 	fun getTrainsEntered(): Int = trainsEnteredCount
+
+	/**
+	 * The planned trains queued so far, in queue order, with their running numbers (Issue #1590); empty
+	 * for a loop without [PlannedArrivals]. Read it after the run or on the simulation thread.
+	 */
+	fun getPlannedEntryLog(): List<EnteredPlannedTrain> = plannedEntryLog.toList()
+
+	/**
+	 * The timetable number of the planned train named [trainName] (Issue #1644): the key of its static train plan row.
+	 * `null` for a name this loop never queued as a planned train, and for every train of a loop without
+	 * [PlannedArrivals]. Safe from any thread: a train's number is published before any snapshot names the train.
+	 */
+	fun plannedTrainNumberOf(trainName: String): Int? = plannedTrainNumbers[trainName]
 
 	fun getTrainsExited(): Int = trainsExitedCount
 

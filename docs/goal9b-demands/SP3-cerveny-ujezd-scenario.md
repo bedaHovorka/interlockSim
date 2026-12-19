@@ -57,9 +57,14 @@ name stays `cerveny_ujezd` everywhere: the file `cerveny_ujezd.xml`, `NetworkRes
 ## Railway conflicts the scenario exposes
 
 - **Crossing routes in the throat.** The two west entry lines and the two east exit lines meet in
-  a switch ladder (switches on columns 7–9 and 33–35). Two trains with routes through the same switches
-  are separated by block and switch ownership (`PathReservationRegistry`), not by an explicit conflict
-  list. A route with 2 or more switches exists and is exercised.
+  a switch ladder (switches on columns 7–9 and 33–35). Two trains whose routes share a track section or
+  a switch are separated by track-section and switch ownership (`PathReservationRegistry`), not by an explicit
+  conflict list. A route with 2 or more switches exists and is exercised. **Exception: the scissors
+  diagonals.** The crossovers `vW1–vW4`/`vW2–vW3` and `vE1–vE4`/`vE2–vE3` cross on a diamond that the
+  model does not have: the two diagonals share no section and no switch, so the registry grants both
+  crossing routes at once (for example `homeW1→e32` with `homeW2→e31`). The conflicting-routes table
+  lists these pairs as type (c), not enforced. See
+  [INTERLOCKING_SCOPE_LIMITATIONS.md](../INTERLOCKING_SCOPE_LIMITATIONS.md) §B6.
 - **Bidirectional station tracks.** Each station track has a signal at both ends, so one track serves
   trains from either side. Opposite-direction use of one track is possible and is kept apart by block
   ownership only: the registry refuses the second owner, but nothing checks for a wait-for cycle

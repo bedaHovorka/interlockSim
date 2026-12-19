@@ -17,9 +17,10 @@ import cz.vutbr.fit.interlockSim.pathfinding.PathCostFunctions
 /**
  * Public API for automatic route planning between InOut elements.
  *
- * Consumers (editor and simulation) request ranked routes without knowing the
- * underlying Dijkstra implementation or [cz.vutbr.fit.interlockSim.objects.core.PathSeparator]
- * types.
+ * Consumers (editor and simulation) request ranked routes without knowing the search behind them
+ * (the bounded, cached switch-constrained search of
+ * [cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator.findAllSwitchConstrainedPaths],
+ * Issue #1462) or the [cz.vutbr.fit.interlockSim.objects.core.PathSeparator] types.
  */
 interface RouteFinder {
 	/**

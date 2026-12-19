@@ -40,7 +40,7 @@ class DispatchObservationTest {
 
 	@Test
 	fun `from builds a stub snapshot with only trainPositions and carries the rest through`() {
-		val queued = QueuedTrainObservation("Train #3", "B")
+		val queued = QueuedTrainObservation("Train #3", "B", "A")
 		val innerInput =
 			BlockInputObservation(
 				blockId = "kA",

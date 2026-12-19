@@ -12,14 +12,14 @@ package cz.vutbr.fit.interlockSim.dispatcher
 /**
  * Sealed four-action vocabulary for dispatcher decisions that flow from an LLM agent (or any
  * non-rule-based decision-maker) through [ActionValidator] before reaching the
- * [ActuatorCommandQueue] (SP2c.3, Issue #826).
+ * decision hand-off ([DecisionPoster]; the `ActuatorCommandQueue` until Issue #1620) (SP2c.3, Issue #826).
  *
  * ## Purpose
  *
  * `DispatchAction` is the *input* type for [ActionValidator]. It is deliberately distinct from
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecision]: the latter is an already-validated,
- * sim-thread-bound command; this type is an unvalidated *intent* that may be rejected before it
- * ever becomes a `DispatchDecision`.
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand]: the latter is an already-validated
+ * command bound for the translator; this type is an unvalidated *intent* that may be rejected before it
+ * ever becomes a `HighLevelCommand`.
  *
  * ## Four actions only — sealed
  *
@@ -27,9 +27,8 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * be added outside this file, so every `when` expression on a `DispatchAction` is exhaustive at
  * compile time.
  *
- * If `HoldTrain` (SP2c.25 vocabulary ruling) needs a fifth action it will be added here as
- * `data class HoldTrain(val trainId: String, val holdDurationSeconds: Double) : DispatchAction`.
- * Until that ruling lands, this vocabulary is intentionally minimal.
+ * The hold is not one of them: the hold decision was retired (Issue #1483), and `hold_train` comes back as
+ * an LLM tool of surface V2 (SP9 (b)), on `HighLevelCommand`, which replaces this type (ADR part 2 §2.7).
  *
  * ## The [kind] property
  *
@@ -112,8 +111,9 @@ sealed interface DispatchAction {
  *
  * [ActionValidator] originally modeled every `RequestRoute` as targeting the train's declared
  * destination ([TrainView.destinationInOutName][cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView.destinationInOutName]).
- * That is correct for the LLM's `request_route` tool, but [RuleBasedEmissionStrategy] maps the
- * rule-based dispatcher's **hop-level** `DispatchDecision.ReservePath` (one block-boundary
+ * That is correct for the LLM's `request_route` tool, but `RuleBasedEmissionStrategy` (removed by
+ * Issue #1620) mapped the
+ * rule-based dispatcher's **hop-level** `HighLevelCommand.ReservePath` (one block-boundary
  * separator at a time — see [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher.checkInput]) onto
  * the same verb. Validating every hop's target against the *final* destination rejected nearly
  * every rule-based `RequestRoute` with `RejectionCode.TARGET_NOT_TRAIN_DESTINATION`, deadlocking
@@ -121,7 +121,7 @@ sealed interface DispatchAction {
  *
  * A payload field (not a sub-payload / nested type) keeps the four-tool actuator surface (C1/C8)
  * and the `request_route` tool schema the model sees completely unchanged — only production code
- * that already knows it is emitting a hop (`RuleBasedEmissionStrategy`) sets [Section].
+ * that already knows it is emitting a hop sets [Section] (`RuleBasedEmissionStrategy` until Issue #1620).
  *
  * @since Issue #829 (SP2c.6 — Goal 10); Issue #848 (traffic-simulation-expert ruling)
  */
@@ -136,8 +136,8 @@ enum class RouteScope {
 
 	/**
 	 * `toEndpointName` is the train's final declared destination. This is the default: every
-	 * existing caller (the LLM's `request_route` tool, [ActionCandidateEnumerator][cz.vutbr.fit.interlockSim.dispatcher.agents.ActionCandidateEnumerator])
-	 * already targets the destination, so this preserves prior behavior unchanged.
+	 * existing caller (the LLM's `request_route` tool) already targets the destination, so this
+	 * preserves prior behavior unchanged.
 	 */
 	EndToEnd
 }

@@ -189,7 +189,7 @@ class AlgorithmicTrainDecisionPolicyTest {
 	}
 
 	// Cross-family contract pin (#799): the train rationale must format through the same
-	// shared suffix as DispatchDecision — this is the only exact pin of that log shape here.
+	// shared suffix as every rationale log line — this is the only exact pin of that log shape here.
 	@Test
 	fun `rationale shares the dispatch decision log suffix shape`() {
 		val policy = AlgorithmicTrainDecisionPolicy()

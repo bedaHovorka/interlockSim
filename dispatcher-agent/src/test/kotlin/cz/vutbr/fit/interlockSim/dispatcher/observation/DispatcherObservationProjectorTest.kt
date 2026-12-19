@@ -37,6 +37,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SemaphoreReading
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
+import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
@@ -201,7 +202,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 			loadShuntingLoopContext().use { context ->
 				val snapshot =
 					snapshotOf(simTime = 42.0, perceptions = listOf(perception("Train #1", velocity = 5.0)))
-				val dispatchSnapshot = dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #2", "B")))
+				val dispatchSnapshot = dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #2", "B", "A")))
 				val projector = stubPorts(context, snapshot, dispatchSnapshot)
 
 				val first = projector.projectTick(5L)
@@ -234,8 +235,8 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 					)
 				val queued =
 					listOf(
-						QueuedTrainObservation("Train #5", "A"),
-						QueuedTrainObservation("Train #4", "B")
+						QueuedTrainObservation("Train #5", "A", "B"),
+						QueuedTrainObservation("Train #4", "B", "A")
 					)
 
 				fun project(
@@ -273,7 +274,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 						BlockOccupancyReading("k1", TrackFacility.State.FREE, null)
 					)
 				val semaphores = listOf(SemaphoreReading("zB", Signal.STOP), SemaphoreReading("doA1", Signal.STOP))
-				val queued = listOf(QueuedTrainObservation("Train #7", "A"), QueuedTrainObservation("Train #3", "B"))
+				val queued = listOf(QueuedTrainObservation("Train #7", "A", "B"), QueuedTrainObservation("Train #3", "B", "A"))
 
 				val snapshot = snapshotOf(1.0, perceptions, blocks, semaphores)
 				val projector = stubPorts(context, snapshot, dispatchSnapshotOf(queued))
@@ -286,6 +287,8 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 				assertThat(observation.blocks.map { it.blockId }).containsExactly("k1", "kB")
 				assertThat(observation.signals.map { it.name }).containsExactly("doA1", "zB")
 				assertThat(observation.queued.map { it.trainId }).containsExactly("Train #3", "Train #7")
+				assertThat(observation.queued.map { it.trainId to it.entryInOutName })
+					.containsExactly("Train #3" to "A", "Train #7" to "B")
 			}
 		}
 
@@ -372,6 +375,28 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 	}
 
 	@Nested
+	@DisplayName("timetable origin (Issue #1414)")
+	inner class TimetableOrigin {
+		@Test
+		@DisplayName("an active train's view carries its timetable origin; a queued one carries none")
+		fun activeTrainViewCarriesTimetableOrigin() {
+			loadShuntingLoopContext().use { context ->
+				val active = perception("Train #2", frontSectionName = null)
+				val snapshot =
+					snapshotOf(simTime = 10.0, perceptions = listOf(active))
+						.copy(timetables = listOf(TimetableReading("Train #2", "A", "B", 0.0, 0.0)))
+				val projector =
+					stubPorts(context, snapshot, dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B", "A"))))
+
+				projector.captureOnSimThread()
+				val views = projector.latest().trains.associateBy { it.trainId }
+				assertThat(views.getValue("Train #2").originInOutName).isEqualTo("A")
+				assertThat(views.getValue("Train #1").originInOutName).isNull()
+			}
+		}
+	}
+
+	@Nested
 	@DisplayName("train phase derivation and wait-state tracking")
 	inner class PhaseAndWaitTracking {
 		@Test
@@ -393,7 +418,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 								perception("Train #4", velocity = 0.0, isDwelling = true, isStationDwelling = true)
 							)
 					)
-				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B")))
+				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B", "A")))
 
 				projector.captureOnSimThread()
 				val tick1 = projector.latest().trains.associateBy { it.trainId }
@@ -417,7 +442,7 @@ class DispatcherObservationProjectorTest : DispatcherKoinTestBase() {
 								perception("Train #4", velocity = 0.0, isDwelling = true, isStationDwelling = true)
 							)
 					)
-				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B")))
+				every { sensorPort.snapshot() } returns dispatchSnapshotOf(listOf(QueuedTrainObservation("Train #1", "B", "A")))
 
 				projector.captureOnSimThread()
 				val tick2 = projector.latest().trains.associateBy { it.trainId }

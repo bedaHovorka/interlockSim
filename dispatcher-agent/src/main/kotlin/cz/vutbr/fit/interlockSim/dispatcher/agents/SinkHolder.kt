@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import java.util.concurrent.CopyOnWriteArrayList
@@ -37,8 +39,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * decision (the LLM chose to do nothing), so the fallback must not run on top of it (SP2c.19).
  *
  * This counter is the SP2c.6 replacement for the per-cycle actuator-post counter that used to live
- * on [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] (`resetCycleActuatorCount` /
- * `actedViaToolsThisCycle`, deleted in #829). It counts [emit] **calls**, not queue **contents**,
+ * on the old `ActuatorCommandQueue` (`resetCycleActuatorCount` /
+ * `actedViaToolsThisCycle`, deleted in #829; the queue itself was removed by #1620). It counts [emit]
+ * **calls**, not queue **contents**,
  * so it is immune to the kDisco sim thread draining the queue between the two samples — the
  * false-negative window a queue-content delta could not close under the decoupled driver/sim
  * threading model.
@@ -85,7 +88,40 @@ class SinkHolder(
 	@Volatile
 	var current: EmittedActionSink = initial
 
+	/**
+	 * Where a V2 tool's [HighLevelCommand] goes (Issue #1588): the LLM arm's high-level hand-off, installed by
+	 * `KoogAgentFactory` next to [current]. The hand-off carries the command as it is; no [DispatchAction] stands
+	 * for it.
+	 */
+	@Volatile
+	var commandSink: (HighLevelCommand) -> Boolean = { true }
+
+	/**
+	 * The cycle an emergency a V2 tool posts belongs to (Issue #1639 review; ADR part 1 §4): the LLM arm's hand-off
+	 * ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff.claimEmergencyCycle]), installed by
+	 * `KoogAgentFactory` next to [commandSink]. `null` with no hand-off or no cycle in progress; the tool then stamps
+	 * the snapshot it read.
+	 */
+	@Volatile
+	var emergencyCycleSource: () -> EmergencyCycle? = { null }
+
+	/**
+	 * Whether the run of the arm's hand-off has ended (Issue #1639 review): an emergency post is then refused like a
+	 * refused [commandSink] post. Installed by `KoogAgentFactory` next to [commandSink]; `false` with no hand-off.
+	 */
+	@Volatile
+	var runEnded: () -> Boolean = { false }
+
+	/** V2 commands emitted this cycle, in emission order (Issue #1588); cleared by [resetCycleEmissionCount]. */
+	private val commandsThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
+
+	/** Emergency commands posted this cycle (KTL B2); cleared by [resetCycleEmissionCount]. */
+	private val emergenciesThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
+
 	private val emissionCount = AtomicInteger(0)
+
+	/** Actions the per-cycle cap refused this cycle (Issue #1639); cleared by [resetCycleEmissionCount]. */
+	private val capRefusals = AtomicInteger(0)
 
 	/** Non-NoOp emissions accepted so far this cycle; the quantity [maxActionsPerTick] bounds. */
 	private val actionCount = AtomicInteger(0)
@@ -145,6 +181,7 @@ class SinkHolder(
 		while (true) {
 			val currentCount = actionCount.get()
 			if (currentCount >= maxActionsPerTick) {
+				capRefusals.incrementAndGet()
 				return false
 			}
 			if (actionCount.compareAndSet(currentCount, currentCount + 1)) {
@@ -153,6 +190,77 @@ class SinkHolder(
 			}
 		}
 	}
+
+	/**
+	 * What the last [emitCommand] (or [tryEmitCommand]) of this holder gave, so a caller of the Boolean
+	 * [tryEmitCommand] can tell a cap refusal from a refused hand-off; `null` before the first command and after
+	 * [resetCycleEmissionCount]. Read it on the thread that emitted, right after the call (the driver thread).
+	 */
+	@Volatile
+	var lastCommandEmission: CommandEmission? = null
+		private set
+
+	/**
+	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588): [emitCommand]
+	 * as a Boolean.
+	 *
+	 * @return `true` if the command was emitted, `false` if it was not, for any reason (the per-cycle cap, or a
+	 *   [commandSink] that refused it); [lastCommandEmission] says which
+	 */
+	fun tryEmitCommand(command: HighLevelCommand): Boolean = emitCommand(command) == CommandEmission.EMITTED
+
+	/**
+	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588). It shares the
+	 * cap and the counters with [tryEmit]: a `renew_route` counts against the cap like every other action (open
+	 * point of #1588, recommendation recorded in its PR); a [HighLevelCommand.NoOp] never does. A command the sink
+	 * refuses (the hand-off of an ended run) gives its cap slot back and is not recorded as emitted.
+	 *
+	 * @return [CommandEmission.EMITTED], [CommandEmission.CAP_EXCEEDED] when the per-cycle cap refused the command,
+	 *   or [CommandEmission.NOT_HANDED_OVER] when [commandSink] refused it; also kept in [lastCommandEmission]
+	 */
+	fun emitCommand(command: HighLevelCommand): CommandEmission =
+		emitCommandOnce(command).also { lastCommandEmission = it }
+
+	private fun emitCommandOnce(command: HighLevelCommand): CommandEmission {
+		val counted = command !is HighLevelCommand.NoOp
+		if (counted) {
+			while (true) {
+				val currentCount = actionCount.get()
+				if (currentCount >= maxActionsPerTick) {
+					capRefusals.incrementAndGet()
+					return CommandEmission.CAP_EXCEEDED
+				}
+				if (actionCount.compareAndSet(currentCount, currentCount + 1)) break
+			}
+		}
+		if (!commandSink(command)) {
+			if (counted) actionCount.decrementAndGet()
+			return CommandEmission.NOT_HANDED_OVER
+		}
+		emissionCount.incrementAndGet()
+		commandsThisCycle.add(command)
+		return CommandEmission.EMITTED
+	}
+
+	/**
+	 * Records an emergency command a V2 tool posted to the emergency channel this cycle (`cancel_route` with
+	 * `emergency`, KTL B2): outside the per-cycle cap and the emission count, only for the cycle history.
+	 */
+	fun recordEmergency(command: HighLevelCommand) {
+		emergenciesThisCycle.add(command)
+	}
+
+	/** The emergency commands recorded since the last [resetCycleEmissionCount], in posting order (KTL B2). */
+	fun emergenciesThisCycle(): List<HighLevelCommand> = emergenciesThisCycle.toList()
+
+	/** V2 commands emitted since the last [resetCycleEmissionCount], in emission order (Issue #1588). */
+	fun emittedCommandsThisCycle(): List<HighLevelCommand> = commandsThisCycle.toList()
+
+	/** The `renew_route` commands emitted since the last [resetCycleEmissionCount] (Issue #1639). */
+	fun renewalsThisCycle(): Int = commandsThisCycle.count { it is HighLevelCommand.RenewRoute }
+
+	/** Whether the per-cycle cap refused an action since the last [resetCycleEmissionCount] (Issue #1639). */
+	fun capRefusedThisCycle(): Boolean = capRefusals.get() > 0
 
 	/** `true` iff [emit] was called at least once since the last [resetCycleEmissionCount]. */
 	fun actedThisCycle(): Boolean = emissionCount.get() > 0
@@ -168,5 +276,21 @@ class SinkHolder(
 		emissionCount.set(0)
 		actionCount.set(0)
 		emittedThisCycle.clear()
+		commandsThisCycle.clear()
+		lastCommandEmission = null
+		emergenciesThisCycle.clear()
+		capRefusals.set(0)
 	}
+}
+
+/** What became of a V2 command offered to [SinkHolder.tryEmitCommand] (Issue #1588). */
+enum class CommandEmission {
+	/** Handed to the command sink and counted this cycle. */
+	EMITTED,
+
+	/** Refused: this cycle's action cap is spent. */
+	CAP_EXCEEDED,
+
+	/** Refused by the command sink: the hand-off's run has ended, so the command goes nowhere. */
+	NOT_HANDED_OVER
 }

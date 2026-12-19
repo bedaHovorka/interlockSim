@@ -47,8 +47,8 @@ import org.junit.jupiter.api.Test
  * unattended and writes one JSON per run; it cannot grep, and `DispatcherRunSnapshot.rejectionsByCode`
  * — the field #846's aggregator renders its "Failure Modes" table from — was structurally guaranteed
  * to be empty, because the only `ActionOutcome` ever constructed in production passes
- * `rejection = null` and `ActionValidator` (the component that produces [RejectionCode]s) is only
- * ever invoked from the test-only `DispatchTickLoop`.
+ * `rejection = null` and `ActionValidator` (the component that produces [RejectionCode]s) was only
+ * ever invoked from the test-only `DispatchTickLoop` (removed by Issue #1620).
  *
  * The external review of this PR put the same point the other way round: prompt instructions the
  * model can ignore are worth less than a validation layer it cannot talk around — and a validation
@@ -134,11 +134,19 @@ class ToolRejectionCodeTest {
 
 	private fun sensorPort(
 		queued: List<String>,
-		destination: String = "B"
+		destination: String = "B",
+		entry: String? = null
 	): DispatchLoopSensorPort =
 		mockk<DispatchLoopSensorPort>(relaxed = true).also { port ->
 			every { port.getQueuedTrains() } returns
-				queued.map { QueuedTrainObservation(trainId = it, destinationInOutName = destination) }
+				queued.map {
+					// The vyhybna fixture: a queued train enters at the InOut opposite its destination.
+					QueuedTrainObservation(
+						trainId = it,
+						destinationInOutName = destination,
+						entryInOutName = entry ?: if (destination == "A") "B" else "A"
+					)
+				}
 		}
 
 	private fun requestRouteTool(
@@ -226,8 +234,8 @@ class ToolRejectionCodeTest {
 	 *
 	 * Train #1's timetable is `B → A`; the model asked for `A → B`, and nothing on the live tool
 	 * path checked it. `ActionValidator` has exactly this rule
-	 * ([RejectionCode.TARGET_NOT_TRAIN_DESTINATION]) but is only ever reached from
-	 * `DispatchTickLoop`, which is never constructed in production — so the request went straight
+	 * ([RejectionCode.TARGET_NOT_TRAIN_DESTINATION]) but was only ever reached from
+	 * `DispatchTickLoop`, which was never constructed in production — so the request went straight
 	 * to `reservePath`, which reserved all seven blocks from the wrong end. The train, standing at
 	 * B, then could not find a free path because **it** owned every block, and only moved once the
 	 * `OrphanReservationSweeper` cancelled its own reservation 60 simulated seconds later.
@@ -374,7 +382,7 @@ class ToolRejectionCodeTest {
 		val error = errorOf(result)
 		assertThat(error.rejection, "rejection code").isEqualTo(RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION)
 		// Issue #893 iteration 3: this train is active, so its NEXT SECTION line (rendered by
-		// KoogDispatchAgentImpl.renderActiveTrainLine) names exactly one legal from/to pair --
+		// CycleMessageRenderer.renderActiveTrainLine) names exactly one legal from/to pair --
 		// pointing the model at it beats the bare "do not retry" directive from iteration 2.
 		// queuedOriginError below stays on the older wording: a queued train never gets a NEXT
 		// SECTION line at all (renderQueuedTrainLine is approve-only), so there is nothing to

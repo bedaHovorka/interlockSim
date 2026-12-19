@@ -12,11 +12,14 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import io.mockk.spyk
 import io.mockk.verify
 import org.junit.jupiter.api.DisplayName
@@ -24,12 +27,12 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
- * Integration test for the [ActionValidator] → [ActuatorCommandQueue] gating contract
+ * Integration test for the [ActionValidator] → decision hand-off ([DirectDecisionHandOff]) gating contract
  * (SP2c.3, Issue #826).
  *
  * Asserts that a caller following the correct validation pattern — validate first, post only if
- * [ValidationVerdict.Valid] — never calls [ActuatorCommandQueue.postAll] for rejected actions.
- * A spy wraps the queue so [io.mockk.verify] can confirm zero posts.
+ * [ValidationVerdict.Valid] — never calls [DirectDecisionHandOff.postAll] for rejected actions.
+ * A spy wraps the hand-off so [io.mockk.verify] can confirm zero posts.
  *
  * This test does **not** run [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] or
  * any live simulation state — it exercises the pre-execution validation layer in isolation.
@@ -37,21 +40,22 @@ import org.junit.jupiter.api.Test
  * @since Issue #826 (SP2c.3 — Goal 10)
  */
 @Tag("integration-test")
-@DisplayName("ActionValidator integration — rejected actions must not reach ActuatorCommandQueue (SP2c.3 #826)")
+@DisplayName("ActionValidator integration — rejected actions must not reach the hand-off (SP2c.3 #826)")
 class ActionValidatorQueueGatingIntegrationTest {
 	private val validator =
 		ActionValidator(
 			validEndpointNames = setOf("A", "B", "C"),
-			blockIds = setOf("kA", "kB", "kC")
+			blockIds = setOf("kA", "kB", "kC"),
+			routeTable = RouteTable.EMPTY
 		)
 
-	/** A spy wrapping a real [ActuatorCommandQueue] so we can verify `postAll` calls. */
-	private val queue = spyk(ActuatorCommandQueue())
+	/** A spy wrapping a real [DirectDecisionHandOff] so we can verify `postAll` calls. */
+	private val queue = spyk(DirectDecisionHandOff())
 
 	// ── Helper to simulate the correct "validate-then-post" pattern ────────────
 
 	/**
-	 * Validate [action] against [observation]; call [ActuatorCommandQueue.postAll] with a
+	 * Validate [action] against [observation]; call [DirectDecisionHandOff.postAll] with a
 	 * dummy decision if and only if the verdict is [ValidationVerdict.Valid].
 	 * Returns the [ValidationVerdict].
 	 */
@@ -61,9 +65,12 @@ class ActionValidatorQueueGatingIntegrationTest {
 	): ValidationVerdict {
 		val verdict = validator.validate(action, observation)
 		if (verdict is ValidationVerdict.Valid) {
-			// In production this would be the actual DispatchDecision derived from the action;
+			// In production this would be the actual HighLevelCommand derived from the action;
 			// here we post a NoAction placeholder so the queue interaction is observable.
-			queue.postAll(listOf(cz.vutbr.fit.interlockSim.sim.DispatchDecision.NoAction))
+			queue.postAll(
+				listOf(HighLevelCommand.NoOp()),
+				ActionAuthor.LLM
+			)
 		}
 		return verdict
 	}
@@ -116,7 +123,7 @@ class ActionValidatorQueueGatingIntegrationTest {
 		assertThat((verdict as ValidationVerdict.Rejected).code)
 			.isEqualTo(RejectionCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET)
 
-		verify(exactly = 0) { queue.postAll(any()) }
+		verify(exactly = 0) { queue.postAll(any(), any()) }
 	}
 
 	@Test
@@ -131,7 +138,7 @@ class ActionValidatorQueueGatingIntegrationTest {
 				switches = emptyList(),
 				signals = emptyList(),
 				reservations = emptyList(),
-				queued = listOf(QueuedTrainView("T1", "B", 1.0)),
+				queued = listOf(QueuedTrainView("T1", "B", 1.0, "A")),
 				activeCount = 2,
 				capacity = 2, // at capacity
 				appliedOutcomes = emptyList()
@@ -142,7 +149,7 @@ class ActionValidatorQueueGatingIntegrationTest {
 		assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
 		assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.CAPACITY_FULL)
 
-		verify(exactly = 0) { queue.postAll(any()) }
+		verify(exactly = 0) { queue.postAll(any(), any()) }
 	}
 
 	@Test
@@ -157,7 +164,7 @@ class ActionValidatorQueueGatingIntegrationTest {
 				switches = emptyList(),
 				signals = emptyList(),
 				reservations = emptyList(),
-				queued = listOf(QueuedTrainView("T1", "B", 1.0)),
+				queued = listOf(QueuedTrainView("T1", "B", 1.0, "A")),
 				activeCount = 0,
 				capacity = 2,
 				appliedOutcomes = emptyList()
@@ -166,7 +173,7 @@ class ActionValidatorQueueGatingIntegrationTest {
 		val verdict = validateAndMaybePost(DispatchAction.ApproveTrain("T1"), observation)
 
 		assertThat(verdict).isEqualTo(ValidationVerdict.Valid)
-		verify(exactly = 1) { queue.postAll(any()) }
+		verify(exactly = 1) { queue.postAll(any(), ActionAuthor.LLM) }
 	}
 
 	@Test
@@ -183,7 +190,7 @@ class ActionValidatorQueueGatingIntegrationTest {
 			assertThat(verdict, name = "verdict for ${action.kind}").isInstanceOf(ValidationVerdict.Rejected::class)
 		}
 
-		verify(exactly = 0) { queue.postAll(any()) }
+		verify(exactly = 0) { queue.postAll(any(), any()) }
 	}
 
 	@Test
@@ -193,6 +200,6 @@ class ActionValidatorQueueGatingIntegrationTest {
 
 		assertThat(verdict).isEqualTo(ValidationVerdict.Valid)
 		// NoOp is valid but the caller (by convention) does not post a decision for it
-		verify(exactly = 0) { queue.postAll(any()) }
+		verify(exactly = 0) { queue.postAll(any(), any()) }
 	}
 }

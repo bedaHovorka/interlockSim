@@ -34,10 +34,13 @@ private val logger = KotlinLogging.logger {}
  *
  * ## Failure handling
  *
- * A missing, unreadable, or syntactically malformed resource is a WARN, never an exception —
+ * A missing, unreadable, or syntactically malformed resource is a WARN, never an exception here —
  * consistent with [DispatcherRunConfig]'s existing "log and fall back" policy for a single bad `-D`
- * value. The distinction is between *whole-file* failures (handled here: [lookup] then returns
- * `null` for every key, indistinguishable to callers from "this file does not override anything")
+ * value. The WARN says that the default model profile cannot be resolved: since Issue #1633 this file names it
+ * (`defaultProfile`), with no code fallback, so [DispatcherModelProfiles.defaultProfile] then throws; only the
+ * non-model settings fall back to their code defaults. The distinction is between *whole-file* failures (handled
+ * here: [lookup] then returns `null` for every key, indistinguishable to callers from "this file does not override
+ * anything")
  * and *single-value* parse failures (handled by each caller's own precedence-resolution code, since
  * the target type of each key — [Long], [Int], [Float], [String] — is caller knowledge, not this
  * loader's).
@@ -59,30 +62,39 @@ class DispatcherDefaultsResource private constructor(
 		/**
 		 * Classpath-relative resource name. Resolved via [Class.getResourceAsStream] against this
 		 * class's own package, i.e.
-		 * `cz/vutbr/fit/interlockSim/dispatcher/dispatcher-defaults.properties` — the same
-		 * package-relative-resource convention `ConstrainedJsonEmissionStrategy` already uses for
-		 * `action_batch_schema.json`.
+		 * `cz/vutbr/fit/interlockSim/dispatcher/dispatcher-defaults.properties` — the
+		 * package-relative-resource convention `dispatcher-model-profiles.properties` uses too.
 		 */
 		private const val RESOURCE_NAME = "dispatcher-defaults.properties"
+
+		/**
+		 * What a whole-file failure means since Issue #1633: the non-model settings keep their code defaults, but the
+		 * file names the default model profile, so that profile cannot be resolved (an LLM run, or any caller of
+		 * `OllamaExecutorConfig.default`, then fails loading).
+		 */
+		private const val FAILURE_CONSEQUENCE =
+			"the default model profile cannot be resolved (the non-model dispatcher settings use their code defaults)."
 
 		/**
 		 * Every property key this file is allowed to carry. Kept here as the one authoritative list
 		 * (rather than re-deriving it separately in each consumer) so [parse]'s unknown-key filter
 		 * has a single source of truth. Deliberately excludes [DispatcherRunConfig.PROP_RUN_ID] and
 		 * [DispatcherRunConfig.PROP_RUNS_ROOT]: those two are always per-run identifiers/paths, never
-		 * a "default" a committed file could sensibly ship.
+		 * a "default" a committed file could sensibly ship. The model-dependent keys (temperature, action cap,
+		 * inference timeout, prompt variant, breaker, idle bound) are values of the model profile since Issue
+		 * #1587 (`dispatcher-model-profiles.properties`, [DispatcherModelProfiles]): in this file they are
+		 * unrecognized keys.
 		 */
 		val RECOGNIZED_KEYS: Set<String> =
 			setOf(
-				DispatcherRunConfig.PROP_MODEL,
-				DispatcherRunConfig.PROP_TEMPERATURE,
+				DispatcherModelProfiles.PROP_DEFAULT_PROFILE,
 				DispatcherRunConfig.PROP_TICK_PERIOD_MS,
 				DispatcherRunConfig.PROP_HISTORY_N,
-				DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK,
-				DispatcherRunConfig.PROP_INFERENCE_TIMEOUT_SECONDS,
-				DispatcherRunConfig.PROP_PROMPT_VARIANT,
-				DispatcherRunConfig.PROP_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
-				DispatcherRunConfig.PROP_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+				DispatcherRunConfig.PROP_WATCHDOG_ENGINE_LIVENESS,
+				DispatcherRunConfig.PROP_WATCHDOG_MARGIN,
+				DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS,
+				DispatcherRunConfig.PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND,
+				DispatcherRunConfig.PROP_WATCHDOG_GRACE_SECONDS
 			)
 
 		/**
@@ -96,9 +108,9 @@ class DispatcherDefaultsResource private constructor(
 
 		/**
 		 * Parses [stream] into a [DispatcherDefaultsResource], or falls back to an empty one (every
-		 * [lookup] returns `null`) on any failure. `null` itself means "resource not found on the
-		 * classpath" — what [Class.getResourceAsStream] returns for a missing entry — and is handled
-		 * identically to a read/parse failure: WARN, then behave as if the file were absent.
+		 * [lookup] returns `null`, so the default model profile cannot be resolved) on any failure. `null` itself
+		 * means "resource not found on the classpath" — what [Class.getResourceAsStream] returns for a missing
+		 * entry — and is handled identically to a read/parse failure: WARN, then behave as if the file were absent.
 		 *
 		 * `internal` rather than `private` so tests can exercise "absent file" / "malformed file"
 		 * directly, without needing a real broken classpath resource to do it.
@@ -106,8 +118,7 @@ class DispatcherDefaultsResource private constructor(
 		internal fun fromStream(stream: InputStream?): DispatcherDefaultsResource {
 			if (stream == null) {
 				logger.warn {
-					"Missing classpath resource '$RESOURCE_NAME'; using code fallback defaults for " +
-						"every dispatcher setting."
+					"Missing classpath resource '$RESOURCE_NAME'; $FAILURE_CONSEQUENCE"
 				}
 				return DispatcherDefaultsResource(emptyMap())
 			}
@@ -126,10 +137,7 @@ class DispatcherDefaultsResource private constructor(
 		}
 
 		private fun logFailure(e: Exception) {
-			logger.warn(e) {
-				"Failed to parse classpath resource '$RESOURCE_NAME'; using code fallback " +
-					"defaults for every dispatcher setting."
-			}
+			logger.warn(e) { "Failed to parse classpath resource '$RESOURCE_NAME'; $FAILURE_CONSEQUENCE" }
 		}
 
 		private fun parse(stream: InputStream): DispatcherDefaultsResource {

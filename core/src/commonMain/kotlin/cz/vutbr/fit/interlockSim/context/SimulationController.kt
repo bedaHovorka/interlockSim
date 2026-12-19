@@ -24,9 +24,11 @@ package cz.vutbr.fit.interlockSim.context
  * - the **simulation coroutine** — the controlled event loop in
  *   `DefaultSimulationContext` (GUI/animated runs) — calls [awaitIfPaused],
  *   [throttle], [isPaused], [pollStepEvent], [pollStepTime];
- * - the **external driver coroutine** — the SP0.10 drive-loop driver (#732), which
- *   paces its own sense→decide→act cycle independently of the kernel — calls
- *   [awaitIfPaused] and [throttle];
+ * - the **external driver coroutine** — the SP0.10 drive-loop driver (#732) — calls
+ *   [awaitIfPaused] (the synchronous `DispatchTickLoop` also called [throttle] until Issue #1620
+ *   removed it). The async
+ *   `AgentLoopDriver` applies no rate since Issue #1618: on the LLM arm only the simulation
+ *   thread throttles, through the pacing controller (`PacingSimulationController`, [RateThrottle]);
  * - [requestPause] is called by external agents (e.g. the collision detection
  *   service) from arbitrary threads.
  *
@@ -140,8 +142,8 @@ interface SimulationController {
 	 *
 	 * **Not refcounted (Important):** [requestPause]/[requestResume] are a **boolean flip, not a
 	 * refcounted pair** — a single resume clears the pause regardless of how many pausers requested
-	 * it. A caller using the `try { ... } finally { requestResume() }` pattern (e.g.
-	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.PausedClockTickBudget]) therefore assumes
+	 * it. A caller using the `try { ... } finally { requestResume() }` pattern (e.g. the paused-clock
+	 * `PausedClockTickBudget`, removed by Issue #1620) therefore assumes
 	 * **exclusive ownership** of the pause for the duration of the bracketed work: a concurrent
 	 * external pauser (collision detection, operator hold) that paused in the same window would
 	 * have its pause **released prematurely** by the budget's resume. SP2c.10 scope assumes no
@@ -164,10 +166,35 @@ interface SimulationController {
 	 * Implementations with no real notion of a multiplier (headless/no-op controllers) must
 	 * return `1.0`.
 	 *
+	 * Since Issue #1618 the `AgentLoopDriver` no longer reads it; the pacing controller reads it as the user's speed,
+	 * the upper bound of its paced rate.
+	 *
 	 * @return the active speed multiplier; always `1.0` for controllers that do not vary pacing
 	 * @since Issue #926 (Goal 10 Wave 2 — throttle double-count fix)
 	 */
 	fun currentSpeedMultiplier(): Double
+
+	/**
+	 * Wall seconds per simulated second this controller paces the run at, for the engine-liveness watchdog's budget
+	 * (Issue #1485, trigger 1; ruling R1). `0.0` (the default) for a controller that does not pace: the watchdog
+	 * then allows only its floor. A pacing controller returns `1.0 / currentSpeedMultiplier()`.
+	 *
+	 * Read from the watchdog's thread, so an implementation must be safe to call there.
+	 *
+	 * @since Issue #1485 (Goal 9B SP5.12)
+	 */
+	fun watchdogPace(): Double = 0.0
+
+	/**
+	 * Whether the run is exempt from the engine-liveness watchdog's wall clock at this moment (Issue #1485, ruling
+	 * R6): paused time does not count. The default is [isPaused]; the GUI also counts an open SEMI_AUTO approval
+	 * modal, which blocks the simulation thread.
+	 *
+	 * Read from the watchdog's thread, so an implementation must be safe to call there.
+	 *
+	 * @since Issue #1485 (Goal 9B SP5.12)
+	 */
+	fun isWallClockExempt(): Boolean = isPaused()
 }
 
 /**

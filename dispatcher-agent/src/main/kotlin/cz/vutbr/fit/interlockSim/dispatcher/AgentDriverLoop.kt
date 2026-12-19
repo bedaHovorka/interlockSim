@@ -25,7 +25,7 @@ import kotlinx.coroutines.CancellationException
  * }
  * ```
  *
- * and started by `platformStartDaemonThread`, which is `Thread { runBlocking { action() } }` with
+ * and started by a daemon thread of `:core` that was `Thread { runBlocking { action() } }` with
  * **no** uncaught-exception handler. There was therefore no `catch` anywhere between a throwing
  * cycle and the end of the thread: any exception escaping `runCycle()` terminated the driver
  * silently. The simulation kernel runs on its own thread and knows nothing about the driver, so it
@@ -45,10 +45,17 @@ import kotlinx.coroutines.CancellationException
  *   "the dispatcher is broken, not merely unlucky" case — continuing would spin at full speed
  *   producing nothing. Stopping loudly is strictly better than the previous silent death because
  *   [stoppedByFailures] and [lastFailure] survive for the end-of-run summary.
+ * - Since Issue #1585 (closing #1574) that bound is the dispatcher failure bound, shared with the routing
+ *   thread ([DispatcherRuntime.FAILURE_BOUND]): the loop reports it once ([onFailureBound]), and the context's
+ *   [DispatcherRuntime] has the simulation thread end the run at its next control step with
+ *   `WatchdogStopCause.DISPATCHER_FAILURE_BOUND`, instead of letting it go on without a dispatcher.
  * - A successful cycle resets the consecutive counter, so intermittent failures never accumulate
  *   into a false shutdown.
  * - [CancellationException] propagates untouched and is **not** counted as a failure: it is the
  *   coroutine shutdown path, not a defect.
+ *
+ * Since Issue #1585 that thread belongs to the context's [DispatcherRuntime], which the host starts before the run
+ * and stops after it; `ShuntingLoop.agentDriverAction` is gone.
  *
  * Thread confinement: one instance drives one daemon thread. The counters are read from the
  * end-of-run summary after the loop has finished, so they need no synchronisation beyond the
@@ -57,13 +64,22 @@ import kotlinx.coroutines.CancellationException
  * @param isActive Polled before each cycle; the loop exits normally when it returns `false`.
  * @param runCycle One sense→decide→act→pace cycle — in production, `AgentLoopDriver::runCycle`.
  * @param maxConsecutiveFailures Consecutive throwing cycles tolerated before the loop gives up.
+ * @param onFailureBound Called once, on the driver thread, with the last failure when the loop gives up at the
+ *   bound (Issue #1585); production reports it to the context's [DispatcherRuntime].
+ * @param beforeFirstCycle Run-start work that must be complete before the first cycle (Issue #1531:
+ *   the LLM run's model-profile read, the suspending [ModelProfileHolder.await], so cancelling the
+ *   driver ends the wait). Runs once, on the driver thread,
+ *   at the start of [run] — also when the loop is inactive from the start, so a run stopped before
+ *   its first cycle has still waited for it.
  *
  * @since Issue #847 round 4 (PR #891 — R4-2 silent driver death)
  */
 class AgentDriverLoop(
 	private val isActive: () -> Boolean,
 	private val runCycle: suspend () -> Boolean,
-	private val maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES
+	private val maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
+	private val beforeFirstCycle: suspend () -> Unit = {},
+	private val onFailureBound: (Throwable) -> Unit = {}
 ) {
 	init {
 		require(maxConsecutiveFailures > 0) {
@@ -92,11 +108,13 @@ class AgentDriverLoop(
 		private set
 
 	/**
-	 * Drives cycles until [isActive] returns `false` or the consecutive-failure bound is reached.
+	 * Runs [beforeFirstCycle], then drives cycles until [isActive] returns `false` or the
+	 * consecutive-failure bound is reached.
 	 *
 	 * @throws CancellationException if a cycle is cancelled — deliberately propagated.
 	 */
 	suspend fun run() {
+		beforeFirstCycle()
 		var consecutiveFailures = 0
 		while (isActive()) {
 			cycleCount++
@@ -117,10 +135,10 @@ class AgentDriverLoop(
 					stoppedByFailures = true
 					logger.error(e) {
 						"AgentDriverLoop: stopping the dispatcher driver after $consecutiveFailures " +
-							"consecutive failures at cycle #$cycleCount. The simulation continues " +
-							"WITHOUT a dispatcher from this point — treat the remainder of this run " +
-							"as invalid measurement data."
+							"consecutive failures at cycle #$cycleCount, the dispatcher failure bound. The run is " +
+							"ended at its next control step (Issue #1585)."
 					}
+					onFailureBound(e)
 					return
 				}
 			}
@@ -143,6 +161,6 @@ class AgentDriverLoop(
 		 * survived, while a structural one (agent construction failing every time, a bad tool
 		 * registry) is reported within a few seconds rather than after 600 s of spinning.
 		 */
-		const val DEFAULT_MAX_CONSECUTIVE_FAILURES: Int = 10
+		const val DEFAULT_MAX_CONSECUTIVE_FAILURES: Int = DispatcherRuntime.FAILURE_BOUND
 	}
 }

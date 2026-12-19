@@ -19,7 +19,7 @@ import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
@@ -133,7 +133,7 @@ class StationPromptGeneralisationTest : DispatcherKoinTestBase() {
 					agentService = agentService,
 					perceptionPort =
 						mockk<NetworkPerceptionPort> { every { snapshot() } returns SimulationSnapshot.EMPTY },
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort =
 						mockk<DispatchLoopSensorPort> { every { getQueuedTrains() } returns emptyList() },
 					sinkHolder = SinkHolder(),

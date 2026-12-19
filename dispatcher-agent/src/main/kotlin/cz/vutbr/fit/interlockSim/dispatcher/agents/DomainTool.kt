@@ -9,7 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 
 /**
  * Base interface for domain tools exposed to Koog agents.
@@ -25,9 +27,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
  *   directly and read only its [NetworkPerceptionPort.snapshot] member — the sole
  *   `@Volatile`-backed, off-thread-safe accessor — never its single-query / `allXxx()` methods,
  *   which read mutable state and are kDisco-thread-only.
- * - **Actuator tools** - Commands posted (fire-and-forget) to
- *   [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] as
- *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision]s (e.g. set signal, request route), applied
+ * - **Actuator tools** - Commands posted (fire-and-forget) to the arm's hand-off
+ *   ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]) as
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand]s (e.g. set signal, request route), applied
  *   on the kDisco thread by [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier].
  */
 interface DomainTool {
@@ -75,10 +77,9 @@ interface DomainTool {
 	 *   snapshot they read may be one kDisco tick stale.
 	 *
 	 * - **Actuator tools** do **not** touch a [NetworkActuatorPort] directly. They build a
-	 *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] subtype and post it (fire-and-forget) to
-	 *   the [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] via
-	 *   [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue.postAll].
-	 *   [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] drains the queue on the
+	 *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand] subtype and post it (fire-and-forget) to
+	 *   the arm's hand-off via [cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster.postAll].
+	 *   [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] drains it on the
 	 *   kDisco thread (registered as a
 	 *   [cz.vutbr.fit.interlockSim.sim.ControlStepListener]) and applies the decision through the
 	 *   actuator port there. The tool returns a `Success` describing the queued request and does
@@ -140,15 +141,30 @@ sealed interface ToolResult {
 		 *
 		 * In production this is often `null`: the only `ActionOutcome` constructed in production
 		 * passes `rejection = null`, since `ActionValidator` — the component that produces these
-		 * codes — is reached only from the test-only `DispatchTickLoop`. Carrying a machine-readable
+		 * codes — has no live caller (its only one, the test-only reference loop, was removed by Issue #1620).
+		 * Carrying a machine-readable
 		 * code alongside the prose message (rather than relying solely on prompt text) makes
 		 * rejections countable without parsing English, and keeps the guarantee in a validation
 		 * layer the model cannot talk around.
 		 *
 		 * [message] remains what the LLM sees; this field never reaches it.
 		 */
-		val rejection: RejectionCode? = null
-	) : ToolResult
+		val rejection: RejectionCode? = null,
+		/**
+		 * The typed pre-check denial of this rejection (Issue #1461), or `null` when [rejection] alone
+		 * says it. Needed for a code that has no legacy [RejectionCode] (`TARGET_NOT_TOWARD_OWN_EXIT`):
+		 * then [rejection] is `null` and this field carries the code, so the rejection is still
+		 * recorded, never filed under a legacy name. When both are set they name the same code.
+		 * Like [rejection], it never reaches the LLM.
+		 */
+		val denial: Denial? = null
+	) : ToolResult {
+		init {
+			require(denial == null || rejection == null || rejection.denialCode == denial.code) {
+				"rejection $rejection and denial ${denial?.code} must name the same code"
+			}
+		}
+	}
 }
 
 /**

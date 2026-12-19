@@ -9,16 +9,21 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
+import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
-import cz.vutbr.fit.interlockSim.dispatcher.planner.LatestObservationReader
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerTickListener
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.toDispatchObservation
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -27,28 +32,25 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlin.math.max
-import kotlin.time.DurationUnit
-import kotlin.time.TimeSource
 
 /**
- * Drives the dispatcher sense→decide→act loop from outside the kDisco kernel,
- * paced by [SimulationController.awaitIfPaused] / [SimulationController.throttle].
+ * Drives the dispatcher sense→decide→act loop from outside the kDisco kernel. It applies no rate: since Issue #1618
+ * only the simulation thread throttles (the R10 pacing controller on the LLM arm); this thread waits only for the
+ * snapshot signal, a pause ([SimulationController.awaitIfPaused]) and its [tickPeriodMs] floor.
  *
  * Each call to [runCycle] executes one complete iteration:
  * 1. **SENSE**: reads one tick-stamped record from [dispatchLoopSensorPort] — the
  *    [SimulationSnapshot] together with the queue and block inputs of the same tick
  * 2. **DECIDE**: calls [DispatcherPlanner.plan] with a [DispatchObservation] built from
  *    that record
- * 3. **ACT**: posts the returned [cz.vutbr.fit.interlockSim.sim.DispatchDecision]s to
+ * 3. **ACT**: posts the returned [cz.vutbr.fit.interlockSim.command.HighLevelCommand]s to
  *    [commandQueue] — a thread-safe handoff; the sim-thread
  *    [DispatchDecisionApplier] drains and applies them on the kDisco thread
  * 4. **PACE**: calls [SimulationController.awaitIfPaused] to honour pause/step
- *    requests, then [SimulationController.throttle] with the simulation-time delta
- *    since the previous cycle, minus the wall-clock time already elapsed since the previous
- *    cycle sensed its snapshot (converted to sim-time units) — see [runCycle]'s KDoc and
- *    Issues #926 and #1340 for why that subtraction is necessary
+ *    requests, then holds the [tickPeriodMs] floor. The driver-thread throttle of #926/#1340 is gone (Issue #1618,
+ *    traffic-simulation-expert ruling 2026-12-12): the pacing controller on the simulation thread replaces it.
  *
  * ## Threading
  *
@@ -56,6 +58,12 @@ import kotlin.time.TimeSource
  * on it (A6-safe from the SP0.5 design spec). The driver thread reads
  * [dispatchLoopSensorPort] (read-only, safe for off-thread access) and posts to
  * [commandQueue] (thread-safe). It never touches live simulation state.
+ *
+ * With a [cycleHandOff] (the LLM arm since Issue #1481) ACT hands the whole cycle — the actuator-tool emissions
+ * collected in the hand-off during `plan()` and the returned batch — to the routing thread as one batch observed
+ * at the cycle's tick O, and nothing is posted to [commandQueue]. The routing thread translates it against the
+ * latest published snapshot N and the simulation commits it at its first drain D after it arrives; neither
+ * the simulation thread nor this thread waits for the other.
  *
  * ## SimulationController invariant
  *
@@ -74,7 +82,7 @@ import kotlin.time.TimeSource
  * queue with another tick's snapshot. With the default sensor port (the perception port's
  * published snapshot and empty dispatch inputs), [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher]
  * (via [cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter]) handles
- * this case gracefully (it returns [cz.vutbr.fit.interlockSim.sim.DispatchDecision.NoAction]).
+ * this case gracefully (it returns [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp]).
  *
  * @param perceptionPort Read-only sense port for the railway network state; read only by the
  *   default [dispatchLoopSensorPort] (its published [NetworkPerceptionPort.snapshot], never a
@@ -82,9 +90,10 @@ import kotlin.time.TimeSource
  * @param planner        Pluggable planning function; must not retain the
  *   observation beyond the call or mutate simulation state. Readable so wiring tests can pin
  *   which planner a context was given (Issue #1303)
- * @param commandQueue   Thread-safe queue to which decisions are posted;
- *   drained and applied by the sim-thread applier
- * @param controller     Pacing controller; injected into the driver **only** —
+ * @param commandQueue   Thread-safe poster to which decisions are posted, drained and applied by the
+ *   sim-thread applier: a rule-based arm's [DirectDecisionHandOff] (Issue #1483), or [NoDecisionChannel] on a
+ *   routed arm, which hands its cycles to [cycleHandOff] instead (Issue #1620)
+ * @param controller     Pause source (PACE honours a GUI pause); injected into the driver **only** —
  *   never exposed to [cz.vutbr.fit.interlockSim.context.SimulationEnvironment] or
  *   policy implementations
  * @param snapshotSignal Optional sim-to-driver pacing signal. When non-null,
@@ -102,13 +111,12 @@ import kotlin.time.TimeSource
  *   `null` by default: preserves the original polling behaviour for callers that do
  *   not supply a signal (e.g. tests exercising [runCycle] directly against a mocked
  *   [perceptionPort] with no real sim thread to signal from). In polling mode (used only by
- *   tests; production wires a signal) the driver's idle time between ticks moves from
- *   [SimulationController.throttle] to the 1 ms stale-guard poll since Issue #1340.
+ *   tests; production wires a signal) the driver idles between ticks in the 1 ms stale-guard poll.
  */
 class AgentLoopDriver(
 	perceptionPort: NetworkPerceptionPort,
 	val planner: DispatcherPlanner,
-	private val commandQueue: ActuatorCommandQueue,
+	private val commandQueue: DecisionPoster,
 	private val controller: SimulationController,
 	/**
 	 * Sensor port for the current per-tick dispatch-loop observation bundle
@@ -136,15 +144,10 @@ class AgentLoopDriver(
 	 *
 	 * When non-null, this driver installs a [PlannerTickListener] on it and attributes each
 	 * cycle's `commandQueue.postAll` call via [TickOutcome.toActionAuthor] on the tick
-	 * outcome most recently reported. When `null` (the default — a pure deterministic
+	 * outcome reported during this cycle's `plan()`. When `null` (the default — a pure deterministic
 	 * planner such as [RuleBasedPlanAdapter]), every cycle is attributed
 	 * [ActionAuthor.RULE_BASED] — safe because a synchronous rule-based planner has no
-	 * internal LLM/fallback blend to distinguish.
-	 *
-	 * When non-null, this driver also installs a reader over its own [dispatchLoopSensorPort]
-	 * as [KoogAgentPlanAdapter.latestObservationReader] (Issue #1343), so the adapter's
-	 * fallback after a failed cycle decides on the latest record published through exactly
-	 * the port [runCycle] senses from.
+	 * internal LLM blend to distinguish.
 	 */
 	private val plannerTickSource: KoogAgentPlanAdapter? = null,
 	/**
@@ -168,6 +171,22 @@ class AgentLoopDriver(
 	 * `null` for wirings with no recorder — the rule-based baseline included.
 	 */
 	private val onTickRecord: ((TickRecord) -> Unit)? = null,
+	/**
+	 * Receives every dispatching decision of a batch [runCycle] drops because the LLM-backed cycle
+	 * reported no tick outcome (Issue #1477): each one as an [ActionOutcome] with a `null` author and
+	 * [AuthoredAction.UNATTRIBUTED_TICK_INDEX], so the run recorder counts it in its unattributed-action
+	 * counter (`unattributedApplies`) and the clean-run rule judges the run not clean. A
+	 * [HighLevelCommand.NoOp] is not an action and is not reported; an empty batch reports nothing.
+	 *
+	 * Invoked on the dispatcher-agent driver thread, like [onTickRecord]. In production it is the same
+	 * [ActionOutcomeSink] the applier reports to (the aggregator and the run recorder, both thread-safe).
+	 *
+	 * The only production construction site (`ExampleRegistry`) always passes a non-null
+	 * `CompositeActionOutcomeSink` (possibly with no delegates) on both arms; on the rule-based arm
+	 * ([plannerTickSource] `null`) it is passed but can never be called. The parameter is nullable only
+	 * so that test wirings without a recorder compile and behave as before.
+	 */
+	private val droppedActionSink: ActionOutcomeSink? = null,
 	/**
 	 * Minimum wall-clock spacing between the end of one cycle and the end of the next, in
 	 * milliseconds. `0` (the default) imposes nothing and reproduces the original cadence.
@@ -194,7 +213,18 @@ class AgentLoopDriver(
 	 * tool-calling path, decisions the LLM emitted via actuator tools inside `plan()` are not
 	 * retracted — see the guard comment in [runCycle] for why that is safe.
 	 */
-	private val isSimActive: () -> Boolean = { true }
+	private val isSimActive: () -> Boolean = { true },
+	/**
+	 * The high-level hand-off to the routing thread (Issue #1481), or `null` to post to [commandQueue] as before.
+	 * The LLM arm passes the hand-off its actuator tools post to, so every decision of a cycle goes over together.
+	 */
+	private val cycleHandOff: RoutingHandOff? = null,
+	/**
+	 * The author of every decision of a planner without a [plannerTickSource] (Issue #1641): [ActionAuthor.RULE_BASED]
+	 * by default, the rule-based arms. The scripted twin of the LLM arm passes [ActionAuthor.LLM]. A planner with a
+	 * tick source takes its author from the cycle's tick outcome instead.
+	 */
+	private val plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -205,29 +235,6 @@ class AgentLoopDriver(
 	/** Simulation time at the end of the most recently completed cycle; 0.0 before the first cycle. */
 	private var prevSimTime: Double = 0.0
 	private var hasProcessedSnapshot: Boolean = false
-
-	/**
-	 * Wall clock just before the most recently processed cycle read its snapshot (the record whose
-	 * sim time is [prevSimTime]), or `null` before the first processed cycle. PACE measures the
-	 * wall time elapsed since this mark (Issue #1340). Driver-thread-confined, like [prevSimTime].
-	 */
-	private var prevSenseMark: TimeSource.Monotonic.ValueTimeMark? = null
-
-	/**
-	 * The controller's speed multiplier as the most recently processed cycle's PACE step read it, or
-	 * `null` before the first processed cycle. PACE prices the whole simDelta interval at the faster
-	 * of this and the current multiplier (Issue #1340): a speed decrease the operator makes while a
-	 * long inference blocks the driver must not price the interval at the new, slower rate — the sim
-	 * matched that interval's sim time mostly at the pre-shift rate. Driver-thread-confined, like
-	 * [prevSimTime].
-	 */
-	private var prevPaceSpeed: Double? = null
-
-	/** A sensed record and the wall clock just before it was read. */
-	private class SensedRecord(
-		val record: DispatchLoopSnapshot,
-		val sensedAt: TimeSource.Monotonic.ValueTimeMark
-	)
 
 	/**
 	 * Wall clock at the end of the most recently completed cycle, or `null` before the first.
@@ -246,7 +253,7 @@ class AgentLoopDriver(
 
 	init {
 		// The listener fires synchronously inside plannerTickSource.plan()'s suspend body — every
-		// call site (LLM actions, idle no-op, all-moving silent tick, both runFallback branches) runs
+		// call site (LLM actions, idle no-op, all-moving silent tick, every silent ending) runs
 		// inline in KoogAgentPlanAdapter.plan, not in a spawned coroutine — so lastTickOutcome is always
 		// fresh by the time plan() returns below in runCycle(). A throw from this listener (or
 		// from any other) is caught by CompositeTickListener and cannot fail the cycle (Issue #999).
@@ -256,11 +263,6 @@ class AgentLoopDriver(
 				onTickRecord?.invoke(record)
 			}
 		)
-		// Issue #1343: after a failed cycle (timeout, exception, agent-creation failure) the
-		// adapter's rule-based fallback decides on the latest record published through this
-		// driver's own sensor port, not on the cycle's stale observation. Reads only, never a
-		// capture (constraint C3 of the F1 paused-clock ruling).
-		plannerTickSource?.latestObservationReader = LatestObservationReader.fromPorts(dispatchLoopSensorPort)
 	}
 
 	private fun pauseUntilNextSnapshot() {
@@ -292,27 +294,20 @@ class AgentLoopDriver(
 	 * Both modes read [dispatchLoopSensorPort] exactly once; the guards test the record's
 	 * [DispatchLoopSnapshot.snapshot] (Issue #1354).
 	 *
-	 * The wall clock is marked just before the read (Issue #1340: PACE measures from it). The mark is
-	 * taken before the read; it may lag the publish by up to the driver's wake-up delay, which
-	 * over-throttles the next cycle by at most that lag (under one control step) and never
-	 * accumulates.
-	 *
-	 * @return the fresh tick-stamped record to process this cycle with its read mark, or `null`
+	 * @return the fresh tick-stamped record to process this cycle, or `null`
 	 *   if this call should short-circuit (see [runCycle]'s return-value contract).
 	 */
-	private suspend fun awaitFreshSnapshot(): SensedRecord? {
+	private suspend fun awaitFreshSnapshot(): DispatchLoopSnapshot? {
 		if (snapshotSignal != null) {
 			if (!snapshotSignal.await()) {
 				controller.awaitIfPaused()
 				return null
 			}
-			val sensedAt = TimeSource.Monotonic.markNow()
 			val record = dispatchLoopSensorPort.snapshot()
 			logger.debug { "AgentLoopDriver: sensed tick ${record.tick} at simTime=${record.snapshot.simTime}" }
-			return SensedRecord(record, sensedAt)
+			return record
 		}
 
-		val sensedAt = TimeSource.Monotonic.markNow()
 		val record = dispatchLoopSensorPort.snapshot()
 		val snapshot = record.snapshot
 		logger.debug { "AgentLoopDriver: sensed tick ${record.tick} at simTime=${snapshot.simTime}" }
@@ -333,7 +328,7 @@ class AgentLoopDriver(
 			pauseUntilNextSnapshot()
 			return null
 		}
-		return SensedRecord(record, sensedAt)
+		return record
 	}
 
 	/**
@@ -356,72 +351,42 @@ class AgentLoopDriver(
 	 *    simulation stopped while `plan()` was in flight, the decision is discarded and the
 	 *    cycle short-circuits here, skipping ACT and PACE entirely — see [isSimActive]'s KDoc.
 	 * 3. **ACT** — all returned decisions are posted to [commandQueue] in a single
-	 *    atomic [ActuatorCommandQueue.postAll] call.  The sim-thread
+	 *    atomic `postAll` call (on the LLM arm, one hand-over to [cycleHandOff]).  The sim-thread
 	 *    [DispatchDecisionApplier] applies them; no simulation state is mutated on
 	 *    the driver thread.
 	 * 4. **PACE** — [SimulationController.awaitIfPaused] is called first (honours
-	 *    pause/step requests), then [SimulationController.throttle] with the
-	 *    simulation-time delta since the previous cycle, adjusted per #926 below
-	 *    (wall-clock pacing).
-	 *
-	 * The simulation-time delta passed to [SimulationController.throttle] starts from the
-	 * simulation time elapsed since the previous cycle. There is no previous
-	 * cycle on the first call, so that delta is taken from the loop's start
-	 * baseline — the same initial-delta convention used by the controlled event
-	 * loop in [cz.vutbr.fit.interlockSim.context.DefaultSimulationContext].
-	 *
-	 * ## Throttle double-count fix (Issue #926)
-	 *
-	 * The wall-clock time actually spent inside [DispatcherPlanner.plan] during DECIDE — which
-	 * can block for seconds on an async LLM call — is measured with a
-	 * [kotlin.time.TimeSource.Monotonic] mark and subtracted from the simulation-time delta
-	 * before it reaches [SimulationController.throttle]. Without this adjustment, `throttle()`
-	 * would sleep for the *full* delta on top of the wall-clock time already elapsed inside
-	 * `plan()`, double-counting that time and slowing every cycle far beyond the intended pace.
-	 * The wall-clock measurement is converted into the same units as the simulation-time delta
-	 * via [SimulationController.currentSpeedMultiplier] before subtraction, and the result is
-	 * clamped at `0.0` (never negative) when `plan()` alone already consumed more wall-clock
-	 * time than the tick's sim-time budget allows.
-	 *
-	 * ## No re-sleep of sim time already passed (Issue #1340)
-	 *
-	 * From the second processed cycle on, the subtracted wall time is everything since the previous
-	 * cycle read its snapshot — its `plan()`, its own PACE sleep, any [tickPeriodMs] hold and this
-	 * cycle's wait and `plan()` — not this cycle's `plan()` alone. The simulation-time delta spans
-	 * exactly that interval (from the previous record's sim time to this one's), and the sim thread
-	 * paces itself on the same controller, so that sim time has already been matched on the wall
-	 * clock. Subtracting only `plan()` slept the previous cycle's sleep a second time: after one
-	 * long cycle (a 30 s LLM timeout = about 60 sim s at speed 2) every later cycle saw the same
-	 * gap and slept it again, so the cycle period ratcheted to the longest `plan()` for the rest
-	 * of the run (Červený Újezd #1301 campaign run r02: dispatcher actions exactly 58 sim s apart
-	 * after one timeout, then a 180 s stall). Now PACE sleeps only for sim time not yet matched on
-	 * the wall clock: when the sim runs at the controller's speed that is at most the part of a
-	 * control step not yet elapsed, and when the sim ran ahead of the wall clock (an unpaced sim
-	 * thread) the driver still waits for the difference. A pause is honoured as before by
-	 * [SimulationController.awaitIfPaused]; time spent paused only lowers the sleep, it never
-	 * raises it. The first processed cycle has no previous read and keeps the #926 measure
-	 * (`plan()` only) against the loop's start baseline.
+	 *    pause/step requests), then the [tickPeriodMs] floor. The cycle applies no rate (Issue #1618): the
+	 *    simulation thread is the only one that throttles, so the double count of #926 and the re-sleep of #1340
+	 *    cannot happen here any more.
 	 *
 	 * @return `true` if a full cycle actually ran (a decision batch — possibly empty —
-	 *   was computed and posted, and [SimulationController.throttle] was called);
+	 *   was computed and posted, and PACE ran);
 	 *   `false` if no decision batch was posted: either a no-op short-circuit before
 	 *   DECIDE (an [SimulationSnapshot.EMPTY] / stale-tick / signal-timeout case —
-	 *   nothing sensed, decided, posted, or throttled), or the Issue #1032 discard —
+	 *   nothing sensed, decided or posted), or the Issue #1032 discard —
 	 *   the cycle sensed and decided, but [isSimActive] reported the simulation
 	 *   stopped while `plan()` was in flight, so the stale decision was dropped
 	 *   before ACT/PACE. Callers that need to know whether a cycle's decisions were
 	 *   actually posted before proceeding (e.g. a caller enforcing strict per-tick
 	 *   ordering against the sim thread) must gate on this return value rather than
 	 *   assume every call did real work — see
-	 *   [cz.vutbr.fit.interlockSim.dispatcher.RuleBasedDispatcherDeterminismTest] for
+	 *   `RuleBasedDispatcherDeterminismTest` (the P10 gate before Issue #1620) for
 	 *   why: releasing such a barrier unconditionally after a no-op call lets the sim
-	 *   thread proceed before the corresponding decision is actually posted.
+	 *   thread proceed before the corresponding decision is actually posted. A third
+	 *   outcome returns neither value: an LLM-backed cycle with no tick outcome throws
+	 *   [IllegalStateException] (see `@throws`).
+	 * @throws IllegalStateException if an LLM-backed cycle (non-null [plannerTickSource]) returned
+	 *   from `plan()` without reporting a tick outcome (Issue #1477). This cycle's RETURNED batch is
+	 *   not posted; its dispatching decisions go to [droppedActionSink] as unattributed actions.
+	 *   Actuator-tool emissions made inside `plan()` were already posted under [ActionAuthor.LLM] and
+	 *   stay posted. A dropped release keeps a route locked (liveness, not safety). As on the
+	 *   existing path where `plan()` itself throws, PACE is skipped for that cycle: no
+	 *   [SimulationController.awaitIfPaused] and no [tickPeriodMs] floor.
 	 */
 	suspend fun runCycle(): Boolean {
 		// 0. WAIT + 1. SENSE — see awaitFreshSnapshot's KDoc for the polling-vs-signal-based
 		// pacing contract (this is the single seam where that branch is decided).
-		val sensed = awaitFreshSnapshot() ?: return false
-		val record = sensed.record
+		val record = awaitFreshSnapshot() ?: return false
 		val snapshot = record.snapshot
 
 		// 2. DECIDE — call the pure dispatcher with a read-only observation.
@@ -429,13 +394,17 @@ class AgentLoopDriver(
 		// @Volatile reference by ShuntingLoop.iteration() on the sim thread, so every field is
 		// from the same sim tick (Issue #1354).
 		val observation = record.toDispatchObservation()
-		val planStart = TimeSource.Monotonic.markNow()
-		val decisions = planner.plan(observation)
+		// Issue #1477: forget the previous cycle's outcome, so a cycle that reports none is never
+		// credited to the author of the cycle before. The listener fires synchronously inside plan().
+		lastTickOutcome = null
+		// Issue #1639 review: an emergency a tool posts during plan() carries this cycle's O and id.
+		cycleHandOff?.beginCycle(record.tick)
+		val decisions = planHandingOverOnFailure(observation, record.tick)
 		logger.debug { "AgentLoopDriver: decided ${decisions.size} decision(s)" }
 
 		// #1032: plan() may have blocked (up to the LLM inference timeout) long enough for the
 		// simulation to stop while this cycle was still in flight. Acting on a stale decision now —
-		// posting it, or pacing PACE's awaitIfPaused/throttle against a controller no longer tied to
+		// posting it, or running PACE (awaitIfPaused, tickPeriodMs) against a controller no longer tied to
 		// a live run — is the "timeout after deadlock" hang: discard it and stop here instead.
 		// The discard covers this cycle's returned batch and the PACE step. On the Koog tool-calling
 		// path, decisions the LLM emitted via actuator tools are posted inside plan() itself and are
@@ -443,6 +412,7 @@ class AgentLoopDriver(
 		// never drained again (its only drain site runs from the dead sim thread) and the queue is
 		// scoped to the run's Koin context, so a stale emission is inert and cannot reach a later run.
 		if (!isSimActive()) {
+			cycleHandOff?.discardCycle()
 			logger.info {
 				"AgentLoopDriver: simulation already stopped while this cycle was in flight " +
 					"(simTime=${snapshot.simTime}) — discarding ${decisions.size} decision(s), " +
@@ -451,21 +421,33 @@ class AgentLoopDriver(
 			return false
 		}
 
-		// Attribute this cycle's decisions correctly instead of silently defaulting to
-		// ActionAuthor.LLM (postAll's pre-fix default) regardless of which planner
-		// actually produced them.
+		// Attribute this cycle's decisions to the planner that produced them. postAll has no default
+		// author (Issue #1477), and an LLM-backed cycle always reports its tick outcome before plan()
+		// returns (see the listener in init; lastTickOutcome is cleared before every plan()), so a
+		// cycle that reported none is a wiring defect: fail loudly rather than credit an unknown actor
+		// to ActionAuthor.LLM. failUnreportedCycle reports the dropped batch as unattributed and throws;
+		// AgentDriverLoop logs the failure at ERROR and goes on. Only this cycle's RETURNED batch is
+		// not posted: actuator-tool emissions made inside plan() were already posted under LLM and stay
+		// posted. A dropped release keeps a route locked (liveness, not safety).
 		val author =
 			if (plannerTickSource == null) {
-				ActionAuthor.RULE_BASED
+				plannerAuthor
 			} else {
-				lastTickOutcome?.toActionAuthor ?: ActionAuthor.LLM
+				lastTickOutcome?.toActionAuthor ?: failUnreportedCycle(decisions, record.tick)
 			}
 		val reason = lastTickOutcome?.name ?: ""
 
 		// 3. ACT — post decisions to the thread-safe handoff queue.
 		// The sim-thread DispatchDecisionApplier drains and applies them; this
 		// call never mutates simulation state on the driver thread.
-		val posted = commandQueue.postAll(decisions, author, reason)
+		// Issue #1481: on the LLM arm the cycle goes over to the routing thread as one batch, never to commandQueue.
+		val posted =
+			if (cycleHandOff != null) {
+				cycleHandOff.handOverCycle(record.tick, decisions, author, reason)
+				true
+			} else {
+				commandQueue.postAll(decisions, author, reason)
+			}
 		if (!posted) {
 			logger.warn {
 				"AgentLoopDriver: commandQueue rejected ${decisions.size} decision(s) " +
@@ -473,44 +455,75 @@ class AgentLoopDriver(
 			}
 		}
 
-		// 4. PACE — honour pause/step requests, then throttle wall-clock time.
-		//
-		// First processed cycle (#926): the raw simDelta must not be thrown at throttle()
-		// unadjusted — planner.plan() above may have blocked on real (async LLM) inference for a while, and that wall-clock
-		// time was already "spent" from the operator's point of view. Passing the full simDelta
-		// to throttle() on top of that would double-count it, sleeping again for time that has
-		// already elapsed. wallElapsedInSimUnits converts the wall time actually spent inside
-		// plan() into the same sim-time units as simDelta (via the controller's active speed
-		// multiplier — the same conversion throttle() itself applies internally, just inverted),
-		// so it can be subtracted before throttling. Clamped at 0.0: if plan() alone took longer
-		// than the sim-time budget for this tick, there is no throttling left to do — a negative
-		// duration would be meaningless. The clamp applies to every cycle.
-		//
-		// Every later cycle (#1340): the wall time is measured from the previous cycle's snapshot
-		// read, not from this plan() call — simDelta spans that whole interval, and the sim already
-		// matched it on the wall clock; see runCycle's KDoc. The interval is priced at the faster of
-		// its two endpoint speed multipliers — the previous PACE's, kept in prevPaceSpeed, and the
-		// controller's current one — so a down-shift the operator makes while a long inference is
-		// blocking the driver prices the interval at the rate it actually mostly ran at, not at the
-		// new, slower one (2.0 → 0.1 after one 60 sim s cycle priced the whole pre-shift interval at
-		// 0.1 and made throttle() sleep again: about 570 s of wall clock). Residual: a speed that
-		// flips up and back down INSIDE one interval still under-subtracts — both endpoints are then
-		// the slow rate while the sim partly matched the fast mid-rate, so that one cycle sleeps
-		// again. Pricing the interval segment by segment needs speed-change events, which the
-		// controller does not offer.
+		// 4. PACE — honour a pause, then the tickPeriodMs floor. No rate is applied on this thread (Issue #1618):
+		// the simulation thread's pacing controller replaces the #926/#1340 residual-budget throttle.
 		controller.awaitIfPaused()
-		val simDelta = snapshot.simTime - prevSimTime
-		val wallElapsed = (prevSenseMark ?: planStart).elapsedNow()
-		val paceSpeed = controller.currentSpeedMultiplier()
-		val pricedSpeed = max(paceSpeed, prevPaceSpeed ?: paceSpeed)
-		val wallElapsedInSimUnits = wallElapsed.toDouble(DurationUnit.SECONDS) * pricedSpeed
-		controller.throttle(max(0.0, simDelta - wallElapsedInSimUnits))
 		awaitMinimumCyclePeriod()
 		prevSimTime = snapshot.simTime
-		prevSenseMark = sensed.sensedAt
-		prevPaceSpeed = paceSpeed
 		hasProcessedSnapshot = true
 		return true
+	}
+
+	/**
+	 * [planner]`.plan(observation)`. On the LLM arm (a [cycleHandOff]) a `plan()` that throws after its actuator
+	 * tools emitted hands those emissions over at the failing cycle's own observed tick [observedTick], so their
+	 * O and cycle-id stamps stay truthful and the next cycle's batch carries only its own decisions (Issue #1481);
+	 * the old queue applied such emissions too. A cancellation discards them instead: the run is stopping. The
+	 * failure is rethrown either way, for [AgentDriverLoop] to log and count.
+	 */
+	private suspend fun planHandingOverOnFailure(
+		observation: DispatchObservation,
+		observedTick: Long
+	): List<HighLevelCommand> =
+		try {
+			planner.plan(observation)
+		} catch (e: CancellationException) {
+			cycleHandOff?.discardCycle()
+			throw e
+		} catch (e: Throwable) {
+			cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
+			throw e
+		}
+
+	/**
+	 * The loud failure of an LLM-backed cycle that reported no tick outcome (Issue #1477).
+	 *
+	 * Before throwing, every dispatching decision of the dropped [decisions] batch goes to
+	 * [droppedActionSink] as an unattributed action — a `null` author and
+	 * [AuthoredAction.UNATTRIBUTED_TICK_INDEX] — so the run record carries the unattributed-action
+	 * count the clean-run rule reads instead of no trace at all. [HighLevelCommand.NoOp] is not an
+	 * action and is skipped; an empty batch reports nothing.
+	 *
+	 * @throws IllegalStateException always
+	 */
+	private fun failUnreportedCycle(
+		decisions: List<HighLevelCommand>,
+		observedTick: Long
+	): Nothing {
+		// Issue #1481: the actuator-tool emissions of the cycle stay handed over, as they stayed posted before.
+		cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
+		droppedActionSink?.let { sink ->
+			for (decision in decisions) {
+				if (decision is HighLevelCommand.NoOp) continue
+				sink.onActionOutcome(
+					ActionOutcome(
+						phase = ActionPhase.EMITTED,
+						denial = null,
+						authored =
+							AuthoredAction(
+								author = null,
+								reason = "",
+								decisionKind = decision.recordedKind(),
+								tickIndex = AuthoredAction.UNATTRIBUTED_TICK_INDEX
+							)
+					)
+				)
+			}
+		}
+		error(
+			"AgentLoopDriver: the LLM planner returned without reporting a tick outcome; " +
+				"the decisions of this cycle have no known author"
+		)
 	}
 
 	/**
@@ -520,7 +533,8 @@ class AgentLoopDriver(
 	 * ## Why wall clock and not simulated time
 	 *
 	 * #822 §5.5 specifies a tick period in *simulated* seconds, and on the synchronous
-	 * [DispatchTickLoop] path that is what it means. This driver is the asynchronous path, and its
+	 * `DispatchTickLoop` path (removed by Issue #1620) that is what it meant. This driver is the
+	 * asynchronous path, and its
 	 * cadence is not its own to choose: ticks arrive from [SnapshotSignal], which the sim thread
 	 * fires once per `ShuntingLoop` control step. Reinterpreting the parameter as a simulated-time
 	 * period here would mean changing that control step — which lives in `core/` and is off limits

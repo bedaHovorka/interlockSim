@@ -123,6 +123,45 @@ import kotlinx.serialization.Serializable
  * @property routeSearchBudgetExceeded Route searches stopped at their node budget (Issue #1151).
  * @property reservePathCalls Public route requests of `PathReservationService`, each counted once:
  *   `reservePath`, `reservePathToAny` and `reservePathToAnyNextSemaphore` (`RunPerformance.reservePathCalls`).
+ * @property refusedEntriesAtRunEnd The trains still waiting at their InOut on a refused entry route when
+ *   the run ended (`RunRecord.refusedEntriesAtRunEnd`, schema version 14, Issue #1457), sorted by train
+ *   name; an empty list is a measured none. `null` in older files and in a run that had not ended when
+ *   it was read — *not measured*.
+ * @property stationTrackUses The planned stops of the run, per train the planned and the used station track
+ *   (`RunRecord.stationTrackUses`, schema version 25, Issue #1590), in stand order; an empty list for a run without
+ *   a timetable. `null` in older files and in a run that had not ended when it was read.
+ * @property stationTrackDeviations Planned stops made on another station track than the planned one
+ *   (`RunRecord.stationTrackDeviations`, schema version 25, Issue #1590); `null` like [stationTrackUses].
+ * @property entryAttemptsByTrain The entry attempts each train used (`RunRecord.entryAttemptsByTrain`, schema version
+ *   36 provisional, Issue #1645), keyed by the run ordinal `T<n>` in ordinal order; `null` in older files.
+ * @property capHits The trains that reached a count bound, with the bound (`RunRecord.capHits`, Issue #1645), by train
+ *   ordinal then bound; an empty list when none; `null` in older files.
+ * @property throughRouteCapacityUsed The capacity per through route of each timetable pair the trains used
+ *   (`RunRecord.throughRouteCapacityUsed`, schema version 38 provisional, Issue #1640), keyed `entry>exit` in key
+ *   order; `null` in older files and when no value was recorded (a native run).
+ *
+ * The renewal figures (schema version 39, the join renumbered it, Issue #1589) are `null` in
+ * older files: *not measured*. A renewal is not a
+ * counted automatic; these figures are its evidence (no cap).
+ *
+ * @property routeRenewals Route renewals carried out in the run (`RunRecord.routeRenewals`).
+ * @property maxRenewalsOfOneRoute The largest number of renewals one route reached.
+ * @property longestRenewedRouteUnenteredSeconds The longest time, in simulated seconds, a renewed route stayed set
+ *   while its train had not entered it: seen at its renewals, when it was freed, and at the run end for a live route.
+ *
+ * The refused-entry waits (schema version 40, the join renumbered it, Issue #1627) are `null` in
+ * older files: *not measured*. A refused entry
+ * is a normal retry, not an error: it is counted here and in no error count.
+ *
+ * @property refusedEntryWaits Refused-entry waits in the run (`RunRecord.refusedEntryWaits`): one per wait of a train
+ *   whose entry was refused for a reason that can pass (a blocked route, a capacity gate, a stale origin).
+ * @property longestRefusedEntryWaitSeconds The longest refused-entry wait, in simulated seconds from its first refusal
+ *   to its end; a wait still open at the run end counts up to it.
+ *
+ * @property conflictOverlaps The R40 count (`RunRecord.conflictOverlaps`, schema version 53 provisional, Issue #1616):
+ *   the episodes of not-enforced route pairs live at once and of crossing section pairs occupied at once; `null` in
+ *   older files and in a run that did not wire it. A count above 0 is reported apart; it is no evidence of a
+ *   collision and none of safe movement (R18).
  *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
@@ -156,7 +195,19 @@ data class RailwayOutcome(
 	val simulationSeconds: Double? = null,
 	val realTimeRatio: Double? = null,
 	val routeSearchBudgetExceeded: Long? = null,
-	val reservePathCalls: Long? = null
+	val reservePathCalls: Long? = null,
+	val refusedEntriesAtRunEnd: List<RefusedEntryOutcome>? = null,
+	val stationTrackUses: List<StationTrackUseOutcome>? = null,
+	val stationTrackDeviations: Long? = null,
+	val entryAttemptsByTrain: Map<String, Long>? = null,
+	val capHits: List<CapHitOutcome>? = null,
+	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUseOutcome>? = null,
+	val routeRenewals: Long? = null,
+	val maxRenewalsOfOneRoute: Long? = null,
+	val longestRenewedRouteUnenteredSeconds: Double? = null,
+	val refusedEntryWaits: Long? = null,
+	val longestRefusedEntryWaitSeconds: Double? = null,
+	val conflictOverlaps: ConflictOverlapsOutcome? = null
 ) {
 	companion object {
 		/**
@@ -168,3 +219,32 @@ data class RailwayOutcome(
 		val UNMEASURED: RailwayOutcome = RailwayOutcome()
 	}
 }
+
+/**
+ * The R40 count of a run as the run JSON holds it (Issue #1616): `RunRecord.conflictOverlaps`.
+ *
+ * @property notEnforcedRoutePairs both routes of a not-enforced pair of the conflicting-routes table live at once
+ * @property crossingSectionPairs both track sections of a crossing section pair occupied at once
+ */
+@Serializable
+data class ConflictOverlapsOutcome(
+	val notEnforcedRoutePairs: OverlapEpisodesOutcome,
+	val crossingSectionPairs: OverlapEpisodesOutcome
+) {
+	/** Whether either kind had an episode: such a run is reported apart. */
+	val anyEpisode: Boolean get() = notEnforcedRoutePairs.episodes > 0L || crossingSectionPairs.episodes > 0L
+}
+
+/**
+ * The episodes of one kind of the R40 count (Issue #1616).
+ *
+ * @property episodes the episodes of the run
+ * @property longestEpisodeSeconds the longest episode, in simulated seconds
+ * @property episodesByPair the episodes per pair that had one, by pair key
+ */
+@Serializable
+data class OverlapEpisodesOutcome(
+	val episodes: Long,
+	val longestEpisodeSeconds: Double,
+	val episodesByPair: Map<String, Long>
+)

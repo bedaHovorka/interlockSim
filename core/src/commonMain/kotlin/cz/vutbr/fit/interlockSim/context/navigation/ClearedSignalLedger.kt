@@ -80,6 +80,85 @@ internal class ClearedSignalLedger {
 
 	private val semaphoreClearedFor: MutableMap<DynamicRailSemaphore, String> = mutableMapOf()
 
+	// ── Held signals (Issue #1484 row (a), ruling H1; ADR part 2 §2.5) ──
+	//
+	// While a hold is live, its signal shows no proceed aspect again. The marks are per semaphore (the physical
+	// signal shows STOP to everyone), every proceed writer asks [isHeld] BEFORE it writes, and a clearing that a
+	// held signal did not get is noted, so the end of the hold can give the signal its aspect by the route rule.
+	private val heldSemaphores: MutableSet<DynamicRailSemaphore> = mutableSetOf()
+
+	private val suppressedSemaphores: MutableSet<DynamicRailSemaphore> = mutableSetOf()
+
+	/** Marks [semaphore] as the signal of a live hold: no proceed writer may clear it until [unmarkHeld]. */
+	fun markHeld(semaphore: DynamicRailSemaphore) {
+		heldSemaphores += semaphore
+	}
+
+	/** Ends the mark of [semaphore] and forgets a clearing it did not get during the hold. */
+	fun unmarkHeld(semaphore: DynamicRailSemaphore) {
+		heldSemaphores -= semaphore
+		suppressedSemaphores -= semaphore
+	}
+
+	/** Whether [semaphore] is the signal of a live hold. */
+	fun isHeld(semaphore: DynamicRailSemaphore): Boolean = semaphore in heldSemaphores
+
+	// ── Emergency-stopped signals (Issue #1484 row (b), the latch of ruling E7) ──
+	//
+	// A STOP the emergency channel set is restricting only if the system does not lift it by itself: route setting,
+	// a train's own re-reservation and the end of a hold all leave it at STOP. Only the commit of a dispatcher route
+	// set from the signal lifts it ([liftEmergencyStop]); the run end clears every latch ([clearEmergencyStops]).
+	private val emergencyStoppedSemaphores: MutableSet<DynamicRailSemaphore> = mutableSetOf()
+
+	/** Latches [semaphore] at STOP for the emergency channel. */
+	fun markEmergencyStopped(semaphore: DynamicRailSemaphore) {
+		emergencyStoppedSemaphores += semaphore
+	}
+
+	/** Lifts the emergency latch of [semaphore]; nothing when it is not latched. */
+	fun liftEmergencyStop(semaphore: DynamicRailSemaphore) {
+		emergencyStoppedSemaphores -= semaphore
+	}
+
+	/** Lifts every emergency latch: the run is over. */
+	fun clearEmergencyStops() {
+		emergencyStoppedSemaphores.clear()
+	}
+
+	/** Whether the emergency channel latched [semaphore] at STOP. */
+	fun isEmergencyStopped(semaphore: DynamicRailSemaphore): Boolean = semaphore in emergencyStoppedSemaphores
+
+	/** Whether no proceed aspect may be written to [semaphore]: it is held or emergency-stopped. */
+	fun isProceedWithheld(semaphore: DynamicRailSemaphore): Boolean =
+		semaphore in heldSemaphores || semaphore in emergencyStoppedSemaphores
+
+	/** Whether route setting withheld a proceed aspect from [semaphore] since it was marked held. */
+	fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean = semaphore in suppressedSemaphores
+
+	/**
+	 * The check of a route-setting proceed writer, asked before it writes: `true` when [semaphore] is held, in which
+	 * case it must stay at STOP; the withheld clearing is noted and logged at INFO. The route itself is granted.
+	 */
+	fun withholdProceed(
+		semaphore: DynamicRailSemaphore,
+		trainId: String
+	): Boolean {
+		if (semaphore in heldSemaphores) {
+			suppressedSemaphores += semaphore
+			logger.info {
+				"Signal ${semaphore.name} stays at STOP for '$trainId': it is the signal of a live hold; " +
+					"the route is set and the signal gets its aspect when the hold ends"
+			}
+			return true
+		}
+		if (semaphore !in emergencyStoppedSemaphores) return false
+		logger.info {
+			"Signal ${semaphore.name} stays at STOP for '$trainId': the emergency channel stopped it; only a " +
+				"dispatcher route set from it lifts that STOP"
+		}
+		return true
+	}
+
 	/**
 	 * Record that [semaphore] now shows a proceed aspect on [trainId]'s behalf, so
 	 * [resetClearedSemaphores] can return it to [Signal.STOP] when the route is released.
@@ -93,7 +172,7 @@ internal class ClearedSignalLedger {
 		trainId: String,
 		semaphore: DynamicRailSemaphore
 	) {
-		if (!semaphore.signal.isAllowing()) return
+		if (!semaphore.signal.isAllowing() || isProceedWithheld(semaphore)) return
 		clearedSemaphores.getOrPut(trainId) { mutableSetOf() }.add(semaphore)
 		semaphoreClearedFor[semaphore] = trainId
 	}
@@ -104,9 +183,13 @@ internal class ClearedSignalLedger {
 	 * [Signal.STOP] is always the fail-safe direction -- it authorises nothing -- so resetting
 	 * a semaphore the train no longer needs can only ever be over-restrictive. Semaphores since
 	 * re-cleared for another train are skipped (see [semaphoreClearedFor]).
+	 *
+	 * @return how many semaphores this call changed from a proceed aspect to [Signal.STOP] (Issue #1476:
+	 *   the signal half of [PathRelease.signalsReset])
 	 */
-	fun resetClearedSemaphores(trainId: String) {
-		val owned: Set<DynamicRailSemaphore> = clearedSemaphores.remove(trainId) ?: return
+	fun resetClearedSemaphores(trainId: String): Int {
+		val owned: Set<DynamicRailSemaphore> = clearedSemaphores.remove(trainId) ?: return 0
+		var stopped = 0
 		owned.forEach { semaphore ->
 			if (semaphoreClearedFor[semaphore] != trainId) {
 				logger.debug {
@@ -116,6 +199,7 @@ internal class ClearedSignalLedger {
 				return@forEach
 			}
 			semaphoreClearedFor.remove(semaphore)
+			val wasAllowing = semaphore.signal.isAllowing()
 			try {
 				semaphore.signal = Signal.STOP
 			} catch (e: Exception) {
@@ -123,10 +207,12 @@ internal class ClearedSignalLedger {
 					"resetClearedSemaphores: Failed to reset semaphore ${semaphore.name} for '$trainId'"
 				}
 			}
+			if (wasAllowing && !semaphore.signal.isAllowing()) stopped++
 		}
 		logger.debug {
 			"resetClearedSemaphores: Returned ${owned.size} semaphore(s) to STOP for '$trainId'"
 		}
+		return stopped
 	}
 
 	/**
@@ -143,14 +229,17 @@ internal class ClearedSignalLedger {
 	 *
 	 * Same ownership semantics as [resetClearedSemaphores]: a semaphore since re-cleared for another
 	 * train is skipped (see [semaphoreClearedFor]).
+	 *
+	 * @return how many semaphores this call changed from a proceed aspect to [Signal.STOP] (Issue #1476)
 	 */
 	fun resetSemaphoreSet(
 		trainId: String,
 		toReset: Set<DynamicRailSemaphore>
-	) {
-		if (toReset.isEmpty()) return
-		val owned = clearedSemaphores[trainId] ?: return
+	): Int {
+		if (toReset.isEmpty()) return 0
+		val owned = clearedSemaphores[trainId] ?: return 0
 		var resetCount = 0
+		var stopped = 0
 		toReset.forEach { semaphore ->
 			// Forget this semaphore in the CALLER's ledger entry regardless of which branch
 			// runs below -- ownership having moved on means trainId doesn't hold it any more
@@ -165,6 +254,7 @@ internal class ClearedSignalLedger {
 				return@forEach
 			}
 			semaphoreClearedFor.remove(semaphore)
+			val wasAllowing = semaphore.signal.isAllowing()
 			try {
 				semaphore.signal = Signal.STOP
 				resetCount++
@@ -173,11 +263,13 @@ internal class ClearedSignalLedger {
 					"resetSemaphoreSet: Failed to reset semaphore ${semaphore.name} for '$trainId'"
 				}
 			}
+			if (wasAllowing && !semaphore.signal.isAllowing()) stopped++
 		}
 		if (owned.isEmpty()) clearedSemaphores.remove(trainId)
 		logger.debug {
 			"resetSemaphoreSet: Returned $resetCount of ${toReset.size} semaphore(s) to STOP for '$trainId'"
 		}
+		return stopped
 	}
 
 	/**
@@ -259,6 +351,13 @@ internal class ClearedSignalLedger {
 	}
 
 	/**
+	 * The train [semaphore] is recorded as cleared for, while it shows an allowing aspect; `null` at STOP
+	 * or when nothing recorded it (Issue #1469, `PathReservationService.signalClearedFor`).
+	 */
+	fun clearedFor(semaphore: DynamicRailSemaphore): String? =
+		if (semaphore.signal.isAllowing()) semaphoreClearedFor[semaphore] else null
+
+	/**
 	 * `clearedSemaphores[trainId]`, defaulting to an empty set. Extracted so every snapshot call site in
 	 * [CandidateCommitter] and [DefaultPathReservationService] stays branch-free (a bare elvis `?:` at the call
 	 * site would otherwise count against that method's own cyclomatic complexity).
@@ -323,13 +422,14 @@ internal class ClearedSignalLedger {
 	 * route-position validation of its own, so a caller outside that scope is responsible for the
 	 * risk described there.
 	 *
+	 * @return how many semaphores this call changed from a proceed aspect to [Signal.STOP] (Issue #1476)
 	 * @since Issue #893 (phase alpha, task A3)
 	 */
 	fun resetSemaphoresForReleasedBlocks(
 		trainId: String,
 		blocks: Collection<DynamicTrackBlock>
-	) {
-		if (blocks.isEmpty()) return
+	): Int {
+		if (blocks.isEmpty()) return 0
 		val candidates = mutableSetOf<DynamicRailSemaphore>()
 		blocks.forEach { block ->
 			block.ends().forEach { end ->
@@ -345,6 +445,6 @@ internal class ClearedSignalLedger {
 				else -> Unit
 			}
 		}
-		resetSemaphoreSet(trainId, candidates)
+		return resetSemaphoreSet(trainId, candidates)
 	}
 }

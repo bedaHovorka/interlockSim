@@ -9,8 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.FailureReason
-import cz.vutbr.fit.interlockSim.dispatcher.agents.RunOutcome
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -184,12 +182,6 @@ class MeasuringPlanAdapter(
 	 * simulation has stopped (for any reason: natural completion or manual stop) and want
 	 * a guaranteed final data point, even if the run ended between periodic checkpoints.
 	 *
-	 * When [runOutcome] is [RunOutcome.Failed] (e.g. [FailureReason.LLM_ABANDONED]), a
-	 * prominent WARN-level line is emitted **before** the INFO summary so that the failure
-	 * is unmissable in the log — a run that silently degrades to rule-based and reports
-	 * success is the exact failure mode the terminal fallback guard was introduced to prevent
-	 * (SP2c.8, Issue #831).
-	 *
 	 * Safe to call with zero cycles recorded — [PlannerMetricsSnapshot.ollamaSuccessRate]
 	 * is `0.0` in that case. Read-only: does not mutate any counters, so it is safe to
 	 * call more than once (e.g. defensively from multiple call sites).
@@ -208,26 +200,13 @@ class MeasuringPlanAdapter(
 	 * and are never reset — if a context were ever reused for more than one run, this would
 	 * report the combined total, not just the most recent run.
 	 *
-	 * @param runOutcome The terminal outcome of the run. Defaults to [RunOutcome.Running]
-	 *   (i.e. normal completion or run stopped without an LLM failure). When
-	 *   [RunOutcome.Failed] with reason [FailureReason.LLM_ABANDONED], a WARN-level failure
-	 *   banner is logged before the INFO metrics summary.
-	 * @param failedAtTick The tick number at which the terminal fallback guard engaged.
-	 *   Only used (and should be non-null) when [runOutcome] is [RunOutcome.Failed].
+	 * Issue #1620 removed its `runOutcome`/`failedAtTick` parameters and their WARN failure banner (SP2c.8,
+	 * Issue #831) with the `DispatchTickLoop` family: only the family's terminal fallback guard ever passed a
+	 * failed outcome, and every production caller used the defaults.
 	 *
 	 * @since 2026-07-29 (final metrics log on simulation stop); extended SP2c.8 Issue #831
 	 */
-	fun logFinalSummary(
-		runOutcome: RunOutcome = RunOutcome.Running,
-		failedAtTick: Long? = null
-	) {
-		val outcome = runOutcome
-		if (outcome is RunOutcome.Failed) {
-			val tickStr = if (failedAtTick != null) "at tick $failedAtTick" else "(tick unknown)"
-			logger.warn {
-				"*** [MeasuringPlanAdapter] FAILED (${outcome.reason.name}) $tickStr ***"
-			}
-		}
+	fun logFinalSummary() {
 		logger.info { formatSummaryLine("final summary", getMetricsSnapshot()) }
 		// Issue #1058 review round: the metrics above cannot show that the breaker skipped the
 		// LLM for most of the run (skips are scored as ordinary fallback cycles) — the breaker's

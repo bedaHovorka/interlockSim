@@ -22,8 +22,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * The LLM calls `no_op` when it has examined the current state and determined that no
  * dispatch action is needed this cycle. Emitting [DispatchAction.NoOp] via the [sinkHolder]
- * lets [DispatchTickLoop] distinguish "the LLM decided to do nothing" from "the LLM produced
- * no output at all" (which would indicate a tool-calling failure, not a deliberate no-op).
+ * records "the LLM decided to do nothing" apart from "the LLM produced no output at all" (which would
+ * indicate a tool-calling failure, not a deliberate no-op); the sink maps it to no decision, so nothing is
+ * posted to the hand-off.
  *
  * The optional `reason` parameter is logged at DEBUG but not acted on — it exists so the LLM
  * can explain its reasoning in a structured way without the explanation being treated as output.
@@ -61,6 +62,10 @@ class NoOpTool(
 		args["reason"]?.toString()?.takeIf { it.isNotBlank() }?.let { reason ->
 			logger.debug { "no_op: $reason" }
 		}
+		// A `no_op` a cut reply carried is part of that reply's payload (Issue #1342): refused with
+		// the other actuator tools through the shared gate, so the cycle records the cut ending
+		// instead of an emission classification.
+		cutReplyToolRefusal()?.let { return it }
 		sinkHolder.emit(DispatchAction.NoOp)
 		return ToolResult.Success("emitted no_op")
 	}

@@ -1,0 +1,468 @@
+/* Brno University of Technology
+ * Faculty of Information Technology
+ *
+ * BSc Thesis  2006/2007
+ *
+ * Railway Interlocking Simulator - Test Suite
+ *
+ * Bedrich Hovorka
+ */
+package cz.vutbr.fit.interlockSim.dispatcher.acceptance
+
+import assertk.assertFailure
+import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.doesNotContain
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotNull
+import assertk.assertions.isTrue
+import assertk.assertions.messageContains
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/**
+ * The CI self-check of the acceptance harness (Issue #1631): the whole harness runs against scripted models and a
+ * MockWebServer Ollama, so CI proves the judge without Ollama. One run passes every item, one fails every item, a
+ * transport-failing model voids its sets, a failed machine-state check stops the run before the first trial, and a
+ * restarted run resumes by trial id.
+ */
+@DisplayName("#1631 — the acceptance harness judges scripted models without Ollama")
+class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
+	@TempDir
+	lateinit var out: File
+
+	private val ollama: MockWebServer = ScriptedAcceptance.ollama()
+	private val endpoint: String = ollama.url("/").toString().trimEnd('/')
+
+	@AfterEach
+	fun stopOllama() = ollama.shutdown()
+
+	private fun runFile(
+		toolModes: List<ToolMode> = listOf(ToolMode.INLINED_TOOL_CALLS, ToolMode.JSON_PLAN),
+		corpora: List<String> = listOf(TrialNetwork.CERVENY_UJEZD.example),
+		items: ItemPlan = ItemPlan(CellScope.ALL, CellScope.ALL, CellScope.ALL, CellScope.ALL, CellScope.ALL)
+	) = AcceptanceRunFile(
+		profiles = listOf(PROFILE),
+		toolModes = toolModes,
+		baseToolMode = ToolMode.INLINED_TOOL_CALLS,
+		corpora = corpora,
+		tools = listOf("set_route", "approve_train"),
+		items = items,
+		trialsPerTool = 1,
+		l3Cycles = 1,
+		samplingSeeds = listOf(SAMPLING_SEED)
+	)
+
+	private fun harness(
+		run: AcceptanceRunFile,
+		model: (DispatcherModelProfile) -> AttemptModel,
+		commands: CommandRunner = ScriptedAcceptance.Commands(),
+		sweep: WiredRunner = ScriptedAcceptance.Sweep(),
+		waitBoundSeconds: Long = WAIT_BOUND_SECONDS,
+		provenance: Provenance = Provenance("commit-under-test", "jar-sha256-under-test")
+	) = ModelAcceptanceHarness(
+		run = run,
+		outRoot = out,
+		endpoint = endpoint,
+		provenance = provenance,
+		wiredRunner = sweep,
+		commands = commands,
+		model = model,
+		track = { it.tracked() },
+		waitBoundSeconds = { waitBoundSeconds }
+	)
+
+	private fun verdicts(result: AcceptanceResult): Map<String, Set<Verdict>> =
+		result.passLines.groupBy { it.item }.mapValues { (_, lines) -> lines.map { it.verdict }.toSet() }
+
+	@Test
+	fun `a good model passes every item in both tool modes and the result file holds every line`() {
+		val good = ScriptedAcceptance.GoodModel()
+
+		val result = harness(runFile(), { good }).runAll().single()
+
+		assertThat(verdicts(result)).isEqualTo(
+			listOf("1", "L1", "L2", "L3", "6", "7", "8").associateWith {
+				setOf(Verdict.PASS)
+			}
+		)
+		assertThat(
+			result.passLines
+				.filter { it.item == "L1" }
+				.map { it.cell to it.tool }
+				.toSet()
+		).isEqualTo(
+			setOf("$PROFILE/INLINED_TOOL_CALLS", "$PROFILE/JSON_PLAN")
+				.flatMap { c ->
+					listOf(
+						c to "set_route",
+						c to "approve_train"
+					)
+				}.toSet()
+		)
+		assertThat(result.provenance.jarSha256).isEqualTo("jar-sha256-under-test")
+		assertThat(result.profile.id).isEqualTo(PROFILE)
+		assertThat(result.voidSets).isEmpty()
+		assertThat(result.runFile.samplingSeeds).isEqualTo(listOf(SAMPLING_SEED))
+		assertThat(
+			result.transport
+				.single { it.cell == "$PROFILE/JSON_PLAN" }
+				.thinkKeptWithFormat
+				.orEmpty()
+		).contains("kept")
+		val md = out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_MD).readText()
+		assertThat(md).contains("ollama ps")
+		assertThat(md).contains("nvidia-smi")
+		assertThat(out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_JSON).exists()).isTrue()
+	}
+
+	@Test
+	fun `the harness sets no sampling value of its own - every request carries the profile's temperature and seed`() {
+		val good = ScriptedAcceptance.GoodModel()
+		val run = runFile(items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE))
+
+		harness(run, { good }).apply {
+			preflight()
+			trials(TrialItem.L1)
+		}
+
+		assertThat(good.requests).isNotEmpty()
+		good.requests.forEach { body ->
+			val options =
+				Json
+					.parseToJsonElement(body)
+					.jsonObject["options"]
+					?.jsonObject
+					.orEmpty()
+			assertThat(options["temperature"]?.jsonPrimitive?.content, name = "temperature").isEqualTo("1.0")
+			assertThat(options.keys, name = "sampling keys").doesNotContain("top_p")
+			assertThat(options.keys, name = "sampling keys").doesNotContain("top_k")
+			if ("\"format\"" in body) {
+				assertThat(options["seed"]?.jsonPrimitive?.content, name = "JSON-plan seed").isEqualTo(SAMPLING_SEED.toString())
+			}
+		}
+	}
+
+	@Test
+	fun `a bad model fails every trial item and items 6 to 8`() {
+		val result =
+			harness(runFile(), {
+				ScriptedAcceptance.BadModel()
+			}, sweep = ScriptedAcceptance.Sweep(2, null)).runAll().single()
+
+		val v = verdicts(result)
+		assertThat(v.getValue("1")).isEqualTo(setOf(Verdict.PASS))
+		listOf("L1", "L2", "L3", "6", "7", "8").forEach {
+			assertThat(v.getValue(it), name = "item $it").isEqualTo(setOf(Verdict.FAIL))
+		}
+		val leaked = result.passLines.filter { it.item == "L1" && it.cell.endsWith("INLINED_TOOL_CALLS") }
+		assertThat(leaked.all { "0 leaked" !in it.figure }, name = "leaks counted: $leaked").isTrue()
+	}
+
+	@Test
+	fun `a JSON plan of three no_op actions with an object reason fails L1 and L3 - the production parser refuses it`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.JSON_PLAN),
+				items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.ALL, CellScope.NONE, CellScope.NONE)
+			).copy(baseToolMode = ToolMode.JSON_PLAN)
+
+		val result = harness(run, { ScriptedAcceptance.ObjectReasonPlanModel() }).runAll().single()
+
+		val v = verdicts(result)
+		assertThat(v.getValue("L1"), name = "L1").isEqualTo(setOf(Verdict.FAIL))
+		assertThat(v.getValue("L3"), name = "L3").isEqualTo(setOf(Verdict.FAIL))
+		val outcomes = TrialLedger(out.resolve(PROFILE)).outcomes()
+		assertThat(outcomes.map { it.answerParsed }.toSet(), name = "answer parsed").isEqualTo(setOf(false))
+		assertThat(outcomes.flatMap { it.calls }, name = "calls of an unparseable answer").isEmpty()
+	}
+
+	@Test
+	fun `L3 fails a model that answers Done with no call`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				items = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.ALL, CellScope.NONE, CellScope.NONE)
+			)
+
+		val result = harness(run, { ScriptedAcceptance.DoneModel() }).runAll().single()
+
+		assertThat(verdicts(result).getValue("L3")).isEqualTo(setOf(Verdict.FAIL))
+	}
+
+	@Test
+	fun `a model that fails in the transport is rerun twice and its sets are void`() {
+		val failing = ScriptedAcceptance.TransportFailingModel()
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE)
+			)
+
+		val result = harness(run, { failing }).runAll().single()
+
+		assertThat(
+			result.passLines
+				.filter { it.item == "L1" }
+				.map { it.verdict }
+				.toSet()
+		).isEqualTo(setOf(Verdict.VOID))
+		assertThat(result.voidSets.map { it.reruns }.toSet()).isEqualTo(setOf(AcceptanceRules.MAX_RERUNS + 1))
+	}
+
+	@Test
+	fun `an HTTP 500 after a model answer keeps the trial and counts no rerun`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE)
+			)
+
+		val result = harness(run, { ScriptedAcceptance.FailsAfterOutputModel() }).runAll().single()
+
+		val ledger = TrialLedger(out.resolve(PROFILE))
+		assertThat(ledger.infra(), name = "reruns").isEmpty()
+		assertThat(result.voidSets).isEmpty()
+		val outcomes = ledger.outcomes()
+		assertThat(outcomes.size, name = "kept trials").isEqualTo(run.tools.size)
+		assertThat(outcomes.map { it.failureAfterOutput }.toSet(), name = "noted").isEqualTo(setOf("HTTP 500 on /api/chat"))
+	}
+
+	@Test
+	fun `a perf run that crashes after model output is kept with its failure and item 7 is not a pass`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				items = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.ALL, CellScope.NONE)
+			)
+
+		val result =
+			harness(run, { ScriptedAcceptance.StallsAfterOutputModel(STALL_AFTER) }, waitBoundSeconds = 1L).runAll().single()
+
+		val item7 = result.passLines.single { it.item == "7" }
+		assertThat(item7.verdict, name = item7.figure).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(item7.figure).contains("run failed at cycle")
+		assertThat(TrialLedger(out.resolve(PROFILE)).infra(), name = "reruns").isEmpty()
+		val perf =
+			Json.decodeFromString(
+				PerfRun.serializer(),
+				out
+					.resolve(PROFILE)
+					.resolve(ToolMode.INLINED_TOOL_CALLS.name)
+					.resolve(ModelAcceptanceHarness.PERF_FILE)
+					.readText()
+			)
+		assertThat(perf.failure, name = "recorded failure").isNotNull()
+		assertThat(perf.reachedCycles < perf.plannedCycles, name = "reached ${perf.reachedCycles} < planned").isTrue()
+	}
+
+	@Test
+	fun `a failed machine-state check stops the run before the first trial`() {
+		val good = ScriptedAcceptance.GoodModel()
+		val harness = harness(runFile(), { good }, commands = ScriptedAcceptance.Commands(ScriptedAcceptance.PS_TWO_MODELS))
+
+		assertFailure { harness.preflight() }.isInstanceOf<AcceptancePreflightFailedException>().messageContains("ollama ps")
+		assertFailure { harness.trials(TrialItem.L1) }.isInstanceOf<AcceptancePreflightFailedException>()
+		assertThat(good.requests).isEmpty()
+		assertThat(TrialLedger(out.resolve(PROFILE)).outcomes()).isEmpty()
+	}
+
+	@Test
+	fun `a Modelfile whose num_predict differs from the profile fails the preflight and prints the measured value`() {
+		val other = ScriptedAcceptance.ollama(numPredict = 4096)
+		try {
+			val harness =
+				ModelAcceptanceHarness(
+					run = runFile(),
+					outRoot = out,
+					endpoint = other.url("/").toString().trimEnd('/'),
+					provenance = Provenance("commit-under-test", "jar-sha256-under-test"),
+					wiredRunner = ScriptedAcceptance.Sweep(),
+					commands = ScriptedAcceptance.Commands(),
+					model = { ScriptedAcceptance.GoodModel() },
+					track = { it.tracked() }
+				)
+
+			assertFailure { harness.preflight() }.isInstanceOf<AcceptancePreflightFailedException>().messageContains("Modelfile")
+			val report =
+				Json.decodeFromString(
+					PreflightReport.serializer(),
+					out.resolve(PROFILE).resolve("preflight.json").readText()
+				)
+			assertThat(report.lines.single { it.check.startsWith("Modelfile") }.output).contains("num_predict 4096")
+		} finally {
+			other.shutdown()
+		}
+	}
+
+	@Test
+	fun `the prewarm loads the model with the profile's num_ctx`() {
+		harness(runFile(), { ScriptedAcceptance.GoodModel() }).preflight()
+
+		val bodies =
+			List(ollama.requestCount) {
+				ollama.takeRequest()
+			}.filter { it.path == "/api/generate" }.map { it.body.readUtf8() }
+		val profile = checkNotNull(DispatcherModelProfiles.shipped.byId(PROFILE))
+		assertThat(bodies.single()).contains("\"num_ctx\":${profile.numCtx}")
+	}
+
+	@Test
+	fun `a restarted run resumes by trial id and asks the model nothing twice`() {
+		val run = runFile(items = ItemPlan(CellScope.BASE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE))
+		val first = ScriptedAcceptance.GoodModel()
+		harness(run, { first }).apply {
+			preflight()
+			trials(TrialItem.L1)
+		}
+		val again = ScriptedAcceptance.GoodModel()
+
+		harness(run, { again }).trials(TrialItem.L1)
+
+		assertThat(first.requests).isNotEmpty()
+		assertThat(again.requests).isEmpty()
+		assertThat(TrialLedger(out.resolve(PROFILE)).outcomes().size).isEqualTo(2)
+	}
+
+	@Test
+	fun `a resumed run with a changed seed list is refused`() {
+		harness(runFile(), { ScriptedAcceptance.GoodModel() })
+
+		assertFailure { harness(runFile().copy(samplingSeeds = listOf(7L)), { ScriptedAcceptance.GoodModel() }) }
+			.messageContains("seed list")
+	}
+
+	@Test
+	fun `the wired run total counts the sampling seeds of a JSON_PLAN cell as aiSweep expands them`() {
+		// One inlined cell (3 runs) and one JSON_PLAN cell over two sampling seeds (6 runs), one traffic seed.
+		val plan = RunPlan.of(runFile().copy(samplingSeeds = listOf(SAMPLING_SEED, SAMPLING_SEED + 1)))
+
+		assertThat(plan.wiredRuns).isEqualTo(AcceptanceRules.WIRED_RUNS + 2 * AcceptanceRules.WIRED_RUNS)
+	}
+
+	@Test
+	fun `the first request of each cell and item is kept and named in the transport line`() {
+		val result = harness(runFile(), { ScriptedAcceptance.GoodModel() }).runAll().single()
+
+		result.transport.forEach { line ->
+			assertThat(line.firstRequestFiles.size, name = "${line.cell} files ${line.firstRequestFiles}").isEqualTo(4)
+			line.firstRequestFiles.forEach {
+				assertThat(out.resolve(PROFILE).resolve(it).readText(), name = it).contains("\"messages\"")
+			}
+		}
+		val jsonPlan =
+			result.transport
+				.single { it.cell.endsWith("JSON_PLAN") }
+				.firstRequestFiles
+				.first()
+		assertThat(out.resolve(PROFILE).resolve(jsonPlan).readText()).contains("\"format\"")
+	}
+
+	@Test
+	fun `a resumed run with another jar or another measured model is refused`() {
+		harness(runFile(), { ScriptedAcceptance.GoodModel() }).preflight()
+
+		assertFailure { harness(runFile(), { ScriptedAcceptance.GoodModel() }, provenance = Provenance("c", "other-jar")) }
+			.messageContains("-PacceptanceOut")
+		val otherDigest =
+			harness(runFile(), { ScriptedAcceptance.GoodModel() }, ScriptedAcceptance.Commands(digest = "fedcba987654"))
+		assertFailure { otherDigest.preflight() }.messageContains("-PacceptanceOut")
+	}
+
+	@Test
+	fun `a wired run that aborts with no model output is rerun - the rest resume and the exit codes are recorded`() {
+		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly)
+
+		val result =
+			harness(run, {
+				ScriptedAcceptance.GoodModel()
+			}, sweep = ScriptedAcceptance.CrashingSweep(1, runs = 1)).runAll().single()
+
+		assertThat(verdicts(result).getValue("8")).isEqualTo(setOf(Verdict.PASS))
+		assertThat(TrialLedger(out.resolve(PROFILE)).infra().size, name = "reruns").isEqualTo(1)
+		assertThat(result.wiredExits.values.single(), name = "exit codes").isEqualTo(listOf(0, 0))
+		assertThat(
+			result.wired.values
+				.single()
+				.map { it.endCause }
+				.toSet()
+		).isEqualTo(setOf("NATURAL_COMPLETION"))
+	}
+
+	@Test
+	fun `a wired set that needs more than 2 reruns is void`() {
+		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly).copy(wiredRepeat = 1)
+
+		val result =
+			harness(run, {
+				ScriptedAcceptance.GoodModel()
+			}, sweep = ScriptedAcceptance.CrashingSweep(9)).runAll().single()
+
+		assertThat(verdicts(result).getValue("8")).isEqualTo(setOf(Verdict.VOID))
+		assertThat(result.voidSets.single().reruns).isEqualTo(AcceptanceRules.MAX_RERUNS + 1)
+		assertThat(
+			result.wiredExits.values
+				.single()
+				.size,
+			name = "aiSweep invocations"
+		).isEqualTo(AcceptanceRules.MAX_RERUNS + 1)
+	}
+
+	@Test
+	fun `the Praha corpus runs through the harness without a live model`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				corpora = listOf(TrialNetwork.PRAHA_LOW_TRAFFIC.example),
+				items = ItemPlan(CellScope.BASE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE)
+			)
+
+		val result = harness(run, { ScriptedAcceptance.GoodModel() }).runAll().single()
+
+		val l1 = result.passLines.filter { it.item == "L1" }
+		assertThat(l1.map { it.corpus }.toSet()).isEqualTo(setOf(TrialNetwork.PRAHA_LOW_TRAFFIC.example))
+		assertThat(l1.map { it.verdict }.toSet()).isEqualTo(setOf(Verdict.PASS))
+	}
+
+	@Test
+	fun `the run plan counts the planned calls and has a wall estimate from the profile's p95`() {
+		val plan = RunPlan.of(runFile())
+
+		// ThinkingCap: expected p95 36 s; a tool-calling cycle makes at most 2 x maxAgentIterations calls (one adapter
+		// retry), a JSON-plan cycle 2 x 1.
+		val profile = checkNotNull(DispatcherModelProfiles.shipped.byId(PROFILE))
+		assertThat(plan.estimatedWallSeconds).isEqualTo(36L * plan.plannedCycles)
+		assertThat(plan.render()).contains("${plan.plannedCalls} calls")
+		val tool = plan.lines.first { it.cell.endsWith("INLINED_TOOL_CALLS") }
+		val jsonPlan = plan.lines.first { it.cell.endsWith("JSON_PLAN") }
+		assertThat(tool.calls).isEqualTo(tool.cycles * 2 * profile.maxAgentIterations)
+		assertThat(jsonPlan.calls).isEqualTo(jsonPlan.cycles * 2)
+		assertThat(plan.wiredRuns).isEqualTo(2 * AcceptanceRules.WIRED_RUNS)
+		assertThat(out.resolve(ModelAcceptanceHarness.PLAN_FILE).exists()).isFalse()
+	}
+
+	private val wiredOnly = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.ALL)
+
+	private companion object {
+		const val PROFILE = "thinkingcap-qwen-dispatcher"
+		const val SAMPLING_SEED = 11L
+		const val STALL_AFTER = 10
+		const val WAIT_BOUND_SECONDS = 30L
+	}
+}

@@ -24,6 +24,8 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.agents.Affordance
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CompactTextRenderer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.RenderContext
@@ -33,7 +35,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -78,18 +80,19 @@ class AppliedOutcomeChannelSp2c17Test {
 
 	/**
 	 * Creates a fully-wired [DispatchDecisionApplier] with the test [correlationMap]
-	 * and [outcomeSink] connected, paired with a [ActuatorCommandQueue] that is also
+	 * and [outcomeSink] connected, paired with a [DirectDecisionHandOff] that is also
 	 * wired to [correlationMap].
 	 */
-	private fun makeWiredApplier(): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+	private fun makeWiredApplier(): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff(correlationMap)
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
 				onApproveTrain = { },
 				correlationMap = correlationMap,
-				outcomeSink = outcomeSink
+				outcomeSink = outcomeSink,
+				routeTable = RouteTable.EMPTY
 			)
 		return queue to applier
 	}
@@ -112,7 +115,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -140,7 +143,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// Simulate the projector draining outcomes for the next tick
@@ -167,7 +170,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -187,7 +190,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-091", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-091", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -203,17 +206,18 @@ class AppliedOutcomeChannelSp2c17Test {
 		@DisplayName("approve_train outcome renders as ADMITTED")
 		fun approveTrain_renderedAsAdmitted() {
 			val admittedTrains = mutableListOf<String>()
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = { admittedTrains.add(it) },
 					correlationMap = correlationMap,
-					outcomeSink = outcomeSink
+					outcomeSink = outcomeSink,
+					routeTable = RouteTable.EMPTY
 				)
 			correlationMap.newCycle()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-102")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-102")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -236,11 +240,11 @@ class AppliedOutcomeChannelSp2c17Test {
 			val (queue, applier) = makeWiredApplier()
 
 			correlationMap.newCycle() // cycle 1
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			correlationMap.newCycle() // cycle 2
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -266,7 +270,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(correlationMap.unattributedApplies).isEqualTo(0L)
@@ -281,18 +285,19 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			// Applier with a FRESH correlationMap that has NO registered decisions
 			val emptyCorrelationMap = CommandCorrelationMap()
-			val queue = ActuatorCommandQueue() // NOT wired to correlationMap, so nothing is registered
+			val queue = DirectDecisionHandOff() // NOT wired to correlationMap, so nothing is registered
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = { },
 					correlationMap = emptyCorrelationMap,
-					outcomeSink = outcomeSink
+					outcomeSink = outcomeSink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			// Post directly to the queue (bypasses correlationMap.register)
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// correlate() returns null → unattributedApplies increments
@@ -308,7 +313,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "XYZ")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "XYZ")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -330,7 +335,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "XYZ")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "XYZ")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -355,7 +360,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.ReleaseRoute("T-087")))
+			queue.postAll(listOf(HighLevelCommand.CancelTrainRoutes("T-087")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -376,9 +381,8 @@ class AppliedOutcomeChannelSp2c17Test {
 			every { networkActuator.releaseRouteDetailed("T-087") } returns RouteRelease(true, listOf("k1"))
 
 			// The deferred log is INFO, and the test config keeps the root logger at WARN: raise the
-			// level and capture the output for the duration of the test. Since Issue #960 the applier
-			// logs through the shared core helper applyToolDrivenToActuator, so the line comes from
-			// that file's logger.
+			// level and capture the output for the duration of the test. The applier logs the release
+			// through the shared core helper logRouteRelease, so the line comes from that file's logger.
 			val toolDrivenLogger = LoggerFactory.getLogger(TOOL_DRIVEN_LOGGER) as Logger
 			val appender = ListAppender<ILoggingEvent>().also { it.start() }
 			// Restore this saved level, not a fixed one: a fixed level leaks into later test classes.
@@ -388,7 +392,7 @@ class AppliedOutcomeChannelSp2c17Test {
 			try {
 				correlationMap.newCycle()
 				val (queue, applier) = makeWiredApplier()
-				queue.postAll(listOf(DispatchDecision.ReleaseRoute("T-087")))
+				queue.postAll(listOf(HighLevelCommand.CancelTrainRoutes("T-087")), ActionAuthor.LLM)
 				applier.onControlStep()
 
 				val outcomes = outcomeSink.drainSince(0L)
@@ -415,7 +419,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.ReleaseRoute("T-087")))
+			queue.postAll(listOf(HighLevelCommand.CancelTrainRoutes("T-087")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -440,7 +444,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.ReleaseRoute("T-087")))
+			queue.postAll(listOf(HighLevelCommand.CancelTrainRoutes("T-087")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -546,7 +550,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -568,7 +572,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -609,7 +613,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "doA1", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "doA1", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcomes = outcomeSink.drainSince(0L)
@@ -633,7 +637,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			correlationMap.newCycle()
 			val (queue, applier) = makeWiredApplier()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "doA1", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "doA1", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			val outcome = outcomeSink.drainSince(0L).single() as AppliedOutcome.Reserved
@@ -706,8 +710,8 @@ class AppliedOutcomeChannelSp2c17Test {
 		)
 		fun correlateEvictsOnRead() {
 			val map = CommandCorrelationMap()
-			val decision = DispatchDecision.RequestRoute("T-1", "zA", "InOut-B")
-			map.register(listOf(decision))
+			val decision = HighLevelCommand.RequestRoute("T-1", "zA", "InOut-B")
+			map.register(listOf(decision), ActionAuthor.LLM)
 
 			val first = map.correlate(decision)
 			assertThat(first).isNotNull()
@@ -722,9 +726,9 @@ class AppliedOutcomeChannelSp2c17Test {
 		@DisplayName("size() reflects registered entries and decreases as they are correlated")
 		fun sizeTracksRegisteredEntries() {
 			val map = CommandCorrelationMap()
-			val d1 = DispatchDecision.RequestRoute("T-1", "zA", "InOut-B")
-			val d2 = DispatchDecision.ReleaseRoute("T-2")
-			map.register(listOf(d1, d2))
+			val d1 = HighLevelCommand.RequestRoute("T-1", "zA", "InOut-B")
+			val d2 = HighLevelCommand.CancelTrainRoutes("T-2")
+			map.register(listOf(d1, d2), ActionAuthor.LLM)
 			assertThat(map.size()).isEqualTo(2)
 
 			map.correlate(d1)
@@ -745,7 +749,7 @@ class AppliedOutcomeChannelSp2c17Test {
 			} returns RouteRequestResult.Reserved("T-087", blocksCount = 1)
 
 			val manualState = DispatcherModeState(defaultMode = DispatcherMode.MANUAL)
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -753,11 +757,12 @@ class AppliedOutcomeChannelSp2c17Test {
 					onApproveTrain = { },
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
-					modeState = manualState
+					modeState = manualState,
+					routeTable = RouteTable.EMPTY
 				)
 
 			correlationMap.newCycle()
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T-087", "zA", "InOut-B")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T-087", "zA", "InOut-B")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// The actuator must not have fired under MANUAL ...

@@ -14,6 +14,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
 
 /**
  * Pure, pre-execution validator for [DispatchAction] values (SP2c.3, Issue #826).
@@ -24,9 +28,9 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  * `RequestRouteTool`'s tool-local [RejectionCode] checks and
  * [DispatchDecisionApplier][cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]'s
  * `ApplyFailureCode` checks at apply time, not via this class. This class is exercised by its own
- * unit test suite and by the P10 determinism gate (`RuleBasedDispatcherDeterminismRunner`) and the
- * `PausedClockSpikeHarness` / `HeadlessPacingFeasibilityTest` timing harnesses via
- * [DispatchTickLoop], and is kept as the reference loop's own legality table. No test executes
+ * unit test suite. It was the legality table of the Goal 10 reference loop (`DispatchTickLoop`), which
+ * Issue #1620 removed together with the P10 gate runner and the paused-clock harnesses that drove it; the
+ * tools, the applier and `ExampleRegistry` still use it. No test executes
  * this table against the production layers named above; `RejectionCodeExhaustivenessTest` locks
  * only 1:1 enum-name coverage between [RejectionCode] and this class, so parity between the
  * tool-local and apply-time checks is not guaranteed by this class's existence.
@@ -37,14 +41,14 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  *   of their arguments. Calling [validate] 1 000× on the same inputs always returns
  *   structurally equal [ValidationVerdict] values.
  * - **No simulation state**: this class holds no reference to
- *   [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort], [ActuatorCommandQueue], or any
+ *   [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort], a decision hand-off, or any
  *   other live simulation object. All information comes from the constructor-supplied static
  *   sets and the [DispatcherObservation] passed at call time.
  *
  * ## Defence-in-depth contract
  *
  * [ActionValidator] is the **outer** gate: it runs on the agent driver thread before any
- * [ActuatorCommandQueue.postAll] call. The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
+ * [DecisionPoster.postAll] call. The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
  * guard that was added in commit `e1e4b660` is the **inner** gate: it runs on the kDisco
  * simulation thread when `reservePath` is actually applied. Both gates check the same
  * reservation-conflict predicate for [DispatchAction.RequestRoute] (specifically
@@ -63,10 +67,12 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  *
  * ## Limitation of [RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION]
  *
- * This check is limited to HELD trains whose [cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView.signalAheadName]
- * is non-null. For RUNNING trains the block-to-endpoint mapping requires topology data not
- * present in the observation, so no origin check is performed. The `:core` interlocking layer
- * rejects routes whose origin does not connect to the train's current block regardless.
+ * The origin rule is [RouteRequestAdmission.legalOriginsOf], shared with `RequestRouteTool`
+ * (Issue #1414): a train standing at a signal must start there, and an approved train that has not
+ * entered yet must start at its timetable entry or at the signal its entry route reaches. A moving
+ * train gets no origin check: its signal ahead changes under the dispatcher's feet and a look-ahead
+ * extension starts at the held route's end. The `:core` interlocking layer rejects routes whose
+ * origin does not connect to the train's footprint regardless.
  *
  * @param validEndpointNames Exact set of InOut and Signal names this network recognises.
  *   Captured once at agent construction — topology is static and never changes during a run.
@@ -83,6 +89,11 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
  *   silently disabled.
  * @param maxActionsPerTick Maximum number of non-[DispatchAction.NoOp] valid actions allowed
  *   in one [validateBatch] call. Defaults to `3`.
+ * @param routeTable The frozen route table of the network (Issue #1471), read only for a queued
+ *   train's first offered entry route ([RouteTable.firstOfferedEntryRoute], Issue #1415). It has no
+ *   default (Issue #1588): [RouteTable.EMPTY] offers none, so with it a route from the train's entry InOut stays
+ *   [RejectionCode.TRAIN_NOT_ADMITTED] (fail closed); a route from any other origin is refused
+ *   [RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION] whatever the table holds (when `inOutNames` is set).
  *
  * @since Issue #826 (SP2c.3 — Goal 10)
  */
@@ -90,7 +101,8 @@ class ActionValidator(
 	private val validEndpointNames: Set<String>,
 	private val blockIds: Set<String>,
 	private val maxActionsPerTick: Int = DEFAULT_MAX_ACTIONS_PER_TICK,
-	private val inOutNames: Set<String> = emptySet()
+	private val inOutNames: Set<String> = emptySet(),
+	private val routeTable: RouteTable
 ) {
 	companion object {
 		/** Default per-tick action limit used when [maxActionsPerTick] is not specified. */
@@ -137,13 +149,13 @@ class ActionValidator(
 	 * [DispatchAction.NoOp]. The action-count limit applies only to individually-valid non-NoOp
 	 * actions.
 	 *
-	 * ## Production caller (SP2c.5)
+	 * ## Former loop caller (SP2c.5; removed by Issue #1620)
 	 *
-	 * [DispatchTickLoop][cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] does NOT call this
-	 * batch method: it validates each emitted action one at a time via [validate] and enforces the
+	 * The reference loop (`DispatchTickLoop`) did NOT call this
+	 * batch method: it validated each emitted action one at a time via [validate] and enforced the
 	 * per-tick cap with `take(maxActionsPerTick)` on the emission list. The optimistic intra-tick
-	 * projection (`applyOptimistically`) feeds each action's post-state into the next [validate]
-	 * call, so within-tick duplicates are caught by the single-action conflict rule rather than by
+	 * projection (`applyOptimistically`) fed each action's post-state into the next [validate]
+	 * call, so within-tick duplicates were caught by the single-action conflict rule rather than by
 	 * [RejectionCode.DUPLICATE_ACTION_THIS_TICK]. This batch method is therefore exercised by tests
 	 * and by any future caller that validates a pre-built action list in one shot; it is kept in sync
 	 * with [validate] so the two paths cannot drift.
@@ -308,9 +320,17 @@ class ActionValidator(
 			)
 		}
 
-		if ((trainInList != null && trainInList.phase == TrainPhase.QUEUED) ||
-			(trainInQueue != null && trainInList == null)
-		) {
+		val queuedPhase =
+			(trainInList != null && trainInList.phase == TrainPhase.QUEUED) ||
+				(trainInQueue != null && trainInList == null)
+		if (queuedPhase && trainInQueue != null) {
+			when (val answer = validateQueuedTrainEntryRoute(action, trainInQueue)) {
+				is QueuedEntryAnswer.Refused -> return answer.verdict
+				QueuedEntryAnswer.AdmitEntryRoute -> return null
+				QueuedEntryAnswer.NotApplicable -> Unit
+			}
+		}
+		if (queuedPhase) {
 			return rejected(
 				RejectionCode.TRAIN_NOT_ADMITTED,
 				"Train '${action.trainId}' has not been admitted yet (still queued)"
@@ -318,6 +338,76 @@ class ActionValidator(
 		}
 
 		return null
+	}
+
+	/** The answer of [validateQueuedTrainEntryRoute]. */
+	private sealed interface QueuedEntryAnswer {
+		/** The origin is not the entry InOut: refused with [verdict]. */
+		class Refused(
+			val verdict: ValidationVerdict.Rejected
+		) : QueuedEntryAnswer
+
+		/** The first offered entry route itself: admitted, the remaining checks apply. */
+		data object AdmitEntryRoute : QueuedEntryAnswer
+
+		/** Any other case: the caller keeps [RejectionCode.TRAIN_NOT_ADMITTED]. */
+		data object NotApplicable : QueuedEntryAnswer
+	}
+
+	/**
+	 * The origin rule for a train still in the admission queue (Issue #1415):
+	 * [RouteRequestAdmission.legalOriginsOf] over its entry InOut ([QueuedTrainView.entryInOutName]).
+	 *
+	 * - An origin other than the entry is refused [RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION]; the
+	 *   denial's alternatives carry the entry, and the text names the first offered route from it when
+	 *   the [routeTable] has one ([RouteTable.firstOfferedEntryRoute]).
+	 * - The first offered entry route itself (from the entry to that route's target) is admitted
+	 *   ([QueuedEntryAnswer.AdmitEntryRoute]): the remaining checks apply.
+	 * - Answers [QueuedEntryAnswer.NotApplicable] (the caller keeps [RejectionCode.TRAIN_NOT_ADMITTED])
+	 *   for any other target, when
+	 *   the table offers no route (fail closed), and when [inOutNames] is empty (the rule is inert).
+	 */
+	private fun validateQueuedTrainEntryRoute(
+		action: DispatchAction.RequestRoute,
+		queued: QueuedTrainView
+	): QueuedEntryAnswer {
+		val facts =
+			RouteRequestAdmission.OriginFacts(
+				queuedEntryInOutName = queued.entryInOutName,
+				isActive = false,
+				frontSectionName = null,
+				timetableOriginName = null,
+				signalAheadName = null,
+				velocity = 0.0
+			)
+		val rule = RouteRequestAdmission.legalOriginsOf(facts, inOutNames) ?: return QueuedEntryAnswer.NotApplicable
+		val firstOffered = routeTable.firstOfferedEntryRoute(queued.entryInOutName)
+		if (!rule.accepts(action.fromEndpointName)) {
+			val entry = rule.names.singleOrNull()
+			val entryRoute = firstOffered?.let { " with toEndpointName '${it.toName}' (its first offered route)" }.orEmpty()
+			val detail =
+				if (entry == null) {
+					"Train '${action.trainId}' has not entered the network yet and its entry InOut is unknown; " +
+						"no route can start at '${action.fromEndpointName}'"
+				} else {
+					"Train '${action.trainId}' has not entered the network yet; it waits at '$entry'. " +
+						"fromEndpointName must be '$entry'$entryRoute, got '${action.fromEndpointName}'"
+				}
+			return QueuedEntryAnswer.Refused(
+				ValidationVerdict.Rejected(
+					Denial.Plain(
+						code = RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION.denialCode,
+						detail = detail,
+						alternatives = rule.names.toList()
+					)
+				)
+			)
+		}
+		return if (firstOffered != null && action.toEndpointName == firstOffered.toName) {
+			QueuedEntryAnswer.AdmitEntryRoute
+		} else {
+			QueuedEntryAnswer.NotApplicable
+		}
 	}
 
 	private fun validateRequestRouteConflict(
@@ -364,9 +454,9 @@ class ActionValidator(
 		trainInList: TrainView?
 	): ValidationVerdict.Rejected? {
 		// Section-scoped requests (Issue #848 / #829) target an intermediate hop, not the train's
-		// final destination — RuleBasedEmissionStrategy's per-block-boundary ReservePath mapping is
-		// the production example. Only EndToEnd requests are checked against the declared
-		// destination.
+		// final destination — the `request_route` tool's Signal-target requests, and before Issue #1620 the
+		// per-block-boundary ReservePath mapping of `RuleBasedEmissionStrategy`. Only EndToEnd requests are
+		// checked against the declared destination.
 		if (action.scope == RouteScope.EndToEnd &&
 			trainInList != null &&
 			action.toEndpointName != trainInList.destinationInOutName
@@ -379,24 +469,56 @@ class ActionValidator(
 			)
 		}
 
-		if (trainInList != null &&
-			trainInList.phase == TrainPhase.HELD &&
-			trainInList.signalAheadName != null &&
-			action.fromEndpointName != trainInList.signalAheadName
-		) {
-			return rejected(
-				RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION,
-				"Train '${action.trainId}' is HELD at signal '${trainInList.signalAheadName}'; " +
-					"fromEndpointName must be '${trainInList.signalAheadName}', got '${action.fromEndpointName}'"
-			)
-		}
+		if (trainInList != null) validateRequestRouteOrigin(action, trainInList)?.let { return it }
 
 		return null
 	}
 
 	/**
+	 * The origin rule shared with `RequestRouteTool`: [RouteRequestAdmission.legalOriginsOf] over the
+	 * same facts the tool reads from the snapshot, here from the train's [TrainView] (Issue #1414).
+	 * A queued train given its first offered entry route does reach this check (with `isActive = true`
+	 * hardcoded below); that is harmless today because a queued [TrainView] has a null origin, front
+	 * and signal, so the rule is null. Otherwise the rule is one of the two active cases or none (a
+	 * moving train).
+	 */
+	private fun validateRequestRouteOrigin(
+		action: DispatchAction.RequestRoute,
+		train: TrainView
+	): ValidationVerdict.Rejected? {
+		val facts =
+			RouteRequestAdmission.OriginFacts(
+				queuedEntryInOutName = null,
+				isActive = true,
+				frontSectionName = train.frontSectionName,
+				timetableOriginName = train.originInOutName,
+				signalAheadName = train.signalAheadName,
+				velocity = train.velocityMps
+			)
+		val rule = RouteRequestAdmission.legalOriginsOf(facts, inOutNames) ?: return null
+		if (rule.accepts(action.fromEndpointName)) return null
+		val where =
+			when (rule) {
+				is LegalOrigins.AtSignal -> "is standing at signal '${rule.signal}'"
+				is LegalOrigins.AtEntry -> "is approved but has not entered the network yet (it enters at '${rule.entryInOut}')"
+				// Exhausts the sealed interface; unreachable for this caller: with no queued entry
+				// passed above, the rule can never be AtInOut (the rule returns it
+				// for a non-active train only).
+				is LegalOrigins.AtInOut -> "has not entered the network yet"
+			}
+		return rejected(
+			RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION,
+			"Train '${action.trainId}' $where; fromEndpointName must be " +
+				rule.names.joinToString(" or ") { "'$it'" } + ", got '${action.fromEndpointName}'"
+		)
+	}
+
+	/**
 	 * Rejects a section-hop (Signal) target that is not listed one section ahead of the origin for
-	 * this train — the [RejectionCode.TARGET_NOT_NEXT_SECTION] twin of the live check in
+	 * this train, or (Issue #1461) one that does not lead toward its own exit while its NEXT SECTION
+	 * pick does, or (Issue #1590) any target while the train still awaits its planned departure
+	 * ([RejectionCode.TRAIN_DWELLING]) — the [RejectionCode.TARGET_NOT_NEXT_SECTION] / `TARGET_NOT_TOWARD_OWN_EXIT` twin of
+	 * the live check in
 	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.tools.RequestRouteTool.execute] (Issue #1378). Both
 	 * call the same rule, [NextSectionTargets], over the observation's inner and outer block inputs,
 	 * and return the same text.
@@ -405,22 +527,35 @@ class ActionValidator(
 	 * Signal), and applied only to a [RouteScope.Section] request with a non-InOut target — the
 	 * destination rule owns any [RouteScope.EndToEnd] request. Inert when the observation carries no
 	 * candidate list for the train's input facing the origin (see [NextSectionTargets]).
+	 *
+	 * The planned dwell comes **before** those filters ([NextSectionTargets.dwellingDenial], Issue #1590,
+	 * Copilot review round): they skip exactly the requests a dwelling train could smuggle past the guard —
+	 * an InOut exit target, and an EndToEnd request, which the destination rule passes for the train's own
+	 * exit.
 	 */
 	private fun validateRequestRouteNextSection(
 		action: DispatchAction.RequestRoute,
 		observation: DispatcherObservation
 	): ValidationVerdict.Rejected? {
+		NextSectionTargets
+			.dwellingDenial(
+				observation.innerBlockInputs,
+				observation.outerBlockInputs,
+				action.trainId,
+				action.fromEndpointName,
+				action.toEndpointName
+			)?.let { return ValidationVerdict.Rejected(it) }
 		if (inOutNames.isEmpty()) return null
 		if (action.scope != RouteScope.Section || action.toEndpointName in inOutNames) return null
-		val refusal =
-			NextSectionTargets.refusal(
+		val denial =
+			NextSectionTargets.refusalDenial(
 				observation.innerBlockInputs,
 				observation.outerBlockInputs,
 				action.trainId,
 				action.fromEndpointName,
 				action.toEndpointName
 			) ?: return null
-		return rejected(RejectionCode.TARGET_NOT_NEXT_SECTION, refusal)
+		return ValidationVerdict.Rejected(denial)
 	}
 
 	private fun validateRequestRoutePathAvailability(

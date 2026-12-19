@@ -13,9 +13,9 @@ import ai.koog.agents.core.agent.AIAgent
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.doesNotContain
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -61,7 +61,7 @@ import org.junit.jupiter.params.provider.EnumSource
  *    (`buildSystemPrompt` + [StationTopologySerializer.toPromptText]), captured through the
  *    same `CapturingAgentService` seam [KoogAgentFactoryTest] uses.
  * 2. [TopologySurface] — [StationTopologySerializer.toPromptText] alone.
- * 3. [CycleMessageSurface] — a representative [KoogDispatchAgentImpl.buildUserPrompt] rendering
+ * 3. [CycleMessageSurface] — a representative [CycleMessageRenderer.render] rendering
  *    carrying queued *and* active trains, a NEXT SECTION fact (task B1), a drained
  *    "OUTCOMES OF YOUR PREVIOUS ACTIONS" block (task B0), and non-empty cycle history.
  *
@@ -70,7 +70,7 @@ import org.junit.jupiter.params.provider.EnumSource
  * This class was written and run **before** [KoogAgentFactory.buildSystemPrompt] was rewritten
  * (task B2). [TopologySurface] and [CycleMessageSurface] were already green against the
  * pre-existing renderers — [StationTopologySerializer.toPromptText] is untouched by #893 entirely
- * (#834's own acceptance criterion), and [KoogDispatchAgentImpl.buildUserPrompt]'s task-B0/B1 output
+ * (#834's own acceptance criterion), and [CycleMessageRenderer.render]'s task-B0/B1 output
  * was already dash-bulleted with no menu verbs. [SystemPromptSurface] passed against the *old*
  * prompt too — the old prompt happened not to trip the regex/verb checks — so it served as this
  * task's regression lock for the B2 rewrite rather than a RED signal in the classic sense: any
@@ -103,7 +103,7 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 	private fun fakeSensorPort(queuedTrainIds: List<String> = listOf("T1")): DispatchLoopSensorPort =
 		mockk<DispatchLoopSensorPort> {
 			every { getQueuedTrains() } returns
-				queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B") }
+				queuedTrainIds.map { QueuedTrainObservation(trainId = it, destinationInOutName = "B", entryInOutName = "A") }
 		}
 
 	// ── Surface 1: the full system prompt KoogAgentFactory assembles ───────────────────────
@@ -118,7 +118,8 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 		 * otherwise reach a real sweep run untested.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		// Issue #1588: the V2 prompt needs the wiring's route table; V2PromptTest checks its text for menus.
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("no numbered-option lines, no 'option'/'choose one'/'select' token")
 		fun systemPromptHasNoMenuArtifacts(variant: PromptVariant) {
 			loadShuntingLoopContext().use { context ->
@@ -129,7 +130,7 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 						agentService = agentService,
 						perceptionPort = fakePerceptionPort(),
-						commandQueue = ActuatorCommandQueue(),
+						emissionPoster = DirectDecisionHandOff(),
 						dispatchLoopSensorPort = fakeSensorPort(),
 						sinkHolder = SinkHolder(),
 						promptVariant = variant
@@ -161,7 +162,7 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 	// ── Surface 3: a representative rendered cycle message ─────────────────────────────────
 
 	@Nested
-	@DisplayName("Surface 3 — KoogDispatchAgentImpl.buildUserPrompt (queued+active, NEXT SECTION, OUTCOMES, history)")
+	@DisplayName("Surface 3 — CycleMessageRenderer.render (queued+active, NEXT SECTION, OUTCOMES, history)")
 	inner class CycleMessageSurface {
 		private fun blockInput(
 			towardSemaphoreName: String,
@@ -244,7 +245,10 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 									)
 								)
 						),
-					unapprovedTrains = listOf(QueuedTrainObservation(trainId = "Train #3", destinationInOutName = "B")),
+					unapprovedTrains =
+						listOf(
+							QueuedTrainObservation(trainId = "Train #3", destinationInOutName = "B", entryInOutName = "A")
+						),
 					innerBlockInputs =
 						listOf(blockInput(towardSemaphoreName = "doB1", targetName = "doB2", ownerTrainId = "Train #1")),
 					outerBlockInputs = emptyList()

@@ -52,8 +52,8 @@ import javax.swing.SwingUtilities
  * ([Frame.stopSimulation]) and the natural-completion path (the monitor thread in
  * [SimulationController]'s `launchMonitorThread` detecting the run finished on its own).
  *
- * [SimulationController.lastStopWasNatural] is what makes the two paths distinguishable at
- * the `Frame` level; before that property existed, `Frame`'s `onStateChanged` STOPPED
+ * [SimulationController.lastRunEnd] (Issue #1586; first `lastStopWasNatural`, #845) is what makes the two
+ * paths distinguishable at the `Frame` level; before that property existed, `Frame`'s `onStateChanged` STOPPED
  * handler could not tell the two paths apart and always finished the run with
  * `RunEndCause.MANUAL_STOP`, even for a naturally-completed run — see that property's kdoc
  * for the race-free read protocol.
@@ -83,7 +83,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	@AfterEach
 	override fun tearDown() {
 		if (this::frame.isInitialized) {
-			SwingUtilities.invokeAndWait { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 		}
 		super.tearDown()
 	}
@@ -98,7 +98,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.publish(measuringAdapter)
 
 		frame.withStartedSimulation(context) {
-			SwingUtilities.invokeAndWait { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 
 			// #1096 review: release now runs on a background thread (after persistence — see
 			// releaseHappensAfterPersistenceOnStop) — poll before the synchronous verifies below.
@@ -133,11 +133,13 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.declare(runRecorder)
 
 		frame.withStartedSimulation(context) {
-			SwingUtilities.invokeAndWait { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 
 			// Issue #834 (SP2c.11): DispatcherRunSummaries.finishAndPersist also records the run's
 			// RailwayOutcome before finish()/logFinalSummary() — see that method's kdoc.
 			verify(exactly = 1) { runRecorder.recordRailwayOutcome(any()) }
+			// Issue #1476: the counted automatics without an action path, added once before finish().
+			verify(exactly = 1) { runRecorder.onCountedAutomatics(any()) }
 			verify(exactly = 1) { runRecorder.finish(any()) }
 			verify(exactly = 1) { runRecorder.logFinalSummary() }
 			confirmVerified(runRecorder)
@@ -237,7 +239,10 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isTrue()
-				frame.stopSimulation()
+			}
+			// Issue #1586: the STOPPED handler runs once the run ended, after stopSimulation() returned.
+			frame.stopSimulationAndAwaitStopped()
+			SwingUtilities.invokeAndWait {
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isFalse()
 				// #1096 review: STOPPED must capture the final frame before pausing (Task 5's
 				// captureFinalFrameAndPause), not just pause. captureFinalFrameAndPause captures
@@ -249,7 +254,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 				).isNotEmpty()
 			}
 		} finally {
-			SwingUtilities.invokeAndWait { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 			context.close()
 		}
 	}
@@ -265,7 +270,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.declare(runRecorder)
 
 		frame.withStartedSimulation(context) {
-			SwingUtilities.invokeAndWait { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 
 			// Release now runs on a background thread — poll for it before asserting order.
 			verify(timeout = 5000) { runRecorder.finish(any()) }
@@ -307,14 +312,17 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 				frame.setContext(context)
 				frame.startSimulation()
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isTrue()
-				frame.stopSimulation()
+			}
+			// Issue #1586: a Start waits for the stopped run's STOPPED.
+			frame.stopSimulationAndAwaitStopped()
+			SwingUtilities.invokeAndWait {
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isFalse()
 				// Same context, same AnimationController instance: ensureAnimationRunning restarts it.
 				frame.startSimulation()
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isTrue()
 			}
 		} finally {
-			SwingUtilities.invokeAndWait { frame.stopSimulation() }
+			frame.stopSimulationAndAwaitStopped()
 			context.close()
 		}
 	}

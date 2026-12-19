@@ -9,9 +9,10 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.time.Instant
@@ -26,16 +27,42 @@ import java.util.Locale
  * ## Gate logic (A4)
  *
  * ```
- * runPassed  = completedNaturally && !terminalFallbackEngaged && c7Clean &&
+ * runPassed  = completedNaturally && !terminalFallbackEngaged && cleanTerm &&
  *              (arm == RULE_BASED || actionableTickRate >= MIN_ACTIONABLE_RATE) &&
  *              exitTermAcceptable
+ * cleanTerm  = if (commandSource in {LLM, SCRIPTED}) CleanRunRule.isClean else c7Clean
  * exitTermAcceptable = bar == null || trainsExited == null ||
  *              trainsExited - (wrongExits ?: 0) >= bar      // bar = ExitPassBars.barFor(example)
- * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { it.c7Clean }
+ * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { armCleanTerm }
+ * armCleanTerm = (commandSource in {LLM, SCRIPTED} && !completedNaturally) || cleanTerm
  * ```
  *
- * A **single** non-`c7Clean` run fails the whole arm even at 10/10 completions.
- * C7 is a deterministic-component correctness gate, not a majority vote.
+ * A **single** run that fails its arm clean term fails the whole arm even at 10/10 completions.
+ * The clean term is a correctness gate, not a majority vote.
+ *
+ * **The arm term judges correctness only (ruling of 2026-12-18).** [CleanRunRule] also fails a run on its end
+ * cause (`NOT_NATURAL_COMPLETION`) and on absent counters (`SCHEMA_BEFORE_CLEAN_RUN_RULE`), which is what a
+ * timed-out, crashed or killed run the sweep replaces by an aborted snapshot carries. That is a liveness failure,
+ * not a correctness one, so a run in the rule's scope that did not complete naturally is left out of the arm term:
+ * it costs only its own [runPassed], which keeps the full rule. A run outside the scope keeps the `c7Clean` term
+ * over every run, unchanged.
+ *
+ * **The clean term (Issue #1619).** A run in the scope of [CleanRunRule] (its recorded
+ * [DispatcherRunSnapshot.commandSource] is [CommandSourceKind.LLM] or [CommandSourceKind.SCRIPTED]) is judged by
+ * that rule, so an `OPERATOR` action (a SEMI_AUTO approval) fails it: a clean run is autonomous. `c7Clean` does not
+ * see an `OPERATOR` action. A run outside the scope ([CommandSourceKind.RULE_BASED], [CommandSourceKind.NONE], or a
+ * file with no recorded source) keeps the `c7Clean` term, as the actionable-rate clause exempts the rule-based arm,
+ * so a control arm's verdict does not move (the #895 "10 / 0 FAIL" lesson). The scope reads the recorded source,
+ * never [commandSourceOrDerived], as [CleanRunRule] does. `c7Clean` is still written and shown in the report; no
+ * gate term reads it for a run in the rule's scope.
+ *
+ * The rule is stricter than `c7Clean` in more than the `OPERATOR` author. An `LLM` or `SCRIPTED` run now fails its
+ * [runPassed] on any [CleanRunRule.Violation]: an action by a counted author other than `LLM` and `TIMEOUT_NOOP`
+ * (`OPERATOR`, `RULE_BASED`, `RULE_FALLBACK`, `SAFETY_NET`, and the counted automatics of `EXPIRY`, `ORPHAN_SWEEP`,
+ * `EMERGENCY_SYSTEM` and `WATCHDOG`), an applied action with no author (`unattributedApplies > 0`), an incomplete
+ * counter record (`INCOMPLETE_COUNTERS`), an end cause other than natural completion, or a file of a schema before
+ * the rule (`SCHEMA_BEFORE_CLEAN_RUN_RULE`). So an LLM report re-aggregated today can change its verdict against the
+ * one first published; only a file with no recorded command source keeps it, since it keeps the `c7Clean` term.
  *
  * The `actionableTickRate` threshold (Issue #927) was introduced to make the gate
  * *actionable-rate AND railway outcome*, after a measured run at `tickPeriodMs=20000` scored
@@ -50,7 +77,7 @@ import java.util.Locale
  *
  * | Section | Content |
  * |---|---|
- * | Arm Comparison | one row per arm, headline metrics |
+ * | Arm Comparison | one row per arm, headline metrics; then one line per run that fails the arm clean term |
  * | Logged FATAL Simulation Exceptions | FATAL runs per arm, then each run that logged one |
  * | Per-Run Detail | one row per run, outcome histogram |
  * | Failure Modes | [RejectionCode] × arm — most actionable for prompt iteration |
@@ -58,7 +85,8 @@ import java.util.Locale
  * | Author Attribution | [ActionAuthor] × arm |
  * | Skipped NEXT SECTION Offers | per arm, offered hops the LLM left unrequested on fallback-skipping cycles |
  * | Latency | arm × tick period, p50/p95/max and deadline-miss count |
- * | Parameter Sweep | one row per cell: [RunParameters] and example ([ParameterSweepCellKey], Issue #1333) |
+ * | Conflict Overlaps (R40) | each run with an R40 episode, apart (Issue #1616) |
+ * | Parameter Sweep | one row per cell: [RunParameters], example and profile ([ParameterSweepCellKey]) |
  *
  * @param store Used to load per-run JSON snapshots for the Gradle task entry point.
  *
@@ -68,6 +96,12 @@ class RunReportAggregator(
 	private val store: RunSnapshotStore
 ) {
 	companion object {
+		/** The heading of the R40 section (Issue #1616), [appendConflictOverlaps]. */
+		const val CONFLICT_OVERLAPS_HEADING: String = "## Conflict Overlaps (R40)"
+
+		/** The arms whose runs an LLM issues; a run of one counts only with an LLM command source (#1479). */
+		private val LLM_ARMS: Set<DispatcherArm> = setOf(DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON)
+
 		private val logger = KotlinLogging.logger {}
 
 		/** Minimum run count for the arm gate. */
@@ -136,10 +170,10 @@ class RunReportAggregator(
 		const val EXIT_BAR_NOT_MEASURED = "exit bar not measured"
 
 		/** Column count of the Parameter Sweep "Decision Hygiene" table (for its separator row). */
-		private const val HYGIENE_TABLE_COLUMNS = 25
+		private const val HYGIENE_TABLE_COLUMNS = 26
 
 		/** Column count of the Parameter Sweep "Railway Outcomes" table (for its separator row). */
-		private const val OUTCOMES_TABLE_COLUMNS = 25
+		private const val OUTCOMES_TABLE_COLUMNS = 26
 
 		/**
 		 * Column headers of the "Arm Comparison" table — the single source for both its header row
@@ -193,46 +227,80 @@ class RunReportAggregator(
 	/**
 	 * Aggregates [snapshots] for a single arm into an [ArmReport].
 	 *
-	 * All snapshots are expected to share the same [DispatcherRunSnapshot.arm].
+	 * All snapshots are expected to share the same [DispatcherRunSnapshot.arm] and [effectiveToolNames]; the report
+	 * carries the first counted run's tool names.
 	 * If [snapshots] is empty the result has `runCount = 0` and `gatePassed = false`.
+	 *
+	 * Issue #1479: a run of an LLM arm counts only when its command source is an LLM
+	 * ([countsInArmReport]); a scripted CI twin carries an LLM arm and author `LLM`, so without
+	 * this filter it would count in an LLM campaign (ADR part 1 §3.4 of #1474). When every snapshot
+	 * is left out, the report is empty and keeps the snapshots' arm.
 	 */
 	fun aggregate(snapshots: List<DispatcherRunSnapshot>): ArmReport {
-		if (snapshots.isEmpty()) {
-			logger.warn { "[RunReportAggregator] aggregate called with empty snapshot list" }
-			val emptyParams = RunParameters(0L, 0, 0.0, 0, "", null)
-			return ArmReport(
-				arm = DispatcherArm.RULE_BASED,
-				params = emptyParams,
-				runCount = 0,
-				passingRuns = 0,
-				gatePassed = false,
-				medianLlmSuccessRate = 0.0,
-				iqrLlmSuccessRate = 0.0,
-				medianActionableTickRate = 0.0,
-				medianNoOpRate = 0.0,
-				iqrNoOpRate = 0.0,
-				medianValidAt1 = 0.0,
-				iqrValidAt1 = 0.0,
-				medianCorrectAt1 = null,
-				iqrCorrectAt1 = null,
-				p95LatencyMs = null,
-				allC7Clean = true,
-				rejectionCounts = emptyMap(),
-				applyFailureCounts = emptyMap(),
-				authorCounts = emptyMap(),
-				snapshots = emptyList()
-			)
+		val counted = snapshots.filter(::countsInArmReport)
+		if (counted.isEmpty()) {
+			if (snapshots.isEmpty()) {
+				logger.warn { "[RunReportAggregator] aggregate called with empty snapshot list" }
+			}
+			return emptyReport(snapshots.firstOrNull()?.arm ?: DispatcherArm.RULE_BASED)
 		}
+		return aggregateCounted(counted)
+	}
 
+	/**
+	 * Whether [snapshot] counts in its arm's report (Issue #1479): every run of an arm without an
+	 * LLM, and a run of an LLM arm only when [commandSourceOrDerived] is [CommandSourceKind.LLM].
+	 * A file before the `commandSource` field derives LLM from its arm and still counts.
+	 */
+	fun countsInArmReport(snapshot: DispatcherRunSnapshot): Boolean =
+		snapshot.arm !in LLM_ARMS || snapshot.commandSourceOrDerived().kind == CommandSourceKind.LLM
+
+	/**
+	 * The tool names [snapshot]'s run was given, as a report keys it (Issue #1588: a report never pools runs with
+	 * different tool names): the recorded [DispatcherRunSnapshot.toolNames]; for a run of an LLM arm that recorded
+	 * none (a file before schema 45) the default V1 surface's names, which every such run was given; `null` for an
+	 * arm without an LLM.
+	 */
+	fun effectiveToolNames(snapshot: DispatcherRunSnapshot): List<String>? =
+		snapshot.toolNames ?: ToolSurface.DEFAULT.toolNames.takeIf { snapshot.arm in LLM_ARMS }
+
+	private fun emptyReport(arm: DispatcherArm): ArmReport {
+		val emptyParams = RunParameters(0L, 0, 0.0, 0, "", null)
+		return ArmReport(
+			arm = arm,
+			params = emptyParams,
+			runCount = 0,
+			passingRuns = 0,
+			gatePassed = false,
+			medianLlmSuccessRate = 0.0,
+			iqrLlmSuccessRate = 0.0,
+			medianActionableTickRate = 0.0,
+			medianNoOpRate = 0.0,
+			iqrNoOpRate = 0.0,
+			medianValidAt1 = 0.0,
+			iqrValidAt1 = 0.0,
+			medianCorrectAt1 = null,
+			iqrCorrectAt1 = null,
+			p95LatencyMs = null,
+			allC7Clean = true,
+			rejectionCounts = emptyMap(),
+			applyFailureCounts = emptyMap(),
+			authorCounts = emptyMap(),
+			snapshots = emptyList()
+		)
+	}
+
+	private fun aggregateCounted(snapshots: List<DispatcherRunSnapshot>): ArmReport {
 		val arm = snapshots.first().arm
 		val params = snapshots.first().params
 
 		val passingRuns = snapshots.count { runPassed(it) }
 		val allC7Clean = snapshots.all { it.c7Clean }
+		val allClean = snapshots.all(::armCleanTermPassed)
 		val runCount = snapshots.size
 		// Issue #676: a run without a dispatcher measures no dispatcher, so its arm never passes.
 		val gatePassed =
-			arm.hasDispatcher && runCount >= MIN_RUN_COUNT && passingRuns >= MIN_PASSING_RUNS && allC7Clean
+			arm.hasDispatcher && runCount >= MIN_RUN_COUNT && passingRuns >= MIN_PASSING_RUNS && allClean
 
 		val llmSuccessRates = snapshots.map { it.llmSuccessRate }.sorted()
 		val actionableTickRates = snapshots.map { it.actionableTickRate }.sorted()
@@ -247,17 +315,18 @@ class RunReportAggregator(
 		// pull the cross-run p95 down to 0.
 		val latencies = snapshots.mapNotNull { it.latencyP95Ms }.sorted()
 
+		// Issue #1464: keyed by DenialCode, filtered to the legacy (schema-13) names (#1463 KTL 7).
 		val rejectionCounts =
 			aggregateEnumCounts(
 				snapshots,
-				{ it.rejectionsByCodeTyped() },
-				RejectionCode.entries.toList()
+				{ snap -> snap.rejectionsByCodeTyped().mapKeys { it.key.denialCode } },
+				RejectionCode.entries.map { it.denialCode }
 			)
 		val applyFailureCounts =
 			aggregateEnumCounts(
 				snapshots,
-				{ it.applyFailuresByCodeTyped() },
-				ApplyFailureCode.entries.toList()
+				{ snap -> snap.applyFailuresByCodeTyped().mapKeys { it.key.denialCode } },
+				ApplyFailureCode.entries.map { it.denialCode }
 			)
 		val authorCounts =
 			aggregateEnumCounts(
@@ -286,25 +355,42 @@ class RunReportAggregator(
 			rejectionCounts = rejectionCounts,
 			applyFailureCounts = applyFailureCounts,
 			authorCounts = authorCounts,
-			snapshots = snapshots
+			snapshots = snapshots,
+			toolNames = effectiveToolNames(snapshots.first())
 		)
 	}
 
 	/**
-	 * One [ArmReport] per arm, in [DispatcherArm] order: every arm with a dispatcher, even one
-	 * without runs (shown with zero runs), and [DispatcherArm.NO_DISPATCHER] only when it has runs
-	 * (Issue #676), so a report over dispatcher runs keeps its layout.
+	 * One [ArmReport] per arm and tool surface, in [DispatcherArm] order: every arm with a dispatcher,
+	 * even one without runs (shown with zero runs), and [DispatcherArm.NO_DISPATCHER] only when it has
+	 * runs (Issue #676), so a report over dispatcher runs keeps its layout.
+	 *
+	 * Since Issue #1588 an arm's runs are split by their [effectiveToolNames]: a report never pools runs
+	 * given different tools. The default V1 surface comes first, then the others by name; an arm whose
+	 * runs all share one surface keeps its single report.
 	 *
 	 * @since Issue #676 (Goal 6 SP5)
 	 */
 	fun aggregateByArm(snapshots: List<DispatcherRunSnapshot>): List<ArmReport> {
-		val byArm = snapshots.groupBy { it.arm }
+		// Issue #1479: a scripted run of an LLM arm is left out here as well as in aggregate(), so it
+		// neither counts nor makes the arm appear.
+		val byArm = snapshots.filter(::countsInArmReport).groupBy { it.arm }
 		return DispatcherArm.entries
 			.filter { it.hasDispatcher || it in byArm }
-			.map { arm ->
-				// aggregate() reports RULE_BASED for an empty list, having no snapshot to read the
-				// arm from; put the right arm back so an empty arm does not misreport itself.
-				aggregate(byArm[arm] ?: emptyList()).let { if (it.runCount == 0) it.copy(arm = arm) else it }
+			.flatMap { arm ->
+				val bySurface = byArm[arm].orEmpty().groupBy(::effectiveToolNames)
+				if (bySurface.isEmpty()) {
+					// aggregate() reports RULE_BASED for an empty list, having no snapshot to read the
+					// arm from; put the right arm back so an empty arm does not misreport itself.
+					listOf(aggregate(emptyList()).copy(arm = arm))
+				} else {
+					bySurface.entries
+						.sortedWith(
+							compareBy<Map.Entry<List<String>?, List<DispatcherRunSnapshot>>> {
+								it.key != null && it.key != ToolSurface.DEFAULT.toolNames
+							}.thenBy { it.key?.joinToString(",").orEmpty() }
+						).map { aggregate(it.value) }
+				}
 			}
 	}
 
@@ -313,7 +399,10 @@ class RunReportAggregator(
 	 *
 	 * Contains the seven sections specified in SP2c.23 (Issue #846).
 	 */
-	fun renderMarkdown(reports: List<ArmReport>): String {
+	fun renderMarkdown(
+		reports: List<ArmReport>,
+		poolOverSeeds: Boolean = false
+	): String {
 		val sb = StringBuilder()
 		val ts = REPORT_TS_FMT.format(Instant.now())
 
@@ -324,13 +413,16 @@ class RunReportAggregator(
 
 		appendArmComparison(sb, reports)
 		appendFatalExceptions(sb, reports)
+		appendFatalCountCrossCheck(sb, reports)
 		appendPerRunDetail(sb, reports)
 		appendFailureModes(sb, reports)
 		appendApplyFailures(sb, reports)
 		appendAuthorAttribution(sb, reports)
 		appendSkippedNextSectionOffers(sb, reports)
 		appendLatency(sb, reports)
-		appendParameterSweep(sb, reports)
+		// Issue #1616 (R40): the runs with an R40 episode, apart; before the Parameter Sweep, outside its tables.
+		appendConflictOverlaps(sb, reports)
+		appendParameterSweep(sb, reports, poolOverSeeds)
 
 		return sb.toString()
 	}
@@ -338,8 +430,8 @@ class RunReportAggregator(
 	// ── Gate predicate ────────────────────────────────────────────────────────
 
 	/**
-	 * Per-run pass predicate: the run completed naturally, the terminal fallback never engaged, no
-	 * C7 violation was observed, its decision rate cleared [MIN_ACTIONABLE_RATE] (Issue #927) and
+	 * Per-run pass predicate: the run completed naturally, the terminal fallback never engaged, its
+	 * clean term held ([cleanTermPassed], Issue #1619), its decision rate cleared [MIN_ACTIONABLE_RATE] (Issue #927) and
 	 * its railway moved at least its example's exit bar of trains out by their timetabled InOut
 	 * (Issue #895, per example since Issue #1315).
 	 *
@@ -367,9 +459,26 @@ class RunReportAggregator(
 	fun runPassed(snapshot: DispatcherRunSnapshot): Boolean =
 		snapshot.completedNaturally &&
 			!snapshot.terminalFallbackEngaged &&
-			snapshot.c7Clean &&
+			cleanTermPassed(snapshot) &&
 			actionableRateAcceptable(snapshot) &&
 			railwayOutcomeAcceptable(snapshot)
+
+	/**
+	 * The clean term of [runPassed] and of the arm gate (Issue #1619): [CleanRunRule] for a run whose recorded
+	 * command source is in the rule's scope ([CleanRunRule.SCOPE]), `c7Clean` for any other run. See the class
+	 * KDoc.
+	 */
+	fun cleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
+		if (snapshot.commandSource?.kind in CleanRunRule.SCOPE) CleanRunRule.isClean(snapshot) else snapshot.c7Clean
+
+	/**
+	 * The clean term of the arm gate ([ArmReport.gatePassed]): [cleanTermPassed], except that a run in the scope
+	 * of [CleanRunRule] which did not complete naturally passes it, since the arm term judges correctness only
+	 * (ruling of 2026-12-18, see the class KDoc). Such a run still fails its own [runPassed].
+	 */
+	fun armCleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
+		(snapshot.commandSource?.kind in CleanRunRule.SCOPE && !snapshot.completedNaturally) ||
+			cleanTermPassed(snapshot)
 
 	/** See [runPassed] for why the rule-based arm and the no-dispatcher arm are exempt. */
 	private fun actionableRateAcceptable(snapshot: DispatcherRunSnapshot): Boolean =
@@ -411,7 +520,7 @@ class RunReportAggregator(
 		sb.appendLine("|" + "---|".repeat(ARM_COMPARISON_COLUMNS.size))
 		for (r in reports) {
 			sb.appendLine(
-				"| ${r.arm} " +
+				"| ${r.label} " +
 					"| ${r.runCount} " +
 					"| ${r.passingRuns} " +
 					"| ${verdictText(r)} " +
@@ -423,6 +532,30 @@ class RunReportAggregator(
 					"| ${fmtLatency(r.p95LatencyMs)} " +
 					"| ${boolSymbol(r.allC7Clean)} |"
 			)
+		}
+		sb.appendLine()
+		appendCleanTermFailures(sb, reports)
+	}
+
+	/**
+	 * One footnote line under Arm Comparison for each run that fails its arm's clean term
+	 * ([armCleanTermPassed]), so an arm FAIL from that term names its cause: the [CleanRunRule.violations] of a
+	 * run in the rule's scope, `c7Clean = false` for any other run. Nothing is rendered when no run fails it.
+	 */
+	private fun appendCleanTermFailures(
+		sb: StringBuilder,
+		reports: List<ArmReport>
+	) {
+		val failures = reports.flatMap { r -> r.snapshots.filterNot(::armCleanTermPassed) }
+		if (failures.isEmpty()) return
+		for (snap in failures) {
+			val cause =
+				if (snap.commandSource?.kind in CleanRunRule.SCOPE) {
+					CleanRunRule.violations(snap).joinToString(", ")
+				} else {
+					"c7Clean = false"
+				}
+			sb.appendLine("- Clean term failed: run `${snap.runId}` (${snap.arm}): $cause")
 		}
 		sb.appendLine()
 	}
@@ -492,7 +625,7 @@ class RunReportAggregator(
 		for (r in reports) {
 			val scanned = r.snapshots.mapNotNull { it.loggedFatalSimExceptionCount }
 			sb.appendLine(
-				"| ${r.arm} | ${r.runCount} | ${scanned.count { it > 0L }} | ${scanned.size} | " +
+				"| ${r.label} | ${r.runCount} | ${scanned.count { it > 0L }} | ${scanned.size} | " +
 					"${r.runCount - scanned.size} |"
 			)
 		}
@@ -537,8 +670,8 @@ class RunReportAggregator(
 		)
 		sb.appendLine()
 
-		val codes = RejectionCode.entries
-		val header = "| Rejection Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
+		val codes = RejectionCode.entries.map { it.denialCode }
+		val header = "| Rejection Code | " + reports.joinToString(" | ") { it.label } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
 		sb.appendLine(separator)
@@ -561,8 +694,8 @@ class RunReportAggregator(
 		sb.appendLine("## Apply Failures")
 		sb.appendLine()
 
-		val codes = ApplyFailureCode.entries
-		val header = "| Apply Failure Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
+		val codes = ApplyFailureCode.entries.map { it.denialCode }
+		val header = "| Apply Failure Code | " + reports.joinToString(" | ") { it.label } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
 		sb.appendLine(separator)
@@ -600,7 +733,7 @@ class RunReportAggregator(
 			val refusals = if (measured.isEmpty()) "n/a" else measured.sum().toString()
 			val runsWithRefusal = if (measured.isEmpty()) "n/a" else measured.count { it > 0L }.toString()
 			sb.appendLine(
-				"| ${r.arm} | ${r.runCount} | $refusals | $runsWithRefusal | ${measured.size} | " +
+				"| ${r.label} | ${r.runCount} | $refusals | $runsWithRefusal | ${measured.size} | " +
 					"${r.runCount - measured.size} |"
 			)
 		}
@@ -623,8 +756,8 @@ class RunReportAggregator(
 		sb.appendLine("## Skipped NEXT SECTION Offers")
 		sb.appendLine()
 		sb.appendLine(
-			"Counted on the LLM cycles that skip the rule-based fallback (an acting cycle, one `no_op` " +
-				"is enough; a failure after a partial emission; `LLM_SILENT_ALL_MOVING`). A NEXT SECTION " +
+			"Counted on every LLM cycle that showed the model a cycle message (since #1413, which removed " +
+				"the rule fallback; before it, only the cycles that skipped the fallback). A NEXT SECTION " +
 				"hop the cycle message offered is skipped when its train has no accepted `request_route` " +
 				"that cycle. A request counts as accepted when the `request_route` tool emitted it for that " +
 				"train (any target, whatever the apply outcome); a request the tool refused counts as skipped."
@@ -654,7 +787,7 @@ class RunReportAggregator(
 					)
 				}
 			sb.appendLine(
-				"| ${r.arm} | ${r.runCount} | ${cells.joinToString(" | ")} | ${measured.size} | " +
+				"| ${r.label} | ${r.runCount} | ${cells.joinToString(" | ")} | ${measured.size} | " +
 					"${r.runCount - measured.size} |"
 			)
 		}
@@ -673,7 +806,7 @@ class RunReportAggregator(
 		sb.appendLine()
 
 		val authors = ActionAuthor.entries
-		val header = "| Action Author | " + reports.joinToString(" | ") { it.arm.name } + " |"
+		val header = "| Action Author | " + reports.joinToString(" | ") { it.label } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
 		sb.appendLine(separator)
@@ -705,13 +838,14 @@ class RunReportAggregator(
 			val p95s = r.snapshots.mapNotNull { it.latencyP95Ms }.sorted()
 			val maxes = r.snapshots.mapNotNull { it.latencyMaxMs }.sorted()
 
+			// Only the deadline cause: since #1413 an empty plan and an open breaker are TIMEOUT_NOOP ticks too.
 			val deadlineMisses =
 				r.snapshots.sumOf { snap ->
-					snap.ticksByOutcome[TickOutcome.TIMEOUT_NOOP.name] ?: 0L
+					snap.timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L
 				}
 
 			sb.appendLine(
-				"| ${r.arm} " +
+				"| ${r.label} " +
 					"| ${r.params.tickPeriodMs} " +
 					"| ${fmtLatency(if (p50s.isEmpty()) null else percentile50(p50s))} " +
 					"| ${fmtLatency(if (p95s.isEmpty()) null else percentile95(p95s))} " +
@@ -735,6 +869,14 @@ class RunReportAggregator(
 	 * a cell's `Runs`, `Passing` and `Gate` are read per example, so a split row can fall under the
 	 * gate's run-count minimum where the pooled row did not. Arm Comparison still pools the examples
 	 * of an arm.
+	 *
+	 * ## Why the model profile is part of the cell (Issue #1587)
+	 *
+	 * The same shape one level down: two runs with equal parameters that declared different model
+	 * profiles never ran one configuration — their `think`, breaker and idle-bound values differ —
+	 * and pooling them reported medians of a configuration that was never run ([ParameterSweepCellKey]).
+	 * A snapshot whose record is absent keys like its parameters alone, so every file before schema
+	 * 15 keeps its old cell, as does one whose record carries the measured part only (before schema 26).
 	 *
 	 * ## Why two tables (Issue #834, SP2c.11, Task 5)
 	 *
@@ -770,18 +912,21 @@ class RunReportAggregator(
 	 */
 	private fun appendParameterSweep(
 		sb: StringBuilder,
-		reports: List<ArmReport>
+		reports: List<ArmReport>,
+		poolOverSeeds: Boolean
 	) {
 		sb.appendLine("## Parameter Sweep")
 		sb.appendLine()
 		sb.appendLine(
-			"> One row per distinct parameter cell and example. `Runs`/`Passing`/`Gate` are that cell's own."
+			"> One row per distinct parameter cell, example and model profile. `Runs`/`Passing`/`Gate` are that cell's own."
 		)
 		sb.appendLine()
 
-		val ranked = parameterSweepCells(reports)
+		val cells = parameterSweepCells(reports)
+		// Issue #1636: a grid that pools over seeds adds each group's pooled line right after the group's per-seed rows.
+		val ranked = if (poolOverSeeds) withPooledSeedLines(cells, ::aggregate, ::aggregateRailwayOutcome) else cells
 
-		appendParameterSweepLegend(sb)
+		appendParameterSweepLegend(sb, poolOverSeeds)
 		appendHygieneTable(sb, ranked)
 		appendOutcomesTable(sb, ranked)
 		// Issue #1306, #1333: the same cells, so wall time is never pooled across networks.
@@ -790,8 +935,9 @@ class RunReportAggregator(
 
 	/**
 	 * The Parameter Sweep cells of [reports], ranked: every arm's runs grouped by
-	 * [ParameterSweepCellKey] (Issue #1333) and each group aggregated alone, ordered by summed
-	 * [RailwayOutcome.trainsExited] descending (unmeasured last), then by parameters and example.
+	 * [ParameterSweepCellKey] (Issue #1333, the model profile of #1587 among its fields) and each
+	 * group aggregated alone, ordered by summed [RailwayOutcome.trainsExited] descending (unmeasured
+	 * last), then by parameters, example and profile.
 	 *
 	 * An arm with no snapshots still yields a placeholder cell: [aggregate] fills its `params` with
 	 * the default RunParameters (rule-based arm, unset seed), its example is unnamed and its railway
@@ -803,7 +949,13 @@ class RunReportAggregator(
 		reports
 			.flatMap { report ->
 				if (report.snapshots.isEmpty()) {
-					listOf(ParameterSweepCell(ParameterSweepCellKey(report.params, null), report, RailwayOutcome.UNMEASURED))
+					listOf(
+						ParameterSweepCell(
+							ParameterSweepCellKey(report.params, null),
+							report,
+							RailwayOutcome.UNMEASURED
+						)
+					)
 				} else {
 					report.snapshots
 						.groupBy(ParameterSweepCellKey::of)
@@ -815,6 +967,14 @@ class RunReportAggregator(
 				compareByDescending<ParameterSweepCell> { it.outcome.trainsExited ?: Long.MIN_VALUE }
 					.thenBy { it.key.params.toString() }
 					.thenBy(nullsLast()) { it.key.example }
+					.thenBy(nullsLast()) { it.key.profileId }
+					.thenBy { it.key.profileOverrides.joinToString(",") }
+					.thenBy(nullsFirst()) { it.key.trafficSeed }
+					.thenBy {
+						it.key.toolNames
+							?.joinToString(",")
+							.orEmpty()
+					}
 			)
 
 	private fun appendHygieneTable(
@@ -825,7 +985,7 @@ class RunReportAggregator(
 		sb.appendLine()
 		sb.appendLine(
 			"| Arm | Model | Temperature | Tick ms | historyN | maxActions | Seed | Timeout s | Prompt Variant | " +
-				"Breaker Threshold | Breaker Cooldown s | Example | " +
+				"Breaker Threshold | Breaker Cooldown s | Example | Profile | " +
 				"Runs | Passing | Gate | LLM Success | Invalid-action rate | No-op rate | " +
 				"Repair-success rate † | validAt1 | correctAt1 | p50 latency ms | p95 latency ms | " +
 				"C7 clean | RULE_FALLBACK ticks |"
@@ -867,7 +1027,7 @@ class RunReportAggregator(
 		sb.appendLine()
 		sb.appendLine(
 			"| Arm | Model | Temperature | Tick ms | historyN | maxActions | Seed | Timeout s | Prompt Variant | " +
-				"Breaker Threshold | Breaker Cooldown s | Example | " +
+				"Breaker Threshold | Breaker Cooldown s | Example | Profile | " +
 				"Runs | Journeys completed | Trains entered | Trains exited (authoritative) | Max concurrent | " +
 				"Block transitions | Conflicts | Failed reservations | Unresolved at run end | Wrong exits | Cutoff runs | " +
 				"Exits by own InOut | Exit bar (per run) |"
@@ -911,7 +1071,10 @@ class RunReportAggregator(
 	 * Legend for the Parameter Sweep tables. Several of these metrics have names that sound
 	 * interchangeable and are not — see each bullet for the exact numerator and denominator.
 	 */
-	private fun appendParameterSweepLegend(sb: StringBuilder) {
+	private fun appendParameterSweepLegend(
+		sb: StringBuilder,
+		poolOverSeeds: Boolean
+	) {
 		sb.appendLine("### Legend")
 		sb.appendLine()
 		sb.appendLine(
@@ -997,8 +1160,20 @@ class RunReportAggregator(
 				"termination-gated and is the authoritative per-cell outcome figure; `journeysCompleted` is " +
 				"still reported alongside it, for comparison only."
 		)
+		if (poolOverSeeds) appendPooledLinesLegend(sb)
 		sb.appendLine(PerformanceReportSection.legend())
 		sb.appendLine()
+	}
+
+	/** The legend bullet of the pooled lines of a grid that pools over seeds (Issue #1636). */
+	private fun appendPooledLinesLegend(sb: StringBuilder) {
+		sb.appendLine(
+			"- **Pooled lines (issue #1636)** — a line whose Seed reads `pooled over n seed sets` follows the " +
+				"per-seed rows of its group: the rows equal but for their sampling and traffic seeds, kept together. " +
+				"Its Runs, Passing and Gate cover all n seed sets and repeat the runs those per-seed rows already " +
+				"count, so never add it to them; it is a reading across seeds, not the arm's verdict (Arm " +
+				"Comparison gives that). The wall-time budget below the Performance table counts every run once."
+		)
 	}
 
 	/** The legend bullet of the Exits by own InOut and Exit bar columns (Issue #1315). */
@@ -1076,24 +1251,26 @@ class RunReportAggregator(
 	/**
 	 * Shared cell-identity columns rendered identically, in the same order, in every Parameter
 	 * Sweep table — the join key a reader uses to match a cell's hygiene row to its outcomes and
-	 * performance rows without guessing: the arm, the [RunParameters] and, last, the example
-	 * (Issue #1333), escaped because it is free text (a GUI run can be named after its XML file).
+	 * performance rows without guessing: the arm, the [RunParameters], the example (Issue #1333)
+	 * and the row's model profile ([ParameterSweepCellKey.profileLabel], Issue #1587), escaped
+	 * because they are free text (a GUI run can be named after its XML file).
 	 */
 	private fun paramsRowPrefix(cell: ParameterSweepCell): String {
 		val r = cell.report
 		val p = cell.key.params
-		return "| ${r.arm} " +
+		return "| ${r.label} " +
 			"| ${p.model.ifEmpty { if (r.arm.hasDispatcher) "rule-based" else "none" }} " +
 			"| ${p.temperature} " +
 			"| ${p.tickPeriodMs} " +
 			"| ${p.historyN} " +
 			"| ${p.maxActionsPerTick} " +
-			"| ${p.seed ?: "unset"} " +
+			"| ${cell.key.seedLabel} " +
 			"| ${p.inferenceTimeoutSeconds} " +
 			"| ${p.promptVariant} " +
 			"| ${p.circuitBreakerFailureThreshold} " +
 			"| ${p.circuitBreakerCooldownSeconds} " +
-			"| ${mdEscapeCell(cell.key.exampleLabel)} "
+			"| ${mdEscapeCell(cell.key.exampleLabel)} " +
+			"| ${mdEscapeCell(cell.key.profileLabel)} "
 	}
 
 	// ── Statistics helpers ────────────────────────────────────────────────────

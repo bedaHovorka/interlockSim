@@ -11,11 +11,48 @@ simulation GUI, the Koin bootstrap, and the `Main` entry point.
 
 ## Entry Point and Modes
 
-`cz.vutbr.fit.interlockSim.Main` handles six modes (see `VALID_MODES` in
-`Main.kt`): `sim`, `simgui`, `edit`, `example`, `exampleGui`, `aiSweep`.
+`cz.vutbr.fit.interlockSim.Main` handles seven modes (see `VALID_MODES` in
+`Main.kt`): `sim`, `simgui`, `edit`, `example`, `exampleGui`, `aiSweep`, `replay`.
 The `aiSweep` mode is documented in
 [dispatcher-agent/CLAUDE.md](../dispatcher-agent/CLAUDE.md) — it is manual-only
 and never runs in CI.
+
+**`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
+example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
+`prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`) recorded in its
+run JSON (the stream since schema 22; the running schema is 53 (provisional since #1616: the R40 count; the join renumbers); a schema-52 recording is still replayed, since that bump only added the count, which then compares as not recorded (`RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION`), and a recording of any other schema is refused), with no
+dispatcher thread and no routing thread, and compares the railway outcome
+byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
+the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The effective
+idle bound `idleBoundSimSeconds` of the idle-work trigger (Issue #1575) is recorded in the header: a
+live LLM run takes it from its model profile (Issue #1587) and, on `prahaHlavniNadraziPeakAI`,
+`prahaHlavniNadraziLevel16AI` (Issue #1643) and `prahaHlavniNadraziLevel16LateBunchedAI` (Issue #1642), from the
+timetable's longest planned dwell of 1500 s (Issue #1590), both through `IdleWorkWatchdog.boundFor`; a replay is
+armed with the recorded bound, never a profile's; a recording that carries no bound is refused. The build pin is
+exact only for a jar built from a clean git checkout or with `-PbuildCommit=<sha>`, which pins a
+build made without a git checkout (for example a build in an image:
+`./gradlew :desktop-ui:shadowJar -PbuildCommit=<sha>`). The repository's Dockerfile passes it from the
+`BUILD_COMMIT` build argument (Issue #1577): run
+`BUILD_COMMIT=$([ -z "$(git status --porcelain)" ] && git rev-parse HEAD) docker compose build app` from a clean
+checkout to pin the image's jar; the guard leaves the value empty on a dirty tree, because the copied
+sources would carry the clean HEAD label (`-PbuildCommit` short-circuits the dirty check). An image built
+without it stays unpinned (`1.0+unknown`) and carries the caveat below. A build-tree run
+(`development`), a jar with an `unknown` commit or one built from a dirty tree (`+dirty`) is
+unpinned: equal identities may stand for different code, so such a replay is not refused, but a
+"different" verdict adds a line saying the difference may come from different code. Exit code 0
+means byte-equal, 1 means different, 2 means refused: bad
+arguments, an unreadable file, no stream, a stream that does not convert or has a parent with no
+decision form, a header mismatch (a recording that does not record its idle bound included), a run stopped from outside before its end time (manual stop,
+wall-clock kill, crash, engine stall), a run whose dispatcher mode left AUTO (the replay runs in
+AUTO with no approver; a recording that does not say is refused too), or a replay that delivered
+no run end. Exit code 4 (`ReplayCommand.EXIT_FAILED`, Issue #1576) means the replay failed and
+nothing was compared: a recorded snapshot was not kept, for example once the replay's tick
+schedule diverged from the recording. (A drained command with no routed form is an input refusal:
+it never starts a replay, so it exits 2.) Exit code 3 stays
+`ENGINE_STALLED_EXIT_CODE` (`WatchdogSettings`): a replay runs under the run watchdog, and a
+stalled replay exits 3 like every stalled run - also once the cancelled kernel never returns, when
+the guard's exit action (`PROCESS_EXIT`, which only `main` installs) ends the process. Example:
+`java -jar desktop-ui/build/libs/interlockSim.jar replay build/reports/dispatcher-runs/llm_tool_calling/<file>.json`.
 
 **Run JSON of an `example` run (Issue #1327):** with
 `-Dinterlocksim.dispatcher.runsRoot=<dir>` (`DispatcherRunConfig.PROP_RUNS_ROOT`) an
@@ -25,6 +62,18 @@ Without the property only a run with a dispatcher agent writes one, to
 `build/reports/dispatcher-runs/`. The native `fast-sim` writes the same JSON with
 `--runs-root=<dir>`, filed under the `*Sync` twin's name (see [fast-sim/CLAUDE.md](../fast-sim/CLAUDE.md));
 `RunRecordJsonReadBackTest` holds the two equal.
+
+**FATAL in every run JSON and the `sim` mode's run JSON (Issue #1625, owner ruling R39):** every JVM run that writes
+a run JSON (`example`, `exampleGui`, `sim`) records `capturedFatalSimExceptionCount` and
+`capturedFatalSimExceptionFirstMessage`, counted inside the run by `RunFatalCapture`, a run-scoped Logback appender
+over `FatalExceptionScanner.FATAL_MARKER_PATTERN` that counts only the run's threads (the run thread bound by
+`RunFatalCapture.bound` and the threads it creates); a native `fast-sim` run writes both as `null`. `aiSweep` keeps its
+log scan (`loggedFatalSimExceptionCount`) and its report lists the runs whose two counts differ, marking only an
+in-run count below the scan as a discrepancy (`captured >= scanned` is expected). The `sim` mode writes
+its run JSON through `RunRecordJsonWriter` (`SimRunPersistence`), for a natural end and for a failed run, with
+command source `NONE`: to `<runs root>/no_dispatcher/<yyyyMMdd-HHmmss>-<run id>.json`, the runs root being
+`-Dinterlocksim.dispatcher.runsRoot` or else `build/reports/dispatcher-runs`, filed under `sim-<file name>`; a run
+that spins past the watchdog's grace gets the stall sink's minimal `ENGINE_STALLED` JSON instead (one claim per run).
 
 ## Run and Package Tasks
 
@@ -58,7 +107,9 @@ AnimatedSim renders physics-accurate train movement (Issue #268). Speed control:
 
 For an XML file loaded in the desktop UI, start the run with
 **Simulation → Start...**, then adjust the speed with the slider, the presets,
-or the shortcuts above.
+or the shortcuts above. After a run stopped, **Simulation → Start again** runs it
+again on a fresh context built from the kept recipe (the example with its arguments,
+or the XML file; owner ruling R43, #1585): one context runs once.
 
 Details: [../docs/ANIMATION_ARCHITECTURE.md](../docs/ANIMATION_ARCHITECTURE.md)
 and [../docs/SIMULATION_SPEED_CONTROL.md](../docs/SIMULATION_SPEED_CONTROL.md).
@@ -71,10 +122,26 @@ modes (#1421); it polls only in simulation mode and is cleared in editing mode. 
 `runRecord()`, all cross-thread safe, from a
 `SwingWorker` driven by a `javax.swing.Timer`, never simulation-thread objects. `stop(manual)` at STOPPED,
 after any stop (natural or manual), makes that final poll, which reads the record (set at
-`RunEnded`) for the stall and the end cause. A manual stop reports STOPPED before the simulation thread
-delivers `RunEnded`, so a final poll without a record re-reads it from a one-shot timer (10 × 100 ms). With
+`RunEnded`) for the stall and the end cause. Since #1586 the monitor thread publishes STOPPED only after the
+simulation thread ended (and joined the dispatcher thread), so `RunEnded` has come for every run that returned; a
+final poll without a record (an abandoned run) still re-reads it from a one-shot timer (10 × 100 ms). With
 no record after that, the end cause reads "stopped manually" after a manual stop and "–" otherwise (#1326). With `MetricGroup.TRAIN_WAIT` off, Queued, Blocked and
 Open contentions show "–" (not measured).
+
+**Operator display of a failed run (#1622):** at STOPPED the dashboard also shows the run line ("Run clean" /
+"Run not clean: n expiries, m sweeps", reasons in its tooltip), the failure line of the one end cause
+(`RunHealthText`), p95 D−N, p95 D−O and the stale and commit refusals, all from the frozen run snapshot that
+`DispatcherRunSummaries.Persisted` carries (a manual stop's deferred write delivers it later); "–" while running and
+for a value the arm lacks. `RunEndDisplay` installs the counted-act observers (`ExpiryActObservers`,
+`OrphanReservationSweeper.actObservers`) before `run()` and lists each act, and each R9 breach at run end, as a
+WARNING-only `CollisionWarning.RunNotice`: 20 per kind, then one summary entry (`RunNoticeLog`).
+
+**Dispatcher-dock line (#1624):** under the model line of #1587, `DispatcherControlPanel` shows the queue line
+("Queues: high n / low m", "+E e" only when the emergency queue holds posts, the oldest waiting batch's age in steps)
+and the last silent cycle ("Last cycle: silent (CAUSE) at T=hh:mm:ss, k trains skipped"), each with its full text in
+its tooltip. `DispatcherDockRefresher` reads only the published `DockQueueFigures` of the runtime's queue gauge and the
+`SilentCycleBoard` on a 500 ms Swing timer from RUNNING to STOPPED; `DispatcherDockLineTest` pins that the dock code
+names no queue and no lock.
 
 ## Main Window Layout (Goal 6, #1421)
 

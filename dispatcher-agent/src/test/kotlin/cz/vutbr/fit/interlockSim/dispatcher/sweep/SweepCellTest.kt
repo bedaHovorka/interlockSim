@@ -14,11 +14,12 @@ import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.di.ruleBasedRunParameters
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
-import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -30,7 +31,8 @@ import org.junit.jupiter.api.Test
  * run's snapshot, and the live recording path is used for one that finishes naturally. If the two
  * ever produced different [RunParameters] for the same cell,
  * [cz.vutbr.fit.interlockSim.dispatcher.planner.RunReportAggregator.appendParameterSweep],
- * which groups runs by `ParameterSweepCellKey` (the parameters and the example, Issue #1333), would
+ * which groups runs by `ParameterSweepCellKey` (the parameters and the example, Issue #1333, and
+ * the recorded model profile, Issue #1587), would
  * split a single grid cell's runs into two report rows, silently
  * halving each row's sample size.
  *
@@ -62,6 +64,22 @@ class SweepCellTest {
 		)
 
 	/**
+	 * kotlin-tech-lead Phase 4 F6: a cell whose model has no shipped profile does not start in the child, so its abort
+	 * snapshot records the cell's values over the executor defaults, never a hardcoded `0.0` temperature.
+	 */
+	@Test
+	@DisplayName("an LLM cell whose model has no shipped profile records its values over the executor defaults")
+	fun unprofiledModelFallsBackToTheExecutorDefaults() {
+		val unprofiled = llmCell().copy(model = "no-such-model:1", temperature = null)
+
+		val params = unprofiled.runParameters()
+
+		assertThat(params.model).isEqualTo("no-such-model:1")
+		assertThat(params.temperature).isEqualTo(OllamaExecutorConfig.default().temperature.toDouble())
+		assertThat(params.maxActionsPerTick).isEqualTo(2)
+	}
+
+	/**
 	 * Issue #676 fix round 2: [SweepCell.arm] is the arm of an aborted run's snapshot, so it must be
 	 * the arm the completed runs of the cell record -- `multiTrainLoop` and `threeTrainLoop` wire no
 	 * dispatcher and are recorded under NO_DISPATCHER. `:desktop-ui`'s `SweepCellArmAgreementTest`
@@ -83,11 +101,11 @@ class SweepCellTest {
 	}
 
 	@Test
-	@DisplayName("a null inferenceTimeoutSeconds records KoogAgentPlanAdapter's own default, not null")
+	@DisplayName("a null inferenceTimeoutSeconds records the legacy no-model value, not null")
 	fun nullInferenceTimeoutRecordsTheAdapterDefault() {
 		val params = ruleBasedCell(inferenceTimeoutSeconds = null).runParameters()
 
-		assertThat(params.inferenceTimeoutSeconds).isEqualTo(KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS)
+		assertThat(params.inferenceTimeoutSeconds).isEqualTo(RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS)
 	}
 
 	@Test
@@ -137,7 +155,12 @@ class SweepCellTest {
 	fun llmCellRecordsFileTierPromptVariant() {
 		val params = llmCell().runParameters()
 
-		val liveResolved = DispatcherRunConfig.fromProperties().promptVariant.name
+		// Issue #1587: the forked child resolves its declared model profile from the cell's own -D flags.
+		val flags = llmCell().systemProperties(runId = "r", runsRoot = "out")
+		val liveResolved =
+			DispatcherModelProfiles.shipped
+				.resolve(OllamaExecutorConfig.default().modelName, flags::get)
+				.promptVariant.name
 		assertThat(params.promptVariant).isEqualTo(liveResolved)
 		assertThat(params.promptVariant).isNotEqualTo(RunParameters.DEFAULT_PROMPT_VARIANT)
 	}
@@ -202,7 +225,7 @@ class SweepCellTest {
 				DispatcherRunConfig(
 					tickPeriodMs = cell.tickPeriodMs,
 					historyN = cell.historyN,
-					maxActionsPerTick = cell.maxActionsPerTick,
+					maxActionsPerTick = checkNotNull(cell.maxActionsPerTick),
 					inferenceTimeoutSeconds = 90L
 				)
 			)
@@ -221,7 +244,7 @@ class SweepCellTest {
 				DispatcherRunConfig(
 					tickPeriodMs = cell.tickPeriodMs,
 					historyN = cell.historyN,
-					maxActionsPerTick = cell.maxActionsPerTick
+					maxActionsPerTick = checkNotNull(cell.maxActionsPerTick)
 				)
 			)
 

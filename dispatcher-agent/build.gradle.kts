@@ -10,8 +10,9 @@
  *     :dispatcher-agent (circular), and :fast-sim must not pull in LLM framework
  *     transitive dependencies.
  *
- *   - [DispatchDecision][cz.vutbr.fit.interlockSim.sim.DispatchDecision] also
- *     lives in :core (moved there by Issue #729 / SP0.7) for the same reason.
+ *   - The command model the Dispatcher seam returns,
+ *     [HighLevelCommand][cz.vutbr.fit.interlockSim.command.HighLevelCommand], also lives in
+ *     :core for the same reason (the decision type it replaced retired in Issue #1634).
  *
  *   - This module is the designated home for:
  *       • SP1 (Issues #546–#551): Koog + Koin agent runtime, Ollama executor
@@ -182,6 +183,13 @@ val integrationTest by tasks.registering(Test::class) {
     jvmArgs("-ea")
     maxParallelForks = 1
 
+    // Issue #1633: the ollama-test classes read their model from one property, the profile id of
+    // dispatcher-model-profiles.properties (OllamaExecutorConfig.forLocalTesting). A test JVM does not
+    // inherit -D, so it is forwarded only when set; unset, the default profile runs.
+    providers.systemProperty("interlocksim.dispatcher.profile").orNull?.let {
+        systemProperty("interlocksim.dispatcher.profile", it)
+    }
+
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -267,6 +275,133 @@ val heavyTest by tasks.registering(Test::class) {
             .get()
             .output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
+}
+
+// ===========================================
+// Removed-types tripwire task (Issues #1620, #1617; cloned from :core:dtMaxSingleSiteCheck, #1377)
+// ===========================================
+// TickLoopFamilyRemovedTripwireTest (#1620) and TickLoopUsersRemovedTripwireTest (#1617) scan the src trees of every
+// module; those trees are otherwise no input of :dispatcher-agent:test, so an edit in another module would leave the
+// tests UP-TO-DATE. This task runs the two alone with those trees as declared inputs. test excludes them and is
+// finalizedBy it; check depends on it.
+
+val removedTypesSkippedDirectories =
+    listOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
+
+val removedTypesCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description =
+        "Run TickLoopFamilyRemovedTripwireTest (Issue #1620) and TickLoopUsersRemovedTripwireTest (Issue #1617) " +
+        "with every module's src trees as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.TickLoopFamilyRemovedTripwireTest")
+        includeTestsMatching("*.TickLoopUsersRemovedTripwireTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(removedTypesSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("removedTypesScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // A tripwire's coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/removedTypesCheck"))
+        html.required.set(true)
+        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/removedTypesCheck"))
+    }
+}
+
+tasks.test {
+    filter.excludeTestsMatching("*.TickLoopFamilyRemovedTripwireTest")
+    filter.excludeTestsMatching("*.TickLoopUsersRemovedTripwireTest")
+    finalizedBy(removedTypesCheck)
+}
+
+tasks.named("check") {
+    dependsOn(removedTypesCheck)
+}
+
+// ===========================================
+// modelAcceptance task (Issue #1631, SP11.12) — manual only, never in CI
+// ===========================================
+//
+// The model acceptance test of #1445 in one command: the preflight, L1-L3, the per-cell runs of items 6-7
+// and the wired aiSweep runs of item 8, then one result file per model under build/acceptance/<profile>/.
+// Needs a live Ollama with the run file's models. Resumable: re-invoke after an interrupt.
+//
+// Usage: ./gradlew :dispatcher-agent:modelAcceptance -PacceptanceRun=<run file> [-PacceptanceOut=<folder>]
+
+val modelAcceptance by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Run the model acceptance test of Issue #1631 on a live Ollama (manual only; -PacceptanceRun=<file>)"
+
+    useJUnitPlatform {
+        includeTags("ollama-test")
+    }
+    filter {
+        includeTestsMatching("cz.vutbr.fit.interlockSim.dispatcher.acceptance.Acceptance*LiveCheck")
+    }
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    // The wired runs of item 8 run the shaded jar's aiSweep.
+    dependsOn(":desktop-ui:shadowJar")
+    outputs.upToDateWhen { false }
+    jvmArgs("-ea")
+    maxParallelForks = 1
+    // The stages run in their @Order: preflight, L1, L2, L3, items 6-7, item 8, result.
+    systemProperty("junit.jupiter.testclass.order.default", "org.junit.jupiter.api.ClassOrderer\$OrderAnnotation")
+    val runFile = providers.gradleProperty("acceptanceRun")
+    val jar = rootProject.file("desktop-ui/build/libs/interlockSim.jar")
+    val out = providers.gradleProperty("acceptanceOut").map { file(it) }.orElse(rootProject.file("build/acceptance"))
+    val commit = providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText
+    // A dirty tree is not the commit it names (the BUILD_COMMIT rule of the root CLAUDE.md): the result records
+    // "<sha>-dirty", so a result is never tied to a clean commit it did not run.
+    val dirty = providers.exec { commandLine("git", "status", "--porcelain") }.standardOutput.asText
+    doFirst {
+        require(runFile.isPresent) { "modelAcceptance needs -PacceptanceRun=<run file> (Issue #1631)" }
+        systemProperty("interlocksim.acceptance.runFile", file(runFile.get()).absolutePath)
+        systemProperty("interlocksim.acceptance.jar", jar.absolutePath)
+        systemProperty("interlocksim.acceptance.out", out.get().absolutePath)
+        val suffix = if (dirty.get().isNotBlank()) "-dirty" else ""
+        systemProperty("interlocksim.acceptance.commit", commit.get().trim() + suffix)
+    }
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStandardStreams = true
+    }
+    reports {
+        junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/modelAcceptance"))
+        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/modelAcceptance"))
+    }
 }
 
 // ===========================================
@@ -357,7 +492,9 @@ tasks.named<JacocoReport>("jacocoTestReport") {
 
 sonarModule {
     coverageReport.set(layout.buildDirectory.file("reports/jacoco/test/jacocoTestReport.xml"))
-    junitReportPaths.set(listOf("build/test-results/test", "build/test-results/integrationTest"))
+    junitReportPaths.set(
+        listOf("build/test-results/test", "build/test-results/integrationTest", "build/test-results/removedTypesCheck"),
+    )
 }
 
 sonar {

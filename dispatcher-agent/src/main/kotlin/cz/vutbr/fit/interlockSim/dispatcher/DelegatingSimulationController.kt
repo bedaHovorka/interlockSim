@@ -140,7 +140,7 @@ class DelegatingSimulationController : SimulationController {
 	 * NOT forwarded to protect the simulation thread's exclusive ownership of step requests —
 	 * a resume is **safe to forward**: it only clears the pause flag and wakes any parked
 	 * simulation thread; it does not consume any step-event or step-time credit. Forwarding is
-	 * therefore correct and necessary: without it, a [cz.vutbr.fit.interlockSim.dispatcher.agents.TickBudget]-shaped
+	 * therefore correct and necessary: without it, a `TickBudget`-shaped
 	 * consumer that holds only a [cz.vutbr.fit.interlockSim.context.SimulationController] reference
 	 * would have no way to release a pause it took, causing the simulation to park indefinitely.
 	 *
@@ -159,6 +159,12 @@ class DelegatingSimulationController : SimulationController {
 	 * @since Issue #926 (Goal 10 Wave 2 — throttle double-count fix)
 	 */
 	override fun currentSpeedMultiplier(): Double = delegate.currentSpeedMultiplier()
+
+	/** Delegated (Issue #1485): the watchdog budget follows the GUI's or the throttle's pace. */
+	override fun watchdogPace(): Double = delegate.watchdogPace()
+
+	/** Delegated (Issue #1485): a GUI pause or an open SEMI_AUTO modal is exempt from the watchdog's clock. */
+	override fun isWallClockExempt(): Boolean = delegate.isWallClockExempt()
 
 	companion object {
 		/** Poll interval while waiting out a pause; coarse is fine — no new observations arrive while paused. */

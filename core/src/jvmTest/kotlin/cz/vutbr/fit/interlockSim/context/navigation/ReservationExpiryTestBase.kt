@@ -55,6 +55,24 @@ abstract class ReservationExpiryTestBase : PathReservationServiceTestBase() {
 	 */
 	protected val busListeners = mutableListOf<(SimulationEvent) -> Unit>()
 
+	/** One act the context's [ExpiryActObserver] saw (Issue #1622). */
+	internal data class ObservedExpiryAct(
+		val trainId: String,
+		val row: ExpiryActRow,
+		val simTime: Double
+	)
+
+	/** The context's expiry act observer slot, the one its reservation service's expiry reads (Issue #1622). */
+	internal val expiryActObservers: ExpiryActObservers
+		get() = simulationContext.scope.get<ExpiryActObservers>()
+
+	/** Installs a recording observer on [expiryActObservers]; the returned list fills as the expiry acts. */
+	internal fun observeExpiryActs(): List<ObservedExpiryAct> {
+		val acts = mutableListOf<ObservedExpiryAct>()
+		expiryActObservers.install { trainId, row, simTime -> acts += ObservedExpiryAct(trainId, row, simTime) }
+		return acts
+	}
+
 	/** The expiry of the real service wiring: the one the service's own calls trigger. */
 	internal val expiry: DefaultReservationExpiry
 		get() = (service as DefaultPathReservationService).expiry

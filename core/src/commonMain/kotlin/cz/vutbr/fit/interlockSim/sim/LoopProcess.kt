@@ -29,9 +29,9 @@ abstract class LoopProcess : Process() {
 
 	/**
 	 * The plain failure that ended this process, or `null` while it runs or when it ended normally
-	 * (Issue #1361). kDisco runs every process under a supervisor job and reports a process that threw
-	 * like one that ended normally, so the simulation context reads this to end a run whose main
-	 * process died, which would otherwise go on with the processes left. The net covers any
+	 * (Issue #1361). The simulation context read this to end a run whose main process died; since
+	 * Issue #1112 it learns of every process failure, the main one included, through kDisco's
+	 * `onProcessFailure`, and this field stays as the process's own record of its death. The net covers any
 	 * non-control Throwable, an [Error] included, so a death by Error (an OOM was the origin scenario
 	 * of Issue #1361, PR #1419) is recorded too. kDisco's process control ([isProcessControl]) and a
 	 * thread interrupt ([Throwable.isPlatformInterrupt], a GUI stop) are not failures.

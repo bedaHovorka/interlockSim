@@ -9,15 +9,20 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.di
 
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.ContextSlots
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
@@ -25,8 +30,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PreparedEntryJourney
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesSources
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.agentServiceFor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationSource
@@ -40,6 +50,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
@@ -48,9 +59,7 @@ import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.onClose
 import org.koin.core.module.dsl.withOptions
@@ -117,13 +126,15 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [DispatcherPlanner] | factory, takes a [StationCapacity] | [RuleBasedPlanAdapter] |
  * | [AgentService] | singleton | [DefaultAgentService] |
  * | [DispatcherRunConfig] | singleton | [DispatcherRunConfig.fromProperties] |
- * | [OllamaExecutorConfig] | singleton | [OllamaExecutorConfig.default] |
+ * | [DispatcherModelProfile] | singleton | [DispatcherModelProfiles.resolve] |
+ * | [OllamaExecutorConfig] | singleton | [OllamaExecutorConfig.default] for the profile |
  * | [OllamaSimpleExecutor] | singleton | [OllamaSimpleExecutor] |
+ * | [ModelfileHashSource] | singleton | [OllamaModelfileHashSource] |
  * | [ToolGroupRegistry] | singleton | [ToolGroupRegistry] |
  * | [NetworkPerceptionPort] | per [DefaultSimulationContext] | [DefaultNetworkPerceptionPort] |
  * | [NetworkActuatorPort] | per [DefaultSimulationContext] | [DefaultNetworkActuatorPort] |
  * | [CommandCorrelationMap] | per [DefaultSimulationContext] | new instance |
- * | [ActuatorCommandQueue] | per [DefaultSimulationContext] | new instance |
+ * | [CorrelationCycleCounter] | per [DefaultSimulationContext] | the [DispatcherRuntime]'s |
  * | [AppliedOutcomeChannel] | per [DefaultSimulationContext] | new instance |
  * | [ActionOutcomeAggregator] | per [DefaultSimulationContext] | new instance |
  * | [DispatchLoopSensorPort] | per [DefaultSimulationContext] | [MainProcessDispatchLoopSensorPort] |
@@ -133,6 +144,7 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [SemiAutoApprovalGateway] | per [DefaultSimulationContext] | new instance |
  * | [DelegatingSimulationController] | per [DefaultSimulationContext] | new instance |
  * | [AgentDriverLoopHolder] | per [DefaultSimulationContext] | new, empty instance |
+ * | [ModelProfileHolder] | per [DefaultSimulationContext] | new, empty instance |
  * | [ContextSlots] | per [DefaultSimulationContext] | new, empty instance |
  * | [SinkHolder] | per [DefaultSimulationContext] | new instance |
  * | [CycleHistory] | per [DefaultSimulationContext] | new instance |
@@ -186,27 +198,19 @@ val dispatcherAgentModule: Module =
 		// so a plain `java -jar … example shuntingLoopAI 600` is unchanged.
 		single<DispatcherRunConfig> { DispatcherRunConfig.fromProperties() }
 
-		// Ollama executor configuration (singleton).
-		// All agents share the same Ollama endpoint, model, and inference parameters.
-		// The config is immutable and stateless, safe for global sharing.
-		//
-		// model and temperature are the two grid axes that were already live; they are
-		// overridden here rather than in OllamaExecutorConfig.default() so the environment-variable
-		// contract (OLLAMA_BASE_URL — machine configuration) stays separate from the sweep's
-		// per-run contract (-D properties — measurement parameters). OllamaExecutorConfig.default()
-		// itself now resolves modelName/temperature against the same committed
-		// dispatcher-defaults.properties resource DispatcherRunConfig reads (Issue #834); runConfig's
-		// -D-only override below still wins over that file, giving the full
-		// -D property > committed file > code constant chain without reading the file twice.
-		single<OllamaExecutorConfig> {
-			val runConfig = get<DispatcherRunConfig>()
-			OllamaExecutorConfig.default().let { base ->
-				base.copy(
-					modelName = runConfig.model ?: base.modelName,
-					temperature = runConfig.temperature ?: base.temperature
-				)
-			}
+		// The declared model profile of an LLM run (Issue #1587): resolved synchronously from the model tag (the -D
+		// model, else the `model` of dispatcher-defaults.properties) with no call to Ollama, -D flags applied. Only
+		// the LLM wiring resolves it (lazily, through the bindings below); a rule-based arm never reads it (ruling
+		// R8 of #1485). A tag with no shipped profile throws here, so the LLM run does not start, unless
+		// -Dinterlocksim.dispatcher.profile=<id> names one.
+		single<DispatcherModelProfile> {
+			DispatcherModelProfiles.shipped.resolve(defaultModel = OllamaExecutorConfig.default().modelName)
 		}
+
+		// Ollama executor configuration (singleton): the endpoint from OLLAMA_BASE_URL (machine configuration), the
+		// model-dependent values (derived tag, temperature, num_ctx, think, iterations, timeout) from the declared
+		// model profile, whose -D flags already won (Issue #1587).
+		single<OllamaExecutorConfig> { OllamaExecutorConfig.default().forProfile(get<DispatcherModelProfile>()) }
 
 		// Ollama executor backend (singleton).
 		// Wraps Koog's simpleOllamaAIExecutor for local LLM inference.
@@ -219,6 +223,11 @@ val dispatcherAgentModule: Module =
 		single<OllamaSimpleExecutor> { OllamaSimpleExecutor(get()) } withOptions {
 			onClose { it?.close() }
 		}
+
+		// Issue #1342: reads the LLM run's model profile (the derived tag's Modelfile hash and
+		// num_predict) from Ollama's /api/show once at run start. Stateless: each fetch builds and
+		// closes its own short-lived client, so one instance serves every context.
+		single<ModelfileHashSource> { OllamaModelfileHashSource(get<OllamaExecutorConfig>().ollamaEndpoint) }
 
 		// Tool group registry (singleton).
 		// Registry logic is stateless; it just coordinates tool assembly per context.
@@ -246,29 +255,34 @@ val dispatcherAgentModule: Module =
 			// routing services and dynamic wrappers.
 			scoped<NetworkActuatorPort> {
 				val context = requireContextSource()
-				// InterlockingFacade is wired as the single chokepoint so all requestRoute calls
-				// (tool → queue → applier → port) pass through the safety kernel.
-				DefaultNetworkActuatorPort(
-					env = context,
-					interlockingFacade = context.scope.get<InterlockingFacade>()
-				)
+				// Issue #1459: built exactly as wireSynchronousDispatcher builds it -- one branch from the
+				// endpoint name to PathReservationService.reservePath for every caller (tool → queue →
+				// applier → port), no facade.
+				DefaultNetworkActuatorPort(env = context)
 			}
 
 			// CommandCorrelationMap (scoped per context).
 			// Identity-keyed side map that correlates DispatchDecisions from post time (driver
 			// thread) to apply time (sim thread), enabling outcome attribution.
-			scoped<CommandCorrelationMap> { CommandCorrelationMap() }
+			scoped<CommandCorrelationMap> { CommandCorrelationMap(cycles = get()) }
 
-			// ActuatorCommandQueue: one thread-safe handoff queue per simulation context, wired
-			// with the CommandCorrelationMap so every postAll() registers decisions for later
-			// outcome correlation.
-			scoped<ActuatorCommandQueue> { ActuatorCommandQueue(correlationMap = get()) }
+			// CorrelationCycleCounter (Issue #1620): the context's correlation-cycle clock, owned by its
+			// DispatcherRuntime. KoogAgentPlanAdapter advances it before each LLM cycle; the correlation map, the
+			// routing hand-off and KoogAgentFactory's rejection records read it.
+			scoped<CorrelationCycleCounter> { get<DispatcherRuntime>().correlationCycles }
+
+			// RoutingHandOff (Issue #1481): the LLM arm's high-level hand-off, one per context. KoogAgentFactory's
+			// actuator tools post to it and AgentLoopDriver hands each cycle over from it to the routing thread, so
+			// every LLM decision takes the routing thread. Its tick index is the context's correlation cycle, which
+			// KoogAgentPlanAdapter advances before each LLM cycle, as the old path stamped it (Issue #1620).
+			scoped<RoutingHandOff> {
+				val cycles = get<CorrelationCycleCounter>()
+				RoutingHandOff { cycles.current() }
+			}
 
 			// AppliedOutcomeChannel (scoped per context).
 			// Bounded ring buffer that receives outcomes published by DispatchDecisionApplier (sim
-			// thread). Drained from two places: DispatcherObservationProjector on the next
-			// captureOnSimThread call (test-only DispatchTickLoop path, populates
-			// DispatcherObservation.appliedOutcomes) and KoogDispatchAgentImpl.buildUserPrompt on
+			// thread). Drained by CycleMessageRenderer.render on
 			// the dispatcher-agent-driver thread (the live path — see the KoogAgentFactory binding
 			// below, which wires the SAME instance).
 			scoped<AppliedOutcomeChannel> { AppliedOutcomeChannel() }
@@ -329,13 +343,10 @@ val dispatcherAgentModule: Module =
 			// leave the sink null (no-op). One per context so concurrent sims never cross-wire.
 			scoped<DispatchDecisionListenerHub> { DispatchDecisionListenerHub() }
 
-			// SemiAutoApprovalGateway — mutable holder that bridges the sim-thread
-			// DispatchDecisionApplier (which calls gateway.approve synchronously) to the GUI
-			// SemiAutoApprovalDialog (wired by Frame.wireDispatcherControlPanel on sim start).
-			// Headless/console runs leave the approver null, so approve() returns false and every
-			// actuating SEMI_AUTO decision is dropped (logged as a warning). One per context so
-			// concurrent simulations never share the same modal dialog.
-			scoped<SemiAutoApprovalGateway> { SemiAutoApprovalGateway() }
+			// SemiAutoRowHolder (Issue #1619) — the SEMI_AUTO rows: the routing thread and the inline applier hold a
+			// translated row there, the GUI DispatcherControlPanel approves or rejects it on the EDT, and the drain takes
+			// it at the next control step. Nothing waits for the operator. One per context, never single.
+			scoped<SemiAutoRowHolder> { SemiAutoRowHolder() }
 
 			// Late-bound pacing controller for the agent-driver loop. Wiring layers (e.g.
 			// :desktop-ui's ExampleRegistry.wireDispatcherAgent) hand this to AgentLoopDriver at
@@ -350,6 +361,21 @@ val dispatcherAgentModule: Module =
 			// that declares none, so a dispatcher-free run would see an earlier run's loop.
 			scoped<AgentDriverLoopHolder> { AgentDriverLoopHolder() }
 
+			// DispatcherRuntime (Issue #1585) — the lifecycle of the context's dispatcher thread. The wiring layer
+			// (ExampleRegistry.wireDispatcherAgent) creates it eagerly and publishes it; hosts start it before the run
+			// and stop it in a finally. Scoped, never single (#1317); the onClose stops it as a backstop, as the
+			// executor's onClose does above.
+			scoped<DispatcherRuntime> { DispatcherRuntime() } withOptions {
+				onClose { it?.stop() }
+			}
+
+			// ModelProfileHolder (Issue #1531) — the run's one model-profile read. An LLM example
+			// starts it (ExampleRegistry.declareLlmToolCallingRecorder) without waiting; the driver
+			// loop awaits it before its first cycle and the recorder at every snapshot. A rule-based
+			// run never starts it, so it makes no /api/show call. Scoped for the same reason as
+			// AgentDriverLoopHolder above: a declared instance would leak to later contexts.
+			scoped<ModelProfileHolder> { ModelProfileHolder() }
+
 			// ContextSlots (Issue #1348) — the same per-context fix for every other instance a wiring
 			// layer publishes (measuring planner, pacing controller, snapshot signal, orphan sweeper,
 			// agent loop driver, station capacity). Scope.publish / publishedOrNull use it.
@@ -361,7 +387,7 @@ val dispatcherAgentModule: Module =
 			// counter to decide whether the LLM acted via tools (and thus whether the rule-based
 			// fallback must run). Defaults to EmittedActionSink.NO_OP until the factory wires it.
 			// maxActionsPerTick is enforced here (the model could otherwise emit without bound).
-			scoped<SinkHolder> { SinkHolder(maxActionsPerTick = get<DispatcherRunConfig>().maxActionsPerTick) }
+			scoped<SinkHolder> { SinkHolder(maxActionsPerTick = get<DispatcherModelProfile>().maxActionsPerTick) }
 
 			// Bounded per-cycle history on the live path. One per context, written by
 			// KoogAgentPlanAdapter and read by the agent it built — the same
@@ -377,11 +403,15 @@ val dispatcherAgentModule: Module =
 				KoogAgentFactory(
 					toolRegistry = get(), // Singleton
 					ollamaConfig = get(), // Singleton
-					agentService = get(), // Singleton
+					// Issue #1632: the profile's tool mode selects the agent service — the shared tool-calling singleton, or
+					// a JSON-plan service per context with the run's sampling seed.
+					agentService =
+						agentServiceFor(get<DispatcherModelProfile>(), get(), get<DispatcherRunConfig>().samplingSeed) { get() },
 					perceptionPort = get(), // Scoped to this context (live port)
-					commandQueue = get(), // Scoped to this context
 					dispatchLoopSensorPort = get(), // Scoped to this context
 					sinkHolder = get(), // Scoped to this context (shared with KoogAgentPlanAdapter)
+					// Issue #1481: the tools' decisions go to the routing hand-off.
+					emissionPoster = get<RoutingHandOff>(),
 					// Resolved lazily per rejection, not captured here: ExampleRegistry declares the
 					// correctly-armed recorder AFTER resolving this factory, so an eagerly-captured
 					// instance would be the default rule-based one.
@@ -391,25 +421,35 @@ val dispatcherAgentModule: Module =
 					// hands to DispatchDecisionApplier as its outcomeSink below — this is what closes
 					// the live feedback loop end to end.
 					outcomeFeed = get<AppliedOutcomeChannel>(),
-					// Which system-prompt revision this run assembles (#834, SP2c.11). Read from the
-					// same DispatcherRunConfig every other per-run knob comes from, so the sweep's
-					// existing forked-JVM `-D` mechanism selects the A/B arm with no new channel.
-					promptVariant = get<DispatcherRunConfig>().promptVariant,
+					// Which system-prompt revision this run assembles (#834, SP2c.11): a value of the declared
+					// model profile since Issue #1587; a -D promptVariant flag still selects the A/B arm.
+					promptVariant = get<DispatcherModelProfile>().promptVariant,
 					// Issue #1155: the loop's own admission cap, declared by the wiring layer
 					// (ExampleRegistry.wireDispatcherAgent) after this factory is resolved — so read
 					// lazily, like runRecorderProvider above.
 					stationCapacityProvider = { publishedOrNull<StationCapacity>() },
+					// Issue #1588: the V2 tools' route table and snapshot, published by the LLM wiring before run().
+					v2InputsProvider = { publishedOrNull<V2ToolInputs>() },
+					// Issue #1637: the profile's calibration factor of the prompt budget.
+					promptTokenFactor = get<DispatcherModelProfile>().promptTokenFactor,
+					// Issue #1249: the profile's warning lead time of the V2 YOUR ROUTES block.
+					routeWarningLeadSimSeconds = YourRoutesSources.warningLeadOf(get<DispatcherModelProfile>()),
+					// Issue #1249 (ruling D3): the orphan sweeper's deadline, published by the wiring layer
+					// (ExampleRegistry.wireDispatcherAgent) after this factory is resolved.
+					routeDeadlineSourceProvider = { YourRoutesSources.deadlineSourceOf(this) },
 					// Issue #1301: the structural worked example runs the reservation target query,
 					// which must not run on the dispatcher thread once the simulation runs. The example
 					// setup resolves this factory while it builds the run (ExampleRegistry's
 					// createLlmPlanner, before setMainProcess and run), so it is computed here, on that
 					// thread, and only for the variant that renders it.
 					preparedEntryJourney =
-						if (KoogAgentFactory.workedExampleSourceOf(get<DispatcherRunConfig>().promptVariant).needsEntryJourney) {
+						if (KoogAgentFactory.workedExampleSourceOf(get<DispatcherModelProfile>().promptVariant).needsEntryJourney) {
 							PreparedEntryJourney.of(requireContextSource())
 						} else {
 							null
-						}
+						},
+					// Issue #1620: the context's correlation-cycle clock stamps a coded tool rejection.
+					correlationCycles = get()
 				)
 			}
 

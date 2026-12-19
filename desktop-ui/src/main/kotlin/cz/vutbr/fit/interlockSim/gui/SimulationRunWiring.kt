@@ -11,19 +11,18 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.DispatcherRunLifecycle
 import cz.vutbr.fit.interlockSim.DispatcherRunSummaries
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
-import cz.vutbr.fit.interlockSim.sim.conflict.DispatcherPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.StrategyPreferenceStore
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricGroup
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsConfig
@@ -50,19 +49,21 @@ internal class SimulationRunWiring(
 	private val dashboardPanel: MetricsDashboardPanel,
 	private val conflictResolutionPanel: ConflictResolutionPanel,
 	/** Owner for the modal dialogs; today [Frame] itself (SemiAutoApprovalDialog needs it). */
-	private val dialogOwner: Frame?
+	private val dialogOwner: Frame?,
+	/** The operator display of the run's counted acts and its end (Issue #1622); `null` shows nothing. */
+	private val runEndDisplay: RunEndDisplay? = null
 ) {
 	private val logger = KotlinLogging.logger {}
+
+	// Issue #1624: the dispatcher-dock line, refreshed from the run's published values from RUNNING to STOPPED.
+	// Issue #1626: each outage of the LLM run's Ollama also lists one WARNING entry in the Warnings tab.
+	private val dockRefresher =
+		DispatcherDockRefresher(dispatcherControlPanel, onUnreachable = { since -> runEndDisplay?.llmUnreachable(since) })
 
 	// Decision-listener hub wired to the active context's Koin scope (Issue #561, SP2b.6).
 	// Held so the STOPPED transition can detach the sink and stop the sim thread from
 	// pushing applied decisions into a stale panel.
 	private var wiredDecisionHub: DispatchDecisionListenerHub? = null
-
-	// SEMI_AUTO approval gateway wired to the active context's Koin scope (Issue #806, SP2b.6 follow-up).
-	// Held so the STOPPED transition can detach the approver and prevent the sim thread from
-	// calling a stale dialog after the GUI is torn down.
-	private var wiredSemiAutoGateway: SemiAutoApprovalGateway? = null
 
 	// MeasuringPlanAdapter wired to the active context's Koin scope, captured at RUNNING time.
 	// Only the shuntingLoopAI example registers one; every other example leaves this null.
@@ -104,6 +105,22 @@ internal class SimulationRunWiring(
 	}
 
 	/**
+	 * Before [context] runs (Issue #1622): clear the operator display and install its act observers on the
+	 * context, so every counted act of the run reaches the Warnings tab.
+	 */
+	fun prepareRun(context: SimulationContext) {
+		runEndDisplay?.runStarting(context)
+	}
+
+	/**
+	 * The shown context was replaced (Issue #1622): a manual stop's run end still handed off for the old context no
+	 * longer reaches the operator display.
+	 */
+	fun contextReplaced() {
+		runEndDisplay?.contextReplaced()
+	}
+
+	/**
 	 * The RUNNING transition: capture this run's scope-bound collaborators, wire the dispatcher
 	 * panel and start the KPI dashboard. [context] and [runner] are read by [Frame] as
 	 * `currentSimulationContext` / `simulationController.runner` at the transition.
@@ -128,6 +145,8 @@ internal class SimulationRunWiring(
 		startedRunName = null
 		// Wire DispatcherControlPanel with DispatcherModeState from the active context (Issue #561)
 		wireDispatcherControlPanel(runner)
+		// Issue #1624: the queue and last-cycle lines read the run's published values on a Swing timer.
+		dockRefresher.start(context)
 		// Issue #675: start the dashboard on this run's metrics service (read only through
 		// its cross-thread-safe latestSnapshot / latestOpenContentions).
 		context?.scope?.let { runScope ->
@@ -151,16 +170,18 @@ internal class SimulationRunWiring(
 		wiredDecisionHub = null
 		// Detach the SEMI_AUTO approver so the sim thread cannot call a stale
 		// dialog after the GUI is torn down (Issue #806, SP2b.6 follow-up).
-		wiredSemiAutoGateway?.setApprover(null)
-		wiredSemiAutoGateway = null
+		// Issue #1619: the rows of the stopped run stay readable until the next run binds its own holder.
 		dispatcherControlPanel.modeState = null
 		dispatcherControlPanel.clearRationale()
+		// Issue #1624: the dock line keeps the run's last values; nothing refreshes it until the next run.
+		dockRefresher.stop()
 	}
 
 	/**
 	 * One last dashboard poll, then stop (Issue #675). It reads the run record after any stop and
-	 * retries a missing one briefly, since a manual stop reports STOPPED before the simulation
-	 * thread delivers RunEnded (Issue #1326). The cause only picks the label when no record comes:
+	 * retries a missing one briefly (Issue #1326): since Issue #1586 STOPPED comes after the simulation thread
+	 * ended, so only a run whose RunEnded never came (an abandoned run) misses it. The cause only picks the label
+	 * when no record comes:
 	 * "stopped manually" for a manual stop, else a dash.
 	 */
 	fun stopDashboard(manual: Boolean) {
@@ -175,8 +196,24 @@ internal class SimulationRunWiring(
 	 * summarised.
 	 *
 	 * Placed after the safety-motivated detach calls so a failure here can never skip them.
+	 *
+	 * @param processFailure The process failure that ended the run (Issue #1112), persisted with it; `null`
+	 *   when none did.
+	 * @param stalledAt The last simulated time of a run the engine-liveness watchdog abandoned (Issue #1485), or
+	 *   `null`. Its run thread still spins, so the recorder is not finished: the same minimal run JSON the `example`
+	 *   sink writes ([DispatcherRunSummaries.persistEngineStall]) records the stall time instead.
+	 * @param dispatcherJoinTimeoutSeconds The join bound when the join of the dispatcher thread at the run's end timed
+	 *   out (Issue #1586), recorded in the run JSON; `null` when the join completed or the run had no dispatcher thread.
+	 * @param runEndTime The simulated time the run reached, stamped on the run-end notices (Issue #1622); `null` when
+	 *   unknown (0 is shown). A stall stamps [stalledAt] instead.
 	 */
-	fun finishRun(runEndCause: RunEndCause): RunEndCause? {
+	fun finishRun(
+		runEndCause: RunEndCause,
+		processFailure: ProcessFailure? = null,
+		stalledAt: Double? = null,
+		dispatcherJoinTimeoutSeconds: Double? = null,
+		runEndTime: Double? = null
+	): RunEndCause? {
 		// Log the dispatcher's final PlannerMetricsSnapshot for the run that just
 		// ended (captured at RUNNING time). Null for every example except
 		// shuntingLoopAI (see ExampleRegistry.createShuntingLoopAIGuiExample).
@@ -193,15 +230,30 @@ internal class SimulationRunWiring(
 		// completion over a railway that achieved nothing becomes STARVED — and hands
 		// it back so the verdict reaches the user instead of only the log file.
 		val runScope = wiredRunScope
+		// A stall prefers its own time: the final paced time is a non-null 0.0 when no paced gap was published.
+		val endTime = stalledAt ?: runEndTime ?: 0.0
 		val persistedEndCause: RunEndCause? =
-			if (runScope != null) {
-				val persisted = DispatcherRunSummaries.finishAndPersist(runScope, runEndCause, wiredRunName)
+			if (runScope != null && stalledAt != null) {
+				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName, dispatcherJoinTimeoutSeconds)
+				showSafely { runEndDisplay?.runEnded(RunEndCause.ENGINE_STALLED, null, endTime, final = true) }
+				RunEndCause.ENGINE_STALLED
+			} else if (runScope != null) {
+				val persisted =
+					DispatcherRunSummaries.finishAndPersist(
+						runScope,
+						runEndCause,
+						wiredRunName,
+						processFailure,
+						dispatcherJoinTimeoutSeconds
+					)
+				showSafely { showRunEnd(persisted, endTime) }
 				persisted.endCause
 			} else {
 				// No scope captured: fall back to the recorder alone so the run is still
 				// finished and summarised.
 				wiredRunRecorder?.finish(runEndCause)
 				wiredRunRecorder?.logFinalSummary()
+				showSafely { runEndDisplay?.runEnded(runEndCause, null, endTime, final = true) }
 				null
 			}
 		// #1096 review: release the cached Koog agent AFTER persistence, through
@@ -217,6 +269,43 @@ internal class SimulationRunWiring(
 	}
 
 	/**
+	 * Hands the run end [persisted] recorded to the operator display (Issue #1622): its end cause and snapshot now; a
+	 * manual stop's handed-off run end delivers its snapshot again on the EDT when it completes, and only then lists
+	 * the run-end notices. A failed hand-off shows nothing more (its failure is logged where it happened). The
+	 * deferred delivery carries the display generation of this run end, so it is dropped once the next run started or
+	 * the context was replaced. Its R9 entries are built on the completing thread, before the hand-off to the EDT.
+	 */
+	private fun showRunEnd(
+		persisted: DispatcherRunSummaries.Persisted,
+		endTime: Double
+	) {
+		val display = runEndDisplay ?: return
+		val pending = persisted.pendingSnapshot
+		val generation = display.generation
+		display.runEnded(persisted.endCause, persisted.snapshot, endTime, final = pending == null, generation)
+		pending?.thenAccept { snapshot ->
+			// On the run-end persistence thread: the R9 entries convert the whole command stream, so not on the EDT.
+			val breaches = RunNoticeLog.breachNotices(snapshot, endTime)
+			SwingUtilities.invokeLater {
+				showSafely { display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation, breaches) }
+			}
+		}
+	}
+
+	/**
+	 * Runs one hand-off to the operator display (Issue #1622) so that its failure is logged, never thrown: it sits
+	 * between the run's persistence and the Koog agent's release (#1096), which it must never skip. Only the EDT runs
+	 * it, so no kDisco process control can pass through.
+	 */
+	private fun showSafely(show: () -> Unit) {
+		try {
+			show()
+		} catch (e: Exception) {
+			logger.warn(e) { "The operator display of the run end failed; the run end goes on without it" }
+		}
+	}
+
+	/**
 	 * Wires the [DispatcherControlPanel] with the active context's [DispatcherModeState] (Issue
 	 * #561), the decision-listener hub (SP2b.6) and the SEMI_AUTO approver (Issue #806).
 	 */
@@ -228,6 +317,8 @@ internal class SimulationRunWiring(
 		// DefaultSimulationContext implementations created by DefaultSimulationContextFactory.
 		val simContext = runner?.simulationContext
 		val context = simContext as? DefaultSimulationContext
+		// Owner ruling R52 (Issue #1587): the model line, from the start of the run.
+		DispatcherModelLine.bind(dispatcherControlPanel, context)
 		if (context == null) {
 			logger.debug {
 				"Context type ${simContext?.let { it::class.simpleName }} is not DefaultSimulationContext; " +
@@ -240,8 +331,7 @@ internal class SimulationRunWiring(
 			if (modeState != null) {
 				dispatcherControlPanel.modeState = modeState
 				// The operator's combo-box selection propagates to the shared DispatcherModeState override.
-				// In SEMI_AUTO mode, the SemiAutoApprovalGateway (wired below) will prompt the
-				// operator to approve or dismiss each decision (Issue #806, SP2b.6 follow-up).
+				// In SEMI_AUTO mode each decision waits as a non-modal row in the dock (Issue #1619, wired below).
 				dispatcherControlPanel.onModeChanged = { mode -> modeState.setOverride(mode) }
 				// The "Why this route?" button shows the last decision's rationale in a modal dialog.
 				dispatcherControlPanel.onRationale = { rationale ->
@@ -256,31 +346,20 @@ internal class SimulationRunWiring(
 				// marshal the update onto the EDT before touching the panel.
 				val hub = context.scope.getOrNull<DispatchDecisionListenerHub>()
 				if (hub != null) {
-					hub.setSink { decision ->
+					hub.setSink { _ ->
 						SwingUtilities.invokeLater {
-							dispatcherControlPanel.updateDecisionRationale(decision)
+							dispatcherControlPanel.updateDecisionRationale()
 						}
 					}
 					wiredDecisionHub = hub
 				} else {
 					logger.debug { "DispatchDecisionListenerHub not available in context scope; rationale button will have no feed" }
 				}
-				// SP2b.6 follow-up (Issue #806): install a blocking SemiAutoApprovalDialog
-				// as the SEMI_AUTO approver. The gateway bridges the sim-thread call to this
-				// EDT-side dialog via SwingUtilities.invokeAndWait inside SemiAutoApprovalDialog.promptOnEdt.
-				// On stop, the STOPPED transition calls setApprover(null) to detach.
-				val semiAutoGateway = context.scope.getOrNull<SemiAutoApprovalGateway>()
-				if (semiAutoGateway != null) {
-					semiAutoGateway.setApprover { decision ->
-						// Called on the sim thread; invokeAndWait hands off to EDT to show modal dialog.
-						SemiAutoApprovalDialog.promptOnEdt(dialogOwner, decision)
-					}
-					wiredSemiAutoGateway = semiAutoGateway
-				} else {
-					logger.debug {
-						"SemiAutoApprovalGateway not available in context scope; SEMI_AUTO mode will drop decisions with warning"
-					}
+				// Issue #1619: the SEMI_AUTO rows, non-modal; a stale row adds one Warnings entry.
+				dispatcherControlPanel.semiAutoRows.onStaleRow = { view ->
+					runEndDisplay?.staleRow(view, runner.pacedSimulationTime())
 				}
+				dispatcherControlPanel.semiAutoRows.bind(context.scope.getOrNull<SemiAutoRowHolder>())
 			} else {
 				logger.debug { "DispatcherModeState not available in context scope; dispatcher control panel remains disabled" }
 			}
@@ -295,30 +374,12 @@ internal class SimulationRunWiring(
 	/**
 	 * Registers the conflict-detected listener to drive [ConflictResolutionPanel] (Goal 9 SP5).
 	 * The listener is delivered on the simulation thread; UI updates are dispatched to the EDT.
-	 * Resolver + preference stores are retrieved from the context's Koin scope so every
-	 * collaborator shares the same scoped instances (Goal 9 SC3 + SC4 wiring).
+	 * The resolver comes from the context's Koin scope. The suggestions are advisory: nothing
+	 * records the operator's choice, and the panel's Apply stays disabled until Goal 9B SP9
+	 * (the in-run preference learning of Goal 9 SC3 + SC4 was removed by Issue #1454).
 	 */
 	fun wireConflictResolution(context: SimulationContext) {
 		val resolver = context.scope.get<ConflictResolver>()
-		val dispatcherStore = context.scope.get<DispatcherPreferenceStore>()
-		val strategyStore = context.scope.get<StrategyPreferenceStore>()
-
-		// Operator Apply: record the chosen resolution (SC3) and feed the choice into the
-		// preference-learning store so future rankings reflect it (SC4). Invoked on the EDT.
-		conflictResolutionPanel.onResolutionApplied = { conflict, resolution ->
-			dispatcherStore.record(
-				conflict,
-				resolution,
-				DispatcherPreferenceStore.ApplicationSource.OPERATOR
-			)
-			val conflictTypeKey = conflict.block.name ?: "unknown-block"
-			strategyStore.recordChoice(conflictTypeKey, resolution.strategy)
-			logger.debug {
-				"Operator applied ${resolution.strategy} to conflict " +
-					"(${conflict.trainId} vs ${conflict.conflictingTrainId}) " +
-					"on block ${conflict.block.name} — recorded for preference learning"
-			}
-		}
 
 		context.onConflictDetectedEvent { conflict ->
 			val resolutions = resolver.generateResolutions(conflict)
@@ -328,10 +389,5 @@ internal class SimulationRunWiring(
 					"on block ${conflict.block.name} — ${resolutions.size} resolution candidates shown"
 			}
 		}
-	}
-
-	/** Drops the operator-Apply callback so it can no longer reference this run's stores. */
-	fun unwireConflictResolution() {
-		conflictResolutionPanel.onResolutionApplied = null
 	}
 }

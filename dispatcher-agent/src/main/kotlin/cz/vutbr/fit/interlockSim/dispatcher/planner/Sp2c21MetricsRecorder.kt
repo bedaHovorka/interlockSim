@@ -9,8 +9,11 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.dispatcher.extractTrainId
+import cz.vutbr.fit.interlockSim.dispatcher.recordedKind
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -53,7 +56,8 @@ import java.util.concurrent.atomic.AtomicReference
  *   A tick is counted valid when its [TickOutcome] is a success outcome
  *   ([TickOutcome.countsAsLlmSuccess]).
  * - **`correct@1`** — fraction of *valid* ticks where no applied action failed with a
- *   non-`ALL_PATHS_BLOCKED` [ApplyFailureCode] AND the run reached natural completion.
+ *   code other than `ALL_PATHS_BLOCKED` and a refused release (`RELEASE_REFUSED`, Issue #1258) AND the run
+ *   reached natural completion.
  *   See [Sp2c21MetricsSnapshot.correctAt1] for the full honesty caveat.
  * - **`oracleAgreementAt1`** — fraction of oracle-callable ticks where the normalised LLM
  *   action set equalled the oracle's action set.  Diagnostic colour only, never a gate.
@@ -91,25 +95,28 @@ class Sp2c21MetricsRecorder(
 		private val logger = KotlinLogging.logger {}
 
 		/**
-		 * Normalises a [DispatchDecision] to a canonical string key for order-insensitive
+		 * Normalises a [HighLevelCommand] to a canonical string key for order-insensitive
 		 * comparison between the LLM and oracle outputs.
 		 *
-		 * Format: `kind|trainId|from|to` where absent fields are empty strings.
-		 * [DispatchDecision.rationale] is intentionally excluded — it differs by construction
-		 * between the LLM and rule-based oracle and must never influence the comparison.
+		 * Format: `kind|trainId|from|to` where absent fields are empty strings. The V1 kinds keep the
+		 * names the retired decision type gave them (`NoAction`, `ReleaseRoute`; Issue #1634).
 		 */
-		fun normaliseDecision(decision: DispatchDecision): String =
+		fun normaliseDecision(decision: HighLevelCommand): String =
 			when (decision) {
-				is DispatchDecision.ApproveTrain -> "ApproveTrain|${decision.trainId}||"
-				is DispatchDecision.ReservePath ->
-					"ReservePath|${decision.trainId}|${decision.fromSemaphoreName}|${decision.toTargetName}"
-				is DispatchDecision.NoAction -> "NoAction|||"
-				is DispatchDecision.HoldTrain -> "HoldTrain|${decision.trainId}||"
-				is DispatchDecision.SetSignalAspect -> "SetSignalAspect||${decision.semaphoreName}|"
-				is DispatchDecision.SetSwitchPosition -> "SetSwitchPosition||${decision.switchName}|"
-				is DispatchDecision.ReleaseRoute -> "ReleaseRoute|${decision.trainName}||"
-				is DispatchDecision.RequestRoute ->
-					"RequestRoute|${decision.trainName}|${decision.fromEndpointName}|${decision.toEndpointName}"
+				is HighLevelCommand.ApproveTrain -> "ApproveTrain|${decision.train}||"
+				is HighLevelCommand.ReservePath ->
+					"ReservePath|${decision.train}|${decision.fromSemaphoreName}|${decision.toTargetName}"
+				is HighLevelCommand.NoOp -> "NoAction|||"
+				is HighLevelCommand.CancelTrainRoutes -> "ReleaseRoute|${decision.train}||"
+				is HighLevelCommand.RequestRoute ->
+					"RequestRoute|${decision.train}|${decision.fromName}|${decision.toName}"
+				// A V2 command: its recorded kind and train (no producer reaches this recorder yet).
+				is HighLevelCommand.SetRoute,
+				is HighLevelCommand.Reroute,
+				is HighLevelCommand.CancelRoute,
+				is HighLevelCommand.RenewRoute,
+				is HighLevelCommand.HoldTrain,
+				is HighLevelCommand.ReleaseHold -> "${decision.recordedKind()}|${decision.extractTrainId()}||"
 			}
 	}
 
@@ -127,7 +134,7 @@ class Sp2c21MetricsRecorder(
 
 	/**
 	 * Set of tick indices that had at least one [ActionPhase.APPLIED_THEN_FAILED] outcome
-	 * with a non-[ApplyFailureCode.ALL_PATHS_BLOCKED] failure code.
+	 * with a failure code other than [ApplyFailureCode.ALL_PATHS_BLOCKED] and the [NOT_A_REFUSED_COMMAND] codes.
 	 *
 	 * Populated on the sim thread by [onActionOutcome]; read on the driver/reporting thread
 	 * by [getMetricsSnapshot].  Uses [ConcurrentHashMap.newKeySet] for safe concurrent access.
@@ -158,15 +165,15 @@ class Sp2c21MetricsRecorder(
 
 	/**
 	 * Current tick index, incremented by [plan] before each call.  Mirrors
-	 * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue.advanceCorrelationCycle] which
-	 * is called by [KoogAgentPlanAdapter].  This counter is independent — it counts [plan]
+	 * [cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter.advance], which
+	 * [KoogAgentPlanAdapter] calls once per cycle (Issue #1620).  This counter is independent — it counts [plan]
 	 * invocations on this recorder, not the inner adapter's cycle counter.
 	 *
 	 * **Invariant the DIVERGES_UNSAFE upgrade depends on:** this counter must stay aligned
-	 * with [AuthoredAction.tickIndex] (sourced from the same `advanceCorrelationCycle`). Both
+	 * with [AuthoredAction.tickIndex] (sourced from the same `CorrelationCycleCounter.advance`). Both
 	 * start at 0 and increment exactly once per [plan] call, so `provisionalComparisons` keys
 	 * (this counter) match [ticksWithHardFailure] entries (`AuthoredAction.tickIndex`). If the
-	 * inner planner ever advanced the queue cycle more than once per [plan] (e.g. a retry
+	 * inner planner ever advanced the correlation cycle more than once per [plan] (e.g. a retry
 	 * path), the lazy upgrade in [getMetricsSnapshot] would silently stop matching — keep them
 	 * in lockstep.
 	 */
@@ -194,7 +201,7 @@ class Sp2c21MetricsRecorder(
 	 * [OracleVerdict.DIVERGES_SAFE]; [OracleVerdict.DIVERGES_UNSAFE] is resolved at snapshot
 	 * time by checking whether the tick also had a hard apply failure.
 	 */
-	override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+	override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 		val thisTick = tickIndex.getAndIncrement()
 
 		val startNs = System.nanoTime()
@@ -222,14 +229,19 @@ class Sp2c21MetricsRecorder(
 	/**
 	 * Called on the kDisco simulation thread when an action is applied or fails at apply time.
 	 *
-	 * Records hard failures (non-[ApplyFailureCode.ALL_PATHS_BLOCKED] apply failures) against
+	 * Records hard failures (apply failures other than [ApplyFailureCode.ALL_PATHS_BLOCKED] and the
+	 * [NOT_A_REFUSED_COMMAND] codes, Issue #1258) against
 	 * the tick index carried by [outcome.authored.tickIndex][cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction.tickIndex].
 	 * Must not log.
 	 */
 	override fun onActionOutcome(outcome: ActionOutcome) {
 		if (outcome.phase == ActionPhase.APPLIED_THEN_FAILED) {
-			val code = outcome.applyFailure
-			if (code != null && code != ApplyFailureCode.ALL_PATHS_BLOCKED) {
+			// Issue #1464: read the typed denial, so a commit code without a legacy name (UNRESOLVED_TRAIN,
+			// ROUTE_SEARCH_INCONCLUSIVE) stays a hard failure, as its DROPPED_INVALID / NO_ROUTE_EXISTS count was.
+			// Issue #1258: a refused release refuses no command (NOT_A_REFUSED_COMMAND, shared with the run
+			// recorder's commitRefusalsByCode), so it is no hard failure either.
+			val code = outcome.denial?.code
+			if (code != null && code != DenialCode.ALL_PATHS_BLOCKED && code !in NOT_A_REFUSED_COMMAND) {
 				// Hard failure: CONFLICT or NO_ROUTE_EXISTS or others → this tick is not "correct"
 				val ti = outcome.authored.tickIndex
 				if (ti >= 0L) {
@@ -250,7 +262,7 @@ class Sp2c21MetricsRecorder(
 	 * index. The wiring layer bridges the inner planner's single-arg tick listener to this
 	 * two-arg call, passing the same index this recorder uses in [plan]
 	 * (the [tickIndex] counter, which mirrors
-	 * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue.advanceCorrelationCycle]).
+	 * [cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter.advance] via [KoogAgentPlanAdapter]).
 	 * Callers may also invoke this directly when the inner planner exposes no tick listener.
 	 */
 	fun onTick(
@@ -270,9 +282,8 @@ class Sp2c21MetricsRecorder(
 	 * Must be called exactly once when the run ends to set the run-completion flag.
 	 *
 	 * - Pass `true` when all trains exited and no terminal failure was observed
-	 *   (natural completion — [cz.vutbr.fit.interlockSim.dispatcher.agents.RunOutcome.Completed]).
-	 * - Pass `false` when the run ended abnormally
-	 *   ([cz.vutbr.fit.interlockSim.dispatcher.agents.RunOutcome.Failed]).
+	 *   (natural completion; the removed reference loop called it `RunOutcome.Completed`, Issue #1620).
+	 * - Pass `false` when the run ended abnormally (that loop's `RunOutcome.Failed`).
 	 *
 	 * Until this is called, [Sp2c21MetricsSnapshot.correctAt1] returns `0.0`.
 	 */
@@ -367,7 +378,7 @@ class Sp2c21MetricsRecorder(
 	 */
 	private fun runShadowOracle(
 		observation: DispatchObservation,
-		llmDecisions: List<DispatchDecision>,
+		llmDecisions: List<HighLevelCommand>,
 		thisTick: Long
 	): OracleComparison {
 		val llmKinds = llmDecisions.map { normaliseDecision(it) }.toSortedSet().toList()

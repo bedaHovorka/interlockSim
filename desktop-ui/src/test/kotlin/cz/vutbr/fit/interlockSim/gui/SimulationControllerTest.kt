@@ -11,13 +11,19 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.RunFailureEnd
+import cz.vutbr.fit.interlockSim.context.HostRunEnd
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import cz.vutbr.fit.interlockSim.testutil.pacedGapNanos
@@ -29,11 +35,14 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.SwingUtilities
+import kotlin.coroutines.cancellation.CancellationException
 import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationController
 
 /**
@@ -96,7 +105,7 @@ class SimulationControllerTest {
 		}
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -114,7 +123,7 @@ class SimulationControllerTest {
 		controller.start(context)
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
 
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 
 		SwingUtilities.invokeAndWait {
@@ -144,7 +153,7 @@ class SimulationControllerTest {
 		}
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -162,7 +171,7 @@ class SimulationControllerTest {
 		controller.start(context)
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
 
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 
 		SwingUtilities.invokeAndWait {
@@ -190,7 +199,7 @@ class SimulationControllerTest {
 		assertThat(controller.isRunning()).isTrue()
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -215,7 +224,7 @@ class SimulationControllerTest {
 		val controller = createController()
 		controller.start(context)
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 
 		assertThat(controller.isRunning()).isFalse()
@@ -256,7 +265,7 @@ class SimulationControllerTest {
 		controller.start(context)
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 
 		assertThat(runCount).isEqualTo(1)
 	}
@@ -288,7 +297,7 @@ class SimulationControllerTest {
 		assertThat(controller.runner).isNotNull()
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -305,18 +314,18 @@ class SimulationControllerTest {
 		val controller = createController()
 		controller.start(context)
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 
 		assertThat(controller.runner).isNull()
 	}
 
-	// ── lastStopWasNatural (SP2c.22 follow-up, Issue #845) ────────────────────
+	// ── lastRunEnd (SP2c.22 follow-up, Issue #845; one end cause, Issue #1586) ──
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("lastStopWasNatural is false after an explicit stop()")
-	fun lastStopWasNaturalFalseAfterExplicitStop() {
+	@DisplayName("lastRunEnd is the user stop after an explicit stop()")
+	fun lastRunEndIsTheUserStopAfterExplicitStop() {
 		val started = CountDownLatch(1)
 		val blockSim = CountDownLatch(1)
 		every { context.run(ofType<CoreSimulationController>()) } answers {
@@ -327,16 +336,16 @@ class SimulationControllerTest {
 		val controller = createController()
 		controller.start(context)
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 
-		assertThat(controller.lastStopWasNatural).isFalse()
+		assertThat(controller.lastRunEnd).isSameInstanceAs(HostRunEnd.USER_STOP)
 	}
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("lastStopWasNatural is true after the simulation finishes on its own")
-	fun lastStopWasNaturalTrueAfterNaturalFinish() {
+	@DisplayName("lastRunEnd is no user stop after the simulation finishes on its own")
+	fun lastRunEndIsNoUserStopAfterNaturalFinish() {
 		val completedLatch = CountDownLatch(1)
 		every { context.run(ofType<CoreSimulationController>()) } answers { /* returns immediately */ }
 
@@ -344,29 +353,277 @@ class SimulationControllerTest {
 		controller.start(context)
 
 		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
-		assertThat(controller.lastStopWasNatural).isTrue()
+		assertThat(controller.lastRunEnd?.stoppedByUser).isEqualTo(false)
+	}
+
+	// ── the failure in lastRunEnd (Issue #1112: a GUI run a process failure ended) ──────
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that ended with a ProcessFailedException keeps it as the last run failure")
+	fun processFailureIsKeptAsTheLastRunFailure() {
+		val completedLatch = CountDownLatch(1)
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		every { context.run(ofType<CoreSimulationController>()) } throws failure
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunEnd?.failure).isSameInstanceAs(failure)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run-end cancellation that carries a process failure as suppressed records PROCESS_FAILED")
+	fun runEndCancellationCarryingAProcessFailureIsProcessFailed() {
+		val completedLatch = CountDownLatch(1)
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		// As endRun does when a run-end listener cancels after the run failed (Issue #1324).
+		val cancellation = CancellationException("run-end cancellation injected by the test").apply { addSuppressed(failure) }
+		every { context.run(ofType<CoreSimulationController>()) } throws cancellation
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunEnd?.failure).isSameInstanceAs(failure)
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastRunEnd)).isEqualTo(RunEndCause.PROCESS_FAILED)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that ended on its own without a failure has no last run failure")
+	fun naturalFinishHasNoLastRunFailure() {
+		val completedLatch = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers { /* returns immediately */ }
+
+		val controller = createController(onCompleted = { completedLatch.countDown() })
+		controller.start(context)
+
+		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(controller.lastRunEnd?.failure).isNull()
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastRunEnd)).isEqualTo(RunEndCause.NATURAL_COMPLETION)
+	}
+
+	// ── the stop()-after-failure race (PR #1518 review) and #1549 (Issue #1586) ──
+
+	/**
+	 * PR #1518 review, second finding: `stop()` can run after the simulation thread has already failed but before
+	 * the monitor thread publishes the `STOPPED` transition. The failure was the run's first end cause, so the user
+	 * stop written after it is ignored and the run stays [RunEndCause.PROCESS_FAILED] (Issue #1586: first writer
+	 * wins). Deterministic: the runner is started directly (no monitor thread) and the test waits for the
+	 * simulation thread to fail and end before calling [SimulationController.stop].
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a stop() after the simulation thread already failed keeps that run failure")
+	fun stopAfterSimThreadFailedKeepsTheRunFailure() {
+		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		every { context.run(ofType<CoreSimulationController>()) } throws failure
+
+		val runner = SimulationRunner(context)
+		val controller = createController()
+		controller.runner = runner // internal setter seam (Issue #1331): no monitor thread is launched
+		runner.start()
+		awaitRunnerEnded(runner)
+
+		controller.stop()
+
+		assertThat(runner.runEnd.value?.failure, "the run's end cause").isSameInstanceAs(failure)
+		assertThat(RunFailureEnd.guiRunEndCause(runner.runEnd.value)).isEqualTo(RunEndCause.PROCESS_FAILED)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a genuine manual stop records the user stop and no run failure")
+	fun genuineManualStopRecordsNoRunFailure() {
+		val started = CountDownLatch(1)
+		val blockSim = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			started.countDown()
+			blockSim.await(10, TimeUnit.SECONDS)
+		}
+
+		val runner = SimulationRunner(context)
+		val controller = createController()
+		controller.runner = runner
+		runner.start()
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+
+		controller.stop()
+		awaitRunnerEnded(runner)
+
+		assertThat(runner.runEnd.value).isSameInstanceAs(HostRunEnd.USER_STOP)
+		assertThat(RunFailureEnd.guiRunEndCause(runner.runEnd.value)).isEqualTo(RunEndCause.MANUAL_STOP)
+	}
+
+	/**
+	 * Issue #1586 (closing #1549): the user stop writes the end cause before [SimulationRunner.stop] interrupts the
+	 * run, so a failure that interrupt surfaces is never the first writer. The run body blocks on a latch and fails
+	 * only on the interrupt; the stop gives [RunEndCause.MANUAL_STOP] and exactly one STOPPED emission, published by
+	 * the monitor thread after the simulation thread ended. No sleep: the latch and the STOPPED latch order it.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a failure the stop() interrupt surfaces is not recorded: MANUAL_STOP and one STOPPED")
+	fun interruptSurfacedFailureDoesNotTurnAManualStopIntoOne() {
+		val started = CountDownLatch(1)
+		val blockSim = CountDownLatch(1)
+		val interruptFailure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			started.countDown()
+			try {
+				blockSim.await(10, TimeUnit.SECONDS)
+			} catch (e: InterruptedException) {
+				// What the run's unwinding can surface when the interrupt lands inside it.
+				throw interruptFailure
+			}
+		}
+		val stoppedEmissions = AtomicInteger()
+		val stopped = CountDownLatch(1)
+		val controller =
+			SimulationController(onStateChanged = {
+				if (it == SimulationController.SimulationStatus.STOPPED) {
+					stoppedEmissions.incrementAndGet()
+					stopped.countDown()
+				}
+			})
+		controller.start(context)
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+
+		controller.stop()
+		controller.stop() // a second stop adds nothing
+		assertThat(stopped.await(5, TimeUnit.SECONDS), "STOPPED published").isTrue()
+		controller.awaitStopped()
+
+		assertThat(controller.lastRunEnd).isSameInstanceAs(HostRunEnd.USER_STOP)
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastRunEnd)).isEqualTo(RunEndCause.MANUAL_STOP)
+		assertThat(stoppedEmissions.get(), "STOPPED emissions").isEqualTo(1)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("stop() returns at once and emits nothing; the monitor publishes STOPPED after the run ended")
+	fun stopEmitsNothingItself() {
+		val started = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			started.countDown()
+			// Ignores the interrupt until the test releases it: the run outlives the stop.
+			while (release.count > 0L) runCatching { release.await() }
+		}
+		val states = CopyOnWriteArrayList<SimulationController.SimulationStatus>()
+		val controller = SimulationController(onStateChanged = { states += it })
+		controller.start(context)
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+
+		controller.stop()
+
+		assertThat(states.toList(), "states right after stop()").containsExactly(
+			SimulationController.SimulationStatus.RUNNING
+		)
+		assertThat(controller.isRunning(), "the run outlives the stop").isTrue()
+		release.countDown()
+		controller.awaitStopped()
+		assertThat(states.toList()).containsExactly(
+			SimulationController.SimulationStatus.RUNNING,
+			SimulationController.SimulationStatus.STOPPED
+		)
+		assertThat(controller.lastRunEnd).isSameInstanceAs(HostRunEnd.USER_STOP)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a Stop after the natural end records no user stop: one STOPPED, NATURAL_COMPLETION (Issue 1586)")
+	fun stopAfterNaturalEndKeepsNaturalCompletion() {
+		val runReturned = CountDownLatch(1)
+		// Held until the runner was captured (#1673 review): since #1586 the monitor clears the runner after the
+		// STOPPED callbacks, so a run that returned at once could leave no runner to read.
+		val release = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			while (release.count > 0L) runCatching { release.await() }
+			runReturned.countDown()
+		}
+		val stoppedEmissions = AtomicInteger()
+		val controller =
+			SimulationController(onStateChanged = {
+				if (it == SimulationController.SimulationStatus.STOPPED) stoppedEmissions.incrementAndGet()
+			})
+		controller.start(context)
+		val runner = checkNotNull(controller.runner)
+		release.countDown()
+		assertThat(runReturned.await(5, TimeUnit.SECONDS)).isTrue()
+		awaitRunnerEnded(runner)
+
+		controller.stop() // the run ended on its own already: the user stop is not the first writer
+
+		controller.awaitStopped()
+		assertThat(RunFailureEnd.guiRunEndCause(controller.lastRunEnd)).isEqualTo(RunEndCause.NATURAL_COMPLETION)
+		assertThat(stoppedEmissions.get(), "STOPPED emissions").isEqualTo(1)
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a start before the previous run's STOPPED is refused (Issue 1586)")
+	fun startDuringAStopIsRefused() {
+		val started = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			started.countDown()
+			while (release.count > 0L) runCatching { release.await() }
+		}
+		every { context2.run(ofType<CoreSimulationController>()) } answers { }
+		val controller = createController()
+		controller.start(context)
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+		val first = controller.runner
+
+		controller.stop()
+		controller.start(context2)
+
+		assertThat(controller.runner, "runner during the stop").isSameInstanceAs(first)
+		release.countDown()
+		controller.awaitStopped()
+		verify(exactly = 0) { context2.run(ofType<CoreSimulationController>()) }
+	}
+
+	private fun awaitRunnerEnded(runner: SimulationRunner) {
+		// Bounded wait for the simulation thread to end: every end-cause writer writes before its finally clears
+		// the sim thread, so an ended thread implies the recorded cause is visible.
+		var waitedMillis = 0
+		while (runner.isRunning() && waitedMillis < 5_000) {
+			Thread.sleep(5)
+			waitedMillis += 5
+		}
+		assertThat(runner.isRunning(), "simulation thread ended").isFalse()
 	}
 
 	// ── lastRunFinalPacedTime (PR #1430 review: the clock's final position) ───
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("stop() captures the run's final paced time before the runner is cleared")
+	@DisplayName("the STOPPED of a stop() carries the run's final paced time")
 	fun stopCapturesFinalPacedTime() {
-		val runner = SimulationRunner(context)
-		var engineTime: Double? = 42.0
-		var nowNanos = 0L
-		runner.useMaxSpeedPacedClocks({ nowNanos }, { engineTime })
-		runner.throttle(2.0)
-		nowNanos += pacedGapNanos(2.0) * 10
+		val started = CountDownLatch(1)
+		val blockSim = CountDownLatch(1)
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			(firstArg<CoreSimulationController>() as? SimulationRunner)?.let {
+				var nowNanos = 0L
+				it.useMaxSpeedPacedClocks({ nowNanos }, { 42.0 })
+				it.throttle(2.0)
+				nowNanos += pacedGapNanos(2.0) * 10
+			}
+			started.countDown()
+			blockSim.await(10, TimeUnit.SECONDS)
+		}
 
 		val controller = createController()
-		controller.runner = runner // internal setter seam (Issue #1331): install the seeded runner
-		controller.stop()
+		controller.start(context)
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+		controller.stopAndAwaitStopped()
 
-		// The capture is written once, before the runner clears: the value stays readable.
 		assertThat(controller.runner).isNull()
-		assertThat(controller.lastRunFinalPacedTime).isEqualTo(42.0)
 		assertThat(controller.lastRunFinalPacedTime).isEqualTo(42.0)
 	}
 
@@ -391,7 +648,10 @@ class SimulationControllerTest {
 		controller.start(context)
 
 		assertThat(completedLatch.await(5, TimeUnit.SECONDS)).isTrue()
-		assertThat(controller.lastStopWasNatural).isTrue()
+		// The runner clears only after the STOPPED callbacks returned (Issue #1586), so the latch the
+		// onCompleted callback counts down can open while it is still installed.
+		controller.awaitStopped()
+		assertThat(controller.lastRunEnd?.stoppedByUser).isEqualTo(false)
 		assertThat(controller.runner).isNull()
 		assertThat(controller.lastRunFinalPacedTime).isEqualTo(42.0)
 	}
@@ -471,7 +731,7 @@ class SimulationControllerTest {
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
 
 		// stop() must always see a running thread (runner.start() was called synchronously)
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 
 		assertThat(controller.isRunning()).isFalse()
@@ -508,16 +768,14 @@ class SimulationControllerTest {
 			assertThat(findStatusLabel()!!.text).isEqualTo("Status: Running")
 		}
 
-		// Phase 2: stop first simulation, then immediately start second simulation.
-		// The old monitor is still alive (run1Block not yet released).
-		controller.stop()
+		// Phase 2: stop first simulation; the second start waits for its STOPPED (Issue #1586: a start before it
+		// is refused, so the old run's STOPPED can never land on the new run).
+		controller.stopAndAwaitStopped()
+		run1Block.countDown()
 		controller.start(context2)
 		assertThat(run2Started.await(5, TimeUnit.SECONDS)).isTrue()
 
-		// Phase 3: release first run's block — old monitor wakes up and fires invokeLater
-		run1Block.countDown()
-
-		// Give old monitor's invokeLater time to land on EDT (three flushes for safety)
+		// Phase 3: nothing of the old run is left to land on the EDT
 		flushEDT(times = 3)
 
 		// Panel must still show Running for the new run — old monitor must not clobber it
@@ -528,7 +786,7 @@ class SimulationControllerTest {
 
 		// Cleanup
 		run2Block.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	// ── setSpeed ──────────────────────────────────────────────────────────────
@@ -581,7 +839,7 @@ class SimulationControllerTest {
 		assertThat(controller.runner!!.speedMultiplier).isEqualTo(2.0)
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -603,7 +861,7 @@ class SimulationControllerTest {
 		assertThat(controller.runner!!.speedMultiplier).isEqualTo(0.5)
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -619,6 +877,7 @@ class SimulationControllerTest {
 
 		// Wait for the first simulation to complete naturally
 		assertThat(firstCompleted.await(5, TimeUnit.SECONDS)).isTrue()
+		controller.awaitStopped() // the runner clears after the STOPPED callbacks (Issue #1586)
 
 		// Now start a second simulation (blocking so we can inspect runner speed)
 		val started = CountDownLatch(1)
@@ -633,7 +892,7 @@ class SimulationControllerTest {
 		assertThat(controller.runner!!.speedMultiplier).isEqualTo(2.0)
 
 		blockSecondSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -660,7 +919,7 @@ class SimulationControllerTest {
 		}
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	// ── helpers ───────────────────────────────────────────────────────────────
@@ -698,7 +957,7 @@ class SimulationControllerTest {
 		}
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -723,7 +982,7 @@ class SimulationControllerTest {
 		flushEDT()
 
 		// stop() is called from test thread (not EDT), so invokeLater is used
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 		flushEDT()
 
@@ -754,7 +1013,7 @@ class SimulationControllerTest {
 		}
 
 		blockSim.countDown()
-		controller.stop()
+		controller.stopAndAwaitStopped()
 	}
 
 	@Test
@@ -773,7 +1032,7 @@ class SimulationControllerTest {
 		controller.start(context)
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
 
-		controller.stop()
+		controller.stopAndAwaitStopped()
 		blockSim.countDown()
 		flushEDT()
 

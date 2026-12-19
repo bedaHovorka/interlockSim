@@ -18,6 +18,7 @@ import assertk.assertions.isSameInstanceAs
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
+import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
 import io.mockk.every
 import io.mockk.spyk
 import io.mockk.verify
@@ -88,7 +89,7 @@ class ReservePathToAnyPermanenceGateTest : PathReservationServiceTestBase() {
 
 	@Test
 	fun `a blocked target followed by NoPathExists ends as AllPathsBlocked`() {
-		scriptTargets(BLOCKED, ReservationResult.NoPathExists)
+		scriptTargets(BLOCKED, ReservationResult.NoPathExists())
 
 		assertThat(spy.reservePathToAny(TRAIN, zA)).isInstanceOf<ReservationResult.AllPathsBlocked>()
 	}
@@ -139,9 +140,9 @@ class ReservePathToAnyPermanenceGateTest : PathReservationServiceTestBase() {
 
 	@Test
 	fun `every target without a route keeps NoPathExists`() {
-		scriptTargets(ReservationResult.NoPathExists)
+		scriptTargets(ReservationResult.NoPathExists())
 
-		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists)
+		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists())
 	}
 
 	@Test
@@ -153,9 +154,9 @@ class ReservePathToAnyPermanenceGateTest : PathReservationServiceTestBase() {
 
 	@Test
 	fun `a mixed all-permanent set keeps the last target's permanent class`() {
-		scriptTargets(GEOMETRIC, DIVERGENT, ReservationResult.NoPathExists)
+		scriptTargets(GEOMETRIC, DIVERGENT, ReservationResult.NoPathExists())
 
-		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists)
+		assertThat(spy.reservePathToAny(TRAIN, zA)).isEqualTo(ReservationResult.NoPathExists())
 	}
 
 	@Test
@@ -183,7 +184,17 @@ class ReservePathToAnyPermanenceGateTest : PathReservationServiceTestBase() {
 	private companion object {
 		const val TRAIN = "train1"
 		val BLOCKED = ReservationResult.AllPathsBlocked(attemptedPaths = 1)
-		val GEOMETRIC = ReservationResult.GeometricallyImpossible("unit-test: geometric target")
+		val GEOMETRIC =
+			ReservationResult.GeometricallyImpossible(
+				"unit-test: geometric target",
+				PathReservationService.GeometricFailure(
+					GeometricReason.REAR_FACING_END,
+					0,
+					null,
+					emptyList(),
+					"unit-test: geometric target"
+				)
+			)
 		val DIVERGENT = ReservationResult.DivergesFromHeldRoute("doB1", "unit-test: divergent target")
 	}
 }

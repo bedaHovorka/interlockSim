@@ -12,12 +12,15 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.observation.BlockView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.DisplayName
@@ -25,7 +28,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * Regression test for Issue #814 Symptom 3 (SP2c.3, Issue #826):
- * `ROUTE_ALREADY_HELD_TO_SAME_TARGET` is rejected **before** any [ActuatorCommandQueue.postAll]
+ * `ROUTE_ALREADY_HELD_TO_SAME_TARGET` is rejected **before** any `DecisionPoster.postAll`
  * call, and before [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
  * is reached.
  *
@@ -36,7 +39,7 @@ import org.junit.jupiter.api.Test
  * rejected it (guard added in commit `e1e4b660`), but the LLM never received a machine-readable
  * rejection reason and kept retrying. [ActionValidator] is the **outer** gate that fires first,
  * produces a machine-readable [RejectionCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET] reason, and
- * prevents the [DispatchDecision][cz.vutbr.fit.interlockSim.sim.DispatchDecision] from ever
+ * prevents the [HighLevelCommand][cz.vutbr.fit.interlockSim.sim.HighLevelCommand] from ever
  * being posted to the queue.
  *
  * ## What this test asserts
@@ -44,9 +47,9 @@ import org.junit.jupiter.api.Test
  * 1. The validator rejects `RequestRoute("T1", "A", "B")` with
  *    [RejectionCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET] when T1 already holds a reservation
  *    whose `targetName == "B"`.
- * 2. After the validation runs, **zero calls** to [ActuatorCommandQueue.postAll] were made —
- *    the rejected action never reached the queue, never became a
- *    [cz.vutbr.fit.interlockSim.sim.DispatchDecision], and never reached
+ * 2. After the validation runs, **zero calls** to `DecisionPoster.postAll` were made —
+ *    the rejected action never reached the hand-off, never became a
+ *    [cz.vutbr.fit.interlockSim.command.HighLevelCommand], and never reached
  *    [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService].
  *
  * @see ActionValidatorTableTest for the full table of all rejection codes
@@ -57,7 +60,8 @@ class ActionValidator814RegressionTest {
 	private val validator =
 		ActionValidator(
 			validEndpointNames = setOf("A", "B", "C", "kG", "kJ"),
-			blockIds = setOf("kA", "kB", "kC", "kD", "kE", "kF")
+			blockIds = setOf("kA", "kB", "kC", "kD", "kE", "kF"),
+			routeTable = RouteTable.EMPTY
 		)
 
 	/**
@@ -129,8 +133,8 @@ class ActionValidator814RegressionTest {
 				toEndpointName = "B"
 			)
 
-		// Spy on the ActuatorCommandQueue to verify postAll is never called for a rejected action
-		val queueSpy = mockk<ActuatorCommandQueue>(relaxed = true)
+		// Spy on the hand-off to verify postAll is never called for a rejected action
+		val queueSpy = mockk<DirectDecisionHandOff>(relaxed = true)
 
 		// ── Act ───────────────────────────────────────────────────────────────
 
@@ -142,7 +146,7 @@ class ActionValidator814RegressionTest {
 			// This branch is intentionally unreachable in this test scenario —
 			// it is present to make the "validate-first, post-only-if-valid" contract
 			// explicit in the test rather than implicit.
-			queueSpy.postAll(emptyList())
+			queueSpy.postAll(emptyList(), ActionAuthor.LLM)
 		}
 
 		// ── Assert ────────────────────────────────────────────────────────────
@@ -159,7 +163,7 @@ class ActionValidator814RegressionTest {
 		assert(verdict.detail.contains("B")) { "detail must name the target, was: ${verdict.detail}" }
 
 		// 3. postAll was never called — the action never reached the queue
-		verify(exactly = 0) { queueSpy.postAll(any()) }
+		verify(exactly = 0) { queueSpy.postAll(any(), any()) }
 	}
 
 	/**
@@ -204,16 +208,16 @@ class ActionValidator814RegressionTest {
 
 		val action = DispatchAction.RequestRoute("T1", "A", "C") // "C" != existing target "B"
 
-		val queueSpy = mockk<ActuatorCommandQueue>(relaxed = true)
+		val queueSpy = mockk<DirectDecisionHandOff>(relaxed = true)
 
 		val verdict = validator.validate(action, observation)
 		if (verdict is ValidationVerdict.Valid) {
-			queueSpy.postAll(emptyList()) // unreachable in this test scenario
+			queueSpy.postAll(emptyList(), ActionAuthor.LLM) // unreachable in this test scenario
 		}
 
 		assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
 		assertThat((verdict as ValidationVerdict.Rejected).code)
 			.isEqualTo(RejectionCode.ROUTE_HELD_TO_DIFFERENT_TARGET)
-		verify(exactly = 0) { queueSpy.postAll(any()) }
+		verify(exactly = 0) { queueSpy.postAll(any(), any()) }
 	}
 }

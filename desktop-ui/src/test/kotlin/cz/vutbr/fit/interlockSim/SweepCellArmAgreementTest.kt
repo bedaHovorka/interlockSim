@@ -50,6 +50,12 @@ class SweepCellArmAgreementTest : KoinTestBase() {
 			ExampleNames.CERVENY_UJEZD_SYNC,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI,
 			ExampleNames.MULTI_TRAIN_LOOP,
 			ExampleNames.THREE_TRAIN_LOOP
 		]
@@ -83,6 +89,12 @@ class SweepCellArmAgreementTest : KoinTestBase() {
 				ExampleNames.CERVENY_UJEZD_SYNC,
 				ExampleNames.PRAHA_HLAVNI_NADRAZI,
 				ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED,
+				ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI,
 				ExampleNames.MULTI_TRAIN_LOOP,
 				ExampleNames.THREE_TRAIN_LOOP
 			)

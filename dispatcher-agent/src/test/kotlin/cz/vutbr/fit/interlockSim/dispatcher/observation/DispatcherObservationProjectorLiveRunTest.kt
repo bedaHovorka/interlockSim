@@ -18,15 +18,18 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -54,7 +57,7 @@ import java.util.concurrent.atomic.AtomicReference
  *    [DispatcherObservation.switches] reports both `vA`/`vB` from the real grid walk.
  *
  * Uses the same lock-step driver/sim-thread handshake as
- * [cz.vutbr.fit.interlockSim.dispatcher.RuleBasedDispatcherDeterminismTest] and
+ * the retired `RuleBasedDispatcherDeterminismTest` (Issue #1620) and
  * [cz.vutbr.fit.interlockSim.dispatcher.di.DispatcherAgentPortBindingTest] so the captured tick is
  * never racy.
  *
@@ -92,7 +95,7 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 			val actuatorPort = context.scope.get<NetworkActuatorPort>()
 			val projector = context.scope.get<DispatcherObservationProjector>()
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val dispatcher = RuleBasedDispatcher()
 			val planner = RuleBasedPlanAdapter(dispatcher)
 			val applier =
@@ -101,7 +104,8 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 					networkActuator = actuatorPort,
 					onApproveTrain = loop::approveQueuedTrain,
 					onBlockTransition = loop::incrementBlockTransition,
-					onFailedReservation = loop::incrementFailedReservation
+					onFailedReservation = loop::incrementFailedReservation,
+					routeTable = RouteTable.EMPTY
 				)
 			val driver =
 				AgentLoopDriver(
@@ -133,8 +137,9 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 						}
 					}
 				}
-			loop.agentDriverAction = {
-				while (loop.isSimActive()) {
+			val runtime = DispatcherRuntime()
+			runtime.install {
+				while (runtime.isActive) {
 					if (driverTurn.tryAcquire(100, TimeUnit.MILLISECONDS)) {
 						try {
 							driver.runCycle()
@@ -146,7 +151,7 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 			}
 
 			context.setMainProcess(loop)
-			context.run()
+			runWithDispatcher(runtime) { context.run() }
 
 			val observation = goldenTick.get()
 			assertThat(observation).isNotNull()

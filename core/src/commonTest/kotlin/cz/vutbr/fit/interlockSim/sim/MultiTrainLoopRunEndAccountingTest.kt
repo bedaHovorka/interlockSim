@@ -130,7 +130,7 @@ class MultiTrainLoopRunEndAccountingTest : CommonKoinTestBase() {
 		val refusing =
 			RefusingReservationService(
 				ctx.getRoutingServices().getPathReservationService(),
-				PathReservationService.ReservationResult.NoPathExists
+				PathReservationService.ReservationResult.NoPathExists()
 			)
 		val loop = MultiTrainLoop(ctx, endTime = END_TIME, trainSpecs = listOf(spec(0.0)), pathReservationService = refusing)
 		ctx.setMainProcess(loop)

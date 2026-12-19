@@ -20,6 +20,12 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 ./gradlew :core:checkCoreCommonMainPurity   # commonMain purity gate (part of check)
 ./gradlew :core:docLineAnchorCheck          # doc line-anchor tripwire (docs/**/*.md)
 ./gradlew :core:dtMaxSingleSiteCheck        # dtMax single-site tripwire (every module's src)
+./gradlew :core:navListingCallersCheck      # switch-blind listing-caller tripwire (every module's src)
+./gradlew :core:crossThreadStopCheck        # no cross-thread Simulation.stop() tripwire (every module's src)
+./gradlew :core:armCommandExecutionFactoryCheck  # arm executor/hold-port factory tripwire (every module's src)
+./gradlew :core:emptyRouteTableCheck        # empty route table only on the rule-based wirings (every module's src)
+./gradlew :core:renewRouteProducerCheck     # low-level RenewRoute producer tripwire (every module's src)
+./gradlew :core:deferredCancelRegistrationCheck  # deferred-cancel registration caller tripwire (every module's src)
 ```
 
 - **Purity gate:** `checkCoreCommonMainPurity` fails the build if
@@ -31,7 +37,38 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 - **dtMax has one production site:** `dtMaxSingleSiteCheck` runs `DtMaxSingleSiteTripwireTest`
   (`jvmTest/.../sim/`), which greps every module's `src/` trees (declared as the task's inputs,
   #1377) and fails on any `dtMax = …` statement outside `Generator.startAction` and its test allowlist.
-  Both tripwire tests run only on their own tasks, which finalize `jvmTest` and are part of `check`.
+- **Switch-blind listing callers:** `navListingCallersCheck` (Issue #1466) runs
+  `SwitchBlindListingCallersTest`, which pins the production callers of `findAllTopologicalPaths`
+  across every module's `src/` trees (also declared as the task's inputs).
+- **No cross-thread `Simulation.stop()`:** `crossThreadStopCheck` (Issue #1485) runs
+  `NoCrossThreadSimulationStopArchitectureTest`: a kDisco `Simulation.stop()` appears only in the three
+  allowed `DefaultSimulationContext` functions, and the run watchdog's package never stops, pauses or interrupts.
+  These tripwire tests run only on their own tasks, which finalize `jvmTest` and are part of `check`
+  (`docLineAnchorCheck` finalizes `jvmTest` the same way).
+- **One factory for an arm's executor and hold port:** `armCommandExecutionFactoryCheck` (Issue #1582) runs
+  `ArmCommandExecutionFactoryArchitectureTest`: a `NetworkCommandExecutor(` or `DefaultTrainLifecyclePort(`
+  construction appears only in `command/ArmCommandExecution.kt`; every module's `src/` trees are declared inputs of
+  its task, so a violation added in `desktop-ui`, `dispatcher-agent` or `fast-sim` alone cannot hide in an
+  up-to-date `jvmTest`.
+- **The route table in production (R44):** `emptyRouteTableCheck` (Issue #1588) runs `EmptyRouteTableTripwireTest`:
+  in the main sources of `:core`, `:dispatcher-agent`, `:desktop-ui` and `:fast-sim`, `RouteTable.EMPTY` is spelled
+  only in `wireSynchronousDispatcher` and in `desktop-ui`'s `armRouteTableOf` (the planner-less
+  `wireDispatcherAgent`), and `:fast-sim` names no route table. Every other arm gets the table of the public entry
+  `context.navigation.buildRouteTable`, built at wiring before `run()`.
+- **Only a `renew_route` command renews a route:** `renewRouteProducerCheck` (Issue #1589) runs
+  `RenewRouteProducerArchitectureTest`: a `LowLevelCommand.RenewRoute` is built only by `RouteIdTranslation`
+  (the translation of a dispatcher's `renew_route`) and decoded only by the replay `CommandCodec`; no translator,
+  applier, hold, sweeper or control arm renews by itself. Every module's `src/` trees are inputs of its task.
+- **The V1 decision family is retired (Issue #1634):** the `Dispatcher` seam returns `HighLevelCommand`, and
+  `retiredDecisionTypesCheck` runs `RetiredDispatchDecisionArchitectureTest`, which fails when any source of any
+  module, KDoc included, names the retired decision type, its kind enum, its signal and switch subtypes or the
+  deleted path-command translator (and `RetiredHoldDecisionArchitectureTest`, #1483). The recorded wire names
+  (`ReleaseRoute`, `NoAction`) are strings and stay. Every module's `src/` trees are inputs of its task.
+- **Only the command executor registers a deferred cancel:** `deferredCancelRegistrationCheck` (Issue #1664) runs
+  `DeferredCancelRegistrationArchitectureTest`: the port's `registerDeferredTrainCancel` / `registerDeferredRouteCancel`
+  are called only by `NetworkCommandExecutor`, and the kernel's `rememberDeferred…Cancel` only by
+  `DefaultNetworkActuatorPort`, so the kernel's time release completes only a dispatcher's cancel, never a sweeper or
+  expiry deferral. Every module's `src/` trees are inputs of its task.
 - **`linuxX64Test` JUnit XML reports are disabled** in `core/build.gradle.kts` — a
   workaround for a Gradle × Kotlin/Native race
   ([gradle/gradle#33990](https://github.com/gradle/gradle/issues/33990), KT-69896)
@@ -118,6 +155,12 @@ Intentional interlocking simplifications:
 ```
 core/src/
 ├── commonMain/kotlin/cz/vutbr/fit/interlockSim/
+│   ├── command/       - Goal 9B command model: `HighLevelCommand`, `LowLevelCommand`, `HoldRelease`,
+│   │                    `ActionAuthor`, `HighLevelCommandSource`, the low-level queue (Issue #1478), its
+│   │                    drain and executor, the inline pipeline (#1480); command/translate - the translator
+│   │                    (#1480; reads only the snapshot, the route table and the commands);
+│   │                    command/replay - record and replay of the command stream (#1482: header,
+│   │                    canonical railway event log, ring buffer, replayer, comparator)
 │   ├── context/       - Context management and factories (+ context/navigation)
 │   ├── di/            - Koin modules
 │   ├── domain/        - Domain value types
@@ -128,6 +171,10 @@ core/src/
 │   ├── persistence/   - Run JSON writer of a run without an LLM dispatcher (`RunRecordJsonWriter`, Issue #1327)
 │   ├── ports/         - Ports for the dispatcher seam
 │   ├── sim/           - Simulation engine and scenarios (+ collision, conflict, events, metrics)
+│   ├── timetable/     - Planned timetables (`PrahaPeakTimetable`, Issue #1489) and the arrival disturbance
+│   │                    that turns one into planned entries (`ArrivalDisturbance`, `PlannedEntries`, #1590;
+│   │                    the late-and-bunched range `LateAndBunched`, #1642; the static train plan
+│   │                    `trainPlanOf` into `ports.TrainPlan`, held by the scoped `TrainPlanHolder`, #1644)
 │   ├── util/          - Utilities
 │   └── xml/           - XML model (expect declarations)
 ├── commonTest/kotlin/ - Multiplatform tests

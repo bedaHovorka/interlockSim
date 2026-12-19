@@ -53,9 +53,8 @@ enum class AccelerationTarget {
  * @property targetSpeedMps The permitted target speed in **m/s** (≥ 0) the agent should
  *   command. `0.0` means "stop as quickly as physics allow".
  * @property rationale Short human-readable entries explaining why this target was chosen,
- *   for logging and observability. Mirrors [DispatchDecision.rationale] on purpose (#799): any
- *   site that logs it must use `toRationaleLogSuffix()`, so both decision families share one
- *   log shape.
+ *   for logging and observability (#799): any site that logs it must use [toRationaleLogSuffix],
+ *   so every rationale shares one log shape.
  *
  * @since Issue #553 (SP2a.2 — Goal 10 reactive train agent)
  */
@@ -68,3 +67,12 @@ data class TrainAccelerationDecision(
 		require(targetSpeedMps >= 0.0) { "targetSpeedMps must be >= 0, was $targetSpeedMps" }
 	}
 }
+
+/**
+ * Formats a rationale list as a log suffix: the empty string when the list is empty, otherwise
+ * `" | rationale: [entry1; entry2; …]"` (SP2b.5). The single source of rationale formatting for every log line that
+ * carries one; it moved here from the retired dispatcher decision type (Issue #1634).
+ *
+ * @since Issue #560 (SP2b.5 — Goal 10)
+ */
+fun List<String>.toRationaleLogSuffix(): String = if (isEmpty()) "" else " | rationale: [${joinToString("; ")}]"

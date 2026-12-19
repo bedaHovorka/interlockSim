@@ -9,6 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+
 /**
  * Rejection codes produced by [ActionValidator] when a [DispatchAction] fails pre-execution
  * validation.
@@ -23,6 +26,12 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * - **request_route** — guards specific to [DispatchAction.RequestRoute].
  * - **cancel_route** — guards specific to [DispatchAction.CancelRoute].
  * - **meta** — batch-level limits managed by [ActionValidator.validateBatch].
+ *
+ * ## A legacy view of the typed vocabulary (Issue #1464)
+ *
+ * Every entry is the pre-check [DenialCode] of the same name ([denialCode]); this enum is the schema-13 view
+ * that `rejectionsByCode` keeps (#1463 Q6). A pre-check code new in #1464 has no entry here. One later code has one:
+ * [TRAIN_DWELLING] (Issue #1590, traffic-simulation-expert ruling, schema 25).
  */
 enum class RejectionCode {
 	// ── Shape / identity ─────────────────────────────────────────────────────
@@ -77,10 +86,10 @@ enum class RejectionCode {
 	 * `toEndpointName` — re-requesting the same route is a no-op that should not reach the
 	 * interlocking. This is the machine-readable defence against redundant same-target requests.
 	 *
-	 * The outer [ActionValidator] gate fires **before** any [ActuatorCommandQueue] post, and
+	 * The outer [ActionValidator] gate fires **before** any post to a decision hand-off, and
 	 * before [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService] is
 	 * reached, so the redundant request never becomes a
-	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision], never enters the queue, and never
+	 * [cz.vutbr.fit.interlockSim.command.HighLevelCommand], never enters the queue, and never
 	 * reaches `reservePath`.
 	 */
 	ROUTE_ALREADY_HELD_TO_SAME_TARGET,
@@ -173,19 +182,27 @@ enum class RejectionCode {
 	/**
 	 * The `fromEndpointName` does not correspond to the train's current position.
 	 *
-	 * A [cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase.HELD] train is stopped
-	 * at [cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView.signalAheadName]; the
-	 * route must start from that signal. If `fromEndpointName` differs from `signalAheadName`
-	 * when the train is HELD and `signalAheadName` is non-null, the origin is wrong.
+	 * The legal origins come from [cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.legalOriginsOf],
+	 * the one rule `RequestRouteTool` and [ActionValidator] share (Issue #1414): a train standing at
+	 * a signal starts there; an approved train that has not entered starts at its timetable entry or
+	 * at the signal its entry route reaches; a queued train starts at an InOut.
 	 *
 	 * ## Stated limitation
 	 *
-	 * This check is limited to the HELD+signalAheadName case. For RUNNING trains the
-	 * block-to-endpoint mapping requires topology data not present in the observation, so no
-	 * origin check is performed. The `:core` interlocking layer rejects routes whose origin
-	 * does not connect to the train's current block regardless.
+	 * A moving train gets no origin check: its signal ahead changes under the dispatcher's feet, so
+	 * requiring a match there would reject legitimate look-ahead requests. The `:core` interlocking
+	 * layer rejects routes whose origin does not connect to the train's footprint regardless.
 	 */
 	ORIGIN_NOT_AT_TRAIN_POSITION,
+
+	/**
+	 * The train still awaits its planned departure (Issue #1590): a route beyond its departure signal is refused
+	 * until the ready second, max(planned departure, stand + minimum dwell). The planned dwell is a state of the
+	 * train, not a dispatcher command; a proceed aspect does not shorten it. Decided by
+	 * [cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.admits] over
+	 * [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.ownerAwaitsPlannedDeparture].
+	 */
+	TRAIN_DWELLING,
 
 	// ── cancel_route ─────────────────────────────────────────────────────────
 
@@ -217,5 +234,16 @@ enum class RejectionCode {
 	 * The batch already contains [ActionValidator.maxActionsPerTick] valid (non-[DispatchAction.NoOp])
 	 * actions; this action would exceed the per-tick limit.
 	 */
-	ACTION_LIMIT_EXCEEDED
+	ACTION_LIMIT_EXCEEDED;
+
+	/** The pre-check [DenialCode] of the same name (Issue #1464). */
+	val denialCode: DenialCode get() = DenialCode.valueOf(name)
+
+	/** @since Issue #1464 */
+	companion object {
+		private val byDenialCode: Map<DenialCode, RejectionCode> = entries.associateBy { it.denialCode }
+
+		/** The legacy entry of [code], or `null` when [code] has no legacy name (a code new in #1464 included). */
+		fun of(code: DenialCode): RejectionCode? = byDenialCode[code]
+	}
 }

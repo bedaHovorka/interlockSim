@@ -20,7 +20,8 @@ import java.util.Locale
  * networks would be meaningless, so every network has its own row: since Issue #1333 the cells of
  * every Parameter Sweep table are keyed by parameters **and** example ([ParameterSweepCellKey]), and
  * this table renders the same ranked cells, one row each, starting with the same cell-identity
- * columns (the Example column last among them), so a reader can join them to the #895 tables.
+ * columns (the profile of #1587 after the Example column), so a reader can join them to the #895
+ * tables.
  *
  * Wall time is a measurement of the machine, not of the railway: it varies with load and between
  * runs, so the table reports medians and nothing in the gate reads it. Two walls are shown: the
@@ -35,16 +36,29 @@ internal object PerformanceReportSection {
 	/** Goal 1B SP11 budget for a whole campaign (#1158), in wall seconds. Reported against, never asserted. */
 	private const val SP11_TOTAL_BUDGET_SECONDS = 180
 
-	/** Column count of the Performance table: 12 cell-identity columns (Example last) and 9 of its own. */
-	private const val PERFORMANCE_TABLE_COLUMNS = 21
+	/** Column count of the Performance table: 13 cell-identity columns (Profile after Example) and 9 of its own. */
+	private const val PERFORMANCE_TABLE_COLUMNS = 22
 
 	private const val NOT_MEASURED = "n/a"
 
-	private val ABORTED_CAUSES = setOf(RunEndCause.TIMEOUT_ABORT, RunEndCause.CRASH)
+	private val ABORTED_CAUSES =
+		setOf(
+			RunEndCause.TIMEOUT_ABORT,
+			RunEndCause.CRASH,
+			RunEndCause.PROCESS_FAILED,
+			RunEndCause.ENGINE_RETRY_BOUND,
+			// Issue #1485: the run watchdog's two end causes.
+			RunEndCause.ENGINE_STALLED,
+			RunEndCause.DISPATCHER_IDLE,
+			// Issue #1585: the dispatcher failure bound.
+			RunEndCause.DISPATCHER_FAILURE_BOUND
+		)
 
 	/**
 	 * Appends the Performance table for [cells] (ranked Parameter Sweep cells), one row per cell
-	 * starting with [paramsRowPrefix], then the SP11 budget line over every run of [cells].
+	 * starting with [paramsRowPrefix], then the SP11 budget line over every run of [cells] once: a pooled line of a
+	 * grid that pools over seeds ([ParameterSweepCellKey.pooledSeedSets], Issue #1636) repeats the runs of its per-seed
+	 * rows, so its runs are left out of the budget.
 	 */
 	fun append(
 		sb: StringBuilder,
@@ -56,7 +70,7 @@ internal object PerformanceReportSection {
 		sb.appendLine(
 			"| Arm | Model | Temperature | Tick ms | historyN | maxActions | Seed | Timeout s | Prompt Variant | " +
 				"Breaker Threshold | Breaker Cooldown s | " +
-				"Example | Runs | Measured runs | Kernel wall s (median) | Whole-run wall s (median) | " +
+				"Example | Profile | Runs | Measured runs | Kernel wall s (median) | Whole-run wall s (median) | " +
 				"Sim s (median) | Ratio (median) | Max concurrent | Budget exceeded | reservePath calls |"
 		)
 		sb.appendLine("|" + "---|".repeat(PERFORMANCE_TABLE_COLUMNS))
@@ -64,7 +78,7 @@ internal object PerformanceReportSection {
 			sb.appendLine(paramsRowPrefix(cell) + row(cell.report.snapshots))
 		}
 		sb.appendLine()
-		budgetLines(cells.flatMap { it.report.snapshots }).forEach(sb::appendLine)
+		budgetLines(cells.filter { it.key.pooledSeedSets == null }.flatMap { it.report.snapshots }).forEach(sb::appendLine)
 		sb.appendLine()
 	}
 
@@ -104,7 +118,8 @@ internal object PerformanceReportSection {
 
 	/**
 	 * The SP11 budget lines: the whole-run wall (what the budget is about, aborted runs included), the
-	 * kernel wall of the run records, and the aborted runs, which have no kernel wall.
+	 * kernel wall of the run records, and the aborted runs. A timed-out or crashed run has no kernel wall; a run
+	 * a process failure or the kernel's retry bound ended (Issue #1112) has one, up to its end.
 	 */
 	private fun budgetLines(runs: List<DispatcherRunSnapshot>): List<String> {
 		val aborted = runs.count { it.endCause in ABORTED_CAUSES }
@@ -114,8 +129,9 @@ internal object PerformanceReportSection {
 			"",
 			"- Whole run (forked JVM, measured by aiSweep): " + wallSummary(runs.mapNotNull { it.processWallSeconds }, "runs"),
 			"- Kernel only (run record): " + wallSummary(runs.mapNotNull { it.railwayOutcome.wallSeconds }, "measured runs"),
-			"- Aborted runs (TIMEOUT_ABORT or CRASH): $aborted, without a kernel wall; " +
-				"their whole-run wall is in the Whole run line"
+			"- Aborted runs (TIMEOUT_ABORT, CRASH, PROCESS_FAILED, ENGINE_RETRY_BOUND, ENGINE_STALLED, " +
+				"DISPATCHER_IDLE or DISPATCHER_FAILURE_BOUND): $aborted; " +
+				"a TIMEOUT_ABORT or CRASH run has no kernel wall, every whole-run wall is in the Whole run line"
 		)
 	}
 

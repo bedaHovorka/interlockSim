@@ -188,6 +188,20 @@ at cache write (same routes), nothing the sweep exercises.
    asset every semaphore-to-InOut search completes, at most 203 expanded nodes
    (`SignalTargetSwitchConstrainedPrahaTest`). The switch-blind listing remains behind
    `findShortestTopologicalDistance`'s default body and `DefaultTopologyNavigator.findCandidatePaths`.
+
+   *Addendum 2026-11-29 (Issue #1466):* both are gone. The default body of
+   `findShortestTopologicalDistance` was dead (`DefaultTopologyNavigator` overrides it with a Dijkstra
+   search) and is removed; the navigator's `findCandidatePaths` had no production caller and no open
+   issue needs it, so it is removed from `TopologyNavigator` and `DefaultTopologyNavigator`, and its
+   tests build their candidates from `findAllSwitchConstrainedPaths` with a test helper (the candidate
+   pipeline is dormant, Issue #978).
+   No `:core` main code calls `findAllTopologicalPaths` now; the tripwire
+   `SwitchBlindListingCallersTest` pins the one caller left in a main source set, the shared test
+   utility `topologicalPathBlocks` in `:core-test`. The same leaf closes the probe half of demand 3:
+   `isPathAvailable` and `isPathToAnyNextSemaphoreAvailable` read the structured search and throw
+   `RouteSearchBudgetExceededException` over budget, so an `InOutWorker` entry probe ends the run as
+   a process failure (Issue #1112) instead of waiting forever. `reservePath` keeps its `NoPathExists`
+   answer until Issue #1464.
 5. **Memoise the expansion per start.** For InOut targets the search expands the same tree from a
    start whatever the target, but the cache key includes the target, so each target of one start
    pays the full expansion once. A per-start memo (one tree, all targets) would cut that to one

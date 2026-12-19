@@ -486,6 +486,12 @@ class TrainPathReservationIntegrationTest : KoinTestBase() {
 					logger.info { "No alternative path exists (network topology)" }
 				}
 
+				is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
+					// Issue #1464: not reachable within the default budget, but a legitimate "did not
+					// reserve" outcome for this test's purpose.
+					logger.info { "Route search inconclusive (over budget)" }
+				}
+
 				is PathReservationService.ReservationResult.NonContiguousStart -> {
 					// Issue #893: the second train has no footprint here, so this branch is not
 					// reachable in this scenario -- but it is still a legitimate "did not reserve"
@@ -501,6 +507,12 @@ class TrainPathReservationIntegrationTest : KoinTestBase() {
 
 				is PathReservationService.ReservationResult.DivergesFromHeldRoute -> {
 					// Issue #1066: not reachable here (train #8 holds no route), but a legitimate
+					// "did not reserve" outcome for this test's purpose.
+					logger.info { "Train #8 rejected: ${result2.reason}" }
+				}
+
+				is PathReservationService.ReservationResult.PreconditionChanged -> {
+					// Issue #1465: not reachable here (no precondition is passed), but a legitimate
 					// "did not reserve" outcome for this test's purpose.
 					logger.info { "Train #8 rejected: ${result2.reason}" }
 				}

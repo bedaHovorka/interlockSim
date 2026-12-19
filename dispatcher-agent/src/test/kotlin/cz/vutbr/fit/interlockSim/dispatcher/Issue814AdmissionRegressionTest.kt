@@ -14,11 +14,12 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.LiftedStackFixture
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -94,7 +95,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * `KoogAgentFactory` and a live LLM, so it cannot run here. Its admission safety net is a small,
  * fully-specified policy — "post `ApproveTrain` for the oldest queued train(s), FIFO, up to the
  * free capacity, after every completed non-fallback cycle" — and [SafetyNet] reimplements exactly
- * that policy against the same [ActuatorCommandQueue]. The unit-level fidelity of the real
+ * that policy against the same [DirectDecisionHandOff]. The unit-level fidelity of the real
  * implementation to this policy is already locked down by `KoogAgentPlanAdapterTest`; what this
  * class adds is what that unit test cannot show — that the policy actually keeps trains flowing
  * through a real simulation.
@@ -122,7 +123,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * rather than to the planner — #814's final checklist item.
 	 */
 	private class SafetyNet(
-		private val queue: ActuatorCommandQueue,
+		private val queue: DirectDecisionHandOff,
 		private val maxConcurrentTrains: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
 	) {
 		val forcedAdmissions = AtomicInteger(0)
@@ -133,13 +134,13 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 			val toAdmit = observation.unapprovedTrains.take(freeSlots)
 			if (toAdmit.isEmpty()) return
 			forcedAdmissions.addAndGet(toAdmit.size)
-			queue.postAll(toAdmit.map { DispatchDecision.ApproveTrain(it.trainId) })
+			queue.postAll(toAdmit.map { HighLevelCommand.ApproveTrain(it.trainId) }, ActionAuthor.SAFETY_NET)
 		}
 	}
 
 	/** Shared plumbing for the scripted planners: routing decisions plus optional safety net. */
 	private abstract class ScriptedPlanner(
-		protected val queue: ActuatorCommandQueue
+		protected val queue: DirectDecisionHandOff
 	) : DispatcherPlanner {
 		val cycles = AtomicLong(0)
 		val plannerAdmissions = AtomicInteger(0)
@@ -152,10 +153,10 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 			)
 
 		/** Routing-only decisions from the rule-based dispatcher, with admissions stripped out. */
-		protected fun routingOnly(observation: DispatchObservation): List<DispatchDecision> =
+		protected fun routingOnly(observation: DispatchObservation): List<HighLevelCommand> =
 			RuleBasedDispatcher()
 				.decide(observation)
-				.filterNot { it is DispatchDecision.ApproveTrain }
+				.filterNot { it is HighLevelCommand.ApproveTrain }
 	}
 
 	/**
@@ -163,10 +164,10 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * without the safety net no train is ever admitted and the station stays empty forever.
 	 */
 	private class NeverAdmitsPlanner(
-		queue: ActuatorCommandQueue,
+		queue: DirectDecisionHandOff,
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			cycles.incrementAndGet()
 			val decisions = routingOnly(observation)
 			safetyNet?.run(observation)
@@ -179,19 +180,19 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * subsequent cycle despite free capacity. Without the safety net, exactly one train ever runs.
 	 */
 	private class AdmitsOnceThenStopsPlanner(
-		queue: ActuatorCommandQueue,
+		queue: DirectDecisionHandOff,
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
 		private var admittedOnce = false
 
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			cycles.incrementAndGet()
-			val decisions = mutableListOf<DispatchDecision>()
+			val decisions = mutableListOf<HighLevelCommand>()
 			if (!admittedOnce) {
 				observation.unapprovedTrains.firstOrNull()?.let {
 					admittedOnce = true
 					plannerAdmissions.incrementAndGet()
-					decisions += DispatchDecision.ApproveTrain(it.trainId)
+					decisions += HighLevelCommand.ApproveTrain(it.trainId)
 				}
 			}
 			decisions += routingOnly(observation)
@@ -214,20 +215,20 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	 * and re-emits that stale decision on every later cycle, alongside the current one.
 	 */
 	private class RedundantRouteRequestPlanner(
-		queue: ActuatorCommandQueue,
+		queue: DirectDecisionHandOff,
 		private val safetyNet: SafetyNet?
 	) : ScriptedPlanner(queue) {
 		/** First route ever proposed for each train — replayed forever, as a stateless LLM would. */
-		private val firstRouteByTrain = mutableMapOf<String, DispatchDecision.ReservePath>()
+		private val firstRouteByTrain = mutableMapOf<String, HighLevelCommand.ReservePath>()
 
 		val staleReRequests = AtomicInteger(0)
 
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			cycles.incrementAndGet()
 			val routing = routingOnly(observation)
 
-			routing.filterIsInstance<DispatchDecision.ReservePath>().forEach { reservation ->
-				firstRouteByTrain.putIfAbsent(reservation.trainId, reservation)
+			routing.filterIsInstance<HighLevelCommand.ReservePath>().forEach { reservation ->
+				firstRouteByTrain.putIfAbsent(reservation.train, reservation)
 			}
 
 			// Replay every previously-granted route for trains that are still active. Each replay
@@ -262,7 +263,7 @@ class Issue814AdmissionRegressionTest : DispatcherKoinTestBase() {
 	)
 
 	private fun runWith(
-		plannerBuilder: (ActuatorCommandQueue, SafetyNet?) -> ScriptedPlanner,
+		plannerBuilder: (DirectDecisionHandOff, SafetyNet?) -> ScriptedPlanner,
 		withSafetyNet: Boolean
 	): RunOutcome {
 		val context = fixture.loadShuntingLoopContext().tracked()

@@ -9,14 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 
 /**
  * Common contract for all dispatcher-planner implementations.
  *
  * A planner converts a [DispatchObservation] (the current state of the railway network as
- * seen by the dispatcher) into a list of [DispatchDecision]s to execute.
+ * seen by the dispatcher) into a list of [HighLevelCommand]s to execute.
  *
  * ## Pluggability contract (SP3.6 — Issue #574)
  *
@@ -64,11 +64,11 @@ interface DispatcherPlanner {
 	 * [cz.vutbr.fit.interlockSim.sim.Dispatcher] contract).
 	 *
 	 * An empty list is valid.  Rule-based implementations typically return at least
-	 * [DispatchDecision.NoAction] so that the driver can distinguish "planner ran, found
+	 * [HighLevelCommand.NoOp] so that the driver can distinguish "planner ran, found
 	 * nothing to do" from "planner was not called".
 	 *
 	 * @param observation Read-only snapshot of the railway network state.
 	 * @return List of decisions to post to the actuator queue; never `null`.
 	 */
-	suspend fun plan(observation: DispatchObservation): List<DispatchDecision>
+	suspend fun plan(observation: DispatchObservation): List<HighLevelCommand>
 }

@@ -11,11 +11,14 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.DispatcherRunLifecycle
 import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
+import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.SimulationTimeTracker
 import cz.vutbr.fit.interlockSim.context.Context
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
@@ -153,7 +156,12 @@ class Frame internal constructor(
 	 * the shown time live there; [Frame] keeps only the wiring and the test delegates.
 	 */
 	private val clock: SimulationClock =
-		SimulationClock(controlPanel, pacedTime = { simulationController.runner?.pacedSimulationTime() ?: 0.0 })
+		SimulationClock(
+			controlPanel,
+			pacedTime = { simulationController.runner?.pacedSimulationTime() ?: 0.0 },
+			// Issue #1618: the dispatcher's pacing of an LLM run, beside the user's speed; hidden after the run.
+			onRefresh = { statusBar.updatePacingIndicator(simulationController.runner?.activePacing) }
+		)
 
 	/** The current run's time tracker; owned by [clock], kept as a test seam. */
 	internal val simulationTimeTracker: SimulationTimeTracker?
@@ -187,7 +195,10 @@ class Frame internal constructor(
 			dispatcherControlPanel = dispatcherControlPanel,
 			dashboardPanel = metricsDashboardPanel,
 			conflictResolutionPanel = conflictResolutionPanel,
-			dialogOwner = this
+			dialogOwner = this,
+			// Issue #1622: the run-health lines and the run notices; a notice is WARNING only (no pause, no sound).
+			runEndDisplay =
+				RunEndDisplay(metricsDashboardPanel, { warningPresenter.show(it, autoPause = false, sound = false) })
 		)
 
 	// ── Collision Response settings (Goal 3 SP6) ──────────────────────────────
@@ -269,7 +280,7 @@ class Frame internal constructor(
 	 * the close path live in [WindowLifecycle]; [Frame] keeps its two event listeners and the
 	 * [requestClose] menu seam.
 	 */
-	private val windowLifecycle: WindowLifecycle =
+	internal val windowLifecycle: WindowLifecycle =
 		WindowLifecycle(
 			handle = this,
 			store = windowStateStore,
@@ -277,36 +288,76 @@ class Frame internal constructor(
 			dialogParent = this,
 			isDirty = { modificationTracker.isDirty() },
 			save = { (jMenuBar as MenuBar).triggerSave() },
-			teardown = {
-				stopSimulation() // Stop any running simulation before exit
-				currentSimulationContext?.close() // Release simulation resources before JVM exit
-				clock.stopUpdates() // Stop Frame's 10 Hz timer
-				railwayNetGridCanvas.cleanupAnimation() // Stop AnimationController - CRITICAL for GC
-				// Issue #1072: close the shared Ollama/Koog executor so its worker threads do not
-				// outlive the application. Terminal for this JVM process (System.exit follows).
-				DispatcherRunLifecycle.closeSharedOllamaExecutor()
+			teardown = { proceed ->
+				// Issue #1586 teardown rule: a run in flight is stopped, the window hidden, and the rest waits for the
+				// run's STOPPED (the join, then the run JSON); the EDT never blocks. No run in flight: at once.
+				runEnds.closeAfterRun(
+					stop = {
+						stopSimulation()
+						isVisible = false
+					},
+					close = {
+						currentSimulationContext?.close() // Release simulation resources before JVM exit
+						clock.stopUpdates() // Stop Frame's 10 Hz timer
+						railwayNetGridCanvas.cleanupAnimation() // Stop AnimationController - CRITICAL for GC
+						// Issue #1072: close the shared Ollama/Koog executor so its worker threads do not
+						// outlive the application. Terminal for this JVM process (System.exit follows).
+						DispatcherRunLifecycle.closeSharedOllamaExecutor()
+					},
+					exit = proceed
+				)
 			}
 		)
+
+	/**
+	 * What waits for the current run's STOPPED (Issue #1586): Start and Start again are refused until then, a
+	 * replaced context is closed after it, and a window close continues after it -- or after the fallback, the join
+	 * bound plus one second ([closeFallbackMillis]). EDT only.
+	 */
+	private val runEnds = RunEndContinuations(fallbackMillis = { closeFallbackMillis() })
+
+	/**
+	 * How long a window close waits for the STOPPED of a run in flight before it exits without the run JSON
+	 * (Issue #1586): the run's join bound ([SimulationRunner.joinBoundSeconds], the run watchdog's grace period) plus
+	 * one second. Replaceable so a test sets a few milliseconds.
+	 */
+	internal var closeFallbackMillis: () -> Int = {
+		val bound = simulationController.runner?.joinBoundSeconds ?: WatchdogSettings.DEFAULT_GRACE_SECONDS
+		((bound + CLOSE_FALLBACK_EXTRA_SECONDS) * MILLIS_PER_SECOND).toInt()
+	}
+
+	/** Whether a run was started whose STOPPED was not handled yet (Issue #1586). EDT only; a test seam. */
+	internal val runInFlight: Boolean get() = runEnds.inFlight
+
+	/** Whether the run clock's 10 Hz timer runs; a test seam (#1673 review). EDT only. */
+	internal val clockUpdating: Boolean get() = clock.updating
+
+	/** The context of the run in flight (Issue #1586): its STOPPED refreshes the clock and canvas only while shown. */
+	private var runContext: SimulationContext? = null
 
 	// Simulation lifecycle delegated to SimulationController for testability (Issue #189)
 	internal val simulationController: SimulationController =
 		SimulationController(
 			onStateChanged = { state ->
 				// Read synchronously, on the calling thread, before any hand-off to the EDT
-				// (see SimulationController.lastStopWasNatural kdoc for why this ordering is
-				// race-free): captures which RunEndCause produced this STOPPED transition, and
-				// the run's final paced position the controller kept before it cleared the
-				// runner (PR #1430 review: the clock's final refresh reads it).
-				val runEndCause =
-					if (simulationController.lastStopWasNatural) {
-						RunEndCause.NATURAL_COMPLETION
-					} else {
-						RunEndCause.MANUAL_STOP
-					}
+				// (see SimulationController.lastRunEnd kdoc for why this ordering is race-free): the run's one end
+				// cause (Issue #1586, closing #1549), the join time-out, and the run's final paced position the
+				// controller kept before it cleared the runner (PR #1430 review: the clock's final refresh reads it).
+				// Issue #1112: a run that a process failure or the kernel's retry bound ended records that cause.
+				val runEnd = simulationController.lastRunEnd
+				val runEndCause = RunFailureEnd.guiRunEndCause(runEnd)
+				val processFailure = (runEnd?.failure as? ProcessFailedException)?.processFailure
+				val stalledAt = runEnd?.abandonedAt
+				val joinTimeoutSeconds = simulationController.lastRunJoinTimeoutSeconds
 				val finalPacedTime = simulationController.lastRunFinalPacedTime
 				runOnEdt {
 					when (state) {
 						SimulationController.SimulationStatus.RUNNING -> {
+							// Synchronous on the EDT inside SimulationController.start, before its monitor thread
+							// starts: registered here, the run's STOPPED always finds it (#1673 review).
+							runContext = currentSimulationContext
+							runEnds.runStarted()
+							showStartAgain(enabled = false)
 							toolBar.showSimulationControls()
 							controlPanel.updateStatus(ControlPanel.SimulationStatus.RUNNING)
 							controlPanel.setStopEnabled(true)
@@ -316,6 +367,9 @@ class Frame internal constructor(
 						}
 
 						SimulationController.SimulationStatus.STOPPED -> {
+							// Issue #1586: a context shown after the Stop (setContext during a stop) keeps its clock.
+							val shownRunStopped = currentSimulationContext === runContext
+							runContext = null
 							toolBar.hideSimulationControls()
 							simulationControlPanel.runner = null
 							// Detach the decision-listener sink, the SEMI_AUTO approver and the
@@ -324,6 +378,8 @@ class Frame internal constructor(
 							runWiring.detachFromStaleRun()
 							controlPanel.setStopEnabled(false)
 							controlPanel.updateStatus(ControlPanel.SimulationStatus.STOPPED)
+							// Issue #1618: the run's pacing badge goes with the run, whichever context is shown now.
+							statusBar.updatePacingIndicator(null)
 							// Issue #1072: stop the 10 Hz time-update timer and the 30 FPS animation
 							// loop when the run ends (natural completion or manual stop). Before this,
 							// natural completion left AnimationController ticking until the user clicked
@@ -335,19 +391,28 @@ class Frame internal constructor(
 							// ensureAnimationRunning().
 							// Issue #1421: show the time the run reached before the clock timer stops;
 							// the final paced position covers the gap's tail the 10 Hz timer never saw.
-							refreshSimulationTime(finalPacedTime)
-							clock.stopUpdates()
-							railwayNetGridCanvas.captureFinalFrameAndPause()
+							if (shownRunStopped) {
+								refreshSimulationTime(finalPacedTime)
+								clock.stopUpdates()
+								railwayNetGridCanvas.captureFinalFrameAndPause()
+							}
 							// One last dashboard poll, then stop (Issue #675 + #1326).
-							runWiring.stopDashboard(manual = runEndCause != RunEndCause.NATURAL_COMPLETION)
+							runWiring.stopDashboard(manual = runEndCause == RunEndCause.MANUAL_STOP)
 							// Finish the run record, release the Koog agent (issues #830, #930).
 							// runEndCause was captured above, before this runOnEdt block, from
-							// SimulationController.lastStopWasNatural — see that property's kdoc for
-							// why the read is race-free with respect to which thread produced this
-							// STOPPED transition (manual stop() vs. the monitor thread's natural
-							// completion path both reach the identical STOPPED emission here).
-							runWiring.finishRun(runEndCause)?.let { endedCause ->
-								statusBar.setStarvedIndicator(endedCause == RunEndCause.STARVED)
+							// SimulationController.lastRunEnd -- the monitor thread is the only STOPPED
+							// publisher (Issue #1586), so each run reaches this branch once.
+							try {
+								runWiring
+									.finishRun(runEndCause, processFailure, stalledAt, joinTimeoutSeconds, finalPacedTime)
+									?.let {
+										statusBar.setStarvedIndicator(it == RunEndCause.STARVED)
+									}
+							} finally {
+								// Issue #1585 (ruling F4): a stopped run with a kept recipe can be started again; only here
+								// (Issue #1586). Then what waited for this STOPPED: a replaced context's close, a close.
+								showStartAgain(freshContexts.canStartAgain(currentSimulationContext, running = false))
+								runEnds.stopped()
 							}
 						}
 					}
@@ -566,6 +631,8 @@ class Frame internal constructor(
 		}
 		stopSimulation() // Stop any running simulation before switching context
 		clock.stopUpdates() // Cleanup existing timer
+		// Issue #1618: only the clock refreshes the pacing badge; an editing context starts no clock, so hide it here.
+		statusBar.updatePacingIndicator(null)
 
 		val previousSimulationContext = currentSimulationContext
 
@@ -618,9 +685,19 @@ class Frame internal constructor(
 
 		// Only close the previous context when it is a different instance.
 		// Closing the same context that was just set would invalidate the Koin scope we just wired.
+		// Issue #1586: during a stop, after the run's STOPPED wrote its run JSON from that context's scope.
 		if (previousSimulationContext !== null && previousSimulationContext !== context) {
-			previousSimulationContext.close()
+			// Issue #1622: after the old run's STOPPED, its handed-off run end no longer reaches the display.
+			runEnds.whenStopped { runWiring.contextReplaced() }
+			runEnds.whenStopped { previousSimulationContext.close() }
 		}
+		// Issue #1585 (ruling F4): a newly shown context has not run; Start again waits for its stopped run.
+		showStartAgain(freshContexts.canStartAgain(currentSimulationContext, running = false) && !runEnds.inFlight)
+	}
+
+	/** Enables or disables Simulation → "Start again" (Issue #1585, ruling F4). EDT only. */
+	private fun showStartAgain(enabled: Boolean) {
+		(jMenuBar as? MenuBar)?.startAgainEnabled = enabled
 	}
 
 	// ── The ControlPanel clock; [SimulationClock] owns the details ────────────
@@ -648,6 +725,78 @@ class Frame internal constructor(
 		sound: Boolean
 	) = warningPresenter.show(warning, autoPause, sound)
 
+	/** Shows a failed LLM run preflight (Issue #1626); a dialog over this frame, a recording one in tests. */
+	internal var preflightFailurePresenter: PreflightFailurePresenter = PreflightFailurePresenter.dialog(this)
+
+	/** The LLM run preflight of each Start, run off the EDT (Issue #1626). */
+	private val preflightGate = RunPreflightGate({ preflightFailurePresenter.present(it) })
+
+	/** The context each Start runs (Issue #1585, owner ruling R43): a fresh one after Stop. EDT only. */
+	private val freshContexts = FreshContextPerStart()
+
+	/** The run name of the last Start, which Start again keeps (Issue #1585, ruling F4). EDT only. */
+	private var lastRunName: String? = null
+
+	/** The simulation context the frame shows, `null` in editing mode. EDT only. */
+	internal val shownSimulationContext: SimulationContext? get() = currentSimulationContext
+
+	/** Reports a Start whose fresh context could not be built (#1585 review): an error dialog; a test replaces it. */
+	internal var showStartFailure: (Throwable) -> Unit = { failure -> showSimulationStartFailedDialog(this, failure) }
+
+	/**
+	 * Simulation → "Start again" (Issue #1585, ruling F4): after a stopped run that kept a recipe, builds a fresh
+	 * context from the kept recipe (owner ruling R43) off the EDT ([StartAgainBuild]), then shows it and calls
+	 * [startSimulation] with the last run name and the kept recipe. A recipe that throws leaves the shown context and
+	 * is reported ([showStartFailure]); a build that finds the frame changed meanwhile (another context shown, a run
+	 * running) is closed unused. A no-op without a stopped run with a kept recipe. **Must be called from EDT.**
+	 */
+	fun startAgain() {
+		require(SwingUtilities.isEventDispatchThread()) { "startAgain must be called from EDT" }
+		val running = runEnds.inFlight || simulationController.runner?.isRunning() == true
+		val shown = currentSimulationContext
+		val kept = freshContexts.keptRecipe()
+		if (kept == null || !freshContexts.canStartAgain(shown, running)) {
+			logger.warn { "Start again ignored: no stopped run with a kept recipe" }
+			return
+		}
+		val runName = lastRunName
+		StartAgainBuild.execute(
+			kept,
+			onBuilt = { built ->
+				val busy = runEnds.inFlight || simulationController.runner?.isRunning() == true
+				if (currentSimulationContext !== shown || busy) {
+					logger.warn { "Start again dropped its fresh context: the frame changed while it was built" }
+					built.close()
+				} else {
+					// An unstarted context is a first Start for FreshContextPerStart: it runs and keeps this recipe.
+					setContext(built)
+					startSimulation(runName, kept)
+				}
+			},
+			onFailure = { failure ->
+				logger.error(failure) { "Start again could not build a fresh context; the shown context stays" }
+				showStartFailure(failure)
+			}
+		)
+	}
+
+	/**
+	 * [startSimulation] once the previous run's STOPPED was handled, at once when no run is in flight (Issue #1586,
+	 * kotlin-tech-lead Phase 4 F1): Simulation, then "Start..." of another file while a run is running shows the new
+	 * context, which stops the run, and the new run must not be refused while that stop is in progress.
+	 *
+	 * **Must be called from EDT.**
+	 */
+	fun startSimulationWhenStopped(
+		runName: String? = null,
+		recipe: RunRecipe? = null
+	) {
+		require(javax.swing.SwingUtilities.isEventDispatchThread()) {
+			"startSimulationWhenStopped must be called from EDT"
+		}
+		runEnds.whenStopped { startSimulation(runName, recipe) }
+	}
+
 	/**
 	 * Launch the simulation on a background thread via [SimulationController] (Issue #189).
 	 *
@@ -667,18 +816,60 @@ class Frame internal constructor(
 	 * example name for an example run, or the XML file's base name with its extension
 	 * was loaded from. `null` records no name.
 	 *
+	 * [recipe] builds the context again (Issue #1585, owner ruling R43): a Start after Stop of a context that has
+	 * run already runs a fresh context from the recipe kept at its first Start, never the used one (a kDisco
+	 * `Simulation` and the dispatcher runtime are single-use). `null` keeps no recipe.
+	 *
 	 * **Must be called from EDT.**
 	 */
-	fun startSimulation(runName: String? = null) {
+	fun startSimulation(
+		runName: String? = null,
+		recipe: RunRecipe? = null
+	) {
 		require(javax.swing.SwingUtilities.isEventDispatchThread()) {
 			"startSimulation must be called from EDT"
 		}
 
-		val context =
+		// Issue #1586: a Start before the previous run's STOPPED (a stop in progress) is refused.
+		if (runEnds.inFlight) {
+			logger.warn { "startSimulation ignored: the previous run has not stopped yet" }
+			return
+		}
+		// Issue #1626: so is a Start while the LLM run preflight of the previous one still runs.
+		if (preflightGate.isPending) {
+			logger.warn { "startSimulation ignored: the LLM run preflight is still running" }
+			return
+		}
+		val shown =
 			currentSimulationContext ?: run {
 				logger.warn { "startSimulation called without a SimulationContext — ignoring" }
 				return
 			}
+		// Issue #1585 (R43): a context runs once; a Start after Stop shows and runs a fresh one.
+		val context =
+			try {
+				freshContexts.contextForStart(shown, recipe)
+			} catch (e: Exception) {
+				// A throwing recipe leaves the shown context as it was (#1585 review).
+				logger.error(e) { "Start could not build a fresh context; the shown context stays" }
+				showStartFailure(e)
+				return
+			}
+		if (context !== shown) setContext(context)
+		lastRunName = runName
+		// Issue #1626: an LLM run starts only after its preflight passed, checked off the EDT; a failed one can be
+		// retried with Start again, which builds a fresh context with a fresh read.
+		preflightGate.startAfterPreflight(
+			context,
+			onRefused = { showStartAgain(freshContexts.canStartAgain(currentSimulationContext, running = false)) }
+		) { if (currentSimulationContext === context) launchRun(context, runName) }
+	}
+
+	/** The rest of [startSimulation] for [context], once its LLM run preflight passed (Issue #1626). EDT only. */
+	private fun launchRun(
+		context: SimulationContext,
+		runName: String?
+	) {
 		runWiring.stageRunName(runName)
 
 		// Register collision warning listener BEFORE context.run() is called (Issue #616).
@@ -694,8 +885,11 @@ class Frame internal constructor(
 		// Apply the current auto-halt setting to the newly created service (Goal 3 SP6).
 		applyAutoHaltSetting(autoHaltTrainOnViolation)
 
-		// Register conflict-detected listener to drive ConflictResolutionPanel (Goal 9 SP5, SC3 + SC4).
+		// Register conflict-detected listener to drive ConflictResolutionPanel (Goal 9 SP5).
 		runWiring.wireConflictResolution(context)
+
+		// Issue #1622: the counted-act observers, installed before run(), and a cleared run-health display.
+		runWiring.prepareRun(context)
 
 		// Clear any stale warnings from a previous run.
 		warningPanel.clearWarnings()
@@ -711,6 +905,8 @@ class Frame internal constructor(
 			// Attached before start, so the tracker sees the run's first events too.
 			clock.attach(context)
 			refreshSimulationTime()
+			// The run is registered (runContext, runEnds) in the RUNNING callback, inside this start and before the
+			// monitor thread exists, so a run that returns at once cannot clear the runner first (#1673 review).
 			simulationController.start(context)
 			// Issue #1072 + #1096 review: a previous STOPPED paused the animation and the 10 Hz
 			// time timer. Restart both so the new run is visible again without requiring a full
@@ -760,6 +956,11 @@ class Frame internal constructor(
 		}
 		pausedListener = null
 		simulationController.stop()
+		// Issue #1586: the STOPPED handler runs once the run has ended; until then nothing can be stopped or started.
+		controlPanel.setStopEnabled(false)
+		showStartAgain(false)
+		// Issue #1626: a Stop (also a context replaced) cancels a pending LLM run preflight, which has no run to wait for.
+		if (preflightGate.cancel()) showStartAgain(freshContexts.canStartAgain(currentSimulationContext, false))
 		// Detach SimulationControlPanel from runner when simulation stops
 		simulationControlPanel.runner = null
 		// Clear the paused indicator when the simulation stops.
@@ -767,8 +968,6 @@ class Frame internal constructor(
 		// Clear the warning indicator when the simulation stops (Issue #616).
 		statusBar.setWarningIndicator(false)
 		// Clear and hide the conflict resolution panel when the simulation stops (Goal 9 SP5).
-		// Drop the operator-Apply callback so it can no longer reference this run's stores.
-		runWiring.unwireConflictResolution()
 		conflictResolutionPanel.clearResolutions()
 	}
 
@@ -789,6 +988,11 @@ class Frame internal constructor(
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
+
+		/** The margin of a window close's fallback over the join bound (Issue #1586 teardown rule). */
+		private const val CLOSE_FALLBACK_EXTRA_SECONDS = 1.0
+
+		private const val MILLIS_PER_SECOND = 1000.0
 	}
 
 	/**

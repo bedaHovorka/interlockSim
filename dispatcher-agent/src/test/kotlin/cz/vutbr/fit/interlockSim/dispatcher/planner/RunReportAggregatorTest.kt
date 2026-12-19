@@ -18,9 +18,10 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
@@ -318,7 +319,7 @@ class RunReportAggregatorTest {
 		val snap1 = runSnapshot(runId = "s1", rejections = mapOf(RejectionCode.UNKNOWN_TRAIN to 3L))
 		val snap2 = runSnapshot(runId = "s2", rejections = mapOf(RejectionCode.UNKNOWN_TRAIN to 2L))
 		val report = aggregator.aggregate(listOf(snap1, snap2))
-		assertThat(report.rejectionCounts[RejectionCode.UNKNOWN_TRAIN]).isEqualTo(5L)
+		assertThat(report.rejectionCounts[RejectionCode.UNKNOWN_TRAIN.denialCode]).isEqualTo(5L)
 	}
 
 	@Test
@@ -326,7 +327,7 @@ class RunReportAggregatorTest {
 		val snap1 = runSnapshot(runId = "af1", applyFailures = mapOf(ApplyFailureCode.ALL_PATHS_BLOCKED to 4L))
 		val snap2 = runSnapshot(runId = "af2", applyFailures = mapOf(ApplyFailureCode.ALL_PATHS_BLOCKED to 1L))
 		val report = aggregator.aggregate(listOf(snap1, snap2))
-		assertThat(report.applyFailureCounts[ApplyFailureCode.ALL_PATHS_BLOCKED]).isEqualTo(5L)
+		assertThat(report.applyFailureCounts[ApplyFailureCode.ALL_PATHS_BLOCKED.denialCode]).isEqualTo(5L)
 	}
 
 	@Test
@@ -474,7 +475,7 @@ class RunReportAggregatorTest {
 
 		assertThat(md).transform("Arm Comparison shows correctAt1") { md.contains("| 0.750 |") }.isTrue()
 		val hygieneCells = tableRowCells(hygieneSection(md), DispatcherArm.RULE_BASED.name)
-		assertThat(hygieneCells[20]).isEqualTo("0.750")
+		assertThat(hygieneCells[21]).isEqualTo("0.750")
 	}
 
 	@Test
@@ -625,26 +626,26 @@ class RunReportAggregatorTest {
 		assertThat(hygieneCells[8]).isEqualTo("v2")
 		assertThat(hygieneCells[9]).isEqualTo("5")
 		assertThat(hygieneCells[10]).isEqualTo("45.0")
-		assertThat(hygieneCells[15]).isEqualTo("0.750")
+		assertThat(hygieneCells[16]).isEqualTo("0.750")
 		// Invalid-action rate = 3 rejected / 10 emitted actions = 0.300 (action-scoped, not tick-scoped).
-		assertThat(hygieneCells[16]).isEqualTo("0.300")
-		assertThat(hygieneCells[17]).isEqualTo("0.200")
-		assertThat(hygieneCells[18]).isEqualTo("0.100")
-		assertThat(hygieneCells[21]).isEqualTo("150")
-		assertThat(hygieneCells[22]).isEqualTo("250")
-		assertThat(hygieneCells[23]).isEqualTo("yes")
-		assertThat(hygieneCells[24]).isEqualTo("2")
+		assertThat(hygieneCells[17]).isEqualTo("0.300")
+		assertThat(hygieneCells[18]).isEqualTo("0.200")
+		assertThat(hygieneCells[19]).isEqualTo("0.100")
+		assertThat(hygieneCells[22]).isEqualTo("150")
+		assertThat(hygieneCells[23]).isEqualTo("250")
+		assertThat(hygieneCells[24]).isEqualTo("yes")
+		assertThat(hygieneCells[25]).isEqualTo("2")
 
 		val outcomeCells = tableRowCells(outcomesSection(md), DispatcherArm.LLM_TOOL_CALLING.name)
-		assertThat(outcomeCells[13]).isEqualTo("5")
-		assertThat(outcomeCells[14]).isEqualTo("6")
-		assertThat(outcomeCells[15]).isEqualTo("4")
-		assertThat(outcomeCells[16]).isEqualTo("3")
-		assertThat(outcomeCells[17]).isEqualTo("20")
-		assertThat(outcomeCells[18]).isEqualTo("1")
-		assertThat(outcomeCells[19]).isEqualTo("2")
+		assertThat(outcomeCells[14]).isEqualTo("5")
+		assertThat(outcomeCells[15]).isEqualTo("6")
+		assertThat(outcomeCells[16]).isEqualTo("4")
+		assertThat(outcomeCells[17]).isEqualTo("3")
+		assertThat(outcomeCells[18]).isEqualTo("20")
+		assertThat(outcomeCells[19]).isEqualTo("1")
+		assertThat(outcomeCells[20]).isEqualTo("2")
 		// Issue #1280: the run-end contentions are appended as the last column, so no existing column moves.
-		assertThat(outcomeCells[20]).isEqualTo("3")
+		assertThat(outcomeCells[21]).isEqualTo("3")
 	}
 
 	@Test
@@ -664,7 +665,7 @@ class RunReportAggregatorTest {
 		val md = aggregator.renderMarkdown(listOf(report))
 
 		val cells = tableRowCells(hygieneSection(md), DispatcherArm.LLM_TOOL_CALLING.name)
-		assertThat(cells[16]).isEqualTo("0.250")
+		assertThat(cells[17]).isEqualTo("0.250")
 	}
 
 	@Test
@@ -674,7 +675,7 @@ class RunReportAggregatorTest {
 		val md = aggregator.renderMarkdown(listOf(report))
 
 		val cells = tableRowCells(hygieneSection(md), DispatcherArm.LLM_TOOL_CALLING.name)
-		assertThat(cells[16]).isEqualTo("n/a")
+		assertThat(cells[17]).isEqualTo("n/a")
 	}
 
 	@Test
@@ -740,10 +741,10 @@ class RunReportAggregatorTest {
 		val md = aggregator.renderMarkdown(listOf(report))
 
 		val cells = tableRowCells(outcomesSection(md), DispatcherArm.LLM_TOOL_CALLING.name)
-		// Indices 13..19: journeysCompleted, trainsEntered, trainsExited, maxConcurrentTrains,
+		// Indices 14..20: journeysCompleted, trainsEntered, trainsExited, maxConcurrentTrains,
 		// blockTransitions, conflicts, failedReservations — RailwayOutcome.UNMEASURED, all null.
-		// (Index 11 is the Example column, Issue #1333; 12 is Runs.)
-		(13..19).forEach { idx -> assertThat(cells[idx]).isEqualTo("n/a") }
+		// (Index 11 is the Example column, Issue #1333; 12 the Profile cell, #1587; 13 is Runs.)
+		(14..20).forEach { idx -> assertThat(cells[idx]).isEqualTo("n/a") }
 	}
 
 	// ── Logged FATAL simulation exceptions (measurement-integrity fix for #834's C2 condition, renamed #913) ──
@@ -1061,9 +1062,9 @@ class RunReportAggregatorTest {
 			val byExample = rows.map { row -> rowCells(row) }.associateBy { it[EXAMPLE_COLUMN] }
 			assertThat(byExample.keys, "$table examples")
 				.isEqualTo(setOf(ExampleNames.SHUNTING_LOOP, ExampleNames.CERVENY_UJEZD))
-			assertThat(byExample.getValue(ExampleNames.SHUNTING_LOOP)[EXAMPLE_COLUMN + 1], "$table shuntingLoop runs")
+			assertThat(byExample.getValue(ExampleNames.SHUNTING_LOOP)[PROFILE_COLUMN + 1], "$table shuntingLoop runs")
 				.isEqualTo("2")
-			assertThat(byExample.getValue(ExampleNames.CERVENY_UJEZD)[EXAMPLE_COLUMN + 1], "$table cervenyUjezd runs")
+			assertThat(byExample.getValue(ExampleNames.CERVENY_UJEZD)[PROFILE_COLUMN + 1], "$table cervenyUjezd runs")
 				.isEqualTo("1")
 		}
 		// Each cell is ranked by its own trainsExited sum: shuntingLoop's 22 (2 x 11) above cervenyUjezd's 17.
@@ -1126,7 +1127,7 @@ class RunReportAggregatorTest {
 		val rows = outcomesSection(md).lines().filter { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
 		assertThat(rows.size, "one cell").isEqualTo(1)
 		assertThat(rowCells(rows.single())[EXAMPLE_COLUMN]).isEqualTo("(unnamed)")
-		assertThat(rowCells(rows.single())[EXAMPLE_COLUMN + 1], "runs").isEqualTo("2")
+		assertThat(rowCells(rows.single())[PROFILE_COLUMN + 1], "runs").isEqualTo("2")
 	}
 
 	@Test
@@ -1135,9 +1136,9 @@ class RunReportAggregatorTest {
 		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(runSnapshot(example = example)))))
 
 		for ((section, columns) in listOf(
-			hygieneSection(md) to 25,
-			outcomesSection(md) to 25,
-			performanceSection(md) to 21
+			hygieneSection(md) to 26,
+			outcomesSection(md) to 26,
+			performanceSection(md) to 22
 		)) {
 			val row = section.lines().first { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
 			assertThat(row).contains("| odd\\|name.xml |")
@@ -1177,7 +1178,7 @@ class RunReportAggregatorTest {
 		val rows = hygieneSection(md).lines().filter { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
 		assertThat(rows.size, "one row per example").isEqualTo(2)
 		for (row in rows) {
-			assertThat(rowCells(row)[EXAMPLE_COLUMN + 1], "own run count").isEqualTo("5")
+			assertThat(rowCells(row)[PROFILE_COLUMN + 1], "own run count").isEqualTo("5")
 			assertThat(rowCells(row), "gate of a split cell").contains("❌ FAIL")
 		}
 		// The pooled gate the reader compares against still sees all ten runs.
@@ -1188,6 +1189,166 @@ class RunReportAggregatorTest {
 				.lines()
 				.first { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
 		assertThat(rowCells(armRow)[1], "pooled run count").isEqualTo("10")
+	}
+
+	// ── Issue #1587: the recorded model profile is part of the cell ─────────────
+
+	/**
+	 * Fix round 2 (Copilot thread FI, #1587): two runs with equal [RunParameters] that declared different model
+	 * profiles never ran one configuration — their `think`, breaker and idle-bound values differ — so pooling them
+	 * reported medians of a configuration that was never run, the #847 shape again one level down.
+	 */
+	@Test
+	fun `runs that differ only in their recorded model profile are separate cells`() {
+		val alpha =
+			runSnapshot(runId = "a", example = ExampleNames.SHUNTING_LOOP)
+				.copy(modelProfile = ModelProfileRecord("qwen:1", modelfileSha256 = null, numPredict = null, profileId = "alpha"))
+		val beta =
+			runSnapshot(runId = "b", example = ExampleNames.SHUNTING_LOOP)
+				.copy(modelProfile = ModelProfileRecord("qwen:1", modelfileSha256 = null, numPredict = null, profileId = "beta"))
+		val alphaTuned =
+			runSnapshot(runId = "c", example = ExampleNames.SHUNTING_LOOP)
+				.copy(
+					modelProfile =
+						ModelProfileRecord(
+							tag = "qwen:1",
+							modelfileSha256 = null,
+							numPredict = null,
+							profileId = "alpha",
+							profileOverrides = listOf("temperature")
+						)
+				)
+		val unrecorded = runSnapshot(runId = "d", example = ExampleNames.SHUNTING_LOOP)
+		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(alpha, beta, alphaTuned, unrecorded))))
+
+		val rows = hygieneSection(md).lines().filter { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
+
+		assertThat(rows.size, "one cell per recorded profile, the unrecorded runs pooled").isEqualTo(4)
+		assertThat(
+			rows.map { rowCells(it)[PROFILE_COLUMN] },
+			name = "the Profile cell names the id, the overrides and the absence"
+		).isEqualTo(listOf("alpha", "alpha [+temperature]", "beta", "-"))
+	}
+
+	@Test
+	fun `the Profile column follows the Example column in every sweep table`() {
+		val md =
+			aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(runSnapshot(example = ExampleNames.SHUNTING_LOOP)))))
+
+		for (section in listOf(hygieneSection(md), outcomesSection(md), performanceSection(md))) {
+			val header = section.lines().first { it.startsWith("| Arm ") }
+			assertThat(rowCells(header)[EXAMPLE_COLUMN + 1], "the header cell").isEqualTo("Profile")
+		}
+	}
+
+	@Test
+	fun `a recorded cell with overrides shows the sorted override keys joined`() {
+		val tuned =
+			runSnapshot(runId = "t", example = ExampleNames.SHUNTING_LOOP)
+				.copy(
+					modelProfile =
+						ModelProfileRecord(
+							tag = "qwen:1",
+							modelfileSha256 = null,
+							numPredict = null,
+							profileId = "alpha",
+							profileOverrides = listOf("idleBoundSimSeconds", "model", "temperature")
+						)
+				)
+		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(tuned))))
+
+		val labelRow =
+			hygieneSection(md)
+				.lines()
+				.first { it.startsWith("| ${DispatcherArm.RULE_BASED} ") }
+		val label = rowCells(labelRow)[PROFILE_COLUMN]
+		assertThat(label, "the sorted override keys joined").isEqualTo("alpha [+idleBoundSimSeconds, +model, +temperature]")
+	}
+
+	// ── Issue #1479: a scripted run never counts in an LLM campaign ─────────────
+
+	@Test
+	fun `a scripted run with an LLM arm is not counted in that arm's report`() {
+		val llm = DispatcherArm.LLM_TOOL_CALLING
+		val llmRun = runSnapshot(runId = "llm", arm = llm, model = "qwen")
+		val explicitLlmRun =
+			runSnapshot(runId = "llm-explicit", arm = llm, model = "qwen")
+				.copy(commandSource = CommandSource(CommandSourceKind.LLM, "qwen"))
+		val scripted =
+			runSnapshot(runId = "scripted", arm = llm)
+				.copy(commandSource = CommandSource(CommandSourceKind.SCRIPTED, "perfect-dispatcher"))
+
+		val report = aggregator.aggregateByArm(listOf(llmRun, explicitLlmRun, scripted)).single { it.arm == llm }
+
+		assertThat(report.runCount).isEqualTo(2)
+		assertThat(report.snapshots.map { it.runId }).isEqualTo(listOf("llm", "llm-explicit"))
+	}
+
+	@Test
+	fun `an LLM arm report of scripted runs only is empty and keeps its arm`() {
+		val scripted =
+			runSnapshot(runId = "scripted", arm = DispatcherArm.LLM_CONSTRAINED_JSON)
+				.copy(commandSource = CommandSource(CommandSourceKind.SCRIPTED, "perfect-dispatcher"))
+
+		val report = aggregator.aggregate(listOf(scripted))
+
+		assertThat(report.runCount).isEqualTo(0)
+		assertThat(report.arm).isEqualTo(DispatcherArm.LLM_CONSTRAINED_JSON)
+		assertThat(report.gatePassed).isFalse()
+	}
+
+	@Test
+	fun `the rule-based arm keeps its runs whatever their command source`() {
+		val control =
+			runSnapshot(runId = "control", arm = DispatcherArm.RULE_BASED)
+				.copy(commandSource = CommandSource(CommandSourceKind.SCRIPTED, "x"))
+
+		val report = aggregator.aggregate(listOf(control))
+
+		assertThat(report.runCount).isEqualTo(1)
+	}
+
+	/** The Latency section of [md], up to the next section. */
+	private fun latencySection(md: String): String = md.substringAfter("## Latency").substringBefore("\n## ")
+
+	/**
+	 * Since #1413 an empty plan (`EMPTY_UNPARSEABLE`) and an open breaker (`CIRCUIT_OPEN`) are also
+	 * `TIMEOUT_NOOP` ticks; the Deadline misses column counts only `timeoutNoOpByCause[DEADLINE_MISS]`.
+	 */
+	@Test
+	fun `the deadline misses count only DEADLINE_MISS ticks, not every TIMEOUT_NOOP tick`() {
+		val base = runSnapshot(runId = "mixed", arm = DispatcherArm.LLM_TOOL_CALLING)
+		val mixed =
+			base.copy(
+				totalTicks = base.totalTicks + 3L,
+				ticksByOutcome = base.ticksByOutcome + (TickOutcome.TIMEOUT_NOOP.name to 3L),
+				timeoutNoOpByCause =
+					base.timeoutNoOpByCause +
+						mapOf(
+							TimeoutNoOpCause.DEADLINE_MISS.name to 1L,
+							TimeoutNoOpCause.EMPTY_UNPARSEABLE.name to 1L,
+							TimeoutNoOpCause.CIRCUIT_OPEN.name to 1L
+						)
+			)
+		val section = latencySection(aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(mixed)))))
+
+		assertThat(tableRowCells(section, DispatcherArm.LLM_TOOL_CALLING.name).last()).isEqualTo("1")
+	}
+
+	@Test
+	fun `an empty-plan or open-breaker tick alone counts no deadline miss`() {
+		listOf(TimeoutNoOpCause.EMPTY_UNPARSEABLE, TimeoutNoOpCause.CIRCUIT_OPEN).forEach { cause ->
+			val base = runSnapshot(runId = "only-$cause", arm = DispatcherArm.LLM_TOOL_CALLING)
+			val snapshot =
+				base.copy(
+					totalTicks = base.totalTicks + 1L,
+					ticksByOutcome = base.ticksByOutcome + (TickOutcome.TIMEOUT_NOOP.name to 1L),
+					timeoutNoOpByCause = base.timeoutNoOpByCause + (cause.name to 1L)
+				)
+			val section = latencySection(aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(snapshot)))))
+
+			assertThat(tableRowCells(section, DispatcherArm.LLM_TOOL_CALLING.name).last(), cause.name).isEqualTo("0")
+		}
 	}
 
 	// ── Helpers ──────────────────────────────────────────────────────────────
@@ -1226,5 +1387,8 @@ class RunReportAggregatorTest {
 	private companion object {
 		/** Index of the Example cell (Issue #1333): it follows the 11 parameter-identity cells. */
 		const val EXAMPLE_COLUMN = 11
+
+		/** Index of the Profile cell (Issue #1587): it follows the Example cell. */
+		const val PROFILE_COLUMN = EXAMPLE_COLUMN + 1
 	}
 }

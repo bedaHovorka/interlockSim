@@ -9,6 +9,10 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
+import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
@@ -17,25 +21,37 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
+import cz.vutbr.fit.interlockSim.dispatcher.DecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
+import cz.vutbr.fit.interlockSim.dispatcher.NoDecisionChannel
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejectionSink
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
+import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeAggregator
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CompositeActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
@@ -48,23 +64,37 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.assertPlannerPacingCompatible
 import cz.vutbr.fit.interlockSim.dispatcher.publish
+import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedReplayFeeder
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
+import cz.vutbr.fit.interlockSim.dispatcher.routing.closeRunsAtRunEnd
+import cz.vutbr.fit.interlockSim.dispatcher.runRecordProvider
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyListener
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.TrainPlan
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
+import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.Generator
+import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
-import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
+import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.ThreeTrainLoop
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
+import cz.vutbr.fit.interlockSim.sim.metrics.wireConflictOverlapCount
+import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
+import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
+import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import cz.vutbr.fit.interlockSim.util.Resources
 import cz.vutbr.fit.interlockSim.util.Util
 import org.koin.core.parameter.parametersOf
@@ -107,14 +137,38 @@ class ExampleRegistry {
 	 * The arrival settings a shunting-loop example hands to its [ShuntingLoop]; [DEFAULT] keeps the
 	 * loop's own defaults (topology capacity, historical seed 0, unlimited trains, every
 	 * opposite-side endpoint pair). [switchLegalPairsOnly] restricts the generated pairs to those
-	 * with a switch-legal route ([ShuntingLoop.switchLegalPairsOnly], Issue #1376).
+	 * with a switch-legal route ([ShuntingLoop.switchLegalPairsOnly], Issue #1376). [plannedArrivals] replaces the
+	 * random generator with a timetable (Issue #1590), whose [longestPlannedDwellSeconds] enters the idle bound.
+	 * [trainPlan] is the static plan of that timetable (Issue #1644), installed at wiring ([installTrainPlan]).
 	 */
 	internal data class LoopTraffic(
 		val maxConcurrentTrains: Int?,
 		val seed: Long,
 		val maxTrains: Int?,
-		val switchLegalPairsOnly: Boolean = false
+		val switchLegalPairsOnly: Boolean = false,
+		val plannedArrivals: PlannedArrivals? = null,
+		val longestPlannedDwellSeconds: Double = 0.0,
+		val trainPlan: TrainPlan = TrainPlan.EMPTY,
+		/**
+		 * The traffic identity of a timetable traffic (Issue #1641): its revision, level and disturbance range; `null`
+		 * for generator traffic, whose [identity] follows [seed].
+		 */
+		val identityOverride: TrafficIdentity? = null,
+		/** The train length of the traffic (Issue #1640), for the capacity per through route; generator trains are 40 m. */
+		val trainLengthMetres: Double = Generator.TRAIN_LENGTH_METRES
 	) {
+		/**
+		 * The traffic identity the run JSON records (Issue #1641): [identityOverride], else generator traffic of [seed]
+		 * (derived, so a `copy(seed = …)` records its own seed). Published by [installTrainPlan].
+		 */
+		val identity: TrafficIdentity get() = identityOverride ?: TrafficIdentity.generator(seed)
+
+		/**
+		 * The seed of the loop's random generator: [seed], except with [plannedArrivals] (Issue #1590), where the
+		 * generator does not run and [seed] is the traffic seed of the arrival disturbance.
+		 */
+		val generatorSeed: Long get() = if (plannedArrivals == null) seed else 0L
+
 		companion object {
 			val DEFAULT = LoopTraffic(maxConcurrentTrains = null, seed = 0L, maxTrains = null)
 		}
@@ -197,6 +251,10 @@ class ExampleRegistry {
 				// Initialize dynamic wrapper map by calling getInOuts()
 				context.getInOuts()
 				context.apply(block)
+				// Issue #1616: every example records the R40 count, also one that wires no dispatcher (multiTrainLoop,
+				// threeTrainLoop); a context the block already wired keeps its count.
+				wireConflictOverlapCount(context)
+				context
 			}
 
 	/**
@@ -219,6 +277,14 @@ class ExampleRegistry {
 			ExampleNames.CERVENY_UJEZD_SYNC to ::createCervenyUjezdSyncExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI to ::createPrahaHlavniNadraziExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI to ::createPrahaHlavniNadraziAIExample,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK to { f, a -> createPrahaPeakExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI to { f, a -> createPrahaPeakAIExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16 to { f, a -> createPrahaLevel16Example(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI to { f, a -> createPrahaLevel16AIExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED to
+				{ f, a -> createPrahaLevel16LateBunchedExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI to
+				{ f, a -> createPrahaLevel16LateBunchedAIExample(f, a) },
 			ExampleNames.MULTI_TRAIN_LOOP to ::createMultiTrainLoopExample,
 			ExampleNames.THREE_TRAIN_LOOP to ::createThreeTrainLoopExample
 		)
@@ -237,6 +303,12 @@ class ExampleRegistry {
 			ExampleNames.CERVENY_UJEZD_AI to ::createCervenyUjezdAIGuiExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI to ::createPrahaHlavniNadraziGuiExample,
 			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI to ::createPrahaHlavniNadraziAIGuiExample,
+			// Issues #1590, #1643, #1642: the LLM arms of the peak, the 16-train level and its late-and-bunched range
+			// stay out of the GUI before the #1593 sign-off (R51, owner point O2).
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK to { f, a -> createPrahaPeakGuiExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16 to { f, a -> createPrahaLevel16GuiExample(f, a) },
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED to
+				{ f, a -> createPrahaLevel16LateBunchedGuiExample(f, a) },
 			ExampleNames.MULTI_TRAIN_LOOP to ::createMultiTrainLoopGuiExample,
 			ExampleNames.THREE_TRAIN_LOOP to ::createThreeTrainLoopGuiExample
 		)
@@ -248,7 +320,14 @@ class ExampleRegistry {
 	 * Callers must not re-derive it from the name (Issue #839).
 	 */
 	private val llmExamples: Set<String> =
-		setOf(ExampleNames.SHUNTING_LOOP_AI, ExampleNames.CERVENY_UJEZD_AI, ExampleNames.PRAHA_HLAVNI_NADRAZI_AI)
+		setOf(
+			ExampleNames.SHUNTING_LOOP_AI,
+			ExampleNames.CERVENY_UJEZD_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI,
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI
+		)
 
 	/**
 	 * Returns `true` if the example named [name] is driven by the LLM dispatcher.
@@ -281,7 +360,8 @@ class ExampleRegistry {
 	private fun createShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext =
+		ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Shared body of the console rule-based examples on the dispatcher-agent stack — the A4 control
@@ -289,7 +369,7 @@ class ExampleRegistry {
 	 * in the network XML. Unlike [syncShuntingLoopExample] this wiring declares an
 	 * [AgentDriverLoop], so the run writes the per-run JSON an `aiSweep` control arm needs.
 	 */
-	private fun ruleBasedAgentShuntingLoopExample(
+	internal fun ruleBasedAgentShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>,
 		xmlPath: String,
@@ -302,10 +382,12 @@ class ExampleRegistry {
 					this,
 					endTime,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			wireDispatcherAgent(this, loop, NoOpSimulationController, barrierControlStep = true)
 			setMainProcess(loop)
 		}
@@ -325,6 +407,8 @@ class ExampleRegistry {
 		val endTime = requireEndTimeArg(args)
 		return withExampleContext(factory, xmlPath) {
 			val loop = ShuntingLoop(this, endTime)
+			// Issue #1641: the loop runs with ShuntingLoop's default seed, the seed of LoopTraffic.DEFAULT.
+			scope.publish(LoopTraffic.DEFAULT.identity)
 			wireSynchronousDispatcher(this, loop)
 			setMainProcess(loop)
 		}
@@ -333,7 +417,7 @@ class ExampleRegistry {
 	/**
 	 * Shared body of the GUI shunting-loop examples; they differ only in the network XML.
 	 */
-	private fun guiShuntingLoopExample(
+	internal fun guiShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>,
 		xmlPath: String,
@@ -349,10 +433,12 @@ class ExampleRegistry {
 					enableRealTimeSync = true,
 					initialSpeedMultiplier = 1.0,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			// SP4.2 (Issue #564): pace the agent loop with the GUI's real-time sync.
 			// The scoped DelegatingSimulationController is handed to the driver here;
 			// gui.SimulationController attaches the live SimulationRunner as its
@@ -405,7 +491,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the synchronous parity twin of [createCervenyUjezdExample] (Issue #1276, PR #1282
@@ -438,7 +525,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = guiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		guiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the Cerveny Ujezd station example with the LLM dispatcher for console mode
@@ -456,7 +544,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdAIExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		llmShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the Cerveny Ujezd station example with the LLM dispatcher for the animated GUI
@@ -470,7 +559,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdAIGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the Praha hlavni nadrazi rule-based control arm for console mode (Goal 1B SP10.2,
@@ -545,8 +635,8 @@ class ExampleRegistry {
 	 *
 	 * Round 4 recorded `tickPeriodMs`, `historyN` and `maxActionsPerTick` as
 	 * [PARAM_NOT_APPLICABLE] because nothing in production honoured them — they were
-	 * `DispatchTickLoop` / `ActionValidator` settings and neither of those classes is ever
-	 * constructed outside tests. SP2c.24 made all three live on the `AgentLoopDriver` path
+	 * settings of the test-only Goal 10 reference loop (removed by Issue #1620) and of `ActionValidator`,
+	 * neither ever constructed outside tests. SP2c.24 made all three live on the `AgentLoopDriver` path
 	 * (a wall-clock cycle floor, a [cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory],
 	 * and a [cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder] cap respectively), so they
 	 * are now recorded as what the run was given.
@@ -555,55 +645,85 @@ class ExampleRegistry {
 	 * [OllamaExecutorConfig] to Ollama's `seed` option, so pinning one is impossible here and
 	 * recording a value would claim a reproducibility guarantee the run does not have.
 	 *
-	 * `inferenceTimeoutSeconds` records what [runConfig] actually gave this run (Issue #834,
+	 * The model-dependent values come from the run's declared model [profile] (Issue #1587), the
+	 * same object that feeds the executor, the planner and the agent factory: `model` is the derived
+	 * tag the requests named, and `temperature`, `maxActionsPerTick`, the breaker knobs and
+	 * `inferenceTimeoutSeconds` are the effective values (`-D` flags already applied). `tickPeriodMs`
+	 * and `historyN` stay values of [runConfig].
+	 *
+	 * `seed` is the run's sampling seed ([DispatcherRunConfig.samplingSeed]) on a `JSON_PLAN` profile, the one mode
+	 * that sends it (Issue #1632), and `null` on the tool-calling mode, which cannot.
+	 *
+	 * `inferenceTimeoutSeconds` records what the run actually got (Issue #834,
 	 * SP2c.11) — the same value threaded into [KoogAgentPlanAdapter]'s `inferenceTimeout` at both
 	 * call sites below, so the JSON matches what the run was really bounded by. `promptVariant`
 	 * records the name of the [cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant] this run's
 	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory] was built with (#834, SP2c.11),
-	 * read from the same [DispatcherRunConfig] that supplied it to the factory — so a run JSON names
+	 * read from the same profile that supplied it to the factory — so a run JSON names
 	 * the prompt that actually produced it, and [RunParameters.DEFAULT_PROMPT_VARIANT]'s
 	 * "untracked" sentinel is now reached only when decoding a JSON written before this field
 	 * existed. The `.name` (rather than the enum) keeps [RunParameters] decoupled from this enum,
 	 * exactly as that field's KDoc requires.
 	 *
 	 * The circuit-breaker knobs (`circuitBreakerFailureThreshold`/`circuitBreakerCooldownSeconds`,
-	 * Issue #1058) are copied from the same [DispatcherRunConfig] that builds this run's
+	 * Issue #1058) are copied from the same profile that builds this run's
 	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker] — so the run JSON records
 	 * the breaker the run actually ran with, keeping a report able to tell a 2-failure breaker
 	 * apart from an 8-failure one.
 	 *
 	 * `internal` rather than `private` so tests can call it directly with a plain (non-Koin)
-	 * [OllamaExecutorConfig]/[DispatcherRunConfig] pair — the same testability reasoning as
+	 * [DispatcherModelProfile]/[DispatcherRunConfig] pair — the same testability reasoning as
 	 * `ruleBasedRunParameters` in `DispatcherAgentModule`.
 	 */
 	internal fun llmRunParameters(
-		config: OllamaExecutorConfig,
+		profile: DispatcherModelProfile,
 		runConfig: DispatcherRunConfig
 	): RunParameters =
 		RunParameters(
 			tickPeriodMs = runConfig.tickPeriodMs,
 			historyN = runConfig.historyN,
-			temperature = config.temperature.toDouble(),
-			maxActionsPerTick = runConfig.maxActionsPerTick,
-			model = config.modelName,
-			seed = null,
-			inferenceTimeoutSeconds = runConfig.inferenceTimeoutSeconds,
-			promptVariant = runConfig.promptVariant.name,
-			circuitBreakerFailureThreshold = runConfig.circuitBreakerFailureThreshold,
-			circuitBreakerCooldownSeconds = runConfig.circuitBreakerCooldownSeconds
+			temperature = profile.temperature.toDouble(),
+			maxActionsPerTick = profile.maxActionsPerTick,
+			model = profile.derivedTag,
+			seed = runConfig.samplingSeed.takeIf { profile.toolMode == ToolMode.JSON_PLAN },
+			inferenceTimeoutSeconds = profile.inferenceTimeoutSeconds,
+			promptVariant = profile.promptVariant.name,
+			circuitBreakerFailureThreshold = profile.circuitBreakerFailureThreshold,
+			circuitBreakerCooldownSeconds = profile.circuitBreakerCooldownSeconds
 		)
 
 	/**
 	 * Overrides the Koin-scoped [DispatcherRunRecorder] (bound `DispatcherAgentModule`-wide with
 	 * arm = RULE_BASED / empty model) with the LLM_TOOL_CALLING arm and the run's actual
-	 * [RunParameters], so the per-run JSON identifies its own arm. Used by both shared helpers,
+	 * [RunParameters], so the per-run JSON identifies its own arm, and with the model profile read from
+	 * [ModelfileHashSource] at run start (Issue #1342). Used by both shared helpers,
 	 * [llmShuntingLoopExample] (console) and [llmGuiShuntingLoopExample] (GUI).
 	 * Issue #847 round 4 (R4-5) / #928.
+	 *
+	 * **The read does not block construction (Issue #1531).** This starts the run's one read in
+	 * the context's [ModelProfileHolder] on its own daemon thread and returns at once; the recorder
+	 * reads the profile through `ModelProfileHolder::awaitBlocking` when it builds a snapshot, and
+	 * [wireDispatcherAgent] makes the driver loop await it before its first cycle — so the read is
+	 * complete before the first LLM cycle and every snapshot carries it, while an unreachable Ollama
+	 * no longer holds the thread that builds the example (on the GUI path, the one that opens the run
+	 * window). A failed or over-bound read is recorded as absent; nothing is cached by tag name,
+	 * since that would pool two runs on the same tag but a rebuilt Modelfile — the exact
+	 * misconfiguration the record exists to expose.
+	 *
+	 * Two waits remain, both bounded by [ModelProfileHolder.DEFAULT_AWAIT_BOUND] (10 s) and felt
+	 * only while Ollama hangs: the driver waits before cycle 1 while the headless simulation clock
+	 * advances without dispatcher decisions, and the recorder's `finish()` waits for the read — on
+	 * the Swing event dispatch thread when a GUI LLM run is stopped within that time. The read must
+	 * start here, before the context starts its main process (see [ModelProfileHolder]).
 	 */
 	private fun declareLlmToolCallingRecorder(
 		scope: Scope,
 		circuitBreaker: LlmCircuitBreaker
 	) {
+		val modelProfile = scope.get<ModelProfileHolder>()
+		modelProfile.start(scope.get<OllamaExecutorConfig>().modelName, scope.get<ModelfileHashSource>())
+		// Issue #1587: the declared profile, published so the GUI dock names the model from the run's start.
+		val declared = scope.get<DispatcherModelProfile>().also { scope.publish(it) }
 		scope.declare<DispatcherRunRecorder>(
 			DefaultDispatcherRunRecorder(
 				// Issue #847 (SP2c.24): the sweep driver assigns a deterministic run id per grid
@@ -611,9 +731,12 @@ class ExampleRegistry {
 				// which cells already have a result and resume instead of restarting.
 				runId = scope.get<DispatcherRunConfig>().runId ?: UUID.randomUUID().toString(),
 				arm = DispatcherArm.LLM_TOOL_CALLING,
-				params =
-					llmRunParameters(scope.get<OllamaExecutorConfig>(), scope.get<DispatcherRunConfig>()),
-				circuitBreaker = circuitBreaker
+				params = llmRunParameters(declared, scope.get<DispatcherRunConfig>()),
+				circuitBreaker = circuitBreaker,
+				// Issue #1342: which Modelfile (and num_predict cap) the run's tag resolves to, read
+				// once per run, started above (Issue #1531). A failed read records it absent. Issue #1587: joined with
+				// the declared profile; a mismatch gives one WARN.
+				modelProfileProvider = declared.runRecordProvider(modelProfile::awaitBlocking)
 			)
 		)
 	}
@@ -634,7 +757,8 @@ class ExampleRegistry {
 	 *
 	 * **Ollama prerequisite:** the local Ollama service must be reachable at the
 	 * configured endpoint (default `http://localhost:11434`). Without Ollama, every
-	 * LLM call times out and the rule-based fallback takes over.
+	 * cycle is silent (Issue #1413: no rule fallback), trains wait at STOP, and the run
+	 * watchdog's idle-work trigger ends the run.
 	 *
 	 * @param factory The simulation context factory
 	 * @param args Command line arguments (expects endTime as args[2])
@@ -646,17 +770,18 @@ class ExampleRegistry {
 	private fun createShuntingLoopAIExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext = llmShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Shared body of the console LLM examples (`shuntingLoopAI`, and `cervenyUjezdAI` since
 	 * Issue #1276); they differ only in the network XML. See [createShuntingLoopAIExample].
 	 */
-	private fun llmShuntingLoopExample(
+	internal fun llmShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>,
 		xmlPath: String,
-		traffic: LoopTraffic = LoopTraffic.DEFAULT
+		traffic: LoopTraffic = LoopTraffic.DEFAULT,
+		scripted: ScriptedLlmSource? = null
 	): SimulationContext {
 		val endTime = requireEndTimeArg(args)
 		return withExampleContext(factory, xmlPath) {
@@ -667,16 +792,29 @@ class ExampleRegistry {
 					this,
 					endTime,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
+			if (scripted != null) {
+				// Issue #1641: the scripted twin of this wiring; no model, no Koog adapter (test seam).
+				wireScriptedLlmArm(
+					this,
+					loop,
+					scripted,
+					StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
+				)
+				setMainProcess(loop)
+				return@withExampleContext
+			}
 			// Issue #873 (R8 resolution): KoogAgentPlanAdapter is async (isAsynchronous=true);
 			// ThrottlingSimulationController provides the required pacing for
 			// assertPlannerPacingCompatible without `:desktop-ui`.
 			// Capped at AGENT_MAX_SPEED_MULTIPLIER so the agent driver has sufficient wall-clock
 			// time to produce decisions before the simulation advances past the relevant state.
-			val koogAdapter = createLlmPlanner(this, loop)
+			val koogAdapter = createLlmPlanner(this)
 			val aiPlanner = MeasuringPlanAdapter(koogAdapter)
 			// Register in scope so callers outside this factory can retrieve it after the run
 			// ends and log a final summary — see MeasuringPlanAdapter.logFinalSummary().
@@ -688,16 +826,16 @@ class ExampleRegistry {
 			// whose comparison is the whole point of A4. Override with what this example actually
 			// runs, so the per-run JSON identifies its own arm and parameters.
 			declareLlmToolCallingRecorder(scope, koogAdapter.circuitBreaker)
-			val pacingController =
-				ThrottlingSimulationController(
-					initialSpeedMultiplier = PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER
-				)
+			// Issue #1618: the R10 pacing controller paces the simulation thread at the smaller of this throttle's
+			// speed (the user's speed of a headless run) and the rate the dispatcher's p95 cycle latency allows.
+			val throttle = ThrottlingSimulationController(PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER)
+			val pacingController = PacingSimulationController(throttle, throttle, wireLlmPacing(scope, koogAdapter))
 			wireDispatcherAgent(
 				this,
 				loop,
 				pacingController,
-				plannerOverride = aiPlanner,
-				plannerTickSource = koogAdapter
+				plannerOverride = PlannerOverride(aiPlanner, tickSource = koogAdapter),
+				stream = StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
 			)
 			// Issue #847 cleanup pass: declare under the SimulationController supertype so
 			// Main.runExample() can retrieve and pass the SAME instance to context.run().
@@ -733,15 +871,15 @@ class ExampleRegistry {
 	private fun createShuntingLoopGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = guiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext = guiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates a shunting loop AI simulation example for GUI mode (SP2b.9, Issue #566).
 	 *
 	 * Identical to [createShuntingLoopGuiExample] but wires a [KoogAgentPlanAdapter] as the
 	 * [DispatcherPlanner] instead of the default [cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter].
-	 * The adapter runs the DISPATCHER agent against the configured local Ollama model and falls
-	 * back to [RuleBasedDispatcher] when the LLM stalls, returns no decisions, or throws.
+	 * The adapter runs the DISPATCHER agent against the configured local Ollama model; a cycle in
+	 * which the LLM stalls, answers with nothing or throws is silent (Issue #1413: no rule fallback).
 	 *
 	 * **Requires pacing:** [KoogAgentPlanAdapter] declares `isAsynchronous = true` (LLM inference
 	 * takes real wall-clock time). This GUI version uses [DelegatingSimulationController] for
@@ -750,8 +888,8 @@ class ExampleRegistry {
 	 * (Issue #873, R8 resolution).
 	 *
 	 * **Ollama prerequisite:** the local Ollama service must be reachable at the configured
-	 * endpoint (default `http://localhost:11434`). Without Ollama, every LLM call times out
-	 * and the rule-based fallback takes over, so the simulation still completes correctly.
+	 * endpoint (default `http://localhost:11434`). Without Ollama, every cycle is silent, trains
+	 * wait at STOP, and the run watchdog's idle-work trigger ends the run (Issue #1413).
 	 *
 	 * @param factory The simulation context factory
 	 * @param args Command line arguments (expects endTime as args[2])
@@ -763,7 +901,7 @@ class ExampleRegistry {
 	private fun createShuntingLoopAIGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext = llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Shared body of the GUI LLM examples (`shuntingLoopAI`, and `cervenyUjezdAI` since
@@ -785,15 +923,17 @@ class ExampleRegistry {
 					enableRealTimeSync = true,
 					initialSpeedMultiplier = 1.0,
 					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.seed,
+					seed = traffic.generatorSeed,
 					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
 				)
+			installTrainPlan(traffic, loop)
 			// SP2b.9 (Issue #566): KoogAgentPlanAdapter is async (isAsynchronous=true);
 			// DelegatingSimulationController provides the required pacing for
 			// assertPlannerPacingCompatible.
 			// Issue #817: wrap with MeasuringPlanAdapter to log and measure fallback vs LLM success rate.
-			val koogAdapter = createLlmPlanner(this, loop)
+			val koogAdapter = createLlmPlanner(this)
 			val aiPlanner = MeasuringPlanAdapter(koogAdapter)
 			// Register in scope so callers outside this factory (e.g. Frame's
 			// SimulationController.STOPPED handler) can retrieve it after the run ends
@@ -806,12 +946,14 @@ class ExampleRegistry {
 			// name, silently merging the two arms whose comparison is the whole point of A4.
 			// Override with what this example actually runs, mirroring createShuntingLoopAIExample.
 			declareLlmToolCallingRecorder(scope, koogAdapter.circuitBreaker)
+			// Issue #1618: published for the SimulationRunner, which runs the simulation thread on the pacing controller.
+			wireLlmPacing(scope, koogAdapter)
 			wireDispatcherAgent(
 				this,
 				loop,
 				scope.get<DelegatingSimulationController>(),
-				plannerOverride = aiPlanner,
-				plannerTickSource = koogAdapter
+				plannerOverride = PlannerOverride(aiPlanner, tickSource = koogAdapter),
+				stream = StreamSetup(runningReplayHeaderOf(this, traffic, xmlPath), endTime.toDouble())
 			)
 			setMainProcess(loop)
 		}
@@ -825,47 +967,72 @@ class ExampleRegistry {
 	 * copies (the #847/#928 recorder comments at each call site tell how that drift-prone
 	 * pattern bit before), so the next copy would have been free to drift alone.
 	 *
-	 * Every collaborator except the fallback comes from [DefaultSimulationContext.scope], so
+	 * Every collaborator comes from [DefaultSimulationContext.scope], so
 	 * the planner shares the per-context instances (agent factory, command queue, SinkHolder,
-	 * CycleHistory) with the Koin-bound tools. The single [DispatcherRunConfig] read feeds the
-	 * inference timeout and both circuit-breaker knobs, so the usual
-	 * system-property > committed-file > code-constant precedence applies to all of them alike.
+	 * CycleHistory) with the Koin-bound tools. The declared model profile (Issue #1587) feeds the
+	 * inference timeout and both circuit-breaker knobs, so the
+	 * system-property > profile > code-constant precedence applies to all of them alike.
 	 *
-	 * The fallback admits up to [loop]'s own capacity ([ShuntingLoop.stationCapacity], Issue #1303),
-	 * the cap the applier enforces and the prompt states, instead of the vyhybna default 2.
+	 * There is no rule fallback (Issue #1413): the planner gets no [Dispatcher], so the LLM runtime
+	 * is free of it by construction.
 	 *
 	 * Resolves [KoogAgentFactory] eagerly; for REVISED_STRUCTURAL this runs the reservation target
 	 * query (Issue #1301) and must stay before `setMainProcess`/`run`.
 	 *
-	 * @return a fresh [KoogAgentPlanAdapter] with a [RuleBasedDispatcher] fallback and an
-	 *   [LlmCircuitBreaker] (Issue #1058) built from the context's configuration
+	 * @return a fresh [KoogAgentPlanAdapter] with an [LlmCircuitBreaker] (Issue #1058) built from the
+	 *   context's configuration
 	 */
-	private fun createLlmPlanner(
-		context: DefaultSimulationContext,
-		loop: ShuntingLoop
-	): KoogAgentPlanAdapter {
+	private fun createLlmPlanner(context: DefaultSimulationContext): KoogAgentPlanAdapter {
 		val scope = context.scope
-		val runConfig = scope.get<DispatcherRunConfig>()
+		val profile = scope.get<DispatcherModelProfile>()
 		return KoogAgentPlanAdapter(
 			agentFactory = scope.get<KoogAgentFactory>(),
 			context = context,
-			fallbackDispatcher = scope.get<Dispatcher> { parametersOf(StationCapacity(loop.stationCapacity)) },
-			inferenceTimeout = Duration.ofSeconds(runConfig.inferenceTimeoutSeconds),
-			commandQueue = scope.get<ActuatorCommandQueue>(),
+			inferenceTimeout = Duration.ofSeconds(profile.inferenceTimeoutSeconds),
+			// Issue #1620: the context's correlation-cycle clock, owned by its DispatcherRuntime.
+			correlationCycles = scope.get<CorrelationCycleCounter>(),
 			sinkHolder = scope.get<SinkHolder>(),
 			// Issue #847 (SP2c.24): the same per-context CycleHistory the agent renders
 			// from. Capacity comes from DispatcherRunConfig.historyN; 0 disables it.
 			cycleHistory = scope.get<CycleHistory>(),
 			// Issue #1058: guards against sustained LLM overload — see KoogAgentPlanAdapter's
-			// "Overload handling" KDoc. Threshold/cooldown come from DispatcherRunConfig so
-			// the same -D/committed-file/code-constant precedence applies as every other knob.
+			// "Overload handling" KDoc. Threshold/cooldown are values of the model profile (Issue #1587).
 			circuitBreaker =
 				LlmCircuitBreaker(
-					failureThreshold = runConfig.circuitBreakerFailureThreshold,
-					cooldownSeconds = runConfig.circuitBreakerCooldownSeconds
-				)
+					failureThreshold = profile.circuitBreakerFailureThreshold,
+					cooldownSeconds = profile.circuitBreakerCooldownSeconds
+				),
+			// Issue #1639: the emergency queue of the applier built later; a V2 emergency cancel posts there.
+			emergencyQueueSource = { armEmergencyQueue(context) }
 		)
 	}
+
+	/**
+	 * The orphan-reservation sweeper of [wireDispatcherAgent] (extracted for the detekt LongMethod budget,
+	 * Issue #1480).
+	 */
+	private fun orphanSweeperOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		perceptionPort: NetworkPerceptionPort,
+		actuatorPort: NetworkActuatorPort
+	): OrphanReservationSweeper =
+		OrphanReservationSweeper(
+			perceptionPort = perceptionPort,
+			dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
+			actuatorPort = actuatorPort,
+			// Issue #847 round 4 (R4-3): reclaim the case round 3 measured most often and could
+			// never release — a train stopped ON a block while holding the next one RESERVED and
+			// empty ahead of it. releaseRoute cannot do it (its finally drops the occupied block
+			// too), so the tail is released block by block from the public reservation API.
+			partialReleaser =
+				RegistryPartialRouteReleaser(
+					registry = context.scope.get<PathReservationRegistry>(),
+					pathReservationService = context.getRoutingServices().getPathReservationService()
+				),
+			// Issue #1484: a held train's holding clock stands still and restarts at the end of the hold.
+			expiryClocks = context.getRoutingServices().getExpiryClocks()
+		)
 
 	/**
 	 * Wires the SP0.11 dispatcher-agent stack onto [loop]:
@@ -873,7 +1040,7 @@ class ExampleRegistry {
 	 *   (Goal 10 dispatcher-cannot-approve-trains fix: must be the same instances
 	 *   [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory] injects into its tools —
 	 *   constructing separate ones here left the tools' perception port permanently unrefreshed)
-	 * - resolves [ActuatorCommandQueue] (scoped, one per context) and [DispatcherPlanner] (a factory
+	 * - resolves the [DispatcherPlanner] (a factory
 	 *   given the loop's [StationCapacity], Issue #1303)
 	 *   from [DefaultSimulationContext.scope] via Koin — so swapping the [DispatcherPlanner] binding
 	 *   in [dispatcherAgentModule][cz.vutbr.fit.interlockSim.dispatcher.di.dispatcherAgentModule]
@@ -883,7 +1050,8 @@ class ExampleRegistry {
 	 *   [SemiAutoApprovalGateway] as the SEMI_AUTO approver) and registers it as
 	 *   [ShuntingLoop.controlStepListener]
 	 * - creates [AgentLoopDriver] (with ShuntingLoop observation providers) and registers its
-	 *   run-loop as [ShuntingLoop.agentDriverAction]
+	 *   run-loop on the context's [DispatcherRuntime] (Issue #1585), which the host starts before the run and stops
+	 *   after it
 	 * - registers [ShuntingLoop.snapshotCaptureHook] to keep the perception-port snapshot fresh
 	 *
 	 * [controller] is [NoOpSimulationController] for rule-based headless (console) runs,
@@ -897,8 +1065,8 @@ class ExampleRegistry {
 	 * sync (speed multiplier, pause).
 	 *
 	 * [plannerOverride] allows callers to supply a specific [DispatcherPlanner] instance
-	 * instead of resolving the Koin binding.  Pass a
-	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] here for the
+	 * instead of resolving the Koin binding (a [PlannerOverride], since Issue #1641 with its tick source and routed
+	 * author).  Pass a [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] here for the
 	 * AI-dispatcher examples (SP2b.9, Issue #566); leave `null` for all rule-based examples
 	 * (falls back to the Koin [DispatcherPlanner] factory, given [loop]'s capacity — Issue #1303).
 	 *
@@ -906,15 +1074,13 @@ class ExampleRegistry {
 	 *   [DispatcherModeState] + [SemiAutoApprovalGateway] passed to applier in Issue #806 (SP2b.6 follow-up);
 	 *   [plannerOverride] added in Issue #566 (SP2b.9)
 	 */
-	private fun wireDispatcherAgent(
+	internal fun wireDispatcherAgent(
 		context: DefaultSimulationContext,
 		loop: ShuntingLoop,
 		controller: SimulationController,
-		plannerOverride: DispatcherPlanner? = null,
-		// SP2c.20 follow-up (#843): the un-wrapped KoogAgentPlanAdapter behind plannerOverride
-		// (when plannerOverride is a MeasuringPlanAdapter wrapping one), so AgentLoopDriver can
-		// attribute each cycle correctly via addTickListener. null for rule-based examples.
-		plannerTickSource: KoogAgentPlanAdapter? = null,
+		// SP2c.20 follow-up (#843) and Issue #1641: the planner with its tick source and routed author (see
+		// PlannerOverride). null for rule-based examples.
+		plannerOverride: PlannerOverride? = null,
 		// Issue #907: when true, the sim thread blocks on a per-tick semaphore between
 		// driverSignal.signal() and applier.onControlStep(), ensuring the driver's decisions for
 		// tick N are in the queue before onControlStep() drains it. This closes the OS-scheduler
@@ -926,7 +1092,10 @@ class ExampleRegistry {
 		// 1x mode), roughly halving GUI animation smoothness. The GUI is interactive and has no
 		// reproducibility requirement; #907 targets the 600 s headless measurement runs. Enabled
 		// only for the console/headless rule-based arm (NoOpSimulationController call site).
-		barrierControlStep: Boolean = false
+		barrierControlStep: Boolean = false,
+		// Issue #1482: the LLM arm's command stream (the replay header of the run) and, for a replay, the recording
+		// to re-simulate with no dispatcher thread. null for every other arm.
+		stream: StreamSetup? = null
 	) {
 		// Goal 10 dispatcher-cannot-approve-trains fix: resolve the SAME NetworkPerceptionPort /
 		// NetworkActuatorPort instances the Koin-scoped KoogAgentFactory uses for its tools,
@@ -938,7 +1107,6 @@ class ExampleRegistry {
 		val perceptionPort = context.scope.get<NetworkPerceptionPort>()
 		val actuatorPort = context.scope.get<NetworkActuatorPort>()
 
-		val queue = context.scope.get<ActuatorCommandQueue>()
 		// Issue #1155: the loop's own admission cap (4 on Červený Újezd, 2 on vyhybna). The applier,
 		// the agent's prompt and — since Issue #1303 — the rule-based planner all take this value.
 		val stationCapacity = StationCapacity(loop.stationCapacity)
@@ -946,28 +1114,17 @@ class ExampleRegistry {
 		// (e.g. KoogAgentPlanAdapter for AI examples) instead of the Koin binding. Issue #1303: the
 		// binding is a factory that takes the capacity explicitly, so each context plans with its
 		// own station's cap and never reads another context's declared StationCapacity.
-		val planner = plannerOverride ?: context.scope.get<DispatcherPlanner> { parametersOf(stationCapacity) }
-		// SP2b.6 (Issue #561): scoped sink that forwards each applied decision to the GUI
-		// DispatcherControlPanel (the "Why this route?" button). Null-tolerant: console runs
-		// resolve the hub but never attach a sink, so onDecisionApplied is a no-op there.
-		val decisionListener = context.scope.getOrNull<DispatchDecisionListenerHub>()
+		val planner = plannerOverride?.planner ?: context.scope.get<DispatcherPlanner> { parametersOf(stationCapacity) }
+		val plannerTickSource = plannerOverride?.tickSource
+		val routedPlannerAuthor = plannerOverride?.routedAuthor
 		// SP2b.4 (Issue #559): scoped mode state that gates decisions per operator selection.
 		// Null-tolerant: if the dispatcher-agent module is not loaded the applier falls back to
 		// its pre-SP2b.4 behaviour (apply everything without consulting the mode state).
 		val modeState = context.scope.getOrNull<DispatcherModeState>()
-		// SP2b.6 follow-up (Issue #806): scoped approval gateway for SEMI_AUTO decisions.
-		// The gateway holds a mutable approver (null until SimulationRunWiring.wireDispatcherControlPanel
-		// installs the SemiAutoApprovalDialog). Headless runs leave the approver null, so
-		// gateway.approve() returns false and every SEMI_AUTO actuating decision is dropped
-		// (DispatchDecisionApplier already logs a warning in that case). Null-tolerant here
-		// too: if the scope does not contain the gateway the semiAutoApprover is null and the
-		// applier's own "no approver" fallback applies.
-		val semiAutoGateway = context.scope.getOrNull<SemiAutoApprovalGateway>()
 		// SP2c.17 (#840): correlation map and outcome channel for pushed outcome attribution.
 		// Null-tolerant: if the dispatcher-agent module is not loaded these stay null and the
 		// applier falls back to fire-and-forget behaviour (pre-SP2c.17 compatibility).
 		val correlationMap = context.scope.getOrNull<CommandCorrelationMap>()
-		val outcomeSink = context.scope.getOrNull<AppliedOutcomeChannel>()
 		// SP2c.20 follow-up (#843): scoped ActionOutcomeAggregator so per-action attribution
 		// (author, phase, ApplyFailureCode) reaches a real consumer in production, not just tests.
 		val actionOutcomeAggregator = context.scope.getOrNull<ActionOutcomeAggregator>()
@@ -979,6 +1136,27 @@ class ExampleRegistry {
 		val runRecorder = context.scope.getOrNull<DispatcherRunRecorder>()
 		val actionOutcomeSink =
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
+		val replay = stream?.replay
+		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context, stream) else null
+		// Issue #1481: the LLM arm (the arm with a tick source) leaves the old command queue. Its cycles go
+		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
+		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
+		val offThreadArm = plannerTickSource != null || replay != null || routedPlannerAuthor != null
+		// Issue #1588 (R44): the arm's route table, built here before run() and before the routing thread starts.
+		val routeTable = armRouteTableOf(context, offThreadArm)
+		val routed = if (offThreadArm) routedPipelineOf(context, loop, routeTable) else null
+		// Issue #1588: the V2 tools pre-check on the same table and the same published snapshot as the routing thread.
+		if (routed != null) context.scope.publish(v2ToolInputsOf(context, loop, routeTable))
+		// Issue #1588: a mis-wired LLM arm (V2 without these inputs or without a routing hand-off) fails the run start
+		// here, not lazily as silent cycles on the agent's first build.
+		if (plannerTickSource != null) context.scope.get<KoogAgentFactory>().checkWiring(context)
+		val capture = commandStreamCaptureOf(context, routed, stream, modeState)
+		val replayFeeder = replayFeederOf(context, routed, capture, replay, routeTable)
+		// Issue #1483: every other arm (the rule-based arms) left the old command queue too. The driver hands
+		// each cycle's decisions over directly; the applier takes them at the control step (after the barrier
+		// acquire on the lock-stepped console arm) and translates them inline. Issue #1620 removed the queue: a
+		// routed arm's driver and applier get NoDecisionChannel.
+		val decisions = decisionChannelOf(context, routed, correlationMap)
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
 		// cannot honour the 2x real-time limit there. The AI console run passes
@@ -993,39 +1171,16 @@ class ExampleRegistry {
 		recordShownCapacity(context, loop)
 
 		val applier =
-			DispatchDecisionApplier(
-				queue = queue,
-				networkActuator = actuatorPort,
-				onApproveTrain = loop::approveQueuedTrain,
-				// SP2c.18 (#841): live active-train count provider for apply-time cap enforcement.
-				// loop.getApprovedTrains() returns the sim-thread-owned list as a snapshot; calling
-				// .size on it on the sim thread (inside onControlStep) is safe and gives the live
-				// count after any earlier approvals in the same drained batch.
-				activeTrainCountProvider = { loop.getApprovedTrains().size },
-				// Issue #1155: the station's own cap (4 on Červený Újezd), not vyhybna's default 2;
-				// declared below for the agent's prompt too.
-				maxConcurrentTrains = loop.stationCapacity,
-				onBlockTransition = loop::incrementBlockTransition,
-				onFailedReservation = loop::incrementFailedReservation,
-				onDecisionApplied = decisionListener,
-				modeState = modeState,
-				semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },
-				correlationMap = correlationMap,
-				outcomeSink = outcomeSink,
-				actionOutcomeSink = actionOutcomeSink
+			applierOf(
+				context,
+				loop,
+				decisions,
+				idleWatchdog?.let { IdleWorkWatchdogStep.commandSink(it, actionOutcomeSink) } ?: actionOutcomeSink,
+				capture,
+				ArmCommandPath(routed, routeTable),
+				idleWatchdogStepArmed = idleWatchdog != null
 			)
-		// Evict the duplicate-suppression guard's entries for a train once any of its blocks
-		// releases — see DispatchDecisionApplier.evictReservationsFor for why this must not
-		// stay permanent (bidirectional trains can legitimately re-reserve a hop).
-		context.getRoutingServices().getPathReservationService().addBlockOccupancyListener(
-			object : BlockOccupancyListener {
-				override fun onBlockOccupancyChanged(event: BlockOccupancyEvent) {
-					if (event.type == BlockOccupancyEventType.BLOCK_RELEASED) {
-						event.trainId?.let(applier::evictReservationsFor)
-					}
-				}
-			}
-		)
+		evictReservationsOnRelease(context, applier)
 
 		// SP0.11c (Issue #746): sim-to-driver pacing signal replacing the driver's old
 		// Thread.sleep(1) wall-clock poll. AgentLoopDriver.runCycle() blocks on it instead
@@ -1034,8 +1189,7 @@ class ExampleRegistry {
 		// Declared in scope (Issue #847 round 4, R4-1) so the end-of-run summary can report how many
 		// control ticks were coalesced away while the driver was busy inside an inference. That
 		// number is the whole of round 3's unreconciled "301 control ticks vs 20-29 planner cycles".
-		val driverSignal = DefaultSnapshotSignal()
-		context.scope.publish(driverSignal)
+		val driverSignal = DefaultSnapshotSignal().also { context.scope.publish(it) }
 		// Issue #1155: KoogAgentFactory reads this when it builds the agent, so the prompt and the
 		// cycle message state the cap this loop enforces (the applier above uses the same value).
 		context.scope.publish(stationCapacity)
@@ -1044,7 +1198,7 @@ class ExampleRegistry {
 			AgentLoopDriver(
 				perceptionPort = perceptionPort,
 				planner = planner,
-				commandQueue = queue,
+				commandQueue = decisions,
 				controller = controller,
 				dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
 				snapshotSignal = driverSignal,
@@ -1055,13 +1209,19 @@ class ExampleRegistry {
 				// against. It previously had no production caller, so a recorded run reported zero
 				// ticks no matter how long it ran.
 				onTickRecord = runRecorder?.let { it::onTick },
+				// Issue #1477: a cycle the LLM planner leaves without a tick outcome fails loudly and drops
+				// its returned batch; its dispatching decisions reach the applier's own outcome sink (the
+				// aggregator and the run recorder) as unattributed actions, so the run is not judged clean.
+				droppedActionSink = actionOutcomeSink,
 				// Issue #847 (SP2c.24): the grid's tickPeriodMs axis. Zero by default, so a run
 				// that does not set the property paces exactly as it did before.
 				tickPeriodMs = context.scope.get<DispatcherRunConfig>().tickPeriodMs,
 				// Issue #1032: same liveness predicate passed to AgentDriverLoop below — lets a
 				// cycle whose plan() call outlived the simulation discard its stale decision
 				// instead of posting it and pacing against a controller for a dead run.
-				isSimActive = loop::isSimActive
+				isSimActive = loop::isSimActive,
+				cycleHandOff = routed?.handOff,
+				plannerAuthor = routedPlannerAuthor ?: ActionAuthor.RULE_BASED
 			)
 		// Issue #1032: declared in scope so ExampleRegistryDriverLoopWiringTest can pin the
 		// wiring above — drop `isSimActive = loop::isSimActive` and the driver reverts to its
@@ -1084,21 +1244,7 @@ class ExampleRegistry {
 		// safety net; ShuntingLoop has no equivalent, which is why one round-2 run deadlocked with
 		// Train #1 holding k1 and kA reserved and unoccupied for the rest of the run.
 		// Declared in scope so the end-of-run summary can report its counters.
-		val orphanSweeper =
-			OrphanReservationSweeper(
-				perceptionPort = perceptionPort,
-				dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
-				actuatorPort = actuatorPort,
-				// Issue #847 round 4 (R4-3): reclaim the case round 3 measured most often and could
-				// never release — a train stopped ON a block while holding the next one RESERVED and
-				// empty ahead of it. releaseRoute cannot do it (its finally drops the occupied block
-				// too), so the tail is released block by block from the public reservation API.
-				partialReleaser =
-					RegistryPartialRouteReleaser(
-						registry = context.scope.get<PathReservationRegistry>(),
-						pathReservationService = context.getRoutingServices().getPathReservationService()
-					)
-			)
+		val orphanSweeper = orphanSweeperOf(context, loop, perceptionPort, actuatorPort)
 		context.scope.publish(orphanSweeper)
 
 		// Issue #907: per-tick semaphore used when barrierControlStep = true to lock-step the
@@ -1107,20 +1253,36 @@ class ExampleRegistry {
 		// decisions are in the queue when onControlStep() runs.
 		val barrierSemaphore = if (barrierControlStep) Semaphore(0) else null
 
-		loop.controlStepListener =
+		// Issue #1585: the context's dispatcher runtime, created here (eagerly, on the wiring thread) and published
+		// for the hosts. Its own flag is the driver loop's liveness: the loop's flag is down until the main process
+		// starts, and the host starts the runtime before `run()`.
+		val runtime = context.scope.get<DispatcherRuntime>()
+
+		val dispatchStep =
 			ControlStepListener {
+				// Issue #1585 (closing #1574): a failure bound the driver or routing thread reported ends the run here,
+				// on the simulation thread, through endRunByWatchdog; a paused run gets here only after its resume.
+				if (runtime.endRunIfFailureBoundReached(context)) return@ControlStepListener
 				driverSignal.signal()
 				// Issue #907: when barrierControlStep is true, block until the driver has posted its
 				// decisions for this tick before draining the queue. This is the same lock-step
-				// ordering the determinism-test runner uses (RuleBasedDispatcherDeterminismRunner:206-211).
-				barrierSemaphore?.acquireUninterruptibly()
-				applier.onControlStep()
+				// ordering the determinism-test runner used (`RuleBasedDispatcherDeterminismRunner`, retired by #1620).
+				// Issue #1585: through the runtime, which fails this step at once if no host started it.
+				runtime.awaitControlStep()
+				// Issue #1482: a replay posts the recording's batches of this tick before the drain.
+				replayFeeder?.feed(loop.latestDispatchLoopSnapshot())
+				// Issue #1624 (ruling D6): the queue figures around the drain; low at the drain's own boundary.
+				runtime.sampleQueues(loop.latestDispatchLoopSnapshot().tick) {
+					withDispatcherModeSampled(capture) { applier.onControlStep() }
+				}
 				// After the applier, so a route requested this tick is not judged stale before it
 				// has had a single tick to be travelled.
 				orphanSweeper.sweep()
 			}
+		// Issue #1485: the idle-work trigger wraps the whole step (applier plus sweeper) and checks after it.
+		loop.controlStepListener = withIdleWork(dispatchStep, idleWatchdog, loop, context, modeState)
 		// Issue #847 round 4 (R4-2): the driver action used to be a bare
-		// `while (loop.isSimActive()) { driver.runCycle() }`. platformStartDaemonThread runs it as
+		// `while (loop.isSimActive()) { driver.runCycle() }`, run as
 		// `Thread { runBlocking { action() } }` with no uncaught-exception handler, so a single
 		// escaped exception killed the dispatcher silently while the kernel — which knows nothing
 		// about this thread — ticked on to the requested end time and the run still exited 0. Round
@@ -1130,7 +1292,13 @@ class ExampleRegistry {
 		// counters. Never Scope.declare it: a declared instance leaks to later contexts (Issue #1317).
 		val driverLoop =
 			AgentDriverLoop(
-				isActive = loop::isSimActive,
+				isActive = runtime::isActive,
+				// Issue #1531: the run's model-profile read (started by an LLM example, never by a
+				// rule-based one) is complete before the first cycle. The bound reference resolves the
+				// holder here, not on the driver thread, which may run while the scope is closing.
+				beforeFirstCycle = context.scope.get<ModelProfileHolder>()::await,
+				// Issue #1585 (closing #1574): the shared failure bound ends the run, it does not go on dispatcher-less.
+				onFailureBound = runtime::reportFailureBound,
 				// Issue #907: when barrierControlStep is true, wrap runCycle to release the semaphore
 				// exactly when the driver completes a full cycle (runCycle returned true — decisions
 				// were sensed, decided, and posted). A no-op cycle (signal timeout, runCycle returns
@@ -1140,34 +1308,360 @@ class ExampleRegistry {
 				// which is safe because the signal fires once per tick and the driver processes it.
 				//
 				// Shutdown safety: the ControlStepListener (where the sim thread blocks) runs INSIDE
-				// ShuntingLoop.iteration(). The iteration cannot complete — and isSimActive() cannot
-				// flip to false — while the listener is blocked. So the driver always wakes (the signal
-				// was fired before the block) and completes this runCycle() before isActive() ever
-				// returns false. If runCycle() throws (only possible with an LLM planner; not possible
+				// ShuntingLoop.iteration(). The host stops the runtime (isActive() turns false) only after run()
+				// returned, so the driver always wakes (the signal was fired before the block) and completes this
+				// runCycle() before isActive() returns false. The runtime also opens the barrier whenever its
+				// thread ends (Issue #1585). If runCycle() throws (only possible with an LLM planner; not possible
 				// with the rule-based planner that is the only enabled-barrier use case), release the
 				// semaphore defensively so the sim thread can unblock rather than deadlocking. This
 				// also covers the AgentDriverLoop maxConsecutiveFailures exit (10 consecutive throws):
 				// it is unreachable for the rule-based planner because runCycle() cannot throw, so the
 				// driver thread never returns while the sim is blocked on the barrier.
-				runCycle =
-					if (barrierSemaphore != null) {
-						{
-							try {
-								val didWork = driver.runCycle()
-								if (didWork) barrierSemaphore.release()
-								didWork
-							} catch (e: Throwable) {
-								barrierSemaphore.release()
-								throw e
-							}
-						}
-					} else {
-						driver::runCycle
-					}
+				runCycle = runCycleOf(driver, barrierSemaphore)
 			)
 		context.scope.get<AgentDriverLoopHolder>().install(driverLoop)
-		loop.agentDriverAction = { driverLoop.run() }
+		// Issue #1482: a replay runs no dispatcher thread and no routing thread, so it publishes no runtime.
+		if (replay == null) {
+			// Issue #1585 (#1571): the stop ends the run of the context's hand-off, routed or direct.
+			runtime.install(routed, barrierSemaphore, decisions as? DirectDecisionHandOff) { driverLoop.run() }
+			context.scope.publish(runtime)
+		}
 	}
+
+	/**
+	 * Where the driver posts and the applier drains (Issue #1483): a [DirectDecisionHandOff] for an arm without a
+	 * [routed] pipeline (the rule-based arms), else [NoDecisionChannel] (Issue #1620): a routed arm's cycles take the
+	 * routing hand-off and its applier drains the routed queue.
+	 */
+	private fun decisionChannelOf(
+		context: DefaultSimulationContext,
+		routed: RoutedPipeline?,
+		correlationMap: CommandCorrelationMap?
+	): DecisionChannel =
+		when (routed) {
+			// Issue #1585 (#1571 path 4): one per context, published so a test reaches it.
+			null -> DirectDecisionHandOff(correlationMap).also { context.scope.publish(it) }
+			else -> NoDecisionChannel
+		}
+
+	/**
+	 * The [DispatchDecisionApplier] of [wireDispatcherAgent]: it drains [decisions] on [loop]'s control step through
+	 * the context's network actuator, reports each outcome to [actionOutcomeSink], and on the routed path of [path]
+	 * shows each drained command to [capture]. The network actuator, scoped GUI sink, mode state, approval gateway,
+	 * correlation map and outcome channel are read from [context]'s scope here: the same scoped instances
+	 * [wireDispatcherAgent] reads.
+	 * [idleWatchdogStepArmed]: whether the step is wrapped in the idle-work step; if not, the hold port gets the
+	 * hold clock (Issue #1580). [path]: the arm's routed pipeline and its table ([armRouteTableOf], Issue #1588),
+	 * which the inline translator and the hold port read.
+	 */
+	private fun applierOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		decisions: DecisionChannel,
+		actionOutcomeSink: ActionOutcomeSink?,
+		capture: CommandStreamCapture?,
+		path: ArmCommandPath,
+		idleWatchdogStepArmed: Boolean = false
+	): DispatchDecisionApplier {
+		val (routed, routeTable) = path
+		// The scoped actuator: the instance wireDispatcherAgent reads for its perception and sweeper wiring.
+		val actuatorPort = context.scope.get<NetworkActuatorPort>()
+		// SP2b.6 (Issue #561): scoped sink that forwards each applied decision to the GUI
+		// DispatcherControlPanel (the "Why this route?" button). Null-tolerant: console runs
+		// resolve the hub but never attach a sink, so onDecisionApplied is a no-op there.
+		val decisionListener = context.scope.getOrNull<DispatchDecisionListenerHub>()
+		val semiAutoRows = context.scope.getOrNull<SemiAutoRowHolder>()
+		// Issue #1619: the run end settles the open SEMI_AUTO rows; a routed arm's pipeline does it at its endRun.
+		if (routed == null && semiAutoRows != null) context.onRunEnded { semiAutoRows.endRun() }
+		return DispatchDecisionApplier(
+			queue = decisions,
+			networkActuator = actuatorPort,
+			onApproveTrain = loop::approveQueuedTrain,
+			// SP2c.18 (#841): live active-train count provider for apply-time cap enforcement.
+			// loop.getApprovedTrains() returns the sim-thread-owned list as a snapshot; calling
+			// .size on it on the sim thread (inside onControlStep) is safe and gives the live
+			// count after any earlier approvals in the same drained batch.
+			activeTrainCountProvider = { loop.getApprovedTrains().size },
+			// Issue #1155: the station's own cap (4 on Červený Újezd), not vyhybna's default 2;
+			// declared below for the agent's prompt too.
+			maxConcurrentTrains = loop.stationCapacity,
+			// Issue #1627: the apply-time cap refusal delegates to the loop's gate Start side, so the
+			// run record opens the refused-entry wait of an approve_train this applier refuses first.
+			onApplyTimeCapacityRefusal = loop::recordCapacityRefusedEntry,
+			onBlockTransition = loop::incrementBlockTransition,
+			onFailedReservation = loop::incrementFailedReservation,
+			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step, and the
+			// executor with the switch reading it refuses a produced SetSwitch on (#1480), from one factory (#1582).
+			// Issue #1580: the hold clock only where the step is not wrapped in the idle-work step.
+			commandExecution =
+				publishedAgentArmCommandExecution(context, loop, actuatorPort, routeTable, idleWatchdogStepArmed)
+					.also { attachQueueGauge(context, routed, it.emergencyQueue) },
+			onDecisionApplied = decisionListener,
+			modeState = context.scope.getOrNull<DispatcherModeState>(),
+			// Issue #1619: the scoped SEMI_AUTO row holder; a reject is counted by the run recorder (operatorRejected).
+			semiAutoRows = semiAutoRows,
+			operatorRejectionSink =
+				context.scope.getOrNull<DispatcherRunRecorder>()?.let { OperatorRejectionSink(it::onOperatorRejected) },
+			correlationMap = context.scope.getOrNull<CommandCorrelationMap>(),
+			outcomeSink = context.scope.getOrNull<AppliedOutcomeChannel>(),
+			// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.
+			actionOutcomeSink = actionOutcomeSink,
+			// Issue #1480: commands are translated against the tick's snapshot and drained in this step.
+			snapshotSource = loop::latestDispatchLoopSnapshot,
+			// Issue #1482: every drained command of the routed path is a railway event of the recording.
+			commitObserver = capture?.let { it::onCommit } ?: {},
+			routeTable = routeTable,
+			routed = routed
+		)
+	}
+
+	/**
+	 * The driver loop's cycle (Issue #907): [driver]'s own when [barrierSemaphore] is `null`, else a cycle that
+	 * releases the semaphore exactly when the driver completes a full cycle, and defensively when it throws (see
+	 * the comment at the call site in [wireDispatcherAgent]).
+	 */
+	private fun runCycleOf(
+		driver: AgentLoopDriver,
+		barrierSemaphore: Semaphore?
+	): suspend () -> Boolean {
+		if (barrierSemaphore == null) return driver::runCycle
+		return {
+			try {
+				val didWork = driver.runCycle()
+				if (didWork) barrierSemaphore.release()
+				didWork
+			} catch (e: Throwable) {
+				barrierSemaphore.release()
+				throw e
+			}
+		}
+	}
+
+	/**
+	 * The command stream of the run (Issue #1482): what an LLM run or its replay needs to record ([stream] given and
+	 * the routed path wired), declared in scope so the run end can persist it and a replay can compare it; `null`
+	 * for every other arm.
+	 */
+	private fun commandStreamCaptureOf(
+		context: DefaultSimulationContext,
+		routed: RoutedPipeline?,
+		stream: StreamSetup?,
+		modeState: DispatcherModeState?
+	): CommandStreamCapture? {
+		if (routed == null || stream == null) return null
+		val modeIsAuto = { (modeState?.getEffectiveMode() ?: DispatcherMode.AUTO) == DispatcherMode.AUTO }
+		return CommandStreamCapture(context, routed, stream.header, stream.endTime, modeIsAuto)
+			.also { context.scope.publish(it) }
+	}
+
+	/**
+	 * [drain] with the dispatcher mode sampled before and after it (Issue #1482, fix round 2): the recording says
+	 * whether the mode ever left AUTO, as a replay runs in AUTO with no approver.
+	 */
+	private inline fun withDispatcherModeSampled(
+		capture: CommandStreamCapture?,
+		drain: () -> Unit
+	) {
+		capture?.noteDispatcherMode()
+		drain()
+		capture?.noteDispatcherMode()
+	}
+
+	/**
+	 * The feeder of a replay (Issue #1482): posts [replay]'s recorded batches to [routed] at each control step,
+	 * declared in scope so the replay can read its failure; `null` when the run is not a replay.
+	 */
+	private fun replayFeederOf(
+		context: DefaultSimulationContext,
+		routed: RoutedPipeline?,
+		capture: CommandStreamCapture?,
+		replay: CommandStreamRecording?,
+		routeTable: RouteTable
+	): RoutedReplayFeeder? {
+		if (replay == null || routed == null || capture == null) return null
+		// Issue #1588: the one table of the arm, the one the routed pipeline translates with.
+		return RoutedReplayFeeder(replay, routed, routeTable, capture.log::nameOf).also { context.scope.publish(it) }
+	}
+
+	/**
+	 * The command stream setup of an LLM run (Issue #1482): its replay [header] and [endTime] and, for a replay, the
+	 * [replay] recording.
+	 */
+	internal class StreamSetup(
+		val header: ReplayHeader,
+		val endTime: Double,
+		val replay: CommandStreamRecording? = null
+	)
+
+	/**
+	 * The network XML path and traffic of the LLM example [example] with generator seed [seed] (Issue #1482): what a
+	 * replay of a run of that example re-simulates; `null` for an example that is not an LLM example.
+	 */
+	internal fun replayTargetOf(
+		example: String,
+		seed: Long
+	): Pair<String, LoopTraffic>? =
+		when (example) {
+			ExampleNames.SHUNTING_LOOP_AI -> BuiltinNetworks.VYHYBNA_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			ExampleNames.CERVENY_UJEZD_AI -> BuiltinNetworks.CERVENY_UJEZD_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI ->
+				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to
+					prahaTraffic(arrayOf("example", example, "0", seed.toString()))
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI ->
+				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaPeakTraffic(seed, ArrivalDisturbance.Normal(seed))
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI ->
+				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16Traffic(seed, ArrivalDisturbance.Normal(seed))
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI ->
+				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16LateBunchedTraffic(seed)
+			else -> null
+		}
+
+	/**
+	 * The replay header the running build has for a replay of a run of the LLM example [example] with generator
+	 * [seed], armed with the effective idle bound [idleBoundSimSeconds] (Issue #1575). A replay takes the recorded
+	 * bound, never a model profile's (Issue #1587): see `ReplayCommand`.
+	 */
+	internal fun runningReplayHeaderOf(
+		example: String,
+		seed: Long,
+		idleBoundSimSeconds: Double
+	): ReplayHeader? =
+		replayTargetOf(example, seed)?.let { (xmlPath, _) ->
+			ReplayHeader.running(seed, readExampleXml(xmlPath), idleBoundSimSeconds)
+		}
+
+	/**
+	 * The replay header of a live LLM run of [context] on the network [xmlPath] with [traffic] (Issue #1575): its
+	 * idle bound comes from the run's declared model profile (Issue #1587) and carries the traffic's longest planned
+	 * dwell (Issue #1590).
+	 */
+	private fun runningReplayHeaderOf(
+		context: DefaultSimulationContext,
+		traffic: LoopTraffic,
+		xmlPath: String
+	): ReplayHeader =
+		ReplayHeader.running(
+			traffic.seed,
+			readExampleXml(xmlPath),
+			effectiveIdleBoundSimSeconds(
+				context.scope.get<DispatcherModelProfile>(),
+				traffic.longestPlannedDwellSeconds
+			)
+		)
+
+	/**
+	 * A replay of [recording], a run of the LLM example [example] (Issue #1482): the example's network and traffic,
+	 * wired as the LLM arm is, but with no dispatcher thread and no routing thread. At every control step the
+	 * [RoutedReplayFeeder] posts the recorded batches of that tick before the applier drains. The caller checks the
+	 * header first ([runningReplayHeaderOf]).
+	 *
+	 * @throws ContextCreationException when [example] is not an LLM example
+	 */
+	internal fun replayContext(
+		factory: SimulationContextFactory,
+		example: String,
+		recording: CommandStreamRecording
+	): SimulationContext {
+		val (xmlPath, traffic) =
+			replayTargetOf(example, recording.header.seed)
+				?: throw ContextCreationException("Replay needs a run of an LLM example; the run JSON names '$example'")
+		return withExampleContext(factory, xmlPath) {
+			val loop =
+				ShuntingLoop(
+					this,
+					recording.requestedEndTime.toLong(),
+					maxConcurrentTrains = traffic.maxConcurrentTrains,
+					seed = traffic.generatorSeed,
+					maxTrains = traffic.maxTrains,
+					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+					plannedArrivals = traffic.plannedArrivals
+				)
+			installTrainPlan(traffic, loop)
+			wireDispatcherAgent(
+				this,
+				loop,
+				NoOpSimulationController,
+				stream = StreamSetup(recording.header, recording.requestedEndTime, replay = recording)
+			)
+			setMainProcess(loop)
+		}
+	}
+
+	/**
+	 * The off-thread command path of the LLM arm on [loop] (Issue #1481): the context's scoped [RoutingHandOff],
+	 * which the actuator tools post to, a routing thread that translates against the loop's latest published
+	 * snapshot, and the low-level queue the applier drains. Declared in scope so wiring tests can reach it.
+	 *
+	 * [routeTable] is the table built at wiring ([armRouteTableOf], Issue #1588); the LLM arm's V1 commands do not
+	 * read it, the V2 commands of #1588 PR 2 do.
+	 */
+	private fun routedPipelineOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		routeTable: RouteTable
+	): RoutedPipeline =
+		RoutedPipeline(
+			snapshotSource = loop::latestDispatchLoopSnapshot,
+			routeTable = routeTable,
+			handOff = context.scope.get<RoutingHandOff>(),
+			// Issue #1619 (ruling F1): the routing thread reads the mode once per parent and holds a SEMI_AUTO row.
+			semiAutoRows = context.scope.getOrNull<SemiAutoRowHolder>(),
+			modeState = context.scope.getOrNull<DispatcherModeState>()
+		).also {
+			// Issue #1481: a run's routing state is closed at its RunEnded, before a second run can begin.
+			it.closeRunsAtRunEnd(context)
+			context.scope.publish(it)
+		}
+
+	/**
+	 * Evict the duplicate-suppression guard's entries for a train once any of its blocks releases — see
+	 * DispatchDecisionApplier.evictReservationsFor for why this must not stay permanent (bidirectional trains
+	 * can legitimately re-reserve a hop). Extracted from [wireDispatcherAgent] unchanged (Issue #1485).
+	 */
+	private fun evictReservationsOnRelease(
+		context: DefaultSimulationContext,
+		applier: DispatchDecisionApplier
+	) {
+		context.getRoutingServices().getPathReservationService().addBlockOccupancyListener(
+			object : BlockOccupancyListener {
+				override fun onBlockOccupancyChanged(event: BlockOccupancyEvent) {
+					if (event.type == BlockOccupancyEventType.BLOCK_RELEASED) {
+						event.trainId?.let(applier::evictReservationsFor)
+					}
+				}
+			}
+		)
+	}
+
+	/**
+	 * [step] wrapped in the run watchdog's idle-work trigger when [watchdog] is armed (Issue #1485), else [step]
+	 * itself. The trigger checks after the whole step, with [loop]'s actionable work and [modeState]'s mode.
+	 */
+	private fun withIdleWork(
+		step: ControlStepListener,
+		watchdog: IdleWorkWatchdog?,
+		loop: ShuntingLoop,
+		context: DefaultSimulationContext,
+		modeState: DispatcherModeState?
+	): ControlStepListener =
+		watchdog?.let { IdleWorkWatchdogStep(step, loop::hasActionableWork, context, it, modeState) } ?: step
+
+	/**
+	 * The idle clock of the run watchdog's idle-work trigger for an LLM example's [context] (Issue #1485, ruling
+	 * R8): armed where a model dispatches -- [wireDispatcherAgent] with a planner override -- and never on a
+	 * rule-based control arm. A live run's bound is [effectiveIdleBoundSimSeconds] of its declared model profile
+	 * (Issue #1587) and of the traffic's longest planned dwell (Issue #1590), the one the run's replay header records
+	 * (Issue #1575); a replay takes the bound its recording carries: a `-D` or profile bound is ignored on replay
+	 * (ruling F3). Without a [stream], the profile's bound alone.
+	 */
+	private fun idleWorkWatchdogOf(
+		context: DefaultSimulationContext,
+		stream: StreamSetup?
+	): IdleWorkWatchdog =
+		IdleWorkWatchdog(
+			stream?.header?.idleBoundSimSeconds
+				?: effectiveIdleBoundSimSeconds(context.scope.get<DispatcherModelProfile>())
+		)
 
 	/**
 	 * Train specs shared by the console and GUI multi-train examples:
@@ -1260,4 +1754,6 @@ private fun recordShownCapacity(
 ) {
 	context.getMetricsServices().getMetricsCollectionService().recordCapacity(loop.stationCapacity, loop.topologyCapacity)
 	context.scope.get<DispatcherObservationProjector>().capacity = loop.stationCapacity
+	// Issue #1616: every agent-stack arm (control arm, LLM arm, its scripted twins and a replay) records the R40 count.
+	wireConflictOverlapCount(context)
 }

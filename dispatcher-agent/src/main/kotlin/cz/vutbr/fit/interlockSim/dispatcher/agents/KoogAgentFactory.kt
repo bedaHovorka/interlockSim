@@ -9,21 +9,25 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
+import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
-import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelPrewarmer
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.Station
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -37,9 +41,9 @@ import kotlinx.coroutines.coroutineScope
  * ## Tool surface
  *
  * [createAgent] builds a [SinkHolder] initialized with a queue-posting wrapper that converts
- * every [DispatchAction] emitted by the four actuator tools into a [cz.vutbr.fit.interlockSim.sim.DispatchDecision]
- * and posts it to the [commandQueue]. The agent receives exactly four tools from
- * [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
+ * every [DispatchAction] emitted by the four actuator tools into a [cz.vutbr.fit.interlockSim.command.HighLevelCommand]
+ * and posts it to [emissionPoster] (the routing hand-off on the LLM arm, Issue #1481). The agent receives exactly
+ * four tools from [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
  * No perception tools and no dispatch-loop sensor tools are bundled in for the LLM; they are
  * assembled separately for other uses if needed.
  *
@@ -49,15 +53,12 @@ import kotlinx.coroutines.coroutineScope
  * @property perceptionPort Live sensor port for network perception (scoped per context). Passed
  *   through unchanged to the actuator tools so they can pre-validate train ids in-turn; static
  *   topology itself is read from the [DefaultSimulationContext] argument, not through this port.
- * @property commandQueue Command queue for fire-and-forget actuator commands (scoped per
- *   context). Receives converted [cz.vutbr.fit.interlockSim.sim.DispatchDecision]s from
- *   the [sinkHolder] queue-posting wrapper.
  * @property dispatchLoopSensorPort Dispatch-loop sensor port for this context. Retained for
  *   topology reads and future use; dispatch-loop sensor tools (`queued_trains`/`block_inputs`)
  *   are NOT added to the LLM's tool surface.
  * @property sinkHolder Per-context shared [SinkHolder] for the four actuator tools. Holds the
- *   queue-posting wrapper installed here so every actuator tool's `emit` posts its converted
- *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] to [commandQueue]; the same instance is
+ *   posting wrapper installed here so every actuator tool's `emit` posts its converted
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand] to [emissionPoster]; the same instance is
  *   read by [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] to detect via
  *   the per-cycle emission counter whether the LLM acted via tools (and therefore the
  *   rule-based fallback must not double-dispatch).
@@ -67,14 +68,22 @@ class KoogAgentFactory(
 	private val ollamaConfig: OllamaExecutorConfig,
 	private val agentService: AgentService,
 	private val perceptionPort: NetworkPerceptionPort,
-	private val commandQueue: ActuatorCommandQueue,
 	private val dispatchLoopSensorPort: DispatchLoopSensorPort,
 	private val sinkHolder: SinkHolder,
 	/**
+	 * Where the posting wrapper puts the actuator tools' decisions (Issue #1481). The LLM arm passes the
+	 * high-level hand-off ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]), which collects the
+	 * cycle's emissions and hands them to the routing thread with the cycle's returned batch. A factory built
+	 * outside a run gets a [DirectDecisionHandOff] of its own, which nothing drains (Issue #1620: before, the
+	 * context's never-drained command queue); it is no routing hand-off, so [checkWiring] still refuses a V2 factory
+	 * built without one.
+	 */
+	private val emissionPoster: DecisionPoster = DirectDecisionHandOff(),
+	/**
 	 * Optional per-run recorder receiving every coded in-turn tool rejection.
 	 *
-	 * The live path rejects arguments at the tool boundary and nowhere else — `ActionValidator`
-	 * is reached only from the test-only `DispatchTickLoop` — so without this the per-run JSON's
+	 * The live path rejects arguments at the tool boundary and nowhere else — the tools' pre-checks
+	 * are the only validator stage of an LLM run — so without this the per-run JSON's
 	 * `rejectionsByCode` would be structurally always empty.
 	 *
 	 * Resolved **lazily, per rejection** rather than captured at construction. `ExampleRegistry`
@@ -132,8 +141,69 @@ class KoogAgentFactory(
 	 * logged at ERROR level. The correct wiring computes it — the
 	 * [cz.vutbr.fit.interlockSim.dispatcher.di.dispatcherAgentModule] KoogAgentFactory binding.
 	 */
-	internal val preparedEntryJourney: PreparedEntryJourney? = null
+	internal val preparedEntryJourney: PreparedEntryJourney? = null,
+	/**
+	 * The V2 tools' pre-check inputs (Issue #1588): the route table built at wiring and the published snapshot,
+	 * declared by the wiring layer after this factory is resolved, so read lazily, like [stationCapacityProvider].
+	 * Read only for a [ToolSurface.V2] variant; such a factory without them fails [checkWiring], which the wiring
+	 * layer calls before the run starts (the lazy [createAgent] would only give silent cycles).
+	 */
+	private val v2InputsProvider: () -> V2ToolInputs? = { null },
+	/**
+	 * The model profile's calibration factor of the prompt budget (`promptTokenFactor`, Issue #1637): the static
+	 * parts are measured with it at [createAgent], and the agent cuts its dynamic parts with it.
+	 */
+	private val promptTokenFactor: Double = 1.0,
+	/**
+	 * The model profile's warning lead time in simulated seconds (`warningLeadTimeSimSeconds`, Issue #1249), handed
+	 * to the agent for its V2 YOUR ROUTES block; `null` flags no route. The Koin binding reads it through
+	 * [YourRoutesSources.warningLeadOf].
+	 */
+	private val routeWarningLeadSimSeconds: Double? = null,
+	/**
+	 * The orphan sweeper's deadline per owner (`OrphanReservationSweeper.deadlineOf`, Issue #1249 ruling D3): YOUR
+	 * ROUTES shows the earlier of it and the kernel's. Published after this factory is resolved, so read lazily at
+	 * [createAgent], like [stationCapacityProvider]; `null` (no sweeper) shows the kernel deadline alone. The Koin
+	 * binding reads it through [YourRoutesSources.deadlineSourceOf].
+	 */
+	private val routeDeadlineSourceProvider: () -> ((String) -> Double?)? = { null },
+	/**
+	 * The context's correlation-cycle clock (Issue #1620): the cycle a coded tool rejection is stamped with (see
+	 * [recordRejection]). The Koin binding passes the context's [CorrelationCycleCounter], the one
+	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] advances; a factory built outside a run gets
+	 * its own, which stays at 0.
+	 */
+	private val correlationCycles: CorrelationCycleCounter = CorrelationCycleCounter()
 ) {
+	/** The V2 tools' inputs; [checkWiring] has failed the run start before a V2 factory gets here without them. */
+	private fun v2Inputs(): V2ToolInputs =
+		checkNotNull(v2InputsProvider()) {
+			"A ${ToolSurface.V2} prompt variant needs the route table built at wiring (V2ToolInputs); none was declared"
+		}
+
+	/**
+	 * Fails at wiring, before the run starts, when this factory's arm is mis-wired ([checkAgentWiring]): a
+	 * [ToolSurface.V2] variant without the published [V2ToolInputs] or without a [RoutingHandOff] as its emission
+	 * poster (Issue #1588). The wiring layer calls it after it has published the V2 inputs; [createAgent] runs
+	 * lazily on the first cycle, where a failure would only become a silent cycle.
+	 *
+	 * @throws IllegalStateException when the arm is mis-wired
+	 */
+	fun checkWiring() = checkAgentWiring(promptVariant.toolSurface, v2InputsProvider(), emissionPoster)
+
+	/**
+	 * [checkWiring] plus the prompt budget (Issue #1637): a static prompt part of this factory on [context] over its
+	 * budget ([PromptBudget.requireStaticPartsFit]) fails here, at wiring, before the run starts; [createAgent]
+	 * would only turn it into a silent cycle on every cycle. The wiring layer calls this one.
+	 *
+	 * @throws IllegalStateException when the arm is mis-wired or a static part is over its budget
+	 */
+	fun checkWiring(context: DefaultSimulationContext) {
+		checkWiring()
+		val assembly = assemble(context)
+		assembly.promptBudget.requireStaticPartsFit(assembly.staticParts)
+	}
+
 	companion object {
 		private val logger = KotlinLogging.logger {}
 
@@ -168,7 +238,7 @@ class KoogAgentFactory(
 		 *
 		 * ## Queued trains carry no destination clause in any variant
 		 *
-		 * [KoogDispatchAgentImpl.renderQueuedTrainLine] deliberately renders a queued train as
+		 * [CycleMessageRenderer.renderQueuedTrainLine] deliberately renders a queued train as
 		 * approve-only, naming no topology endpoint at all — no admission step below may imply
 		 * otherwise, so none of them mentions a queued train's exit.
 		 */
@@ -181,6 +251,7 @@ class KoogAgentFactory(
 				PromptVariant.BASELINE -> buildBaselineSystemPrompt(maxActions, stationCapacity)
 				PromptVariant.REVISED, PromptVariant.REVISED_STRUCTURAL ->
 					buildRevisedSystemPrompt(maxActions, stationCapacity)
+				PromptVariant.V2 -> V2SystemPrompt.build(maxActions, stationCapacity)
 			}
 
 		/**
@@ -192,7 +263,7 @@ class KoogAgentFactory(
 		 */
 		internal fun workedExampleSourceOf(variant: PromptVariant): WorkedExampleSource =
 			when (variant) {
-				PromptVariant.BASELINE, PromptVariant.REVISED -> WorkedExampleSource.ALPHABETICAL
+				PromptVariant.BASELINE, PromptVariant.REVISED, PromptVariant.V2 -> WorkedExampleSource.ALPHABETICAL
 				PromptVariant.REVISED_STRUCTURAL -> WorkedExampleSource.STRUCTURAL
 			}
 
@@ -381,7 +452,7 @@ class KoogAgentFactory(
 		 *   measurement ever asked for and that names no action the model can take.
 		 * - **"You have no tool for querying state"** is gone. The four-tool inventory two lines
 		 *   above already says which tools exist, and
-		 *   [KoogDispatchAgentImpl.buildUserPrompt] asserts every cycle that its two train lists are
+		 *   [CycleMessageRenderer.render] asserts every cycle that its two train lists are
 		 *   "the complete set of trains you may name this cycle". The property this sentence guarded
 		 *   is therefore still stated twice; only this third statement of it is gone.
 		 * - **"no_op is a correct and frequent answer…"** is gone *as a separate closing line*. The
@@ -536,11 +607,11 @@ class KoogAgentFactory(
 	/**
 	 * Create a Koog dispatch agent for the given simulation context.
 	 *
-	 * Assembles the four-tool actuator surface using a [SinkHolder] backed by a queue-posting
+	 * Assembles the four-tool actuator surface using a [SinkHolder] backed by a posting
 	 * wrapper. The wrapper converts each emitted [DispatchAction] to a
-	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision] via [DispatchTickLoop.toDispatchDecisions]
-	 * and posts it to [commandQueue] (fire-and-forget; applied on the kDisco thread by
-	 * [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]).
+	 * [cz.vutbr.fit.interlockSim.command.HighLevelCommand] and posts it to [emissionPoster]
+	 * (fire-and-forget; on the LLM arm the routing hand-off, whose batch the routing thread translates and the
+	 * applier carries out on the kDisco thread).
 	 *
 	 * Model warm-up ([OllamaModelPrewarmer.warmUp]) runs concurrently with the topology/prompt/tool
 	 * assembly below rather than before it: the two are independent (warm-up is network I/O against
@@ -567,6 +638,8 @@ class KoogAgentFactory(
 	 */
 	suspend fun createAgent(context: DefaultSimulationContext): KoogDispatchAgent =
 		coroutineScope {
+			// A factory built outside the wiring layer is checked here too, so a V2 command is never dropped.
+			checkWiring()
 			// Preload the model before the dispatch timeout window; started here, awaited below.
 			// Dispatchers.IO ensures this actually starts now (not merely queued) even when the
 			// caller is on a single-threaded runBlocking dispatcher — see KDoc above.
@@ -578,72 +651,57 @@ class KoogAgentFactory(
 					"(SP2c.6 SinkHolder 4-tool surface)"
 			}
 
-			// Static topology never changes during a run — read once at agent construction.
-			// The InOut/Signal names double as the valid-endpoint set request_route validates against.
-			// BASELINE and REVISED make no routing call here. REVISED_STRUCTURAL renders the journey
-			// prepared before the run (Issue #1301): this runs on the dispatcher thread while the
-			// simulation runs, and the reservation target query must not (see PreparedEntryJourney).
-			val examples = workedExampleSourceOf(promptVariant)
-			val topology = describeTopology(context, examples)
-			val validEndpointNames: Set<String> = (topology.inOuts + topology.signals.map { it.name }).toSet()
-			// The station's own admission cap, stated in the system prompt and in every cycle message.
-			val stationCapacity = stationCapacityOf(context, stationCapacityProvider()?.value)
+			val assembly = assemble(context)
 
-			// Install the queue-posting wrapper on the per-context SinkHolder. Every DispatchAction
-			// emitted by an actuator tool is converted to a DispatchDecision and posted to
-			// commandQueue (fire-and-forget). The SinkHolder is shared by all four tools and with
+			// Install the posting wrapper on the per-context SinkHolder. Every DispatchAction
+			// emitted by an actuator tool is converted to a HighLevelCommand and posted to
+			// emissionPoster (fire-and-forget). The SinkHolder is shared by all four tools and with
 			// KoogAgentPlanAdapter, which reads its per-cycle emission counter.
+			// Issue #1588: a V2 tool's command goes to the hand-off as it is, with author LLM. A V2 factory has a
+			// RoutingHandOff ([checkWiring], called at wiring and again at the start of this function).
+			val commandPoster = emissionPoster as? RoutingHandOff
+			val v2CommandPoster = commandPoster?.takeIf { promptVariant.toolSurface == ToolSurface.V2 }
 			sinkHolder.current =
 				EmittedActionSink { action ->
-					val decisions: List<DispatchDecision> =
+					val decisions: List<HighLevelCommand> =
 						when (action) {
 							is DispatchAction.ApproveTrain ->
-								listOf(DispatchDecision.ApproveTrain(trainId = action.trainId))
+								listOf(HighLevelCommand.ApproveTrain(train = action.trainId))
 							is DispatchAction.RequestRoute ->
 								listOf(
-									DispatchDecision.RequestRoute(
-										trainName = action.trainId,
-										fromEndpointName = action.fromEndpointName,
-										toEndpointName = action.toEndpointName
+									HighLevelCommand.RequestRoute(
+										train = action.trainId,
+										fromName = action.fromEndpointName,
+										toName = action.toEndpointName
 									)
 								)
 							is DispatchAction.CancelRoute ->
-								listOf(DispatchDecision.ReleaseRoute(trainName = action.trainId))
+								listOf(HighLevelCommand.CancelTrainRoutes(train = action.trainId))
 							is DispatchAction.NoOp -> emptyList()
 						}
-					commandQueue.postAll(decisions)
+					// Issue #1477: every command an actuator tool emits is the LLM's (a scripted
+					// test planner calling the tools is LLM too; the run's command source tells
+					// the two apart).
+					// Issue #1630: V2's approve_train reuses this tool; its decision goes over with the V2 call beside
+					// it, so an operator reject names the call. A V1 decision goes over as before (V1 text unchanged).
+					if (v2CommandPoster != null) {
+						v2CommandPoster.postV2Decisions(decisions, ActionAuthor.LLM, CommandOutcomeText::v2CallOf)
+					} else {
+						emissionPoster.postAll(decisions, ActionAuthor.LLM)
+					}
 				}
+			// A refused post (the run has ended) reaches the tool, which then reports the command as not carried out.
+			sinkHolder.commandSink = { command ->
+				commandPoster?.postCommands(listOf(command), ActionAuthor.LLM) ?: false
+			}
+			// Issue #1639 review: an emergency a V2 tool posts carries its cycle's id and O from the same hand-off.
+			sinkHolder.emergencyCycleSource = { commandPoster?.claimEmergencyCycle() }
+			sinkHolder.runEnded = { commandPoster?.isRunEnded ?: false }
 
-			// Assemble the four-tool actuator surface for this context. Both ports are passed through so
-			// the actuator tools can pre-validate train ids in-turn: perceptionPort supplies the active
-			// trains, dispatchLoopSensorPort the queued ones. Both are existing internal ports —
-			// reusing them adds no LLM-facing query tool, and ActuatorToolSurface.assertExactly below
-			// still holds the surface at four.
-			val tools =
-				toolRegistry.assembleAllTools(
-					validEndpointNames,
-					sinkHolder,
-					perceptionPort,
-					dispatchLoopSensorPort,
-					topology.blocks.map { it.name }.toSet(),
-					topology.inOuts.toSet()
-				)
-			// Assert the surface on the REAL tools, before decoration — the decorator is transparent
-			// (it forwards name/description/parameters) but asserting first keeps the four-tool contract
-			// checked against what the registry actually built.
-			ActuatorToolSurface.assertExactly(tools)
-			val instrumentedTools = tools.map { tool -> RejectionRecordingTool(tool, ::recordRejection) }
+			val instrumentedTools = assembly.tools.map { tool -> RejectionRecordingTool(tool, ::recordRejection) }
 
-			// Serialize static topology into the system prompt once.
-			val topologyPrompt = StationTopologySerializer.toPromptText(topology, examples)
-			// Budget is read from this factory's own sinkHolder, not a hardcoded literal — see
-			// buildSystemPrompt's KDoc for why that is safe. The topology half is variant-independent
-			// on purpose (#834 AC: StationTopologySerializer is untouched by the prompt rebuild) except
-			// for its one named parameter, the worked-example source (Issue #1301): BASELINE and
-			// REVISED render the alphabetical examples byte for byte, REVISED_STRUCTURAL the station's
-			// own journey with REVISED's instruction half.
-			val systemPrompt =
-				"${buildSystemPrompt(sinkHolder.maxActionsPerTick, promptVariant, stationCapacity)}\n\n$topologyPrompt"
+			// Issue #1637: checked at wiring too ([checkWiring]); a factory built outside the wiring fails here.
+			assembly.promptBudget.requireStaticPartsFit(assembly.staticParts)
 
 			// Join the warm-up before building the agent: this is the documented synchronization
 			// point — both warm-up (network I/O) and the local assembly above are finished before
@@ -656,15 +714,112 @@ class KoogAgentFactory(
 				agentService.createDispatchAgent(
 					modelName = ollamaConfig.modelName,
 					tools = instrumentedTools,
-					systemPrompt = systemPrompt,
+					systemPrompt = assembly.systemPrompt,
 					cycleHistory = cycleHistory,
 					outcomeFeed = outcomeFeed,
-					stationCapacity = stationCapacity
+					stationCapacity = assembly.stationCapacity,
+					messageParts =
+						CycleMessageParts(
+							assembly.promptBudget,
+							YourRoutesBlock(routeWarningLeadSimSeconds, routeDeadlineSourceProvider() ?: { null }),
+							if (assembly.promptBudget.surface == ToolSurface.V2) v2Inputs() else null
+						)
 				)
 
 			logger.debug { "KoogAgentFactory: created agent with ${instrumentedTools.size} tools (SP2c.6 4-tool surface)" }
 			agent
 		}
+
+	/**
+	 * The parts of this factory's agent that [context] fixes before the run (Issue #1637): the topology, the
+	 * station's cap, the tools, the system prompt and its static parts. Built by [createAgent] and by
+	 * [staticPartsOf]; it builds nothing that outlives the call.
+	 */
+	private fun assemble(context: DefaultSimulationContext): AgentAssembly {
+		// Static topology never changes during a run — read once at agent construction.
+		// The InOut/Signal names double as the valid-endpoint set request_route validates against.
+		// BASELINE and REVISED make no routing call here. REVISED_STRUCTURAL renders the journey
+		// prepared before the run (Issue #1301): this runs on the dispatcher thread while the
+		// simulation runs, and the reservation target query must not (see PreparedEntryJourney).
+		val examples = workedExampleSourceOf(promptVariant)
+		val topology = describeTopology(context, examples)
+		val validEndpointNames: Set<String> = (topology.inOuts + topology.signals.map { it.name }).toSet()
+		// The station's own admission cap, stated in the system prompt and in every cycle message.
+		val stationCapacity = stationCapacityOf(context, stationCapacityProvider()?.value)
+		// Assemble the four-tool actuator surface for this context. Both ports are passed through so
+		// the actuator tools can pre-validate train ids in-turn: perceptionPort supplies the active
+		// trains, dispatchLoopSensorPort the queued ones. Both are existing internal ports —
+		// reusing them adds no LLM-facing query tool, and ActuatorToolSurface.assertExactly below
+		// still holds the surface at four.
+		val surface = promptVariant.toolSurface
+		val tools =
+			when (surface) {
+				ToolSurface.V1 ->
+					toolRegistry.assembleAllTools(
+						validEndpointNames,
+						sinkHolder,
+						perceptionPort,
+						dispatchLoopSensorPort,
+						topology.blocks.map { it.name }.toSet(),
+						topology.inOuts.toSet()
+					)
+				ToolSurface.V2 -> toolRegistry.assembleV2Tools(v2Inputs(), sinkHolder, perceptionPort, dispatchLoopSensorPort)
+			}
+		// Assert the surface on the REAL tools, before decoration — the decorator is transparent
+		// (it forwards name/description/parameters) but asserting first keeps the surface's contract
+		// checked against what the registry actually built (Issue #1588: assertExactly(tools, version)).
+		ToolSurface.assertExactly(tools, surface)
+		val promptBudget = PromptBudget(surface, promptTokenFactor)
+		// Serialize static topology into the system prompt once.
+		val topologyPrompt =
+			when (surface) {
+				ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples, promptBudget)
+				ToolSurface.V2 ->
+					V2SystemPrompt.topologyText(topology, V2SystemPrompt.stationTrackNames(v2Inputs().routeTable))
+			}
+		val workedExamples =
+			when (surface) {
+				ToolSurface.V1 -> StationTopologySerializer.workedExamplesText(topology, examples)
+				ToolSurface.V2 -> ""
+			}
+		// Budget is read from this factory's own sinkHolder, not a hardcoded literal — see
+		// buildSystemPrompt's KDoc for why that is safe. The topology half is variant-independent
+		// on purpose (#834 AC: StationTopologySerializer is untouched by the prompt rebuild) except
+		// for its one named parameter, the worked-example source (Issue #1301): BASELINE and
+		// REVISED render the alphabetical examples byte for byte, REVISED_STRUCTURAL the station's
+		// own journey with REVISED's instruction half.
+		val procedure = buildSystemPrompt(sinkHolder.maxActionsPerTick, promptVariant, stationCapacity)
+		val systemPrompt = "$procedure\n\n$topologyPrompt"
+		// Issue #1633: the V1 route lines are their own static part (ROUTES); the closing line of a cut route block
+		// stays in STATION_TOPOLOGY. V2 renders no route block.
+		val routeLines =
+			when (surface) {
+				ToolSurface.V1 ->
+					topology.routes.takeIf { it.isNotEmpty() }?.let { StationTopologySerializer.routeSection(it, promptBudget) }
+				ToolSurface.V2 -> null
+			}
+		val topologyWithoutExamples = topologyPrompt.removeSuffix(workedExamples)
+		val staticParts =
+			mapOf(
+				PromptPart.PROCEDURE to procedure,
+				PromptPart.STATION_TOPOLOGY to
+					(
+						routeLines?.let {
+							topologyWithoutExamples.removeSuffix(it.lines + it.closing) + it.closing
+						} ?: topologyWithoutExamples
+					),
+				PromptPart.ROUTES to (routeLines?.lines ?: ""),
+				PromptPart.WORKED_EXAMPLES to workedExamples,
+				PromptPart.TOOL_SCHEMAS to ToolSchemaText.of(tools)
+			)
+		return AgentAssembly(stationCapacity, tools, systemPrompt, promptBudget, staticParts)
+	}
+
+	/**
+	 * The static prompt parts this factory wires on [context] (Issue #1637), as [createAgent] would: the procedure,
+	 * the STATION TOPOLOGY, the worked examples and the tool schemas. A pure function of the factory and [context].
+	 */
+	internal fun staticPartsOf(context: DefaultSimulationContext): Map<PromptPart, String> = assemble(context).staticParts
 
 	/**
 	 * The static topology for [examples] (Issue #1301): the structural journey comes from
@@ -699,28 +854,38 @@ class KoogAgentFactory(
 	 * Phase is [ActionPhase.REJECTED_BY_VALIDATOR] — the action never reached the applier, so it is
 	 * a validator-stage rejection in every sense the snapshot distinguishes.
 	 *
-	 * `tickIndex` is `0`, deliberately **not** `-1`: the recorder treats `-1` as "the correlation
-	 * map had no entry" and counts it in `unattributedApplies`, which is a statement about applied
-	 * actions. A rejected call was never applied and never correlated, so borrowing that sentinel
-	 * would corrupt an unrelated metric.
+	 * `tickIndex` is the dispatch cycle the rejection happened in: the current cycle of [correlationCycles], the
+	 * cycle the routing hand-off stamps on the decisions handed over now (Issue #1620), so the run JSON's
+	 * `denials[]` orders a rejection between the commit refusals of the cycles around it and counts
+	 * `repeat` across both stages correctly (Issue #1464, review I1). It is `0` only before the first
+	 * cycle or outside a run (tests, tooling), never `-1`: the recorder treats `-1` as "the
+	 * correlation map had no entry" and counts it in `unattributedApplies`, which is a statement about
+	 * applied actions. A rejected call was never applied and never correlated, so borrowing that
+	 * sentinel would corrupt an unrelated metric.
 	 */
-	private fun recordRejection(
-		toolName: String,
-		code: RejectionCode
-	) {
+	private fun recordRejection(rejection: RecordedRejection) {
 		runRecorderProvider()?.onActionOutcome(
 			ActionOutcome(
 				phase = ActionPhase.REJECTED_BY_VALIDATOR,
-				rejection = code,
-				applyFailure = null,
+				denial = rejection.denial,
 				authored =
 					AuthoredAction(
 						author = ActionAuthor.LLM,
 						reason = "tool_rejected",
-						decisionKind = toolName,
-						tickIndex = 0L
-					)
+						decisionKind = rejection.toolName,
+						tickIndex = correlationCycles.current()
+					),
+				subject = rejection.subject
 			)
 		)
 	}
 }
+
+/** What [KoogAgentFactory.assemble] fixed before the run (Issue #1637). */
+private class AgentAssembly(
+	val stationCapacity: Int,
+	val tools: List<DomainTool>,
+	val systemPrompt: String,
+	val promptBudget: PromptBudget,
+	val staticParts: Map<PromptPart, String>
+)

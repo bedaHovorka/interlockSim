@@ -9,15 +9,15 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Monotonic, opaque identifier issued at queue-post time for every [DispatchDecision]
- * that flows through [ActuatorCommandQueue.postAll].
+ * Monotonic, opaque identifier issued at queue-post time for every [HighLevelCommand]
+ * that is registered here ([register]; a rule-based arm's [DirectDecisionHandOff] posts register them).
  *
  * The value is an ever-increasing [Long] per [CommandCorrelationMap] instance (one per
  * simulation context). Inline so it carries no heap allocation overhead on the
@@ -31,13 +31,13 @@ value class CommandId(
 )
 
 /**
- * Identity-keyed side map that correlates a [DispatchDecision] instance (posted by the
+ * Identity-keyed side map that correlates a [HighLevelCommand] instance (posted by the
  * driver thread) with the [CommandId] and tick index assigned at post time, so the sim
  * thread can attribute the applied outcome back to the originating agent cycle.
  *
  * ## Why identity, not `equals`
  *
- * [DispatchDecision] subtypes are Kotlin data classes. Two equal-valued instances posted
+ * [HighLevelCommand] subtypes are Kotlin data classes. Two equal-valued instances posted
  * in different ticks would share a `HashMap` entry if keyed by `equals`, causing
  * tick N+1's route request to overwrite tick N's entry and make one of them
  * unattributable. [IdentityHashMap] keys on JVM object reference (`===`), so each
@@ -45,44 +45,47 @@ value class CommandId(
  *
  * ## Threading contract
  *
- * - [register] is called on the **driver thread** from [ActuatorCommandQueue.postAll].
+ * - [register] is called on the **driver thread** from [DirectDecisionHandOff.postAll].
  * - [correlate] is called on the **kDisco simulation thread** from
  *   [DispatchDecisionApplier.onControlStep] before applying each drained decision.
- * - [newCycle] is called on the **driver thread** from
- *   [ActuatorCommandQueue.resetCycleActuatorCount].
+ * - The cycle a registration is stamped with is read from [cycles], the context's correlation-cycle clock, which
+ *   the **driver thread** advances ([CorrelationCycleCounter.advance], called by
+ *   [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter]; Issue #1620).
  *
  * The underlying [IdentityHashMap] is wrapped in [Collections.synchronizedMap] so
  * driver-thread writes are visible to sim-thread reads even in the absence of a
  * happens-before between the two threads stronger than the `ConcurrentLinkedQueue`
- * visibility guarantee of [ActuatorCommandQueue.postAll]/[ActuatorCommandQueue.drain].
+ * visibility guarantee of [DirectDecisionHandOff.postAll]/[DirectDecisionHandOff.drain].
  *
+ * @param cycles the correlation-cycle clock of the context (Issue #1620); a map built alone gets its own
  * @since Issue #840 (SP2c.17 — correlated async outcome channel)
  */
-class CommandCorrelationMap {
+class CommandCorrelationMap(
+	private val cycles: CorrelationCycleCounter = CorrelationCycleCounter()
+) {
 	private val idCounter: AtomicLong = AtomicLong(0L)
-	private val cycleCounter: AtomicLong = AtomicLong(0L)
 	private val _unattributedApplies: AtomicLong = AtomicLong(0L)
 
 	// IdentityHashMap: reference-equality keying prevents equal-valued instances from
 	// colliding. Synchronised for driver-thread register / sim-thread correlate access.
-	private val map: MutableMap<DispatchDecision, CommandAndTick> =
+	private val map: MutableMap<HighLevelCommand, CommandAndTick> =
 		Collections.synchronizedMap(IdentityHashMap())
 
 	/**
 	 * A [CommandId] paired with the [tickIndex] at which the command was queued, plus the
 	 * [author] and [reason] of the decision that produced it (SP2c.20, Issue #843).
 	 *
-	 * [author] and [reason] default to [ActionAuthor.LLM] / `""` for backwards-compatibility
-	 * with callers that do not supply attribution (e.g. the `SinkHolder` queue-posting wrapper
-	 * in [KoogAgentFactory][cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory]).
+	 * [author] has no default (Issue #1477): every registration names who posted the command, so
+	 * an unknown actor is never credited to [ActionAuthor.LLM].
 	 *
-	 * The tick index is the value of the internal [cycleCounter] at registration time.
+	 * The tick index is the current cycle of the map's [CorrelationCycleCounter] at registration time, advanced by
+	 * [CorrelationCycleCounter.advance] via [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter].
 	 */
 	data class CommandAndTick(
 		val id: CommandId,
 		val tickIndex: Long,
-		/** Attribution author for this command. Defaults to [ActionAuthor.LLM]. */
-		val author: ActionAuthor = ActionAuthor.LLM,
+		/** Attribution author for this command; required (Issue #1477). */
+		val author: ActionAuthor,
 		/** Human-readable reason from the decision-maker. Defaults to empty string. */
 		val reason: String = ""
 	)
@@ -97,13 +100,11 @@ class CommandCorrelationMap {
 	val unattributedApplies: Long get() = _unattributedApplies.get()
 
 	/**
-	 * Advances the internal cycle counter so every decision posted in the next LLM
-	 * cycle receives a tick index one higher than the previous cycle's decisions.
-	 *
-	 * Called from [ActuatorCommandQueue.resetCycleActuatorCount] before each LLM cycle.
+	 * Advances the map's [CorrelationCycleCounter] so every decision posted in the next cycle receives a tick
+	 * index one higher than the previous cycle's decisions.
 	 */
 	fun newCycle() {
-		cycleCounter.incrementAndGet()
+		cycles.advance()
 	}
 
 	/**
@@ -111,23 +112,22 @@ class CommandCorrelationMap {
 	 * value. Lets a planner name the cycle it is reporting, so an outcome correlated later can be
 	 * traced back to it (Issue #1365).
 	 */
-	fun currentCycle(): Long = cycleCounter.get()
+	fun currentCycle(): Long = cycles.current()
 
 	/**
 	 * Issues a fresh [CommandId] for each decision in [decisions] and registers the
 	 * pair `(identity → CommandAndTick(id, currentCycleIndex, author, reason))` in the map.
 	 *
-	 * Called on the **driver thread** from [ActuatorCommandQueue.postAll].
+	 * Called on the **driver thread** from [DirectDecisionHandOff.postAll].
 	 *
-	 * [author] and [reason] default to [ActionAuthor.LLM] / `""` for callers that do not
-	 * supply attribution (backwards-compatible with pre-SP2c.20 code).
+	 * [author] is required (Issue #1477); [reason] defaults to `""`.
 	 */
 	fun register(
-		decisions: List<DispatchDecision>,
-		author: ActionAuthor = ActionAuthor.LLM,
+		decisions: List<HighLevelCommand>,
+		author: ActionAuthor,
 		reason: String = ""
 	) {
-		val tick = cycleCounter.get()
+		val tick = cycles.current()
 		for (decision in decisions) {
 			map[decision] = CommandAndTick(CommandId(idCounter.incrementAndGet()), tick, author, reason)
 		}
@@ -143,7 +143,7 @@ class CommandCorrelationMap {
 	 *
 	 * Called on the **kDisco simulation thread** from [DispatchDecisionApplier].
 	 */
-	fun correlate(decision: DispatchDecision): CommandAndTick? {
+	fun correlate(decision: HighLevelCommand): CommandAndTick? {
 		val result = map.remove(decision)
 		if (result == null) {
 			_unattributedApplies.incrementAndGet()

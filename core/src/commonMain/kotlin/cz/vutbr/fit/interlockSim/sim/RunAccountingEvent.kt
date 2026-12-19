@@ -112,6 +112,31 @@ sealed interface RunAccountingEvent {
 	) : RunAccountingEvent
 
 	/**
+	 * A train's entry was refused for a reason that can pass (Issue #1627): a blocked route, a capacity gate or a
+	 * stale origin. A refused entry is a normal retry, not an error: the train waits for a release and is tried
+	 * again. Announced once per wait, at its first refusal; a further refusal of the same wait announces nothing.
+	 *
+	 * @property trainId Name of the refused train.
+	 * @since Issue #1627 (Goal 9B SP10.5)
+	 */
+	data class RefusedEntryWaitStarted(
+		val trainId: String,
+		override val time: Double
+	) : RunAccountingEvent
+
+	/**
+	 * The refused-entry wait of a train ended (Issue #1627): its entry was granted, it left the place it waited
+	 * at, or its loop gave it up. A wait still open when the run ends gets no such event; the run end measures it.
+	 *
+	 * @property trainId Name of the train whose wait ended.
+	 * @since Issue #1627 (Goal 9B SP10.5)
+	 */
+	data class RefusedEntryWaitEnded(
+		val trainId: String,
+		override val time: Double
+	) : RunAccountingEvent
+
+	/**
 	 * The main loop reached its end time and is about to stop the kernel.
 	 *
 	 * @since Issue #1304 (Goal 6 SP6)
@@ -153,6 +178,34 @@ sealed interface RunAccountingEvent {
 		val expandedNodes: Int,
 		override val time: Double
 	) : RunAccountingEvent
+
+	/**
+	 * A train's entry was tried once (Issue #1645): on `ShuntingLoop` one result of the `InOutWorker` entry
+	 * reservation, on `MultiTrainLoop` one attempt of its entry. A capacity refusal of
+	 * `ShuntingLoop.approveQueuedTrain` is not an entry attempt (traffic-simulation-expert ruling, 2026-12-14).
+	 *
+	 * @property trainId Name of the train.
+	 * @since Issue #1645 (Goal 9B SP13.7)
+	 */
+	data class EntryAttempted(
+		val trainId: String,
+		override val time: Double
+	) : RunAccountingEvent
+
+	/**
+	 * A train reached a count bound that stops the run (Issue #1645): one of the `Train` no-path bounds, just
+	 * before its `errorStop`. `MultiTrainLoop`'s attempt cap is announced by [EntryFailed] with
+	 * `ATTEMPTS_EXHAUSTED`, which the run end reads as [RetryCap.MAX_ENTRY_ATTEMPTS].
+	 *
+	 * @property trainId Name of the train.
+	 * @property cap The bound it reached.
+	 * @since Issue #1645 (Goal 9B SP13.7)
+	 */
+	data class RetryCapReached(
+		val trainId: String,
+		val cap: RetryCap,
+		override val time: Double
+	) : RunAccountingEvent
 }
 
 /**
@@ -183,12 +236,16 @@ enum class SweeperReleaseKind {
  * @property wallSeconds Wall-clock seconds the kDisco kernel ran, read from the platform's monotonic
  *   clock by the simulation context around the kernel run (Issue #1306, Goal 6 SP8): the one place
  *   every harness passes through. Context set-up, XML loading and JVM start-up are not included.
+ * @property refusedEntries The trains still waiting at their InOut on a refused entry route when the
+ *   kernel stopped, read by the simulation context from its InOut workers
+ *   ([InOutWorker.refusedEntry], Issue #1457), sorted by train name; empty when none waits.
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEnded(
 	val time: Double,
 	val endTimeReached: Boolean,
-	val wallSeconds: Double
+	val wallSeconds: Double,
+	val refusedEntries: List<RefusedEntry> = emptyList()
 )
 
 /**

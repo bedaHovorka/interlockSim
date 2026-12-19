@@ -18,9 +18,11 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -157,6 +159,31 @@ class DispatcherRunSnapshotTest {
 	}
 
 	/**
+	 * Issue #1112 (schema version 18): the two new end causes and the process failure survive encode→decode,
+	 * and a file without the `processFailure` key decodes with it absent.
+	 */
+	@Test
+	fun `serialization round-trips the process failure and both new end causes - Issue 1112`() {
+		val failure = ProcessFailure("T4", "SimulationException", "Fault injected by the test", 42.5)
+		val failed =
+			snapshotWith().copy(endCause = RunEndCause.PROCESS_FAILED, completedNaturally = false, processFailure = failure)
+		val bound = snapshotWith().copy(endCause = RunEndCause.ENGINE_RETRY_BOUND, completedNaturally = false)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), failed)
+		assertThat(encoded).contains("\"endCause\": \"PROCESS_FAILED\"")
+		assertThat(encoded).contains("\"processName\": \"T4\"")
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded.processFailure).isEqualTo(failure)
+		val decodedBound =
+			json.decodeFromString(
+				DispatcherRunSnapshot.serializer(),
+				json.encodeToString(DispatcherRunSnapshot.serializer(), bound)
+			)
+		assertThat(decodedBound.endCause).isEqualTo(RunEndCause.ENGINE_RETRY_BOUND)
+		assertThat(decodedBound.processFailure).isNull()
+	}
+
+	/**
 	 * Issue #930 (schema version 7). A starved run reached its horizon, so the only thing telling
 	 * the aggregator not to count it is this enum value. If it did not survive encode→decode, the
 	 * run would reload as some other cause and the fix would be silently undone on disk.
@@ -178,8 +205,374 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `current schema version is 13`() {
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_VERSION_WITH_PERFORMANCE_ROW)
+	fun `the current schema version is the one introducing the R40 count`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS)
+		// Issue #1616 (provisional 53): the R40 count follows #1619's operatorRejected.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED + 1)
+		// Issue #1619 (provisional 52): operatorRejected follows #1624's queue depths.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS + 1)
+		// Issue #1624: the queue depths follow #1625's FATAL capture.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS).isEqualTo(51)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE + 1)
+		// Issue #1625: the in-run FATAL capture follows #1618's pacing figures.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING + 1)
+		// Issue #1618: the pacing figures follow #1249's YOUR_ROUTES cut.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES + 1)
+		// Issue #1249: the YOUR_ROUTES key of promptPartCuts follows #1637's prompt budget.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET + 1)
+		// Issue #1637: the prompt tokens and the part cuts follow #1639's renewal cycles.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES + 1)
+		// Issue #1639: the per-cycle renewal figures follow #1588's tool surface.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE + 1)
+		// Issue #1588: the tool surface follows #1586's join time-out.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT + 1)
+		// Issue #1586: the join time-out follows #1585's failure bound.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND + 1)
+		// Issue #1585: the failure bound's end cause follows #1635's SP11 causes.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILURE_BOUND)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES + 1)
+		// Issue #1635: the SP11 causes follow #1413's silent failure causes.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES + 1)
+		// Issue #1413: the silent failure causes follow #1627's refused-entry waits.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS + 1)
+		// Issue #1627: the refused-entry waits follow #1589's route renewals.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS + 1)
+		// Issue #1589: provisional 27, the chain-Y join renumbers it; it lands after #1640's through-route capacity.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY + 1)
+		// Issue #1640: schema 38, right after #1641's traffic identity.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY + 1)
+		// Issue #1641: schema 37, after #1645's retry caps.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRAFFIC_IDENTITY)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS + 1)
+		// Issue #1645: schema 36.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RETRY_CAPS).isEqualTo(36)
+		// Issue #1587: the declared model profile follows #1590's planned stops.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_DECLARED_MODEL_PROFILE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS + 1)
+		// Issue #1590: the planned stops follow #1484's emergency channel.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PLANNED_STOPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL + 1)
+		// Issue #1484: the emergency channel follows #1572's refusals at translation.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRANSLATION_REFUSALS + 1)
+		// Issue #1572: the refusals at translation follow #1482's command stream.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TRANSLATION_REFUSALS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM + 1)
+		// Issue #1482: the command stream follows #1481's stale refusals by author.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_COMMAND_STREAM)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR + 1)
+		// Issue #1481: the stale refusals by author follow #1485's watchdog end causes.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_STALE_REFUSALS_BY_AUTHOR)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES + 1)
+		// Issue #1485: later than #1464's typed denials, which followed #1112's process failure.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_WATCHDOG_END_CAUSES)
+			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS + 1)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TYPED_DENIALS)
+			.isEqualTo(SCHEMA_VERSION_WITH_TYPED_DENIALS)
+		assertThat(SCHEMA_VERSION_WITH_TYPED_DENIALS).isEqualTo(SCHEMA_VERSION_WITH_PROCESS_FAILURE + 1)
+		assertThat(SCHEMA_VERSION_WITH_PROCESS_FAILURE).isEqualTo(SCHEMA_VERSION_WITH_CLEAN_RUN_RULE + 1)
+		assertThat(SCHEMA_VERSION_WITH_CLEAN_RUN_RULE).isEqualTo(SCHEMA_VERSION_WITH_GENERATION_CUT + 1)
+		assertThat(SCHEMA_VERSION_WITH_GENERATION_CUT).isEqualTo(SCHEMA_VERSION_WITH_MODEL_PROFILE + 1)
+		assertThat(SCHEMA_VERSION_WITH_MODEL_PROFILE).isEqualTo(SCHEMA_VERSION_WITH_REFUSED_ENTRIES + 1)
+		assertThat(SCHEMA_VERSION_WITH_REFUSED_ENTRIES).isEqualTo(SCHEMA_VERSION_WITH_PERFORMANCE_ROW + 1)
+	}
+
+	/** Issue #1457 (schema version 14): the refused entries at run end survive the round-trip. */
+	@Test
+	fun `serialization round-trips the refused entries at run end`() {
+		val refused = RefusedEntryOutcome(trainId = "Train #10", inOut = "east_exit_1", kind = "NON_CONTIGUOUS", since = 2.0)
+		val snap = snapshotWith(railwayOutcome = RailwayOutcome(refusedEntriesAtRunEnd = listOf(refused)))
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+
+		assertThat(decoded.railwayOutcome.refusedEntriesAtRunEnd).isEqualTo(listOf(refused))
+	}
+
+	/** Issue #1457: a version 13 file has no refused-entry key; it decodes with the figure absent, not empty. */
+	@Test
+	fun `a railway outcome without the refused entries decodes them as not measured`() {
+		val decoded = json.decodeFromString(RailwayOutcome.serializer(), "{\"trainsExited\": 3}")
+
+		assertThat(decoded.refusedEntriesAtRunEnd).isNull()
+	}
+
+	/** Issue #1342 (schema version 15): the model profile's tag, Modelfile hash and num_predict survive. */
+	@Test
+	fun `serialization round-trips the model profile`() {
+		val profile = ModelProfileRecord(tag = "qwen2.5:7b-capped", modelfileSha256 = "ab".repeat(32), numPredict = 2048)
+		val snap = snapshotWith().copy(modelProfile = profile)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		assertThat(encoded).contains("\"modelfileSha256\": \"${"ab".repeat(32)}\"")
+		assertThat(encoded).contains("\"numPredict\": 2048")
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded.modelProfile).isEqualTo(profile)
+	}
+
+	/**
+	 * Fix round 2 (#1587, reviewer Minor 7): a full record survives the round trip through the writer and the reader
+	 * with every declared value in place — the strip recipe above is not free to lose one.
+	 */
+	@Test
+	fun `serialization round-trips the declared model profile record`() {
+		val profile =
+			ModelProfileRecord(
+				tag = "qwen2.5:7b-capped",
+				modelfileSha256 = "ab".repeat(32),
+				numPredict = 2048,
+				profileId = "qwen25-7b-instruct",
+				think = true,
+				numCtx = 16_384L,
+				toolMode = "INLINED_TOOL_CALLS",
+				maxAgentIterations = 20,
+				expectedP95CycleLatencySeconds = 36.0,
+				idleBoundSimSeconds = 450.0,
+				warningLeadTimeSimSeconds = 45.0,
+				profileMatch = true,
+				profileOverrides = listOf("temperature"),
+				minimumPacedSpeed = 0.1
+			)
+		val snap = snapshotWith().copy(modelProfile = profile)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+
+		assertThat(json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded).modelProfile).isEqualTo(profile)
+	}
+
+	/**
+	 * A version 25 file has a model profile record with the measured part only (Issue #1342 wrote it before Issue
+	 * #1587 declared the values): it loads with the declared keys absent — the measured part kept — the same way a
+	 * file before schema 15 has no record at all. The minus-new-keys recipe of `Schema13RunRecordLoadsTest`.
+	 */
+	@Test
+	fun `a version-25 model profile without the declared keys loads with them absent`() {
+		val measured = ModelProfileRecord(tag = "qwen2.5:7b-capped", modelfileSha256 = "ab".repeat(32), numPredict = 2048)
+		val current =
+			json
+				.parseToJsonElement(
+					json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(modelProfile = measured))
+				).jsonObject
+		val legacyProfile = JsonObject(current.getValue("modelProfile").jsonObject - DECLARED_PROFILE_KEYS)
+		val legacy =
+			JsonObject(
+				current +
+					("schemaVersion" to JsonPrimitive(SCHEMA_VERSION_WITH_PLANNED_STOPS)) +
+					("modelProfile" to legacyProfile)
+			)
+
+		val decoded = json.decodeFromJsonElement(DispatcherRunSnapshot.serializer(), legacy)
+
+		assertThat(decoded.schemaVersion, name = "schema").isEqualTo(SCHEMA_VERSION_WITH_PLANNED_STOPS)
+		assertThat(decoded.modelProfile, name = "the measured part kept").isEqualTo(measured)
+	}
+
+	/**
+	 * A version 48 file has no `minimumPacedSpeed` in its model profile record (Issue #1618 added it with the pacing
+	 * figures): it loads with the value absent and the other declared values kept.
+	 */
+	@Test
+	fun `a version-48 model profile without the minimum paced speed loads with it absent`() {
+		val declared =
+			ModelProfileRecord(
+				tag = "qwen2.5:7b-capped",
+				modelfileSha256 = "ab".repeat(32),
+				numPredict = 2048,
+				profileId = "qwen25-7b-instruct",
+				minimumPacedSpeed = 0.1
+			)
+		val current =
+			json
+				.parseToJsonElement(
+					json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(modelProfile = declared))
+				).jsonObject
+		assertThat(current.getValue("modelProfile").jsonObject.keys, name = "written").contains("minimumPacedSpeed")
+		val legacyProfile = JsonObject(current.getValue("modelProfile").jsonObject - "minimumPacedSpeed")
+		val legacy =
+			JsonObject(
+				current +
+					("schemaVersion" to JsonPrimitive(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)) +
+					("modelProfile" to legacyProfile)
+			)
+
+		val decoded = json.decodeFromJsonElement(DispatcherRunSnapshot.serializer(), legacy)
+
+		assertThat(decoded.modelProfile, name = "the other values kept").isEqualTo(declared.copy(minimumPacedSpeed = null))
+	}
+
+	/**
+	 * Issue #1531: moving the model-profile read off the example constructor changes when the
+	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
+	 * stored shape, with its KDoc history entry. Issue #1616 made the last bump (the R40 count);
+	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
+	 */
+	@Test
+	fun `the run JSON schema stays at the version of the R40 count`() {
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS)
+	}
+
+	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */
+	@Test
+	fun `the Ollama reply stats are present for an LLM arm and absent for a rule-based one`() {
+		fun recorder(arm: DispatcherArm) =
+			DefaultDispatcherRunRecorder(
+				runId = "reply-stats",
+				arm = arm,
+				params =
+					RunParameters(
+						tickPeriodMs = 0L,
+						historyN = 0,
+						temperature = 0.0,
+						maxActionsPerTick = 3,
+						model = "m",
+						seed = null
+					)
+			)
+
+		val llm = recorder(DispatcherArm.LLM_TOOL_CALLING).snapshot().ollamaReplyStats
+
+		assertThat(recorder(DispatcherArm.RULE_BASED).snapshot().ollamaReplyStats).isEqualTo(null)
+		assertThat(llm?.replies).isEqualTo(0L)
+		assertThat(llm?.evalCount).isEqualTo(null)
+		assertThat(llm?.bySilentCycleCause?.keys).isEqualTo(
+			SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).map { it.name }.toSet()
+		)
+	}
+
+	/** Issue #1635 (schema version 42): the Ollama reply stats survive the JSON round trip. */
+	@Test
+	fun `serialization round-trips the Ollama reply stats`() {
+		val stats =
+			OllamaReplyStats(
+				replies = 3L,
+				evalCount = ReplyFigureDistribution(p50 = 12L, p95 = 2048L, max = 2048L),
+				thinkingChars = ReplyFigureDistribution(p50 = 0L, p95 = 40L, max = 40L),
+				contentChars = null,
+				bySilentCycleCause = mapOf(SilentCycleCause.THINKING_TRUNCATED.name to ReplyFigureSums(1L, 2048L, 40L, 0L))
+			)
+		val snapshot = runSnapshot(arm = DispatcherArm.LLM_TOOL_CALLING).copy(ollamaReplyStats = stats)
+		val json = Json { encodeDefaults = true }
+
+		val read = json.decodeFromString(DispatcherRunSnapshot.serializer(), json.encodeToString(snapshot))
+
+		assertThat(read.ollamaReplyStats).isEqualTo(stats)
+	}
+
+	/** Issue #1640 (schema version 38): the capacity per through route survives the JSON round trip. */
+	@Test
+	fun `serialization round-trips the capacity per through route`() {
+		val used = linkedMapOf("N-Lib-2>S-Vrs-3" to ThroughRouteCapacityUseOutcome(1L, 1L))
+		val snap =
+			snapshotWith().copy(railwayOutcome = RailwayOutcome(throughRouteCapacityUsed = used))
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+
+		assertThat(decoded.railwayOutcome.throughRouteCapacityUsed).isEqualTo(used)
+	}
+
+	/** Issue #1641 (schema version 37): the four traffic keys survive the JSON round trip. */
+	@Test
+	fun `serialization round-trips the traffic identity`() {
+		val snap =
+			snapshotWith().copy(
+				trafficSeed = 1L,
+				timetableRevision = 2,
+				timetableLevel = "PEAK",
+				disturbanceRange = "NORMAL"
+			)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+
+		assertThat(decoded.trafficSeed).isEqualTo(1L)
+		assertThat(decoded.timetableRevision).isEqualTo(2)
+		assertThat(decoded.timetableLevel).isEqualTo("PEAK")
+		assertThat(decoded.disturbanceRange).isEqualTo("NORMAL")
+	}
+
+	/** Issue #1641: an older file has no traffic keys and decodes with all four absent. */
+	@Test
+	fun `a snapshot without the traffic keys decodes with them absent`() {
+		val keys = setOf("trafficSeed", "timetableRevision", "timetableLevel", "disturbanceRange")
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(trafficSeed = 4L))
+		val withoutKeys = json.parseToJsonElement(encoded).jsonObject.filterKeys { it !in keys }
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKeys).toString())
+
+		assertThat(decoded.trafficSeed).isNull()
+		assertThat(decoded.timetableRevision).isNull()
+		assertThat(decoded.timetableLevel).isNull()
+		assertThat(decoded.disturbanceRange).isNull()
+	}
+
+	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */
+	@Test
+	fun `serialization round-trips the watchdog end causes`() {
+		listOf(RunEndCause.ENGINE_STALLED, RunEndCause.DISPATCHER_IDLE).forEach { cause ->
+			val snap = snapshotWith().copy(endCause = cause, completedNaturally = false)
+
+			val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+			assertThat(encoded).contains("\"endCause\": \"${cause.name}\"")
+			assertThat(json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded).endCause).isEqualTo(cause)
+		}
+	}
+
+	/** Issue #1342: a version 14 file has no model profile and decodes with it absent. */
+	@Test
+	fun `a snapshot without a model profile key decodes with the profile absent`() {
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith())
+		val withoutKey = json.parseToJsonElement(encoded).jsonObject.filterKeys { it != "modelProfile" }
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKey).toString())
+
+		assertThat(decoded.modelProfile).isNull()
+	}
+
+	/**
+	 * The owner ruling of 2026-11-27 on the review round (Issue #1342): a run records how many of
+	 * its cycles a cut generation hit — the structured trace a run JSON needs once the emission seal
+	 * makes a cut cycle that still acted (an earlier complete reply's command, classified by the
+	 * emissions) look like a clean action tick. A counter, not a verdict.
+	 */
+	@Test
+	fun `serialization round-trips the generation-cut counter`() {
+		val snap = snapshotWith().copy(generationCutCycles = 2L)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		assertThat(encoded).contains("\"generationCutCycles\": 2")
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded.generationCutCycles).isEqualTo(2L)
+	}
+
+	/** A version 15 file has no generation-cut key; it decodes with the counter absent, not zero. */
+	@Test
+	fun `a snapshot without a generation-cut key decodes with the counter absent`() {
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith())
+		val withoutKey = json.parseToJsonElement(encoded).jsonObject.filterKeys { it != "generationCutCycles" }
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKey).toString())
+
+		assertThat(decoded.generationCutCycles).isNull()
 	}
 
 	/** Issue #1302 (schema version 12): the skipped and offered NEXT SECTION counts survive the round-trip. */
@@ -442,6 +835,63 @@ class DispatcherRunSnapshotTest {
 		assertThat(decoded.loggedFatalSimExceptionCount).isNull()
 	}
 
+	// ── Queue depths (Issue #1624) ──
+
+	@Test
+	fun `a snapshot defaults to no queue depths, written as JSON null`() {
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith())
+
+		assertThat(encoded).contains("\"queueDepthHighDistribution\": null")
+		assertThat(encoded).contains("\"queueDepthLowDistribution\": null")
+		assertThat(encoded).contains("\"queueOldestAgeMax\": null")
+	}
+
+	@Test
+	fun `serialization round-trips the queue depths of a routed run`() {
+		val snap =
+			snapshotWith().copy(
+				queueDepthHighDistribution = linkedMapOf("0" to 40L, "2" to 3L),
+				queueDepthLowDistribution = linkedMapOf("0" to 42L, "1" to 1L),
+				queueOldestAgeMax = 2L
+			)
+
+		val decoded =
+			json.decodeFromString(
+				DispatcherRunSnapshot.serializer(),
+				json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+			)
+
+		assertThat(decoded).isEqualTo(snap)
+	}
+
+	// ── In-run FATAL capture (Issue #1625) ──
+
+	@Test
+	fun `a snapshot defaults to no in-run FATAL capture, written as JSON null and never as zero`() {
+		val snap = snapshotWith()
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		assertThat(encoded).contains("\"capturedFatalSimExceptionCount\": null")
+		assertThat(encoded).contains("\"capturedFatalSimExceptionFirstMessage\": null")
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded.capturedFatalSimExceptionCount).isNull()
+	}
+
+	@Test
+	fun `serialization round-trips an in-run FATAL capture next to a different log scan`() {
+		val snap =
+			snapshotWith(loggedFatalSimExceptionCount = 0L).copy(
+				capturedFatalSimExceptionCount = 2L,
+				capturedFatalSimExceptionFirstMessage = "SimulationException[FATAL]: Fault injected at time 5.0"
+			)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		assertThat(encoded).contains("\"capturedFatalSimExceptionCount\": 2")
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded).isEqualTo(snap)
+		assertThat(decoded.loggedFatalSimExceptionCount, name = "log scan").isEqualTo(0L)
+	}
+
 	@Test
 	fun `serialization round-trips a snapshot carrying measured railway outcomes`() {
 		val snap =
@@ -584,8 +1034,40 @@ class DispatcherRunSnapshotTest {
 		/** Issue #1280 split the contentions still open at run end out of the conflict count. */
 		private const val SCHEMA_VERSION_WITH_UNRESOLVED_AT_RUN_END: Int = 10
 
-		/** Issue #1306 added the performance row and the example name. */
+		/** Issue #1476 added the clean-run rule counters (Issue #1306 had added the performance row, 13; #1514 had reached 16). */
+		private const val SCHEMA_VERSION_WITH_CLEAN_RUN_RULE: Int = 17
+		private const val SCHEMA_VERSION_WITH_PROCESS_FAILURE: Int = 18
+		private const val SCHEMA_VERSION_WITH_TYPED_DENIALS: Int = 19
+
+		/** Issue #1306 added the performance row. */
 		private const val SCHEMA_VERSION_WITH_PERFORMANCE_ROW: Int = 13
+
+		/** Issue #1457 added the refused entries at run end. */
+		private const val SCHEMA_VERSION_WITH_REFUSED_ENTRIES: Int = 14
+
+		/** Issue #1342 added the model profile and the THINKING_TRUNCATED cause key. */
+		private const val SCHEMA_VERSION_WITH_MODEL_PROFILE: Int = 15
+
+		/** The owner ruling on #1342's review round added the generation-cut counter. */
+		private const val SCHEMA_VERSION_WITH_GENERATION_CUT: Int = 16
+
+		/** The version the planned stops of #1590 reached, one below the record's declared keys (#1587). */
+		private const val SCHEMA_VERSION_WITH_PLANNED_STOPS: Int = 25
+
+		/** The keys schema 26 (Issue #1587) added to the model profile record; a version 25 record has none of them. */
+		private val DECLARED_PROFILE_KEYS: Set<String> =
+			setOf(
+				"profileId",
+				"think",
+				"numCtx",
+				"toolMode",
+				"maxAgentIterations",
+				"expectedP95CycleLatencySeconds",
+				"idleBoundSimSeconds",
+				"warningLeadTimeSimSeconds",
+				"profileMatch",
+				"profileOverrides"
+			)
 
 		private val json =
 			Json {

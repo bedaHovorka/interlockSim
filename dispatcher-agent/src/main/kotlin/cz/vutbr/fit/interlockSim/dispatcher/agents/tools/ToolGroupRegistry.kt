@@ -11,6 +11,14 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools
 
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.CancelRouteByIdTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.HoldTrainTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.ReleaseHoldTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.RenewRouteTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.RerouteTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.SetRouteTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2NoOpTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -76,4 +84,26 @@ class ToolGroupRegistry {
 			NoOpTool(sinkHolder)
 		)
 	}
+
+	/**
+	 * The eight tools of [cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface.V2] (Issues #1588, #1639):
+	 * `approve_train` (the V1 tool, unchanged), `set_route`, `reroute`, `cancel_route` by route id, `renew_route`,
+	 * `hold_train`, `release_hold` and `no_op` with its V2 text ([V2NoOpTool], `reason?` of at most eight words).
+	 */
+	fun assembleV2Tools(
+		inputs: V2ToolInputs,
+		sinkHolder: SinkHolder,
+		perceptionPort: NetworkPerceptionPort? = null,
+		sensorPort: DispatchLoopSensorPort? = null
+	): List<DomainTool> =
+		listOf(
+			ApproveTrainTool(sinkHolder, sensorPort, perceptionPort),
+			SetRouteTool(sinkHolder, inputs),
+			RerouteTool(sinkHolder, inputs),
+			CancelRouteByIdTool(sinkHolder, inputs),
+			RenewRouteTool(sinkHolder, inputs),
+			HoldTrainTool(sinkHolder, inputs),
+			ReleaseHoldTool(sinkHolder, inputs),
+			V2NoOpTool(sinkHolder)
+		)
 }

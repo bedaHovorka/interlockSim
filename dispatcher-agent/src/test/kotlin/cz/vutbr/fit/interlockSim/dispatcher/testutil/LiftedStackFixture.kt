@@ -11,14 +11,19 @@ package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.DefaultSimulationProcessFactory
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -81,15 +86,20 @@ class LiftedStackFixture(
 	 * time, so registering them earlier in the test is the correct and only ordering that
 	 * makes them live for the whole run.
 	 *
+	 * @param correlationMap Registers every posted decision with its author, as the production wiring
+	 *   does; `null` (the default) keeps the pre-existing gates' unattributed queue.
+	 * @param actionOutcomeSink Receives the applier's per-action outcomes (author, phase); `null` by default.
 	 * @param plannerFactory Builds the [DispatcherPlanner] this run drives, given the shared
-	 *   [ActuatorCommandQueue]. Defaults to the [RuleBasedPlanAdapter] both pre-existing gates
+	 *   [DirectDecisionHandOff]. Defaults to the [RuleBasedPlanAdapter] both pre-existing gates
 	 *   use, so their behaviour is unchanged. Issue #814's regression tests substitute scripted
 	 *   planners here to reproduce specific LLM misbehaviours against a real simulation.
 	 */
 	fun run(
 		loop: ShuntingLoop,
 		context: DefaultSimulationContext,
-		plannerFactory: (ActuatorCommandQueue) -> DispatcherPlanner = { RuleBasedPlanAdapter(RuleBasedDispatcher()) }
+		correlationMap: CommandCorrelationMap? = null,
+		actionOutcomeSink: ActionOutcomeSink? = null,
+		plannerFactory: (DirectDecisionHandOff) -> DispatcherPlanner = { RuleBasedPlanAdapter(RuleBasedDispatcher()) }
 	): RunResult {
 		// Wire the full lifted stack — same components as production.
 		val perceptionPort =
@@ -98,7 +108,7 @@ class LiftedStackFixture(
 				activeTrains = loop::getApprovedTrains
 			)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff(correlationMap)
 		// Default: the rule-based planner both existing gates use. Issue #814's regression tests
 		// pass a scripted planner instead so they can reproduce specific LLM misbehaviours
 		// deterministically; the queue is handed in because a planner that models the SP2b.9
@@ -110,7 +120,10 @@ class LiftedStackFixture(
 				networkActuator = actuatorPort,
 				onApproveTrain = loop::approveQueuedTrain,
 				onBlockTransition = loop::incrementBlockTransition,
-				onFailedReservation = loop::incrementFailedReservation
+				onFailedReservation = loop::incrementFailedReservation,
+				correlationMap = correlationMap,
+				actionOutcomeSink = actionOutcomeSink,
+				routeTable = RouteTable.EMPTY
 			)
 		val driver =
 			AgentLoopDriver(
@@ -136,8 +149,9 @@ class LiftedStackFixture(
 				simTurn.acquireUninterruptibly()
 				applier.onControlStep()
 			}
-		loop.agentDriverAction = {
-			while (loop.isSimActive()) {
+		val runtime = DispatcherRuntime()
+		runtime.install {
+			while (runtime.isActive) {
 				if (driverTurn.tryAcquire(100, TimeUnit.MILLISECONDS)) {
 					try {
 						driver.runCycle()
@@ -150,7 +164,7 @@ class LiftedStackFixture(
 		}
 
 		context.setMainProcess(loop)
-		context.run()
+		runWithDispatcher(runtime) { context.run() }
 
 		return RunResult(driverCycleCount = driverCycleCount, loop = loop)
 	}

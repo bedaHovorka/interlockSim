@@ -19,7 +19,8 @@ import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
  * `MultiTrainLoop` the kernel-level [ReservationResult] of each entry attempt. Both map onto this
  * enum (ruling of the traffic-simulation-expert, 2026-10-31: one common enum rather than class
  * names), so a run record compares refusals across harnesses. Variants that exist on one side only
- * ([UNRESOLVED_ENDPOINT], [CONDITION_FAILED]) simply never occur on the other.
+ * ([UNRESOLVED_ENDPOINT], [UNKNOWN_TRAIN]) simply never occur on the other. Issue #1464 deleted the facade's
+ * `CONDITION_FAILED` kind, which neither produced since #1460; a run record lists only the kinds it saw.
  *
  * @since Issue #1304 (Goal 6 SP6)
  */
@@ -42,14 +43,25 @@ enum class FailedReservationKind {
 	 */
 	ORIGIN_NOT_CONTIGUOUS,
 
-	/** The interlocking safety kernel refused one of its conditions ([RouteRequestResult.ConditionFailed]). */
-	CONDITION_FAILED,
-
 	/** The route cannot be driven at all ([RouteRequestResult.GeometricallyImpossible]). */
 	GEOMETRICALLY_IMPOSSIBLE,
 
 	/** The request leaves the route the train already holds ([RouteRequestResult.DivergesFromHeldRoute]). */
-	DIVERGES_FROM_HELD_ROUTE;
+	DIVERGES_FROM_HELD_ROUTE,
+
+	/**
+	 * The request named a train the simulation does not know ([RouteRequestResult.UnknownTrain],
+	 * Issue #1459). A run record lists only the kinds it saw, so this entry adds no key to a run
+	 * without such a refusal.
+	 */
+	UNKNOWN_TRAIN,
+
+	/**
+	 * A route planned on an earlier snapshot whose precondition no longer held at the drain
+	 * ([RouteRequestResult.PreconditionChanged], [ReservationResult.PreconditionChanged], Issue #1465). No
+	 * production path passes a plan yet, so no run record lists it.
+	 */
+	PRECONDITION_CHANGED;
 
 	/** @since Issue #1304 (Goal 6 SP6) */
 	companion object {
@@ -62,13 +74,16 @@ enum class FailedReservationKind {
 			when (result) {
 				is RouteRequestResult.Reserved -> null
 				is RouteRequestResult.NoRouteExists -> NO_ROUTE
+				// Issue #1464: an over-budget search is counted as no route, so the counts stay equal.
+				is RouteRequestResult.RouteSearchInconclusive -> NO_ROUTE
 				is RouteRequestResult.UnresolvedEndpoint -> UNRESOLVED_ENDPOINT
 				is RouteRequestResult.AllPathsBlocked -> ALL_PATHS_BLOCKED
 				is RouteRequestResult.Conflict -> CONFLICT
 				is RouteRequestResult.OriginNotContiguous -> ORIGIN_NOT_CONTIGUOUS
-				is RouteRequestResult.ConditionFailed -> CONDITION_FAILED
 				is RouteRequestResult.GeometricallyImpossible -> GEOMETRICALLY_IMPOSSIBLE
 				is RouteRequestResult.DivergesFromHeldRoute -> DIVERGES_FROM_HELD_ROUTE
+				is RouteRequestResult.UnknownTrain -> UNKNOWN_TRAIN
+				is RouteRequestResult.PreconditionChanged -> PRECONDITION_CHANGED
 			}
 
 		/**
@@ -80,11 +95,13 @@ enum class FailedReservationKind {
 			when (result) {
 				is ReservationResult.Success -> null
 				is ReservationResult.NoPathExists -> NO_ROUTE
+				is ReservationResult.RouteSearchInconclusive -> NO_ROUTE
 				is ReservationResult.AllPathsBlocked -> ALL_PATHS_BLOCKED
 				is ReservationResult.Conflict -> CONFLICT
 				is ReservationResult.NonContiguousStart -> ORIGIN_NOT_CONTIGUOUS
 				is ReservationResult.GeometricallyImpossible -> GEOMETRICALLY_IMPOSSIBLE
 				is ReservationResult.DivergesFromHeldRoute -> DIVERGES_FROM_HELD_ROUTE
+				is ReservationResult.PreconditionChanged -> PRECONDITION_CHANGED
 			}
 	}
 }

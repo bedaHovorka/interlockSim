@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import java.awt.Color
@@ -35,9 +35,16 @@ import javax.swing.JPanel
  * ┌──────────────────────────────┐
  * │ Mode: [AUTO ▼]  ● Active     │
  * │ [Why this route?]            │
+ * │ Model: <tag> - profile <id>  │
+ * │ Queues: high n / low m, ...  │
+ * │ Last cycle: silent (CAUSE).. │
  * └──────────────────────────────┘
  * ```
- * Two rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421).
+ * Rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421). The model row (owner ruling
+ * R52, Issue #1587) names the model of an LLM run from its start, HTML-wrapped at [MODEL_TEXT_WIDTH] so its text
+ * cannot push the panel past the dock; see [DispatcherModelLine]. The queue row and the last-cycle row (Issue #1624)
+ * show the published values of [dockSource] at each [refreshDockLines]; see [DispatcherDockLines]. Every row keeps
+ * its full text in its tooltip, so a row the narrow dock cuts is still readable.
  *
  * **Integration:**
  * - Direct-constructed by [Frame] (one panel per main window); not Koin-injected.
@@ -60,7 +67,7 @@ import javax.swing.JPanel
  *
  * @since Issue #561 (SP2b.6 — Goal 10)
  * @see DispatcherModeState
- * @see DispatchDecision
+ * @see HighLevelCommand
  */
 class DispatcherControlPanel : JPanel() {
 	/** Mode selector dropdown. */
@@ -71,6 +78,52 @@ class DispatcherControlPanel : JPanel() {
 
 	/** "Why this route?" button to display rationale for last decision. */
 	private val whyButton: JButton = JButton("Why this route?")
+
+	/** The model line (R52, Issue #1587): set by [showModel], [DispatcherModelLine.NO_MODEL] until a run names one. */
+	private val modelLabel: JLabel = JLabel(DispatcherModelLine.NO_MODEL)
+
+	/**
+	 * The plain (unwrapped) line of the model row, what [showModel] received: [modelText] reads it, so the label's
+	 * wrapped HTML never leaves [DispatcherModelLine]'s plain line.
+	 */
+	private var shownModelLine: String = DispatcherModelLine.NO_MODEL
+
+	/** The plain text of the model line, for tests and accessibility. */
+	val modelText: String
+		get() = shownModelLine
+
+	/** The queue line (Issue #1624). */
+	private val queueLabel: JLabel = JLabel(DispatcherDockLines.QUEUES_EMPTY)
+
+	/** The last-cycle line (Issue #1624). */
+	private val lastCycleLabel: JLabel = JLabel(DispatcherDockLines.NO_SILENT_CYCLE)
+
+	/** The unreachable line (Issue #1626), visible only while the LLM run cannot reach Ollama. */
+	private val unreachableLabel: JLabel = JLabel("")
+
+	/** The text of the unreachable line, empty while it is hidden; for tests and accessibility. */
+	val unreachableText: String
+		get() = unreachableLabel.text
+
+	/** Whether the unreachable line is shown (Issue #1626). */
+	val isUnreachableShown: Boolean
+		get() = unreachableRow.isVisible
+
+	private val unreachableRow: JPanel
+
+	/** The text of the queue line, for tests and accessibility. */
+	val queueText: String
+		get() = queueLabel.text
+
+	/** The text of the last-cycle line, for tests and accessibility. */
+	val lastCycleText: String
+		get() = lastCycleLabel.text
+
+	/**
+	 * The published values the queue and last-cycle lines show (Issue #1624); `null` shows the empty states. Set by
+	 * [DispatcherDockRefresher]; a test sets fixed values and calls [refreshDockLines] directly.
+	 */
+	var dockSource: (() -> DispatcherDockValues)? = null
 
 	/** Holds the last decision's rationale for display on button click. */
 	private var lastDecisionRationale: List<String> = emptyList()
@@ -125,6 +178,9 @@ class DispatcherControlPanel : JPanel() {
 	 */
 	var onRationale: ((List<String>) -> Unit)? = null
 
+	/** The SEMI_AUTO rows (Issue #1619): Approve and Reject per row, never a modal dialog. */
+	val semiAutoRows = SemiAutoRowsPanel()
+
 	/** Flag to suppress recursive combo box → state → combo box feedback loops. */
 	private var updatingFromState = false
 
@@ -173,8 +229,67 @@ class DispatcherControlPanel : JPanel() {
 		activeIndicator.foreground = Color.GRAY
 		headerPanel.add(activeIndicator)
 
+		val modelRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4))
+		modelRow.isOpaque = false
+		modelRow.add(modelLabel)
+		modelLabel.toolTipText = modelLabel.text
+
 		add(headerPanel)
 		add(buttonRow)
+		add(modelRow)
+		add(lineRow(queueLabel))
+		add(lineRow(lastCycleLabel))
+		unreachableRow = lineRow(unreachableLabel).also { it.isVisible = false }
+		add(unreachableRow)
+		add(semiAutoRows)
+	}
+
+	/** One text row of the dock line, its full text also in the tooltip. */
+	private fun lineRow(label: JLabel): JPanel {
+		label.toolTipText = label.text
+		return JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+			isOpaque = false
+			add(label)
+		}
+	}
+
+	/**
+	 * Shows the values of [dockSource] on the queue and last-cycle lines (Issue #1624), or their empty states when no
+	 * source is set. Reads only the source's published values.
+	 *
+	 * Must be called from the EDT.
+	 */
+	fun refreshDockLines() {
+		val values = dockSource?.invoke()
+		show(queueLabel, DispatcherDockLines.queueLine(values?.queues))
+		show(lastCycleLabel, DispatcherDockLines.lastCycleLine(values?.lastSilentCycle))
+		val unreachable = DispatcherDockLines.unreachableLine(values?.reachability)
+		show(unreachableLabel, unreachable.orEmpty())
+		if (unreachableRow.isVisible != (unreachable != null)) unreachableRow.isVisible = unreachable != null
+	}
+
+	private fun show(
+		label: JLabel,
+		text: String
+	) {
+		if (label.text == text) return
+		label.text = text
+		label.toolTipText = text
+	}
+
+	/**
+	 * Shows [line] as the model line (R52, Issue #1587); [DispatcherModelLine] builds it.
+	 *
+	 * The label keeps the row's [FlowLayout] width within the side dock (fix round 2 of Issue #1587): the text is set
+	 * HTML-wrapped at [MODEL_TEXT_WIDTH] points, so a long line takes a second row instead of pushing its
+	 * [SideDock.DOCK_WIDTH]-wide panel wider than the dock, and the tooltip keeps the whole plain line as before.
+	 *
+	 * Must be called from the EDT.
+	 */
+	fun showModel(line: String) {
+		shownModelLine = line
+		modelLabel.text = MODEL_LINE_TAG + htmlEscaped(line) + MODEL_LINE_END
+		modelLabel.toolTipText = line
 	}
 
 	/**
@@ -214,16 +329,15 @@ class DispatcherControlPanel : JPanel() {
 	/**
 	 * Updates the last decision's rationale from the dispatcher.
 	 *
-	 * Call this method when a new [DispatchDecision] is applied by the dispatcher.
-	 * The rationale is stored for later display when the user clicks the
-	 * "Why this route?" button.
+	 * Call this method when a [HighLevelCommand] is applied by the dispatcher. A command carries no
+	 * rationale: the decision-side rationale list retired with the decision type (Issue #1634), and no
+	 * production dispatcher ever filled it, so the stored rationale is empty, as the
+	 * "Why this route?" button has always shown it.
 	 *
 	 * Must be called from the EDT.
-	 *
-	 * @param decision The decision returned by the dispatcher
 	 */
-	fun updateDecisionRationale(decision: DispatchDecision) {
-		lastDecisionRationale = decision.rationale
+	fun updateDecisionRationale() {
+		lastDecisionRationale = emptyList()
 	}
 
 	/**
@@ -233,5 +347,20 @@ class DispatcherControlPanel : JPanel() {
 	 */
 	fun clearRationale() {
 		lastDecisionRationale = emptyList()
+	}
+
+	companion object {
+		/**
+		 * The width the wrapped model line may take, in pixels: the dock width ([SideDock.DOCK_WIDTH]) minus the
+		 * margins the row's FlowLayout and the label's insets keep between them, so the wrapped line stays within the
+		 * one 320-px row the dock gives the panel (fix round 2 of Issue #1587).
+		 */
+		private const val MODEL_TEXT_WIDTH: Int = SideDock.DOCK_WIDTH - 20
+
+		/** The HTML wrapper of the model line ([showModel]): a fixed-width div, so a long line wraps. */
+		private const val MODEL_LINE_TAG: String = "<html><div style='width:$MODEL_TEXT_WIDTH'>"
+
+		/** The HTML wrapper's end. */
+		private const val MODEL_LINE_END: String = "</div></html>"
 	}
 }
