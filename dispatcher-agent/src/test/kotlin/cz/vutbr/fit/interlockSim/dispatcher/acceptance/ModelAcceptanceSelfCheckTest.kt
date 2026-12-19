@@ -349,6 +349,32 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `the wired run total counts the sampling seeds of a JSON_PLAN cell as aiSweep expands them`() {
+		// One inlined cell (3 runs) and one JSON_PLAN cell over two sampling seeds (6 runs), one traffic seed.
+		val plan = RunPlan.of(runFile().copy(samplingSeeds = listOf(SAMPLING_SEED, SAMPLING_SEED + 1)))
+
+		assertThat(plan.wiredRuns).isEqualTo(AcceptanceRules.WIRED_RUNS + 2 * AcceptanceRules.WIRED_RUNS)
+	}
+
+	@Test
+	fun `the first request of each cell and item is kept and named in the transport line`() {
+		val result = harness(runFile(), { ScriptedAcceptance.GoodModel() }).runAll().single()
+
+		result.transport.forEach { line ->
+			assertThat(line.firstRequestFiles.size, name = "${line.cell} files ${line.firstRequestFiles}").isEqualTo(4)
+			line.firstRequestFiles.forEach {
+				assertThat(out.resolve(PROFILE).resolve(it).readText(), name = it).contains("\"messages\"")
+			}
+		}
+		val jsonPlan =
+			result.transport
+				.single { it.cell.endsWith("JSON_PLAN") }
+				.firstRequestFiles
+				.first()
+		assertThat(out.resolve(PROFILE).resolve(jsonPlan).readText()).contains("\"format\"")
+	}
+
+	@Test
 	fun `a resumed run with another jar or another measured model is refused`() {
 		harness(runFile(), { ScriptedAcceptance.GoodModel() }).preflight()
 
@@ -418,9 +444,15 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	fun `the run plan counts the planned calls and has a wall estimate from the profile's p95`() {
 		val plan = RunPlan.of(runFile())
 
-		// ThinkingCap: expected p95 36 s, maxActionsPerTick 3 (5 calls per tool-calling cycle, 1 per JSON-plan cycle).
+		// ThinkingCap: expected p95 36 s; a tool-calling cycle makes at most 2 x maxAgentIterations calls (one adapter
+		// retry), a JSON-plan cycle 2 x 1.
+		val profile = checkNotNull(DispatcherModelProfiles.shipped.byId(PROFILE))
 		assertThat(plan.estimatedWallSeconds).isEqualTo(36L * plan.plannedCycles)
 		assertThat(plan.render()).contains("${plan.plannedCalls} calls")
+		val tool = plan.lines.first { it.cell.endsWith("INLINED_TOOL_CALLS") }
+		val jsonPlan = plan.lines.first { it.cell.endsWith("JSON_PLAN") }
+		assertThat(tool.calls).isEqualTo(tool.cycles * 2 * profile.maxAgentIterations)
+		assertThat(jsonPlan.calls).isEqualTo(jsonPlan.cycles * 2)
 		assertThat(plan.wiredRuns).isEqualTo(2 * AcceptanceRules.WIRED_RUNS)
 		assertThat(out.resolve(ModelAcceptanceHarness.PLAN_FILE).exists()).isFalse()
 	}

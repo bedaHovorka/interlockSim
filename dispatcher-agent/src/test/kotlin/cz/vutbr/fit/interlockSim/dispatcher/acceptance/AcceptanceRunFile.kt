@@ -188,14 +188,26 @@ data class RunPlan(
 			appendLine("Acceptance run plan (Issue #1631):")
 			lines.forEach { appendLine("  ${it.cell} ${it.item}: ${it.cycles} cycles, at most ${it.calls} calls") }
 			appendLine(
-				"  total: $plannedCycles cycles, at most $plannedCalls calls; estimated wall " +
+				"  total: $plannedCycles cycles, at most $plannedCalls calls (per planned cycle; a cycle that ends " +
+					"without success is followed by another at its tick); estimated wall " +
 					(estimatedWallSeconds?.let { "$it s (profile p95)" } ?: "unknown (a profile has no expected p95)")
 			)
 			append("  wired: $wiredRuns aiSweep runs, at most $wiredWallBoundSeconds s")
 		}
 
 	companion object {
-		/** The plan of [run]: a tool-calling cycle makes at most `maxActionsPerTick + 2` calls, a JSON-plan cycle 1. */
+		/**
+		 * The adapter's retries of a failed inference per cycle: `KoogAgentPlanAdapter` retries a plain failure of a
+		 * cycle exactly once.
+		 */
+		const val ADAPTER_RETRIES: Int = 1
+
+		/**
+		 * The plan of [run]. The call bound of a cycle is its attempts (`1 + ` [ADAPTER_RETRIES]) times its model calls
+		 * per attempt: in a tool-calling mode at most the profile's `maxAgentIterations` (Koog's node-iteration cap, at
+		 * most one model call per iteration; repeated `no_op` or denied calls do not end the loop earlier), in the
+		 * JSON-plan mode one. `maxActionsPerTick` caps accepted actions, not model requests, so it bounds nothing here.
+		 */
 		fun of(
 			run: AcceptanceRunFile,
 			profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped
@@ -210,7 +222,8 @@ data class RunPlan(
 				cycles: Int
 			) {
 				val profile = cell.profile(profiles)
-				val perCycle = if (cell.toolMode == ToolMode.JSON_PLAN) 1 else profile.maxActionsPerTick + 2
+				val perAttempt = if (cell.toolMode == ToolMode.JSON_PLAN) 1 else profile.maxAgentIterations
+				val perCycle = (1 + ADAPTER_RETRIES) * perAttempt
 				lines += Line(cell.id, item, cycles, cycles * perCycle)
 				profile.expectedP95CycleLatencySeconds?.let { wall += it * cycles } ?: run { unknownWall = true }
 			}
@@ -220,7 +233,8 @@ data class RunPlan(
 			run.cellsOf(run.items.l2).forEach { add(it, "L2", run.corpora.size * run.trialsPerTool) }
 			run.cellsOf(run.items.l3).forEach { add(it, "L3", run.corpora.size * run.l3Cycles) }
 			run.cellsOf(run.items.perf).forEach { add(it, "6-7", ModelAcceptanceHarness.perfCyclesOf(run, it)) }
-			val wiredRuns = run.cellsOf(run.items.wired).size * run.trafficSeeds.size * run.wiredRepeat
+			// The wired grid of each cell as aiSweep expands it: traffic seeds, sampling seeds (JSON_PLAN) and repeats.
+			val wiredRuns = run.cellsOf(run.items.wired).sumOf { WiredRuns.gridOf(run, it).expand().size }
 			return RunPlan(
 				lines,
 				lines.sumOf { it.cycles },

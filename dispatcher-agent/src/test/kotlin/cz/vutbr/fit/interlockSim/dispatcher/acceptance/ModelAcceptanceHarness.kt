@@ -223,6 +223,7 @@ class ModelAcceptanceHarness(
 				when {
 					reason == null -> {
 						ledger.append(TrialOutcome.of(id, cell.id, item, record, expected, attempt.failureAfterOutput))
+						record.exchanges.firstOrNull()?.let { writeFirstRequest(cell, item.name, it) }
 						return@forEachIndexed
 					}
 					!record.messageMatches -> {
@@ -291,6 +292,7 @@ class ModelAcceptanceHarness(
 				trafficSeed = run.trafficSeeds.first()
 			)
 		val failure = trialRun.start()
+		trialRun.exchanges.firstOrNull()?.let { writeFirstRequest(cell, PERF_ITEM, it) }
 		val jsonPlan = cell.toolMode == ToolMode.JSON_PLAN
 		val facts =
 			cyclesOf(trialRun.exchanges)
@@ -452,6 +454,20 @@ class ModelAcceptanceHarness(
 		file.writeText(json.encodeToString(RunIdentity.serializer(), pinned.copy(measured = measured + pinned.measured)))
 	}
 
+	/**
+	 * Writes the `/api/chat` request body of [exchange] as the first request of [item] in [cell]
+	 * (`<cell>/first-request-<item>.json`), once: the rendered request of item 5, with its message roles, tool-result
+	 * encoding and `format` schema as Ollama received them.
+	 */
+	private fun writeFirstRequest(
+		cell: AcceptanceCell,
+		item: String,
+		exchange: ChatExchange
+	) {
+		val file = cellFolder(cell).resolve(firstRequestFile(item))
+		if (!file.exists()) file.writeText(exchange.turn.requestBody)
+	}
+
 	private fun requirePreflightPassed() {
 		run.profiles.forEach { id ->
 			val file = folderOf(id).resolve(PREFLIGHT_FILE)
@@ -495,6 +511,12 @@ class ModelAcceptanceHarness(
 		const val WIRED_DIR: String = "wired"
 		const val WIRED_ASIDE_DIR: String = "wired-aside"
 		const val IDENTITY_FILE: String = "identity.json"
+
+		/** The item name of the item 6/7 run in a first-request file name. */
+		const val PERF_ITEM: String = "perf"
+
+		/** The file of [item]'s first `/api/chat` request body in a cell folder. */
+		fun firstRequestFile(item: String): String = "first-request-$item.json"
 
 		/** The end cause `aiSweep` records for a run with no model output (a failed child preflight or launch). */
 		const val NO_OUTPUT_ABORT: String = "CRASH"
