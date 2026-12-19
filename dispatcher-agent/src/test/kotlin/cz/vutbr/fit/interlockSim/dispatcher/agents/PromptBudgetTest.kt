@@ -43,6 +43,16 @@ class PromptBudgetTest {
 	}
 
 	@Test
+	fun `V2 splits 3,000 tokens between the train list and YOUR ROUTES at the hand-built peak, V1 is unchanged`() {
+		// Issue #1249, agent-architect ruling D1: YOUR ROUTES took 300 of the train list's 2,000; the totals stay.
+		assertThat(PromptBudget.budgetOf(ToolSurface.V2, PromptPart.TRAINS)).isEqualTo(1_700)
+		assertThat(PromptBudget.budgetOf(ToolSurface.V2, PromptPart.YOUR_ROUTES)).isEqualTo(1_300)
+		assertThat(PromptBudget.totalOf(ToolSurface.V2)).isEqualTo(8_100L)
+		assertThat(PromptBudget.budgetOf(ToolSurface.V1, PromptPart.TRAINS)).isEqualTo(2_400)
+		assertThat(PromptBudget.totalOf(ToolSurface.V1)).isEqualTo(12_400L)
+	}
+
+	@Test
 	fun `the budgets plus num_predict of every shipped profile stay below its num_ctx`() {
 		DispatcherModelProfiles.shipped.profiles.values.forEach { profile ->
 			val surface = profile.promptVariant.toolSurface
@@ -109,6 +119,23 @@ class PromptBudgetTest {
 		assertThat(fitted.lines.last()).isEqualTo("… ${fitted.leftOut} more trains not shown")
 		assertThat(fitted.lines.dropLast(1)).isEqualTo(lines.take(fitted.lines.size - 1))
 		assertThat(budget.tokensOf(fitted.lines.joinToString("\n")) <= limit, name = "within the budget").isTrue()
+	}
+
+	@Test
+	fun `a header is measured with the lines, whole and cut, and is not returned`() {
+		val budget = PromptBudget(ToolSurface.V2)
+		val limit = PromptBudget.budgetOf(ToolSurface.V2, PromptPart.YOUR_ROUTES)
+		// Four estimated tokens per line: the lines alone take the whole budget, so any header takes them over.
+		val lines = (1..limit / 4).map { "- Route #${it % 10}" }
+		val header = "YOUR ROUTES:"
+		assertThat(budget.tokensOf(lines.joinToString("\n"))).isEqualTo(limit)
+
+		val fitted = budget.fitLines(PromptPart.YOUR_ROUTES, lines, header = header) { "… $it more routes not shown" }
+
+		assertThat(fitted.cut).isTrue()
+		assertThat(fitted.lines.first()).isEqualTo(lines.first())
+		val rendered = (listOf(header) + fitted.lines).joinToString("\n")
+		assertThat(budget.tokensOf(rendered) <= limit, name = "header and kept lines within the budget").isTrue()
 	}
 
 	@Test

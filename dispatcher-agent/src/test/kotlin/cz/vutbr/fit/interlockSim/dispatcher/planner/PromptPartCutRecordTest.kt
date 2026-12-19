@@ -105,7 +105,9 @@ class PromptPartCutRecordTest {
 
 		val snapshot = llm.snapshot()
 
-		assertThat(snapshot.promptPartCuts).isEqualTo(mapOf("CYCLE_HISTORY" to 0L, "OUTCOME_LINES" to 1L, "TRAINS" to 2L))
+		assertThat(snapshot.promptPartCuts).isEqualTo(
+			mapOf("CYCLE_HISTORY" to 0L, "OUTCOME_LINES" to 1L, "TRAINS" to 2L, "YOUR_ROUTES" to 0L)
+		)
 		assertThat(recorder(DispatcherArm.RULE_BASED).snapshot().promptPartCuts).isEqualTo(null)
 		val json = Json { encodeDefaults = true }
 		assertThat(json.decodeFromString(DispatcherRunSnapshot.serializer(), json.encodeToString(snapshot)).promptPartCuts)

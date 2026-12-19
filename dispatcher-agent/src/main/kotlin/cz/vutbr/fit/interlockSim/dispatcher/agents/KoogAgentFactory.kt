@@ -154,7 +154,20 @@ class KoogAgentFactory(
 	 * The model profile's calibration factor of the prompt budget (`promptTokenFactor`, Issue #1637): the static
 	 * parts are measured with it at [createAgent], and the agent cuts its dynamic parts with it.
 	 */
-	private val promptTokenFactor: Double = 1.0
+	private val promptTokenFactor: Double = 1.0,
+	/**
+	 * The model profile's warning lead time in simulated seconds (`warningLeadTimeSimSeconds`, Issue #1249), handed
+	 * to the agent for its V2 YOUR ROUTES block; `null` flags no route. The Koin binding reads it through
+	 * [YourRoutesSources.warningLeadOf].
+	 */
+	private val routeWarningLeadSimSeconds: Double? = null,
+	/**
+	 * The orphan sweeper's deadline per owner (`OrphanReservationSweeper.deadlineOf`, Issue #1249 ruling D3): YOUR
+	 * ROUTES shows the earlier of it and the kernel's. Published after this factory is resolved, so read lazily at
+	 * [createAgent], like [stationCapacityProvider]; `null` (no sweeper) shows the kernel deadline alone. The Koin
+	 * binding reads it through [YourRoutesSources.deadlineSourceOf].
+	 */
+	private val routeDeadlineSourceProvider: () -> ((String) -> Double?)? = { null }
 ) {
 	/** The V2 tools' inputs; [checkWiring] has failed the run start before a V2 factory gets here without them. */
 	private fun v2Inputs(): V2ToolInputs =
@@ -695,6 +708,7 @@ class KoogAgentFactory(
 					messageParts =
 						CycleMessageParts(
 							assembly.promptBudget,
+							YourRoutesBlock(routeWarningLeadSimSeconds, routeDeadlineSourceProvider() ?: { null }),
 							if (assembly.promptBudget.surface == ToolSurface.V2) v2Inputs() else null
 						)
 				)
