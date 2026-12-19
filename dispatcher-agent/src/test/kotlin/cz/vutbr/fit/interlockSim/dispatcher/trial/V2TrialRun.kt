@@ -55,7 +55,10 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.Train
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -483,6 +486,19 @@ class V2TrialRun(
 		}
 
 		private val RESULT_START = Regex("""\n(?=Tool \w+ returned)""")
+
+		/**
+		 * Whether [replyBody] is a real text end of a cycle (Issue #1631 L3): it parses, has no `tool_calls`, a non-blank
+		 * `message.content`, and `done_reason == "stop"`.
+		 */
+		fun isTextEnd(replyBody: String): Boolean =
+			runCatching {
+				val reply = Json.parseToJsonElement(replyBody).jsonObject
+				val message = reply["message"]?.jsonObject ?: return@runCatching false
+				val calls = (message["tool_calls"] as? JsonArray).orEmpty()
+				val content = (message["content"] as? JsonPrimitive)?.contentOrNull
+				calls.isEmpty() && !content.isNullOrBlank() && (reply["done_reason"] as? JsonPrimitive)?.contentOrNull == "stop"
+			}.getOrDefault(false)
 
 		/** The tool calls of a reply body, in order: name and arguments. */
 		fun toolCallsOf(replyBody: String): List<Pair<String, JsonObject>> =

@@ -144,7 +144,12 @@ object V2TrialCorpus {
 		val legalTools: Set<String>,
 		val holdsUnenteredRoute: Boolean = false,
 		/** The traffic seed of the run the cycle comes from. */
-		val seed: Long = SEED
+		val seed: Long = SEED,
+		/**
+		 * The distinct legal calls other than `no_op` the cycle offers ([TrialJudge.legalCallsAt]), counted up to
+		 * [LEGAL_ACTION_CAP]: an L3 cycle of Issue #1631 offers at least that many.
+		 */
+		val legalActions: Int = 0
 	) {
 		/**
 		 * Whether this cycle is a target message of [tool] in the corpus of [network]: a legal call of the tool exists
@@ -163,6 +168,9 @@ object V2TrialCorpus {
 	}
 
 	private const val REROUTE = "reroute"
+
+	/** The cap of [Cycle.legalActions]: the L3 actions of Issue #1631 (3 actions, then a text end). */
+	const val LEGAL_ACTION_CAP: Int = 3
 
 	/**
 	 * Runs the script for [horizon] seconds and returns every cycle in order (the rebuild): the canonical message
@@ -209,14 +217,19 @@ object V2TrialCorpus {
 				snapshot.snapshot.trainPerceptions
 					.map { it.trainId }
 					.toSet()
+			val held = run.heldTrains()
 			cycles +=
 				Cycle(
 					tick,
 					snapshot.snapshot.simTime,
 					names.canonical(message),
-					TrialJudge.legalToolsAt(snapshot, run.routeTable, run.heldTrains()),
+					TrialJudge.legalToolsAt(snapshot, run.routeTable, held),
 					snapshot.snapshot.routes.any { !it.entered && it.trainId in active },
-					seed
+					seed,
+					TrialJudge
+						.legalCallsAt(snapshot, run.routeTable, held)
+						.take(LEGAL_ACTION_CAP)
+						.count()
 				)
 		}
 		run.start()?.let { throw IllegalStateException("The scripted run failed", it) }
@@ -534,6 +547,45 @@ object TrialJudge {
 				}
 			if (holdable) add("hold_train")
 		}
+	}
+
+	/**
+	 * The distinct legal calls other than `no_op` at [snapshot], lazily, tool by tool in surface order: an approval of
+	 * each queued train, a `set_route` and a `reroute` of each train to each route-table target, a cancel and a renewal
+	 * of each route, a release of each held train, and a hold of each train for each other train clear of each target.
+	 */
+	fun legalCallsAt(
+		snapshot: DispatchLoopSnapshot,
+		table: RouteTable,
+		held: Set<String>
+	): Sequence<Pair<String, Map<String, String>>> {
+		val trains = snapshot.snapshot.trainPerceptions.map { it.trainId }
+		val routes = snapshot.snapshot.routes.map { it.routeId }
+		val targets =
+			table.routes.values
+				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+				.flatMap { listOfNotNull(it.toName, it.stationTrackName) }
+				.distinct()
+		val candidates =
+			sequence {
+				if (trains.size <
+					CAPACITY
+				) {
+					snapshot.queuedTrains.forEach { yield("approve_train" to mapOf("trainId" to it.trainId)) }
+				}
+				listOf("set_route", "reroute").forEach { tool ->
+					trains.forEach { t -> targets.forEach { yield(tool to mapOf("train" to t, "target" to it)) } }
+				}
+				routes.forEach { yield("cancel_route" to mapOf("route" to it)) }
+				routes.forEach { yield("renew_route" to mapOf("route" to it)) }
+				held.forEach { yield("release_hold" to mapOf("train" to it)) }
+				trains.forEach { t ->
+					trains.filter { it != t }.forEach { f ->
+						targets.forEach { yield("hold_train" to mapOf("train" to t, "for_train" to f, "clear_of" to it)) }
+					}
+				}
+			}
+		return candidates.filter { (tool, a) -> judge(tool, a, snapshot, table, held).legal }
 	}
 
 	/** The admission cap of `cerveny_ujezd.xml`. */

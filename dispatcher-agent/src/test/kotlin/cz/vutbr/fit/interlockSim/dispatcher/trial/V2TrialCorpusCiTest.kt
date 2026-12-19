@@ -59,6 +59,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
 			assertThat(cycle.selects(entry.targetTool), name = "${entry.targetTool} target at ${entry.step}").isTrue()
 		}
+		assertThat(l3Eligible(corpus) { cycles[it.step] }, name = "L3-eligible corpus cycles").isEqualTo(CU_L3_ELIGIBLE)
 	}
 
 	@Test
@@ -79,7 +80,21 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
 			assertThat(entry.targetTool in cycle.legalTools, name = "${entry.targetTool} legal at ${entry.step}").isTrue()
 		}
+		assertThat(l3Eligible(praha) { cycles[it.seed to it.step] }, name = "L3-eligible corpus cycles")
+			.isEqualTo(PRAHA_L3_ELIGIBLE)
 	}
+
+	/**
+	 * The distinct cycles of [corpus] that offer at least 3 legal actions, the L3 entries of Issue #1631: at least the
+	 * 20 cycles of an L3 set on each corpus.
+	 */
+	private fun l3Eligible(
+		corpus: List<CorpusEntry>,
+		cycleOf: (CorpusEntry) -> V2TrialCorpus.Cycle?
+	): Int =
+		corpus.distinctBy { it.seed to it.step }.count {
+			(cycleOf(it)?.legalActions ?: 0) >= V2TrialCorpus.LEGAL_ACTION_CAP
+		}
 
 	@Test
 	fun `the judge reads a scripted reply and a replayed legal call reaches the drain once`() {
@@ -206,5 +221,11 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		private companion object {
 			val HOP = Regex("""- (Train #\d+) \(active\)[^\n]*?set_route target "([^"]+)"""")
 		}
+	}
+
+	private companion object {
+		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): 70 of 93 and 106 of 136. */
+		const val CU_L3_ELIGIBLE = 70
+		const val PRAHA_L3_ELIGIBLE = 106
 	}
 }

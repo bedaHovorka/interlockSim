@@ -11,9 +11,13 @@ package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
 import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
+import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRun
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -59,10 +63,10 @@ class AcceptanceRulesTest {
 		val fail = List(18) { outcome() } + List(2) { outcome(legal = false) }
 		val leaked = List(19) { outcome() } + outcome(leaks = listOf("set_route"))
 
-		assertThat(AcceptanceRules.l1("c", "x", "set_route", pass, false).verdict).isEqualTo(Verdict.PASS)
-		assertThat(AcceptanceRules.l1("c", "x", "set_route", fail, false).verdict).isEqualTo(Verdict.FAIL)
-		assertThat(AcceptanceRules.l1("c", "x", "set_route", leaked, false).verdict).isEqualTo(Verdict.FAIL)
-		assertThat(AcceptanceRules.l1("c", "x", "set_route", pass, true).verdict).isEqualTo(Verdict.VOID)
+		assertThat(AcceptanceRules.l1("c", "x", "set_route", pass, false, 20).verdict).isEqualTo(Verdict.PASS)
+		assertThat(AcceptanceRules.l1("c", "x", "set_route", fail, false, 20).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.l1("c", "x", "set_route", leaked, false, 20).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.l1("c", "x", "set_route", pass, true, 20).verdict).isEqualTo(Verdict.VOID)
 	}
 
 	@Test
@@ -70,30 +74,68 @@ class AcceptanceRulesTest {
 		val pass = List(18) { outcome(corrected = true) } + List(2) { outcome(corrected = false) }
 		val fail = List(17) { outcome(corrected = true) } + List(3) { outcome(corrected = false) }
 
-		assertThat(AcceptanceRules.l2("c", "x", pass, false).verdict).isEqualTo(Verdict.PASS)
-		assertThat(AcceptanceRules.l2("c", "x", fail, false).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.l2("c", "x", pass, false, 20).verdict).isEqualTo(Verdict.PASS)
+		assertThat(AcceptanceRules.l2("c", "x", fail, false, 20).verdict).isEqualTo(Verdict.FAIL)
 	}
 
 	@Test
-	fun `L3 needs every cycle within 5 turns and ending with text, or one plan of 3 actions in JSON_PLAN`() {
-		assertThat(AcceptanceRules.l3("c", "x", List(20) { outcome(turns = 5) }, false).verdict).isEqualTo(Verdict.PASS)
-		assertThat(AcceptanceRules.l3("c", "x", List(19) { outcome() } + outcome(turns = 6), false).verdict)
+	fun `a set with fewer finished trials than planned is not measured and its bar scales on the planned n`() {
+		val line = AcceptanceRules.l1("c", "x", "set_route", List(1) { outcome() }, false, 20)
+
+		assertThat(line.verdict).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(line.figure).contains("1/20 finished")
+		assertThat(line.rule).contains("19/20")
+		assertThat(AcceptanceRules.l2("c", "x", List(17) { outcome(corrected = true) }, false, 20).verdict)
+			.isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(AcceptanceRules.l3("c", "x", emptyList(), false, 20).verdict).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(AcceptanceRules.l3("c", "x", emptyList(), true, 20).verdict).isEqualTo(Verdict.VOID)
+	}
+
+	@Test
+	fun `L3 needs exactly 3 schema-valid calls then a text end within 5 turns, or one parsed plan of exactly 3 actions`() {
+		val three = { turns: Int -> outcome(turns = turns, calls = 3) }
+		assertThat(AcceptanceRules.l3("c", "x", List(20) { three(5) }, false, 20).verdict).isEqualTo(Verdict.PASS)
+		assertThat(AcceptanceRules.l3("c", "x", List(19) { three(4) } + three(6), false, 20).verdict)
 			.isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 0, turns = 1)), name = "Done with zero calls").isFalse()
+		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 2, turns = 3)), name = "two calls").isFalse()
+		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 4, turns = 5)), name = "four calls").isFalse()
+		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 3, endedWithText = false)), name = "no text end").isFalse()
+		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 3, turns = 1))).isTrue()
+		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 4, turns = 1)), name = "4 actions").isFalse()
+		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 2, turns = 1))).isFalse()
+		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = false, calls = 3, turns = 1))).isFalse()
 		assertThat(
-			AcceptanceRules.l3("c", "x", listOf(outcome(endedWithText = false)), false).verdict
-		).isEqualTo(Verdict.FAIL)
-		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 3, endedWithText = false))).isEqualTo(true)
-		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 2))).isEqualTo(false)
-		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = false, calls = 3))).isEqualTo(false)
+			AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 3, turns = 1, endedWithText = false)),
+			name = "cut plan"
+		).isFalse()
 	}
 
 	@Test
-	fun `item 6 fails on one call at num_ctx and passes below it`() {
+	fun `a text end is a parsed reply with no tool call, non-blank content and done_reason stop`() {
+		val reply = { content: String, reason: String, calls: String ->
+			"""{"message":{"role":"assistant","content":"$content"$calls},"done":true,"done_reason":"$reason"}"""
+		}
+		val call = ""","tool_calls":[{"function":{"name":"no_op","arguments":{}}}]"""
+
+		assertThat(V2TrialRun.isTextEnd(reply("Done.", "stop", ""))).isTrue()
+		assertThat(V2TrialRun.isTextEnd(reply("Done.", "length", "")), name = "cut").isFalse()
+		assertThat(V2TrialRun.isTextEnd(reply(" ", "stop", "")), name = "empty").isFalse()
+		assertThat(V2TrialRun.isTextEnd(reply("Done.", "stop", call)), name = "tool call").isFalse()
+		assertThat(V2TrialRun.isTextEnd("{}"), name = "malformed").isFalse()
+	}
+
+	@Test
+	fun `item 6 fails on one call at num_ctx, passes below it, and is not measured with an unmeasured call`() {
 		val below = listOf(OllamaCallFacts(promptEvalCount = 16_000, evalCount = 383))
 		val at = below + OllamaCallFacts(promptEvalCount = 16_000, evalCount = 384)
+		val unmeasured = below + OllamaCallFacts(promptEvalCount = 16_000)
 
 		assertThat(AcceptanceRules.contextFits("c", below, 16_384).verdict).isEqualTo(Verdict.PASS)
 		assertThat(AcceptanceRules.contextFits("c", at, 16_384).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.contextFits("c", at + unmeasured, 16_384).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.contextFits("c", unmeasured, 16_384).verdict).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(AcceptanceRules.contextFits("c", unmeasured, 16_384).figure).contains("1 without both counters")
 		assertThat(AcceptanceRules.contextFits("c", emptyList(), 16_384).verdict).isEqualTo(Verdict.NOT_MEASURED)
 	}
 

@@ -48,9 +48,13 @@ class TrialRecord(
 	/** The model's own calls: [calls] without the injected one. */
 	val modelCalls: List<TrialJudge.Judged> get() = if (injected) calls.drop(1) else calls
 
-	/** Whether the judged cycle ended with an answer that called no tool (the tool-calling modes; L3). */
+	/**
+	 * Whether the judged cycle ended with a real text end (L3 of Issue #1631, every mode): the last reply parses, calls
+	 * no tool, has a non-blank `message.content` and `done_reason == "stop"` ([V2TrialRun.isTextEnd]). An empty, a
+	 * malformed or a cut (`done_reason=length`) reply is no text end.
+	 */
 	val endedWithText: Boolean
-		get() = exchanges.lastOrNull()?.let { V2TrialRun.toolCallsOf(it.replyBody).isEmpty() } ?: false
+		get() = exchanges.lastOrNull()?.let { V2TrialRun.isTextEnd(it.replyBody) } ?: false
 
 	val targetCalled: Boolean get() = modelCalls.any { it.tool == entry.targetTool }
 	val anyLegal: Boolean get() = modelCalls.any { it.legal }

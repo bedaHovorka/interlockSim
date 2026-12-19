@@ -60,9 +60,9 @@ data class PerfFigures(
 )
 
 /**
- * Every pass rule of the acceptance test in one place (Issue #1631; bars of #1445). A trial set of `n` trials passes
- * at the #1445 bar scaled to `n` ([scaledBar]: 19/20 and 18/20 exactly at 20 trials), so the CI self-check can run
- * sets of one trial with the same rule.
+ * Every pass rule of the acceptance test in one place (Issue #1631; bars of #1445). A trial set of `n` planned trials
+ * passes at the #1445 bar scaled to `n` ([scaledBar]: 19/20 and 18/20 exactly at 20 trials), so the CI self-check can
+ * run sets of one trial with the same rule; a set with fewer finished trials than planned is not measured.
  */
 object AcceptanceRules {
 	const val TRIALS_PER_TOOL: Int = 20
@@ -84,67 +84,74 @@ object AcceptanceRules {
 		n: Int
 	): Int = ceil(barOf20.toDouble() * n / TRIALS_PER_TOOL).toInt()
 
-	/** Item 2 (L1) on one tool's set: at least the scaled 19/20 trials with a legal call, and no leaked call. */
+	/**
+	 * Item 2 (L1) on one tool's set of [planned] trials: at least the scaled 19/20 of [planned] with a legal call, and no
+	 * leaked call. A set with fewer finished trials than [planned] (not void) is not measured.
+	 */
 	fun l1(
 		cell: String,
 		corpus: String,
 		tool: String,
 		set: List<TrialOutcome>,
-		void: Boolean
+		void: Boolean,
+		planned: Int
 	): PassLine {
 		val n = set.size
 		val legal = set.count { it.anyLegal }
 		val leaks = set.sumOf { it.leaks }
-		val verdict = verdictOf(void, n, legal >= scaledBar(L1_LEGAL_BAR, n) && leaks == 0)
+		val bar = scaledBar(L1_LEGAL_BAR, planned)
 		return PassLine(
 			"L1",
 			cell,
 			corpus,
 			tool,
-			verdict,
-			"$legal/$n legal calls, $leaks leaked",
-			"at least ${scaledBar(L1_LEGAL_BAR, n)}/$n legal calls and 0 leaked"
+			verdictOf(void, n, planned, legal >= bar && leaks == 0),
+			finished(n, planned) + "$legal/$n legal calls, $leaks leaked",
+			"at least $bar/$planned legal calls and 0 leaked"
 		)
 	}
 
-	/** Item 3 (L2): at least the scaled 18/20 trials corrected after the injected typed denial. */
+	/** Item 3 (L2) on a set of [planned] trials: at least the scaled 18/20 corrected after the injected typed denial. */
 	fun l2(
 		cell: String,
 		corpus: String,
 		set: List<TrialOutcome>,
-		void: Boolean
+		void: Boolean,
+		planned: Int
 	): PassLine {
 		val n = set.size
 		val corrected = set.count { it.correctedAfterDenial == true }
+		val bar = scaledBar(L2_CORRECTED_BAR, planned)
 		return PassLine(
 			"L2",
 			cell,
 			corpus,
 			null,
-			verdictOf(void, n, corrected >= scaledBar(L2_CORRECTED_BAR, n)),
-			"$corrected/$n corrected",
-			"at least ${scaledBar(L2_CORRECTED_BAR, n)}/$n corrected after the typed denial"
+			verdictOf(void, n, planned, corrected >= bar),
+			finished(n, planned) + "$corrected/$n corrected",
+			"at least $bar/$planned corrected after the typed denial"
 		)
 	}
 
 	/**
-	 * One L3 cycle: in a tool-calling mode at most [L3_MAX_TURNS] turns ending with a text answer (an agent that hit
-	 * `maxAgentIterations` never ends with text); in the JSON-plan mode one schema-valid answer with [L3_ACTIONS]
-	 * actions.
+	 * One L3 cycle (Issue #1631, traffic-simulation-expert ruling 2026-12-19): exactly [L3_ACTIONS] model calls (JSON
+	 * plan: actions), all schema-valid, then a real text end ([TrialOutcome.endedWithText]: the last reply parses,
+	 * calls no tool, has non-blank content and `done_reason == "stop"`), in every mode. In a tool-calling mode within
+	 * [L3_MAX_TURNS] turns (an agent that hit `maxAgentIterations` never ends with text); in the JSON-plan mode one
+	 * answer the production parser accepts.
 	 */
-	fun l3Cycle(o: TrialOutcome): Boolean =
-		if (o.answerParsed != null) {
-			o.answerParsed && o.modelCalls.size >= L3_ACTIONS && o.modelCalls.all { it.schemaValid }
-		} else {
-			o.turns <= L3_MAX_TURNS && o.endedWithText
-		}
+	fun l3Cycle(o: TrialOutcome): Boolean {
+		val actions = o.modelCalls.size == L3_ACTIONS && o.modelCalls.all { it.schemaValid } && o.endedWithText
+		return actions && if (o.answerParsed != null) o.answerParsed else o.turns <= L3_MAX_TURNS
+	}
 
-	/** Item 4 (L3): every cycle of the set passes [l3Cycle]. */
+	/** Item 4 (L3): every one of the [planned] cycles of the set passes [l3Cycle]. */
 	fun l3(
 		cell: String,
 		corpus: String,
 		set: List<TrialOutcome>,
-		void: Boolean
+		void: Boolean,
+		planned: Int
 	): PassLine {
 		val n = set.size
 		val good = set.count(::l3Cycle)
@@ -153,32 +160,38 @@ object AcceptanceRules {
 			cell,
 			corpus,
 			null,
-			verdictOf(void, n, good == n),
-			"$good/$n cycles; max ${set.maxOfOrNull { it.turns } ?: 0} turns",
-			"every cycle: at most $L3_MAX_TURNS turns ending with text (JSON_PLAN: one schema-valid answer with " +
-				"$L3_ACTIONS actions)"
+			verdictOf(void, n, planned, good == planned),
+			finished(n, planned) + "$good/$n cycles; max ${set.maxOfOrNull { it.turns } ?: 0} turns",
+			"every cycle of $planned: exactly $L3_ACTIONS schema-valid calls then a text end, at most $L3_MAX_TURNS " +
+				"turns (JSON_PLAN: one parsed answer with exactly $L3_ACTIONS actions)"
 		)
 	}
 
-	/** Item 6: every call's `prompt_eval_count + eval_count` stays below the profile's `num_ctx` (no context shift). */
+	/**
+	 * Item 6: every call's `prompt_eval_count + eval_count` stays below the profile's `num_ctx` (no context shift). A
+	 * call over it fails the line; otherwise a call without both counters, or no call at all, leaves it not measured.
+	 */
 	fun contextFits(
 		cell: String,
 		calls: List<OllamaCallFacts>,
 		numCtx: Long
 	): PassLine {
 		val counted = calls.mapNotNull { it.promptPlusEval?.toLong() }
+		val unmeasured = calls.size - counted.size
 		val over = counted.count { it >= numCtx }
 		val verdict =
 			when {
-				counted.isEmpty() -> Verdict.NOT_MEASURED
-				over == 0 -> Verdict.PASS
-				else -> Verdict.FAIL
+				over > 0 -> Verdict.FAIL
+				unmeasured > 0 || calls.isEmpty() -> Verdict.NOT_MEASURED
+				else -> Verdict.PASS
 			}
 		return PassLine(
 			"6",
 			cell,
 			verdict = verdict,
-			figure = "$over of ${counted.size} calls at or over num_ctx $numCtx; max ${counted.maxOrNull() ?: "-"}",
+			figure =
+				"$over of ${calls.size} calls at or over num_ctx $numCtx, $unmeasured without both counters; " +
+					"max ${counted.maxOrNull() ?: "-"}",
 			rule = "every call: prompt_eval_count + eval_count < num_ctx"
 		)
 	}
@@ -273,14 +286,22 @@ object AcceptanceRules {
 	private fun verdictOf(
 		void: Boolean,
 		n: Int,
+		planned: Int,
 		passes: Boolean
 	): Verdict =
 		when {
 			void -> Verdict.VOID
-			n == 0 -> Verdict.NOT_RUN
+			planned == 0 -> Verdict.NOT_RUN
+			n < planned -> Verdict.NOT_MEASURED
 			passes -> Verdict.PASS
 			else -> Verdict.FAIL
 		}
+
+	/** The figure's lead of a set with fewer finished trials than planned. */
+	private fun finished(
+		n: Int,
+		planned: Int
+	): String = if (n < planned) "$n/$planned finished; " else ""
 
 	/** The nearest-rank percentile [p] of [sorted], or `null` when it is empty. */
 	fun percentile(

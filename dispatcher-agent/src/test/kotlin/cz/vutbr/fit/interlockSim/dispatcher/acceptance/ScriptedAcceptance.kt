@@ -174,6 +174,11 @@ object ScriptedAcceptance {
 		}
 	}
 
+	/** A tool-calling model that answers every cycle with the text "Done." and calls no tool. */
+	class DoneModel : ScriptedModel() {
+		override fun answer(turn: ChatTurn): String = reply(content = "Done.")
+	}
+
 	/** Machine-state commands of a machine that passes; [ps] may be replaced to fail one check. */
 	class Commands(
 		private val ps: String = PS_ONE_MODEL

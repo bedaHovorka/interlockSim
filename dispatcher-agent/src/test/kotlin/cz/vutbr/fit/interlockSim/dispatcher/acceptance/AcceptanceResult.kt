@@ -284,16 +284,16 @@ data class AcceptanceResult(
 					if (cell in run.cellsOf(run.items.l1)) {
 						run.tools.forEach { tool ->
 							val (s, void) = set(TrialItem.L1, tool)
-							add(AcceptanceRules.l1(cell.id, example, tool, s, void))
+							add(AcceptanceRules.l1(cell.id, example, tool, s, void, run.trialsPerTool))
 						}
 					}
 					if (cell in run.cellsOf(run.items.l2)) {
 						val (s, void) = set(TrialItem.L2, ModelAcceptanceHarness.ALL_TOOLS)
-						add(AcceptanceRules.l2(cell.id, example, s, void))
+						add(AcceptanceRules.l2(cell.id, example, s, void, run.trialsPerTool))
 					}
 					if (cell in run.cellsOf(run.items.l3)) {
 						val (s, void) = set(TrialItem.L3, ModelAcceptanceHarness.ALL_TOOLS)
-						add(AcceptanceRules.l3(cell.id, example, s, void))
+						add(AcceptanceRules.l3(cell.id, example, s, void, run.l3Cycles))
 					}
 				}
 			}

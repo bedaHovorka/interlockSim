@@ -155,13 +155,14 @@ class ModelAcceptanceHarness(
 		for (cell in run.cellsOf(scope)) {
 			for (example in run.corpora) {
 				val network = TrialNetwork.of(example)
-				val hashes = cellHashes(cell, network)
+				val cycles = cellCycles(cell, network)
+				val hashes = cycles.mapValues { it.value.sha256 }
 				val corpus = V2TrialCorpus.load(network)
 				val sets =
 					when (item) {
 						TrialItem.L1 -> run.tools.map { tool -> tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool) }
 						TrialItem.L2 -> listOf(ALL_TOOLS to spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, run.trialsPerTool))
-						TrialItem.L3 -> listOf(ALL_TOOLS to spread(corpus, run.l3Cycles))
+						TrialItem.L3 -> listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
 					}
 				sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
 			}
@@ -316,25 +317,53 @@ class ModelAcceptanceHarness(
 	}
 
 	/**
-	 * The message hash of each corpus step for [cell] (the corpus is recorded with the default profile on V2; another
-	 * profile's warning lead or token factor changes the text), rebuilt offline with no model and written before the
-	 * cell's first trial (`<cell>/hashes-<example>.tsv`), then read back on resume.
+	 * The message hash and the legal actions ([V2TrialCorpus.Cycle.legalActions]) of each corpus step for [cell] (the
+	 * corpus is recorded with the default profile on V2; another profile's warning lead or token factor changes the
+	 * text), rebuilt offline with no model and written before the cell's first trial (`<cell>/hashes-<example>.tsv`),
+	 * then read back on resume.
 	 */
-	private fun cellHashes(
+	private fun cellCycles(
 		cell: AcceptanceCell,
 		network: TrialNetwork
-	): Map<Pair<Long, Long>, String> {
+	): Map<Pair<Long, Long>, CellCycle> {
 		val file = cellFolder(cell).resolve("hashes-${network.example}.tsv")
 		if (!file.exists()) {
 			val profile = cell.profile(profiles).copy(toolMode = ToolMode.INLINED_TOOL_CALLS)
 			val cycles = V2TrialCorpus.rebuildAll(network, profile, track)
-			file.writeText(cycles.joinToString("\n") { "${it.seed}\t${it.tick}\t${V2TrialCorpus.sha256(it.canonicalMessage)}" })
+			file.writeText(
+				cycles.joinToString("\n") {
+					"${it.seed}\t${it.tick}\t${V2TrialCorpus.sha256(it.canonicalMessage)}\t${it.legalActions}"
+				}
+			)
 		}
 		return file
 			.readLines()
 			.filter { it.isNotBlank() }
-			.associate { line -> line.split('\t').let { (seed, tick, sha) -> (seed.toLong() to tick.toLong()) to sha } }
+			.associate { line ->
+				line.split('\t').let { (seed, tick, sha, legal) ->
+					(seed.toLong() to tick.toLong()) to CellCycle(sha, legal.toInt())
+				}
+			}
 	}
+
+	/** A rebuilt corpus step of a cell: its message hash and its legal actions (capped at 3). */
+	private class CellCycle(
+		val sha256: String,
+		val legalActions: Int
+	)
+
+	/**
+	 * The L3 entries of [corpus]: its distinct cycles that offer at least [AcceptanceRules.L3_ACTIONS] legal actions
+	 * (traffic-simulation-expert ruling, 2026-12-19), so three actions are possible in each.
+	 */
+	private fun l3Eligible(
+		corpus: List<CorpusEntry>,
+		cycles: Map<Pair<Long, Long>, CellCycle>
+	): List<CorpusEntry> =
+		corpus
+			.distinctBy { it.seed to it.step }
+			.filter { (cycles[it.seed to it.step]?.legalActions ?: 0) >= AcceptanceRules.L3_ACTIONS }
+			.sortedWith(compareBy({ it.seed }, { it.step }))
 
 	/** Copies the run file into [outRoot] at the first start; a resumed run with another file is refused. */
 	private fun pinRunFile() {

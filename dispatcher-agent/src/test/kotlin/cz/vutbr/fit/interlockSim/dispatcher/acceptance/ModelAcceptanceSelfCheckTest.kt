@@ -192,6 +192,19 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `L3 fails a model that answers Done with no call`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				items = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.ALL, CellScope.NONE, CellScope.NONE)
+			)
+
+		val result = harness(run, { ScriptedAcceptance.DoneModel() }).runAll().single()
+
+		assertThat(verdicts(result).getValue("L3")).isEqualTo(setOf(Verdict.FAIL))
+	}
+
+	@Test
 	fun `a model that fails in the transport is rerun twice and its sets are void`() {
 		val failing = ScriptedAcceptance.TransportFailingModel()
 		val run =
