@@ -56,8 +56,9 @@ import java.util.concurrent.TimeUnit
  *    summary can report cycles, failures and coalesced ticks.
  *
  * The "built, fully tested, never wired" failure mode is the one this code path keeps producing —
- * `ActionValidator`, `DispatchTickLoop` and `PausedClockTickBudget` are all fully tested and never
- * constructed in production, and round 1's entire defect was a `ThrottlingSimulationController`
+ * `ActionValidator`, `DispatchTickLoop` and `PausedClockTickBudget` were all fully tested and never
+ * constructed in production (the last two removed by Issue #1620), and round 1's entire defect was a
+ * `ThrottlingSimulationController`
  * built but never reached. A unit test proving [AgentDriverLoop] behaves correctly proves nothing
  * about whether the run uses it.
  *

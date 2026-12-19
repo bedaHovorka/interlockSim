@@ -57,7 +57,7 @@ import java.util.concurrent.TimeUnit
  * Verifies:
  * - Correct cycle order: sense → decide → post → [SimulationController.awaitIfPaused]; the driver thread
  *   never calls [SimulationController.throttle] (Issue #1618: only the simulation thread applies a rate)
- * - Decisions returned by [DispatcherPlanner.plan] are posted to `ActuatorCommandQueue`
+ * - Decisions returned by [DispatcherPlanner.plan] are posted to the hand-off ([DirectDecisionHandOff])
  * - Decisions are **posted** (not applied in-process) — the driver thread never
  *   mutates simulation state
  * - [SimulationController] is only used in the driver; it is not accessible to the

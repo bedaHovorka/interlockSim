@@ -51,7 +51,7 @@ import org.junit.jupiter.api.Test
  * - [Sp2c21MetricsSnapshot.validAt1], [Sp2c21MetricsSnapshot.correctAt1],
  *   [Sp2c21MetricsSnapshot.oracleAgreementAt1] implemented as defined.
  * - KDoc on [Sp2c21MetricsSnapshot.correctAt1] states it does not prove optimality.
- * - Shadow oracle result discarded — nothing posted to `ActuatorCommandQueue`.
+ * - Shadow oracle result discarded — nothing posted to the hand-off.
  * - **Purity test**: oracle invoked twice with the same observation → identical normalised kinds.
  * - **Non-interference test**: same decisions returned with recorder on vs off.
  * - Comparison is order-insensitive on normalised kinds.
@@ -374,7 +374,7 @@ class Sp2c21MetricsRecorderTest {
 	@DisplayName("shadow oracle comparison")
 	inner class ShadowOracle {
 		@Test
-		fun `oracle result is never posted to ActuatorCommandQueue`() {
+		fun `oracle result is never posted to the hand-off`() {
 			val queue = DirectDecisionHandOff()
 			val inner = mockk<DispatcherPlanner>()
 			every { inner.capabilities } returns mockk(relaxed = true)

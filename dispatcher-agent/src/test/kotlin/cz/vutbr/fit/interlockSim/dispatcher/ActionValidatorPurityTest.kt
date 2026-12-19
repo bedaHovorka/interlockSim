@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test
  * Verifies two properties stated in the acceptance criteria:
  *
  * 1. **Constructor-shape purity**: [ActionValidator] holds no reference to
- *    [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort] or `ActuatorCommandQueue` —
+ *    [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort] or a decision hand-off (`DecisionPoster`) —
  *    both live simulation objects. A reference to either would couple the validator to
  *    mutable sim state and violate the "never mutates" contract.
  *

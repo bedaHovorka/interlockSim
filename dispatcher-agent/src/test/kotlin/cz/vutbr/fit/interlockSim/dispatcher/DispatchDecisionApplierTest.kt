@@ -632,7 +632,7 @@ class DispatchDecisionApplierTest {
 	/**
 	 * Tests for the four SP1.7 tool-driven [DispatchDecision] subtypes introduced to satisfy
 	 * the kDisco threading contract.  These subtypes allow actuator tools running on the Koog
-	 * agent driver thread to marshal their commands through `ActuatorCommandQueue` and have
+	 * agent driver thread to marshal their commands through the hand-off (`DecisionPoster`) and have
 	 * [DispatchDecisionApplier.onControlStep] apply them on the kDisco simulation thread.
 	 */
 	@Nested

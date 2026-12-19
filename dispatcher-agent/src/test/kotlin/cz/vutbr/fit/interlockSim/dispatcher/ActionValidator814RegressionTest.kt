@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * Regression test for Issue #814 Symptom 3 (SP2c.3, Issue #826):
- * `ROUTE_ALREADY_HELD_TO_SAME_TARGET` is rejected **before** any `ActuatorCommandQueue.postAll`
+ * `ROUTE_ALREADY_HELD_TO_SAME_TARGET` is rejected **before** any `DecisionPoster.postAll`
  * call, and before [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
  * is reached.
  *
@@ -46,8 +46,8 @@ import org.junit.jupiter.api.Test
  * 1. The validator rejects `RequestRoute("T1", "A", "B")` with
  *    [RejectionCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET] when T1 already holds a reservation
  *    whose `targetName == "B"`.
- * 2. After the validation runs, **zero calls** to `ActuatorCommandQueue.postAll` were made —
- *    the rejected action never reached the queue, never became a
+ * 2. After the validation runs, **zero calls** to `DecisionPoster.postAll` were made —
+ *    the rejected action never reached the hand-off, never became a
  *    [cz.vutbr.fit.interlockSim.sim.DispatchDecision], and never reached
  *    [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService].
  *
@@ -132,7 +132,7 @@ class ActionValidator814RegressionTest {
 				toEndpointName = "B"
 			)
 
-		// Spy on the ActuatorCommandQueue to verify postAll is never called for a rejected action
+		// Spy on the hand-off to verify postAll is never called for a rejected action
 		val queueSpy = mockk<DirectDecisionHandOff>(relaxed = true)
 
 		// ── Act ───────────────────────────────────────────────────────────────

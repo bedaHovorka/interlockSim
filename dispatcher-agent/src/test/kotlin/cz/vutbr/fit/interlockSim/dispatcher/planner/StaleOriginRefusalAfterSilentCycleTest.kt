@@ -46,7 +46,7 @@ import java.time.Duration
  *
  * The production chain is wired without a simulation: [KoogAgentPlanAdapter] plans with a mocked
  * agent and reports its ticks to a [DefaultDispatcherRunRecorder]; the returned decisions are
- * posted to an `ActuatorCommandQueue` over a [CommandCorrelationMap] exactly as
+ * posted to a `DirectDecisionHandOff` over a [CommandCorrelationMap] exactly as
  * `AgentLoopDriver` posts them; [refuseAll] stands in for `DispatchDecisionApplier`: it drains the
  * queue, correlates every decision and reports the refusal the interlocking would give.
  */

@@ -26,12 +26,12 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
- * Integration test for the [ActionValidator] → `ActuatorCommandQueue` gating contract
+ * Integration test for the [ActionValidator] → decision hand-off ([DirectDecisionHandOff]) gating contract
  * (SP2c.3, Issue #826).
  *
  * Asserts that a caller following the correct validation pattern — validate first, post only if
- * [ValidationVerdict.Valid] — never calls `ActuatorCommandQueue.postAll` for rejected actions.
- * A spy wraps the queue so [io.mockk.verify] can confirm zero posts.
+ * [ValidationVerdict.Valid] — never calls [DirectDecisionHandOff.postAll] for rejected actions.
+ * A spy wraps the hand-off so [io.mockk.verify] can confirm zero posts.
  *
  * This test does **not** run [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] or
  * any live simulation state — it exercises the pre-execution validation layer in isolation.
@@ -39,7 +39,7 @@ import org.junit.jupiter.api.Test
  * @since Issue #826 (SP2c.3 — Goal 10)
  */
 @Tag("integration-test")
-@DisplayName("ActionValidator integration — rejected actions must not reach ActuatorCommandQueue (SP2c.3 #826)")
+@DisplayName("ActionValidator integration — rejected actions must not reach the hand-off (SP2c.3 #826)")
 class ActionValidatorQueueGatingIntegrationTest {
 	private val validator =
 		ActionValidator(
@@ -48,13 +48,13 @@ class ActionValidatorQueueGatingIntegrationTest {
 			routeTable = RouteTable.EMPTY
 		)
 
-	/** A spy wrapping a real `ActuatorCommandQueue` so we can verify `postAll` calls. */
+	/** A spy wrapping a real [DirectDecisionHandOff] so we can verify `postAll` calls. */
 	private val queue = spyk(DirectDecisionHandOff())
 
 	// ── Helper to simulate the correct "validate-then-post" pattern ────────────
 
 	/**
-	 * Validate [action] against [observation]; call `ActuatorCommandQueue.postAll` with a
+	 * Validate [action] against [observation]; call [DirectDecisionHandOff.postAll] with a
 	 * dummy decision if and only if the verdict is [ValidationVerdict.Valid].
 	 * Returns the [ValidationVerdict].
 	 */

@@ -95,7 +95,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * `KoogAgentFactory` and a live LLM, so it cannot run here. Its admission safety net is a small,
  * fully-specified policy — "post `ApproveTrain` for the oldest queued train(s), FIFO, up to the
  * free capacity, after every completed non-fallback cycle" — and [SafetyNet] reimplements exactly
- * that policy against the same `ActuatorCommandQueue`. The unit-level fidelity of the real
+ * that policy against the same [DirectDecisionHandOff]. The unit-level fidelity of the real
  * implementation to this policy is already locked down by `KoogAgentPlanAdapterTest`; what this
  * class adds is what that unit test cannot show — that the policy actually keeps trains flowing
  * through a real simulation.

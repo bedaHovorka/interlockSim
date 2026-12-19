@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * (SP2c.24, Issue #847).
  *
  * Before this, `tickPeriodMs` was written into every run JSON as the `-1` "not applicable"
- * sentinel: its only consumer was [DispatchTickLoop], which production never constructs.
+ * sentinel: its only consumer was `DispatchTickLoop`, which production never constructed (removed by Issue #1620).
  *
  * @since Issue #847 (SP2c.24 — parameter grid)
  */

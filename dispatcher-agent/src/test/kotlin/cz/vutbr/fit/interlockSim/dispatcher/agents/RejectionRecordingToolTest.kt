@@ -29,8 +29,8 @@ import org.junit.jupiter.api.Test
  *
  * Counting rejections has to happen at the tool boundary, because that is the only place a live
  * `shuntingLoopAI` run rejects anything: the LLM calls tools directly through `SinkHolder`, and
- * `ActionValidator` — the component that would otherwise produce [RejectionCode]s — runs only
- * inside the test-only `DispatchTickLoop`.
+ * `ActionValidator` — the component that would otherwise produce [RejectionCode]s — ran only
+ * inside the test-only `DispatchTickLoop` (removed by Issue #1620).
  *
  * The decorator must be invisible to the model: it never alters the [ToolResult] the agent sees,
  * because the message is what teaches the model what to send next.

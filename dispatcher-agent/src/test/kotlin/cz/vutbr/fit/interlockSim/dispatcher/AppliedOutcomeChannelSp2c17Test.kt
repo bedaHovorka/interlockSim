@@ -80,7 +80,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 	/**
 	 * Creates a fully-wired [DispatchDecisionApplier] with the test [correlationMap]
-	 * and [outcomeSink] connected, paired with a `ActuatorCommandQueue` that is also
+	 * and [outcomeSink] connected, paired with a [DirectDecisionHandOff] that is also
 	 * wired to [correlationMap].
 	 */
 	private fun makeWiredApplier(): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {

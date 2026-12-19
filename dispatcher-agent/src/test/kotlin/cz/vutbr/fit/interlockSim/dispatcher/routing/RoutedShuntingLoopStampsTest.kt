@@ -52,7 +52,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * - O ≤ N ≤ D for every recorded command, with seq in drain order; in lock-step every batch is translated on the
  *   tick it observed (N = O) and drained at the next control step (D = N + 1);
- * - nothing takes the old path: the `ActuatorCommandQueue` and its correlation map never see a decision, and
+ * - nothing takes the old path: the arm's direct hand-off and its correlation map never see a decision, and
  *   every action outcome the applier reported belongs to a drained low-level command.
  */
 @Tag("integration-test")
@@ -171,7 +171,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 		).isEmpty()
 	}
 
-	/** The `ActuatorCommandQueue` and its correlation map never saw a decision. */
+	/** The arm's direct hand-off ([oldQueue]) and its correlation map never saw a decision. */
 	private fun assertNothingTookOldPath(
 		correlationMap: CommandCorrelationMap,
 		oldQueue: DirectDecisionHandOff

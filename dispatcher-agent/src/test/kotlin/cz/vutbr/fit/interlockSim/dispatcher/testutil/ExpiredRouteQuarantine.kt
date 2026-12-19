@@ -36,8 +36,8 @@ private val logger = KotlinLogging.logger {}
  * fails fast: the asynchronous `DispatchObservation.from` adapter does not carry them yet (Issue #1249).
  *
  * [onReservationExpired] runs on the simulation thread, [decide] on the dispatcher's thread (the same
- * thread in the synchronous wiring, the driver thread under
- * [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop]); hence the concurrent maps, as in
+ * thread in the synchronous wiring, the driver thread under the reference loop `DispatchTickLoop` until
+ * Issue #1620 removed it); hence the concurrent maps, as in
  * [cz.vutbr.fit.interlockSim.dispatcher.agents.ConflictHintLatch].
  */
 class ExpiredRouteQuarantine(

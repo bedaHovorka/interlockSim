@@ -96,7 +96,7 @@ import java.util.concurrent.TimeUnit
  *
  * The stack is the one of `RuleBasedDispatcherDeterminismRunner` (retired by #1620),
  * minus its `DispatchTickLoop`: the dispatcher decides on the simulation thread inside the control
- * step, the decisions go through the `ActuatorCommandQueue` and the [DispatchDecisionApplier], whose
+ * step, the decisions go through a [DirectDecisionHandOff] and the [DispatchDecisionApplier], whose
  * duplicate-`ReservePath` guard is evicted on every block release exactly as
  * `ExampleRegistry.wireDispatcherAgent` evicts it. The loop runs on a [NavigationDecoratingContext] so
  * every `errorStop` (which stops the run without throwing) is recorded. Both arms run the same fixture

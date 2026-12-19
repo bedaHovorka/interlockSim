@@ -286,7 +286,7 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 
 /**
  * The applier on [loop], reporting to [actionOutcomeSink]; its translator and hold port read [routeTable]. Its own
- * `ActuatorCommandQueue` stays empty: the
+ * `DirectDecisionHandOff` stays empty: the
  * script's commands are handed in through [DispatchDecisionApplier.applyCommands]. Its executor and hold port come
  * from the shared factory [armCommandExecution] (Issue #1582), as every other arm's: the hold port is the loop's
  * hold evaluator and a produced `SetSwitch` is checked against the live switch reading.
@@ -380,7 +380,7 @@ internal fun scriptedTickOutcome(commands: List<HighLevelCommand>): TickOutcome 
 /**
  * Fails the run when [commands] hold one command reference more than once ([HighLevelCommand.NoOp]
  * exempt). The rule of #1479 for scripts stays although the commands no longer pass the queue: a script
- * that runs through `ActuatorCommandQueue`, whose [CommandCorrelationMap] keys commands by reference, would
+ * that ran through the old `ActuatorCommandQueue`, whose [CommandCorrelationMap] keyed commands by reference, would
  * lose the author of a repeated reference, so a script returns a new instance for each command. A `NoOp`
  * is never recorded as an action.
  */

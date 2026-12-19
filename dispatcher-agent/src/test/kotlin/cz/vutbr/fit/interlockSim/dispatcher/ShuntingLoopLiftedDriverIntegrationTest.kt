@@ -93,7 +93,7 @@ class ShuntingLoopLiftedDriverIntegrationTest : DispatcherKoinTestBase() {
 	 * when each decision is computed. This eliminates the OS-scheduling race that can
 	 * cause two trains to compete for the same block in a free-running headless run.
 	 *
-	 * All production components ([AgentLoopDriver], `ActuatorCommandQueue`,
+	 * All production components ([AgentLoopDriver], the `DirectDecisionHandOff`,
 	 * [DispatchDecisionApplier]) run on their production threads; only the pacing
 	 * between the driver and the kDisco sim thread is pinned.
 	 */

@@ -74,7 +74,7 @@ class ActionAttributionTest {
 		@Test
 		@DisplayName("a TIMEOUT_NOOP attributed action always has action NoOp")
 		fun timeoutNoOpActionIsAlwaysNoOp() {
-			// DispatchTickLoop substitutes NoOp with TIMEOUT_NOOP when the budget is exceeded.
+			// The removed reference loop substituted NoOp with TIMEOUT_NOOP when the budget was exceeded (Issue #1620).
 			// Verify the invariant: TIMEOUT_NOOP is always paired with NoOp at the type level.
 			val action = attributed(ActionAuthor.TIMEOUT_NOOP, DispatchAction.NoOp)
 

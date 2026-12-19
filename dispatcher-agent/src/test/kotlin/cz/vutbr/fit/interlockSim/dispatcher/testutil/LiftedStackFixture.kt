@@ -90,7 +90,7 @@ class LiftedStackFixture(
 	 *   does; `null` (the default) keeps the pre-existing gates' unattributed queue.
 	 * @param actionOutcomeSink Receives the applier's per-action outcomes (author, phase); `null` by default.
 	 * @param plannerFactory Builds the [DispatcherPlanner] this run drives, given the shared
-	 *   `ActuatorCommandQueue`. Defaults to the [RuleBasedPlanAdapter] both pre-existing gates
+	 *   [DirectDecisionHandOff]. Defaults to the [RuleBasedPlanAdapter] both pre-existing gates
 	 *   use, so their behaviour is unchanged. Issue #814's regression tests substitute scripted
 	 *   planners here to reproduce specific LLM misbehaviours against a real simulation.
 	 */
