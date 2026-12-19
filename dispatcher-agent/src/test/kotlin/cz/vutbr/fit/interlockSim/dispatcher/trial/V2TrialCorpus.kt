@@ -81,7 +81,9 @@ class CanonicalTrainNames {
 /**
  * The state-backed corpus of recorded `cervenyUjezdAI` cycle messages of the V2 check (Issue #1630, R47): 20 target
  * messages per V2 tool, rendered by the production V2 renderer from the deterministic scripted run of
- * [CorpusScript]. It is stored in test resources ([RESOURCE]) and its sha256 is recorded before the first live trial.
+ * [CorpusScript]. It is stored in test resources ([RESOURCE]) and its sha256 is recorded with every live result: a
+ * reviewed prompt starts a new measurement series with a regenerated corpus, and earlier live results stay tied to
+ * the corpus they ran on.
  */
 object V2TrialCorpus {
 	/** The corpus in test resources. */
@@ -264,8 +266,9 @@ object V2TrialCorpus {
 
 	/** The corpus file of [entries]. */
 	fun render(entries: List<CorpusEntry>): String =
-		"# example\tscriptId\tseed\tstep\tsimTime\ttargetTool\tmessageSha256 (Issues #1630, #1631; regenerate only " +
-			"before the first live trial)\n" + entries.joinToString("\n", postfix = "\n") { it.line() }
+		"# example\tscriptId\tseed\tstep\tsimTime\ttargetTool\tmessageSha256 (Issues #1630, #1631; regenerate when " +
+			"a reviewed prompt starts a new measurement series; earlier live results stay tied to their corpus)\n" +
+			entries.joinToString("\n", postfix = "\n") { it.line() }
 }
 
 /**

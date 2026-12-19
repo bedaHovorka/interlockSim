@@ -16,7 +16,8 @@ import java.io.File
 
 /**
  * Writes the V2 trial corpus (Issue #1630) to the file named by [ENV]; skipped unless it is set. The corpus is
- * written once, committed with its sha256, and never rewritten after the first live trial.
+ * committed with its sha256 and regenerated only when a reviewed prompt starts a new measurement series; earlier
+ * live results stay tied to the corpus they ran on.
  *
  * ```
  * INTERLOCKSIM_V2_CORPUS_WRITE=$PWD/dispatcher-agent/src/test/resources/cz/vutbr/fit/interlockSim/dispatcher/trial/v2-trial-corpus.tsv \
