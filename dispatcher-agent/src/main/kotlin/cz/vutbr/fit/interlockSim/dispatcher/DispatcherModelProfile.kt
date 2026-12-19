@@ -17,12 +17,22 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * How the dispatcher talks to the model (Issue #1587). This leaf builds one mode; each other mode comes with the leaf
- * that builds it, and a profile that names a mode this build does not have fails to load.
+ * How the dispatcher talks to the model (Issue #1587). Each mode comes with the leaf that builds it, and a profile that
+ * names a mode this build does not have fails to load. Both modes send the same text for a tool result (the tool's
+ * name, whether it failed, the output); they differ in the message that carries it (Issue #1638).
  */
 enum class ToolMode {
-	/** Today's transport: Koog's native tool calls, with the tool results inlined into the conversation. */
-	INLINED_TOOL_CALLS
+	/**
+	 * Today's transport: Koog's native tool calls, with each tool result folded into the text of a `role=user` message
+	 * (`ToolResultInliningPromptExecutor`).
+	 */
+	INLINED_TOOL_CALLS,
+
+	/**
+	 * Koog's native tool calls, with each tool result sent as an Ollama `role=tool` message whose content names the
+	 * tool and its outcome (`NativeToolResultPromptExecutor`, Issue #1638).
+	 */
+	NATIVE_TOOL_RESULTS
 }
 
 /**

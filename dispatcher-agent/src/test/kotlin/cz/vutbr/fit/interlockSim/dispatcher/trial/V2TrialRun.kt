@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.EmergencyPoster
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
@@ -116,12 +117,17 @@ interface ModelBackend {
  * @param endTime the simulated end of the run in seconds
  * @param backend the model
  * @param waitBoundSeconds the lock-step's wait bound; a live model's cycle must fit in it
+ * @param toolMode the transport of the tool results (Issue #1638); in both modes each result's text starts with
+ *   [TOOL_RESULT] and the results of one reply's calls follow its assistant message in the next turn's request, in
+ *   call order: inlined, as parts of one user message; native, as one `role=tool` message each, after an empty user
+ *   message ([toolResultsOfRequest] reads both)
  * @param track registers the run's context for cleanup (a test's `tracked()`)
  */
 class V2TrialRun(
 	endTime: Long,
 	private val backend: ModelBackend,
 	waitBoundSeconds: Long = SCRIPTED_WAIT_BOUND_SECONDS,
+	toolMode: ToolMode = ToolMode.INLINED_TOOL_CALLS,
 	track: (DefaultSimulationContext) -> DefaultSimulationContext = { it }
 ) {
 	private val server = MockWebServer()
@@ -140,7 +146,7 @@ class V2TrialRun(
 	val routeTable: RouteTable
 	val execution: ArmCommandExecution
 	val inputs: V2ToolInputs
-	val profile: DispatcherModelProfile = defaultProfileOnV2()
+	val profile: DispatcherModelProfile = defaultProfileOnV2().copy(toolMode = toolMode)
 
 	/** Every recorded `/api/chat` exchange, in order. */
 	val exchanges: MutableList<ChatExchange> = CopyOnWriteArrayList()
@@ -409,6 +415,31 @@ class V2TrialRun(
 			} else {
 				lastContent.split(RESULT_START).filter { it.isNotBlank() }.map { it.trimEnd('\n') }
 			}
+
+		/**
+		 * The tool results of an `/api/chat` request [body], in call order, whatever the tool mode: the contents of the
+		 * `role=tool` messages after the last assistant message (native: Koog's Ollama DTO has no `tool_call_id`, so the
+		 * results match the calls by position), or else the inlined parts of the last message ([toolResultsOf]).
+		 */
+		fun toolResultsOfRequest(body: String): List<String> {
+			val messages =
+				Json
+					.parseToJsonElement(body)
+					.jsonObject["messages"]
+					?.jsonArray
+					.orEmpty()
+					.map { it.jsonObject }
+			val roleOf = { message: JsonObject -> message["role"]?.jsonPrimitive?.content }
+			val toolMessages =
+				messages
+					.drop(messages.indexOfLast { roleOf(it) == "assistant" } + 1)
+					.filter { roleOf(it) == "tool" }
+			return if (toolMessages.isEmpty()) {
+				toolResultsOf(lastContent(body))
+			} else {
+				toolMessages.map { it["content"]?.jsonPrimitive?.content.orEmpty() }
+			}
+		}
 
 		private val RESULT_START = Regex("""\n(?=Tool \w+ returned)""")
 

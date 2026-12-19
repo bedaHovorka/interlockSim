@@ -9,18 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.executor
 
-import ai.koog.agents.core.tools.ToolDescriptor
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.ModerationResult
 import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.LLMChoice
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
-import ai.koog.prompt.streaming.StreamFrame
-import ai.koog.prompt.structure.json.generator.BasicJsonSchemaGenerator
-import ai.koog.prompt.structure.json.generator.StandardJsonSchemaGenerator
-import kotlinx.coroutines.flow.Flow
 
 /**
  * [PromptExecutor] decorator that folds each [MessagePart.Tool.Result] into ordinary user text
@@ -49,79 +40,40 @@ import kotlinx.coroutines.flow.Flow
  * can, and because `OllamaConverters`' `filterIsInstance<MessagePart.Tool.Result>()` then matches
  * nothing, the empty turn and the per-part WARN disappear with it.
  *
+ * This is the transport of `ToolMode.INLINED_TOOL_CALLS`; `ToolMode.NATIVE_TOOL_RESULTS` sends the same text as a
+ * `role="tool"` message instead ([NativeToolResultPromptExecutor], Issue #1638).
+ *
+ * ## Thinking and the chat template (Issue #1638, read from `/api/show`, no model run)
+ *
+ * The chat template of `thinkingcap-qwen-dispatcher:latest` (the same template as its parent
+ * `hf.co/bottlecapai/ThinkingCap-Qwen3.8-27B-GGUF:Q4_K_M`, SHA-256 `c3cf9e34…7a81041`, read 2026-12-16) keeps an
+ * assistant turn's reasoning when `preserve_thinking` is undefined or `true`; only with `preserve_thinking=false`
+ * does it keep the reasoning just after the last user query, where a user turn counts as a query unless its whole
+ * content is one `<tool_response>…</tool_response>`. The request never sets `preserve_thinking`, so under the
+ * template's default the earlier reasoning of a cycle stays in both tool modes. With `preserve_thinking=false` both
+ * modes as built drop it: the inlined result is a user query itself, and the native mode still sends Koog's empty
+ * user turn before its `role="tool"` message. The template reads the reasoning from `reasoning_content`, while Koog
+ * sends it as `thinking`; whether Ollama maps one to the other is not visible without a model run (the Order 10
+ * grid, #1631, measures the behaviour).
+ *
  * Applied to every provider rather than Ollama alone: the rewrite is a lossless upgrade for any
  * transport, and gating it on provider would make the prompt the model sees depend on which client
  * happened to be configured.
  *
- * @property delegate The real executor this one wraps; receives the rewritten [Prompt].
+ * @param delegate The real executor this one wraps; receives the rewritten prompt.
  *
  * @since Issue #847 (round 3)
  */
 class ToolResultInliningPromptExecutor(
-	private val delegate: PromptExecutor
-) : PromptExecutor() {
-	override suspend fun execute(
-		prompt: Prompt,
-		model: LLModel,
-		tools: List<ToolDescriptor>
-	): Message.Assistant = delegate.execute(prompt.withInlinedToolResults(), model, tools)
-
-	override fun executeStreaming(
-		prompt: Prompt,
-		model: LLModel,
-		tools: List<ToolDescriptor>
-	): Flow<StreamFrame> = delegate.executeStreaming(prompt.withInlinedToolResults(), model, tools)
-
-	override suspend fun executeMultipleChoices(
-		prompt: Prompt,
-		model: LLModel,
-		tools: List<ToolDescriptor>
-	): LLMChoice = delegate.executeMultipleChoices(prompt.withInlinedToolResults(), model, tools)
-
-	override suspend fun moderate(
-		prompt: Prompt,
-		model: LLModel
-	): ModerationResult = delegate.moderate(prompt.withInlinedToolResults(), model)
-
-	override suspend fun models(): List<LLModel> = delegate.models()
-
-	override fun getStandardJsonSchemaGenerator(model: LLModel): StandardJsonSchemaGenerator =
-		delegate.getStandardJsonSchemaGenerator(model)
-
-	override fun getBasicJsonSchemaGenerator(model: LLModel): BasicJsonSchemaGenerator =
-		delegate.getBasicJsonSchemaGenerator(model)
-
-	override fun close() = delegate.close()
-}
-
-/**
- * Returns this prompt with every user message's tool results rewritten as text, or the same
- * instance when there is nothing to rewrite.
- */
-private fun Prompt.withInlinedToolResults(): Prompt {
-	val needsRewrite = messages.any { it is Message.User && it.parts.any { part -> part is MessagePart.Tool.Result } }
-	return if (needsRewrite) {
-		copy(messages = messages.map { if (it is Message.User) it.withInlinedToolResults() else it })
-	} else {
-		this
+	delegate: PromptExecutor
+) : ToolResultRewritingPromptExecutor(delegate) {
+	override fun rewrite(userMessage: Message.User): Message.User {
+		val results = userMessage.parts.filterIsInstance<MessagePart.Tool.Result>()
+		val retained = userMessage.parts.filter { it !is MessagePart.Tool.Result }
+		// Separated from any retained text so the two do not run together in the converter's
+		// StringBuilder, which concatenates text parts with no delimiter of its own.
+		val separator = if (retained.any { it is MessagePart.Text }) "\n" else ""
+		val rendered = results.joinToString(separator = "\n", prefix = separator) { it.renderedToolResult() }
+		return userMessage.copy(parts = retained + MessagePart.Text(rendered))
 	}
 }
-
-private fun Message.User.withInlinedToolResults(): Message.User {
-	val results = parts.filterIsInstance<MessagePart.Tool.Result>()
-	if (results.isEmpty()) return this
-
-	val retained = parts.filter { it !is MessagePart.Tool.Result }
-	// Separated from any retained text so the two do not run together in the converter's
-	// StringBuilder, which concatenates text parts with no delimiter of its own.
-	val separator = if (retained.any { it is MessagePart.Text }) "\n" else ""
-	val rendered = results.joinToString(separator = "\n", prefix = separator) { it.render() }
-	return copy(parts = retained + MessagePart.Text(rendered))
-}
-
-private fun MessagePart.Tool.Result.render(): String =
-	if (isError) {
-		"Tool $tool returned an error: $output"
-	} else {
-		"Tool $tool returned: $output"
-	}

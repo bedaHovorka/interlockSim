@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -22,6 +23,9 @@ import java.io.File
  * into the rebuilt state offline ([V2TrialRunner.replay]). It runs only when [ENV_OUT] names an output folder, so an
  * `integrationTest` with Ollama reachable never starts it by accident. The 3 wired `cervenyUjezdAI` runs of the check
  * are `aiSweep` runs (see the PR body).
+ *
+ * [ENV_TOOL_MODE] picks the tool mode of the trials (Issue #1638: the 20 trials per mode of the interface check);
+ * unset, the default profile's inlined transport runs.
  *
  * Writes `trials.tsv` (one line per trial and call) and `summary.md` (per tool: legal-call rate, target-tool rate
  * and corrected-after-denial rate as k/20, the defects, the reruns, void sets) to that folder.
@@ -39,9 +43,12 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 		val out = File(checkNotNull(System.getenv(ENV_OUT))).apply { mkdirs() }
 		val ollama = System.getenv("OLLAMA_BASE_URL")?.takeIf { it.isNotBlank() } ?: DEFAULT_OLLAMA
 		val corpusText = checkNotNull(javaClass.getResource(V2TrialCorpus.RESOURCE)).readText()
+		val toolMode =
+			System.getenv(ENV_TOOL_MODE)?.takeIf { it.isNotBlank() }?.let(ToolMode::valueOf) ?: ToolMode.INLINED_TOOL_CALLS
 		val runner =
 			V2TrialRunner(
 				waitBoundSeconds = V2TrialRun.defaultProfileOnV2().inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS,
+				toolMode = toolMode,
 				track = { it.tracked() }
 			)
 		val sets = V2TrialCorpus.parse(corpusText).groupBy { it.targetTool }
@@ -73,7 +80,7 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 			results[tool] = SetResult(records, reruns, void = reruns > MAX_RERUNS)
 			out.resolve("trials.tsv").writeText(trials.toString())
 		}
-		out.resolve("summary.md").writeText(summary(V2TrialCorpus.sha256(corpusText), results, notes))
+		out.resolve("summary.md").writeText(summary(V2TrialCorpus.sha256(corpusText), toolMode, results, notes))
 		println(out.resolve("summary.md").readText())
 	}
 
@@ -101,13 +108,17 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 
 	private fun summary(
 		corpusSha256: String,
+		toolMode: ToolMode,
 		results: Map<String, SetResult>,
 		notes: List<String>
 	): String =
 		buildString {
 			appendLine("# V2 check trial sets (Issue #1630, R47)")
 			appendLine()
-			appendLine("Corpus sha256: `$corpusSha256`; model profile `${V2TrialRun.PROFILE_ID}` with prompt variant V2.")
+			appendLine(
+				"Corpus sha256: `$corpusSha256`; model profile `${V2TrialRun.PROFILE_ID}` with prompt variant V2 and " +
+					"tool mode `$toolMode`."
+			)
 			appendLine()
 			appendLine(
 				"| Tool | Trials | Legal-call rate | Target-tool rate | Corrected after denial | Defects | Reruns | Void |"
@@ -138,6 +149,9 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 	companion object {
 		/** Names the output folder; the check runs only when it is set. */
 		const val ENV_OUT: String = "INTERLOCKSIM_V2_TRIAL_OUT"
+
+		/** Names the tool mode of the trials (Issue #1638); unset runs the profile's inlined transport. */
+		const val ENV_TOOL_MODE: String = "INTERLOCKSIM_V2_TRIAL_TOOL_MODE"
 
 		private const val DEFAULT_OLLAMA = "http://localhost:11434"
 		private const val MAX_RERUNS = 2

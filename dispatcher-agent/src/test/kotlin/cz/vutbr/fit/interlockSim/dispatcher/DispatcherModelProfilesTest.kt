@@ -192,6 +192,19 @@ class DispatcherModelProfilesTest {
 	}
 
 	@Test
+	fun `a profile with the native tool mode loads, reaches the executor config and the run record (Issue 1638)`() {
+		val profile = checkNotNull(load("p.tag=m:1\np.toolMode=NATIVE_TOOL_RESULTS\n").byId("p"))
+
+		assertThat(profile.toolMode).isEqualTo(ToolMode.NATIVE_TOOL_RESULTS)
+		assertThat(OllamaExecutorConfig().forProfile(profile).toolMode).isEqualTo(ToolMode.NATIVE_TOOL_RESULTS)
+		assertThat(profile.recordOf(ModelProfileRecord("m:1", null, null)).toolMode).isEqualTo("NATIVE_TOOL_RESULTS")
+		// The shipped profiles keep the inlined transport until Order 10 chooses (#1631).
+		DispatcherModelProfiles.shipped.profiles.values.forEach { shippedProfile ->
+			assertThat(shippedProfile.toolMode, name = shippedProfile.id).isEqualTo(ToolMode.INLINED_TOOL_CALLS)
+		}
+	}
+
+	@Test
 	fun `a profile that names an unbuilt tool mode does not load`() {
 		assertFailure { load("p.tag=m:1\np.toolMode=JSON_PLAN\n") }.messageContains("toolMode")
 	}

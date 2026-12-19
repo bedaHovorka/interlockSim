@@ -17,6 +17,9 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import assertk.assertions.isTrue
+import assertk.assertions.startsWith
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -54,6 +57,60 @@ class V2TrialRunnerTest : DispatcherKoinTestBase() {
 		assertThat(refused.result, name = "set_route result").isNotNull().contains("REFUSED (UNKNOWN_TRAIN")
 		assertThat(noOp.result.orEmpty(), name = "no_op result").contains("Tool no_op returned")
 		assertThat(noOp.result.orEmpty(), name = "no_op result").doesNotContain("REFUSED")
+	}
+
+	@Test
+	fun `two calls of one reply get the same results in the inlined and the native tool mode`() {
+		val entry = corpus.first { it.targetTool == "approve_train" }
+
+		val inlined = runner.trial(entry, RefusedAndApproved())
+		val native =
+			V2TrialRunner(toolMode = ToolMode.NATIVE_TOOL_RESULTS, track = { it.tracked() })
+				.trial(entry, RefusedAndApproved())
+
+		assertThat(inlined.calls.map { it.tool }).containsExactly("set_route", "approve_train")
+		val (refused, approved) = inlined.calls
+		assertThat(refused.result.orEmpty(), name = "set_route result").contains("REFUSED (UNKNOWN_TRAIN")
+		assertThat(approved.result.orEmpty(), name = "approve_train result").startsWith("Tool approve_train returned:")
+		assertThat(approved.legal, name = "approve_train: $approved").isTrue()
+		assertThat(native.calls.map { it.result }, name = "native results").isEqualTo(inlined.calls.map { it.result })
+		assertThat(native.calls).isEqualTo(inlined.calls)
+		assertThat(native.defects(), name = "native defects").isEmpty()
+	}
+
+	@Test
+	fun `a result that names another tool than its call is a defect`() {
+		val swapped =
+			TrialJudge.Judged(
+				tool = "set_route",
+				arguments = emptyMap(),
+				inSurface = true,
+				schemaValid = true,
+				preCheckCode = null,
+				legal = true,
+				result = "Tool approve_train returned: emitted approve_train"
+			)
+
+		val defects = TrialRecord(corpus.first(), messageMatches = true, calls = listOf(swapped)).defects()
+
+		assertThat(defects).containsExactly(
+			"set_route: the result at its position names another tool: Tool approve_train returned: emitted approve_train"
+		)
+	}
+
+	/** Answers the target cycle's first turn with a refused `set_route` and the approval of the first queued train. */
+	private class RefusedAndApproved : ModelBackend {
+		override fun chat(turn: ChatTurn): String {
+			if (turn.turnInCycle != 0) return CorpusScript.DONE_REPLY
+			val queued = checkNotNull(QUEUED.find(turn.cycleMessage)) { "no queued train in the cycle message" }
+			return CorpusScript.toolCallsReply(
+				listOf(
+					CorpusScript.call("set_route", "train" to "Train #999999", "target" to "nowhere"),
+					CorpusScript.call("approve_train", "trainId" to queued.groupValues[1])
+				),
+				1
+			)
+		}
 	}
 
 	@Test
@@ -98,6 +155,7 @@ class V2TrialRunnerTest : DispatcherKoinTestBase() {
 	}
 
 	private companion object {
+		val QUEUED = Regex("""- (Train #\d+) \(queued\)""")
 		val ROUTE = Regex("""^- (R\d+) """, RegexOption.MULTILINE)
 	}
 }
