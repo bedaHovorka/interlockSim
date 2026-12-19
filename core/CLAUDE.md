@@ -25,6 +25,7 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 ./gradlew :core:armCommandExecutionFactoryCheck  # arm executor/hold-port factory tripwire (every module's src)
 ./gradlew :core:emptyRouteTableCheck        # empty route table only on the rule-based wirings (every module's src)
 ./gradlew :core:renewRouteProducerCheck     # low-level RenewRoute producer tripwire (every module's src)
+./gradlew :core:deferredCancelRegistrationCheck  # deferred-cancel registration caller tripwire (every module's src)
 ```
 
 - **Purity gate:** `checkCoreCommonMainPurity` fails the build if
@@ -58,6 +59,11 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
   `RenewRouteProducerArchitectureTest`: a `LowLevelCommand.RenewRoute` is built only by `RouteIdTranslation`
   (the translation of a dispatcher's `renew_route`) and decoded only by the replay `CommandCodec`; no translator,
   applier, hold, sweeper or control arm renews by itself. Every module's `src/` trees are inputs of its task.
+- **Only the command executor registers a deferred cancel:** `deferredCancelRegistrationCheck` (Issue #1664) runs
+  `DeferredCancelRegistrationArchitectureTest`: the port's `registerDeferredTrainCancel` / `registerDeferredRouteCancel`
+  are called only by `NetworkCommandExecutor`, and the kernel's `rememberDeferred…Cancel` only by
+  `DefaultNetworkActuatorPort`, so the kernel's time release completes only a dispatcher's cancel, never a sweeper or
+  expiry deferral. Every module's `src/` trees are inputs of its task.
 - **`linuxX64Test` JUnit XML reports are disabled** in `core/build.gradle.kts` — a
   workaround for a Gradle × Kotlin/Native race
   ([gradle/gradle#33990](https://github.com/gradle/gradle/issues/33990), KT-69896)

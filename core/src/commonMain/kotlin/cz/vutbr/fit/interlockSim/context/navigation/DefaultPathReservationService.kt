@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.context.navigation
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.RouteFinder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.ReservationResult.PreconditionChanged
@@ -176,6 +177,19 @@ class DefaultPathReservationService(
 		)
 
 	/**
+	 * The dispatcher cancels approach locking deferred, which the kernel completes by itself (Issue #1664).
+	 * `internal` so tests can read whether an entry is pending.
+	 */
+	internal val deferredCancels =
+		DeferredCancelTable(
+			registry,
+			releaser::releasePathDetailed,
+			releaser::releaseRouteChain,
+			releaser::chainIdsOf,
+			releaser::inBookingWindow
+		)
+
+	/**
 	 * The one kernel-side reservation expiry (Issue #1174): the TTL, the candidate query and the
 	 * release policy live in [DefaultReservationExpiry]; the service stays the single facade and
 	 * exposes the trigger through [ReservationExpiry] (the #1152 allow-list keeps `ShuntingLoop`
@@ -189,7 +203,8 @@ class DefaultPathReservationService(
 			ttlSimSeconds = reservationTtlSimSeconds,
 			expiryRelease = releaser::releasePathDetailed,
 			expiryClocks = expiryClocks,
-			actObservers = expiryActObservers
+			actObservers = expiryActObservers,
+			completeDeferredCancels = deferredCancels::complete
 		)
 
 	/**
@@ -345,6 +360,10 @@ class DefaultPathReservationService(
 	 * bypass rollback relies on. Do not "simplify" a `DEFAULT_MAX_PATH_DEPTH,
 	 * topologicalPaths = null` call site back to the short overload — that would re-enable
 	 * per-attempt expiry.
+	 *
+	 * Every route a commit opens is granted through here, so this is the one place the grant is recorded for a pending
+	 * deferred cancel of the train (Issue #1664, [DeferredCancelTable.onGrant]); a planned reroute's replacement carries
+	 * the id it replaces ([PlannedRoute.replacesRouteId]).
 	 */
 	internal fun reservePath(
 		trainId: String,
@@ -353,6 +372,20 @@ class DefaultPathReservationService(
 		maxDepth: Int,
 		topologicalPaths: Lazy<List<List<TrackSection>>>?,
 		planned: PlannedRoute? = null
+	): PathReservationService.ReservationResult =
+		reserveCandidates(trainId, start, target, maxDepth, topologicalPaths, planned).also { result ->
+			val granted = (result as? PathReservationService.ReservationResult.Success)?.routeId
+			if (granted != null) deferredCancels.onGrant(trainId, granted, planned?.replacesRouteId)
+		}
+
+	/** The body of [reservePath], before the grant is recorded. */
+	private fun reserveCandidates(
+		trainId: String,
+		start: DynamicPathSeparator,
+		target: DynamicPathSeparator,
+		maxDepth: Int,
+		topologicalPaths: Lazy<List<List<TrackSection>>>?,
+		planned: PlannedRoute?
 	): PathReservationService.ReservationResult {
 		// Step 0 (Issue #1188): a route runs signal-to-signal, so a non-oriented start (a switch)
 		// is refused here, before any block is reserved or registered -- see
@@ -883,6 +916,21 @@ class DefaultPathReservationService(
 	/** See [RouteReleaser.releaseRouteChain] (Issue #1469 PR-B). */
 	override fun releaseRouteChain(routeId: Long): RouteChainRelease = releaser.releaseRouteChain(routeId)
 
+	/** See [DeferredCancelTable.rememberTrainCancel] (Issue #1664). */
+	override fun rememberDeferredTrainCancel(
+		trainId: String,
+		author: ActionAuthor?
+	): Boolean = deferredCancels.rememberTrainCancel(trainId, author)
+
+	/** See [DeferredCancelTable.rememberRouteCancel] (Issue #1664). */
+	override fun rememberDeferredRouteCancel(
+		routeId: Long,
+		author: ActionAuthor?
+	): Boolean = deferredCancels.rememberRouteCancel(routeId, author)
+
+	/** See [DeferredCancelTable.completed] (Issue #1664). */
+	override fun completedDeferredCancels(): List<CompletedDeferredCancel> = deferredCancels.completed()
+
 	/** See [PathReservationService.hasClearedSignals]; answered by [ClearedSignalLedger.hasClearedSignals]. */
 	override fun hasClearedSignals(trainId: String): Boolean = signalLedger.hasClearedSignals(trainId)
 
@@ -1200,7 +1248,10 @@ class DefaultPathReservationService(
 		// Blast-radius guard (no reordering, no code hardening): a throwing withdrawRoute check here
 		// would abort the rollback and leave the blocks registered behind the STOPped signals -- a
 		// code-bug failure mode, not an expected one.
-		routeId?.let(registry::withdrawRoute)
+		routeId?.let {
+			registry.withdrawRoute(it)
+			deferredCancels.onWithdraw(trainId, it)
+		}
 		val simTime = currentSimulationTime()
 		reservedBlocks.forEach { block ->
 			// Skip blocks the train already owned before this candidate: they belong to a live
@@ -1469,8 +1520,11 @@ class DefaultPathReservationService(
 	 */
 	internal fun expireStaleReservations(exceptTrainId: String): Int = expiry.expireStale(exceptTrainId)
 
-	/** See [RouteReleaser.unregister]. */
-	override fun unregister(trainId: String): List<DynamicTrackBlock> = releaser.unregister(trainId)
+	/** See [RouteReleaser.unregister]; the train's pending deferred cancel goes with it (Issue #1664). */
+	override fun unregister(trainId: String): List<DynamicTrackBlock> {
+		deferredCancels.forget(trainId)
+		return releaser.unregister(trainId)
+	}
 
 	/** See [RouteReleaser.unregisterBlock]. */
 	override fun unregisterBlock(

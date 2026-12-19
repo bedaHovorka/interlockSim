@@ -21,6 +21,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Simulation
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
@@ -246,7 +247,7 @@ class DeferredHeadDropFailureTest : PathReservationServiceTestBase() {
 								outcomes += service.releasePathDetailed(TRAIN)
 								hold(WINDOW_PROBE)
 								outcomes += service.releasePathDetailed(TRAIN)
-								// Past the window nothing in the kernel frees the head on its own (#1664 would).
+								// Past the window nothing in the kernel frees an unregistered deferral (a registered one completes, #1664).
 								hold(PAST_WINDOW)
 								heldAfterWindow += registry.getBlocks(TRAIN)
 								registry.addBlockOccupancyListener(listener)
@@ -295,6 +296,68 @@ class DeferredHeadDropFailureTest : PathReservationServiceTestBase() {
 			assertThat(expiredAtTtl.single(), "completed (counted) expiries at the TTL").isEqualTo(1)
 			assertThat(head.getState()).isEqualTo(TrackFacility.State.FREE)
 			assertThat(registry.getBlocks(TRAIN)).isEmpty()
+		}
+
+	@Test
+	fun `a registered cancel of a train in approach is completed after the window with no re-issue (#1664 twin)`() =
+		runBlocking {
+			val blocks = reserveInApproach()
+			val head = blocks.first()
+			val listener = OwnerAtReleaseListener(registry)
+			val heldInWindow = mutableListOf<List<DynamicTrackBlock>>()
+
+			Simulation
+				.create {
+					Process.activate(
+						object : Process() {
+							override suspend fun actions() {
+								assertThat(service.releasePathDetailed(TRAIN).deferred, "kept in approach").containsExactly(head)
+								// The command executor's registration of the dispatcher's deferred cancel (#1664).
+								service.rememberDeferredTrainCancel(TRAIN, ActionAuthor.LLM)
+								hold(WINDOW_PROBE)
+								service.expireStaleReservations()
+								heldInWindow += registry.getBlocks(TRAIN)
+								registry.addBlockOccupancyListener(listener)
+								hold(PAST_WINDOW)
+								service.expireStaleReservations()
+							}
+						}
+					)
+				}.run(RUN_END)
+
+			assertThat(heldInWindow.single(), "held inside the window").containsExactly(head)
+			assertThat(listener.released, "BLOCK_RELEASED of the completion").containsExactly(head to null)
+			assertThat(registry.getBlocks(TRAIN)).isEmpty()
+			assertThat(service.completedDeferredCancels().single().author, "the original author").isEqualTo(ActionAuthor.LLM)
+		}
+
+	@Test
+	fun `a registered cancel is completed long before the TTL, so no C1 expiry is counted (#1664 twin)`() =
+		runBlocking {
+			val blocks = reserveInApproach()
+			val head = blocks.first()
+			val expiredAtTtl = mutableListOf<Int>()
+
+			Simulation
+				.create {
+					Process.activate(
+						object : Process() {
+							override suspend fun actions() {
+								service.releasePathDetailed(TRAIN)
+								service.rememberDeferredTrainCancel(TRAIN, ActionAuthor.LLM)
+								hold(BEFORE_TTL)
+								assertThat(service.expireStaleReservations(), "expiries before the TTL").isEqualTo(0)
+								hold(AFTER_TTL - BEFORE_TTL)
+								expiredAtTtl += service.expireStaleReservations()
+							}
+						}
+					)
+				}.run(RUN_END_TTL)
+
+			assertThat(expiredAtTtl.single(), "counted expiries at the TTL").isEqualTo(0)
+			assertThat(head.getState()).isEqualTo(TrackFacility.State.FREE)
+			assertThat(registry.getBlocks(TRAIN)).isEmpty()
+			assertThat(service.completedDeferredCancels().single().released).containsExactly(head)
 		}
 
 	private companion object {

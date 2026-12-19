@@ -941,6 +941,57 @@ val renewRouteProducerCheck by tasks.registering(Test::class) {
     }
 }
 
+val deferredCancelRegistrationCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description =
+        "Run DeferredCancelRegistrationArchitectureTest (Issue #1664) with the main source trees it scans as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.DeferredCancelRegistrationArchitectureTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        kotlin
+            .jvm()
+            .compilations["test"]
+            .output.classesDirs
+    classpath = kotlin.jvm().compilations["test"].runtimeDependencyFiles
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(anchorSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("deferredCancelRegistrationScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(
+            file("${layout.buildDirectory.get()}/test-results/deferredCancelRegistrationCheck"),
+        )
+        html.required.set(true)
+        html.outputLocation.set(
+            file("${layout.buildDirectory.get()}/reports/tests/deferredCancelRegistrationCheck"),
+        )
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.DocLineAnchorTripwireTest")
     filter.excludeTestsMatching("*.DtMaxSingleSiteTripwireTest")
@@ -949,6 +1000,7 @@ tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("*.ArmCommandExecutionFactoryArchitectureTest")
     filter.excludeTestsMatching("*.EmptyRouteTableTripwireTest")
     filter.excludeTestsMatching("*.RenewRouteProducerArchitectureTest")
+    filter.excludeTestsMatching("*.DeferredCancelRegistrationArchitectureTest")
     finalizedBy(
         docLineAnchorCheck,
         dtMaxSingleSiteCheck,
@@ -957,6 +1009,7 @@ tasks.named<Test>("jvmTest") {
         armCommandExecutionFactoryCheck,
         emptyRouteTableCheck,
         renewRouteProducerCheck,
+        deferredCancelRegistrationCheck,
     )
 }
 
@@ -969,6 +1022,7 @@ tasks.named("check") {
         armCommandExecutionFactoryCheck,
         emptyRouteTableCheck,
         renewRouteProducerCheck,
+        deferredCancelRegistrationCheck,
     )
 }
 

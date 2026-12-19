@@ -32,7 +32,9 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
@@ -97,6 +99,8 @@ class RerouteReplacementGatedTest {
 	fun `a deferred cancellation hands the replacement to the kernel with the free-section rule`() {
 		every { actuator.releaseRouteById("R1") } returns
 			RouteRelease(anyReleased = false, deferredBlockIds = listOf("z1"), routeState = ReleasedRouteState.LIVE)
+		// Issue #1664: the executor registers the deferred cancel for the kernel to complete.
+		every { actuator.registerDeferredRouteCancel("R1", ActionAuthor.LLM) } just Runs
 		val recheck = slot<RouteRecheck>()
 		every { actuator.requestRoute("T1", "S1", "S3", capture(recheck)) } returns
 			RouteRequestResult.Reserved("T1", blocksCount = 1)
@@ -108,6 +112,7 @@ class RerouteReplacementGatedTest {
 		verify(exactly = 1) { actuator.requestRoute("T1", "S1", "S3", any<RouteRecheck>()) }
 		assertThat(recheck.captured.replacesRouteId).isEqualTo("R1")
 		assertThat(outcomes.single().phase).isEqualTo(ActionPhase.APPLIED)
+		verify(exactly = 1) { actuator.registerDeferredRouteCancel("R1", ActionAuthor.LLM) }
 	}
 
 	@Test

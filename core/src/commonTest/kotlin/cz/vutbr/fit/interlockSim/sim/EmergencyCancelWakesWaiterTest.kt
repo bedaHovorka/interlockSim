@@ -33,8 +33,12 @@ import kotlin.test.Test
  *
  * On the linear track `A -[b1]- Sem -[b2]- B`, a holder (no train process) holds the whole `A -> B` route. One train
  * wants `A -> B`; its first attempt (t=2) is refused. The holder's entry signal shows proceed for b1, so the first
- * emergency cancel puts it to STOP and approach-locks b1 (nothing freed); the one after the booking window frees the
- * route and wakes the waiter.
+ * emergency cancel puts it to STOP and approach-locks b1 (nothing freed).
+ *
+ * Since Issue #1664 the executor registers that deferred cancel, and the kernel completes it by itself at the first
+ * loop expiry call after the booking window (t=8, the window having ended at t=6.5): that release frees the route and
+ * wakes the waiter, under the cancel's author. Before #1664 only the re-issued cancel at t=9.5 freed it; that cancel
+ * now finds nothing left to free. This test changed on purpose with #1664.
  */
 class EmergencyCancelWakesWaiterTest : CommonKoinTestBase() {
 	private companion object {
@@ -44,6 +48,9 @@ class EmergencyCancelWakesWaiterTest : CommonKoinTestBase() {
 		const val FIRST_ATTEMPT: Double = 2.0
 		const val RELEASE_AT: Double = 5.5
 		const val SECOND_RELEASE_AT: Double = 9.5
+
+		/** The first loop expiry call after the booking window of the first cancel (5.5 + 1.0) has ended. */
+		const val KERNEL_COMPLETION_AT: Double = 8.0
 	}
 
 	@Test
@@ -91,7 +98,10 @@ class EmergencyCancelWakesWaiterTest : CommonKoinTestBase() {
 		assertThat(first.time, name = "first attempt").isEqualTo(FIRST_ATTEMPT)
 		assertThat(first.granted, name = "first attempt granted").isEqualTo(false)
 		assertThat(heldAfterFirstCall, name = "blocks held after the deferring call").isEqualTo(2)
-		assertThat(loop.getRetryActivationTimes(), name = "retry activations").containsExactly(SECOND_RELEASE_AT)
-		assertThat(attempts.attempts.firstOrNull { it.granted }?.time, name = "grant").isEqualTo(SECOND_RELEASE_AT)
+		assertThat(loop.getRetryActivationTimes(), name = "retry activations").containsExactly(KERNEL_COMPLETION_AT)
+		assertThat(attempts.attempts.firstOrNull { it.granted }?.time, name = "grant").isEqualTo(KERNEL_COMPLETION_AT)
+		val done = service.completedDeferredCancels().single()
+		assertThat(done.author, name = "the author of the completion").isEqualTo(ActionAuthor.LLM)
+		assertThat(done.completedAt, name = "completed at").isEqualTo(KERNEL_COMPLETION_AT)
 	}
 }
