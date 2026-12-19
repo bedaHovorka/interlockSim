@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.CyclePromptCuts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SingleAttemptDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.EMERGENCY_PARAM
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
@@ -33,8 +34,9 @@ import kotlinx.serialization.json.JsonObject
  * request carries the run's sampling [seed] in `options`, so the same message can be answered again with the same seed.
  *
  * It sits behind the same seam as the tool-calling agent ([KoogDispatchAgent], driven by `KoogAgentPlanAdapter`), so
- * the adapter keeps every cycle ending (deadline, breaker, retry, the emergency mark, the skipped-trains note) with no
- * mode branch; `JsonPlanAgentService` builds it where the tool-calling mode builds `KoogDispatchAgentImpl`.
+ * the adapter keeps every cycle ending (deadline, breaker, the emergency mark, the skipped-trains note) with no
+ * mode branch; `JsonPlanAgentService` builds it where the tool-calling mode builds `KoogDispatchAgentImpl`. It is a
+ * [SingleAttemptDispatchAgent]: the adapter's bounded retry of a failed cycle never runs a second request here.
  *
  * ## One cycle
  *
@@ -71,7 +73,7 @@ class JsonPlanDispatchAgent(
 	private val renderer: CycleMessageRenderer,
 	private val seed: Long,
 	maxActions: Int
-) : KoogDispatchAgent {
+) : SingleAttemptDispatchAgent {
 	companion object {
 		private val logger = KotlinLogging.logger {}
 

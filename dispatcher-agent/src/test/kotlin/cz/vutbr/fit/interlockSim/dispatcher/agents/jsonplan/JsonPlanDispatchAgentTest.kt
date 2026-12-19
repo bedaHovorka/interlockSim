@@ -19,6 +19,8 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageRenderer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SingleAttemptDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
@@ -26,7 +28,12 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.InferenceFailureClassifier
+import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerTickListener
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TimeoutNoOpCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.adapter
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
@@ -239,6 +246,33 @@ class JsonPlanDispatchAgentTest {
 
 		failure.given { assertThat(InferenceFailureClassifier.classify(it, replies)).isEqualTo(SilentCycleCause.PARSE_ERROR) }
 		assertThat(calls.toList()).isEmpty()
+	}
+
+	@Test
+	fun `the adapter does not retry a failed JSON-plan cycle - one request, PARSE_ERROR, nothing acts`() {
+		answer("""{"actions":[{"action":"set_route","train":"T1"""")
+		answer("""{"actions":[{"action":"set_route","train":"T1","target":"S5"}]}""")
+		val recorded = CopyOnWriteArrayList<TickRecord>()
+		val planAdapter = adapter(agent())
+		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
+
+		val decisions = runBlocking { planAdapter.plan(observation) }
+
+		assertThat(decisions).isEmpty()
+		assertThat(server.requestCount, name = "requests").isEqualTo(1)
+		assertThat(calls.toList()).isEmpty()
+		val tick = recorded.single()
+		assertThat(tick.outcome).isEqualTo(TickOutcome.TIMEOUT_NOOP)
+		assertThat(tick.timeoutNoOpCause).isEqualTo(TimeoutNoOpCause.EMPTY_UNPARSEABLE)
+	}
+
+	@Test
+	fun `the JSON-plan agent declines the adapter's retry, a tool-calling agent keeps it`() {
+		val jsonPlan: KoogDispatchAgent = agent()
+		val toolCalling: KoogDispatchAgent = KoogDispatchAgent { emptyList() }
+
+		assertThat(jsonPlan is SingleAttemptDispatchAgent, name = "JSON-plan agent").isTrue()
+		assertThat(toolCalling is SingleAttemptDispatchAgent, name = "tool-calling agent").isFalse()
 	}
 
 	@Test
