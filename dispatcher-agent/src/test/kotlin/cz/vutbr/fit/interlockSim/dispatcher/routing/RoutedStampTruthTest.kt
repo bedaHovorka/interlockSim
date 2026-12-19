@@ -49,8 +49,7 @@ class RoutedStampTruthTest {
 		onApproveTrain: (String) -> Unit = { admitted += it },
 		activeTrains: (() -> Int)? = null,
 		maxConcurrentTrains: Int = 1,
-		modeState: DispatcherModeState? = null,
-		approver: ((DispatchDecision) -> Boolean)? = null
+		modeState: DispatcherModeState? = null
 	) = DispatchDecisionApplier(
 		queue = ActuatorCommandQueue(),
 		networkActuator = actuator,
@@ -58,7 +57,6 @@ class RoutedStampTruthTest {
 		activeTrainCountProvider = activeTrains,
 		maxConcurrentTrains = maxConcurrentTrains,
 		modeState = modeState,
-		semiAutoApprover = approver,
 		actionOutcomeSink = { fixture.actionOutcomes += it },
 		snapshotSource = fixture::published,
 		routed = fixture.pipeline,
@@ -124,8 +122,10 @@ class RoutedStampTruthTest {
 	}
 
 	@Test
-	fun `a routed command the SEMI_AUTO approver rejects is stamped NotCarried`() {
-		val applier = applier(modeState = DispatcherModeState(DispatcherMode.SEMI_AUTO), approver = { false })
+	fun `a routed command the MANUAL gate drops is stamped NotCarried`() {
+		// Issue #1619: converted from the SEMI_AUTO approver's reject, which no longer runs at the drain (a SEMI_AUTO
+		// parent waits as a row before the queue); the gate that still stops a routed command at the drain is MANUAL's.
+		val applier = applier(modeState = DispatcherModeState(DispatcherMode.MANUAL))
 		fixture.post(admit("T1"))
 
 		fixture.drain(applier)

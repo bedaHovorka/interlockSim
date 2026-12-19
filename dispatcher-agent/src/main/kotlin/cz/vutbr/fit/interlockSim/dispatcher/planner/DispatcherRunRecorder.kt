@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejection
 import cz.vutbr.fit.interlockSim.dispatcher.PacingFigures
 
 /**
@@ -114,6 +115,14 @@ interface DispatcherRunRecorder {
 	 * the scripted source of #1479 calls it. Call it before [finish].
 	 */
 	fun recordCommandSource(source: CommandSource)
+
+	/**
+	 * Counts one parent the operator rejected in its SEMI_AUTO row (Issue #1619): [DispatcherRunSnapshot.operatorRejected].
+	 * Not a denial and not an action. Called on the simulation thread; a no-op by default.
+	 */
+	fun onOperatorRejected(rejection: OperatorRejection) {
+		// No count by default: a recorder without the field keeps `operatorRejected` null.
+	}
 
 	/**
 	 * Records the run's command stream (Issue #1482): [recording] of the routing thread's drained commands and the

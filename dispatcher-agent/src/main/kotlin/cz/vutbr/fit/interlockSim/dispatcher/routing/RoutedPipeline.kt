@@ -10,8 +10,10 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,7 +32,9 @@ class RoutingRun internal constructor(
 	routeTable: RouteTable,
 	private val handOff: RoutingHandOff,
 	hooks: RoutingThreadHooks,
-	onFailureBound: (Throwable) -> Unit = {}
+	onFailureBound: (Throwable) -> Unit = {},
+	semiAutoRows: SemiAutoRowHolder? = null,
+	modeState: DispatcherModeState? = null
 ) {
 	/** The parents of the routed commands. */
 	val ledger = RoutedCommandLedger()
@@ -43,7 +47,17 @@ class RoutingRun internal constructor(
 
 	/** The routing thread. */
 	val routingThread =
-		RoutingThread(handOff, snapshotSource, routeTable, queue, ledger, hooks, onFailureBound = onFailureBound)
+		RoutingThread(
+			handOff,
+			snapshotSource,
+			routeTable,
+			queue,
+			ledger,
+			hooks,
+			onFailureBound = onFailureBound,
+			semiAutoRows = semiAutoRows,
+			modeState = modeState
+		)
 
 	/**
 	 * Whether the run is over: set before its routing thread is stopped, never cleared. The simulation thread
@@ -58,8 +72,9 @@ class RoutingRun internal constructor(
 
 	/**
 	 * The cycles of the run not drained (ADR part 1 §3.2; Issue #1482, fix round 1): handed over and not yet
-	 * posted, the batch in the routing thread's hands included, plus the batches posted and not drained. Read it on
-	 * the simulation thread; at the run's `RunEnded` it is the run's figure ([CommandStreamCapture] freezes it there).
+	 * posted, the batch in the routing thread's hands included, plus the cycles posted, or held as SEMI_AUTO rows
+	 * (Issue #1619), and not drained. Read it on the simulation thread; at the run's `RunEnded` it is the run's figure
+	 * ([CommandStreamCapture] freezes it there).
 	 * A cycle refused whole at translation is settled and never queued, so it is not counted. The figure is not part
 	 * of the compared railway outcome.
 	 */
@@ -141,7 +156,10 @@ class RoutedPipeline(
 	private val routeTable: RouteTable,
 	/** The high-level hand-off the dispatcher thread posts to. */
 	val handOff: RoutingHandOff = RoutingHandOff(),
-	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE
+	private val hooks: RoutingThreadHooks = RoutingThreadHooks.NONE,
+	/** The context's SEMI_AUTO row holder (Issue #1619); `null` when the run has no operator mode. */
+	val semiAutoRows: SemiAutoRowHolder? = null,
+	private val modeState: DispatcherModeState? = null
 ) {
 	private val lock = Any()
 	private var started = false
@@ -172,7 +190,15 @@ class RoutedPipeline(
 
 	/** The routing state of the pipeline's one run (Issue #1585: one context runs once). */
 	val current: RoutingRun =
-		RoutingRun(snapshotSource, routeTable, handOff, hooks) { failure -> onFailureBound(failure) }
+		RoutingRun(
+			snapshotSource,
+			routeTable,
+			handOff,
+			hooks,
+			{ failure -> onFailureBound(failure) },
+			semiAutoRows,
+			modeState
+		)
 
 	/** The parents of the current run's routed commands. */
 	val ledger: RoutedCommandLedger get() = current.ledger
@@ -205,9 +231,13 @@ class RoutedPipeline(
 	/**
 	 * At the end of the run (the simulation side's `RunEnded`, or the runtime's stop): marks the run
 	 * [RoutingRun.closed], so no later control step drains it, and ends its hand-off's run. It does not wait: the
-	 * run's routing thread is stopped by its driver's bracket ([withRoutingThread]). See [closeRunsAtRunEnd].
+	 * run's routing thread is stopped by its driver's bracket ([withRoutingThread]). See [closeRunsAtRunEnd]. Every
+	 * open SEMI_AUTO row is settled run ended ([SemiAutoRowHolder.endRun], Issue #1619).
 	 */
-	fun endRun() = current.markClosed()
+	fun endRun() {
+		current.markClosed()
+		semiAutoRows?.endRun()
+	}
 }
 
 private val logger = KotlinLogging.logger {}

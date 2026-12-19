@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowView
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryActObserver
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryActObservers
@@ -129,6 +130,25 @@ internal class RunEndDisplay(
 		)
 	}
 
+	/**
+	 * A SEMI_AUTO row went stale at [time], approved or not (Issue #1619; ADR part 1 §4): one WARNING entry, so a stale
+	 * approved row is visible to the operator. It opens no dialog. EDT only.
+	 */
+	fun staleRow(
+		view: SemiAutoRowView,
+		time: Double
+	) {
+		showNotice(
+			CollisionWarning.RunNotice(
+				trainId = null,
+				author = ActionAuthor.OPERATOR.name,
+				kind = STALE_ROW_KIND,
+				text = "SEMI_AUTO row stale, replanned: ${view.summary} (planned at tick ${view.snapshotTick})",
+				time = time
+			)
+		)
+	}
+
 	private fun listAct(
 		row: CountedAutomatic,
 		trainId: String,
@@ -140,6 +160,9 @@ internal class RunEndDisplay(
 	companion object {
 		/** The kind of the Warnings entry of an LLM outage (Issue #1626). */
 		const val LLM_UNREACHABLE_KIND: String = "LLM_UNREACHABLE"
+
+		/** The kind of the Warnings entry of a stale SEMI_AUTO row (Issue #1619). */
+		const val STALE_ROW_KIND: String = "SEMI_AUTO_ROW_STALE"
 	}
 
 	private fun rowOf(row: ExpiryActRow): CountedAutomatic =

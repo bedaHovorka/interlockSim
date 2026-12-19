@@ -178,6 +178,9 @@ class DispatcherControlPanel : JPanel() {
 	 */
 	var onRationale: ((List<String>) -> Unit)? = null
 
+	/** The SEMI_AUTO rows (Issue #1619): Approve and Reject per row, never a modal dialog. */
+	val semiAutoRows = SemiAutoRowsPanel()
+
 	/** Flag to suppress recursive combo box → state → combo box feedback loops. */
 	private var updatingFromState = false
 
@@ -238,6 +241,7 @@ class DispatcherControlPanel : JPanel() {
 		add(lineRow(lastCycleLabel))
 		unreachableRow = lineRow(unreachableLabel).also { it.isVisible = false }
 		add(unreachableRow)
+		add(semiAutoRows)
 	}
 
 	/** One text row of the dock line, its full text also in the tooltip. */
@@ -287,13 +291,6 @@ class DispatcherControlPanel : JPanel() {
 		modelLabel.text = MODEL_LINE_TAG + htmlEscaped(line) + MODEL_LINE_END
 		modelLabel.toolTipText = line
 	}
-
-	/** Escapes [text] for the label's HTML wrapper: the ampersand and the angle brackets. */
-	private fun htmlEscaped(text: String): String =
-		text
-			.replace("&", "&amp;")
-			.replace("<", "&lt;")
-			.replace(">", "&gt;")
 
 	/**
 	 * Updates the UI to reflect a new effective mode.

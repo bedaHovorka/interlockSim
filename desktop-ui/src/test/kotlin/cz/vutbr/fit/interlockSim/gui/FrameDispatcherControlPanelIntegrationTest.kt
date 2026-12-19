@@ -36,6 +36,7 @@ import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.EditingContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -49,7 +50,6 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.findAllComponents
 import cz.vutbr.fit.interlockSim.testutil.findComponent
@@ -64,12 +64,10 @@ import org.koin.test.inject
 import java.awt.image.BufferedImage
 import java.io.File
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.imageio.ImageIO
 import javax.swing.JButton
 import javax.swing.JComboBox
-import javax.swing.JLabel
 import javax.swing.SwingUtilities
 
 /**
@@ -272,26 +270,22 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("startSimulation installs an approver on SemiAutoApprovalGateway (Issue #806, SP2b.6 follow-up)")
-	fun startSimulationInstallsSemiAutoApprover() {
+	@DisplayName(
+		"startSimulation binds the SEMI_AUTO rows of the context to the dock (Issue #1619; was the approver of #806)"
+	)
+	fun startSimulationBindsSemiAutoRows() {
 		val context = buildContext()
 		context.use {
 			runOnEDT { frame.setContext(it) }
 			runOnEDT { frame.startSimulation() }
 			try {
-				val gateway = context.scope.get<SemiAutoApprovalGateway>()
-				assertThat(gateway).isNotNull()
-
-				// The approver installed by wireDispatcherControlPanel shows a modal dialog on the
-				// EDT, which cannot be interacted with in a headless integration test. We verify
-				// the gateway has an approver wired by replacing it with a known-true stub — the
-				// gateway is transparent (it just holds a callback), so any approver works here.
-				// On stopSimulation() in finally{}, Frame clears the approver via setApprover(null).
-				val stubApprovalResult = AtomicBoolean(true)
-				gateway.setApprover { stubApprovalResult.get() }
-
-				val result = gateway.approve(DispatchDecision.ApproveTrain("T1"))
-				assertThat(result).isTrue()
+				val rows = context.scope.get<SemiAutoRowHolder>()
+				rows.hold(LowLevelBatch(0L, 0L, 0L, listOf(LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))), "admit T1")
+				runOnEDT { frame.dispatcherControlPanel.semiAutoRows.render() }
+				runOnEDT {
+					val id = rows.views().single().id
+					assertThat(frame.dispatcherControlPanel.semiAutoRows.rowComponents(id)).isNotNull()
+				}
 			} finally {
 				frame.stopSimulationAndAwaitStopped()
 			}
@@ -300,54 +294,25 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("stopSimulation detaches the SemiAutoApprovalGateway approver (Issue #806, SP2b.6 follow-up)")
-	fun stopSimulationDetachesSemiAutoApprover() {
+	@DisplayName("a waiting SEMI_AUTO row opens no dialog and blocks nothing (Issue #1619; was the modal of #806)")
+	fun semiAutoRowOpensNoDialog() {
 		val context = buildContext()
 		context.use {
 			runOnEDT { frame.setContext(it) }
 			runOnEDT { frame.startSimulation() }
-
-			// Verify an approver is installed while running.
-			val gateway = context.scope.get<SemiAutoApprovalGateway>()
-			assertThat(gateway).isNotNull()
-
-			// Replace with a stub so approve() returns true while running, confirming
-			// that the gateway has a wired approver (no dialog opened in headless env).
-			gateway.setApprover { true }
-			assertThat(gateway.approve(DispatchDecision.ApproveTrain("T1"))).isTrue()
-
-			// Stop: the STOPPED transition must clear the approver on the gateway.
-			frame.stopSimulationAndAwaitStopped()
-
-			// After stop, approve() must return false (no approver installed).
-			assertThat(gateway.approve(DispatchDecision.ApproveTrain("T2"))).isFalse()
-		}
-	}
-
-	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("SemiAutoApprovalDialog auto-dismisses (drop) after the timeout (Issue #806, M5)")
-	fun semiAutoDialogAutoDismissesAfterTimeout() {
-		runOnEDT {
-			val dialog = SemiAutoApprovalDialog(frame, DispatchDecision.ApproveTrain("T1"), timeoutSeconds = 1)
-			// Showing a modal dialog blocks the EDT in its own event pump; the one-second
-			// auto-dismiss Timer fires inside that pump, disposes the dialog, and unblocks.
-			dialog.isVisible = true
-			assertThat(dialog.approved).isFalse()
-		}
-	}
-
-	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
-	@DisplayName("SemiAutoApprovalDialog with timeout disabled has no countdown label (Issue #806, M5)")
-	fun semiAutoDialogTimeoutDisabledHasNoCountdownLabel() {
-		runOnEDT {
-			val dialog = SemiAutoApprovalDialog(frame, DispatchDecision.ApproveTrain("T1"), timeoutSeconds = 0)
 			try {
-				val labels = findAllComponents(dialog, JLabel::class.java)
-				assertThat(labels.none { it.text.startsWith("Auto-dismiss") }).isTrue()
+				val rows = context.scope.get<SemiAutoRowHolder>()
+				rows.hold(LowLevelBatch(0L, 0L, 0L, listOf(LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))), "admit T1")
+				runOnEDT {
+					frame.dispatcherControlPanel.semiAutoRows.render()
+					assertThat(
+						java.awt.Window
+							.getWindows()
+							.none { it is javax.swing.JDialog && it.isVisible }
+					).isTrue()
+				}
 			} finally {
-				dialog.dispose()
+				frame.stopSimulationAndAwaitStopped()
 			}
 		}
 	}
