@@ -92,4 +92,70 @@ class LowLevelCommandQueueTest {
 			LowLevelBatch(cycleId = 4L, observedTick = 5L, snapshotTick = 3L, commands = emptyList())
 		}.isInstanceOf(IllegalArgumentException::class)
 	}
+
+	// Issue #1624 (ruling D5): the lock-free published counters beside the lock.
+
+	private fun observed(
+		cycleId: Long,
+		observedTick: Long,
+		vararg commands: LowLevelCommand
+	): LowLevelBatch =
+		LowLevelBatch(cycleId, observedTick = observedTick, snapshotTick = observedTick, commands = commands.toList())
+
+	@Test
+	fun `an empty queue publishes no waiting command and no oldest observed tick`() {
+		val queue = LowLevelCommandQueue()
+
+		assertThat(queue.published).isEqualTo(QueueDepth.EMPTY)
+		assertThat(queue.published.oldestObservedTick).isEqualTo(QueueDepth.NONE)
+	}
+
+	@Test
+	fun `the published depth follows the posts and the head batch's observed tick`() {
+		val queue = LowLevelCommandQueue()
+
+		queue.post(observed(1L, 4L, admit("T1"), admit("T2")))
+		queue.post(observed(2L, 6L, admit("T3")))
+
+		val published = queue.published
+		assertThat(published.count, name = "waiting").isEqualTo(queue.approximateSize())
+		assertThat(published, name = "3 commands, O of the head batch").isEqualTo(QueueDepth.of(3, 4L))
+	}
+
+	@Test
+	fun `a drain publishes an empty queue again`() {
+		val queue = LowLevelCommandQueue()
+		queue.post(observed(1L, 4L, admit("T1")))
+
+		queue.drain()
+
+		assertThat(queue.published).isEqualTo(QueueDepth.EMPTY)
+		queue.post(observed(2L, 9L, admit("T2")))
+		assertThat(queue.published, name = "the next head after the drain").isEqualTo(QueueDepth.of(1, 9L))
+	}
+
+	// Issue #1624 (review thread 4): one immutable depth, never a count without an O or an O without a count.
+
+	@Test
+	fun `a queue depth with no command is EMPTY and one with commands names an O`() {
+		assertThat(QueueDepth.of(0, 7L), name = "no command, an O given").isEqualTo(QueueDepth.EMPTY)
+		assertFailure { QueueDepth.of(2, QueueDepth.NONE) }.isInstanceOf(IllegalArgumentException::class)
+		assertFailure { QueueDepth.of(-1, 3L) }.isInstanceOf(IllegalArgumentException::class)
+	}
+
+	// Issue #1624 (review thread 2): the depth a drain took, published inside the drain's critical section.
+
+	@Test
+	fun `a drain publishes the depth it took and its number and an empty drain counts too`() {
+		val queue = LowLevelCommandQueue()
+		assertThat(queue.lastDrain, name = "never drained").isEqualTo(DrainedDepth.NEVER)
+		queue.post(observed(1L, 4L, admit("T1"), admit("T2")))
+		queue.post(observed(2L, 6L, admit("T3")))
+
+		queue.drain()
+
+		assertThat(queue.lastDrain, name = "the first drain").isEqualTo(DrainedDepth(1L, QueueDepth.of(3, 4L)))
+		queue.drain()
+		assertThat(queue.lastDrain, name = "an empty drain").isEqualTo(DrainedDepth(2L, QueueDepth.EMPTY))
+	}
 }

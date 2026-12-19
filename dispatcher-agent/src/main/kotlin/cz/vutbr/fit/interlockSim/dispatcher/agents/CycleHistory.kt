@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 
 /**
@@ -96,6 +97,12 @@ class CycleHistory(
 	 * history block it renders whatever [capacity] is.
 	 */
 	val skippedTrainsNote: SkippedTrainsNote = SkippedTrainsNote()
+
+	/**
+	 * The last silent cycle, for the dispatcher dock (Issue #1624): written by `KoogAgentPlanAdapter` beside the note,
+	 * read by the dock on the event dispatch thread.
+	 */
+	val silentCycleBoard: SilentCycleBoard = SilentCycleBoard()
 
 	/** Appends one cycle, dropping the oldest when [capacity] is reached. No-op when disabled. */
 	fun record(
