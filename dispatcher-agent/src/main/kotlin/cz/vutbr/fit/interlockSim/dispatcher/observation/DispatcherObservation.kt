@@ -451,7 +451,12 @@ sealed interface AppliedOutcome {
 		/** What the carried-out parts changed, in drain order (e.g. `"route R1 released"`). */
 		val stillChanged: List<String>,
 		override val id: CommandId,
-		override val tickIndex: Long
+		override val tickIndex: Long,
+		/**
+		 * The V2 tool call the parent stands for, with the model's own arguments (Issue #1639, e.g.
+		 * `reroute(Train 5, k5)`); `null` for a parent with a V1 decision. A line with a call is headed by it.
+		 */
+		val call: String? = null
 	) : AppliedOutcome
 
 	/**

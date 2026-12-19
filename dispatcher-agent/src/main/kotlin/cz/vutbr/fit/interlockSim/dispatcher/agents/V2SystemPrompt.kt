@@ -41,8 +41,9 @@ object V2SystemPrompt {
 					"reply ends the tick, and nothing carries forward except what you actually called a tool for."
 			)
 			appendLine(
-				"The only tools are approve_train, set_route, cancel_route, renew_route and no_op. Signals and " +
-					"switches change only as a side effect of setting or cancelling a route."
+				"The only tools are approve_train, set_route, reroute, cancel_route, renew_route, hold_train, " +
+					"release_hold and no_op. Signals and switches change only as a side effect of setting or " +
+					"cancelling a route, or of holding a train."
 			)
 			appendLine(
 				"Copy every train name verbatim from the cycle message and every target name character-for-" +
@@ -73,7 +74,13 @@ object V2SystemPrompt {
 			appendLine(
 				"- Call cancel_route with a route id only for a route that is no longer needed and that its " +
 					"train has not entered. Call renew_route with a route id only for a route a train still needs " +
-					"while it waits. A REFUSED call changed nothing and needs no cancel_route."
+					"while it waits. A REFUSED call changed nothing unless its line says 'still changed'; then it " +
+					"needs no cancel_route for what it did not set."
+			)
+			appendLine(
+				"- Call reroute only to send a train whose route it has not entered to another target. Call " +
+					"hold_train to keep a train at its signal until another train has passed a point (clear_of); " +
+					"the hold ends by itself then, or by release_hold."
 			)
 			appendLine(
 				"- Otherwise — none of the steps above applied — call no_op once and then reply. That is the " +
@@ -125,12 +132,18 @@ object V2SystemPrompt {
 
 	/**
 	 * The V2 tail clause (Issue #1588; agent-architect, 2026-12-08): the NEXT SECTION is offered as a `set_route`
-	 * target, with no origin; nothing names `request_route` or a `from`.
+	 * target, with no origin; nothing names `request_route` or a `from`. [via] is the key alias of the resolver's
+	 * route where more than one route reaches the target ([V2NextHopVia], ruling D2 on #1639), so the offered call
+	 * passes the pre-check; with no [via] the line is unchanged.
 	 */
-	fun nextHopClause(outcome: NextHopOutcome): String =
+	fun nextHopClause(
+		outcome: NextHopOutcome,
+		via: String? = null
+	): String =
 		when (outcome) {
 			is NextHopOutcome.Hop ->
-				"NEXT SECTION: set_route target \"${outcome.toTargetName}\" — the one route that helps this train now."
+				"NEXT SECTION: set_route target \"${outcome.toTargetName}\"${via?.let { " via \"$it\"" }.orEmpty()} " +
+					"— the one route that helps this train now."
 
 			NextHopOutcome.RouteAlreadySet -> "route already set — needs nothing this cycle."
 

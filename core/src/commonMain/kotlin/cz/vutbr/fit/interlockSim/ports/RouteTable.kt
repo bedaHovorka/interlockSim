@@ -55,6 +55,31 @@ data class RouteTable internal constructor(
 		}
 	}
 
+	/**
+	 * The station-wide key alias of every distinct route key of [routes] (ADR part 2 §2.3 ruling, Issue #1639):
+	 * `K` + the 1-based index of the key in `String` order, for example `K412`, about three tokens instead of the
+	 * sixty of a Praha key. Deterministic per table, so a replay on the same table is byte-equal. A V2 dispatcher
+	 * sees and types only the alias (`via`, the `AMBIGUOUS_TARGET` alternatives); the translator resolves it with
+	 * [keyOfAlias], and every low-level command keeps the full key. Iterates in key order.
+	 */
+	val keyAliases: Map<String, String> =
+		routes.values
+			.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+			.mapNotNull { it.routeKey }
+			.distinct()
+			.sorted()
+			.withIndex()
+			.associate { (index, key) -> key to "$KEY_ALIAS_PREFIX${index + 1}" }
+
+	private val keysByAlias: Map<String, String> = keyAliases.entries.associate { (key, alias) -> alias to key }
+
+	/** The route key of [alias], or `null` when [alias] is not an alias of this table (a full key included). */
+	fun keyOfAlias(alias: String): String? = keysByAlias[alias]
+
+	/** The alias of [routeKey]; fails when the key is not a key of this table. */
+	fun aliasOf(routeKey: String): String =
+		requireNotNull(keyAliases[routeKey]) { "Route key '$routeKey' is not a key of this route table" }
+
 	/** The elementary pairs, in `(fromName, toName)` order; a read-only view, do not downcast it to a mutable type. */
 	val pairs: Set<RoutePair> get() = routes.keys
 
@@ -88,6 +113,18 @@ data class RouteTable internal constructor(
 	}
 
 	companion object {
+		/** The prefix of a key alias ([keyAliases]). */
+		const val KEY_ALIAS_PREFIX: String = "K"
+
+		/**
+		 * Whether [text] has the shape of a key alias, [KEY_ALIAS_PREFIX] and digits, whether or not a table has it:
+		 * the translator tells an unknown alias (`K99999`) from a `via` that is no alias at all.
+		 */
+		fun isKeyAliasShaped(text: String): Boolean =
+			text.length > KEY_ALIAS_PREFIX.length &&
+				text.startsWith(KEY_ALIAS_PREFIX) &&
+				text.drop(KEY_ALIAS_PREFIX.length).all { it.isDigit() }
+
 		/** A table with no pair. */
 		val EMPTY = RouteTable(emptyMap(), emptyMap())
 	}

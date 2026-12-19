@@ -56,10 +56,16 @@ data class SwitchSetting(
  *
  * @property precondition what the command was planned on
  * @property drainTick the tick D of the control-step drain that carries the command out; never before N
+ * @property replacesRouteId the route a `reroute` released just before this request, in the same drain
+ *   (`LowLevelCommand.SetRoute.afterReleaseOf`, Issue #1639), or `null`. When set, every planned section must
+ *   be free: a section still held by the train itself is a section of the released route that the approach
+ *   lock keeps (*přibližovací závěr*), and the replacement is refused at D with that section as the conflict
+ *   (traffic-simulation-expert ruling, round 2, 2026-12-12).
  */
 data class RouteRecheck(
 	val precondition: RoutePrecondition,
-	val drainTick: Long
+	val drainTick: Long,
+	val replacesRouteId: String? = null
 ) {
 	init {
 		require(drainTick >= precondition.snapshotTick) {

@@ -41,13 +41,13 @@ internal object RouteIdTranslation {
 		author: ActionAuthor?,
 		parentSeq: Long
 	): Outcome {
-		val route = view.route(command.routeId) ?: return noRoute(command.routeId)
+		val route = view.route(command.routeId) ?: return noRoute()
 		if (command.emergency) return Outcome.Emergency(LowLevelCommand.EmergencyCancel(route.routeId, author, parentSeq))
 		if (route.entered && view.isActive(route.trainId)) {
 			return Outcome.Refused(
 				Denial.Plain(
 					DenialCode.TRAIN_ON_RESERVED_BLOCK,
-					"Route ${route.routeId} is entered by train '${route.trainId}'; it is released by the train itself",
+					"entered by '${route.trainId}'; the train releases it itself",
 					conflictAt = ConflictElement(ConflictKind.ROUTE, route.routeId, holder = route.trainId)
 				)
 			)
@@ -61,13 +61,12 @@ internal object RouteIdTranslation {
 		author: ActionAuthor?,
 		parentSeq: Long
 	): Outcome {
-		val route = view.route(command.routeId) ?: return noRoute(command.routeId)
+		val route = view.route(command.routeId) ?: return noRoute()
 		if (!view.isKnown(route.trainId)) {
 			return refused(DenialCode.TRAIN_ALREADY_EXITED, "Train '${route.trainId}' is no longer in the run")
 		}
 		return Outcome.Commands(listOf(LowLevelCommand.RenewRoute(route.routeId, author, parentSeq)))
 	}
 
-	private fun noRoute(routeId: String): Outcome =
-		refused(DenialCode.NO_ROUTE_HELD, "No live route has the id '$routeId'")
+	private fun noRoute(): Outcome = refused(DenialCode.NO_ROUTE_HELD, "no live route has this id")
 }

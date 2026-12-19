@@ -79,12 +79,14 @@ class RoutedDrainFixture {
 		actuator: NetworkActuatorPort = grantedRouteActuator(),
 		outcomeSink: AppliedOutcomeChannel = AppliedOutcomeChannel(),
 		actionOutcomesSink: MutableCollection<ActionOutcome>? = actionOutcomes,
-		onFailedReservation: ((String, RouteRequestResult) -> Unit)? = null
+		onFailedReservation: ((String, RouteRequestResult) -> Unit)? = null,
+		onBlockTransition: (String) -> Unit = {}
 	): DispatchDecisionApplier =
 		DispatchDecisionApplier(
 			queue = ActuatorCommandQueue(),
 			networkActuator = actuator,
 			onApproveTrain = {},
+			onBlockTransition = onBlockTransition,
 			onFailedReservation = onFailedReservation ?: { _, _ -> },
 			outcomeSink = outcomeSink,
 			actionOutcomeSink = actionOutcomesSink?.let { sink -> { outcome: ActionOutcome -> sink += outcome } },

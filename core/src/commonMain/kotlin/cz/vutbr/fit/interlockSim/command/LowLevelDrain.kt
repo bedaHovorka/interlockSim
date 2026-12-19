@@ -125,8 +125,9 @@ data class CommandCommit(
  *   ([Denial.Stale], class REPLAN, stage COMMIT) per command, nothing carried out. An inline arm never
  *   meets it, because its O = N = D.
  * - A `SetRoute` that is the replacement of a `reroute` ([LowLevelCommand.SetRoute.afterReleaseOf]) is
- *   carried out only when the release of that route, at this same drain, completed: deferred or refused,
- *   the replacement is recorded `NOT CARRIED` with its own typed denial naming the cancellation, and
+ *   carried out only when the release of that route, at this same drain, went through (granted, or deferred
+ *   in the approach lock, Issue #1639): refused, the replacement is recorded `NOT CARRIED` with its own typed
+ *   denial naming the cancellation, and
  *   [LowLevelCommandExecutor] is never called for it (ADR part 2 §2.3, the reroute row: the cancel half
  *   is the precondition of the set half).
  * - Every other command goes to [executor], whose port calls re-check it against live state (#1465).
@@ -203,10 +204,11 @@ class LowLevelDrain(
 
 	/**
 	 * The `NOT CARRIED` result for a `SetRoute` that is a reroute's replacement
-	 * ([LowLevelCommand.SetRoute.afterReleaseOf]) whose cancellation did not complete at this drain; the
-	 * executor is never called for it. `null` when the command waits on nothing or its wait completed: the
-	 * immediately preceding command of the batch is the release of that route and its release finished,
-	 * neither deferred nor refused.
+	 * ([LowLevelCommand.SetRoute.afterReleaseOf]) whose cancellation did not go through at this drain; the
+	 * executor is never called for it. `null` when the command waits on nothing or its wait is over: the
+	 * immediately preceding command of the batch is the release of that route and the release was not refused.
+	 * A release deferred in the approach lock counts as gone through (Issue #1639): the start signal is at STOP,
+	 * and the kernel refuses the replacement if it needs a section the lock still holds.
 	 */
 	private fun heldReplacement(
 		command: LowLevelCommand,
@@ -226,30 +228,30 @@ class LowLevelDrain(
 						is CommitResult.Refused -> "the cancellation of $routeId was refused: ${priorResult.denial.code.name}"
 						is CommitResult.RouteReleased ->
 							when {
-								// A deferral keeps the chain's blocks in the approach-lock window as their
-								// reservations are; the release can still have freed part of the chain
-								// (DefaultNetworkActuatorPort.releaseRouteById reports anyReleased when
-								// blocks or signals changed), so the detail claims only the deferral.
-								priorResult.release.deferred ->
-									"the cancellation of $routeId is deferred in the approach lock"
 								priorResult.release.refused != null ->
 									"the cancellation of $routeId was refused: ${priorResult.release.refused.code.name}"
+								// A deferral (the approach lock, *přibližovací závěr*) put the start signal to STOP
+								// and keeps the locked sections reserved: the replacement goes to the kernel, which
+								// grants it only if it needs none of them (RouteRecheck.replacesRouteId; the
+								// traffic-simulation-expert ruling, round 2, 2026-12-12, Issue #1639).
 								else -> return null
 							}
 						else -> "the cancellation of $routeId did not complete at this drain"
 					}
 			}
-		return notCarried(setRoute, routeId, snapshotTick, drainTick, cause)
+		return notCarried(routeId, snapshotTick, drainTick, cause)
 	}
 
 	/**
 	 * The typed denial of a replacement that was not carried out, naming what its cancellation came to
-	 * ([cause]) on top of its own result; the cancellation's refusal or deferral stays visible as that
-	 * command's own commit, so both outcomes reach the agent. The class is REPLAN at COMMIT: the set half is
-	 * re-requested once the cancellation has gone through.
+	 * ([cause]) on top of its own result; the cancellation's refusal stays visible as that command's own
+	 * commit, so both outcomes reach the agent (a deferred cancellation goes through and never lands here).
+	 * The class is REPLAN at COMMIT: the set half is re-requested once the cancellation has gone through.
+	 *
+	 * The detail names no train: it reaches only a V2 `reroute` line, headed by the call that already names
+	 * it (ADR part 2 §2.3, amendment 1 of 2026-12-14; KTL review B5).
 	 */
 	private fun notCarried(
-		setRoute: LowLevelCommand.SetRoute,
 		routeId: String,
 		snapshotTick: Long,
 		drainTick: Long,
@@ -258,7 +260,7 @@ class LowLevelDrain(
 		CommitResult.NotCarried(
 			Denial.PreconditionChanged(
 				code = DenialCode.PRECONDITION_CHANGED,
-				detail = "The replacement route for train '${setRoute.train}' was not carried out: $cause",
+				detail = "replacement not carried out: $cause",
 				conflictAt = ConflictElement(ConflictKind.ROUTE, routeId),
 				n = snapshotTick,
 				d = drainTick

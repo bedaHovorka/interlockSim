@@ -217,7 +217,7 @@ class CommandTranslatorTest {
 				.single()
 
 		assertThat(refusal.denial.code).isEqualTo(DenialCode.ROUTE_SEARCH_INCONCLUSIVE)
-		assertThat(refusal.denial.detail).isEqualTo("The route search from S1 to X ran over its budget")
+		assertThat(refusal.denial.detail).isEqualTo("the route search from S1 ran over its budget")
 	}
 
 	@Test
@@ -383,7 +383,7 @@ class CommandTranslatorTest {
 			listOf(
 				HighLevelCommand.ApproveTrain("T4"),
 				HighLevelCommand.SetRoute("T1", "S3"),
-				HighLevelCommand.SetRoute("T1", "S2", via = "S1-S2a"),
+				HighLevelCommand.SetRoute("T1", "S2", via = "K2"),
 				HighLevelCommand.Reroute("T2", "B"),
 				HighLevelCommand.CancelRoute("R1"),
 				HighLevelCommand.RenewRoute("R1"),

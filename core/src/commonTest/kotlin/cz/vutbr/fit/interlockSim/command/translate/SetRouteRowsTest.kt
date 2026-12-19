@@ -139,7 +139,7 @@ class SetRouteRowsTest {
 
 		val refusal =
 			refusedAtOAndN(
-				HighLevelCommand.SetRoute("T1", "S2", via = "S1-S2a"),
+				HighLevelCommand.SetRoute("T1", "S2", via = "K2"),
 				DenialCode.ROUTE_HELD_TO_DIFFERENT_TARGET,
 				routes = listOf(TranslatorFixtures.r1, held)
 			)

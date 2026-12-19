@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -52,11 +53,12 @@ class RoutedDrainSeamTest {
 		)
 
 	@Test
-	fun `a reroute replacement whose cancellation is deferred is not carried out and both outcomes surface`() {
+	fun `a reroute replacement whose cancellation is deferred reaches the kernel and both outcomes surface`() {
 		val actuator =
 			mockk<NetworkActuatorPort>(relaxed = true) {
 				every { releaseRouteById("R1") } returns
 					RouteRelease(anyReleased = true, deferredBlockIds = listOf("b1"))
+				every { requestRoute("T1", "A", "B") } returns RouteRequestResult.Reserved("T1", 1)
 			}
 		val applier = applier(actuator)
 		val release = LowLevelCommand.ReleaseRoute("R1", ActionAuthor.LLM, 0L)
@@ -80,15 +82,11 @@ class RoutedDrainSeamTest {
 
 		val results = fixture.results()
 		assertThat(results.first(), name = "cancellation stamp").isInstanceOf(CommitResult.RouteReleased::class)
-		assertThat(results.last(), name = "replacement stamp")
-			.isInstanceOf(CommitResult.NotCarried::class)
-			.prop(CommitResult.NotCarried::denial)
-			.prop("code") { it.code }
-			.isEqualTo(DenialCode.PRECONDITION_CHANGED)
+		// Issue #1639: the approach lock put the start signal to STOP; the kernel judges the replacement.
+		assertThat(results.last(), name = "replacement stamp").isInstanceOf(CommitResult.RouteRequested::class)
 		assertThat(fixture.actionOutcomes.map { it.authored.decisionKind to it.denial?.code }, name = "outcomes")
-			.containsExactly("ReleaseRoute" to null, "RequestRoute" to DenialCode.PRECONDITION_CHANGED)
-		verify(exactly = 0) { actuator.requestRoute(any(), any(), any()) }
-		verify(exactly = 0) { actuator.requestRoute(any(), any(), any(), any()) }
+			.containsExactly("ReleaseRoute" to null, "RequestRoute" to null)
+		verify(exactly = 1) { actuator.requestRoute("T1", "A", "B") }
 	}
 
 	@Test

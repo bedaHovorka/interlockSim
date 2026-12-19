@@ -142,26 +142,20 @@ class LowLevelDrainTest {
 		assertThat(notCarried.denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
 		assertThat(notCarried.denial.detail)
 			.isEqualTo(
-				"The replacement route for train 'T1' was not carried out: " +
+				"replacement not carried out: " +
 					"the cancellation of R1 was refused: RELEASE_REFUSED"
 			)
 	}
 
 	@Test
-	fun `a reroute replacement is not carried out when its cancellation is deferred`() {
-		val commits =
-			drainReplacementAfter(
-				CommitResult.RouteReleased(RouteRelease(anyReleased = false, deferredBlockIds = listOf("a1")))
-			)
+	fun `a reroute replacement goes to the executor when its cancellation is deferred in the approach lock`() {
+		drainReplacementAfter(
+			CommitResult.RouteReleased(RouteRelease(anyReleased = false, deferredBlockIds = listOf("a1")))
+		)
 
-		assertThat(executed.map { it.first::class.simpleName }).containsExactly("ReleaseRoute")
-		val denial = (commits[1].result as CommitResult.NotCarried).denial
-		assertThat(denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
-		assertThat(denial.detail)
-			.isEqualTo(
-				"The replacement route for train 'T1' was not carried out: " +
-					"the cancellation of R1 is deferred in the approach lock"
-			)
+		// Issue #1639 (traffic-simulation-expert ruling, round 2): the start signal is at STOP; the kernel decides
+		// whether the replacement needs a section the approach lock still holds.
+		assertThat(executed.map { it.first::class.simpleName }).containsExactly("ReleaseRoute", "SetRoute")
 	}
 
 	@Test
@@ -184,7 +178,7 @@ class LowLevelDrainTest {
 		assertThat(notCarried.denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
 		assertThat(notCarried.denial.detail)
 			.isEqualTo(
-				"The replacement route for train 'T1' was not carried out: " +
+				"replacement not carried out: " +
 					"the cancellation of R1 was refused: PRECONDITION_CHANGED"
 			)
 	}

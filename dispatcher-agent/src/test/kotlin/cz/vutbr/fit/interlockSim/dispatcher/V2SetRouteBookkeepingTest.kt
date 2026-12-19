@@ -14,16 +14,24 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDrainFixture
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RoutePair
+import cz.vutbr.fit.interlockSim.ports.RoutePrecondition
+import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteRecheck
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
@@ -35,19 +43,23 @@ import org.junit.jupiter.api.Test
  * paths carry the command out through the same [DispatchDecisionApplier] branch as [applyCommands] here.
  *
  * T1 stands at signal S2, so its `set_route` to S3 plans the elementary route S2 -> S3.
+ *
+ * A `reroute` is a parent of two parts (Issue #1639 review): its `SetRoute` part is counted by the same rule when it
+ * reached the kernel - granted, one block transition; refused by the port, one failed reservation - and a part not
+ * carried out (its release refused) or a reroute the translator refused counts neither.
  */
 class V2SetRouteBookkeepingTest {
 	private val actuator = mockk<NetworkActuatorPort>()
 	private val transitions = mutableListOf<String>()
 	private val failures = mutableListOf<Pair<String, RouteRequestResult>>()
 
-	private fun applier(): DispatchDecisionApplier =
+	private fun applier(snapshot: () -> DispatchLoopSnapshot = { standingSnapshot() }): DispatchDecisionApplier =
 		DispatchDecisionApplier(
 			queue = ActuatorCommandQueue(),
 			networkActuator = actuator,
 			onApproveTrain = {},
 			routeTable = routeTable(),
-			snapshotSource = ::standingSnapshot,
+			snapshotSource = snapshot,
 			onBlockTransition = { transitions += it },
 			onFailedReservation = { train, result -> failures += train to result }
 		)
@@ -91,26 +103,110 @@ class V2SetRouteBookkeepingTest {
 		assertThat(failures).isEmpty()
 	}
 
-	/** A table stub answering from a real map, as [RerouteReplacementGatedTest] builds it: one route S2 -> S3. */
+	private val routed = RoutedDrainFixture()
+
+	/** Drains a routed reroute of T1 (release R1, then set A -> C) on [port]. */
+	private fun rerouteRouted(port: NetworkActuatorPort) {
+		val applier =
+			routed.routedApplier(
+				port,
+				onFailedReservation = { train, result -> failures += train to result },
+				onBlockTransition = { transitions += it }
+			)
+		val parent =
+			RoutedDecision(
+				HighLevelCommand.Reroute("T1", "C"),
+				CommandCorrelationMap.CommandAndTick(CommandId(1L), 0L, ActionAuthor.LLM, "")
+			)
+		val setHalf =
+			LowLevelCommand.SetRoute(
+				train = "T1",
+				fromName = "A",
+				toName = "C",
+				routeKey = "A-C",
+				precondition = RoutePrecondition(1L, "A-C", "A", listOf("c1"), emptyList()),
+				afterReleaseOf = "R1",
+				author = ActionAuthor.LLM,
+				parentSeq = 0L
+			)
+		routed.post(LowLevelCommand.ReleaseRoute("R1", ActionAuthor.LLM, 0L) to parent, setHalf to parent)
+		routed.drain(applier)
+	}
+
+	private fun rerouteActuator(
+		release: RouteRelease,
+		set: RouteRequestResult
+	): NetworkActuatorPort =
+		mockk(relaxed = true) {
+			every { releaseRouteById("R1") } returns release
+			every { requestRoute("T1", "A", "C", any()) } returns set
+		}
+
+	@Test
+	fun `a granted reroute counts one block transition for its set part`() {
+		rerouteRouted(rerouteActuator(RELEASED, RouteRequestResult.Reserved("T1", 1)))
+
+		assertThat(transitions).containsExactly("T1")
+		assertThat(failures).isEmpty()
+	}
+
+	@Test
+	fun `a reroute whose set part the port refuses at D counts one failed reservation`() {
+		val refused = RouteRequestResult.UnknownTrain("T1")
+
+		rerouteRouted(rerouteActuator(RELEASED, refused))
+
+		assertThat(failures).containsExactly("T1" to refused)
+		assertThat(transitions).isEmpty()
+	}
+
+	@Test
+	fun `a reroute whose set part is not carried out counts neither`() {
+		val refusedRelease =
+			RouteRelease(
+				anyReleased = false,
+				deferredBlockIds = listOf("a1"),
+				refused = Denial.Plain(DenialCode.RELEASE_REFUSED, "cannot cut the route")
+			)
+
+		rerouteRouted(rerouteActuator(refusedRelease, RouteRequestResult.Reserved("T1", 1)))
+
+		assertThat(transitions).isEmpty()
+		assertThat(failures).isEmpty()
+	}
+
+	@Test
+	fun `an inline reroute counts its granted set part once`() {
+		val held = RouteReading("R1", "T1", "S2", "S3", listOf("z1"), entered = false)
+		every { actuator.releaseRouteById("R1") } returns RELEASED
+		every { actuator.requestRoute("T1", "S2", "S4", any<RouteRecheck>()) } returns
+			RouteRequestResult.Reserved("T1", blocksCount = 1)
+
+		applier { standingSnapshot(listOf(held)) }
+			.applyCommands(listOf(HighLevelCommand.Reroute("T1", "S4")), ActionAuthor.LLM, "reroute pin", 1L)
+
+		assertThat(transitions).containsExactly("T1")
+		assertThat(failures).isEmpty()
+	}
+
+	@Test
+	fun `a reroute the translator refuses counts neither`() {
+		applier().applyCommands(listOf(HighLevelCommand.Reroute("T9", "S3")), ActionAuthor.LLM, "reroute pin", 1L)
+
+		assertThat(transitions).isEmpty()
+		assertThat(failures).isEmpty()
+	}
+
+	/**
+	 * A table stub answering from a real map, as [RerouteReplacementGatedTest] builds it: one route S2 -> S3, and
+	 * one S2 -> S4 for the inline reroute.
+	 */
 	private fun routeTable(): RouteTable =
 		mockk {
 			every { routes } returns
 				mapOf(
-					RoutePair("S2", "S3") to
-						RouteLookup.Found(
-							listOf(
-								RouteTableEntry(
-									"S2",
-									"S3",
-									"S2-S3",
-									listOf("z1"),
-									emptyList(),
-									emptyList(),
-									emptyList(),
-									null
-								)
-							)
-						)
+					RoutePair("S2", "S3") to RouteLookup.Found(listOf(entry("S3", "z1"))),
+					RoutePair("S2", "S4") to RouteLookup.Found(listOf(entry("S4", "w1")))
 				)
 			every { throughRoutes } returns emptyMap()
 			every { lookup(any(), any()) } answers {
@@ -118,9 +214,16 @@ class V2SetRouteBookkeepingTest {
 			}
 		}
 
+	private fun entry(
+		to: String,
+		section: String
+	) = RouteTableEntry("S2", to, "S2-$to", listOf(section), emptyList(), emptyList(), emptyList(), null)
+
 	private companion object {
-		/** T1 stands at signal S2 and holds no route. */
-		fun standingSnapshot(): DispatchLoopSnapshot =
+		val RELEASED = RouteRelease(anyReleased = true, deferredBlockIds = emptyList())
+
+		/** T1 stands at signal S2 and holds [routes] (none by default). */
+		fun standingSnapshot(routes: List<RouteReading> = emptyList()): DispatchLoopSnapshot =
 			DispatchLoopSnapshot(
 				queuedTrains = emptyList(),
 				innerBlockInputs = emptyList(),
@@ -150,7 +253,7 @@ class V2SetRouteBookkeepingTest {
 									isDwelling = false
 								)
 							),
-						routes = emptyList()
+						routes = routes
 					)
 			)
 	}

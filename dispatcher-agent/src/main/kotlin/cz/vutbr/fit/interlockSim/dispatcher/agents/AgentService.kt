@@ -63,6 +63,9 @@ interface AgentService {
 	 *   ("Active (approved) trains right now: n / cap"). [KoogAgentFactory] always passes the value
 	 *   of the station it runs on (Issue #1155); the default, vyhybna's 2, serves only agents built
 	 *   outside a run (tests, tooling), like the two defaults above.
+	 * @param messageParts The cycle message's parts (Issue #1639): the tool surface it names (Issue #1588) and the
+	 *   V2 tool inputs it reads to name the `via` of an ambiguous NEXT SECTION (ruling D2 on #1639). The default is
+	 *   the default surface without V2 inputs.
 	 *
 	 * @return A configured Koog agent, ready for dispatch decisions
 	 *
@@ -77,7 +80,7 @@ interface AgentService {
 		cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 		outcomeFeed: AppliedOutcomeFeed? = null,
 		stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,
-		toolSurface: ToolSurface = ToolSurface.DEFAULT
+		messageParts: CycleMessageParts = CycleMessageParts()
 	): KoogDispatchAgent
 }
 

@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.command
 
 import cz.vutbr.fit.interlockSim.ports.EmergencyWorld
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
+import cz.vutbr.fit.interlockSim.ports.NO_HOLD_TO_RELEASE
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.ReleasedRouteState
 import cz.vutbr.fit.interlockSim.ports.RouteRecheck
@@ -92,7 +93,7 @@ class NetworkCommandExecutor(
 							command.train,
 							command.fromName,
 							command.toName,
-							RouteRecheck(precondition, drainTick)
+							RouteRecheck(precondition, drainTick, replacesRouteId = command.afterReleaseOf)
 						)
 					}
 				}
@@ -266,7 +267,7 @@ class NetworkCommandExecutor(
 	private fun releaseHold(command: LowLevelCommand.ReleaseHold): CommitResult {
 		val port =
 			trainLifecyclePort
-				?: return refused(DenialCode.NO_ROUTE_HELD, "No hold to release: train '${command.train}' is not held")
+				?: return refused(DenialCode.NO_ROUTE_HELD, NO_HOLD_TO_RELEASE)
 		return when (val outcome = port.releaseHold(command.train)) {
 			HoldOutcome.Accepted -> CommitResult.Done
 			is HoldOutcome.Refused -> CommitResult.Refused(outcome.denial)

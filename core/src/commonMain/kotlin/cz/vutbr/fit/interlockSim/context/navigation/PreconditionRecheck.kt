@@ -10,7 +10,9 @@
 package cz.vutbr.fit.interlockSim.context.navigation
 
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
+import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.tracks.isFreeOrOwnedBy
+import cz.vutbr.fit.interlockSim.ports.denial.PreconditionChangedText
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val logger = KotlinLogging.logger {}
@@ -24,7 +26,9 @@ private val logger = KotlinLogging.logger {}
  * re-check passes" means "today's pipeline does not refuse for that reason", and a fresh plan commits
  * exactly as a request without one:
  * 1. **Origin**: the contiguity of Step 0 ([RouteCandidateScreen.isContiguousStart]).
- * 2. **Sections**, in travel order: free or the train's own, the predicate of Step 2b.
+ * 2. **Sections**, in travel order: free or the train's own, the predicate of Step 2b. A reroute's replacement
+ *    ([PlannedRoute.sectionsMustBeFree], Issue #1639) needs every section FREE: a section the train still holds
+ *    is in the approach lock of the route it released, and the replacement is refused on it.
  * 3. **Switches**, in travel order: no live foreign claim, and no lock in another position that Step 2e.5
  *    would not take back -- the checks of `SwitchConfigurator.switchOwnershipPreCheck` after Step 2e.5. A
  *    stale foreign claim and an orphan lock count as free (Step 2e.5 reclaims them); a free switch in the
@@ -59,7 +63,7 @@ internal class PreconditionRecheck(
 			trainId,
 			planned,
 			PreconditionChange(PreconditionChangeKind.ROUTE, planned.routeKey),
-			"planned route ${planned.routeKey ?: "(through route)"} is not a route from '$fromName' to '$toName'"
+			PreconditionChangedText.notARoute(planned.routeKey, fromName, toName)
 		)
 
 	private fun originChange(
@@ -73,7 +77,7 @@ internal class PreconditionRecheck(
 			trainId,
 			planned,
 			PreconditionChange(PreconditionChangeKind.ORIGIN, planned.fromName),
-			"route origin '${planned.fromName}' is no longer contiguous with train '$trainId'"
+			PreconditionChangedText.originNotContiguous(planned.fromName, trainId)
 		)
 	}
 
@@ -82,14 +86,25 @@ internal class PreconditionRecheck(
 		planned: PlannedRoute
 	) = planned.sections
 		.distinctBy { it.block }
-		.firstOrNull { !it.block.isFreeOrOwnedBy(trainId) }
-		?.let { section ->
+		.firstOrNull { section ->
+			if (planned.sectionsMustBeFree) {
+				section.block.getState() != TrackFacility.State.FREE
+			} else {
+				!section.block.isFreeOrOwnedBy(trainId)
+			}
+		}?.let { section ->
 			val holder = section.block.trainName
+			val detail =
+				if (holder == trainId) {
+					PreconditionChangedText.approachLock(section.sectionId)
+				} else {
+					PreconditionChangedText.sectionHeld(section.sectionId, holder)
+				}
 			refusal(
 				trainId,
 				planned,
 				PreconditionChange(PreconditionChangeKind.SECTION, section.sectionId, holder = holder),
-				"section ${section.sectionId} is held by train '$holder'"
+				detail
 			)
 		}
 
@@ -115,8 +130,7 @@ internal class PreconditionRecheck(
 					trainId,
 					planned,
 					change,
-					"switch ${setting.switchName} is claimed by train '$owner' in ${switch.conf}; " +
-						"the route needs ${setting.conf}"
+					PreconditionChangedText.switchClaimed(setting.switchName, owner, switch.conf, setting.conf)
 				)
 			}
 			if (switch.locked && switch.conf != setting.conf && owner != null && !reclaimable) {
@@ -124,7 +138,7 @@ internal class PreconditionRecheck(
 					trainId,
 					planned,
 					change,
-					"switch ${setting.switchName} is locked in ${switch.conf}; the route needs ${setting.conf}"
+					PreconditionChangedText.switchLocked(setting.switchName, switch.conf, setting.conf)
 				)
 			}
 		}
@@ -137,7 +151,7 @@ internal class PreconditionRecheck(
 		change: PreconditionChange,
 		tail: String
 	): PathReservationService.ReservationResult.PreconditionChanged {
-		val reason = "Precondition changed between tick ${planned.snapshotTick} and tick ${planned.drainTick}: $tail"
+		val reason = PreconditionChangedText.detail(planned.snapshotTick, planned.drainTick, tail)
 		// Deliberately outside the counted `reservePath: refused` family: a stale plan is not contention.
 		logger.info {
 			"reservePlannedPath: precondition changed for '$trainId' " +

@@ -99,6 +99,7 @@ class TranslatorNeverReadsRankingArchitectureTest {
 		assertThat(translation.batch.commands).isEmpty()
 		val denial = translation.refusals.single().denial
 		assertThat(denial.code).isEqualTo(DenialCode.AMBIGUOUS_TARGET)
-		assertThat(denial.alternatives).containsExactly("fast", "slow")
+		// The aliases of the keys "fast" (K1) and "slow" (K2), in key order, never in cost order (Issue #1639).
+		assertThat(denial.alternatives).containsExactly("K1", "K2")
 	}
 }

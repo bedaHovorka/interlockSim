@@ -26,6 +26,8 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  * @property fromName the route origin's name, as the planner sent it
  * @property sections one entry per sent sectionId, in travel order (repeats allowed)
  * @property switches the switch positions the route needs, in travel order
+ * @property sectionsMustBeFree whether every planned section must be FREE, not merely free or the train's own: the
+ *   replacement of a `reroute`, whose released route may still hold sections in the approach lock (Issue #1639)
  * @since Issue #1465
  */
 data class PlannedRoute(
@@ -34,7 +36,8 @@ data class PlannedRoute(
 	val routeKey: String?,
 	val fromName: String,
 	val sections: List<PlannedSection>,
-	val switches: List<PlannedSwitch>
+	val switches: List<PlannedSwitch>,
+	val sectionsMustBeFree: Boolean = false
 ) {
 	/** Whether the candidate [path] runs over exactly the planned sections, position by position. */
 	fun matches(path: List<TrackSection>): Boolean =

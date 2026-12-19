@@ -139,9 +139,7 @@ class HoldTrainConflictRefusedTest {
 				.denial
 
 		assertThat(denial.code).isEqualTo(DenialCode.HOLD_CONFLICTS_WITH_ROUTE)
-		assertThat(denial.detail).isEqualTo(
-			"Train 'T1' holds route R6, which conflicts with the way of train 'T5' past v1; cancel the route first"
-		)
+		assertThat(denial.detail).isEqualTo("R6 blocks for_train")
 		assertThat(denial.conflictAt).isEqualTo(ConflictElement(ConflictKind.ROUTE, "R6", holder = "T1"))
 		assertThat(denial.alternatives).containsExactly("cancel_route R6")
 	}
