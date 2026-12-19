@@ -10,8 +10,10 @@
 package cz.vutbr.fit.interlockSim.dispatcher.sweep
 
 import cz.vutbr.fit.interlockSim.ExampleNames
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
@@ -38,6 +40,12 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
  *   not coincidentally-equal" reasoning as [model]/[temperature]/[inferenceTimeoutSeconds]. This
  *   is the axis Task 11 (#834) exists to create: a prompt revision can only be judged by running
  *   both arms of the same grid, never by assertion.
+ * @property profile Model profile id of Issue #1587 the child runs (`-Dinterlocksim.dispatcher.profile`), or `null`
+ *   to let the model tag pick the profile. Kept raw here and in the run JSON; only [slug] sanitises it.
+ * @property llmSeed LLM sampling seed (`-Dinterlocksim.dispatcher.samplingSeed`), or `null` for the run's default;
+ *   used only by a cell whose effective tool mode is `JSON_PLAN` (Issue #1636, [SweepGridCheck]).
+ * @property trafficSeed The example's traffic (generator) seed, passed as its fourth argument, or `null` for none
+ *   (Issue #1636).
  */
 data class SweepCell(
 	val example: String,
@@ -45,9 +53,12 @@ data class SweepCell(
 	val temperature: Double?,
 	val tickPeriodMs: Long,
 	val historyN: Int,
-	val maxActionsPerTick: Int,
+	val maxActionsPerTick: Int?,
 	val inferenceTimeoutSeconds: Long? = null,
-	val promptVariant: PromptVariant? = null
+	val promptVariant: PromptVariant? = null,
+	val profile: String? = null,
+	val llmSeed: Long? = null,
+	val trafficSeed: Long? = null
 ) {
 	/**
 	 * Filename- and run-id-safe identifier for this cell.
@@ -58,18 +69,25 @@ data class SweepCell(
 	 * outside `[A-Za-z0-9._-]` when it builds the file name. Producing the sanitised form here
 	 * means the id written into the JSON and the id embedded in the file name are the same string,
 	 * so the scan cannot miss a match.
+	 *
+	 * The profile and the two seeds (Issue #1636) are appended only when set, so a cell without them keeps the run id
+	 * it had before, and a resumed sweep still finds its finished runs. Two different cells whose ids collide after
+	 * sanitising are refused before the first run ([SweepGridCheck]).
 	 */
 	val slug: String
 		get() =
-			listOf(
+			listOfNotNull(
 				"ex-${sanitise(example)}",
 				"m-${sanitise(model ?: "default")}",
 				"t-${sanitise(temperature?.toString() ?: "default")}",
 				"p-$tickPeriodMs",
 				"h-$historyN",
-				"a-$maxActionsPerTick",
+				"a-${maxActionsPerTick ?: "default"}",
 				"it-${inferenceTimeoutSeconds ?: "default"}",
-				"pv-${promptVariant?.name ?: "default"}"
+				"pv-${promptVariant?.name ?: "default"}",
+				profile?.let { "pr-${sanitise(it)}" },
+				llmSeed?.let { "ls-$it" },
+				trafficSeed?.let { "ts-$it" }
 			).joinToString("_")
 
 	/** Deterministic run id for the [repeatIndex]-th repetition of this cell (1-based). */
@@ -91,12 +109,36 @@ data class SweepCell(
 			temperature?.let { put(DispatcherRunConfig.PROP_TEMPERATURE, it.toString()) }
 			put(DispatcherRunConfig.PROP_TICK_PERIOD_MS, tickPeriodMs.toString())
 			put(DispatcherRunConfig.PROP_HISTORY_N, historyN.toString())
-			put(DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK, maxActionsPerTick.toString())
+			maxActionsPerTick?.let { put(DispatcherRunConfig.PROP_MAX_ACTIONS_PER_TICK, it.toString()) }
 			put(DispatcherRunConfig.PROP_RUN_ID, runId)
 			put(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot)
 			inferenceTimeoutSeconds?.let { put(DispatcherRunConfig.PROP_INFERENCE_TIMEOUT_SECONDS, it.toString()) }
 			promptVariant?.let { put(DispatcherRunConfig.PROP_PROMPT_VARIANT, it.name) }
+			profile?.let { put(DispatcherModelProfiles.PROP_PROFILE, it) }
+			llmSeed?.let { put(DispatcherRunConfig.PROP_SAMPLING_SEED, it.toString()) }
 		}
+
+	/**
+	 * The declared profile a forked LLM child of this cell resolves from exactly this cell's `-D` flags over
+	 * [profiles] (Issue #1587), or `null` when it resolves none (the child then does not start).
+	 */
+	fun resolvedProfile(profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped): DispatcherModelProfile? =
+		profileResolution(profiles).getOrNull()
+
+	/** [resolvedProfile] with the reason a profile does not resolve (the child's own start failure). */
+	fun profileResolution(
+		profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped
+	): Result<DispatcherModelProfile> {
+		val cellFlags = systemProperties(runId = "", runsRoot = "")
+		return runCatching { profiles.resolve(OllamaExecutorConfig.default().modelName, cellFlags::get) }
+	}
+
+	/**
+	 * The profile keys this cell overrides (Issue #1636): the keys the child records as `profileOverrides`, sorted;
+	 * empty for a cell that names no profile or whose profile does not resolve.
+	 */
+	fun profileOverrides(profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped): List<String> =
+		if (profile == null) emptyList() else resolvedProfile(profiles)?.overrides.orEmpty()
 
 	/**
 	 * The arm a run of this cell will record itself under.
@@ -169,7 +211,7 @@ data class SweepCell(
 	 * run's recorder is armed from, so this abort snapshot and the live recording can never
 	 * disagree about which arm a run belongs to.
 	 */
-	fun runParameters(): RunParameters {
+	fun runParameters(profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped): RunParameters {
 		// Resolve the file-tier DispatcherRunConfig once for BOTH arms (Issue #1058 review round:
 		// the breaker knobs have no grid axis, so even the rule-based arm records the values the
 		// forked child's own DispatcherRunConfig resolves — matching what the live recording path
@@ -193,7 +235,7 @@ data class SweepCell(
 				tickPeriodMs = tickPeriodMs,
 				historyN = historyN,
 				temperature = 0.0,
-				maxActionsPerTick = maxActionsPerTick,
+				maxActionsPerTick = maxActionsPerTick ?: DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK,
 				model = "",
 				seed = null,
 				inferenceTimeoutSeconds = inferenceTimeoutSeconds ?: KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS,
@@ -211,19 +253,17 @@ data class SweepCell(
 		// flags (systemProperties) over the shipped profiles, so this snapshot resolves the same profile the same way.
 		// A cell whose model has no shipped profile does not start in the child; its abort snapshot then records the
 		// cell's own values over the executor defaults.
-		val cellFlags = systemProperties(runId = "", runsRoot = "")
 		val executorDefault = OllamaExecutorConfig.default()
-		val profile =
-			runCatching {
-				DispatcherModelProfiles.shipped.resolve(executorDefault.modelName, cellFlags::get)
-			}.getOrNull()
+		val profile = resolvedProfile(profiles)
 		return RunParameters(
 			tickPeriodMs = tickPeriodMs,
 			historyN = historyN,
 			temperature = profile?.temperature?.toDouble() ?: temperature ?: executorDefault.temperature.toDouble(),
-			maxActionsPerTick = profile?.maxActionsPerTick ?: maxActionsPerTick,
+			maxActionsPerTick =
+				profile?.maxActionsPerTick ?: maxActionsPerTick ?: DispatcherRunConfig.DEFAULT_MAX_ACTIONS_PER_TICK,
 			model = profile?.derivedTag ?: model ?: executorDefault.modelName,
-			seed = null,
+			// Issue #1636: the live path records the sampling seed in the JSON-plan mode only (Issue #1632).
+			seed = (llmSeed ?: runConfigDefault.samplingSeed).takeIf { profile?.toolMode == ToolMode.JSON_PLAN },
 			inferenceTimeoutSeconds =
 				profile?.inferenceTimeoutSeconds ?: inferenceTimeoutSeconds ?: runConfigDefault.inferenceTimeoutSeconds,
 			promptVariant = (profile?.promptVariant ?: promptVariant ?: runConfigDefault.promptVariant).name,
@@ -259,3 +299,26 @@ data class SweepRun(
  * runs record [DispatcherArm.NO_DISPATCHER] (Issue #676, Goal 6 SP5).
  */
 private val DISPATCHER_FREE_EXAMPLES: Set<String> = setOf(ExampleNames.MULTI_TRAIN_LOOP, ExampleNames.THREE_TRAIN_LOOP)
+
+/**
+ * Registered examples that take a traffic seed as their fourth argument (Issue #1636; ruling of the
+ * traffic-simulation-expert): the vyhybna and Červený Újezd loops, rule-based and LLM arm alike, and the Praha
+ * examples (the level-16 examples of #1489 included: they read the seed like the peak ones). The `*Sync` twins and
+ * the dispatcher-free loops take none. `TrafficSeedExamplesAgreementTest` (`:desktop-ui`) holds this set against the
+ * wiring of every registered example.
+ */
+val TRAFFIC_SEED_EXAMPLES: Set<String> =
+	setOf(
+		ExampleNames.SHUNTING_LOOP,
+		ExampleNames.SHUNTING_LOOP_AI,
+		ExampleNames.CERVENY_UJEZD,
+		ExampleNames.CERVENY_UJEZD_AI,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI_AI,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED,
+		ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI
+	)

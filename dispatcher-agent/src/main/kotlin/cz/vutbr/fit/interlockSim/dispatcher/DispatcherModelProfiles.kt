@@ -285,7 +285,10 @@ class DispatcherModelProfiles private constructor(
 			return profile
 		}
 
-		/** Applies the `-D` flag of each [OVERRIDABLE_KEYS] key that parses, recording its key in [overrides]. */
+		/**
+		 * Applies the `-D` flag of each [OVERRIDABLE_KEYS] key that parses, recording its key in [overrides] only when
+		 * the value differs from the profile's own.
+		 */
 		private fun applyOverrides(
 			profile: DispatcherModelProfile,
 			properties: (String) -> String?,
@@ -308,8 +311,9 @@ class DispatcherModelProfiles private constructor(
 				if (next == null) {
 					logger.warn { "Ignoring unparseable $property='$raw'; keeping profile '${profile.id}' value" }
 				} else {
+					// TSE ruling F3: a value equal to the profile's own is no override (profileMatch stays true).
+					if (next != result) overrides += key
 					result = next
-					overrides += key
 				}
 			}
 			return result

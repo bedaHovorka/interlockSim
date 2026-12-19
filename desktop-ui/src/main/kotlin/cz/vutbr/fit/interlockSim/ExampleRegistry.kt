@@ -355,7 +355,8 @@ class ExampleRegistry {
 	private fun createShuntingLoopExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext =
+		ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Shared body of the console rule-based examples on the dispatcher-agent stack — the A4 control
@@ -485,7 +486,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		ruleBasedAgentShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the synchronous parity twin of [createCervenyUjezdExample] (Issue #1276, PR #1282
@@ -518,7 +520,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = guiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		guiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the Cerveny Ujezd station example with the LLM dispatcher for console mode
@@ -536,7 +539,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdAIExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		llmShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the Cerveny Ujezd station example with the LLM dispatcher for the animated GUI
@@ -550,7 +554,8 @@ class ExampleRegistry {
 	private fun createCervenyUjezdAIGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH)
+	): SimulationContext =
+		llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.CERVENY_UJEZD_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates the Praha hlavni nadrazi rule-based control arm for console mode (Goal 1B SP10.2,
@@ -760,7 +765,7 @@ class ExampleRegistry {
 	private fun createShuntingLoopAIExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext = llmShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Shared body of the console LLM examples (`shuntingLoopAI`, and `cervenyUjezdAI` since
@@ -861,7 +866,7 @@ class ExampleRegistry {
 	private fun createShuntingLoopGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = guiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext = guiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Creates a shunting loop AI simulation example for GUI mode (SP2b.9, Issue #566).
@@ -891,7 +896,7 @@ class ExampleRegistry {
 	private fun createShuntingLoopAIGuiExample(
 		factory: SimulationContextFactory,
 		args: Array<String>
-	): SimulationContext = llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH)
+	): SimulationContext = llmGuiShuntingLoopExample(factory, args, BuiltinNetworks.VYHYBNA_XML_PATH, loopTrafficOf(args))
 
 	/**
 	 * Shared body of the GUI LLM examples (`shuntingLoopAI`, and `cervenyUjezdAI` since

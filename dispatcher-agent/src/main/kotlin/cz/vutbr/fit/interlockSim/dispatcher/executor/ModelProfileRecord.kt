@@ -43,7 +43,8 @@ import kotlinx.serialization.Serializable
  * @property expectedP95CycleLatencySeconds The p95 cycle latency the profile expects, wall seconds.
  * @property idleBoundSimSeconds The idle bound the profile gave the idle-work trigger, simulated seconds.
  * @property warningLeadTimeSimSeconds The warning lead time of #1249, simulated seconds.
- * @property profileMatch Whether the measured part equals the declared one; `null` when the read did not measure.
+ * @property profileMatch Whether the measured part equals the declared one; `null` when the read did not measure;
+ *   `false` whenever [profileOverrides] is not empty (Issue #1636: an overridden profile is not the declared one).
  * @property profileOverrides The profile keys a `-D` flag changed for this run, sorted.
  * @property minimumPacedSpeed The lowest rate the R10 pacing controller may pace the run at (Issue #1618, schema 49);
  *   `null` in a file before schema 49.
