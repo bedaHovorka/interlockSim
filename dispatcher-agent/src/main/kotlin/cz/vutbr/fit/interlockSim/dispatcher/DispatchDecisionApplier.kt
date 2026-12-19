@@ -59,7 +59,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Sim-thread applier that drains [ActuatorCommandQueue] at each simulation control
+ * Sim-thread applier that drains its decision source ([queue]) at each simulation control
  * step and applies every [DispatchDecision] through the actuator ports.
  *
  * Registered as a [ControlStepListener] on [ShuntingLoop][cz.vutbr.fit.interlockSim.sim.ShuntingLoop]
@@ -88,13 +88,13 @@ import java.util.concurrent.atomic.AtomicLong
  * SEMI_AUTO row and the apply-time cap check still run per decision, in drain order, as before.
  * The table above names the port each command reaches. [DispatchDecision.SetSignalAspect] and
  * [DispatchDecision.SetSwitchPosition] have no command form and keep today's direct port call. A CI twin
- * hands its [HighLevelCommand]s in directly through [applyCommands], with no `ActuatorCommandQueue`.
+ * hands its [HighLevelCommand]s in directly through [applyCommands], with no decision source.
  *
  * ## The routed path of the LLM arm (Issue #1481)
  *
  * With [routed] set, the arm's commands arrive translated: the dispatcher thread hands each cycle to the
  * routing thread, which translates it against one snapshot N and posts it to [RoutedPipeline.queue]. Each
- * control step, after the `ActuatorCommandQueue` drain (empty on this arm), drains that queue at D = the tick's
+ * control step, after the [queue] drain (empty on this arm, [NoDecisionChannel]), drains that queue at D = the tick's
  * published snapshot: a batch with D − N above K is refused whole with `STALE_SNAPSHOT` (an
  * [AppliedOutcome.Stale] for the next observation), and every other command goes through the same per-decision
  * path as the inline one (mode gate, apply-time cap, duplicate guard, outcomes), whose port call carries out
@@ -121,7 +121,7 @@ import java.util.concurrent.atomic.AtomicLong
  * ## Wiring (before `context.run()`)
  *
  * ```kotlin
- * val queue          = ActuatorCommandQueue()
+ * val queue          = DirectDecisionHandOff()
  * val networkActuator = DefaultNetworkActuatorPort(context)
  * val loop           = ShuntingLoop(context, endTime)
  * val applier        = DispatchDecisionApplier(queue, networkActuator, loop::approveQueuedTrain,
@@ -148,8 +148,9 @@ import java.util.concurrent.atomic.AtomicLong
  *     commandExecution = execution, routeTable = table)
  * ```
  *
- * @param queue             Where the decisions to apply come from, drained on each control step: the
- *   [ActuatorCommandQueue], or a rule-based arm's [DirectDecisionHandOff] (Issue #1483).
+ * @param queue             Where the decisions to apply come from, drained on each control step: a rule-based
+ *   arm's [DirectDecisionHandOff] (Issue #1483), or [NoDecisionChannel] on a routed arm (Issue #1620; before,
+ *   the never-posted `ActuatorCommandQueue`).
  * @param networkActuator   Network actuator port used to apply path-reservation commands.
  * @param onApproveTrain    Callback invoked (on the sim thread) to admit a queued train.
  *   Typically [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain].
@@ -1210,7 +1211,7 @@ class DispatchDecisionApplier(
 	/**
 	 * Carries out the high-level [commands] a CI twin hands in directly, inline and in order, each with
 	 * author [author] (Issue #1480; ADR part 1 §3.4: an inline arm has no high-level queue, so the commands go
-	 * to the translator with no `ActuatorCommandQueue` and no correlation map). Each command is recorded like
+	 * to the translator with no decision source and no correlation map). Each command is recorded like
 	 * the same decision posted through the queue ([recordedAs]), with [reason] and [tickIndex]. A bad
 	 * argument drops only that command, as in [onControlStep]. A `no_op` is applied and never recorded. Under
 	 * [DispatcherMode.MANUAL] every other command is dropped unrecorded, as a decision is (Issue #1483), unless its
@@ -1688,7 +1689,8 @@ class DispatchDecisionApplier(
 	 * flight, and re-applying it would corrupt the `PathReservationRegistry` merge exactly as
 	 * `applyReservePath`'s guard prevents for `ReservePath`. Recording the triple only on
 	 * `Reserved` keeps the guard aligned with actual successful application. A grant also counts a block
-	 * transition, restoring that count for the [DispatchTickLoop]-emitted `RequestRoute` path.
+	 * transition, restoring that count for the `RequestRoute` path (emitted by the reference loop until
+	 * Issue #1620 removed it, and by the `request_route` tool).
 	 */
 	private fun applyRequestRoute(
 		command: HighLevelCommand.RequestRoute,

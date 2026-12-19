@@ -129,8 +129,8 @@ class DispatchDecisionApplierSp2b5Test {
 			dispatcherLogger.level = originalDispatcherLevel
 		}
 
-		private fun makeApplier(): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-			val queue = ActuatorCommandQueue()
+		private fun makeApplier(): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+			val queue = DirectDecisionHandOff()
 			val networkActuator: NetworkActuatorPort = mockk(relaxed = true)
 			val applier = DispatchDecisionApplier(queue, networkActuator, { }, routeTable = RouteTable.EMPTY)
 			return queue to applier

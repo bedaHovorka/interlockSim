@@ -15,8 +15,8 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
@@ -69,7 +69,7 @@ class TypedDenialStagesTest {
 		}
 	private val applier =
 		DispatchDecisionApplier(
-			queue = ActuatorCommandQueue(),
+			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
 			onApproveTrain = {},
 			correlationMap = CommandCorrelationMap(),

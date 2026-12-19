@@ -9,20 +9,26 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import assertk.all
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.spyk
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * [DirectDecisionHandOff] (Issue #1483): the hand-over of the rule-based arms that replaced the
@@ -102,8 +108,108 @@ class DirectDecisionHandOffTest {
 		assertThat(handOff.drain()).containsExactly(decision)
 	}
 
+	/** Issue #1620: [DirectDecisionHandOff.approximateSize] counts the decisions handed over and not drained yet. */
+	@Test
+	fun `the approximate size counts the decisions handed over and not drained yet`() {
+		val handOff = DirectDecisionHandOff()
+		assertThat(handOff.approximateSize(), name = "before any post").isEqualTo(0)
+
+		handOff.postAll(
+			listOf(DispatchDecision.ApproveTrain("T1"), DispatchDecision.ApproveTrain("T2")),
+			ActionAuthor.RULE_BASED,
+			"rule"
+		)
+
+		assertThat(handOff.approximateSize(), name = "after a post of two").isEqualTo(2)
+		handOff.drain()
+		assertThat(handOff.approximateSize(), name = "after the drain").isEqualTo(0)
+	}
+
+	/** Issue #1620: a routed arm's [NoDecisionChannel] takes an empty post and always drains nothing. */
+	@Test
+	fun `the routed arm's channel accepts an empty post and drains nothing`() {
+		assertThat(NoDecisionChannel.postAll(emptyList(), ActionAuthor.LLM, "idle")).isTrue()
+
+		assertThat(NoDecisionChannel.drain()).isEmpty()
+	}
+
+	/** Issue #1620: a decision posted to a routed arm's [NoDecisionChannel] is a wiring defect and throws. */
+	@Test
+	fun `a non-empty post to the routed arm's channel throws and names the count and author`() {
+		assertFailure {
+			NoDecisionChannel.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "cycle")
+		}.all {
+			isInstanceOf<IllegalStateException>()
+			messageContains("1 decision(s) by LLM")
+		}
+		assertThat(NoDecisionChannel.drain(), name = "nothing was handed over").isEmpty()
+	}
+
+	/**
+	 * Review M4 of #1620: posts from several driver threads and a concurrent drain conserve the decisions. Every
+	 * decision posted is drained exactly once (nothing lost, nothing duplicated), each producer's decisions drain in
+	 * its post order, and each one was registered in the correlation map before it could be drained.
+	 */
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	fun `concurrent posts and drains hand every decision over exactly once, in each producer's order`() {
+		val correlationMap = CommandCorrelationMap()
+		val handOff = DirectDecisionHandOff(correlationMap)
+		val start = CountDownLatch(1)
+		val producersDone = AtomicBoolean(false)
+		val drained = mutableListOf<DispatchDecision>()
+		val producers =
+			(0 until PRODUCERS).map { producer ->
+				Thread {
+					start.await()
+					repeat(POSTS_PER_PRODUCER) { post ->
+						val first = post * BATCH_SIZE
+						val batch =
+							(first until first + BATCH_SIZE).map { DispatchDecision.ApproveTrain("P$producer-$it") }
+						check(handOff.postAll(batch, ActionAuthor.RULE_BASED, "producer $producer"))
+					}
+				}.apply { start() }
+			}
+		val consumer =
+			Thread {
+				start.await()
+				while (!producersDone.get()) {
+					val taken = handOff.drain()
+					check(taken.all { correlationMap.correlate(it) != null }) { "drained before it was registered" }
+					drained += taken
+				}
+				drained += handOff.drain()
+			}.apply { start() }
+
+		start.countDown()
+		producers.forEach { it.join(JOIN_MILLIS) }
+		val producersFinished = producers.none { it.isAlive }
+		producersDone.set(true)
+		consumer.join(JOIN_MILLIS)
+
+		assertThat(producersFinished, name = "every producer finished").isTrue()
+		assertThat(consumer.isAlive, name = "the consumer finished").isFalse()
+		val total = PRODUCERS * POSTS_PER_PRODUCER * BATCH_SIZE
+		val names = drained.map { (it as DispatchDecision.ApproveTrain).trainName }
+		assertThat(names.size, name = "drained == posted").isEqualTo(total)
+		assertThat(names.toSet().size, name = "no decision drained twice").isEqualTo(total)
+		(0 until PRODUCERS).forEach { producer ->
+			val own = names.filter { it.startsWith("P$producer-") }
+			assertThat(own, name = "producer $producer in post order")
+				.isEqualTo((0 until POSTS_PER_PRODUCER * BATCH_SIZE).map { "P$producer-$it" })
+		}
+		assertThat(handOff.drain(), name = "nothing left after the last drain").isEmpty()
+	}
+
 	private companion object {
 		/** How long the post waits for the end inside its registration: the end must not finish in it. */
 		const val END_WAIT_MILLIS = 200L
+
+		const val PRODUCERS = 4
+		const val POSTS_PER_PRODUCER = 250
+		const val BATCH_SIZE = 3
+
+		/** Bound of each join; the test's own timeout is the hard stop. */
+		const val JOIN_MILLIS = 20_000L
 	}
 }

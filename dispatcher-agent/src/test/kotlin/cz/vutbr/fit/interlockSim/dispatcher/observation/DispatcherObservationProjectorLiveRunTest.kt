@@ -18,8 +18,8 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
@@ -95,7 +95,7 @@ class DispatcherObservationProjectorLiveRunTest : DispatcherKoinTestBase() {
 			val actuatorPort = context.scope.get<NetworkActuatorPort>()
 			val projector = context.scope.get<DispatcherObservationProjector>()
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val dispatcher = RuleBasedDispatcher()
 			val planner = RuleBasedPlanAdapter(dispatcher)
 			val applier =

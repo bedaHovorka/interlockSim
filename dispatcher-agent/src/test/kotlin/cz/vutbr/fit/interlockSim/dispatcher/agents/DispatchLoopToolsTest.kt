@@ -16,7 +16,7 @@ import assertk.assertions.doesNotContain
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ApproveTrainTool
 import kotlinx.coroutines.runBlocking
@@ -41,7 +41,7 @@ import org.junit.jupiter.api.Test
  *   to [SinkHolder] and drops the cap check
  */
 class DispatchLoopToolsTest {
-	private val commandQueue = ActuatorCommandQueue()
+	private val commandQueue = DirectDecisionHandOff()
 	private val emitted = mutableListOf<DispatchAction>()
 	private val sinkHolder = SinkHolder(EmittedActionSink { emitted.add(it) })
 

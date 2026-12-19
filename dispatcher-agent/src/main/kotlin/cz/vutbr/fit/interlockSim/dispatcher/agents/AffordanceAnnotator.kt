@@ -24,12 +24,12 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
  * `desktop-ui/.../ExampleRegistry.kt` `wireDispatcherAgent`, which does not build a
  * `RenderContext` or call [annotate] — its DECIDE step calls
  * [DispatcherPlanner.plan][cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner.plan]
- * instead (see "Wiring status" below). It is kept because
- * [DispatchTickLoop][cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] — driven by the P10
+ * instead (see "Wiring status" below). It was kept because
+ * `DispatchTickLoop` — driven by the P10
  * determinism gate (`RuleBasedDispatcherDeterminismRunner`) and the `PausedClockSpikeHarness` /
- * `HeadlessPacingFeasibilityTest` timing harnesses — needs this annotator to build affordances
- * for `RenderContext`, and its own unit tests (`AffordanceAnnotatorTest`) verify the
- * zero-predicate-logic guarantee below.
+ * `HeadlessPacingFeasibilityTest` timing harnesses — needed this annotator to build affordances
+ * for `RenderContext`; Issue #1620 removed that loop and those harnesses, and Issue #1617 removes this class.
+ * Its own unit tests (`AffordanceAnnotatorTest`) verify the zero-predicate-logic guarantee below.
  *
  * ## Zero predicate logic
  *
@@ -52,8 +52,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
  *
  * This annotator is scaffolded but **not wired into the production agent loop** (see the
  * non-production notice above). `RenderContext` — the only consumer of the returned
- * `List<Affordance>` — is constructed outside tests only by the non-production `DispatchTickLoop`
- * reference loop (`runTick`), plus test fixtures (`RendererFixtures`); the production
+ * `List<Affordance>` — is constructed only by test fixtures (`RendererFixtures`); the non-production
+ * `DispatchTickLoop` reference loop (`runTick`) that also built one was removed by Issue #1620. The production
  * `AgentLoopDriver` DECIDE step calls `planner.plan(...)` and does not build a
  * `RenderContext` or call `annotate`. `ExampleRegistry.wireDispatcherAgent` also does not
  * register a [ConflictHintLatch] as a conflict listener, so in production nothing populates or

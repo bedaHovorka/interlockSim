@@ -25,7 +25,7 @@ private val logger = KotlinLogging.logger {}
  * [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig], and `tickPeriodMs`,
  * `historyN` and `maxActionsPerTick` were recorded into every run JSON as the `-1`
  * "not applicable" sentinel because their only consumers
- * ([cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] and [ActionValidator]) are never
+ * (`DispatchTickLoop`, removed by Issue #1620, and [ActionValidator]) were never
  * constructed in production — the live path is [AgentLoopDriver].
  *
  * ## Why system properties rather than environment variables

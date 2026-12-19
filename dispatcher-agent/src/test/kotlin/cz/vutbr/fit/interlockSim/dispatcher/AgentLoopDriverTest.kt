@@ -57,7 +57,7 @@ import java.util.concurrent.TimeUnit
  * Verifies:
  * - Correct cycle order: sense → decide → post → [SimulationController.awaitIfPaused]; the driver thread
  *   never calls [SimulationController.throttle] (Issue #1618: only the simulation thread applies a rate)
- * - Decisions returned by [DispatcherPlanner.plan] are posted to [ActuatorCommandQueue]
+ * - Decisions returned by [DispatcherPlanner.plan] are posted to the hand-off ([DirectDecisionHandOff])
  * - Decisions are **posted** (not applied in-process) — the driver thread never
  *   mutates simulation state
  * - [SimulationController] is only used in the driver; it is not accessible to the
@@ -73,14 +73,14 @@ import java.util.concurrent.TimeUnit
 class AgentLoopDriverTest {
 	private lateinit var perceptionPort: NetworkPerceptionPort
 	private lateinit var planner: DispatcherPlanner
-	private lateinit var commandQueue: ActuatorCommandQueue
+	private lateinit var commandQueue: DirectDecisionHandOff
 	private lateinit var controller: RecordingSimulationController
 
 	@BeforeEach
 	fun setUp() {
 		perceptionPort = mockk(relaxed = true)
 		planner = mockk(relaxed = true)
-		commandQueue = ActuatorCommandQueue()
+		commandQueue = DirectDecisionHandOff()
 		controller = RecordingSimulationController()
 
 		// Default: snapshot at simTime=0.0; planner returns NoAction

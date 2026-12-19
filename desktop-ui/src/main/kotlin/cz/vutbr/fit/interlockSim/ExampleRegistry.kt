@@ -21,7 +21,6 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
@@ -38,6 +37,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
+import cz.vutbr.fit.interlockSim.dispatcher.NoDecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejectionSink
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
@@ -624,8 +624,8 @@ class ExampleRegistry {
 	 *
 	 * Round 4 recorded `tickPeriodMs`, `historyN` and `maxActionsPerTick` as
 	 * [PARAM_NOT_APPLICABLE] because nothing in production honoured them — they were
-	 * `DispatchTickLoop` / `ActionValidator` settings and neither of those classes is ever
-	 * constructed outside tests. SP2c.24 made all three live on the `AgentLoopDriver` path
+	 * settings of the test-only Goal 10 reference loop (removed by Issue #1620) and of `ActionValidator`,
+	 * neither ever constructed outside tests. SP2c.24 made all three live on the `AgentLoopDriver` path
 	 * (a wall-clock cycle floor, a [cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory],
 	 * and a [cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder] cap respectively), so they
 	 * are now recorded as what the run was given.
@@ -1026,7 +1026,7 @@ class ExampleRegistry {
 	 *   (Goal 10 dispatcher-cannot-approve-trains fix: must be the same instances
 	 *   [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory] injects into its tools —
 	 *   constructing separate ones here left the tools' perception port permanently unrefreshed)
-	 * - resolves [ActuatorCommandQueue] (scoped, one per context) and [DispatcherPlanner] (a factory
+	 * - resolves the [DispatcherPlanner] (a factory
 	 *   given the loop's [StationCapacity], Issue #1303)
 	 *   from [DefaultSimulationContext.scope] via Koin — so swapping the [DispatcherPlanner] binding
 	 *   in [dispatcherAgentModule][cz.vutbr.fit.interlockSim.dispatcher.di.dispatcherAgentModule]
@@ -1124,7 +1124,7 @@ class ExampleRegistry {
 			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
 		val replay = stream?.replay
 		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context, stream) else null
-		// Issue #1481: the LLM arm (the arm with a tick source) leaves the ActuatorCommandQueue. Its cycles go
+		// Issue #1481: the LLM arm (the arm with a tick source) leaves the old command queue. Its cycles go
 		// through the routing thread and the low-level queue; every other arm keeps the inline translator. Issue
 		// #1482: a replay of an LLM run drains the same routed queue, fed from its recording.
 		val offThreadArm = plannerTickSource != null || replay != null || routedPlannerAuthor != null
@@ -1138,10 +1138,10 @@ class ExampleRegistry {
 		if (plannerTickSource != null) context.scope.get<KoogAgentFactory>().checkWiring(context)
 		val capture = commandStreamCaptureOf(context, routed, stream, modeState)
 		val replayFeeder = replayFeederOf(context, routed, capture, replay, routeTable)
-		// Issue #1483: every other arm (the rule-based arms) leaves the ActuatorCommandQueue too. The driver hands
+		// Issue #1483: every other arm (the rule-based arms) left the old command queue too. The driver hands
 		// each cycle's decisions over directly; the applier takes them at the control step (after the barrier
-		// acquire on the lock-stepped console arm) and translates them inline. The queue stays for #1440 (here it is
-		// only the never-posted source of a routed arm's applier).
+		// acquire on the lock-stepped console arm) and translates them inline. Issue #1620 removed the queue: a
+		// routed arm's driver and applier get NoDecisionChannel.
 		val decisions = decisionChannelOf(context, routed, correlationMap)
 		// SP3.6 (#574 / #187): reject async/LLM planners when the controller provides no pacing.
 		// NoOpSimulationController (rule-based console runs) has no speed cap, so an async planner
@@ -1316,7 +1316,8 @@ class ExampleRegistry {
 
 	/**
 	 * Where the driver posts and the applier drains (Issue #1483): a [DirectDecisionHandOff] for an arm without a
-	 * [routed] pipeline (the rule-based arms), else the context's never-posted [ActuatorCommandQueue].
+	 * [routed] pipeline (the rule-based arms), else [NoDecisionChannel] (Issue #1620): a routed arm's cycles take the
+	 * routing hand-off and its applier drains the routed queue.
 	 */
 	private fun decisionChannelOf(
 		context: DefaultSimulationContext,
@@ -1326,7 +1327,7 @@ class ExampleRegistry {
 		when (routed) {
 			// Issue #1585 (#1571 path 4): one per context, published so a test reaches it.
 			null -> DirectDecisionHandOff(correlationMap).also { context.scope.publish(it) }
-			else -> context.scope.get<ActuatorCommandQueue>()
+			else -> NoDecisionChannel
 		}
 
 	/**

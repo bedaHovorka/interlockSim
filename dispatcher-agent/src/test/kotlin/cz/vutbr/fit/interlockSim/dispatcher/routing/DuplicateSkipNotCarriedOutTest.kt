@@ -17,8 +17,8 @@ import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -53,7 +53,7 @@ class DuplicateSkipNotCarriedOutTest {
 			}
 		val applier =
 			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
+				queue = DirectDecisionHandOff(),
 				networkActuator = actuator,
 				onApproveTrain = {},
 				onFailedReservation = { train, _ -> failed += train },
@@ -94,7 +94,7 @@ class DuplicateSkipNotCarriedOutTest {
 			mockk<NetworkActuatorPort>(relaxed = true) {
 				every { requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
 			}
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,

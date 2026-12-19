@@ -28,8 +28,9 @@ import org.junit.jupiter.api.Test
 /**
  * Verifies the [RouteScope] discriminant on [DispatchAction.RequestRoute] (Issue #848 / #829).
  *
- * [RuleBasedEmissionStrategy] maps the rule dispatcher's per-block-boundary `ReservePath`
- * decision to a `RequestRoute` carrying [RouteScope.Section] — an intermediate hop, not the
+ * `RuleBasedEmissionStrategy` (removed by Issue #1620) mapped the rule dispatcher's per-block-boundary
+ * `ReservePath` decision to a `RequestRoute` carrying [RouteScope.Section], and the `request_route` tool gives a
+ * Signal target the same scope — an intermediate hop, not the
  * train's final destination. [ActionValidator] must **skip** the destination-match check
  * ([RejectionCode.TARGET_NOT_TRAIN_DESTINATION]) for section-scoped requests; only
  * [RouteScope.EndToEnd] requests are checked against the train's declared destination.

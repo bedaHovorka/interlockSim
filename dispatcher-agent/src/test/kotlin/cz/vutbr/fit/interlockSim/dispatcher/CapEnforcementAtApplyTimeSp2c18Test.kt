@@ -92,8 +92,8 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 	 */
 	private fun makeCapApplier(
 		maxConcurrentTrains: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
-	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+	): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff(correlationMap)
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -408,7 +408,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 		@DisplayName("without activeTrainCountProvider, onApproveTrain is always called (pre-SP2c.18 behaviour)")
 		fun withoutProvider_onApproveTrainAlwaysCalled() {
 			// Construct an applier WITHOUT the activeTrainCountProvider (backward-compat path)
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -642,7 +642,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			liveActiveCount.set(3)
 			correlationMap.newCycle()
 			val callbackEntries = AtomicInteger(0)
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -682,7 +682,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			liveActiveCount.set(1) // cap=2, 1 slot free
 			correlationMap.newCycle()
 			val fired = mutableListOf<DispatchDecision>()
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -724,7 +724,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			liveActiveCount.set(0)
 			correlationMap.newCycle()
 			val fired = mutableListOf<DispatchDecision>()
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -753,7 +753,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 		fun maxConcurrentTrainsZeroOrNegativeThrowsAtConstruction() {
 			assertThrows<IllegalArgumentException> {
 				DispatchDecisionApplier(
-					queue = ActuatorCommandQueue(),
+					queue = DirectDecisionHandOff(),
 					networkActuator = networkActuator,
 					onApproveTrain = { },
 					activeTrainCountProvider = { liveActiveCount.get() },

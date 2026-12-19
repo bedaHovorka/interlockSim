@@ -13,12 +13,12 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionSource
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.RunHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.di.dispatcherAgentModule
@@ -52,7 +52,7 @@ class NoSingleHoldsARunArchitectureTest {
 			RunHandOff::class,
 			DecisionPoster::class,
 			DecisionSource::class,
-			ActuatorCommandQueue::class,
+			DirectDecisionHandOff::class,
 			AgentDriverLoop::class,
 			AgentDriverLoopHolder::class,
 			AgentLoopDriver::class,

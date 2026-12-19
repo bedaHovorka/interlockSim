@@ -54,8 +54,7 @@ import kotlin.concurrent.withLock
  *    guarded by [lock].
  *  - [throttle] and [awaitIfPaused] are called from the simulation thread, via the
  *    [SimulationContext.run] `beforeEvent` hook, and from a dispatcher driver's own thread
- *    ([cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] paces the wall budget it has left; the
- *    [cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver] applies no rate since Issue #1618; see the core
+ *    (the [cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver] applies no rate since Issue #1618; see the core
  *    `SimulationController` threading contract). Only a caller that has an
  *    authoritative engine timestamp on its own thread publishes a paced gap (issue #1421, PR
  *    #1430 review).
