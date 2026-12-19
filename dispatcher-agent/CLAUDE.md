@@ -220,9 +220,14 @@ with a model, an unknown or unloadable profile, a sampling seed off `JSON_PLAN`,
 seed on an example without one, and two cells whose run ids collide after sanitising.
 The run id gains `_pr-`, `_ls-` and `_ts-` parts only when they are set, so older grids
 keep their ids and resume as before. The report splits rows by profile, `toolNames`,
-sampling seed and the traffic seed the run JSON records (today the LLM examples' replay
-header; the rule-based arm's top-level traffic-seed key comes with #1641); with
-`"poolOverSeeds": true` it adds one line per seed group marked `pooled over n seed sets`.
+sampling seed and the traffic seed the run JSON records (the top-level `trafficSeed` key of
+#1641, on both arms; a file before that key falls back to the LLM examples' replay header).
+A rule-based or dispatcher-free cell ignores `llmSeed` and `profile` (no sampler, no profile),
+so a rule-based control arm can share a seeded grid without multiplying into identical runs;
+an axis that lists one value twice is refused. A run that times out or crashes is recorded
+with its cell's profile, `toolNames` and traffic seed, so it counts in its cell's row. With
+`"poolOverSeeds": true` the report adds, right after each group's per-seed rows, one line
+marked `pooled over n seed sets`; it repeats those rows' runs and is not the arm's verdict.
 An axis omitted from a grid keeps its default — the example below omits
 `inferenceTimeoutSeconds` and `promptVariant` on purpose.
 
