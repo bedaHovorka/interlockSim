@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherQueueGauge
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
@@ -70,7 +71,8 @@ class RoutedReplayRuns(
 	 */
 	fun record(
 		lockStep: RoutedLockStep = RoutedLockStep(),
-		recorder: DispatcherRunRecorder? = null
+		recorder: DispatcherRunRecorder? = null,
+		queueGauge: DispatcherQueueGauge? = null
 	): CommandStreamRecording {
 		val (context, loop) = newLoop(endTime)
 		// Issue #1588: the table built at wiring, as the LLM arm builds it, before the routing thread starts.
@@ -83,7 +85,8 @@ class RoutedReplayRuns(
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		val signal = DefaultSnapshotSignal()
 		val driver = recordingDriver(loop, pipeline, oldQueue, lockStep, perception, signal)
-		wireRecordingSteps(loop, perception, lockStep, applier, signal)
+		queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
+		wireRecordingSteps(loop, perception, lockStep, applier, signal, queueGauge)
 		val runtime = DispatcherRuntime()
 		runtime.install(routed = pipeline, driverAction = recordingDriverAction(runtime, driver, lockStep))
 		return finishRecording(context, loop, capture, lockStep, recorder, runtime)
@@ -92,7 +95,8 @@ class RoutedReplayRuns(
 	/** Replays [recording]: refused on a header mismatch, else re-simulated and compared. */
 	fun replay(
 		recording: CommandStreamRecording,
-		running: ReplayHeader = runningHeader()
+		running: ReplayHeader = runningHeader(),
+		queueGauge: DispatcherQueueGauge? = null
 	): ReplayVerdict {
 		recording.header.firstMismatch(running)?.let { return ReplayVerdict.Refused(it) }
 		val (context, loop) = newLoop(recording.requestedEndTime.toLong())
@@ -102,7 +106,8 @@ class RoutedReplayRuns(
 		val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
 		val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, table, capture)
 		val feeder = RoutedReplayFeeder(recording, pipeline, table, capture.log::nameOf)
-		wireReplaySteps(context, loop, feeder, applier)
+		queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
+		wireReplaySteps(context, loop, feeder, applier, queueGauge)
 		context.setMainProcess(loop)
 		context.run()
 		val replayed = capture.recording(context.getMetricsServices().getMetricsCollectionService().runRecord())
@@ -142,13 +147,15 @@ class RoutedReplayRuns(
 		perception: DefaultNetworkPerceptionPort,
 		lockStep: RoutedLockStep,
 		applier: DispatchDecisionApplier,
-		signal: DefaultSnapshotSignal
+		signal: DefaultSnapshotSignal,
+		queueGauge: DispatcherQueueGauge?
 	) {
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =
 			ControlStepListener {
 				lockStep.publish(loop.getLatestObservation().tick)
-				applier.onControlStep()
+				// Issue #1624: the production sample, around the drain.
+				sampled(queueGauge, loop) { applier.onControlStep() }
 				lockStep.step(signal)
 			}
 	}
@@ -195,15 +202,26 @@ class RoutedReplayRuns(
 		context: DefaultSimulationContext,
 		loop: ShuntingLoop,
 		feeder: RoutedReplayFeeder,
-		applier: DispatchDecisionApplier
+		applier: DispatchDecisionApplier,
+		queueGauge: DispatcherQueueGauge?
 	) {
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =
 			ControlStepListener {
 				feeder.feed(loop.latestDispatchLoopSnapshot())
-				applier.onControlStep()
+				// Issue #1624 (ruling D6): after the feeder and around the drain, as in production.
+				sampled(queueGauge, loop) { applier.onControlStep() }
 			}
+	}
+
+	/** The step's [drain], sampled by [queueGauge] around it when one is given (Issue #1624). */
+	private fun sampled(
+		queueGauge: DispatcherQueueGauge?,
+		loop: ShuntingLoop,
+		drain: () -> Unit
+	) {
+		if (queueGauge == null) drain() else queueGauge.sample(loop.latestDispatchLoopSnapshot().tick, drain)
 	}
 
 	private fun applier(

@@ -31,9 +31,20 @@ import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.LowLevelBatch
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.EditingContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LastSilentCycle
+import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
+import cz.vutbr.fit.interlockSim.dispatcher.publish
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
@@ -50,9 +61,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.koin.test.get
 import org.koin.test.inject
+import java.awt.image.BufferedImage
+import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import javax.imageio.ImageIO
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JLabel
@@ -336,5 +350,77 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 				dialog.dispose()
 			}
 		}
+	}
+
+	/**
+	 * Issue #1624: a run binds the dock line to its published values. Before the run publishes anything the lines show
+	 * their empty states; after a sample and a silent cycle a refresh shows them, beside the model line, in the side
+	 * dock. With `INTERLOCKSIM_DOCK_SCREENSHOT=<png path>` the panel is also painted at the side-dock width with the
+	 * longest shipped model tag (the screenshot of the PR).
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run binds the dispatcher-dock line to its published queue figures and last silent cycle (#1624)")
+	fun runBindsTheDockLine() {
+		val context = buildContext()
+		context.use {
+			val runtime = DispatcherRuntime()
+			it.scope.publish(runtime)
+			val handOff = RoutingHandOff()
+			val low = LowLevelCommandQueue()
+			val emergency = EmergencyCommandQueue { 0L }
+			runtime.queueGauge.attach(handOff, low, emergency)
+			runOnEDT { frame.setContext(it) }
+			runOnEDT { frame.startSimulation() }
+			try {
+				runOnEDT {
+					val panel = frame.dispatcherControlPanel
+					assertThat(panel.queueText).isEqualTo(DispatcherDockLines.QUEUES_EMPTY)
+					assertThat(panel.lastCycleText).isEqualTo(DispatcherDockLines.NO_SILENT_CYCLE)
+				}
+				handOff.handOverCycle(2L, listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "")
+				low.post(LowLevelBatch(1L, 1L, 1L, listOf(LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L))))
+				emergency.post(LowLevelCommand.EmergencyHold("T3", ActionAuthor.EMERGENCY_SYSTEM, 0L))
+				runtime.queueGauge.sample(tick = 5L)
+				it.scope.get<CycleHistory>().silentCycleBoard.publish(
+					LastSilentCycle(SilentCycleCause.TRANSPORT, simTime = 3_725.0, skippedTrains = 3)
+				)
+				runOnEDT {
+					val panel = frame.dispatcherControlPanel
+					panel.showModel(LONGEST_MODEL_LINE)
+					panel.refreshDockLines()
+					assertThat(panel.queueText).isEqualTo("Queues: high 1 / low 1 +E 1, oldest 4 steps")
+					assertThat(panel.lastCycleText)
+						.isEqualTo("Last cycle: silent (TRANSPORT) at T=01:02:05, 3 trains skipped")
+					assertThat(SwingUtilities.isDescendingFrom(panel, frame.sideDock)).isTrue()
+					System.getenv(SCREENSHOT_ENV)?.let { path -> paintAtDockWidth(panel, File(path)) }
+				}
+			} finally {
+				frame.stopSimulationAndAwaitStopped()
+			}
+		}
+	}
+
+	private fun paintAtDockWidth(
+		panel: DispatcherControlPanel,
+		file: File
+	) {
+		panel.setSize(SideDock.DOCK_WIDTH, panel.preferredSize.height)
+		panel.doLayout()
+		panel.components.forEach { it.doLayout() }
+		val image = BufferedImage(panel.width, panel.height, BufferedImage.TYPE_INT_RGB)
+		val graphics = image.createGraphics()
+		try {
+			panel.printAll(graphics)
+		} finally {
+			graphics.dispose()
+		}
+		ImageIO.write(image, "png", file)
+	}
+
+	private companion object {
+		const val SCREENSHOT_ENV = "INTERLOCKSIM_DOCK_SCREENSHOT"
+		const val LONGEST_MODEL_LINE =
+			"Model: thinkingcap-qwen-dispatcher:latest - profile thinkingcap-qwen-dispatcher (provisional)"
 	}
 }

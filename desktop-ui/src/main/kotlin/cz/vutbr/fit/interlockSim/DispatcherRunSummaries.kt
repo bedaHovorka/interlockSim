@@ -12,7 +12,9 @@ package cz.vutbr.fit.interlockSim
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
+import cz.vutbr.fit.interlockSim.dispatcher.QueueDepthFigures
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DecisionRateReport
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
@@ -30,6 +32,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.toUnfinishedRunOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CapturedRun
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
+import cz.vutbr.fit.interlockSim.dispatcher.withQueueDepths
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
@@ -211,6 +214,8 @@ object DispatcherRunSummaries {
 		val traffic = scope.publishedOrNull<TrafficIdentity>()
 		// Issue #1625: the run's FATAL capture, read when the snapshot is labelled -- right before the write.
 		val fatalCapture = RunFatalCapture.of(scope)
+		// Issue #1624: the run's queue gauge, read when the snapshot is labelled (after the simulation thread ended).
+		val queueGauge = scope.dispatcherRuntimeOrNull()?.queueGauge
 		// Everything the run end needs is read from the scope here: a handed-off write runs after the scope closed.
 		val end =
 			RunEnd(
@@ -225,6 +230,7 @@ object DispatcherRunSummaries {
 							dispatcherJoinTimeoutSeconds = dispatcherJoinTimeoutSeconds
 						).withTraffic(traffic)
 						.withFatalCapture(fatalCapture)
+						.withQueueDepths(queueGauge?.figures() ?: QueueDepthFigures.NOT_MEASURED)
 				},
 				metrics = scope.getOrNull<MetricsCollectionService>(),
 				sweeper = scope.publishedOrNull<OrphanReservationSweeper>(),

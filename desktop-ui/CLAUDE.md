@@ -20,7 +20,7 @@ and never runs in CI.
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
 `prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`) recorded in its
-run JSON (the stream since schema 22; the running schema is 50 (the chain-Y join renumbered the provisional chain-X numbers), and a recording of another schema is refused), with no
+run JSON (the stream since schema 22; the running schema is 51 (the chain-Y join renumbered the provisional chain-X numbers), and a recording of another schema is refused), with no
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The effective
@@ -135,6 +135,13 @@ Open contentions show "–" (not measured).
 for a value the arm lacks. `RunEndDisplay` installs the counted-act observers (`ExpiryActObservers`,
 `OrphanReservationSweeper.actObservers`) before `run()` and lists each act, and each R9 breach at run end, as a
 WARNING-only `CollisionWarning.RunNotice`: 20 per kind, then one summary entry (`RunNoticeLog`).
+
+**Dispatcher-dock line (#1624):** under the model line of #1587, `DispatcherControlPanel` shows the queue line
+("Queues: high n / low m", "+E e" only when the emergency queue holds posts, the oldest waiting batch's age in steps)
+and the last silent cycle ("Last cycle: silent (CAUSE) at T=hh:mm:ss, k trains skipped"), each with its full text in
+its tooltip. `DispatcherDockRefresher` reads only the published `DockQueueFigures` of the runtime's queue gauge and the
+`SilentCycleBoard` on a 500 ms Swing timer from RUNNING to STOPPED; `DispatcherDockLineTest` pins that the dock code
+names no queue and no lock.
 
 ## Main Window Layout (Goal 6, #1421)
 

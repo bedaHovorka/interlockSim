@@ -83,4 +83,19 @@ class EmergencyCommandQueueTest {
 		assertThat(drained.map { it.command }).containsExactly(release, cancel("R1"))
 		assertThat(drained.map { it.postedTick }).containsExactly(7L, 8L)
 	}
+
+	/** Issue #1624 (ruling D5): the lock-free published count of the "+E n" dock figure, beside the lock. */
+	@Test
+	fun `waitingPosts publishes the pending posts after posts and replay posts and the drain`() {
+		assertThat(queue.waitingPosts, name = "an empty queue").isEqualTo(0)
+		queue.post(cancel("R1"), EmergencyCycle(3L, 5L, 5L))
+		queue.replayPost(cancel("R2"), EmergencyCycle(4L, 6L, 6L))
+
+		assertThat(queue.waitingPosts).isEqualTo(queue.pendingPosts())
+		assertThat(queue.waitingPosts).isEqualTo(2)
+
+		queue.drain()
+
+		assertThat(queue.waitingPosts, name = "after the drain").isEqualTo(0)
+	}
 }
