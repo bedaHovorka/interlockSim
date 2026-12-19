@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
@@ -93,7 +94,8 @@ class StaleOriginRefusalAfterSilentCycleTest {
 			outerBlockInputs = listOf(trainOnKb)
 		)
 
-	private val correlationMap = CommandCorrelationMap()
+	private val cycles = CorrelationCycleCounter()
+	private val correlationMap = CommandCorrelationMap(cycles)
 	private val commandQueue = ActuatorCommandQueue(correlationMap = correlationMap)
 	private val recorder =
 		DefaultDispatcherRunRecorder(
@@ -124,7 +126,7 @@ class StaleOriginRefusalAfterSilentCycleTest {
 				},
 			context = mockk<DefaultSimulationContext>(),
 			inferenceTimeout = inferenceTimeout,
-			commandQueue = commandQueue,
+			correlationCycles = cycles,
 			sinkHolder = SinkHolder(),
 			circuitBreaker = LlmCircuitBreaker()
 		).also { planAdapter ->
@@ -205,7 +207,7 @@ class StaleOriginRefusalAfterSilentCycleTest {
 	fun refusalOfALaterLlmDecisionIsNotCounted() {
 		runCycle(adapter(silentAgent()))
 		// A decision the LLM path posts in a later cycle, refused as a non-contiguous origin.
-		commandQueue.advanceCorrelationCycle()
+		cycles.advance()
 		commandQueue.postAll(listOf(STALE_REQUEST), ActionAuthor.LLM, TickOutcome.LLM_ACTIONS.name)
 		refuseAll(ApplyFailureCode.ORIGIN_NOT_CONTIGUOUS)
 

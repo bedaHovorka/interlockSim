@@ -7,6 +7,23 @@
 **Evidence:** `desktop-ui/src/test/kotlin/cz/vutbr/fit/interlockSim/timing/` — all figures below come from
 actual runs of those tests, not estimates.
 
+
+> **Historical (Issue #1620, Goal 9B SP6.6; traffic-simulation-expert ruling of 2026-12-12).** No LLM run uses the
+> paused-clock regime any more: Goal 9B replaced the in-tick emission window with the routed pipeline (one commit
+> point, the `:core` low-level queue; ADR `docs/GOAL_9B_COMMAND_MODEL_ADR.md` part 1 §1, "Paused-clock ruling").
+> The four binding constraints of §4 are held today by these tests (ADR part 1, named tests):
+>
+> | Constraint | Held by |
+> |---|---|
+> | **C1** — nothing but the emission runs inside a pause | `PacingControllerNeverBlocksTest` |
+> | **C2** — re-validation stays on the in-process projection | `TranslatorIsolationArchitectureTest` |
+> | **C3** — never await a sim-thread capture while paused | `RoutingThreadNeverBlocksOnCaptureTest` |
+> | **C4** — the pause (the pacing rate) is released in a `finally` | `PacingRateRestoredInFinallyTest` |
+>
+> The paused-clock harness and its tests (`PausedClockSpikeHarness` and the `desktop-ui` `timing/` tests) are
+> deleted together with the `DispatchTickLoop` family in PR 2 of #1620; that PR lists each one. The measurements
+> below stay as the record of the 2026-08-01 spike; §8 reproduces them only on a commit before that deletion.
+
 ---
 
 ## 1. Ruling (summary)

@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -199,7 +200,7 @@ class ForcedRunawayCostTest {
 				agentFactory,
 				mockk<DefaultSimulationContext>(),
 				CYCLE_TIMEOUT,
-				ActuatorCommandQueue(),
+				CorrelationCycleCounter(),
 				SinkHolder()
 			)
 		val ticks = CopyOnWriteArrayList<TickRecord>()
@@ -374,7 +375,7 @@ class ForcedRunawayCostTest {
 			agentFactory,
 			mockk<DefaultSimulationContext>(),
 			CYCLE_TIMEOUT,
-			ActuatorCommandQueue(),
+			CorrelationCycleCounter(),
 			SinkHolder()
 		) to agent
 	}

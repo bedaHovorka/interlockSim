@@ -13,7 +13,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
@@ -160,7 +160,7 @@ import kotlin.time.TimeSource
  * LLM's tool-calling loop. This
  * counts [SinkHolder.emit] **calls**, not queue **contents**, so it is immune to the kDisco sim
  * thread draining the queue between the two samples — the false-negative window that an
- * [ActuatorCommandQueue.approximateSize] before/after delta could not close under the production
+ * `ActuatorCommandQueue.approximateSize` before/after delta could not close under the production
  * decoupled driver/sim threading model (the driver runs on the `dispatcher-agent-driver` daemon
  * thread; `ShuntingLoop.iteration` drains the queue on the kDisco sim thread; there is no strict
  * handshake between them, only [cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver]'s
@@ -188,9 +188,9 @@ import kotlin.time.TimeSource
  * @param inferenceTimeout Maximum wall-clock time to wait for a single LLM response before
  *                       the cycle ends silent. Defaults to 30 seconds (matches
  *                      [cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig.DEFAULT_INFERENCE_TIMEOUT]).
- * @param commandQueue   Shared actuator command queue for this context. Used by this adapter to
- *                       advance the correlation cycle before each LLM inference call via
- *                       [ActuatorCommandQueue.advanceCorrelationCycle].
+ * @param correlationCycles The context's correlation-cycle clock (Issue #1620). This adapter advances it
+ *                       ([CorrelationCycleCounter.advance]) before each LLM inference call and on a circuit-breaker
+ *                       skip, so the decisions handed over in the cycle carry its tick index.
  * @param sinkHolder     Per-context [SinkHolder] shared with [KoogAgentFactory]. The factory
  *                       installs the queue-posting wrapper on its `current`; this adapter reads
  *                       its per-cycle emission counter to detect whether the LLM acted via tools
@@ -220,7 +220,7 @@ import kotlin.time.TimeSource
  * the emergency command commits at its D with author `LLM`.
  * A timeout or a cut with such a post is [TickOutcome.TIMEOUT_WITH_EMERGENCY] (a cut also `generationCut`); an
  * exception keeps [outcomeFromEmissions]. The cycle's posts are counted as the queue's accepted `LLM` posts since
- * a mark taken after [ActuatorCommandQueue.advanceCorrelationCycle] at the cycle's start: `EMERGENCY_SYSTEM` posts,
+ * a mark taken after [CorrelationCycleCounter.advance] at the cycle's start: `EMERGENCY_SYSTEM` posts,
  * posts of an earlier cycle and a post the MANUAL gate dropped before the queue never count; a post refused later
  * at D still does.
  * Not on the agent-creation failure or the circuit-breaker skip: no inference ran there. No V1 tool posts yet (SP11).
@@ -232,7 +232,7 @@ class KoogAgentPlanAdapter(
 	private val agentFactory: KoogAgentFactory,
 	private val context: DefaultSimulationContext,
 	private val inferenceTimeout: Duration = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS),
-	private val commandQueue: ActuatorCommandQueue,
+	private val correlationCycles: CorrelationCycleCounter,
 	private val sinkHolder: SinkHolder,
 	private val cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 	val circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker(),
@@ -384,7 +384,7 @@ class KoogAgentPlanAdapter(
 	 * `plan()` attempt. Including [getOrCreateAgent] would fold the one-time
 	 * `OllamaModelPrewarmer.warmUp` cost into the very first cycle's sample, making it a durable
 	 * outlier that skews every run's p95. The mark is taken right before `withTimeout` starts (the
-	 * cheap `commandQueue`/`sinkHolder` bookkeeping calls before it are negligible next to an LLM
+	 * cheap `correlationCycles`/`sinkHolder` bookkeeping calls before it are negligible next to an LLM
 	 * round-trip) so the measured window is, as closely as this call boundary allows, the
 	 * inference itself.
 	 *
@@ -424,7 +424,7 @@ class KoogAgentPlanAdapter(
 			// tickIndex stay aligned across consecutive OPEN-window skips (#1073 review round).
 			// latencyMs is null: no inference was attempted this cycle, exactly like the
 			// getOrCreateAgent-failure case.
-			commandQueue.advanceCorrelationCycle()
+			correlationCycles.advance()
 			logBreakerSkip(observation.snapshot.simTime)
 			// Issue #1413: a silent cycle with its own cause; no inference ran and no message was shown.
 			reportTick(
@@ -489,7 +489,7 @@ class KoogAgentPlanAdapter(
 	): List<DispatchDecision> {
 		// Advance the correlation-map cycle counter before the LLM cycle so every decision
 		// posted by actuator tools during decideAsync receives the correct tick index.
-		commandQueue.advanceCorrelationCycle()
+		correlationCycles.advance()
 		// Issue #1484: the mark of the cycle's emergency posts, taken at its start (see "An emergency post is the
 		// cycle's act").
 		emergencyPostMark = acceptedLlmEmergencyPosts()

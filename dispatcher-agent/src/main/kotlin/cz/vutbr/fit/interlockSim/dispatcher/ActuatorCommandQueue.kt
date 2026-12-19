@@ -161,8 +161,8 @@ class ActuatorCommandQueue(
 	/**
 	 * Advances the [CommandCorrelationMap] cycle counter to the next dispatch cycle.
 	 *
-	 * Called by [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter.plan]
-	 * immediately before the LLM runs. Every decision posted in the new LLM cycle will
+	 * No production caller since Issue #1620: [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter]
+	 * advances the context's [CorrelationCycleCounter] directly. Every decision posted in the new cycle will
 	 * receive a tick index one higher than the previous cycle's, enabling
 	 * [DispatchDecisionApplier] to correlate applied outcomes back to the correct agent cycle.
 	 *

@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
@@ -228,7 +229,7 @@ class V2TrialRun(
 				factory,
 				context,
 				Duration.ofSeconds(profile.inferenceTimeoutSeconds),
-				oldQueue,
+				CorrelationCycleCounter(),
 				holder
 			)
 		val signal = DefaultSnapshotSignal()

@@ -32,7 +32,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  *
  * Runs `vyhybna.xml` as a single simulation with the full lifted stack
  * ([AgentLoopDriver] + [DispatchDecisionApplier] + [RuleBasedDispatcher]) under the
- * same lock-step handshake used by [RuleBasedDispatcherDeterminismTest], and asserts:
+ * same lock-step handshake used by `RuleBasedDispatcherDeterminismTest`, and asserts:
  *
  * 1. **All trains exit** — the dispatcher keeps the loop running until all generated
  *    trains complete their journeys; no permanent deadlock.
@@ -63,15 +63,15 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * [DispatcherCollisionValidationTest] so the two gates cannot drift apart in how they
  * drive the dispatcher.
  *
- * ## Relationship to [RuleBasedDispatcherDeterminismTest]
+ * ## Relationship to `RuleBasedDispatcherDeterminismTest`
  *
- * [RuleBasedDispatcherDeterminismTest] is the *before/after determinism harness* —
+ * `RuleBasedDispatcherDeterminismTest` is the *before/after determinism harness* —
  * it runs 10 consecutive lock-step runs and asserts identical outcomes.  This class
  * is a single-run **correctness gate** that closes the "Integration: shunting-loop
  * end-to-end via the lifted driver — all trains exit, no conflict events"
  * requirement from the SP0.12 acceptance criteria (Issue #734).
  *
- * @see RuleBasedDispatcherDeterminismTest for the 10-run cross-run A3 determinism gate
+ * @see cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedScriptedDeterminismTest for the 10-run P10 gate (#1620)
  * @see cz.vutbr.fit.interlockSim.dispatcher.testutil.LiftedStackFixture for the shared
  *   lifted-stack wiring and lock-step handshake
  * @see cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher for the synchronous

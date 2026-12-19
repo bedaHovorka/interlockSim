@@ -14,7 +14,7 @@ import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.RecordedRejection
@@ -108,8 +108,8 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 	}
 
 	/**
-	 * Issue #1464 (review I1): a tool rejection is stamped with the dispatch cycle it happened in -- the cycle
-	 * the command queue gives the decisions it posts -- so the run JSON's `denials[]` orders it between the
+	 * Issue #1464 (review I1): a tool rejection is stamped with the dispatch cycle it happened in -- the current
+	 * cycle of the context's correlation-cycle clock (Issue #1620) -- so the run JSON's `denials[]` orders it between the
 	 * commit refusals of the cycles before and after, and its `repeat` breaks their chain. Stamped with tick 0,
 	 * it would sort before both commits and they would read as a repeat.
 	 */
@@ -119,7 +119,7 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 	fun rejectionCarriesItsCycleTick() {
 		val context = createAiContext()
 		val recorder = checkNotNull(context.scope.getOrNull<DispatcherRunRecorder>())
-		val queue = context.scope.get<ActuatorCommandQueue>()
+		val cycles = context.scope.get<CorrelationCycleCounter>()
 		val requestRoute =
 			instrumentedToolsOf(context.scope.get<KoogAgentFactory>(), context).first {
 				it.name ==
@@ -134,16 +134,16 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 				AuthoredAction(ActionAuthor.LLM, "", "RequestRoute", tick),
 				ActionSubject("request_route", train, "kA", "B")
 			)
-		repeat(COMMIT_CYCLE) { queue.advanceCorrelationCycle() }
-		recorder.onActionOutcome(commitRefusal(checkNotNull(queue.currentCorrelationCycle())))
-		queue.advanceCorrelationCycle()
-		val rejectionCycle = checkNotNull(queue.currentCorrelationCycle())
+		repeat(COMMIT_CYCLE) { cycles.advance() }
+		recorder.onActionOutcome(commitRefusal(cycles.current()))
+		cycles.advance()
+		val rejectionCycle = cycles.current()
 
 		runBlocking {
 			requestRoute.execute(mapOf("trainName" to train, "fromEndpointName" to "kA", "toEndpointName" to "B"))
 		}
-		queue.advanceCorrelationCycle()
-		recorder.onActionOutcome(commitRefusal(checkNotNull(queue.currentCorrelationCycle())))
+		cycles.advance()
+		recorder.onActionOutcome(commitRefusal(cycles.current()))
 
 		val events = checkNotNull(recorder.snapshot().denials)
 		assertThat(events.map { it.code }, "codes in recorded order")
