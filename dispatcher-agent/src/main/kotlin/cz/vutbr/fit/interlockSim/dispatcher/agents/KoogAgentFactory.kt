@@ -149,7 +149,12 @@ class KoogAgentFactory(
 	 * Read only for a [ToolSurface.V2] variant; such a factory without them fails [checkWiring], which the wiring
 	 * layer calls before the run starts (the lazy [createAgent] would only give silent cycles).
 	 */
-	private val v2InputsProvider: () -> V2ToolInputs? = { null }
+	private val v2InputsProvider: () -> V2ToolInputs? = { null },
+	/**
+	 * The model profile's calibration factor of the prompt budget (`promptTokenFactor`, Issue #1637): the static
+	 * parts are measured with it at [createAgent], and the agent cuts its dynamic parts with it.
+	 */
+	private val promptTokenFactor: Double = 1.0
 ) {
 	/** The V2 tools' inputs; [checkWiring] has failed the run start before a V2 factory gets here without them. */
 	private fun v2Inputs(): V2ToolInputs =
@@ -166,6 +171,19 @@ class KoogAgentFactory(
 	 * @throws IllegalStateException when the arm is mis-wired
 	 */
 	fun checkWiring() = checkAgentWiring(promptVariant.toolSurface, v2InputsProvider(), emissionPoster)
+
+	/**
+	 * [checkWiring] plus the prompt budget (Issue #1637): a static prompt part of this factory on [context] over its
+	 * budget ([PromptBudget.requireStaticPartsFit]) fails here, at wiring, before the run starts; [createAgent]
+	 * would only turn it into a silent cycle on every cycle. The wiring layer calls this one.
+	 *
+	 * @throws IllegalStateException when the arm is mis-wired or a static part is over its budget
+	 */
+	fun checkWiring(context: DefaultSimulationContext) {
+		checkWiring()
+		val assembly = assemble(context)
+		assembly.promptBudget.requireStaticPartsFit(assembly.staticParts)
+	}
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -614,16 +632,7 @@ class KoogAgentFactory(
 					"(SP2c.6 SinkHolder 4-tool surface)"
 			}
 
-			// Static topology never changes during a run — read once at agent construction.
-			// The InOut/Signal names double as the valid-endpoint set request_route validates against.
-			// BASELINE and REVISED make no routing call here. REVISED_STRUCTURAL renders the journey
-			// prepared before the run (Issue #1301): this runs on the dispatcher thread while the
-			// simulation runs, and the reservation target query must not (see PreparedEntryJourney).
-			val examples = workedExampleSourceOf(promptVariant)
-			val topology = describeTopology(context, examples)
-			val validEndpointNames: Set<String> = (topology.inOuts + topology.signals.map { it.name }).toSet()
-			// The station's own admission cap, stated in the system prompt and in every cycle message.
-			val stationCapacity = stationCapacityOf(context, stationCapacityProvider()?.value)
+			val assembly = assemble(context)
 
 			// Install the queue-posting wrapper on the per-context SinkHolder. Every DispatchAction
 			// emitted by an actuator tool is converted to a DispatchDecision and posted to
@@ -663,46 +672,10 @@ class KoogAgentFactory(
 			sinkHolder.emergencyCycleSource = { commandPoster?.claimEmergencyCycle() }
 			sinkHolder.runEnded = { commandPoster?.isRunEnded ?: false }
 
-			// Assemble the four-tool actuator surface for this context. Both ports are passed through so
-			// the actuator tools can pre-validate train ids in-turn: perceptionPort supplies the active
-			// trains, dispatchLoopSensorPort the queued ones. Both are existing internal ports —
-			// reusing them adds no LLM-facing query tool, and ActuatorToolSurface.assertExactly below
-			// still holds the surface at four.
-			val surface = promptVariant.toolSurface
-			val tools =
-				when (surface) {
-					ToolSurface.V1 ->
-						toolRegistry.assembleAllTools(
-							validEndpointNames,
-							sinkHolder,
-							perceptionPort,
-							dispatchLoopSensorPort,
-							topology.blocks.map { it.name }.toSet(),
-							topology.inOuts.toSet()
-						)
-					ToolSurface.V2 -> toolRegistry.assembleV2Tools(v2Inputs(), sinkHolder, perceptionPort, dispatchLoopSensorPort)
-				}
-			// Assert the surface on the REAL tools, before decoration — the decorator is transparent
-			// (it forwards name/description/parameters) but asserting first keeps the surface's contract
-			// checked against what the registry actually built (Issue #1588: assertExactly(tools, version)).
-			ToolSurface.assertExactly(tools, surface)
-			val instrumentedTools = tools.map { tool -> RejectionRecordingTool(tool, ::recordRejection) }
+			val instrumentedTools = assembly.tools.map { tool -> RejectionRecordingTool(tool, ::recordRejection) }
 
-			// Serialize static topology into the system prompt once.
-			val topologyPrompt =
-				when (surface) {
-					ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples)
-					ToolSurface.V2 ->
-						V2SystemPrompt.topologyText(topology, V2SystemPrompt.stationTrackNames(v2Inputs().routeTable))
-				}
-			// Budget is read from this factory's own sinkHolder, not a hardcoded literal — see
-			// buildSystemPrompt's KDoc for why that is safe. The topology half is variant-independent
-			// on purpose (#834 AC: StationTopologySerializer is untouched by the prompt rebuild) except
-			// for its one named parameter, the worked-example source (Issue #1301): BASELINE and
-			// REVISED render the alphabetical examples byte for byte, REVISED_STRUCTURAL the station's
-			// own journey with REVISED's instruction half.
-			val systemPrompt =
-				"${buildSystemPrompt(sinkHolder.maxActionsPerTick, promptVariant, stationCapacity)}\n\n$topologyPrompt"
+			// Issue #1637: checked at wiring too ([checkWiring]); a factory built outside the wiring fails here.
+			assembly.promptBudget.requireStaticPartsFit(assembly.staticParts)
 
 			// Join the warm-up before building the agent: this is the documented synchronization
 			// point — both warm-up (network I/O) and the local assembly above are finished before
@@ -715,16 +688,96 @@ class KoogAgentFactory(
 				agentService.createDispatchAgent(
 					modelName = ollamaConfig.modelName,
 					tools = instrumentedTools,
-					systemPrompt = systemPrompt,
+					systemPrompt = assembly.systemPrompt,
 					cycleHistory = cycleHistory,
 					outcomeFeed = outcomeFeed,
-					stationCapacity = stationCapacity,
-					messageParts = CycleMessageParts(surface, if (surface == ToolSurface.V2) v2Inputs() else null)
+					stationCapacity = assembly.stationCapacity,
+					messageParts =
+						CycleMessageParts(
+							assembly.promptBudget,
+							if (assembly.promptBudget.surface == ToolSurface.V2) v2Inputs() else null
+						)
 				)
 
 			logger.debug { "KoogAgentFactory: created agent with ${instrumentedTools.size} tools (SP2c.6 4-tool surface)" }
 			agent
 		}
+
+	/**
+	 * The parts of this factory's agent that [context] fixes before the run (Issue #1637): the topology, the
+	 * station's cap, the tools, the system prompt and its static parts. Built by [createAgent] and by
+	 * [staticPartsOf]; it builds nothing that outlives the call.
+	 */
+	private fun assemble(context: DefaultSimulationContext): AgentAssembly {
+		// Static topology never changes during a run — read once at agent construction.
+		// The InOut/Signal names double as the valid-endpoint set request_route validates against.
+		// BASELINE and REVISED make no routing call here. REVISED_STRUCTURAL renders the journey
+		// prepared before the run (Issue #1301): this runs on the dispatcher thread while the
+		// simulation runs, and the reservation target query must not (see PreparedEntryJourney).
+		val examples = workedExampleSourceOf(promptVariant)
+		val topology = describeTopology(context, examples)
+		val validEndpointNames: Set<String> = (topology.inOuts + topology.signals.map { it.name }).toSet()
+		// The station's own admission cap, stated in the system prompt and in every cycle message.
+		val stationCapacity = stationCapacityOf(context, stationCapacityProvider()?.value)
+		// Assemble the four-tool actuator surface for this context. Both ports are passed through so
+		// the actuator tools can pre-validate train ids in-turn: perceptionPort supplies the active
+		// trains, dispatchLoopSensorPort the queued ones. Both are existing internal ports —
+		// reusing them adds no LLM-facing query tool, and ActuatorToolSurface.assertExactly below
+		// still holds the surface at four.
+		val surface = promptVariant.toolSurface
+		val tools =
+			when (surface) {
+				ToolSurface.V1 ->
+					toolRegistry.assembleAllTools(
+						validEndpointNames,
+						sinkHolder,
+						perceptionPort,
+						dispatchLoopSensorPort,
+						topology.blocks.map { it.name }.toSet(),
+						topology.inOuts.toSet()
+					)
+				ToolSurface.V2 -> toolRegistry.assembleV2Tools(v2Inputs(), sinkHolder, perceptionPort, dispatchLoopSensorPort)
+			}
+		// Assert the surface on the REAL tools, before decoration — the decorator is transparent
+		// (it forwards name/description/parameters) but asserting first keeps the surface's contract
+		// checked against what the registry actually built (Issue #1588: assertExactly(tools, version)).
+		ToolSurface.assertExactly(tools, surface)
+		// Serialize static topology into the system prompt once.
+		val topologyPrompt =
+			when (surface) {
+				ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples)
+				ToolSurface.V2 ->
+					V2SystemPrompt.topologyText(topology, V2SystemPrompt.stationTrackNames(v2Inputs().routeTable))
+			}
+		val workedExamples =
+			when (surface) {
+				ToolSurface.V1 -> StationTopologySerializer.workedExamplesText(topology, examples)
+				ToolSurface.V2 -> ""
+			}
+		// Budget is read from this factory's own sinkHolder, not a hardcoded literal — see
+		// buildSystemPrompt's KDoc for why that is safe. The topology half is variant-independent
+		// on purpose (#834 AC: StationTopologySerializer is untouched by the prompt rebuild) except
+		// for its one named parameter, the worked-example source (Issue #1301): BASELINE and
+		// REVISED render the alphabetical examples byte for byte, REVISED_STRUCTURAL the station's
+		// own journey with REVISED's instruction half.
+		val procedure = buildSystemPrompt(sinkHolder.maxActionsPerTick, promptVariant, stationCapacity)
+		val systemPrompt = "$procedure\n\n$topologyPrompt"
+		val promptBudget = PromptBudget(surface, promptTokenFactor)
+		val staticParts =
+			mapOf(
+				PromptPart.PROCEDURE to procedure,
+				PromptPart.STATION_TOPOLOGY to topologyPrompt.removeSuffix(workedExamples),
+				PromptPart.WORKED_EXAMPLES to workedExamples,
+				PromptPart.TOOL_SCHEMAS to ToolSchemaText.of(tools)
+			)
+		return AgentAssembly(stationCapacity, tools, systemPrompt, promptBudget, staticParts)
+	}
+
+	/**
+	 * The static prompt parts this factory wires on [context] (Issue #1637), as [createAgent] would: the procedure,
+	 * the STATION TOPOLOGY, the worked examples and the tool schemas. A pure function of the factory and [context].
+	 */
+	internal fun staticPartsOf(context: DefaultSimulationContext): Map<PromptPart, String> = assemble(context).staticParts
 
 	/**
 	 * The static topology for [examples] (Issue #1301): the structural journey comes from
@@ -785,3 +838,12 @@ class KoogAgentFactory(
 		)
 	}
 }
+
+/** What [KoogAgentFactory.assemble] fixed before the run (Issue #1637). */
+private class AgentAssembly(
+	val stationCapacity: Int,
+	val tools: List<DomainTool>,
+	val systemPrompt: String,
+	val promptBudget: PromptBudget,
+	val staticParts: Map<PromptPart, String>
+)
