@@ -11,6 +11,10 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools
 
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.CancelRouteByIdTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.RenewRouteTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.SetRouteTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -76,4 +80,23 @@ class ToolGroupRegistry {
 			NoOpTool(sinkHolder)
 		)
 	}
+
+	/**
+	 * The tools of [cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface.V2] built so far (Issue #1588, V2 under
+	 * construction): `approve_train` (the V1 tool, unchanged), `set_route`, `cancel_route` by route id,
+	 * `renew_route` and `no_op` (the V1 tool; its V2 `reason?` text belongs to the leaf "the other V2 tools").
+	 */
+	fun assembleV2Tools(
+		inputs: V2ToolInputs,
+		sinkHolder: SinkHolder,
+		perceptionPort: NetworkPerceptionPort? = null,
+		sensorPort: DispatchLoopSensorPort? = null
+	): List<DomainTool> =
+		listOf(
+			ApproveTrainTool(sinkHolder, sensorPort, perceptionPort),
+			SetRouteTool(sinkHolder, inputs),
+			CancelRouteByIdTool(sinkHolder, inputs),
+			RenewRouteTool(sinkHolder, inputs),
+			NoOpTool(sinkHolder)
+		)
 }

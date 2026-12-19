@@ -58,7 +58,8 @@ class DefaultAgentService(
 		systemPrompt: String?,
 		cycleHistory: CycleHistory,
 		outcomeFeed: AppliedOutcomeFeed?,
-		stationCapacity: Int
+		stationCapacity: Int,
+		toolSurface: ToolSurface
 	): KoogDispatchAgent {
 		logger.debug {
 			"DefaultAgentService.createDispatchAgent: modelName=$modelName, tools=${tools.size}, " +
@@ -88,6 +89,6 @@ class DefaultAgentService(
 			)
 
 		logger.debug { "DefaultAgentService: created AIAgent with ${tools.size} Koog-wrapped tools" }
-		return KoogDispatchAgentImpl(aiAgent, cycleHistory, outcomeFeed, stationCapacity)
+		return KoogDispatchAgentImpl(aiAgent, cycleHistory, outcomeFeed, stationCapacity, toolSurface)
 	}
 }

@@ -148,7 +148,8 @@ swept axes are `example`, `model`, `temperature`, `tickPeriodMs`, `historyN`,
 `maxActionsPerTick`, `inferenceTimeoutSeconds` (per-cycle LLM inference deadline)
 and `promptVariant` (DISPATCHER system-prompt revision: `BASELINE`, `REVISED` — the
 shipped default — or `REVISED_STRUCTURAL`, REVISED's instructions with worked examples taken
-from the station's structure, Issue #1301); there is deliberately no
+from the station's structure, Issue #1301; `V2`, the V2 tool surface under construction, Issue #1588,
+selected only by `-D`); there is deliberately no
 `seed` axis, because the pinned Koog version has no path to Ollama's `seed`
 option. An axis omitted from a grid keeps its default — the example below omits
 `inferenceTimeoutSeconds` and `promptVariant` on purpose.
