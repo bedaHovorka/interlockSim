@@ -27,9 +27,10 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *
  * ## Per-author counts
  *
- * The run's per-author action totals and its `c7Clean` flag are counted here, at apply
- * granularity: [DefaultDispatcherRunRecorder] counts each outcome under its author into
- * [DispatcherRunSnapshot.actionsByAuthor] (Issue #1476). Issue #1617 removed the per-tick store
+ * The run's per-author action totals and its `c7Clean` flag are counted from these outcomes
+ * (plus the counted automatics) by [DefaultDispatcherRunRecorder], at apply granularity: it
+ * counts each outcome under its author and adds the counted automatics to their authors'
+ * totals in [DispatcherRunSnapshot.actionsByAuthor] (Issue #1476). Issue #1617 removed the per-tick store
  * that once counted the same from the driver thread's tick records; it had no production user.
  *
  * @since Issue #843 (SP2c.20 — Goal 10 action attribution + C7 violation gate)
