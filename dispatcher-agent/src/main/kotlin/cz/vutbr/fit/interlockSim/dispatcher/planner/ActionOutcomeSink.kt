@@ -25,14 +25,13 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  * no-logging requirement is verified by a dedicated test that captures Logback output during
  * a real [onActionOutcome] invocation and asserts the appender received zero events.
  *
- * ## Relationship to [cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore]
+ * ## Per-author counts
  *
- * [DispatcherPreferenceStore][cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore]
- * observes [cz.vutbr.fit.interlockSim.dispatcher.agents.TickRecord] objects (produced on the
- * driver thread) to count per-author action totals and compute `c7Clean`.  [ActionOutcomeSink]
- * is the complementary sim-thread path: it receives individual apply-time outcomes as they
- * happen, enabling per-action attribution at apply granularity.  Both views are necessary —
- * [DispatcherPreferenceStore] for per-tick summaries, [ActionOutcomeSink] for per-apply detail.
+ * The run's per-author action totals and its `c7Clean` flag are counted from these outcomes
+ * (plus the counted automatics) by [DefaultDispatcherRunRecorder], at apply granularity: it
+ * counts each outcome under its author and adds the counted automatics to their authors'
+ * totals in [DispatcherRunSnapshot.actionsByAuthor] (Issue #1476). Issue #1617 removed the per-tick store
+ * that once counted the same from the driver thread's tick records; it had no production user.
  *
  * @since Issue #843 (SP2c.20 — Goal 10 action attribution + C7 violation gate)
  */

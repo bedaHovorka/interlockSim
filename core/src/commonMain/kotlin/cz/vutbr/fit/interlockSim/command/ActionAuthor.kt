@@ -13,8 +13,8 @@ package cz.vutbr.fit.interlockSim.command
  * Who decided a dispatching action or a command.
  *
  * Distinguishes the originating decision-maker so that the metrics and reporting layer can
- * correctly classify each tick. `DispatcherPreferenceStore` persists a per-run author-count summary to
- * answer "who decided this?" for any dispatched action. Issue #1620 removed the terminal fallback guard that
+ * correctly classify each tick. The run record counts the actions per author (`actionsByAuthor`, Issue #1476)
+ * to answer "who decided this?" for any dispatched action. Issue #1620 removed the terminal fallback guard that
  * judged a run by these authors, with the rest of the Goal 10 reference loop (`DispatchTickLoop`) it ran in;
  * the values stay, so stored runs keep their meaning.
  *

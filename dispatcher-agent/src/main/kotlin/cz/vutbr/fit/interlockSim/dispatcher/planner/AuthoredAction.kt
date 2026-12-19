@@ -22,8 +22,8 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * ## C7 gate
  *
  * [ActionAuthor.RULE_FALLBACK] and [ActionAuthor.SAFETY_NET] are the two C7-violating authors.
- * See [cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore.c7Clean] for the
- * authoritative `c7Clean` computation.
+ * See [DispatcherRunSnapshot.c7Clean] for the run's `c7Clean` flag and [CleanRunRule] for the
+ * clean-run rule of Issue #1476 that judges every author.
  *
  * ## Unattributed applies (`tickIndex = -1`)
  *
