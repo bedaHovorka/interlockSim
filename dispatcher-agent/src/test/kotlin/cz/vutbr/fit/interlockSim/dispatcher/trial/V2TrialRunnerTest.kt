@@ -16,6 +16,7 @@ import assertk.assertions.doesNotContain
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -47,6 +48,7 @@ class V2TrialRunnerTest : DispatcherKoinTestBase() {
 
 		val record = runner.trial(entry, reply)
 
+		assertThat(record.runFailure, name = "run failure").isNull()
 		assertThat(record.calls.map { it.tool }).containsExactly("set_route", "no_op")
 		val (refused, noOp) = record.calls
 		assertThat(refused.result, name = "set_route result").isNotNull().contains("REFUSED (UNKNOWN_TRAIN")
@@ -65,6 +67,7 @@ class V2TrialRunnerTest : DispatcherKoinTestBase() {
 
 		val replay = checkNotNull(runner.replay(record).replay)
 
+		assertThat(replay.runFailure, name = "replay run failure").isNull()
 		assertThat(replay.emergencies, name = "emergency completions").isEqualTo(2)
 		assertThat(replay.defects, name = "replay defects").isEmpty()
 	}

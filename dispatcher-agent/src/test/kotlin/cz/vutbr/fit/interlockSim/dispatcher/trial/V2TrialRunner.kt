@@ -23,7 +23,12 @@ class TrialRecord(
 	/** The model's calls at the step, judged, in order, with train names in their ordinal form. */
 	val calls: List<TrialJudge.Judged>,
 	/** The drain reach of the replayed legal calls, `null` before the replay. */
-	val replay: ReplayRecord? = null
+	val replay: ReplayRecord? = null,
+	/**
+	 * The failure that ended the trial's run, `null` when it ran to its end: the trial is marked failed, and the live
+	 * check reruns it only when no model output came before it ([OllamaForwarding.rerunReason], R50).
+	 */
+	val runFailure: String? = null
 ) {
 	val targetCalled: Boolean get() = calls.any { it.tool == entry.targetTool }
 	val anyLegal: Boolean get() = calls.any { it.legal }
@@ -63,11 +68,14 @@ class ReplayRecord(
 	/** The calls the tools accepted (a call over the action cap is refused before the hand-off). */
 	val accepted: Int,
 	/** The emergency commands of the target cycle that reached the drain (they have no parent and no outcome). */
-	val emergencies: Int = 0
+	val emergencies: Int = 0,
+	/** The failure that ended the replay's run (offline, no model), `null` when it ran to its end. */
+	val runFailure: String? = null
 ) {
 	val defects: List<String>
 		get() =
 			buildList {
+				runFailure?.let { add("replay: the run failed: $it") }
 				if (drainedParents + emergencies != accepted) {
 					add("replay: $accepted accepted calls but $drainedParents parents and $emergencies emergencies drained")
 				}
@@ -111,7 +119,7 @@ class V2TrialRunner(
 					)
 				}
 			}
-		return TrialRecord(entry, outcome.messageMatches, calls)
+		return TrialRecord(entry, outcome.messageMatches, calls, runFailure = outcome.failure?.toString())
 	}
 
 	/** [record] with the drain reach of its legal calls replayed into the rebuilt state, offline. */
@@ -142,7 +150,8 @@ class V2TrialRunner(
 			record.entry,
 			record.messageMatches && outcome.messageMatches,
 			record.calls,
-			ReplayRecord(parents.size, outcomes, accepted, emergencies.size)
+			ReplayRecord(parents.size, outcomes, accepted, emergencies.size, outcome.failure?.toString()),
+			record.runFailure
 		)
 	}
 
@@ -151,7 +160,9 @@ class V2TrialRunner(
 		val names: CanonicalTrainNames,
 		val messageMatches: Boolean,
 		val snapshot: cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot?,
-		val held: Set<String>
+		val held: Set<String>,
+		/** The failure that ended the run ([V2TrialRun.start]), `null` when it ran to its end. */
+		val failure: Throwable?
 	)
 
 	private fun runTo(
@@ -187,9 +198,9 @@ class V2TrialRunner(
 				held = run.heldTrains()
 			}
 		}
-		run.start()
-		checkNotNull(snapshot) { "The run never reached step ${entry.step} of $entry" }
-		return RunOutcome(run, names, matches, snapshot, held)
+		val failure = run.start()
+		if (snapshot == null) throw IllegalStateException("The run never reached step ${entry.step} of $entry", failure)
+		return RunOutcome(run, names, matches, snapshot, held, failure)
 	}
 
 	/** Replays [calls] (train names in their ordinal form) one per turn, then ends the cycle. */
