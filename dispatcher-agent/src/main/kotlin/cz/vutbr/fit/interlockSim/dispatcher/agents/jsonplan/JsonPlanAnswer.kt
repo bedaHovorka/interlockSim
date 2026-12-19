@@ -25,10 +25,10 @@ import kotlinx.serialization.json.booleanOrNull
  * with the arguments the model gave.
  *
  * [parse] is strict and all-or-nothing: an answer that is no JSON object, has no action list, or has one entry that
- * names no tool of the surface, lacks a required argument, carries a key its tool does not have or a value that is no
- * JSON primitive, is unparseable as a whole, so nothing of it acts (the issue's "an unparseable answer is a silent
- * cycle; nothing acts", with no repair call). The failure is a [SerializationException], which
- * `InferenceFailureClassifier` names `PARSE_ERROR`.
+ * names no tool of the surface, lacks a required argument (a JSON null for it included), carries a key its tool does
+ * not have (also with a null value) or a value that is no JSON primitive, is unparseable as a whole, so nothing of it
+ * acts (the issue's "an unparseable answer is a silent cycle; nothing acts", with no repair call). The failure is a
+ * [SerializationException], which `InferenceFailureClassifier` names `PARSE_ERROR`.
  */
 internal class JsonPlanAnswer(
 	val actions: List<Action>
@@ -66,19 +66,25 @@ internal class JsonPlanAnswer(
 			val tool = tools[name] ?: unparseable("'$name' is no tool of this surface")
 			val parameters = tool.parameters.associateBy { it.name }
 			val args =
-				entry
-					.filterKeys { it != JsonPlanSchema.ACTION_KEY }
-					// A JSON null is an argument left out (`"via": null`).
-					.filterValues { it !is JsonNull }
-					.mapValues { (key, value) ->
+				buildMap {
+					entry.forEach { (key, value) ->
+						if (key == JsonPlanSchema.ACTION_KEY) return@forEach
+						// Every key is checked first, also one with a null value (`"foo": null` is an unknown key).
 						val parameter = parameters[key] ?: unparseable("'$name' has no argument '$key'")
+						// A JSON null is an argument left out (`"via": null`); for a required argument it is a missing
+						// one, rejected below.
+						if (value is JsonNull) return@forEach
 						val primitive = value as? JsonPrimitive ?: unparseable("'$name' argument '$key' is no value")
-						if (parameter.type == DomainToolParameterType.Boolean) {
-							primitive.booleanOrNull ?: primitive.content
-						} else {
-							primitive.content
-						}
+						put(
+							key,
+							if (parameter.type == DomainToolParameterType.Boolean) {
+								primitive.booleanOrNull ?: primitive.content
+							} else {
+								primitive.content
+							}
+						)
 					}
+				}
 			tool.parameters.firstOrNull { it.required && it.name !in args }?.let {
 				unparseable("'$name' lacks its argument '${it.name}'")
 			}
