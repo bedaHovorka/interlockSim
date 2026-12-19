@@ -18,6 +18,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -58,7 +59,42 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
 			assertThat(cycle.selects(entry.targetTool), name = "${entry.targetTool} target at ${entry.step}").isTrue()
 		}
+		assertThat(l3Eligible(corpus) { cycles[it.step] }, name = "L3-eligible corpus cycles").isEqualTo(CU_L3_ELIGIBLE)
 	}
+
+	@Test
+	fun `the Praha low-traffic corpus loads with 20 entries per V2 tool and every message is rebuilt with its hash`() {
+		val praha = V2TrialCorpus.load(TrialNetwork.PRAHA_LOW_TRAFFIC)
+		val cycles =
+			V2TrialCorpus.rebuildAll(TrialNetwork.PRAHA_LOW_TRAFFIC) { it.tracked() }.associateBy {
+				it.seed to
+					it.tick
+			}
+
+		assertThat(praha.groupingBy { it.targetTool }.eachCount())
+			.isEqualTo(V2TrialCorpus.TOOLS.associateWith { V2TrialCorpus.PER_TOOL })
+		praha.forEach { entry ->
+			assertThat(entry.example).isEqualTo(TrialNetwork.PRAHA_LOW_TRAFFIC.example)
+			val cycle = cycles[entry.seed to entry.step]
+			assertThat(cycle, name = "cycle of $entry").isNotNull()
+			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
+			assertThat(entry.targetTool in cycle.legalTools, name = "${entry.targetTool} legal at ${entry.step}").isTrue()
+		}
+		assertThat(l3Eligible(praha) { cycles[it.seed to it.step] }, name = "L3-eligible corpus cycles")
+			.isEqualTo(PRAHA_L3_ELIGIBLE)
+	}
+
+	/**
+	 * The distinct cycles of [corpus] that offer at least 3 legal actions, the L3 entries of Issue #1631: at least the
+	 * 20 cycles of an L3 set on each corpus.
+	 */
+	private fun l3Eligible(
+		corpus: List<CorpusEntry>,
+		cycleOf: (CorpusEntry) -> V2TrialCorpus.Cycle?
+	): Int =
+		corpus.distinctBy { it.seed to it.step }.count {
+			(cycleOf(it)?.legalActions ?: 0) >= V2TrialCorpus.LEGAL_ACTION_CAP
+		}
 
 	@Test
 	fun `the judge reads a scripted reply and a replayed legal call reaches the drain once`() {
@@ -111,6 +147,55 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		assertThat(lastRole).isEqualTo("tool")
 	}
 
+	@Test
+	fun `on Praha a set_route without via to a target that several routes reach is judged illegal AMBIGUOUS_TARGET`() {
+		val network = TrialNetwork.PRAHA_LOW_TRAFFIC
+		var ambiguous: TrialJudge.Judged? = null
+		lateinit var run: V2TrialRun
+		val script =
+			lazy { CorpusScript(run, network.holdEvery, network.admitCap, network.learnVia, network.routeHeldTrain) }
+		run =
+			V2TrialRun(
+				V2TrialCorpus.horizonOf(network),
+				object : ModelBackend {
+					override fun chat(turn: ChatTurn): String = script.value.chat(turn)
+				},
+				track = { it.tracked() },
+				network = network,
+				jsonPlanFrom = Long.MAX_VALUE,
+				trafficSeed = network.corpusSeeds.first()
+			)
+		run.onCycle = { _, _ ->
+			if (ambiguous == null) ambiguous = firstAmbiguousSetRoute(run)
+		}
+
+		run.start()
+
+		val judged = checkNotNull(ambiguous) { "no ambiguous set_route on the Praha low-traffic run" }
+		assertThat(judged.arguments.containsKey("via"), name = "via in $judged").isFalse()
+		assertThat(judged.preCheckCode, name = "pre-check of $judged").isEqualTo("AMBIGUOUS_TARGET")
+		assertThat(judged.legal, name = "legal of $judged").isFalse()
+	}
+
+	/** The first `set_route` without `via` of an active train that the judge refuses `AMBIGUOUS_TARGET`, or `null`. */
+	private fun firstAmbiguousSetRoute(run: V2TrialRun): TrialJudge.Judged? {
+		val snapshot = run.snapshot()
+		val held = run.heldTrains()
+		val targets =
+			run.routeTable.routes.values
+				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+				.flatMap { listOfNotNull(it.toName, it.stationTrackName) }
+				.distinct()
+		return snapshot.snapshot.trainPerceptions
+			.asSequence()
+			.flatMap { train ->
+				targets.asSequence().map { target ->
+					val arguments = mapOf("train" to train.trainId, "target" to target)
+					TrialJudge.judge("set_route", arguments, snapshot, run.routeTable, held)
+				}
+			}.firstOrNull { it.preCheckCode == "AMBIGUOUS_TARGET" }
+	}
+
 	/** A scripted model: a `set_route` of an unknown train, then the NEXT SECTION the message offers, then done. */
 	private class RefusedThenNextSection : ModelBackend {
 		private val ids = AtomicInteger()
@@ -136,5 +221,11 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		private companion object {
 			val HOP = Regex("""- (Train #\d+) \(active\)[^\n]*?set_route target "([^"]+)"""")
 		}
+	}
+
+	private companion object {
+		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): 70 of 93 and 106 of 136. */
+		const val CU_L3_ELIGIBLE = 70
+		const val PRAHA_L3_ELIGIBLE = 106
 	}
 }

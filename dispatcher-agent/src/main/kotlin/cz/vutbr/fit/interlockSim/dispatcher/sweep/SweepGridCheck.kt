@@ -23,6 +23,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
  * - a cell sets `llmSeed` but its effective tool mode, resolved from the cell's own `-D` flags as the child resolves
  *   it, is not `JSON_PLAN` (R8, Issue #1632; the tool-mode axis belongs to #1631);
  * - a cell sets `trafficSeed` on an example outside [TRAFFIC_SEED_EXAMPLES];
+ * - a cell sets a `toolMode` (Issue #1631) on an example without an LLM dispatcher, or one its profile does not load
+ *   with (the child would run another mode);
  * - a [SweepGrid.campaign] grid has a profile cell that overrides a profile-owned value; the one sanctioned override
  *   is the prompt variant on the default profile (R47);
  * - two different cells share one run id after sanitising;
@@ -63,6 +65,12 @@ object SweepGridCheck {
 			profile != null && cell.arm == DispatcherArm.LLM_TOOL_CALLING && cell.profileResolution(profiles).isFailure ->
 				"Cell $id: profile '$profile' does not load with the cell's values: " +
 					"${cell.profileResolution(profiles).exceptionOrNull()?.message}"
+			cell.toolMode != null && cell.arm != DispatcherArm.LLM_TOOL_CALLING ->
+				"Cell $id sets toolMode=${cell.toolMode} but the example '${cell.example}' has no LLM dispatcher and " +
+					"takes no tool mode"
+			cell.toolMode != null && effectiveToolMode(cell, profiles) != cell.toolMode ->
+				"Cell $id: its profile does not load with tool mode ${cell.toolMode} (it would run " +
+					"${effectiveToolMode(cell, profiles) ?: "no profile"}); ${ToolMode.JSON_PLAN} needs the V2 prompt variant"
 			cell.llmSeed != null && effectiveToolMode(cell, profiles) != ToolMode.JSON_PLAN ->
 				"Cell $id sets llmSeed=${cell.llmSeed} but its tool mode is " +
 					"${effectiveToolMode(cell, profiles) ?: "unresolved"}; the sampling seed works only in ${ToolMode.JSON_PLAN}"

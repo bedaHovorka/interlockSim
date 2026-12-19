@@ -30,14 +30,22 @@ import java.util.concurrent.atomic.AtomicInteger
  * and `reroute` are legal moves.
  */
 class CorpusScript(
-	private val run: V2TrialRun
+	private val run: V2TrialRun,
+	private val holdEvery: Long = HOLD_EVERY,
+	private val admitCap: Int = Int.MAX_VALUE,
+	private val learnVia: Boolean = false,
+	private val routeHeldTrain: Boolean = false
 ) : ModelBackend {
 	private var plan: List<String> = emptyList()
+
+	/** With [learnVia]: the `via` an `AMBIGUOUS_TARGET` refusal offered first, per train and target (#1631). */
+	private val viaOf = mutableMapOf<String, String>()
 	private var held: String? = null
 	private var heldSince = 0L
 	private val ids = AtomicInteger()
 
 	override fun chat(turn: ChatTurn): String {
+		if (learnVia && turn.turnInCycle > 0) learnVia(plan.getOrNull(turn.turnInCycle - 1), turn.lastContent)
 		if (turn.turnInCycle == 0) plan = planFor(turn.tick, turn.cycleMessage)
 		return plan.getOrNull(turn.turnInCycle)?.let { toolCallReply(it, ids.incrementAndGet()) } ?: DONE_REPLY
 	}
@@ -56,7 +64,7 @@ class CorpusScript(
 				held = null
 			}
 		}
-		if (held == null && tick % HOLD_EVERY == 0L) {
+		if (held == null && tick % holdEvery == 0L) {
 			validHold()?.let {
 				calls += call("hold_train", "train" to it.train, "for_train" to it.forTrain, "clear_of" to it.clearOf)
 				held = it.train
@@ -66,11 +74,19 @@ class CorpusScript(
 		val (active, cap) = ACTIVE.find(message)?.destructured ?: return calls
 		QUEUED
 			.findAll(message)
-			.take(cap.toInt() - active.toInt())
+			.take(minOf(cap.toInt(), admitCap) - active.toInt())
 			.forEach { calls += call("approve_train", "trainId" to it.groupValues[1]) }
 		HOP.findAll(message).forEach {
 			val (train, target) = it.destructured
-			if (train != held) calls += call("set_route", "train" to train, "target" to target)
+			if (routeHeldTrain || train != held) {
+				val via = viaOf["$train\u0000$target"]
+				calls +=
+					if (via == null) {
+						call("set_route", "train" to train, "target" to target)
+					} else {
+						call("set_route", "train" to train, "target" to target, "via" to via)
+					}
+			}
 		}
 		if (tick % RENEW_EVERY == 0L) {
 			run
@@ -80,6 +96,21 @@ class CorpusScript(
 				?.let { calls += call("renew_route", "route" to it.routeId) }
 		}
 		return calls.take(run.profile.maxActionsPerTick)
+	}
+
+	/** Notes the first `via` an `AMBIGUOUS_TARGET` refusal of the `set_route` [call] offers, for its train and target. */
+	private fun learnVia(
+		call: String?,
+		result: String
+	) {
+		if (call == null || !call.startsWith("set_route\u0000")) return
+		val train = TRAIN_ARGUMENT.find(call)?.groupValues?.get(1) ?: return
+		val target = TARGET_ARGUMENT.find(call)?.groupValues?.get(1) ?: return
+		AMBIGUOUS_VIA
+			.find(result)
+			?.groupValues
+			?.get(1)
+			?.let { viaOf["$train\u0000$target"] = it }
 	}
 
 	/** The first `hold_train` among the active trains that passes the translator's pre-check, or `null`. */
@@ -117,6 +148,9 @@ class CorpusScript(
 			"""{"model":"qwen2.5:7b-instruct","message":{"role":"assistant","content":"Done."},"done":true,""" +
 				""""done_reason":"stop","prompt_eval_count":900,"eval_count":5}"""
 
+		private val TRAIN_ARGUMENT = Regex(""""train":"([^"]+)"""")
+		private val TARGET_ARGUMENT = Regex(""""target":"([^"]+)"""")
+		private val AMBIGUOUS_VIA = Regex("""AMBIGUOUS_TARGET.*?try: ([^,\s]+)""")
 		private val ACTIVE = Regex("""Active \(approved\) trains right now: (\d+) / (\d+)""")
 		private val QUEUED = Regex("""- (Train #\d+) \(queued\)""")
 		private val HOP = Regex("""- (Train #\d+) \(active\)[^\n]*?set_route target "([^"]+)"""")

@@ -35,6 +35,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.agents.YourRoutesSources
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -53,9 +54,11 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.Train
-import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -85,10 +88,11 @@ open class ChatTurn(
 	val lastContent: String
 )
 
-/** One recorded `/api/chat` exchange of a cycle: the turn and the reply body. */
+/** One recorded `/api/chat` exchange of a cycle: the turn, the reply body and the wall time the model took. */
 class ChatExchange(
 	val turn: ChatTurn,
-	val replyBody: String
+	val replyBody: String,
+	val wallNanos: Long = 0L
 )
 
 /** Answers the agent's model requests in a [V2TrialRun]. */
@@ -123,13 +127,26 @@ interface ModelBackend {
  *   call order: inlined, as parts of one user message; native, as one `role=tool` message each, after an empty user
  *   message ([toolResultsOfRequest] reads both)
  * @param track registers the run's context for cleanup (a test's `tracked()`)
+ * @param profile the model profile of the agent (Issue #1631: the cell's profile); the default profile on V2 in
+ *   [toolMode] by default
+ * @param network the network and traffic (Issue #1631: the Praha low-traffic corpus beside Červený Újezd)
+ * @param jsonPlanFrom on a `JSON_PLAN` [profile], the first tick the JSON-plan agent answers; the cycles before it run
+ *   the inlined tool-calling agent, so a script rebuilds the corpus state exactly as in the tool-calling mode. `null`
+ *   answers every cycle in the JSON-plan mode.
+ * @param samplingSeed the sampling seed of the JSON-plan requests
+ * @param trafficSeed the generator seed of the network's traffic (`CorpusEntry.seed`)
  */
 class V2TrialRun(
 	endTime: Long,
 	private val backend: ModelBackend,
 	waitBoundSeconds: Long = SCRIPTED_WAIT_BOUND_SECONDS,
 	toolMode: ToolMode = ToolMode.INLINED_TOOL_CALLS,
-	track: (DefaultSimulationContext) -> DefaultSimulationContext = { it }
+	track: (DefaultSimulationContext) -> DefaultSimulationContext = { it },
+	val profile: DispatcherModelProfile = defaultProfileOnV2().copy(toolMode = toolMode),
+	network: TrialNetwork = TrialNetwork.CERVENY_UJEZD,
+	jsonPlanFrom: Long? = null,
+	samplingSeed: Long = DEFAULT_SAMPLING_SEED,
+	trafficSeed: Long = 0L
 ) {
 	private val server = MockWebServer()
 
@@ -141,13 +158,12 @@ class V2TrialRun(
 	private val modelCalls =
 		Executors.newCachedThreadPool { Thread(it, "v2-trial-model-call").apply { isDaemon = true } }
 	private val callsInFlight: MutableSet<Future<String>> = ConcurrentHashMap.newKeySet()
-	private val context = track(TestFixtures.newCervenyUjezdSimulationContext())
+	private val context = track(network.newContext())
 	val loop: ShuntingLoop
 	val pipeline: RoutedPipeline
 	val routeTable: RouteTable
 	val execution: ArmCommandExecution
 	val inputs: V2ToolInputs
-	val profile: DispatcherModelProfile = defaultProfileOnV2().copy(toolMode = toolMode)
 
 	/** Every recorded `/api/chat` exchange, in order. */
 	val exchanges: MutableList<ChatExchange> = CopyOnWriteArrayList()
@@ -171,12 +187,15 @@ class V2TrialRun(
 	@Volatile
 	private var turnInCycle = 0
 
+	@Volatile
+	private var cycleTick = 0L
+
 	init {
 		restartTrainNumbering()
 		server.dispatcher = Dispatch()
 		server.start()
 		context.getInOuts()
-		loop = ShuntingLoop(context, endTime)
+		loop = network.loop(context, endTime, trafficSeed)
 		val lockStep = RoutedLockStep(waitBoundSeconds = waitBoundSeconds)
 		routeTable = buildRouteTable(context)
 		pipeline = RoutedPipeline(loop::latestDispatchLoopSnapshot, routeTable, hooks = lockStep.hooks)
@@ -203,14 +222,28 @@ class V2TrialRun(
 		val sensor = DefaultDispatchLoopSensorPort(loop::getLatestObservation)
 		val config =
 			OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/')).forProfile(profile)
-		executor = OllamaSimpleExecutor(config)
+		val toolCallingConfig =
+			if (profile.toolMode == ToolMode.JSON_PLAN) config.copy(toolMode = ToolMode.INLINED_TOOL_CALLS) else config
+		executor = OllamaSimpleExecutor(toolCallingConfig)
+		val toolCalling = DefaultAgentService(executor, toolCallingConfig)
+		val agentService =
+			if (profile.toolMode == ToolMode.JSON_PLAN) {
+				TickSwitchingAgentService(
+					before = toolCalling,
+					from = JsonPlanAgentService(config, samplingSeed, profile.maxActionsPerTick),
+					fromTick = jsonPlanFrom ?: Long.MIN_VALUE,
+					tick = { loop.latestDispatchLoopSnapshot().tick }
+				)
+			} else {
+				toolCalling
+			}
 		val oldQueue = DirectDecisionHandOff(CommandCorrelationMap())
 		val channel = AppliedOutcomeChannel()
 		val factory =
 			KoogAgentFactory(
 				toolRegistry = ToolGroupRegistry(),
 				ollamaConfig = config,
-				agentService = DefaultAgentService(executor, config),
+				agentService = agentService,
 				perceptionPort = perception,
 				dispatchLoopSensorPort = sensor,
 				sinkHolder = holder,
@@ -345,16 +378,22 @@ class V2TrialRun(
 			val path = request.path.orEmpty()
 			if (path != CHAT_PATH) return modelCall { backend.other(path, body) }?.let(::json) ?: unavailable()
 			val last = lastContent(body)
-			if (CYCLE_MARK in last && !TOOL_RESULT.containsMatchIn(last)) {
+			// A JSON-plan request (Issue #1632, `format` set) is a whole cycle, led by the previous answer's results.
+			val newCycle = FORMAT_KEY in body || (CYCLE_MARK in last && !TOOL_RESULT.containsMatchIn(last))
+			if (newCycle) {
 				cycleMessage = last
 				turnInCycle = 0
-				onCycle(snapshot().tick, last)
+				cycleTick = snapshot().tick
+				onCycle(cycleTick, last)
 			} else {
 				turnInCycle++
 			}
-			val turn = ChatTurn(snapshot().tick, cycleMessage, turnInCycle, body, last)
+			// The cycle's own tick for every turn of it (Issue #1631): a later turn must not read a snapshot the
+			// simulation published after the cycle began, or a scripted cycle's turns would be routed to the model.
+			val turn = ChatTurn(cycleTick, cycleMessage, turnInCycle, body, last)
+			val started = System.nanoTime()
 			val reply = modelCall { backend.chat(turn) } ?: return unavailable()
-			exchanges += ChatExchange(turn, reply)
+			exchanges += ChatExchange(turn, reply, System.nanoTime() - started)
 			return json(reply)
 		}
 	}
@@ -369,6 +408,11 @@ class V2TrialRun(
 		const val PROFILE_ID: String = "qwen25-7b-instruct"
 
 		const val CHAT_PATH: String = "/api/chat"
+
+		/** The sampling seed of a JSON-plan trial when none is named (`DispatcherRunConfig`'s default). */
+		const val DEFAULT_SAMPLING_SEED: Long = 42L
+
+		private const val FORMAT_KEY = "\"format\""
 		const val CYCLE_MARK: String = "Dispatch cycle at simTime="
 		val TOOL_RESULT: Regex = Regex("""^Tool \w+ returned""")
 
@@ -442,6 +486,19 @@ class V2TrialRun(
 		}
 
 		private val RESULT_START = Regex("""\n(?=Tool \w+ returned)""")
+
+		/**
+		 * Whether [replyBody] is a real text end of a cycle (Issue #1631 L3): it parses, has no `tool_calls`, a non-blank
+		 * `message.content`, and `done_reason == "stop"`.
+		 */
+		fun isTextEnd(replyBody: String): Boolean =
+			runCatching {
+				val reply = Json.parseToJsonElement(replyBody).jsonObject
+				val message = reply["message"]?.jsonObject ?: return@runCatching false
+				val calls = (message["tool_calls"] as? JsonArray).orEmpty()
+				val content = (message["content"] as? JsonPrimitive)?.contentOrNull
+				calls.isEmpty() && !content.isNullOrBlank() && (reply["done_reason"] as? JsonPrimitive)?.contentOrNull == "stop"
+			}.getOrDefault(false)
 
 		/** The tool calls of a reply body, in order: name and arguments. */
 		fun toolCallsOf(replyBody: String): List<Pair<String, JsonObject>> =
