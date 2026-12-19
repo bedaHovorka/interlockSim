@@ -100,7 +100,7 @@ private fun refused(denial: Denial): ToolResult.Error =
 /**
  * `set_route(train, target, via?)` (ADR part 2 §2.3, Issue #1588): set a train's next route to [target], a signal,
  * a station track or the train's exit. No `from`: the routing side works the origin out where the train is.
- * `via` names the route key of one candidate when several reach the target.
+ * `via` names the key alias (`K<n>`, Issue #1639) of one candidate when several reach the target.
  */
 class SetRouteTool(
 	private val sinkHolder: SinkHolder,
@@ -110,7 +110,7 @@ class SetRouteTool(
 
 	override val description: String =
 		"Set a train's next route to a target: a signal, a station track or the train's exit. The route starts " +
-			"where the train is. Give via only when a refusal lists route keys to choose from."
+			"where the train is. Give via only when a refusal lists key aliases to choose from."
 
 	override val parameters: List<DomainToolParameter> =
 		listOf(
@@ -122,7 +122,7 @@ class SetRouteTool(
 			),
 			DomainToolParameter(
 				"via",
-				"Optional: the route key a refusal listed",
+				"Optional: the key alias (like K12) a refusal listed",
 				DomainToolParameterType.String,
 				required = false
 			)
@@ -179,6 +179,99 @@ class RenewRouteTool(
 		return preCheckAndEmit(HighLevelCommand.RenewRoute(route), inputs, sinkHolder)
 	}
 }
+
+/**
+ * `reroute(train, target, via?)` (ADR part 2 §2.3, Issue #1639): cancel the train's live route it has not entered
+ * and set one to another [target] in the same drain. If the new route is refused at the drain, the old one stays
+ * released (the signal shows STOP) and nothing is set again; the outcome line names what was released.
+ */
+class RerouteTool(
+	private val sinkHolder: SinkHolder,
+	private val inputs: V2ToolInputs
+) : DomainTool {
+	override val name: String = "reroute"
+
+	override val description: String =
+		"Replace a train's route it has not entered by one to another target: a signal, a station track or the " +
+			"train's exit. Give via only when a refusal lists key aliases to choose from."
+
+	override val parameters: List<DomainToolParameter> =
+		listOf(
+			trainParameter(),
+			DomainToolParameter("target", "The new target, copied from the cycle message", DomainToolParameterType.String),
+			DomainToolParameter(
+				"via",
+				"Optional: the key alias (like K12) a refusal listed",
+				DomainToolParameterType.String,
+				required = false
+			)
+		)
+
+	override suspend fun execute(args: Map<String, Any?>): ToolResult {
+		val train = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
+		val target = args.stringParam("target") ?: return blank("target")
+		return preCheckAndEmit(HighLevelCommand.Reroute(train, target, args.stringParam("via")), inputs, sinkHolder)
+	}
+}
+
+/**
+ * `hold_train(train, for_train, clear_of)` (ADR part 2 §2.3, Issue #1639): keep [train] at STOP until `for_train`
+ * has cleared the point `clear_of`; the hold then ends by itself (`HoldRelease.AfterTrainClears`).
+ */
+class HoldTrainTool(
+	private val sinkHolder: SinkHolder,
+	private val inputs: V2ToolInputs
+) : DomainTool {
+	override val name: String = "hold_train"
+
+	override val description: String =
+		"Hold a train at its signal so that another train goes first; the hold ends by itself once the other " +
+			"train has passed clear_of."
+
+	override val parameters: List<DomainToolParameter> =
+		listOf(
+			trainParameter(),
+			DomainToolParameter("for_train", "The train that goes first", DomainToolParameterType.String),
+			DomainToolParameter(
+				"clear_of",
+				"The signal, switch or exit the other train must pass before the hold ends",
+				DomainToolParameterType.String
+			)
+		)
+
+	override suspend fun execute(args: Map<String, Any?>): ToolResult {
+		val train = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
+		val forTrain = args.stringParam("for_train") ?: return blank("for_train")
+		val clearOf = args.stringParam("clear_of") ?: return blank("clear_of")
+		return preCheckAndEmit(HighLevelCommand.HoldTrain(train, forTrain, clearOf), inputs, sinkHolder)
+	}
+}
+
+/**
+ * `release_hold(train)` (ADR part 2 §2.3, Issue #1639): end the hold of [train] now. A train with no hold is refused
+ * `NO_ROUTE_HELD` at the drain. An emergency hold ends only by this tool (ADR §2.5).
+ */
+class ReleaseHoldTool(
+	private val sinkHolder: SinkHolder,
+	private val inputs: V2ToolInputs
+) : DomainTool {
+	override val name: String = "release_hold"
+
+	override val description: String = "End the hold of a train now, so that it may go on."
+
+	override val parameters: List<DomainToolParameter> = listOf(trainParameter())
+
+	override suspend fun execute(args: Map<String, Any?>): ToolResult {
+		val train = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
+		return preCheckAndEmit(HighLevelCommand.ReleaseHold(train), inputs, sinkHolder)
+	}
+}
+
+/** The `train` parameter of the train tools. */
+internal const val TRAIN_PARAM = "train"
+
+private fun trainParameter(): DomainToolParameter =
+	DomainToolParameter(TRAIN_PARAM, "The train, copied from the cycle message", DomainToolParameterType.String)
 
 private fun routeParameter(): DomainToolParameter =
 	DomainToolParameter(

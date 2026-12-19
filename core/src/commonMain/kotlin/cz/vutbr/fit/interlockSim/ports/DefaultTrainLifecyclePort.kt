@@ -24,6 +24,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 private val logger = KotlinLogging.logger {}
 
 /**
+ * The detail of a `release_hold` of a train with no hold (`NO_ROUTE_HELD`, Issue #1639). It names no train: the
+ * V2 outcome line echoes the call, and a refusal detail never repeats a call argument (ADR part 2 §2.3).
+ */
+const val NO_HOLD_TO_RELEASE: String = "no hold to release"
+
+/**
  * The production [TrainLifecyclePort] (command-model ADR part 2 §2.5): it keeps the hold table, puts each held
  * train's hold signal to STOP through the actuator's `setSignalAspect` path, and ends the holds at the control
  * step ([evaluateHolds], called from `ShuntingLoop.iteration` as the loop's [TrainHoldEvaluator]).
@@ -204,7 +210,7 @@ class DefaultTrainLifecyclePort internal constructor(
 		if (trainId !in holds) {
 			// No dedicated code: NO_ROUTE_HELD, with a message that says what is missing.
 			return HoldOutcome.Refused(
-				Denial.Plain(DenialCode.NO_ROUTE_HELD, "Train '$trainId' is not held; there is no hold to release")
+				Denial.Plain(DenialCode.NO_ROUTE_HELD, NO_HOLD_TO_RELEASE)
 			)
 		}
 		end(trainId)

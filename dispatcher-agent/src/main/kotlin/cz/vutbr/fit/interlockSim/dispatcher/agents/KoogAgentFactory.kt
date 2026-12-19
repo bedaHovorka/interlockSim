@@ -716,7 +716,7 @@ class KoogAgentFactory(
 					cycleHistory = cycleHistory,
 					outcomeFeed = outcomeFeed,
 					stationCapacity = stationCapacity,
-					toolSurface = surface
+					messageParts = CycleMessageParts(surface, if (surface == ToolSurface.V2) v2Inputs() else null)
 				)
 
 			logger.debug { "KoogAgentFactory: created agent with ${instrumentedTools.size} tools (SP2c.6 4-tool surface)" }

@@ -35,10 +35,11 @@ sealed interface LowLevelCommand {
 	 * [countsBlockTransition] is true only for that translation (ADR part 2 §2.4).
 	 *
 	 * [afterReleaseOf] is the reroute link: the id of the route whose cancellation, carried out earlier at
-	 * the *same* drain, must have completed (granted, neither deferred nor refused) for this route request
-	 * to be carried out; a replacement whose cancellation did not complete is not carried out
-	 * ([LowLevelDrain], command-model ADR part 2 §2.3, the reroute row). Only the translation of a
-	 * `reroute` sets it; `null` otherwise.
+	 * the *same* drain, must have gone through (granted, or deferred in the approach lock; not refused) for this
+	 * route request to be carried out; a replacement whose cancellation was refused is not carried out
+	 * ([LowLevelDrain], command-model ADR part 2 §2.3, the reroute row). After a deferral the kernel grants the
+	 * replacement only if all its sections are free ([cz.vutbr.fit.interlockSim.ports.RouteRecheck.replacesRouteId],
+	 * Issue #1639). Only the translation of a `reroute` sets it; `null` otherwise.
 	 */
 	data class SetRoute(
 		val train: String,

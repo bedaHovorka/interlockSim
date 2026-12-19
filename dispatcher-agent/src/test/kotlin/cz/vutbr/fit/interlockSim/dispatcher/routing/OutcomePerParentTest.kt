@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
+import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -129,10 +130,11 @@ class OutcomePerParentTest {
 	}
 
 	@Test
-	fun `a reroute whose cancellation is deferred reports one outcome that names the release as still changed`() {
+	fun `a reroute whose cancellation is deferred carries the replacement and reports one outcome naming both`() {
 		val actuator =
 			mockk<NetworkActuatorPort>(relaxed = true) {
 				every { releaseRouteById("R1") } returns RouteRelease(anyReleased = true, deferredBlockIds = listOf("b1"))
+				every { requestRoute("T1", "A", "B") } returns RouteRequestResult.Reserved("T1", 1)
 			}
 		val applier = applier(actuator)
 		val parent = fixture.parent(DispatchDecision.RequestRoute("T1", "A", "B"))
@@ -152,11 +154,11 @@ class OutcomePerParentTest {
 
 		fixture.drain(applier)
 
-		assertThat(fixture.results().last(), name = "replacement stamp").isInstanceOf(CommitResult.NotCarried::class)
-		assertThat(fixture.actionOutcomes.map { it.denial?.code }, name = "action outcomes")
-			.containsExactly(DenialCode.PRECONDITION_CHANGED)
-		assertThat(parentOutcomes().map { it.denial?.code to it.stillChanged }, name = "outcome lines")
-			.containsExactly(DenialCode.PRECONDITION_CHANGED to listOf("route R1 released, blocks b1 kept"))
+		// Issue #1639: a release deferred in the approach lock no longer holds the replacement back.
+		assertThat(fixture.results().last(), name = "replacement stamp").isInstanceOf(CommitResult.RouteRequested::class)
+		assertThat(fixture.actionOutcomes.map { it.denial }, name = "action outcomes").containsExactly(null)
+		assertThat(parentOutcomes().single().stillChanged.first(), name = "outcome line")
+			.isEqualTo("route R1 released, blocks b1 kept")
 	}
 
 	@Test
