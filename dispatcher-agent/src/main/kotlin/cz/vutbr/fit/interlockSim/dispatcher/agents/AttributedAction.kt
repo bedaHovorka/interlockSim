@@ -67,8 +67,8 @@ data class AttributedAction(
 	 * Human-readable reason explaining why this action was chosen by [author].
 	 *
 	 * Defaults to an empty string for backwards-compatibility. Production paths should supply
-	 * a meaningful reason so that [DispatcherPreferenceStore] and B2's "why this route?" query
-	 * can answer "who decided this and why?".
+	 * a meaningful reason so that B2's "why this route?" query can answer "who decided this and
+	 * why?". The run record keeps the author (`actionsByAuthor`, Issue #1476), not the reason.
 	 */
 	val reason: String = ""
 )

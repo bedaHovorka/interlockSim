@@ -12,7 +12,6 @@ package cz.vutbr.fit.interlockSim.architecture
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
-import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
@@ -34,12 +33,6 @@ import java.io.File
  *    comments alike, so a stale "see [Foo]" cannot outlive its class. Test sources are not scanned:
  *    this test itself, and tests that explain what replaced a deleted pin, may name the symbol.
  *
- * A removed symbol whose simple name is still carried by a kept class of another package (a
- * homonym, listed in [KEPT_HOMONYMS]) is matched more narrowly: a line counts when it names the
- * removed fully qualified name, or when it names the simple name in a file that could resolve it
- * to the removed class — a file of the removed class's package, or one that imports the removed
- * name or its package with a wildcard.
- *
  * A third check covers the removed members that are not classes: [ConflictResolutionRanker]
  * keeps a single `rank` method, the base ranking, and [SimulationEnvironment] has none of
  * [REMOVED_ENVIRONMENT_MEMBERS].
@@ -52,6 +45,13 @@ import java.io.File
  * preference overload of [ConflictResolutionRanker.rank]. SP2.3 (#1455) removed the inert
  * `TemporalConflictDetector` with `ProjectedOccupancy` and `TemporalConflictEvent`, and the two
  * [SimulationEnvironment] members that exposed it; its design is kept in #1497 (Goal 3B).
+ *
+ * Goal 9B SP6.7 (#1617) removed the `:dispatcher-agent` `DispatcherPreferenceStore`, the kept homonym
+ * of the #1454 class: its author counts and its `c7Clean` latch live in the run record of #1476
+ * (`DispatcherRunSnapshot.actionsByAuthor`, `DispatcherRunSnapshot.c7Clean`, `CleanRunRule`). With no
+ * homonym left, the simple name is matched like every other one. The `:dispatcher-agent` output is
+ * not on this test's classpath, so for that entry the source scan carries the check; there
+ * `TickLoopUsersRemovedTripwireTest` also checks the classpath.
  */
 class Goal9ARemovedSymbolsTripwireTest {
 	private companion object {
@@ -65,7 +65,8 @@ class Goal9ARemovedSymbolsTripwireTest {
 				"cz.vutbr.fit.interlockSim.sim.conflict.DefaultDispatcherPreferenceStore" to "#1454",
 				"cz.vutbr.fit.interlockSim.sim.conflict.TemporalConflictDetector" to "#1455",
 				"cz.vutbr.fit.interlockSim.sim.conflict.ProjectedOccupancy" to "#1455",
-				"cz.vutbr.fit.interlockSim.sim.conflict.TemporalConflictEvent" to "#1455"
+				"cz.vutbr.fit.interlockSim.sim.conflict.TemporalConflictEvent" to "#1455",
+				"cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore" to "#1617"
 			)
 
 		/**
@@ -76,15 +77,6 @@ class Goal9ARemovedSymbolsTripwireTest {
 			mapOf(
 				"getTemporalConflictDetector" to "#1455",
 				"onTemporalConflictEvent" to "#1455"
-			)
-
-		/**
-		 * Kept classes that share a simple name with a removed symbol, by that simple name. The
-		 * `:dispatcher-agent` store holds the author counts; Goal 9B SP6 deletes it after #1476.
-		 */
-		val KEPT_HOMONYMS: Map<String, String> =
-			mapOf(
-				"DispatcherPreferenceStore" to "cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore"
 			)
 
 		/** Directories never searched: build output, VCS and IDE state, nested checkouts. */
@@ -136,10 +128,10 @@ class Goal9ARemovedSymbolsTripwireTest {
 		val hits =
 			scannedFiles.flatMap { file ->
 				val lines = file.readLines()
-				REMOVED_SYMBOLS.keys.flatMap { fqn ->
-					val pattern = mentionPattern(fqn, lines)
+				REMOVED_SYMBOLS.keys.map { it.substringAfterLast('.') }.distinct().flatMap { simpleName ->
+					val pattern = Regex("\\b$simpleName\\b")
 					lines.withIndex().filter { (_, line) -> pattern.containsMatchIn(line) }.map { (index, _) ->
-						"${file.relativeTo(root).path}:${index + 1}: ${fqn.substringAfterLast('.')}"
+						"${file.relativeTo(root).path}:${index + 1}: $simpleName"
 					}
 				}
 			}
@@ -166,48 +158,6 @@ class Goal9ARemovedSymbolsTripwireTest {
 				.filterKeys { it in memberNames }
 				.map { (name, leaf) -> "SimulationEnvironment.$name (removed by $leaf) still exists" }
 		).isEmpty()
-	}
-
-	@Test
-	fun `a homonym mention counts only where it resolves to the removed class`() {
-		val removed = "cz.vutbr.fit.interlockSim.sim.conflict.DispatcherPreferenceStore"
-		val kept = KEPT_HOMONYMS.getValue("DispatcherPreferenceStore")
-		val line = "val store: DispatcherPreferenceStore"
-
-		fun matches(vararg header: String) = mentionPattern(removed, header.toList()).containsMatchIn(line)
-
-		assertThat(matches("package cz.vutbr.fit.interlockSim.dispatcher.agents")).isFalse()
-		assertThat(matches("package cz.vutbr.fit.interlockSim.gui", "import $kept")).isFalse()
-		assertThat(matches("package cz.vutbr.fit.interlockSim.sim.conflict")).isTrue()
-		assertThat(matches("package cz.vutbr.fit.interlockSim.gui", "import $removed")).isTrue()
-		assertThat(
-			matches("package cz.vutbr.fit.interlockSim.gui", "import cz.vutbr.fit.interlockSim.sim.conflict.*")
-		).isTrue()
-		assertThat(mentionPattern(removed, emptyList()).containsMatchIn("see [$removed]")).isTrue()
-	}
-
-	/**
-	 * The regex that finds a mention of [fqn] in a file with [lines]:
-	 * the simple name as a whole word, or for a homonym (see [KEPT_HOMONYMS])
-	 * the fully qualified name, plus the simple name only where the file resolves it to [fqn].
-	 */
-	private fun mentionPattern(
-		fqn: String,
-		lines: List<String>
-	): Regex {
-		val simpleName = fqn.substringAfterLast('.')
-		val simpleNamePattern = "\\b$simpleName\\b"
-		if (simpleName !in KEPT_HOMONYMS) return Regex(simpleNamePattern)
-		val packageName = fqn.substringBeforeLast('.')
-		val resolvesToRemoved =
-			lines.any { line ->
-				val trimmed = line.trim()
-				trimmed == "package $packageName" ||
-					trimmed == "import $fqn" ||
-					trimmed == "import $packageName.*"
-			}
-		val fqnPattern = Regex.escape(fqn) + "\\b"
-		return Regex(if (resolvesToRemoved) "$fqnPattern|$simpleNamePattern" else fqnPattern)
 	}
 
 	@Test
