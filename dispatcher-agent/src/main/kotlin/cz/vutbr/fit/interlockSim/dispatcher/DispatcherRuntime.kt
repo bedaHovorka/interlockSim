@@ -102,6 +102,12 @@ class DispatcherRuntime(
 	 */
 	val queueGauge: DispatcherQueueGauge = DispatcherQueueGauge()
 
+	/**
+	 * The correlation-cycle clock of this context's run (Issue #1620): advanced before each LLM cycle, read by the
+	 * context's correlation map, routing hand-off and rejection records. Bound `scoped` as [CorrelationCycleCounter].
+	 */
+	val correlationCycles: CorrelationCycleCounter = CorrelationCycleCounter()
+
 	/** Whether the dispatcher thread should keep cycling: from [start] to [stop]. The driver loop polls it. */
 	val isActive: Boolean get() = active
 

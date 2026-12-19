@@ -18,6 +18,7 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
@@ -210,7 +211,7 @@ class ThinkingTruncatedCycleTest {
 					agentFactory,
 					mockk<DefaultSimulationContext>(),
 					Duration.ofSeconds(10),
-					queue,
+					CorrelationCycleCounter(),
 					sinkHolder
 				)
 			adapter = planAdapter

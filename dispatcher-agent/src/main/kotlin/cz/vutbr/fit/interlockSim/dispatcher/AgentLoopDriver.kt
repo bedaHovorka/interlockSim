@@ -369,7 +369,7 @@ class AgentLoopDriver(
 	 *   actually posted before proceeding (e.g. a caller enforcing strict per-tick
 	 *   ordering against the sim thread) must gate on this return value rather than
 	 *   assume every call did real work — see
-	 *   [cz.vutbr.fit.interlockSim.dispatcher.RuleBasedDispatcherDeterminismTest] for
+	 *   `RuleBasedDispatcherDeterminismTest` (the P10 gate before Issue #1620) for
 	 *   why: releasing such a barrier unconditionally after a no-op call lets the sim
 	 *   thread proceed before the corresponding decision is actually posted. A third
 	 *   outcome returns neither value: an LLM-backed cycle with no tick outcome throws

@@ -71,7 +71,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * [ShuntingLoopLiftedDriverIntegrationTest] for the full race analysis.
  *
  * @see ShuntingLoopLiftedDriverIntegrationTest for the single-run Goal 9 correctness gate
- * @see RuleBasedDispatcherDeterminismTest for the 10-run cross-run determinism gate
+ * @see cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedScriptedDeterminismTest for the 10-run P10 gate (#1620)
  * @since Issue #562 (SP2b.7 — Goal 10)
  */
 @DisplayName("SP2b.7 — dispatcher routing: zero Goal 3 collision warnings (safety net validation)")
