@@ -94,8 +94,8 @@ import java.util.concurrent.TimeUnit
  * (`no route extension at 'doB1' after 180 s of waiting`) ends the run at t = 372.7 s, the last control
  * step at t = 372 s = 192 s + 180 s; no conflict.
  *
- * The stack is the [cz.vutbr.fit.interlockSim.dispatcher.testutil.RuleBasedDispatcherDeterminismRunner]
- * stack minus its `DispatchTickLoop`: the dispatcher decides on the simulation thread inside the control
+ * The stack is the one of `RuleBasedDispatcherDeterminismRunner` (retired by #1620),
+ * minus its `DispatchTickLoop`: the dispatcher decides on the simulation thread inside the control
  * step, the decisions go through the [ActuatorCommandQueue] and the [DispatchDecisionApplier], whose
  * duplicate-`ReservePath` guard is evicted on every block release exactly as
  * `ExampleRegistry.wireDispatcherAgent` evicts it. The loop runs on a [NavigationDecoratingContext] so

@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.ContextSlots
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
@@ -133,6 +134,7 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [NetworkPerceptionPort] | per [DefaultSimulationContext] | [DefaultNetworkPerceptionPort] |
  * | [NetworkActuatorPort] | per [DefaultSimulationContext] | [DefaultNetworkActuatorPort] |
  * | [CommandCorrelationMap] | per [DefaultSimulationContext] | new instance |
+ * | [CorrelationCycleCounter] | per [DefaultSimulationContext] | the [DispatcherRuntime]'s |
  * | [ActuatorCommandQueue] | per [DefaultSimulationContext] | new instance |
  * | [AppliedOutcomeChannel] | per [DefaultSimulationContext] | new instance |
  * | [ActionOutcomeAggregator] | per [DefaultSimulationContext] | new instance |
@@ -263,7 +265,12 @@ val dispatcherAgentModule: Module =
 			// CommandCorrelationMap (scoped per context).
 			// Identity-keyed side map that correlates DispatchDecisions from post time (driver
 			// thread) to apply time (sim thread), enabling outcome attribution.
-			scoped<CommandCorrelationMap> { CommandCorrelationMap() }
+			scoped<CommandCorrelationMap> { CommandCorrelationMap(cycles = get()) }
+
+			// CorrelationCycleCounter (Issue #1620): the context's correlation-cycle clock, owned by its
+			// DispatcherRuntime. KoogAgentPlanAdapter advances it before each LLM cycle; the correlation map, the
+			// routing hand-off and KoogAgentFactory's rejection records read it.
+			scoped<CorrelationCycleCounter> { get<DispatcherRuntime>().correlationCycles }
 
 			// ActuatorCommandQueue: one thread-safe handoff queue per simulation context, wired
 			// with the CommandCorrelationMap so every postAll() registers decisions for later
@@ -272,11 +279,11 @@ val dispatcherAgentModule: Module =
 
 			// RoutingHandOff (Issue #1481): the LLM arm's high-level hand-off, one per context. KoogAgentFactory's
 			// actuator tools post to it and AgentLoopDriver hands each cycle over from it to the routing thread, so
-			// no LLM decision reaches the ActuatorCommandQueue. Its tick index is the queue's correlation cycle, which
-			// KoogAgentPlanAdapter advances before each LLM cycle, as the old path stamped it.
+			// no LLM decision reaches the ActuatorCommandQueue. Its tick index is the context's correlation cycle, which
+			// KoogAgentPlanAdapter advances before each LLM cycle, as the old path stamped it (Issue #1620).
 			scoped<RoutingHandOff> {
-				val commandQueue = get<ActuatorCommandQueue>()
-				RoutingHandOff { commandQueue.currentCorrelationCycle() ?: 0L }
+				val cycles = get<CorrelationCycleCounter>()
+				RoutingHandOff { cycles.current() }
 			}
 
 			// AppliedOutcomeChannel (scoped per context).
@@ -446,7 +453,9 @@ val dispatcherAgentModule: Module =
 							PreparedEntryJourney.of(requireContextSource())
 						} else {
 							null
-						}
+						},
+					// Issue #1620: the context's correlation-cycle clock stamps a coded tool rejection.
+					correlationCycles = get()
 				)
 			}
 

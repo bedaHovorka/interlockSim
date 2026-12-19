@@ -31,6 +31,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
@@ -530,7 +531,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		val factory = mockk<KoogAgentFactory>()
 		coEvery { factory.createAgent(any()) } returns agent
 		val oldQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
-		val adapter = KoogAgentPlanAdapter(factory, context, Duration.ofSeconds(20), oldQueue, holder)
+		val adapter = KoogAgentPlanAdapter(factory, context, Duration.ofSeconds(20), CorrelationCycleCounter(), holder)
 		val signal = DefaultSnapshotSignal()
 		val driver =
 			AgentLoopDriver(

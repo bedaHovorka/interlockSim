@@ -57,7 +57,7 @@ import java.util.concurrent.atomic.AtomicReference
  *    [DispatcherObservation.switches] reports both `vA`/`vB` from the real grid walk.
  *
  * Uses the same lock-step driver/sim-thread handshake as
- * [cz.vutbr.fit.interlockSim.dispatcher.RuleBasedDispatcherDeterminismTest] and
+ * the retired `RuleBasedDispatcherDeterminismTest` (Issue #1620) and
  * [cz.vutbr.fit.interlockSim.dispatcher.di.DispatcherAgentPortBindingTest] so the captured tick is
  * never racy.
  *

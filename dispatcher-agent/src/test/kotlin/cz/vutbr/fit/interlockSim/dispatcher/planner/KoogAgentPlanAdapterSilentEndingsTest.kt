@@ -15,7 +15,6 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -37,7 +36,7 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Issue #1413: every cycle ending without a command is silent — nothing acts, the command queue stays empty, the tick
+ * Issue #1413: every cycle ending without a command is silent — nothing acts, no decision is returned, the tick
  * carries its own silent-cycle cause, and the next cycle message names the trains whose NEXT SECTION was offered and
  * got no command. Until #1413 these endings ran the rule fallback, which decided on the latest published state
  * (Issue #1343, which this file pinned before it was converted).
@@ -77,7 +76,6 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 
 	private class Run(
 		val planAdapter: KoogAgentPlanAdapter,
-		val commandQueue: ActuatorCommandQueue,
 		val history: CycleHistory
 	) {
 		val recorded = mutableListOf<TickRecord>()
@@ -95,19 +93,16 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 		agentFactory: KoogAgentFactory =
 			mockk<KoogAgentFactory>().also { coEvery { it.createAgent(any()) } returns koogAgent }
 	): Run {
-		val commandQueue = ActuatorCommandQueue()
 		val history = CycleHistory(capacity = 0)
 		return Run(
 			adapter(
 				koogAgent,
 				inferenceTimeout,
-				commandQueue = commandQueue,
 				sinkHolder = sinkHolder,
 				cycleHistory = history,
 				circuitBreaker = circuitBreaker,
 				agentFactory = agentFactory
 			),
-			commandQueue,
 			history
 		)
 	}
@@ -133,8 +128,8 @@ class KoogAgentPlanAdapterSilentEndingsTest {
 		run: Run,
 		decisions: List<*>
 	) {
+		// Since Issue #1620 the adapter holds no command queue: the returned decisions are its only output.
 		assertThat(decisions, name = "returned decisions").isEmpty()
-		assertThat(run.commandQueue.drain(), name = "posted decisions").isEmpty()
 	}
 
 	@Test

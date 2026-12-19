@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
@@ -93,7 +94,7 @@ class AgentLoopDriverSilentCycleTest {
 			agentFactory = agentFactory,
 			context = mockk<DefaultSimulationContext>(),
 			inferenceTimeout = Duration.ofMillis(50),
-			commandQueue = ActuatorCommandQueue(),
+			correlationCycles = CorrelationCycleCounter(),
 			sinkHolder = SinkHolder()
 		)
 	}

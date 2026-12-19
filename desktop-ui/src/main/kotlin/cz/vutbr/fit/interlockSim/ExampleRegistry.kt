@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
@@ -974,7 +975,8 @@ class ExampleRegistry {
 			agentFactory = scope.get<KoogAgentFactory>(),
 			context = context,
 			inferenceTimeout = Duration.ofSeconds(profile.inferenceTimeoutSeconds),
-			commandQueue = scope.get<ActuatorCommandQueue>(),
+			// Issue #1620: the context's correlation-cycle clock, owned by its DispatcherRuntime.
+			correlationCycles = scope.get<CorrelationCycleCounter>(),
 			sinkHolder = scope.get<SinkHolder>(),
 			// Issue #847 (SP2c.24): the same per-context CycleHistory the agent renders
 			// from. Capacity comes from DispatcherRunConfig.historyN; 0 disables it.
@@ -1250,7 +1252,7 @@ class ExampleRegistry {
 				driverSignal.signal()
 				// Issue #907: when barrierControlStep is true, block until the driver has posted its
 				// decisions for this tick before draining the queue. This is the same lock-step
-				// ordering the determinism-test runner uses (RuleBasedDispatcherDeterminismRunner:206-211).
+				// ordering the determinism-test runner used (`RuleBasedDispatcherDeterminismRunner`, retired by #1620).
 				// Issue #1585: through the runtime, which fails this step at once if no host started it.
 				runtime.awaitControlStep()
 				// Issue #1482: a replay posts the recording's batches of this tick before the drain.

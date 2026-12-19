@@ -15,7 +15,7 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
@@ -178,7 +178,7 @@ class SilentCycleCauseScriptedTest {
 					agentFactory,
 					mockk<DefaultSimulationContext>(),
 					inferenceTimeout,
-					ActuatorCommandQueue(),
+					CorrelationCycleCounter(),
 					SinkHolder()
 				)
 			adapter = planAdapter

@@ -19,7 +19,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.FailureReason
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
@@ -72,7 +72,6 @@ class MeasuringPlanAdapterTest {
 	private fun measuring(
 		koogAgent: KoogDispatchAgent,
 		inferenceTimeout: Duration = Duration.ofSeconds(30),
-		commandQueue: ActuatorCommandQueue = ActuatorCommandQueue(),
 		circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker()
 	): MeasuringPlanAdapter {
 		val agentFactory = mockk<KoogAgentFactory>()
@@ -83,7 +82,7 @@ class MeasuringPlanAdapterTest {
 				agentFactory = agentFactory,
 				context = context,
 				inferenceTimeout = inferenceTimeout,
-				commandQueue = commandQueue,
+				correlationCycles = CorrelationCycleCounter(),
 				sinkHolder = SinkHolder(),
 				circuitBreaker = circuitBreaker
 			)
@@ -286,14 +285,13 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `success rate reflects mix of LLM success and fallback cycles`() {
 			// 2 success + 2 silent non-actionable cycles = 50% success rate
-			val commandQueue = ActuatorCommandQueue()
 			var callCount = 0
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } coAnswers {
 				callCount++
 				if (callCount % 2 == 0) listOf(DispatchDecision.NoAction) else emptyList()
 			}
-			val adapter = measuring(agent, commandQueue = commandQueue)
+			val adapter = measuring(agent)
 
 			repeat(4) { runBlocking { adapter.plan(observation) } }
 

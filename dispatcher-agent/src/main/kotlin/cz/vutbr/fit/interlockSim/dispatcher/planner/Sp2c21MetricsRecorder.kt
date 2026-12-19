@@ -159,15 +159,15 @@ class Sp2c21MetricsRecorder(
 
 	/**
 	 * Current tick index, incremented by [plan] before each call.  Mirrors
-	 * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue.advanceCorrelationCycle] which
-	 * is called by [KoogAgentPlanAdapter].  This counter is independent — it counts [plan]
+	 * [cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter.advance], which
+	 * [KoogAgentPlanAdapter] calls once per cycle (Issue #1620).  This counter is independent — it counts [plan]
 	 * invocations on this recorder, not the inner adapter's cycle counter.
 	 *
 	 * **Invariant the DIVERGES_UNSAFE upgrade depends on:** this counter must stay aligned
-	 * with [AuthoredAction.tickIndex] (sourced from the same `advanceCorrelationCycle`). Both
+	 * with [AuthoredAction.tickIndex] (sourced from the same `CorrelationCycleCounter.advance`). Both
 	 * start at 0 and increment exactly once per [plan] call, so `provisionalComparisons` keys
 	 * (this counter) match [ticksWithHardFailure] entries (`AuthoredAction.tickIndex`). If the
-	 * inner planner ever advanced the queue cycle more than once per [plan] (e.g. a retry
+	 * inner planner ever advanced the correlation cycle more than once per [plan] (e.g. a retry
 	 * path), the lazy upgrade in [getMetricsSnapshot] would silently stop matching — keep them
 	 * in lockstep.
 	 */
@@ -256,7 +256,7 @@ class Sp2c21MetricsRecorder(
 	 * index. The wiring layer bridges the inner planner's single-arg tick listener to this
 	 * two-arg call, passing the same index this recorder uses in [plan]
 	 * (the [tickIndex] counter, which mirrors
-	 * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue.advanceCorrelationCycle]).
+	 * [cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter.advance] via [KoogAgentPlanAdapter]).
 	 * Callers may also invoke this directly when the inner planner exposes no tick listener.
 	 */
 	fun onTick(

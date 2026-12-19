@@ -14,7 +14,7 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -129,7 +129,7 @@ class LlmUnreachableMidRunTest {
 					agentFactory,
 					mockk<DefaultSimulationContext>(),
 					inferenceTimeout,
-					ActuatorCommandQueue(),
+					CorrelationCycleCounter(),
 					SinkHolder(),
 					cycleHistory = history,
 					circuitBreaker = LlmCircuitBreaker(failureThreshold = 3, cooldownSeconds = COOLDOWN_SECONDS)
