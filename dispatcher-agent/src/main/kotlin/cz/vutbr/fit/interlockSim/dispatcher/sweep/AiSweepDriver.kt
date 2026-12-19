@@ -619,7 +619,10 @@ internal fun abortedSnapshot(
 		// because it attributed no action at all. Reporting `false` would fail the whole arm's C7
 		// gate for what is a liveness failure, conflating two independent verdicts; the run is
 		// already counted against the arm through `completedNaturally = false`, which is what
-		// RunReportAggregator.runPassed reads.
+		// RunReportAggregator.runPassed reads. The same holds for the clean-run rule (ruling of
+		// 2026-12-18): this snapshot fails CleanRunRule on its end cause and its absent counters, so
+		// RunReportAggregator.armCleanTermPassed leaves a run that did not complete naturally out of
+		// the arm's all-runs clean term; it costs only its own runPassed.
 		c7Clean = true,
 		completedNaturally = false,
 		endCause = cause,

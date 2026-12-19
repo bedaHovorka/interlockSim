@@ -146,6 +146,8 @@ import kotlinx.serialization.Serializable
  * @property terminalFallbackEngaged Whether the terminal fallback guard engaged during this run.
  * @property terminalFallbackTickIndex Tick at which the terminal fallback first engaged; `null` when [terminalFallbackEngaged] is false.
  * @property c7Clean Whether no [ActionAuthor.RULE_FALLBACK] or [ActionAuthor.SAFETY_NET] actions were observed.
+ *   Deprecated as a gate term (Issue #1619): it does not see an [ActionAuthor.OPERATOR] action, so the run gate
+ *   judges an `LLM` or `SCRIPTED` run by [CleanRunRule]; it is still written for old readers and the report.
  * @property completedNaturally Whether the run ended with [RunEndCause.NATURAL_COMPLETION].
  * @property endCause The cause that ended the run; `null` for in-progress snapshots from [DispatcherRunRecorder.snapshot].
  * @property railwayOutcome What the railway achieved — journeys completed, trains admitted and
