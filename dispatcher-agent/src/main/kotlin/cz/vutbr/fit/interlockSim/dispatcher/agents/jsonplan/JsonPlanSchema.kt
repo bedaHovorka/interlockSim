@@ -74,7 +74,8 @@ object JsonPlanSchema {
 			put("additionalProperties", false)
 		}
 
-	private fun typeOf(type: DomainToolParameterType): JsonObject =
+	/** The schema of one argument of [type]; `JsonPlanAnswer` names it when a value has another type. */
+	internal fun typeOf(type: DomainToolParameterType): JsonObject =
 		buildJsonObject {
 			when (type) {
 				DomainToolParameterType.String -> put("type", "string")

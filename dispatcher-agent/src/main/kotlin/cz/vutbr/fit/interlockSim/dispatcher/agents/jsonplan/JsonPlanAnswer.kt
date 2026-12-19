@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan
 
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -19,6 +20,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 
 /**
  * One parsed answer of the JSON-plan mode (Issue #1632): its actions in answer order, each a tool of the surface
@@ -26,14 +29,14 @@ import kotlinx.serialization.json.booleanOrNull
  *
  * [parse] is strict and all-or-nothing: an answer that is no JSON object, has no action list, or has one entry that
  * names no tool of the surface, lacks a required argument (a JSON null for it included), carries a key its tool does
- * not have (also with a null value) or a value that is no JSON primitive, is unparseable as a whole, so nothing of it
+ * not have (also with a null value) or a value of another JSON type than its schema type, is unparseable as a whole, so nothing of it
  * acts (the issue's "an unparseable answer is a silent cycle; nothing acts", with no repair call). The failure is a
  * [SerializationException], which `InferenceFailureClassifier` names `PARSE_ERROR`.
  */
 internal class JsonPlanAnswer(
 	val actions: List<Action>
 ) {
-	/** One action: [tool] called with [args] (strings, and booleans for boolean parameters). */
+	/** One action: [tool] called with [args] (strings, numbers as their JSON text, booleans for boolean parameters). */
 	class Action(
 		val tool: DomainTool,
 		val args: Map<String, Any?>
@@ -74,21 +77,40 @@ internal class JsonPlanAnswer(
 						// A JSON null is an argument left out (`"via": null`); for a required argument it is a missing
 						// one, rejected below.
 						if (value is JsonNull) return@forEach
-						val primitive = value as? JsonPrimitive ?: unparseable("'$name' argument '$key' is no value")
-						put(
-							key,
-							if (parameter.type == DomainToolParameterType.Boolean) {
-								primitive.booleanOrNull ?: primitive.content
-							} else {
-								primitive.content
-							}
-						)
+						put(key, valueOf(name, parameter, value))
 					}
 				}
 			tool.parameters.firstOrNull { it.required && it.name !in args }?.let {
 				unparseable("'$name' lacks its argument '${it.name}'")
 			}
 			return Action(tool, args)
+		}
+
+		/**
+		 * The value of [parameter], type-strict against the type [JsonPlanSchema] publishes for it: a JSON string for
+		 * a string (an enum: one of its entries), a JSON boolean for a boolean, a JSON number for an integer (whole)
+		 * or a float. Any other JSON type, a quoted `"true"` or a quoted number included, rejects the answer. Numbers
+		 * keep their JSON text, as the tools have always received them.
+		 */
+		private fun valueOf(
+			name: String,
+			parameter: DomainToolParameter,
+			value: JsonElement
+		): Any {
+			val primitive = value as? JsonPrimitive
+			val bare = primitive?.takeUnless { it.isString }
+			val accepted: Any? =
+				when (val type = parameter.type) {
+					DomainToolParameterType.String -> primitive?.takeIf { it.isString }?.content
+					is DomainToolParameterType.Enum ->
+						primitive?.takeIf { it.isString && it.content in type.entries }?.content
+					DomainToolParameterType.Boolean -> bare?.booleanOrNull
+					DomainToolParameterType.Integer -> bare?.takeIf { it.longOrNull != null }?.content
+					DomainToolParameterType.Float -> bare?.takeIf { it.doubleOrNull != null }?.content
+					is DomainToolParameterType.List -> null
+				}
+			return accepted
+				?: unparseable("'$name' argument '${parameter.name}' does not match ${JsonPlanSchema.typeOf(parameter.type)}")
 		}
 
 		private fun unparseable(reason: String): Nothing =

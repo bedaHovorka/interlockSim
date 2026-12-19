@@ -126,7 +126,7 @@ class JsonPlanDispatchAgent(
 		if (pendingResults.isEmpty()) "" else (listOf(RESULTS_HEADER) + pendingResults).joinToString("\n", postfix = "\n")
 
 	private fun isEmergency(action: JsonPlanAnswer.Action): Boolean =
-		action.tool.name == CANCEL_ROUTE && action.args[EMERGENCY_PARAM].let { it == true || it == "true" }
+		action.tool.name == CANCEL_ROUTE && action.args[EMERGENCY_PARAM] == true
 
 	/** The call as the outcome lines show it (`CommandOutcomeText.callOf`): the tool and its argument values. */
 	private fun callOf(action: JsonPlanAnswer.Action): String =
@@ -135,7 +135,7 @@ class JsonPlanDispatchAgent(
 				val value = action.args[parameter.name] ?: return@mapNotNull null
 				when {
 					parameter.type != DomainToolParameterType.Boolean -> value.toString()
-					value == true || value == "true" -> parameter.name
+					value == true -> parameter.name
 					else -> null
 				}
 			}.joinToString(", ", prefix = "${action.tool.name}(", postfix = ")")
