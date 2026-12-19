@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.DispatcherRunLifecycle
 import cz.vutbr.fit.interlockSim.DispatcherRunSummaries
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
@@ -21,7 +22,6 @@ import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricGroup
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
@@ -64,11 +64,6 @@ internal class SimulationRunWiring(
 	// Held so the STOPPED transition can detach the sink and stop the sim thread from
 	// pushing applied decisions into a stale panel.
 	private var wiredDecisionHub: DispatchDecisionListenerHub? = null
-
-	// SEMI_AUTO approval gateway wired to the active context's Koin scope (Issue #806, SP2b.6 follow-up).
-	// Held so the STOPPED transition can detach the approver and prevent the sim thread from
-	// calling a stale dialog after the GUI is torn down.
-	private var wiredSemiAutoGateway: SemiAutoApprovalGateway? = null
 
 	// MeasuringPlanAdapter wired to the active context's Koin scope, captured at RUNNING time.
 	// Only the shuntingLoopAI example registers one; every other example leaves this null.
@@ -175,8 +170,7 @@ internal class SimulationRunWiring(
 		wiredDecisionHub = null
 		// Detach the SEMI_AUTO approver so the sim thread cannot call a stale
 		// dialog after the GUI is torn down (Issue #806, SP2b.6 follow-up).
-		wiredSemiAutoGateway?.setApprover(null)
-		wiredSemiAutoGateway = null
+		// Issue #1619: the rows of the stopped run stay readable until the next run binds its own holder.
 		dispatcherControlPanel.modeState = null
 		dispatcherControlPanel.clearRationale()
 		// Issue #1624: the dock line keeps the run's last values; nothing refreshes it until the next run.
@@ -337,8 +331,7 @@ internal class SimulationRunWiring(
 			if (modeState != null) {
 				dispatcherControlPanel.modeState = modeState
 				// The operator's combo-box selection propagates to the shared DispatcherModeState override.
-				// In SEMI_AUTO mode, the SemiAutoApprovalGateway (wired below) will prompt the
-				// operator to approve or dismiss each decision (Issue #806, SP2b.6 follow-up).
+				// In SEMI_AUTO mode each decision waits as a non-modal row in the dock (Issue #1619, wired below).
 				dispatcherControlPanel.onModeChanged = { mode -> modeState.setOverride(mode) }
 				// The "Why this route?" button shows the last decision's rationale in a modal dialog.
 				dispatcherControlPanel.onRationale = { rationale ->
@@ -362,22 +355,11 @@ internal class SimulationRunWiring(
 				} else {
 					logger.debug { "DispatchDecisionListenerHub not available in context scope; rationale button will have no feed" }
 				}
-				// SP2b.6 follow-up (Issue #806): install a blocking SemiAutoApprovalDialog
-				// as the SEMI_AUTO approver. The gateway bridges the sim-thread call to this
-				// EDT-side dialog via SwingUtilities.invokeAndWait inside SemiAutoApprovalDialog.promptOnEdt.
-				// On stop, the STOPPED transition calls setApprover(null) to detach.
-				val semiAutoGateway = context.scope.getOrNull<SemiAutoApprovalGateway>()
-				if (semiAutoGateway != null) {
-					semiAutoGateway.setApprover { decision ->
-						// Called on the sim thread; invokeAndWait hands off to EDT to show modal dialog.
-						SemiAutoApprovalDialog.promptOnEdt(dialogOwner, decision)
-					}
-					wiredSemiAutoGateway = semiAutoGateway
-				} else {
-					logger.debug {
-						"SemiAutoApprovalGateway not available in context scope; SEMI_AUTO mode will drop decisions with warning"
-					}
+				// Issue #1619: the SEMI_AUTO rows, non-modal; a stale row adds one Warnings entry.
+				dispatcherControlPanel.semiAutoRows.onStaleRow = { view ->
+					runEndDisplay?.staleRow(view, runner.pacedSimulationTime())
 				}
+				dispatcherControlPanel.semiAutoRows.bind(context.scope.getOrNull<SemiAutoRowHolder>())
 			} else {
 				logger.debug { "DispatcherModeState not available in context scope; dispatcher control panel remains disabled" }
 			}

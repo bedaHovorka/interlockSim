@@ -159,7 +159,7 @@ class LowLevelDrain(
 			for (command in batch.commands) {
 				val result =
 					if (stale) {
-						CommitResult.Refused(staleDenial(batch.snapshotTick, drainTick))
+						CommitResult.Refused(staleDenial(batch.snapshotTick, drainTick, stalenessBound))
 					} else {
 						heldReplacement(command, batch.snapshotTick, drainTick, commits)
 							?: brokenChain(command, batch.snapshotTick, drainTick, commits)
@@ -300,22 +300,27 @@ class LowLevelDrain(
 			)
 		)
 
-	private fun staleDenial(
-		snapshotTick: Long,
-		drainTick: Long
-	): Denial.Stale =
-		Denial.Stale(
-			code = DenialCode.STALE_SNAPSHOT,
-			detail =
-				"Planned on the snapshot of tick $snapshotTick, drained at tick $drainTick: older than " +
-					"$stalenessBound control steps",
-			n = snapshotTick,
-			d = drainTick,
-			k = stalenessBound
-		)
-
 	companion object {
 		/** K, the staleness bound in control steps (ADR part 1 §3.1): D − N > K is refused. */
 		const val STALENESS_BOUND_STEPS: Int = 2
+
+		/**
+		 * The `STALE_SNAPSHOT` denial of a command translated at [snapshotTick] (N) and drained at [drainTick] (D),
+		 * D − N above [stalenessBound]; also the refusal of a SEMI_AUTO row of an inline arm (Issue #1619).
+		 */
+		fun staleDenial(
+			snapshotTick: Long,
+			drainTick: Long,
+			stalenessBound: Int = STALENESS_BOUND_STEPS
+		): Denial.Stale =
+			Denial.Stale(
+				code = DenialCode.STALE_SNAPSHOT,
+				detail =
+					"Planned on the snapshot of tick $snapshotTick, drained at tick $drainTick: older than " +
+						"$stalenessBound control steps",
+				n = snapshotTick,
+				d = drainTick,
+				k = stalenessBound
+			)
 	}
 }

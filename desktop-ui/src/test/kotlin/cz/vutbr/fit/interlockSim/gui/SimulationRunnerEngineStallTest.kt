@@ -22,6 +22,10 @@ import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.ExampleRegistry
 import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.StallStartingMainProcess
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.LowLevelBatch
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -34,8 +38,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.gui.SimulationController.SimulationStatus.STOPPED
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -306,7 +308,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `the budget pace follows the speed, and a pause or an open SEMI_AUTO modal is exempt`() {
+	fun `the budget pace follows the speed, a pause is exempt and a waiting SEMI_AUTO row is not`() {
 		val example = ExampleNames.MULTI_TRAIN_LOOP
 		val context =
 			checkNotNull(get<ExampleRegistry>().examples[example])(
@@ -325,10 +327,11 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			assertThat(runner.watchdogPace(), name = "wall seconds per simulated second at 0.5x").isEqualTo(2.0)
 			assertThat(runner.isWallClockExempt(), name = "paused").isTrue()
 			runner.requestResume()
-			assertThat(runner.isWallClockExempt(), name = "running, no modal").isFalse()
-			val gateway = context.scope.get<SemiAutoApprovalGateway>()
-			gateway.setApprover { runner.isWallClockExempt() }
-			assertThat(gateway.approve(DispatchDecision.ApproveTrain("T1")), name = "while the modal is open").isTrue()
+			assertThat(runner.isWallClockExempt(), name = "running").isFalse()
+			// Issue #1619: a waiting SEMI_AUTO row is no exemption; the simulation never waits for the operator.
+			val rows = context.scope.get<SemiAutoRowHolder>()
+			rows.hold(LowLevelBatch(0L, 0L, 0L, listOf(LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))), "admit T1")
+			assertThat(runner.isWallClockExempt(), name = "a row waits").isFalse()
 		} finally {
 			runner.stop()
 			context.close()

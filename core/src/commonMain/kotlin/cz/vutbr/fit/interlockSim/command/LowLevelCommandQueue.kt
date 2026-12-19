@@ -120,6 +120,12 @@ class LowLevelCommandQueue {
 	 */
 	fun pendingBatches(): Int = synchronized(lock) { pending.size }
 
+	/**
+	 * The cycles of the queued batches, read without taking them (Issue #1619, review thread 3): a run end counts a
+	 * cycle with a queued batch and a held SEMI_AUTO row once. Exact on the thread that drains, between two drains.
+	 */
+	fun pendingCycleIds(): Set<Long> = synchronized(lock) { pending.mapTo(LinkedHashSet()) { it.cycleId } }
+
 	/** Publishes the queue's depth as one value; the caller holds the lock. */
 	private fun publishLocked() {
 		publishedDepth.value = QueueDepth.of(commandCount, pending.firstOrNull()?.observedTick ?: QueueDepth.NONE)

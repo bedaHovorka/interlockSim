@@ -95,6 +95,23 @@ class InlineCommandPipeline(
 	}
 
 	/**
+	 * Posts [batch], translated earlier (a SEMI_AUTO row approved by the operator, Issue #1619), and drains it at
+	 * [drainTick] (D); its N stays the tick it was translated at, so D − N above K is refused `STALE_SNAPSHOT`.
+	 * [onCommit] sees each command right after it is carried out.
+	 */
+	fun runTranslated(
+		batch: LowLevelBatch,
+		drainTick: Long,
+		onCommit: (CommandCommit) -> Unit = {}
+	): List<CommandCommit> {
+		queue.post(batch)
+		return drain.drainAt(drainTick) { commit ->
+			commitObserver(commit)
+			onCommit(commit)
+		}
+	}
+
+	/**
 	 * The drain of a control step with no command to translate (Issue #1484): the emergency channel is drained at
 	 * every drain, so an arm calls this at every control step; with no channel, or nothing posted, it does nothing.
 	 */

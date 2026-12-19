@@ -437,7 +437,7 @@ class CleanRunRuleTest {
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT).isEqualTo(SCHEMA_OF_1586)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING).isEqualTo(SCHEMA_OF_1618)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE).isEqualTo(SCHEMA_OF_1625)
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1624)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1619)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -566,6 +566,33 @@ class CleanRunRuleTest {
 		assertThat(CleanRunRule.violations(old)).containsExactly(CleanRunRule.Violation.SCHEMA_BEFORE_CLEAN_RUN_RULE)
 	}
 
+	@Test
+	fun `a run with one operator reject is not clean`() {
+		val recorder = llmRun()
+		recorder.onOperatorRejected(
+			cz.vutbr.fit.interlockSim.dispatcher
+				.OperatorRejection("RequestRoute", "T1", null, ActionAuthor.LLM, null, 0L)
+		)
+		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.operatorRejected).isEqualTo(1L)
+		assertThat(CleanRunRule.violations(snapshot)).containsExactly(CleanRunRule.Violation.OPERATOR_REJECTED)
+	}
+
+	@Test
+	fun `operatorRejected is required from schema 52 on, so a schema-51 file without it is still judged`() {
+		val current = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
+		assertThat(current.operatorRejected).isEqualTo(0L)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED).isEqualTo(SCHEMA_OF_1619)
+
+		val older = current.copy(schemaVersion = SCHEMA_OF_1619 - 1, operatorRejected = null)
+		assertThat(CleanRunRule.isClean(older), name = "schema 51 without the key").isTrue()
+
+		val incomplete = current.copy(operatorRejected = null)
+		assertThat(CleanRunRule.violations(incomplete), name = "schema 52 without the key")
+			.containsExactly(CleanRunRule.Violation.INCOMPLETE_COUNTERS)
+	}
+
 	/**
 	 * [current] as a schema-16 writer wrote it: schema 16, none of the #1476 keys, and the six authors that
 	 * vocabulary had.
@@ -591,6 +618,9 @@ class CleanRunRuleTest {
 		const val SCHEMA_BEFORE_1413 = 40
 		const val SCHEMA_OF_1413 = 41
 		const val SCHEMA_OF_1635 = 42
+
+		/** Issue #1619: operatorRejected (provisional; the join renumbers). */
+		const val SCHEMA_OF_1619 = 52
 
 		/** Issue #1585: the end cause of the dispatcher failure bound. */
 		const val SCHEMA_OF_1585 = 43

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.di
 
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
@@ -58,7 +59,6 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
-import cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.onClose
 import org.koin.core.module.dsl.withOptions
@@ -344,13 +344,10 @@ val dispatcherAgentModule: Module =
 			// leave the sink null (no-op). One per context so concurrent sims never cross-wire.
 			scoped<DispatchDecisionListenerHub> { DispatchDecisionListenerHub() }
 
-			// SemiAutoApprovalGateway — mutable holder that bridges the sim-thread
-			// DispatchDecisionApplier (which calls gateway.approve synchronously) to the GUI
-			// SemiAutoApprovalDialog (wired by Frame.wireDispatcherControlPanel on sim start).
-			// Headless/console runs leave the approver null, so approve() returns false and every
-			// actuating SEMI_AUTO decision is dropped (logged as a warning). One per context so
-			// concurrent simulations never share the same modal dialog.
-			scoped<SemiAutoApprovalGateway> { SemiAutoApprovalGateway() }
+			// SemiAutoRowHolder (Issue #1619) — the SEMI_AUTO rows: the routing thread and the inline applier hold a
+			// translated row there, the GUI DispatcherControlPanel approves or rejects it on the EDT, and the drain takes
+			// it at the next control step. Nothing waits for the operator. One per context, never single.
+			scoped<SemiAutoRowHolder> { SemiAutoRowHolder() }
 
 			// Late-bound pacing controller for the agent-driver loop. Wiring layers (e.g.
 			// :desktop-ui's ExampleRegistry.wireDispatcherAgent) hand this to AgentLoopDriver at
