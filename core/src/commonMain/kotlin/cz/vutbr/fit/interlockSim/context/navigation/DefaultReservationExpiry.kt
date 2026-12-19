@@ -81,6 +81,9 @@ import kotlin.math.round
  *   its latest hold). [ExpiryClockReading.NONE] changes nothing
  * @param actObservers The context's expiry act observer slot (Issue #1622): its observer, when one is installed, sees
  *   each counted act right after its counter; an empty slot costs one read per act and nothing else
+ * @param completeDeferredCancels runs first in every [expireStale] call with its `exceptTrainId`: the completion of
+ *   the dispatcher cancels approach locking deferred (`DeferredCancelTable.complete`, Issue #1664). It counts
+ *   nothing here
  * @since Issue #1174
  */
 internal class DefaultReservationExpiry(
@@ -89,7 +92,8 @@ internal class DefaultReservationExpiry(
 	private val ttlSimSeconds: Double,
 	private val expiryRelease: (String) -> PathRelease,
 	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE,
-	private val actObservers: ExpiryActObservers = ExpiryActObservers()
+	private val actObservers: ExpiryActObservers = ExpiryActObservers(),
+	private val completeDeferredCancels: (String?) -> Unit = {}
 ) {
 	companion object {
 		/** Rounding factor of the logged expiry age (one decimal). */
@@ -161,6 +165,9 @@ internal class DefaultReservationExpiry(
 	 * expires the holding. The exempt train's phase-2 snapshot is neither judged nor taken.
 	 */
 	internal fun expireStale(exceptTrainId: String?): Int {
+		// Issue #1664: the dispatcher's deferred cancels complete first, so one whose window ends on the tick the TTL
+		// falls on frees its route before C1 would count it. The requester of this call is skipped.
+		completeDeferredCancels(exceptTrainId)
 		val stale = staleHoldings(exceptTrainId)
 		val stalled = stallTracker.stalled(exceptTrainId)
 		if (stale.isEmpty() &&

@@ -161,6 +161,12 @@ internal class RouteReleaser(
 	}
 
 	/**
+	 * The ids of the chain [releaseRouteChain] would take for route [id] ([chainOf]); empty when [id] is no live
+	 * route. Pure read (reroute exemption of Issue #1664).
+	 */
+	fun chainIdsOf(id: Long): List<Long> = registry.heldRoute(id)?.let { route -> chainOf(route).map { it.id } }.orEmpty()
+
+	/**
 	 * [route], then every later route of the same train that starts where the previous one ends, repeated
 	 * (ruling R3.1 step 2). Later = granted after (the previous route id <) on top of the endpoint
 	 * adjacency: ids rise in grant order among live routes, so every legitimate chain -- production
@@ -418,6 +424,13 @@ internal class RouteReleaser(
 	) {
 		if (logged.add(trainId)) logger.info(message) else logger.debug(message)
 	}
+
+	/**
+	 * Whether [block]'s booking window ([approachLockDeferredUntil]) is still open now, by the same `>=` rule as
+	 * [keptBlocks]: a release now would keep it. Read-only (Issue #1664, the deferred-cancel table's early check).
+	 */
+	fun inBookingWindow(block: DynamicTrackBlock): Boolean =
+		approachLockDeferredUntil[block]?.let { it >= currentSimulationTime() } == true
 
 	/** Forgets [trainId]'s logged refusal and deferral lines (Issue #1242). */
 	private fun forgetUntrimmable(trainId: String) {

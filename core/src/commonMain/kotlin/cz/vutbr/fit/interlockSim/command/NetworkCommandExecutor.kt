@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.ports.NO_HOLD_TO_RELEASE
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.ReleasedRouteState
 import cz.vutbr.fit.interlockSim.ports.RouteRecheck
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
@@ -31,13 +32,17 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * | `SetRoute`, no precondition (the inline `ReservePath`) | [NetworkActuatorPort.requestRoute], three arguments, as today |
  * | `SetRoute` with a precondition (V2) | the four-argument [NetworkActuatorPort.requestRoute] with a [RouteRecheck] at D (#1465) |
  * | `RequestTrainRoute` (V1) | [NetworkActuatorPort.requestRoute], three arguments, as today |
- * | `ReleaseTrainRoutes` (V1) | [NetworkActuatorPort.releaseRouteDetailed] |
- * | `ReleaseRoute` | [NetworkActuatorPort.releaseRouteById]; a route that went or was entered between N and D is `PRECONDITION_CHANGED` |
+ * | `ReleaseTrainRoutes` (V1) | [NetworkActuatorPort.releaseRouteDetailed]; a deferral is registered ([NetworkActuatorPort.registerDeferredTrainCancel]) |
+ * | `ReleaseRoute` | [NetworkActuatorPort.releaseRouteById]; a route that went or was entered between N and D is `PRECONDITION_CHANGED`; a deferral is registered ([NetworkActuatorPort.registerDeferredRouteCancel]) |
  * | `AdmitTrain` | [admitTrain] |
  * | `Hold` | [TrainLifecyclePort.hold] with its release (#1483) |
  * | `ReleaseHold` | [TrainLifecyclePort.releaseHold] (#1483) |
  * | `RenewRoute` | [NetworkActuatorPort.renewRouteById] (#1589); a route that died between N and D is `PRECONDITION_CHANGED` |
  * | `SetSwitch` | refused `CONFLICT` when [switchConditions] reads it locked, occupied or flank-protected; else [NetworkActuatorPort.setSwitchPosition]. Without a reader it is refused `CONFLICT`: a move that cannot be checked against the ADR's conditions is not made |
+ *
+ * **Deferred cancels (Issue #1664).** A cancel approach locking deferred (blocks kept, not a refusal) is registered with
+ * the command's author, here and nowhere else, and the kernel completes it by itself once the booking window has ended
+ * and no train is in approach (the time release, *časové rušení závěru*). The emergency cancel (E2) registers too.
  *
  * A restricting command in the routing queue is refused: it travels on the emergency channel ([executeEmergency], #1484). Without a
  * [trainLifecyclePort] a `Hold` is [CommitResult.NoTrainLifecyclePort] and a `ReleaseHold` is refused `NO_ROUTE_HELD`:
@@ -101,8 +106,12 @@ class NetworkCommandExecutor(
 				routeFrom(command.fromName) {
 					actuator.requestRoute(command.train, command.fromName, command.toName)
 				}
-			is LowLevelCommand.ReleaseTrainRoutes -> CommitResult.RouteReleased(actuator.releaseRouteDetailed(command.train))
-			is LowLevelCommand.ReleaseRoute -> releaseById(command.routeId, snapshotTick, drainTick)
+			is LowLevelCommand.ReleaseTrainRoutes -> {
+				val release = actuator.releaseRouteDetailed(command.train)
+				if (release.isDeferral()) actuator.registerDeferredTrainCancel(command.train, command.author)
+				CommitResult.RouteReleased(release)
+			}
+			is LowLevelCommand.ReleaseRoute -> releaseById(command, snapshotTick, drainTick)
 			is LowLevelCommand.AdmitTrain -> {
 				admitTrain(command.train)
 				CommitResult.Admitted
@@ -172,6 +181,7 @@ class NetworkCommandExecutor(
 			// STOP written before it would erase that evidence and free a block under a committed train. So the
 			// release runs first, and the start signal is then latched at STOP, also when the release is refused.
 			val release = actuator.releaseRouteById(routeId)
+			if (release.isDeferral()) actuator.registerDeferredRouteCancel(routeId, command.author)
 			val start = route.startName
 			if (start != null && world.emergencyStop(start, train)) {
 				world.announce(train, start, command.author, "emergency cancel of route $routeId")
@@ -212,14 +222,18 @@ class NetworkCommandExecutor(
 	}
 
 	private fun releaseById(
-		routeId: String,
+		command: LowLevelCommand.ReleaseRoute,
 		snapshotTick: Long,
 		drainTick: Long
 	): CommitResult {
+		val routeId = command.routeId
 		val release = actuator.releaseRouteById(routeId)
 		val change =
 			when (release.routeState) {
-				ReleasedRouteState.LIVE -> return CommitResult.RouteReleased(release)
+				ReleasedRouteState.LIVE -> {
+					if (release.isDeferral()) actuator.registerDeferredRouteCancel(routeId, command.author)
+					return CommitResult.RouteReleased(release)
+				}
 				ReleasedRouteState.UNKNOWN -> "is no longer live"
 				ReleasedRouteState.ENTERED -> "has been entered"
 			}
@@ -355,3 +369,9 @@ fun interface SwitchConditionReader {
 	/** The condition of the switch named [switchName] now. */
 	fun conditionOf(switchName: String): SwitchCondition
 }
+
+/**
+ * A release the kernel deferred by approach locking (Issue #1664): blocks kept, and not the refusal of an untrimmable
+ * PathInfo, which a repeat does not help. Only such a release is registered for the kernel to complete.
+ */
+private fun RouteRelease.isDeferral(): Boolean = deferredBlockIds.isNotEmpty() && refused == null

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.ports
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
@@ -281,6 +282,33 @@ interface NetworkActuatorPort {
 	 * the commit. The default knows no route ids.
 	 */
 	fun newestRouteIdOf(train: String): String? = null
+
+	/**
+	 * Register the dispatcher's by-train cancel of [trainName], which [releaseRouteDetailed] just deferred, so the
+	 * kernel completes it by itself once the booking window has ended and no train is in approach (Issue #1664, the
+	 * time release under approach locking). The completion keeps [author] (ADR row C7) and is no counted automatic.
+	 *
+	 * Only `NetworkCommandExecutor` calls it, after a deferred `ReleaseTrainRoutes` (an architecture test pins the
+	 * single caller): the sweeper's and the expiry's deferrals keep their own retries. The default registers
+	 * nothing.
+	 *
+	 * @since Issue #1664
+	 */
+	fun registerDeferredTrainCancel(
+		trainName: String,
+		author: ActionAuthor?
+	) = Unit
+
+	/**
+	 * [registerDeferredTrainCancel] for a cancel by route id ([releaseRouteById]: `ReleaseRoute`, `EmergencyCancel`);
+	 * a malformed or dead id registers nothing. The default registers nothing.
+	 *
+	 * @since Issue #1664
+	 */
+	fun registerDeferredRouteCancel(
+		routeId: String,
+		author: ActionAuthor?
+	) = Unit
 
 	/**
 	 * Command a named rail switch to the given position.
