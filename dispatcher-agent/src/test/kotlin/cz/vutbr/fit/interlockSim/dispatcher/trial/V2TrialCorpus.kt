@@ -109,9 +109,16 @@ object V2TrialCorpus {
 	/**
 	 * Runs the script for [horizon] seconds and returns every cycle in order (the rebuild): the canonical message
 	 * and the tools a legal call exists for ([TrialJudge.legalToolsAt]).
+	 *
+	 * @param waitBoundSeconds the run's lock-step wait bound
+	 * @param script the scripted model of the run ([CorpusScript]; a test may pass another)
+	 * @throws IllegalStateException when the run failed: a rebuild of a failed run is never accepted, whatever cycles
+	 *   it reached
 	 */
 	fun rebuild(
 		horizon: Long = HORIZON_SECONDS,
+		waitBoundSeconds: Long = V2TrialRun.SCRIPTED_WAIT_BOUND_SECONDS,
+		script: (V2TrialRun) -> ModelBackend = ::CorpusScript,
 		track: (
 			cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 		) -> cz.vutbr.fit.interlockSim.context.DefaultSimulationContext = { it }
@@ -119,14 +126,15 @@ object V2TrialCorpus {
 		val cycles = mutableListOf<Cycle>()
 		val names = CanonicalTrainNames()
 		lateinit var run: V2TrialRun
-		val script = lazy { CorpusScript(run) }
+		val model = lazy { script(run) }
 		run =
 			V2TrialRun(
 				horizon,
 				object : ModelBackend {
-					override fun chat(turn: ChatTurn): String = script.value.chat(turn)
+					override fun chat(turn: ChatTurn): String = model.value.chat(turn)
 				},
-				track = track
+				waitBoundSeconds,
+				track
 			)
 		run.onCycle = { tick, message ->
 			val snapshot = run.snapshot()
@@ -138,7 +146,7 @@ object V2TrialCorpus {
 					TrialJudge.legalToolsAt(snapshot, run.routeTable, run.heldTrains())
 				)
 		}
-		run.start()?.let { failure -> check(cycles.isNotEmpty()) { "The scripted run failed: $failure" } }
+		run.start()?.let { throw IllegalStateException("The scripted run failed", it) }
 		return cycles
 	}
 
