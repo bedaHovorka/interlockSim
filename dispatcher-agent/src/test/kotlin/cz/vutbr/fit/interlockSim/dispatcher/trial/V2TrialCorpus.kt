@@ -46,30 +46,21 @@ data class CorpusEntry(
 }
 
 /**
- * Train names come from a process-wide counter, so a second run in one JVM names its trains differently. A message is
- * compared, and a recorded call is stored, with each `Train #n` written as its generation ordinal in the run
- * (`Train #@k`, the k-th train of the run); [real] maps an ordinal back to the run's own name.
+ * Train names come from a process-wide counter, so a second run in one JVM would name its trains differently. A
+ * message is compared, and a recorded call is stored, with each `Train #n` written as its generation ordinal in the
+ * run (`Train #@k`, the k-th train of the run); [real] maps an ordinal back to the run's own name.
+ *
+ * The base is fixed: [V2TrialRun.restartTrainNumbering] names the first train of every run `Train #1` (pinned by
+ * `CanonicalTrainNamesTest`), so the k-th train is `Train #k`. It is never read from the text, which includes the
+ * model's own arguments and tool results: a made-up `Train #0` there would otherwise lower the base and replay every
+ * later valid argument against the wrong train (Issue #1630 review).
  */
 class CanonicalTrainNames {
-	private var base: Int? = null
-
-	/** Notes the trains [text] names; the first train of a run is the lowest number. */
-	fun observe(text: String) {
-		TRAIN.findAll(text).forEach { base = minOf(base ?: Int.MAX_VALUE, it.groupValues[1].toInt()) }
-	}
-
-	/** [text] with every train name as its ordinal. */
-	fun canonical(text: String): String {
-		observe(text)
-		val b = base ?: return text
-		return TRAIN.replace(text) { "Train #@${it.groupValues[1].toInt() - b + 1}" }
-	}
+	/** [text] (a cycle message or the model's text) with every train name as its ordinal. */
+	fun canonical(text: String): String = TRAIN.replace(text) { "Train #@${it.groupValues[1]}" }
 
 	/** [text] with every ordinal (`Train #@k`) as the run's own train name. */
-	fun real(text: String): String {
-		val b = checkNotNull(base) { "No train seen yet" }
-		return ORDINAL.replace(text) { "Train #${it.groupValues[1].toInt() + b - 1}" }
-	}
+	fun real(text: String): String = ORDINAL.replace(text) { "Train #${it.groupValues[1]}" }
 
 	private companion object {
 		val TRAIN = Regex("""Train #(\d+)""")
