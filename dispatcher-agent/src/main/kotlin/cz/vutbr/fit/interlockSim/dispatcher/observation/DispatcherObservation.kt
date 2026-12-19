@@ -483,6 +483,38 @@ sealed interface AppliedOutcome {
 		/** Whether a granted `cancel_route` put its signal to STOP and deferred the release. */
 		val deferred: Boolean = false,
 		override val id: CommandId,
+		override val tickIndex: Long,
+		/**
+		 * What a route release came to (Issue #1630, the `refused` flag of #1258): `null` for a call that released
+		 * no route (a `set_route`, a `renew_route`, an emergency cancel).
+		 */
+		val releaseEnd: ReleaseEnd? = null
+	) : AppliedOutcome
+
+	/**
+	 * What a V2 route release came to (Issue #1630): the three end words of its outcome line, `released`,
+	 * `deferred (signals reset, blocks kept)` and `refused (nothing changed)`. A partial release is deferred.
+	 */
+	enum class ReleaseEnd {
+		/** Every block of the route was freed. */
+		RELEASED,
+
+		/** The signals were reset to STOP and the blocks the train stands on or may still enter were kept. */
+		DEFERRED,
+
+		/** The release was refused (`RELEASE_REFUSED`): nothing changed. */
+		REFUSED
+	}
+
+	/**
+	 * A V2 call the operator rejected in its SEMI_AUTO row (Issue #1630; #1619 ruling F4): not a denial, so it has no
+	 * code and no class. Its line reads "rejected by operator", headed by the call as the model made it. A V1 decision
+	 * the operator rejected publishes no outcome, as before, so the V1 cycle message stays byte-equal.
+	 */
+	data class OperatorRejected(
+		/** The V2 tool call as the model made it: tool name and its own arguments. */
+		val call: String,
+		override val id: CommandId,
 		override val tickIndex: Long
 	) : AppliedOutcome
 }

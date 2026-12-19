@@ -1311,7 +1311,19 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
     tool emits through `SinkHolder.tryEmitCommand`, which shares the per-cycle cap: a `renew_route` counts against
     `maxActionsPerTick`. Each V2 call gets one outcome line (`AppliedOutcome.CommandOutcome`), headed by the call
     with the model's own arguments; a granted `set_route` names its route id, a `cancel_route` in approach reads
-    "signal at STOP, release deferred".
+    "signal at STOP, release deferred" (replaced by the #1630 end words below).
+  - **Amendment 3 (Issue #1630, 2026-12-16): the typed denial as the LLM reads it, V2 only.** The V1 text stays
+    byte-equal.
+    - *Release end words (the `refused` flag of #1258):* a `cancel_route` line ends with `released.`,
+      `deferred (signals reset, blocks kept).` (a partial release is deferred) or, after its refusal body,
+      `refused (nothing changed).` (`AppliedOutcome.ReleaseEnd`). The refused body says the kernel's cut point in V2
+      words and stays within the 35-token body cap, end word included.
+    - *Facing-signal hint (#1402):* a `NO_ROUTE_EXISTS` body reads `no switch-legal route to this target`, and its
+      alternatives (also those of `ROUTE_SEARCH_INCONCLUSIVE`) are labelled `try a facing signal:`.
+    - *Operator reject (#1619 ruling F4):* a V2 call the operator rejected in its SEMI_AUTO row reaches the next
+      cycle message as one line `<call>: rejected by operator.` (`AppliedOutcome.OperatorRejected`), which is not a
+      denial and carries no code; a rejected V1 decision publishes nothing. A row past K reads as the
+      `STALE_SNAPSHOT` line of its call.
   - **Measured result sizes (#1588, `ToolResultSizeTripwireTest`, Praha station, longest names):** a success is 11
     tokens; a refusal reaches 265 tokens and an outcome line 347, because a Praha route key spells its switch
     positions (about 60 tokens each, three as alternatives). The 25- and 35-token targets of the result rules

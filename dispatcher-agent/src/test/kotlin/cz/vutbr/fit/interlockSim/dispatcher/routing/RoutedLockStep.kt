@@ -47,9 +47,12 @@ import kotlin.random.Random
  * sleeps.
  *
  * @param delaySeed the seed of the routing-thread delays, or `null` for none
+ * @param waitBoundSeconds the wait bound; a run with a live model (Issue #1630, the V2 trial runner) needs a cycle
+ *   of a live model to fit in it
  */
 class RoutedLockStep(
-	delaySeed: Long? = null
+	delaySeed: Long? = null,
+	private val waitBoundSeconds: Long = WAIT_BOUND_SECONDS
 ) {
 	private val delays = delaySeed?.let(::Random)
 	private val lock = ReentrantLock()
@@ -139,8 +142,8 @@ class RoutedLockStep(
 		}
 
 	private fun awaitChange() {
-		check(changed.await(WAIT_BOUND_SECONDS, TimeUnit.SECONDS)) {
-			"No dispatcher cycle, routed batch or published tick for $WAIT_BOUND_SECONDS s"
+		check(changed.await(waitBoundSeconds, TimeUnit.SECONDS)) {
+			"No dispatcher cycle, routed batch or published tick for $waitBoundSeconds s"
 		}
 	}
 

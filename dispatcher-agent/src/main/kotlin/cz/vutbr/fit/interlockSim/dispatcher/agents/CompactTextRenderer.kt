@@ -277,6 +277,9 @@ class CompactTextRenderer : ObservationRenderer {
 
 			// Issue #1588: the one line of a V2 tool call, headed by the call as the model made it.
 			is AppliedOutcome.CommandOutcome -> "${outcome.call} : ${CommandOutcomeText.of(outcome)}"
+
+			// Issue #1630: a V2 call the operator rejected in its SEMI_AUTO row; not a denial.
+			is AppliedOutcome.OperatorRejected -> "${outcome.call} : ${CommandOutcomeText.REJECTED_BY_OPERATOR}"
 		}
 
 	// ── Section 8: CURRENT STATE ──────────────────────────────────────────────────────────
