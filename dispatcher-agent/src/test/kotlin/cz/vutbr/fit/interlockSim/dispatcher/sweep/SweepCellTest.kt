@@ -20,7 +20,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.di.ruleBasedRunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
-import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -102,11 +101,11 @@ class SweepCellTest {
 	}
 
 	@Test
-	@DisplayName("a null inferenceTimeoutSeconds records KoogAgentPlanAdapter's own default, not null")
+	@DisplayName("a null inferenceTimeoutSeconds records the legacy no-model value, not null")
 	fun nullInferenceTimeoutRecordsTheAdapterDefault() {
 		val params = ruleBasedCell(inferenceTimeoutSeconds = null).runParameters()
 
-		assertThat(params.inferenceTimeoutSeconds).isEqualTo(KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS)
+		assertThat(params.inferenceTimeoutSeconds).isEqualTo(RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS)
 	}
 
 	@Test

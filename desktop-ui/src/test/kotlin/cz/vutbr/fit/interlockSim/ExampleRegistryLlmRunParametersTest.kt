@@ -18,7 +18,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
-import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepCell
 import org.junit.jupiter.api.DisplayName
@@ -177,11 +176,12 @@ class ExampleRegistryLlmRunParametersTest {
 	}
 
 	@Test
-	@DisplayName("the default profile records KoogAgentPlanAdapter's own default inference timeout")
-	fun defaultInferenceTimeoutMatchesAdapterDefault() {
+	@DisplayName("the default profile records its own inference timeout (30 s)")
+	fun defaultInferenceTimeoutIsTheProfiles() {
 		val params = registry.llmRunParameters(defaultProfile, DispatcherRunConfig())
 
-		assertThat(params.inferenceTimeoutSeconds).isEqualTo(KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS)
+		assertThat(params.inferenceTimeoutSeconds).isEqualTo(defaultProfile.inferenceTimeoutSeconds)
+		assertThat(params.inferenceTimeoutSeconds).isEqualTo(30L)
 	}
 
 	/** What the forked child of [cell] records: its profile from the cell's `-D` flags, its run config's ticks. */

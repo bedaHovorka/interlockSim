@@ -769,10 +769,11 @@ class KoogAgentFactory(
 		// (it forwards name/description/parameters) but asserting first keeps the surface's contract
 		// checked against what the registry actually built (Issue #1588: assertExactly(tools, version)).
 		ToolSurface.assertExactly(tools, surface)
+		val promptBudget = PromptBudget(surface, promptTokenFactor)
 		// Serialize static topology into the system prompt once.
 		val topologyPrompt =
 			when (surface) {
-				ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples)
+				ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples, promptBudget)
 				ToolSurface.V2 ->
 					V2SystemPrompt.topologyText(topology, V2SystemPrompt.stationTrackNames(v2Inputs().routeTable))
 			}
@@ -789,11 +790,25 @@ class KoogAgentFactory(
 		// own journey with REVISED's instruction half.
 		val procedure = buildSystemPrompt(sinkHolder.maxActionsPerTick, promptVariant, stationCapacity)
 		val systemPrompt = "$procedure\n\n$topologyPrompt"
-		val promptBudget = PromptBudget(surface, promptTokenFactor)
+		// Issue #1633: the V1 route lines are their own static part (ROUTES); the closing line of a cut route block
+		// stays in STATION_TOPOLOGY. V2 renders no route block.
+		val routeLines =
+			when (surface) {
+				ToolSurface.V1 ->
+					topology.routes.takeIf { it.isNotEmpty() }?.let { StationTopologySerializer.routeSection(it, promptBudget) }
+				ToolSurface.V2 -> null
+			}
+		val topologyWithoutExamples = topologyPrompt.removeSuffix(workedExamples)
 		val staticParts =
 			mapOf(
 				PromptPart.PROCEDURE to procedure,
-				PromptPart.STATION_TOPOLOGY to topologyPrompt.removeSuffix(workedExamples),
+				PromptPart.STATION_TOPOLOGY to
+					(
+						routeLines?.let {
+							topologyWithoutExamples.removeSuffix(it.lines + it.closing) + it.closing
+						} ?: topologyWithoutExamples
+					),
+				PromptPart.ROUTES to (routeLines?.lines ?: ""),
 				PromptPart.WORKED_EXAMPLES to workedExamples,
 				PromptPart.TOOL_SCHEMAS to ToolSchemaText.of(tools)
 			)
