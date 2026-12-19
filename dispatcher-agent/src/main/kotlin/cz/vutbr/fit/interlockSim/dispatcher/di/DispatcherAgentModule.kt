@@ -12,7 +12,6 @@ package cz.vutbr.fit.interlockSim.dispatcher.di
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoopHolder
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
@@ -135,7 +134,6 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [NetworkActuatorPort] | per [DefaultSimulationContext] | [DefaultNetworkActuatorPort] |
  * | [CommandCorrelationMap] | per [DefaultSimulationContext] | new instance |
  * | [CorrelationCycleCounter] | per [DefaultSimulationContext] | the [DispatcherRuntime]'s |
- * | [ActuatorCommandQueue] | per [DefaultSimulationContext] | new instance |
  * | [AppliedOutcomeChannel] | per [DefaultSimulationContext] | new instance |
  * | [ActionOutcomeAggregator] | per [DefaultSimulationContext] | new instance |
  * | [DispatchLoopSensorPort] | per [DefaultSimulationContext] | [MainProcessDispatchLoopSensorPort] |
@@ -272,14 +270,9 @@ val dispatcherAgentModule: Module =
 			// routing hand-off and KoogAgentFactory's rejection records read it.
 			scoped<CorrelationCycleCounter> { get<DispatcherRuntime>().correlationCycles }
 
-			// ActuatorCommandQueue: one thread-safe handoff queue per simulation context, wired
-			// with the CommandCorrelationMap so every postAll() registers decisions for later
-			// outcome correlation.
-			scoped<ActuatorCommandQueue> { ActuatorCommandQueue(correlationMap = get()) }
-
 			// RoutingHandOff (Issue #1481): the LLM arm's high-level hand-off, one per context. KoogAgentFactory's
 			// actuator tools post to it and AgentLoopDriver hands each cycle over from it to the routing thread, so
-			// no LLM decision reaches the ActuatorCommandQueue. Its tick index is the context's correlation cycle, which
+			// every LLM decision takes the routing thread. Its tick index is the context's correlation cycle, which
 			// KoogAgentPlanAdapter advances before each LLM cycle, as the old path stamped it (Issue #1620).
 			scoped<RoutingHandOff> {
 				val cycles = get<CorrelationCycleCounter>()
@@ -288,9 +281,7 @@ val dispatcherAgentModule: Module =
 
 			// AppliedOutcomeChannel (scoped per context).
 			// Bounded ring buffer that receives outcomes published by DispatchDecisionApplier (sim
-			// thread). Drained from two places: DispatcherObservationProjector on the next
-			// captureOnSimThread call (test-only DispatchTickLoop path, populates
-			// DispatcherObservation.appliedOutcomes) and KoogDispatchAgentImpl.buildUserPrompt on
+			// thread). Drained by KoogDispatchAgentImpl.buildUserPrompt on
 			// the dispatcher-agent-driver thread (the live path — see the KoogAgentFactory binding
 			// below, which wires the SAME instance).
 			scoped<AppliedOutcomeChannel> { AppliedOutcomeChannel() }
@@ -413,10 +404,9 @@ val dispatcherAgentModule: Module =
 					ollamaConfig = get(), // Singleton
 					agentService = get(), // Singleton
 					perceptionPort = get(), // Scoped to this context (live port)
-					commandQueue = get(), // Scoped to this context
 					dispatchLoopSensorPort = get(), // Scoped to this context
 					sinkHolder = get(), // Scoped to this context (shared with KoogAgentPlanAdapter)
-					// Issue #1481: the tools' decisions go to the routing hand-off, never to the ActuatorCommandQueue.
+					// Issue #1481: the tools' decisions go to the routing hand-off.
 					emissionPoster = get<RoutingHandOff>(),
 					// Resolved lazily per rejection, not captured here: ExampleRegistry declares the
 					// correctly-armed recorder AFTER resolving this factory, so an eagerly-captured

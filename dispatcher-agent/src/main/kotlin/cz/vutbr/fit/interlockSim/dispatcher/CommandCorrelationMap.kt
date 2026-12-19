@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Monotonic, opaque identifier issued at queue-post time for every [DispatchDecision]
- * that flows through [ActuatorCommandQueue.postAll].
+ * that is registered here ([register]; a rule-based arm's [DirectDecisionHandOff] posts register them).
  *
  * The value is an ever-increasing [Long] per [CommandCorrelationMap] instance (one per
  * simulation context). Inline so it carries no heap allocation overhead on the
@@ -45,7 +45,7 @@ value class CommandId(
  *
  * ## Threading contract
  *
- * - [register] is called on the **driver thread** from [ActuatorCommandQueue.postAll].
+ * - [register] is called on the **driver thread** from [DirectDecisionHandOff.postAll].
  * - [correlate] is called on the **kDisco simulation thread** from
  *   [DispatchDecisionApplier.onControlStep] before applying each drained decision.
  * - The cycle a registration is stamped with is read from [cycles], the context's correlation-cycle clock, which
@@ -55,7 +55,7 @@ value class CommandId(
  * The underlying [IdentityHashMap] is wrapped in [Collections.synchronizedMap] so
  * driver-thread writes are visible to sim-thread reads even in the absence of a
  * happens-before between the two threads stronger than the `ConcurrentLinkedQueue`
- * visibility guarantee of [ActuatorCommandQueue.postAll]/[ActuatorCommandQueue.drain].
+ * visibility guarantee of [DirectDecisionHandOff.postAll]/[DirectDecisionHandOff.drain].
  *
  * @param cycles the correlation-cycle clock of the context (Issue #1620); a map built alone gets its own
  * @since Issue #840 (SP2c.17 — correlated async outcome channel)
@@ -118,7 +118,7 @@ class CommandCorrelationMap(
 	 * Issues a fresh [CommandId] for each decision in [decisions] and registers the
 	 * pair `(identity → CommandAndTick(id, currentCycleIndex, author, reason))` in the map.
 	 *
-	 * Called on the **driver thread** from [ActuatorCommandQueue.postAll].
+	 * Called on the **driver thread** from [DirectDecisionHandOff.postAll].
 	 *
 	 * [author] is required (Issue #1477); [reason] defaults to `""`.
 	 */

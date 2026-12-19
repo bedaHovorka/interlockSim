@@ -270,6 +270,70 @@ val heavyTest by tasks.registering(Test::class) {
 }
 
 // ===========================================
+// Removed-types tripwire task (Issue #1620; cloned from :core:dtMaxSingleSiteCheck, #1377)
+// ===========================================
+// TickLoopFamilyRemovedTripwireTest scans the src trees of every module; those trees are otherwise no input of
+// :dispatcher-agent:test, so an edit in another module would leave the test UP-TO-DATE. This task runs it alone with
+// those trees as declared inputs. test excludes it and is finalizedBy it; check depends on it.
+
+val removedTypesSkippedDirectories =
+    listOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
+
+val removedTypesCheck by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Run TickLoopFamilyRemovedTripwireTest (Issue #1620) with every module's src trees as inputs"
+
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.TickLoopFamilyRemovedTripwireTest")
+        isFailOnNoMatchingTests = true
+    }
+
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("*/src/**/*.kt")
+                exclude(removedTypesSkippedDirectories.map { "$it/**" })
+            },
+        ).withPropertyName("removedTypesScannedSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // A tripwire's coverage adds nothing to the JaCoCo reports.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+        showStandardStreams = false
+    }
+
+    reports {
+        junitXml.required.set(true)
+        junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/removedTypesCheck"))
+        html.required.set(true)
+        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/removedTypesCheck"))
+    }
+}
+
+tasks.test {
+    filter.excludeTestsMatching("*.TickLoopFamilyRemovedTripwireTest")
+    finalizedBy(removedTypesCheck)
+}
+
+tasks.named("check") {
+    dependsOn(removedTypesCheck)
+}
+
+// ===========================================
 // dispatcherReliabilityReport task (SP2c.23, Issue #846)
 // ===========================================
 //
@@ -357,7 +421,9 @@ tasks.named<JacocoReport>("jacocoTestReport") {
 
 sonarModule {
     coverageReport.set(layout.buildDirectory.file("reports/jacoco/test/jacocoTestReport.xml"))
-    junitReportPaths.set(listOf("build/test-results/test", "build/test-results/integrationTest"))
+    junitReportPaths.set(
+        listOf("build/test-results/test", "build/test-results/integrationTest", "build/test-results/removedTypesCheck"),
+    )
 }
 
 sonar {

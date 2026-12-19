@@ -12,8 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import assertk.assertFailure
 import assertk.assertions.isInstanceOf
 import assertk.assertions.messageContains
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -36,13 +36,12 @@ class KoogAgentWiringCheckTest {
 		poster: DecisionPoster? = RoutingHandOff(),
 		v2Inputs: V2ToolInputs? = inputs
 	): KoogAgentFactory {
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		return KoogAgentFactory(
 			toolRegistry = ToolGroupRegistry(),
 			ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 			agentService = mockk(relaxed = true),
 			perceptionPort = mockk(relaxed = true),
-			commandQueue = queue,
 			dispatchLoopSensorPort = mockk(relaxed = true),
 			sinkHolder = SinkHolder(),
 			emissionPoster = poster ?: queue,

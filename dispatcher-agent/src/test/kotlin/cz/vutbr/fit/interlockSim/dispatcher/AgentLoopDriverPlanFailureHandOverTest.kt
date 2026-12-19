@@ -70,7 +70,7 @@ class AgentLoopDriverPlanFailureHandOverTest {
 		AgentLoopDriver(
 			perceptionPort = mockk(relaxed = true),
 			planner = planner,
-			commandQueue = ActuatorCommandQueue(),
+			commandQueue = DirectDecisionHandOff(),
 			controller = controller,
 			dispatchLoopSensorPort = sensorPort,
 			cycleHandOff = handOff

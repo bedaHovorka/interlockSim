@@ -11,9 +11,9 @@ package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
@@ -90,7 +90,7 @@ class LiftedStackFixture(
 	 *   does; `null` (the default) keeps the pre-existing gates' unattributed queue.
 	 * @param actionOutcomeSink Receives the applier's per-action outcomes (author, phase); `null` by default.
 	 * @param plannerFactory Builds the [DispatcherPlanner] this run drives, given the shared
-	 *   [ActuatorCommandQueue]. Defaults to the [RuleBasedPlanAdapter] both pre-existing gates
+	 *   [DirectDecisionHandOff]. Defaults to the [RuleBasedPlanAdapter] both pre-existing gates
 	 *   use, so their behaviour is unchanged. Issue #814's regression tests substitute scripted
 	 *   planners here to reproduce specific LLM misbehaviours against a real simulation.
 	 */
@@ -99,7 +99,7 @@ class LiftedStackFixture(
 		context: DefaultSimulationContext,
 		correlationMap: CommandCorrelationMap? = null,
 		actionOutcomeSink: ActionOutcomeSink? = null,
-		plannerFactory: (ActuatorCommandQueue) -> DispatcherPlanner = { RuleBasedPlanAdapter(RuleBasedDispatcher()) }
+		plannerFactory: (DirectDecisionHandOff) -> DispatcherPlanner = { RuleBasedPlanAdapter(RuleBasedDispatcher()) }
 	): RunResult {
 		// Wire the full lifted stack — same components as production.
 		val perceptionPort =
@@ -108,7 +108,7 @@ class LiftedStackFixture(
 				activeTrains = loop::getApprovedTrains
 			)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val queue = DirectDecisionHandOff(correlationMap)
 		// Default: the rule-based planner both existing gates use. Issue #814's regression tests
 		// pass a scripted planner instead so they can reproduce specific LLM misbehaviours
 		// deterministically; the queue is handed in because a planner that models the SP2b.9

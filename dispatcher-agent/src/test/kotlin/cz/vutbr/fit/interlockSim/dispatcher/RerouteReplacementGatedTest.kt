@@ -55,7 +55,7 @@ class RerouteReplacementGatedTest {
 
 	private fun applier(): DispatchDecisionApplier =
 		DispatchDecisionApplier(
-			queue = ActuatorCommandQueue(),
+			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
 			onApproveTrain = {},
 			routeTable = routeTable(),

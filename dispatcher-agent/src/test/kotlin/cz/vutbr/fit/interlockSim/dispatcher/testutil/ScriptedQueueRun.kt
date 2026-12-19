@@ -17,8 +17,8 @@ import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
@@ -286,7 +286,7 @@ private fun scriptedRecorder(planner: ScriptedPlanner): DefaultDispatcherRunReco
 
 /**
  * The applier on [loop], reporting to [actionOutcomeSink]; its translator and hold port read [routeTable]. Its own
- * `ActuatorCommandQueue` stays empty: the
+ * `DirectDecisionHandOff` stays empty: the
  * script's commands are handed in through [DispatchDecisionApplier.applyCommands]. Its executor and hold port come
  * from the shared factory [armCommandExecution] (Issue #1582), as every other arm's: the hold port is the loop's
  * hold evaluator and a produced `SetSwitch` is checked against the live switch reading.
@@ -315,7 +315,7 @@ private fun scriptedApplier(
 			idleWatchdogStepArmed = true
 		)
 	return DispatchDecisionApplier(
-		queue = ActuatorCommandQueue(),
+		queue = DirectDecisionHandOff(),
 		networkActuator = actuator,
 		onApproveTrain = loop::approveQueuedTrain,
 		commandExecution = execution,
@@ -380,7 +380,7 @@ internal fun scriptedTickOutcome(commands: List<HighLevelCommand>): TickOutcome 
 /**
  * Fails the run when [commands] hold one command reference more than once ([HighLevelCommand.NoOp]
  * exempt). The rule of #1479 for scripts stays although the commands no longer pass the queue: a script
- * that runs through `ActuatorCommandQueue`, whose [CommandCorrelationMap] keys commands by reference, would
+ * that ran through the old `ActuatorCommandQueue`, whose [CommandCorrelationMap] keyed commands by reference, would
  * lose the author of a repeated reference, so a script returns a new instance for each command. A `NoOp`
  * is never recorded as an action.
  */

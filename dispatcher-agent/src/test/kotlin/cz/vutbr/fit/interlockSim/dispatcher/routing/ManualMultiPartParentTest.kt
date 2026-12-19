@@ -17,7 +17,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.RouteTable
@@ -54,7 +54,7 @@ class ManualMultiPartParentTest {
 
 	private val applier =
 		DispatchDecisionApplier(
-			queue = ActuatorCommandQueue(),
+			queue = DirectDecisionHandOff(),
 			networkActuator = mockk(relaxed = true),
 			onApproveTrain = {},
 			trainLifecyclePort = port,

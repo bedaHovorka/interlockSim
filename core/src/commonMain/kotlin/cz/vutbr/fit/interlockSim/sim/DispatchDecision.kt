@@ -61,7 +61,8 @@ import cz.vutbr.fit.interlockSim.objects.cells.Signal
  * The four tool-driven subtypes ([SetSignalAspect], [SetSwitchPosition], [ReleaseRoute],
  * [RequestRoute]) are added here in SP1.7 (Issue #774) to satisfy the kDisco threading
  * contract: actuator tools running on the agent driver thread marshal their commands through
- * the `:dispatcher-agent` `ActuatorCommandQueue` and have the `:dispatcher-agent`
+ * a `:dispatcher-agent` decision channel (the `ActuatorCommandQueue` until Issue #1620) and have the
+ * `:dispatcher-agent`
  * `DispatchDecisionApplier` apply them on the kDisco simulation thread. (Those two classes live
  * in `:dispatcher-agent`, which depends on `:core`; the references are prose here because `:core`
  * cannot link upward to `:dispatcher-agent` in Dokka.)
@@ -175,7 +176,7 @@ sealed class DispatchDecision {
 	// ── SP1.7 tool-driven actuator subtypes (Issue #774) ─────────────────
 	//
 	// These subtypes allow actuator tools running on the Koog agent driver thread to
-	// marshal their commands through ActuatorCommandQueue and have DispatchDecisionApplier
+	// marshal their commands through a decision channel and have DispatchDecisionApplier
 	// apply them on the kDisco simulation thread — satisfying the threading contract
 	// documented on DomainTool.execute().
 	//

@@ -16,10 +16,10 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -52,7 +52,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * - O ≤ N ≤ D for every recorded command, with seq in drain order; in lock-step every batch is translated on the
  *   tick it observed (N = O) and drained at the next control step (D = N + 1);
- * - nothing takes the old path: the `ActuatorCommandQueue` and its correlation map never see a decision, and
+ * - nothing takes the old path: the arm's direct hand-off and its correlation map never see a decision, and
  *   every action outcome the applier reported belongs to a drained low-level command.
  */
 @Tag("integration-test")
@@ -74,7 +74,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 		val context: DefaultSimulationContext,
 		val loop: ShuntingLoop,
 		val pipeline: RoutedPipeline,
-		val oldQueue: ActuatorCommandQueue,
+		val oldQueue: DirectDecisionHandOff,
 		val correlationMap: CommandCorrelationMap,
 		val outcomes: MutableList<ActionOutcome>,
 		val runtime: DispatcherRuntime = DispatcherRuntime()
@@ -93,7 +93,7 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 				routeTable = RouteTable.EMPTY
 			)
 		val correlationMap = CommandCorrelationMap()
-		val oldQueue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val oldQueue = DirectDecisionHandOff(correlationMap)
 		val run = RoutedRun(context, loop, pipeline, oldQueue, correlationMap, CopyOnWriteArrayList())
 		val signal = DefaultSnapshotSignal()
 		installThreads(run, newApplier(run), newDriver(run, lockStep, signal), lockStep, signal)
@@ -171,10 +171,10 @@ class RoutedShuntingLoopStampsTest : DispatcherKoinTestBase() {
 		).isEmpty()
 	}
 
-	/** The `ActuatorCommandQueue` and its correlation map never saw a decision. */
+	/** The arm's direct hand-off ([oldQueue]) and its correlation map never saw a decision. */
 	private fun assertNothingTookOldPath(
 		correlationMap: CommandCorrelationMap,
-		oldQueue: ActuatorCommandQueue
+		oldQueue: DirectDecisionHandOff
 	) {
 		assertThat(correlationMap.size(), name = "old-path correlations").isEqualTo(0)
 		assertThat(correlationMap.unattributedApplies, name = "old-path drains").isEqualTo(0L)

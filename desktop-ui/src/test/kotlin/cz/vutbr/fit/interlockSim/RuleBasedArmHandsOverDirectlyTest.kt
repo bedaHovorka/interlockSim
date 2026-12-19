@@ -13,11 +13,9 @@ import assertk.assertThat
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
-import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isSameInstanceAs
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
@@ -37,13 +35,15 @@ import org.koin.test.get
 import java.util.concurrent.TimeUnit
 
 /**
- * The rule-based arms of the agent stack leave the `ActuatorCommandQueue` (Issue #1483; ADR part 1 §1): the driver
+ * The rule-based arms of the agent stack hand their decisions over directly (Issue #1483; ADR part 1 §1): the driver
  * hands each cycle's decisions to the simulation thread through a [DirectDecisionHandOff], which the applier
- * drains after the barrier acquire (the lock-stepped console arm) and translates inline. Neither end is the
- * context's [ActuatorCommandQueue], so after the LLM arms (#1481) the only producer left in a run is the
- * `DispatchTickLoop` family (#1440).
+ * drains after the barrier acquire (the lock-stepped console arm) and translates inline; both ends are that one
+ * hand-off.
+ *
+ * Renamed from `RuleBasedArmLeavesActuatorCommandQueueTest` by Issue #1620, which removed the old queue: that no
+ * type of its name comes back is pinned by `TickLoopFamilyRemovedTripwireTest` (`:dispatcher-agent`).
  */
-class RuleBasedArmLeavesActuatorCommandQueueTest : KoinTestBase() {
+class RuleBasedArmHandsOverDirectlyTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
 	private fun build(
@@ -82,16 +82,14 @@ class RuleBasedArmLeavesActuatorCommandQueueTest : KoinTestBase() {
 		]
 	)
 	@Timeout(value = 60, unit = TimeUnit.SECONDS)
-	fun `a rule-based arm hands its decisions over directly and never through the queue`(example: String) {
+	fun `a rule-based arm hands its decisions over directly`(example: String) {
 		val (factoryMethod, exampleName) = example.split(":")
 		val context = build(factoryMethod, exampleName)
-		val queue = context.scope.get<ActuatorCommandQueue>()
 
 		val poster = checkNotNull(context.scope.publishedOrNull<AgentLoopDriver>()).field("commandQueue")
 		val source = wiredApplier(context).field("queue")
 
 		assertThat(poster, name = "driver's poster").isNotNull().isInstanceOf<DirectDecisionHandOff>()
-		assertThat(poster, name = "driver's poster").isNotSameInstanceAs(queue)
 		assertThat(source, name = "applier's source").isSameInstanceAs(poster)
 	}
 

@@ -39,7 +39,7 @@ class AutoDenialOpensNoDialogTest {
 		every { actuator.requestRoute(any(), any(), any()) } returns
 			RouteRequestResult.NoRouteExists(fromEndpointName = "zA", toEndpointName = "InOut-B")
 		val rows = SemiAutoRowHolder()
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,

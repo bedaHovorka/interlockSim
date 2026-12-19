@@ -20,10 +20,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
-import cz.vutbr.fit.interlockSim.dispatcher.agents.FailureReason
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
-import cz.vutbr.fit.interlockSim.dispatcher.agents.RunOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
@@ -525,29 +523,12 @@ class MeasuringPlanAdapterTest {
 		}
 
 		@Test
-		@DisplayName("logFinalSummary with Failed(LLM_ABANDONED) emits prominent WARN banner (SP2c.8 #831)")
-		fun `logFinalSummary with Failed outcome emits WARN banner with tick number`() {
+		@DisplayName("logFinalSummary emits no WARN failure banner (the banner left with #1620)")
+		fun `logFinalSummary emits no WARN failure banner`() {
 			val agent = mockk<KoogDispatchAgent>()
 			val adapter = measuring(agent)
 
-			adapter.logFinalSummary(
-				runOutcome = RunOutcome.Failed(FailureReason.LLM_ABANDONED),
-				failedAtTick = 42L
-			)
-
-			val banners = failureBannerEvents()
-			assertThat(banners).isNotEmpty()
-			assertThat(banners.first().formattedMessage).contains("FAILED (LLM_ABANDONED)")
-			assertThat(banners.first().formattedMessage).contains("at tick 42")
-		}
-
-		@Test
-		@DisplayName("logFinalSummary with Running outcome does NOT emit WARN banner")
-		fun `logFinalSummary with Running outcome emits no WARN failure banner`() {
-			val agent = mockk<KoogDispatchAgent>()
-			val adapter = measuring(agent)
-
-			adapter.logFinalSummary(runOutcome = RunOutcome.Running)
+			adapter.logFinalSummary()
 
 			assertThat(failureBannerEvents()).isEqualTo(emptyList<ILoggingEvent>())
 		}

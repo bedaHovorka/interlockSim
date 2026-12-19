@@ -21,7 +21,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
@@ -51,7 +51,7 @@ class RoutedStampTruthTest {
 		maxConcurrentTrains: Int = 1,
 		modeState: DispatcherModeState? = null
 	) = DispatchDecisionApplier(
-		queue = ActuatorCommandQueue(),
+		queue = DirectDecisionHandOff(),
 		networkActuator = actuator,
 		onApproveTrain = onApproveTrain,
 		activeTrainCountProvider = activeTrains,

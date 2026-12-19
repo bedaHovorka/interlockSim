@@ -44,18 +44,22 @@ import org.junit.jupiter.api.Test
  *
  * ## What this test enforces
  *
- * 1. **Dispatcher-agent non-conflict classes** (`DispatchDecisionApplier`, `AgentLoopDriver`,
- *    `ActuatorCommandQueue`) hold **no direct field** of type `ConflictResolver`
+ * 1. **Dispatcher-agent non-conflict classes** (`DispatchDecisionApplier`, `AgentLoopDriver`) hold **no direct
+ *    field** of type `ConflictResolver`
  *    (no direct field ownership). The reflection check below
  *    inspects `Class.declaredFields` field-type names only — reachability via DI/Koin scope,
  *    constructor parameters, or call chains is **not** asserted here.
  *
  * 2. **Goal 9 conflict classes** ([DefaultConflictResolver]) hold **no field** of
- *    actuator types (`ActuatorCommandQueue`, `NetworkActuatorPort`, `DispatchLoopActuatorPort`)
- *    — prevents the conflict-resolution engine from ever enacting decisions.
+ *    actuator types: today's commit-point types (`LowLevelCommandQueue`, the one commit point of a run, and the
+ *    hand-offs into it, `RoutingHandOff` and `DirectDecisionHandOff`) and the ports (`NetworkActuatorPort`,
+ *    `DispatchLoopActuatorPort`) — prevents the conflict-resolution engine from ever enacting decisions. Until
+ *    Issue #1620 the list named the old `ActuatorCommandQueue`, removed there.
  *
  * 3. **[ConflictHintLatch]** holds **no field** of any actuator type — it is a pure
  *    perception-path accumulator.
+ *
+ * Issue #1620 dropped the old queue from check 1 together with the class.
  *
  * Tests use reflection on `declaredFields`, mirroring the style in
  * [ActionValidatorPurityTest].
@@ -66,8 +70,11 @@ import org.junit.jupiter.api.Test
 class Goal9C7ArchitectureTest {
 	// ── Forbidden actuator type names (simple class name suffixes) ─────────────
 
+	private val commitPointTypeNames =
+		listOf("LowLevelCommandQueue", "RoutingHandOff", "DirectDecisionHandOff")
+
 	private val actuatorTypeNames =
-		listOf("ActuatorCommandQueue", "NetworkActuatorPort", "DispatchLoopActuatorPort")
+		commitPointTypeNames + listOf("NetworkActuatorPort", "DispatchLoopActuatorPort")
 
 	// ── Helper ──────────────────────────────────────────────────────────────────
 
@@ -108,27 +115,15 @@ class Goal9C7ArchitectureTest {
 		}
 	}
 
-	// ── 3. ActuatorCommandQueue: no conflict orchestrator fields ─────────────
-
-	@Nested
-	@DisplayName("ActuatorCommandQueue: no ConflictResolver fields")
-	inner class ActuatorCommandQueueConflictIsolation {
-		@Test
-		@DisplayName("ActuatorCommandQueue holds no ConflictResolver field")
-		fun actuatorCommandQueueHoldsNoConflictResolverField() {
-			assertNoForbiddenFields(ActuatorCommandQueue::class.java, listOf("ConflictResolver"))
-		}
-	}
-
 	// ── 4. DefaultConflictResolver: no actuator fields ───────────────────────
 
 	@Nested
-	@DisplayName("DefaultConflictResolver: no ActuatorCommandQueue or NetworkActuatorPort fields")
+	@DisplayName("DefaultConflictResolver: no commit-point or NetworkActuatorPort fields")
 	inner class DefaultConflictResolverActuatorIsolation {
 		@Test
-		@DisplayName("DefaultConflictResolver holds no ActuatorCommandQueue field")
-		fun defaultConflictResolverHoldsNoActuatorCommandQueueField() {
-			assertNoForbiddenFields(DefaultConflictResolver::class.java, listOf("ActuatorCommandQueue"))
+		@DisplayName("DefaultConflictResolver holds no field of a commit-point type")
+		fun defaultConflictResolverHoldsNoCommitPointField() {
+			assertNoForbiddenFields(DefaultConflictResolver::class.java, commitPointTypeNames)
 		}
 
 		@Test

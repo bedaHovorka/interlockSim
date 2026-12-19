@@ -31,7 +31,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  *
  * @param routeTable the #1471 route table the translator reads; only V2 commands read it
  * @param executor carries out each drained command against live state
- * @param queue the low-level queue; the arm's own, never shared with `ActuatorCommandQueue` (ADR part 1 §1)
+ * @param queue the low-level queue; the arm's own, never shared with another arm (ADR part 1 §1)
  * @param commitObserver sees every commit (the stamps of ADR part 1 §2); tests pin O = N = D with it
  * @param emergency the arm's emergency channel (Issue #1484): a restricting command the translator gives is posted
  *   to its queue and carried out by the same drain, first (P = D on an inline arm). Without a channel such a

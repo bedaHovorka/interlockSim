@@ -140,7 +140,7 @@ class DelegatingSimulationController : SimulationController {
 	 * NOT forwarded to protect the simulation thread's exclusive ownership of step requests —
 	 * a resume is **safe to forward**: it only clears the pause flag and wakes any parked
 	 * simulation thread; it does not consume any step-event or step-time credit. Forwarding is
-	 * therefore correct and necessary: without it, a [cz.vutbr.fit.interlockSim.dispatcher.agents.TickBudget]-shaped
+	 * therefore correct and necessary: without it, a `TickBudget`-shaped
 	 * consumer that holds only a [cz.vutbr.fit.interlockSim.context.SimulationController] reference
 	 * would have no way to release a pause it took, causing the simulation to park indefinitely.
 	 *

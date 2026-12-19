@@ -59,7 +59,7 @@ class UnattributedDecisionIsNotLlmTest {
 		val outcomes = mutableListOf<ActionOutcome>()
 		// The queue is not wired with the correlation map, so the decision reaches the applier with
 		// no entry: the applier does not know who posted it.
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,

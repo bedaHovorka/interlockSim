@@ -11,10 +11,10 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
@@ -53,15 +53,12 @@ import kotlinx.coroutines.coroutineScope
  * @property perceptionPort Live sensor port for network perception (scoped per context). Passed
  *   through unchanged to the actuator tools so they can pre-validate train ids in-turn; static
  *   topology itself is read from the [DefaultSimulationContext] argument, not through this port.
- * @property commandQueue Command queue for fire-and-forget actuator commands (scoped per
- *   context). Receives converted [cz.vutbr.fit.interlockSim.sim.DispatchDecision]s from
- *   the [sinkHolder] queue-posting wrapper.
  * @property dispatchLoopSensorPort Dispatch-loop sensor port for this context. Retained for
  *   topology reads and future use; dispatch-loop sensor tools (`queued_trains`/`block_inputs`)
  *   are NOT added to the LLM's tool surface.
  * @property sinkHolder Per-context shared [SinkHolder] for the four actuator tools. Holds the
- *   queue-posting wrapper installed here so every actuator tool's `emit` posts its converted
- *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] to [commandQueue]; the same instance is
+ *   posting wrapper installed here so every actuator tool's `emit` posts its converted
+ *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] to [emissionPoster]; the same instance is
  *   read by [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] to detect via
  *   the per-cycle emission counter whether the LLM acted via tools (and therefore the
  *   rule-based fallback must not double-dispatch).
@@ -71,21 +68,22 @@ class KoogAgentFactory(
 	private val ollamaConfig: OllamaExecutorConfig,
 	private val agentService: AgentService,
 	private val perceptionPort: NetworkPerceptionPort,
-	private val commandQueue: ActuatorCommandQueue,
 	private val dispatchLoopSensorPort: DispatchLoopSensorPort,
 	private val sinkHolder: SinkHolder,
 	/**
-	 * Where the queue-posting wrapper puts the actuator tools' decisions (Issue #1481). The LLM arm passes the
+	 * Where the posting wrapper puts the actuator tools' decisions (Issue #1481). The LLM arm passes the
 	 * high-level hand-off ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]), which collects the
-	 * cycle's emissions and hands them to the routing thread with the cycle's returned batch, so no LLM decision
-	 * reaches [commandQueue]. Defaults to [commandQueue] for factories built outside a run.
+	 * cycle's emissions and hands them to the routing thread with the cycle's returned batch. A factory built
+	 * outside a run gets a [DirectDecisionHandOff] of its own, which nothing drains (Issue #1620: before, the
+	 * context's never-drained command queue); it is no routing hand-off, so [checkWiring] still refuses a V2 factory
+	 * built without one.
 	 */
-	private val emissionPoster: DecisionPoster = commandQueue,
+	private val emissionPoster: DecisionPoster = DirectDecisionHandOff(),
 	/**
 	 * Optional per-run recorder receiving every coded in-turn tool rejection.
 	 *
-	 * The live path rejects arguments at the tool boundary and nowhere else — `ActionValidator`
-	 * is reached only from the test-only `DispatchTickLoop` — so without this the per-run JSON's
+	 * The live path rejects arguments at the tool boundary and nowhere else — the tools' pre-checks
+	 * are the only validator stage of an LLM run — so without this the per-run JSON's
 	 * `rejectionsByCode` would be structurally always empty.
 	 *
 	 * Resolved **lazily, per rejection** rather than captured at construction. `ExampleRegistry`
@@ -609,11 +607,11 @@ class KoogAgentFactory(
 	/**
 	 * Create a Koog dispatch agent for the given simulation context.
 	 *
-	 * Assembles the four-tool actuator surface using a [SinkHolder] backed by a queue-posting
+	 * Assembles the four-tool actuator surface using a [SinkHolder] backed by a posting
 	 * wrapper. The wrapper converts each emitted [DispatchAction] to a
-	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision] via [DispatchTickLoop.toDispatchDecisions]
-	 * and posts it to [commandQueue] (fire-and-forget; applied on the kDisco thread by
-	 * [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]).
+	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posts it to [emissionPoster]
+	 * (fire-and-forget; on the LLM arm the routing hand-off, whose batch the routing thread translates and the
+	 * applier carries out on the kDisco thread).
 	 *
 	 * Model warm-up ([OllamaModelPrewarmer.warmUp]) runs concurrently with the topology/prompt/tool
 	 * assembly below rather than before it: the two are independent (warm-up is network I/O against
@@ -655,9 +653,9 @@ class KoogAgentFactory(
 
 			val assembly = assemble(context)
 
-			// Install the queue-posting wrapper on the per-context SinkHolder. Every DispatchAction
+			// Install the posting wrapper on the per-context SinkHolder. Every DispatchAction
 			// emitted by an actuator tool is converted to a DispatchDecision and posted to
-			// commandQueue (fire-and-forget). The SinkHolder is shared by all four tools and with
+			// emissionPoster (fire-and-forget). The SinkHolder is shared by all four tools and with
 			// KoogAgentPlanAdapter, which reads its per-cycle emission counter.
 			// Issue #1588: a V2 tool's command goes to the hand-off as it is, with author LLM. A V2 factory has a
 			// RoutingHandOff ([checkWiring], called at wiring and again at the start of this function).

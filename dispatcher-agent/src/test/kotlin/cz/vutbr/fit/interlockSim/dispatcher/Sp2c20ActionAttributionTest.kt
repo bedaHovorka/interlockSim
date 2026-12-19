@@ -394,7 +394,7 @@ class Sp2c20ActionAttributionTest {
 					// Deliberately no logging here — this is the correct contract
 				}
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 			val applier =
 				DispatchDecisionApplier(
@@ -427,7 +427,7 @@ class Sp2c20ActionAttributionTest {
 			val outcomes = mutableListOf<ActionOutcome>()
 			val sink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 			val applier =
 				DispatchDecisionApplier(
@@ -448,7 +448,7 @@ class Sp2c20ActionAttributionTest {
 		@DisplayName("ActionOutcomeSink is not called when null (backward-compat: no-op when not wired)")
 		fun nullSinkIsNoOp() {
 			// No assertion needed — just verify no NPE is thrown when sink is null (default)
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -474,7 +474,7 @@ class Sp2c20ActionAttributionTest {
 			// The queue is NOT wired with correlationMap, so postAll below never registers this
 			// decision — simulating a decision that reaches the applier without a correlation
 			// entry (e.g. posted without going through the registration path).
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -509,7 +509,7 @@ class Sp2c20ActionAttributionTest {
 			val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 			every { networkActuator.requestRoute(any(), any(), any()) } throws
 				IllegalArgumentException("bad request argument")
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,

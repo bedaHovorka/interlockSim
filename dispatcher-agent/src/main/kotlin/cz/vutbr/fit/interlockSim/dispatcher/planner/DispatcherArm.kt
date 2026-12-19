@@ -39,7 +39,7 @@ enum class DispatcherArm(
 	 * still group runs by arm. Nothing constructs it, and the non-production reference loop's
 	 * constrained-JSON occupant is the
 	 * [ConstrainedJsonEmissionStrategy][cz.vutbr.fit.interlockSim.dispatcher.ConstrainedJsonEmissionStrategy]
-	 * *type*, not this enum value — `DispatchTickLoop` has no arm parameter.
+	 * *type*, not this enum value — `DispatchTickLoop` (removed by Issue #1620) had no arm parameter.
 	 */
 	LLM_CONSTRAINED_JSON,
 

@@ -131,8 +131,8 @@ the only enforcement, which is precisely why it must not be weakened.
 
 **Option (b) is rejected on the evidence.** F1 freezes only the emit window. Between ticks
 `DispatchTickLoop` still calls `controller.awaitIfPaused()` and `controller.throttle()`
-(`DispatchTickLoop.kt:284-286`) and still depends on external pacing. F1 does **not** make tick pacing
-intrinsic, so it cannot justify relaxing the guard.
+(at the end of `DispatchTickLoop.runTick`; the loop was removed by #1620) and still depended on
+external pacing. F1 does **not** make tick pacing intrinsic, so it cannot justify relaxing the guard.
 
 ### 5.2 R8 is cheaper to close than #822 assumes
 

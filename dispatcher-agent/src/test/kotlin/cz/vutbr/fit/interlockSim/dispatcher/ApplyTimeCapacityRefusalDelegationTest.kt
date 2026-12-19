@@ -60,7 +60,7 @@ class ApplyTimeCapacityRefusalDelegationTest : DispatcherKoinTestBase() {
 
 		val loop = ShuntingLoop(context, endTime = END_TIME, maxConcurrentTrains = 1).also { context.setMainProcess(it) }
 		val correlationMap = CommandCorrelationMap()
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val queue = DirectDecisionHandOff(correlationMap)
 		val outcomeSink = AppliedOutcomeChannel()
 		val delegatedTrainIds = mutableListOf<String>()
 		val applier =
@@ -147,7 +147,7 @@ class ApplyTimeCapacityRefusalDelegationTest : DispatcherKoinTestBase() {
 	 */
 	private class DispatcherPlaybook(
 		private val context: DefaultSimulationContext,
-		private val queue: ActuatorCommandQueue,
+		private val queue: DirectDecisionHandOff,
 		private val loop: ShuntingLoop
 	) {
 		var firstId: String? = null

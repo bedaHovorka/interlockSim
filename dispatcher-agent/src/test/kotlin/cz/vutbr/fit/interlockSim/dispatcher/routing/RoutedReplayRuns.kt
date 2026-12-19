@@ -17,9 +17,9 @@ import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherQueueGauge
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
@@ -93,7 +93,7 @@ class RoutedReplayRuns(
 					hooks = lockStep.hooks
 				)
 			val capture = CommandStreamCapture(context, pipeline, runningHeader(), endTime.toDouble())
-			val oldQueue = ActuatorCommandQueue()
+			val oldQueue = DirectDecisionHandOff()
 			val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder)
 			val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 			val signal = DefaultSnapshotSignal()
@@ -118,7 +118,7 @@ class RoutedReplayRuns(
 			val table = buildRouteTable(context)
 			val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = table)
 			val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
-			val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, table, capture)
+			val applier = applier(context, loop, DirectDecisionHandOff(), pipeline, table, capture)
 			val feeder = RoutedReplayFeeder(recording, pipeline, table, capture.log::nameOf)
 			queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
 			wireReplaySteps(context, loop, feeder, applier, queueGauge)
@@ -149,7 +149,7 @@ class RoutedReplayRuns(
 	private fun recordingDriver(
 		loop: ShuntingLoop,
 		pipeline: RoutedPipeline,
-		oldQueue: ActuatorCommandQueue,
+		oldQueue: DirectDecisionHandOff,
 		planner: DispatcherPlanner,
 		perception: DefaultNetworkPerceptionPort,
 		signal: DefaultSnapshotSignal,
@@ -255,7 +255,7 @@ class RoutedReplayRuns(
 	private fun applier(
 		context: DefaultSimulationContext,
 		loop: ShuntingLoop,
-		oldQueue: ActuatorCommandQueue,
+		oldQueue: DirectDecisionHandOff,
 		pipeline: RoutedPipeline,
 		routeTable: RouteTable,
 		capture: CommandStreamCapture,

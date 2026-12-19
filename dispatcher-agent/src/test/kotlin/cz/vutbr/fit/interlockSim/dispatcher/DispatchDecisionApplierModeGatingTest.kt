@@ -67,8 +67,8 @@ class DispatchDecisionApplierModeGatingTest {
 		modeState: DispatcherModeState?,
 		semiAutoRows: SemiAutoRowHolder? = null,
 		rejections: MutableList<OperatorRejection> = mutableListOf()
-	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue()
+	): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -220,7 +220,7 @@ class DispatchDecisionApplierModeGatingTest {
 		private val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
 		private val rows = SemiAutoRowHolder()
 
-		private fun postTwo(queue: ActuatorCommandQueue) =
+		private fun postTwo(queue: DirectDecisionHandOff) =
 			queue.postAll(
 				listOf(
 					DispatchDecision.ApproveTrain("T1"),

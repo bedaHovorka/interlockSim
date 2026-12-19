@@ -14,7 +14,7 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.HoldCommandFixture
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -41,7 +41,7 @@ class TranslationRefusalMarkTest {
 		val fixture = RoutedDrainFixture()
 		val applier =
 			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
+				queue = DirectDecisionHandOff(),
 				networkActuator = mockk(relaxed = true),
 				onApproveTrain = {},
 				actionOutcomeSink = { fixture.actionOutcomes += it },
@@ -78,7 +78,7 @@ class TranslationRefusalMarkTest {
 			published.copy(snapshot = published.snapshot.copy(routes = published.snapshot.routes + heldTrainRoute))
 		val applier =
 			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
+				queue = DirectDecisionHandOff(),
 				networkActuator = mockk(relaxed = true),
 				onApproveTrain = {},
 				actionOutcomeSink = { outcomes += it },

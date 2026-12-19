@@ -58,7 +58,7 @@ class V2SetRouteBookkeepingTest {
 
 	private fun applier(snapshot: () -> DispatchLoopSnapshot = { standingSnapshot() }): DispatchDecisionApplier =
 		DispatchDecisionApplier(
-			queue = ActuatorCommandQueue(),
+			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
 			onApproveTrain = {},
 			routeTable = routeTable(),

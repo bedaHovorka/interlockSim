@@ -101,7 +101,7 @@ class AgentLoopDriverSilentCycleTest {
 
 	private fun driver(
 		koogAdapter: KoogAgentPlanAdapter,
-		commandQueue: ActuatorCommandQueue = ActuatorCommandQueue()
+		commandQueue: DirectDecisionHandOff = DirectDecisionHandOff()
 	): AgentLoopDriver =
 		AgentLoopDriver(
 			perceptionPort = perceptionPort,
@@ -129,7 +129,7 @@ class AgentLoopDriverSilentCycleTest {
 			delay(500)
 			emptyList()
 		}
-		val commandQueue = ActuatorCommandQueue()
+		val commandQueue = DirectDecisionHandOff()
 
 		runBlocking { driver(adapter(koogAgent), commandQueue).runCycle() }
 

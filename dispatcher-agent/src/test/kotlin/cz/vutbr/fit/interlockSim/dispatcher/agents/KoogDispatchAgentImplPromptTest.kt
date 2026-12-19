@@ -42,7 +42,7 @@ import org.junit.jupiter.api.Test
  * [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] on the kDisco simulation thread)
  * had exactly one drainer in the whole codebase:
  * [cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector.captureOnSimThread],
- * which production code never calls — only tests do, via the `DispatchTickLoop` path. On the live
+ * which production code never calls — only tests did, via the `DispatchTickLoop` path (removed by #1620). On the live
  * path ([cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver] ->
  * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] -> [KoogDispatchAgentImpl]),
  * apply-time failures (e.g. `ALL_PATHS_BLOCKED`, 173 occurrences across the #847 baseline runs)

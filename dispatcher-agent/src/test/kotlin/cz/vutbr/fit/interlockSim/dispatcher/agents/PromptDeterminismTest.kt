@@ -11,23 +11,20 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.RepeatedTest
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
 /**
- * P8 prompt-determinism golden-file tests for the F1 paused-clock regime (SP2c.10, Issue #833).
+ * P8 prompt-determinism golden-file tests (SP2c.10, Issue #833).
  *
- * ## P8 guarantee (as delivered by F1)
+ * ## P8 guarantee
  *
- * **Prompt determinism is delivered:** with the simulation clock frozen by
- * [PausedClockTickBudget], the emission strategy always receives the same immutable `obs0`
- * snapshot that was captured *before* the pause. No further sim-thread events can alter
- * observable state inside the paused window. Therefore a recorded snapshot sequence always
- * produces a byte-identical prompt sequence.
+ * **Prompt determinism is delivered:** a recorded snapshot sequence always produces a byte-identical prompt
+ * sequence. Issue #1620 removed the F1 paused-clock budget (`PausedClockTickBudget`) with the `DispatchTickLoop`
+ * family, and its two wrapper tests with it: no LLM run uses the paused-clock regime any more, and the
+ * paused-clock ruling's constraints C1-C4 are held by the tests its historical note names.
  *
  * **Decode determinism is NOT delivered** on the production tool-calling path. SP2c.27 (Issue
  * #850) established that Koog 1.1.1's `OllamaClient` is `final` with `internal` DTOs and that
@@ -40,8 +37,6 @@ import java.util.concurrent.TimeUnit
  * - A fixed, pre-recorded [RenderContext] (from [RendererFixtures.tick41Context]) is rendered
  *   repeatedly by [CompactTextRenderer].
  * - Every run produces byte-identical output — this is the prompt that would be sent to the LLM.
- * - The [PausedClockTickBudget] test verifies that the budget wrapper itself does not alter the
- *   captured result (the prompt produced inside the budget equals the one produced outside).
  *
  * @since Issue #833 (SP2c.10 — Goal 10 timing regimes F1+F2)
  */
@@ -75,67 +70,5 @@ class PromptDeterminismTest {
 		val first = renderer.render(ctx0)
 		val second = renderer.render(ctx0)
 		assertThat(second).isEqualTo(first)
-	}
-
-	// ── PausedClockTickBudget wrapper does not alter the captured result ───────
-
-	/**
-	 * Smoke test that the [PausedClockTickBudget] wrapper itself does not mutate the rendered
-	 * prompt: a prompt produced inside [PausedClockTickBudget.withBudget] equals the same prompt
-	 * produced outside it. With the [NoOpController] used here the call is near-tautological
-	 * (`render(ctx) == render(ctx)`), so this test does **not** by itself prove the F1 freeze —
-	 * the real F1 paused-clock evidence lives in `TimingRegimesOllamaTest` (a multi-second live
-	 * Ollama inference genuinely bracketed by pause/resume) and in the desktop-ui timing tests
-	 * (`PausedClockSimTimeInvarianceTest`, `PausedClockResumeOnFailureTest`), which assert sim
-	 * time is unchanged across a real slow emission. This test only guards against the wrapper
-	 * accidentally altering or delaying the observation handed to the emission strategy.
-	 */
-	@Test
-	@DisplayName("P8/F1: PausedClockTickBudget does not alter the prompt captured by the emission")
-	fun pausedBudgetDoesNotAlterPrompt() {
-		val controller = NoOpController()
-		val budget = PausedClockTickBudget(controller)
-
-		val promptOutsideBudget = renderer.render(ctx)
-		val promptInsideBudget = runBlocking { budget.withBudget { renderer.render(ctx) } }
-
-		assertThat(promptInsideBudget).isEqualTo(promptOutsideBudget)
-	}
-
-	/**
-	 * Same context rendered 10× via [PausedClockTickBudget] (simulating 10 replay ticks) always
-	 * yields the same string — the prompt sequence is reproducible for a recorded snapshot
-	 * sequence.
-	 */
-	@RepeatedTest(10)
-	@DisplayName("P8/F1: replaying the same recorded snapshot 10× through PausedClockTickBudget yields identical prompts")
-	fun replayedSnapshotSequenceIsDeterministic() {
-		val controller = NoOpController()
-		val budget = PausedClockTickBudget(controller)
-
-		val reference = runBlocking { budget.withBudget { renderer.render(ctx) } }
-		val replayed = runBlocking { budget.withBudget { renderer.render(ctx) } }
-
-		assertThat(replayed).isEqualTo(reference)
-	}
-
-	// ── NoOp controller used only in this test ────────────────────────────────
-
-	private class NoOpController : cz.vutbr.fit.interlockSim.context.SimulationController {
-		override suspend fun awaitIfPaused() = Unit
-
-		override fun throttle(simDeltaSeconds: Double) = Unit
-
-		override fun isPaused(): Boolean = false
-
-		override fun pollStepEvent(): Boolean = false
-
-		override fun pollStepTime(): Double? = null
-
-		override fun requestPause() = Unit
-
-		override fun requestResume() = Unit
-
-		override fun currentSpeedMultiplier(): Double = 1.0
 	}
 }

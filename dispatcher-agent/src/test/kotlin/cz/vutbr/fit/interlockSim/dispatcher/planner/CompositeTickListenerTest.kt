@@ -15,9 +15,9 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
@@ -123,7 +123,7 @@ class CompositeTickListenerTest {
 			AgentLoopDriver(
 				perceptionPort = perceptionPort,
 				planner = adapter,
-				commandQueue = ActuatorCommandQueue(),
+				commandQueue = DirectDecisionHandOff(),
 				controller = mockk<SimulationController>(relaxed = true),
 				plannerTickSource = adapter
 			)

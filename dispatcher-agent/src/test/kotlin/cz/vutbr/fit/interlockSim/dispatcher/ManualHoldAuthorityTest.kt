@@ -57,7 +57,7 @@ class ManualHoldAuthorityTest {
 	private val mode = DispatcherModeState()
 	private val applier =
 		DispatchDecisionApplier(
-			queue = ActuatorCommandQueue(),
+			queue = DirectDecisionHandOff(),
 			networkActuator = mockk<NetworkActuatorPort>(relaxed = true),
 			onApproveTrain = {},
 			trainLifecyclePort = port,

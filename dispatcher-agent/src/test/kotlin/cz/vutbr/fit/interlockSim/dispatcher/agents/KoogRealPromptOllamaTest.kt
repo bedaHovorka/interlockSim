@@ -12,8 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isNotEmpty
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -379,7 +379,7 @@ class KoogRealPromptOllamaTest : DispatcherKoinTestBase() {
 					ollamaConfig = config,
 					agentService = RecordingAgentService(DefaultAgentService(OllamaSimpleExecutor(config), config), recorder),
 					perceptionPort = perceptionPort,
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = sensorPort,
 					sinkHolder = SinkHolder()
 				)

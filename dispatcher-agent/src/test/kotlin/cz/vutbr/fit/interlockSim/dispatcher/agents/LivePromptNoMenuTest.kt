@@ -13,9 +13,9 @@ import ai.koog.agents.core.agent.AIAgent
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.doesNotContain
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -130,7 +130,7 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 						agentService = agentService,
 						perceptionPort = fakePerceptionPort(),
-						commandQueue = ActuatorCommandQueue(),
+						emissionPoster = DirectDecisionHandOff(),
 						dispatchLoopSensorPort = fakeSensorPort(),
 						sinkHolder = SinkHolder(),
 						promptVariant = variant

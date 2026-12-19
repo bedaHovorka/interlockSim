@@ -60,8 +60,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 
 /**
- * The scripted high-level command source of Issue #1479 fed into today's [ActuatorCommandQueue]
- * through the test adapter [runScriptedThroughQueue], on `shuntingLoop` (`vyhybna.xml`).
+ * The scripted high-level command source of Issue #1479 fed into the applier's translator and the low-level
+ * queue through the test adapter [runScriptedThroughQueue], on `shuntingLoop` (`vyhybna.xml`).
  *
  * The adapter runs inline on the simulation thread (O = N = D, ADR part 1 §3.4 of #1474): it posts
  * the commands of a tick with author `LLM` and drains them through [DispatchDecisionApplier] in the
@@ -69,7 +69,7 @@ import java.nio.file.Path
  *
  * @since Issue #1479 (Goal 9B SP5.6)
  */
-@DisplayName("ScriptedPlanner through ActuatorCommandQueue (Issue #1479)")
+@DisplayName("ScriptedPlanner through the low-level queue (Issue #1479)")
 class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 	private fun run(
 		planner: ScriptedPlanner,

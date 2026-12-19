@@ -248,7 +248,7 @@ private val logger = KotlinLogging.logger {}
  *
  * **Every host of a [RoutedPipeline] must call this, once, before the context's run** (the context ignores
  * listeners registered later). Today the hosts are `ExampleRegistry.routedPipelineOf` (pinned per LLM example by
- * `LlmExamplesLeaveActuatorCommandQueueTest`) and the hand-wired test harnesses. The run is closed on the simulation
+ * `LlmExamplesRouteThroughRoutingThreadTest`) and the hand-wired test harnesses. The run is closed on the simulation
  * side at once, so a control step after the run end drains nothing, however late the driver thread notices it.
  *
  * @since Issue #1481 (Goal 9B SP5.8)

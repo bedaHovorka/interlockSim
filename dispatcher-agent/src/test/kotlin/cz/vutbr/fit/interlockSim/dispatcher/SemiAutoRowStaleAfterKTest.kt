@@ -53,7 +53,7 @@ class SemiAutoRowStaleAfterKTest {
 		val outcomes = mutableListOf<ActionOutcome>()
 		val rejections = mutableListOf<OperatorRejection>()
 		val rows = SemiAutoRowHolder()
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		var tick = N
 		private val applier =
 			DispatchDecisionApplier(

@@ -152,6 +152,13 @@ queue, the translator, the held SEMI_AUTO row, the planning snapshot and the rou
   `barrierSemaphore` acquire (§2, "Inline arms"). The class, and the rename in the actuator list of
   `Goal9C7ArchitectureTest`, go with the `DispatchTickLoop` family in #1440 (Order 7), the queue's last
   producer.
+- *As built (#1620, SP6.6):* the queue and the `DispatchTickLoop` family are removed. The correlation-cycle clock
+  the queue still carried moved first to `CorrelationCycleCounter`, one per context, owned by the
+  `DispatcherRuntime`. The P10 determinism gate moved to the routed pipeline (`RoutedScriptedDeterminismTest`, 10
+  runs; `RoutedScriptedDeterminismHeavyTest`, 1000). A routed arm's driver and applier get `NoDecisionChannel`
+  where the never-posted queue stood. `Goal9C7ArchitectureTest` names the commit-point types of today
+  (`LowLevelCommandQueue`, `RoutingHandOff`, `DirectDecisionHandOff`); `TickLoopFamilyRemovedTripwireTest` keeps
+  the removed types out.
 
 **atomicfu purity result.** The low-level queue does **not** become expect/actual.
 - The worktree was a throwaway on `goal-9B`, created 2026-11-27 and removed after the run. A probe in `:core`
@@ -686,7 +693,8 @@ changes and are not listed here.
   `RouteTable.EMPTY`: no production producer builds the #1471 table yet, and the V1 commands do not read it. The
   run JSON gains `staleRefusalsByAuthor` (schema 21); `AppliedOutcome.Stale` carries the refusal to the next
   observation, with the code and class only. Every LLM example served by `wireDispatcherAgent` has left
-  `ActuatorCommandQueue` (`LlmExamplesLeaveActuatorCommandQueueTest`).
+  `ActuatorCommandQueue` (`LlmExamplesLeaveActuatorCommandQueueTest`, renamed `LlmExamplesRouteThroughRoutingThreadTest`
+  by #1620).
 - **#1482:** the command-stream fields (seq, cycle id, O, N, D), the `emergencyPostedTick` stream field and the
   definition of byte-equal.
   *As built (#1482):*
@@ -745,7 +753,8 @@ changes and are not listed here.
     routed path is refused there.
 - **#1483:** not the removal of `ActuatorCommandQueue` nor the `Goal9C7ArchitectureTest` rename: both go with the
   `DispatchTickLoop` family in #1440 (amended by the #1483 revision of 2026-11-29, see §1). The rule-based arms
-  leave the queue here, through `DirectDecisionHandOff` (`RuleBasedArmLeavesActuatorCommandQueueTest`).
+  leave the queue here, through `DirectDecisionHandOff` (`RuleBasedArmLeavesActuatorCommandQueueTest`, renamed
+  `RuleBasedArmHandsOverDirectlyTest` by #1620).
   *As built:* `TrainLifecyclePort` is `hold(trainId, release): HoldOutcome` and `releaseHold(trainId)`, no
   longer a `fun interface`. The production class is `DefaultTrainLifecyclePort` in `ports`. Every wiring that
   carries out commands builds it on its own actuator, passes it to its executor and installs it as

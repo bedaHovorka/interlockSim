@@ -11,9 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
-import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
@@ -31,8 +29,9 @@ import java.util.concurrent.TimeUnit
  * Validates the three acceptance criteria that require test coverage:
  * 1. [ActionAuthor.TIMEOUT_NOOP] provably originates zero dispatching actions.
  * 2. A run in which the LLM authored every action reports `{LLM: n}` and zero for all others.
- * 3. [ActionAuthor.RULE_BASED] and [ActionAuthor.RULE_FALLBACK] are distinct values; a
- *    rule-based run is **not** marked FAILED by [TerminalFallbackGuard].
+ * 3. [ActionAuthor.RULE_BASED] and [ActionAuthor.RULE_FALLBACK] are distinct values, counted apart. The
+ *    `TerminalFallbackGuard` cases went with the `DispatchTickLoop` family (Issue #1620): the guard had no
+ *    production user, and since #1413 no fallback acts in an LLM run.
  *
  * @since Issue #832 (SP2c.9 — Goal 10 decision attribution + provenance)
  */
@@ -75,7 +74,7 @@ class ActionAttributionTest {
 		@Test
 		@DisplayName("a TIMEOUT_NOOP attributed action always has action NoOp")
 		fun timeoutNoOpActionIsAlwaysNoOp() {
-			// DispatchTickLoop substitutes NoOp with TIMEOUT_NOOP when the budget is exceeded.
+			// The removed reference loop substituted NoOp with TIMEOUT_NOOP when the budget was exceeded (Issue #1620).
 			// Verify the invariant: TIMEOUT_NOOP is always paired with NoOp at the type level.
 			val action = attributed(ActionAuthor.TIMEOUT_NOOP, DispatchAction.NoOp)
 
@@ -158,7 +157,7 @@ class ActionAttributionTest {
 	// ── RULE_BASED ≠ RULE_FALLBACK distinctness ──────────────────────────────
 
 	@Nested
-	@DisplayName("RULE_BASED and RULE_FALLBACK are distinct and have different run outcomes")
+	@DisplayName("RULE_BASED and RULE_FALLBACK are distinct")
 	inner class RuleBasedVsFallbackDistinctness {
 		@Test
 		@DisplayName("RULE_BASED and RULE_FALLBACK are different enum values")
@@ -167,67 +166,15 @@ class ActionAttributionTest {
 		}
 
 		@Test
-		@DisplayName("a RULE_BASED-only run leaves TerminalFallbackGuard in Running")
-		fun ruleBasedRunStaysRunning() {
-			val guard = TerminalFallbackGuard()
+		@DisplayName("a RULE_BASED-only run counts RULE_BASED and no RULE_FALLBACK")
+		fun ruleBasedRunCountsNoFallback() {
 			val store = DispatcherPreferenceStore()
 			val ruleAction = attributed(ActionAuthor.RULE_BASED, DispatchAction.ApproveTrain("T-1"))
 
-			repeat(5) { i ->
-				val r = record(tick = i.toLong() + 1L, actions = listOf(ruleAction))
-				guard.observe(r)
-				store.observe(r)
-			}
+			repeat(5) { i -> store.observe(record(tick = i.toLong() + 1L, actions = listOf(ruleAction))) }
 
-			assertThat(guard.currentOutcome).isEqualTo(RunOutcome.Running)
 			assertThat(store.getAuthorCounts()[ActionAuthor.RULE_BASED] ?: 0L).isEqualTo(5L)
 			assertThat(store.getAuthorCounts()[ActionAuthor.RULE_FALLBACK] ?: 0L).isEqualTo(0L)
-		}
-
-		@Test
-		@DisplayName("a RULE_FALLBACK action alone does NOT engage the guard (post-engagement author, counter model)")
-		fun ruleFallbackAloneDoesNotEngage() {
-			val guard = TerminalFallbackGuard()
-			// First tick: RULE_BASED (healthy)
-			guard.observe(record(tick = 1L, actions = listOf(attributed(ActionAuthor.RULE_BASED))))
-			assertThat(guard.currentOutcome).isEqualTo(RunOutcome.Running)
-
-			// Second tick: RULE_FALLBACK alone — post-engagement author, NOT a trigger.
-			// Engaging on it would make the post-engagement fallback indistinguishable from
-			// the trigger that started it (SP2c.8 counter model).
-			guard.observe(record(tick = 2L, actions = listOf(attributed(ActionAuthor.RULE_FALLBACK))))
-			assertThat(guard.currentOutcome).isEqualTo(RunOutcome.Running)
-			assertThat(guard.engaged).isFalse()
-		}
-
-		@Test
-		@DisplayName(
-			"a SAFETY_NET action engages the guard with SAFETY_NET_ENGAGED (RULE_BASED prior tick does not prevent it)"
-		)
-		fun safetyNetEngagesAfterRuleBased() {
-			val guard = TerminalFallbackGuard()
-			// First tick: RULE_BASED (healthy)
-			guard.observe(record(tick = 1L, actions = listOf(attributed(ActionAuthor.RULE_BASED))))
-			assertThat(guard.currentOutcome).isEqualTo(RunOutcome.Running)
-
-			// Second tick: SAFETY_NET — immediate-engage trigger (SP2c.9)
-			guard.observe(record(tick = 2L, actions = listOf(attributed(ActionAuthor.SAFETY_NET))))
-			assertThat(guard.currentOutcome).isEqualTo(RunOutcome.Failed(FailureReason.SAFETY_NET_ENGAGED))
-			assertThat(guard.engaged).isTrue()
-		}
-
-		@Test
-		@DisplayName("RULE_FALLBACK + SAFETY_NET in the same tick engages with LLM_ABANDONED (RULE_FALLBACK priority)")
-		fun ruleFallbackPriorityOverSafetyNet() {
-			val guard = TerminalFallbackGuard()
-			guard.observe(
-				record(
-					tick = 1L,
-					actions = listOf(attributed(ActionAuthor.SAFETY_NET), attributed(ActionAuthor.RULE_FALLBACK))
-				)
-			)
-			assertThat(guard.currentOutcome).isEqualTo(RunOutcome.Failed(FailureReason.LLM_ABANDONED))
-			assertThat(guard.engaged).isTrue()
 		}
 	}
 

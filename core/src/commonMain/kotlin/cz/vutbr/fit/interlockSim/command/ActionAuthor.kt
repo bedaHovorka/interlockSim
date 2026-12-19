@@ -13,20 +13,18 @@ package cz.vutbr.fit.interlockSim.command
  * Who decided a dispatching action or a command.
  *
  * Distinguishes the originating decision-maker so that the metrics and reporting layer can
- * correctly classify each tick. `TerminalFallbackGuard` (`:dispatcher-agent`) counts [TIMEOUT_NOOP]
- * ticks rather than watching for [RULE_FALLBACK] — `RunOutcome.Failed` is triggered by the LLM being
- * *absent* (timeouts/exceptions), not by the fallback emitting. `RunOutcome` is never marked
- * FAILED for a determinism run that is deliberately rule-based all the way through (the P10
- * gate). `DispatcherPreferenceStore` persists a per-run author-count summary to answer "who
- * decided this?" for any dispatched action.
+ * correctly classify each tick. `DispatcherPreferenceStore` persists a per-run author-count summary to
+ * answer "who decided this?" for any dispatched action. Issue #1620 removed the terminal fallback guard that
+ * judged a run by these authors, with the rest of the Goal 10 reference loop (`DispatchTickLoop`) it ran in;
+ * the values stay, so stored runs keep their meaning.
  *
  * | Value | Meaning |
  * |---|---|
  * | [LLM] | Action produced by the LLM emission strategy during a normal inference cycle. |
  * | [TIMEOUT_NOOP] | Budget deadline expired; the loop substituted a no-op automatically. |
- * | [RULE_BASED] | A `RuleBasedEmissionStrategy` run — rule-based all the way, intentionally so. |
- * | [RULE_FALLBACK] | Post-engagement rule-based action: `TerminalFallbackGuard` has already marked the run FAILED; the rule engine runs to bring the simulation to a terminating state. Does **not** engage the guard on its own. |
- * | [SAFETY_NET] | Forced admission — should be extinct; retained so its reappearance is detectable. Engages `TerminalFallbackGuard` immediately with `FailureReason.SAFETY_NET_ENGAGED`. |
+ * | [RULE_BASED] | A rule-based arm's action — rule-based all the way, intentionally so. |
+ * | [RULE_FALLBACK] | A rule-based fallback action. No fallback acts in an LLM run since #1413; kept so its reappearance is detectable. |
+ * | [SAFETY_NET] | Forced admission — should be extinct; retained so its reappearance is detectable. |
  * | [OPERATOR] | Human operator override (SEMI_AUTO approval, MANUAL commands). |
  * | [EXPIRY] | The kernel's reservation expiry released a route by its clock (rows C1-C3 of #1475). |
  * | [ORPHAN_SWEEP] | The orphan reservation sweeper cancelled a route (rows C4-C6). |
@@ -42,9 +40,8 @@ package cz.vutbr.fit.interlockSim.command
  * lists the set in another order; new values are appended so the ordinals of the stored ones do not move.
  * The run JSON spells authors by [name], so the move of this type to `:core` changed no stored value.
  *
- * **Why [RULE_BASED] ≠ [RULE_FALLBACK]:** conflating them would mark every rule-based
- * determinism run (the P10 gate) as FAILED — exactly the bug the `TerminalFallbackGuard` /
- * `RunOutcome.Failed` combination must avoid.
+ * **Why [RULE_BASED] ≠ [RULE_FALLBACK]:** a rule-based arm acts by design; a fallback acts because the LLM did
+ * not. Conflating them would count every rule-based run as a fallback run.
  *
  * @since Issue #1478 in `:core` (moved from `:dispatcher-agent` `dispatcher.agents`, command-model ADR
  *   part 2 §2.4)
@@ -60,29 +57,20 @@ enum class ActionAuthor {
 	TIMEOUT_NOOP,
 
 	/**
-	 * Action produced by `RuleBasedEmissionStrategy` — rule-based all the way, intentionally so.
-	 * **Not** a fallback; a run where all actions have this author stays `RunOutcome.Running`.
+	 * Action of a rule-based arm — rule-based all the way, intentionally so. **Not** a fallback.
 	 */
 	RULE_BASED,
 
 	/**
-	 * Post-engagement action produced by the fallback emission strategy after
-	 * `TerminalFallbackGuard` has engaged and marked the run `RunOutcome.Failed`.
-	 *
-	 * The run is already failed; the rule engine runs only so the simulation reaches a
-	 * terminating state and artefacts are inspectable. This author is set by constructing a
-	 * `RuleBasedEmissionStrategy` with `overrideAuthor = RULE_FALLBACK`.
-	 * A `RULE_FALLBACK` action observed while the guard is *not* yet engaged does not by
-	 * itself engage the guard — it is a post-engagement author, not a trigger. It only
-	 * influences the engagement reason when [SAFETY_NET] also appears in the same tick
-	 * record (RULE_FALLBACK priority — see `TerminalFallbackGuard`).
+	 * A rule-based fallback action taken because the LLM did not act. No fallback acts in an LLM run since
+	 * Issue #1413, and Issue #1620 removed its last producer (the reference loop's fallback emission strategy);
+	 * the value stays so stored runs keep their meaning and a reappearance is detectable.
 	 */
 	RULE_FALLBACK,
 
 	/**
-	 * Forced admission by a safety-net mechanism. Should be extinct;
-	 * retained as a detectable author so its reappearance sets `RunOutcome.Failed`
-	 * with `FailureReason.SAFETY_NET_ENGAGED` via `TerminalFallbackGuard`.
+	 * Forced admission by a safety-net mechanism. Should be extinct; retained as a detectable author (it breaks
+	 * a clean run, `CleanRunRule`).
 	 */
 	SAFETY_NET,
 

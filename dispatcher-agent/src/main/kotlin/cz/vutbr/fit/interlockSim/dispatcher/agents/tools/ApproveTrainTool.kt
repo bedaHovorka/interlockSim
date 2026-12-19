@@ -29,10 +29,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * ## Threading contract (SP2c.6, Issue #829)
  *
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.ApproveTrain] to the
- * active [sinkHolder] (fire-and-forget). The [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop]
- * collects the emission, validates it through [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator],
- * and posts the validated [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ApproveTrain] to the
- * [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] for the kDisco thread.
+ * active [sinkHolder] (fire-and-forget). The sink the agent factory installs converts the emission to a
+ * [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ApproveTrain] and posts it to the arm's hand-off
+ * ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]), which carries it to the kDisco thread.
  *
  * Approving a train that is already active or that does not exist in the queue is idempotent
  * (silently ignored at the sim thread).
