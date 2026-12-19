@@ -11,12 +11,15 @@ package cz.vutbr.fit.interlockSim.dispatcher.executor
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -51,7 +54,12 @@ import java.time.Duration
  * *other* half of the spike instead: a minimal, independent `/api/chat` POST that builds the
  * request itself and places `seed` inside `options` where Ollama actually looks for it.
  *
- * ## Scope — spike only, not production-wired
+ * ## The JSON-plan mode (Issue #1632)
+ *
+ * [chat] is the production request of the JSON-plan mode (`ToolMode.JSON_PLAN`, `JsonPlanDispatchAgent`): the seeded
+ * path of owner ruling R8. [requestJson] stays the spike's request, used by its own tests.
+ *
+ * ## Scope of the spike (Issue #850)
  *
  * This class deliberately does **not** implement tool-calling, streaming, or the full
  * [ai.koog.prompt.executor.clients.LLMClient] interface — only the constrained-JSON path #850
@@ -101,19 +109,37 @@ object SeededOllamaJsonClient {
 		val messages: List<ChatMessage>,
 		val format: JsonObject? = null,
 		val options: ChatOptions? = null,
-		val stream: Boolean = false
+		val stream: Boolean = false,
+		val think: Boolean? = null
 	)
 
 	@Serializable
 	internal data class ChatResponseMessage(
 		val role: String? = null,
-		val content: String = ""
+		val content: String = "",
+		val thinking: String = ""
 	)
 
 	@Serializable
 	internal data class ChatResponse(
 		val message: ChatResponseMessage? = null,
-		val done: Boolean = false
+		val done: Boolean = false,
+		@SerialName("done_reason") val doneReason: String? = null,
+		@SerialName("eval_count") val evalCount: Int? = null,
+		@SerialName("prompt_eval_count") val promptEvalCount: Int? = null,
+		val error: String? = null
+	)
+
+	/**
+	 * One `/api/chat` reply of [chat] (Issue #1632): the answer text, the thinking text, and the facts the dispatcher
+	 * records per reply (`done_reason`, `eval_count`, `prompt_eval_count`).
+	 */
+	data class Reply(
+		val content: String,
+		val thinking: String,
+		val doneReason: String?,
+		val evalCount: Int?,
+		val promptEvalCount: Int?
 	)
 
 	/**
@@ -173,6 +199,71 @@ object SeededOllamaJsonClient {
 			.orEmpty()
 	}
 
+	/**
+	 * The JSON-plan mode's request (Issue #1632): one non-streaming `/api/chat` call with [jsonSchema] as `format`,
+	 * [seed] inside `options` and the profile's `think` flag ([OllamaExecutorConfig.think]; no key when `null`), never
+	 * with `tools`.
+	 *
+	 * Unlike [requestJson] it is cancellable (the HTTP exchange runs on `sendAsync`, so the dispatcher's cycle deadline
+	 * aborts it instead of waiting for the reply; Issue #1341 for the tool-calling path) and it names its failures the
+	 * way `InferenceFailureClassifier` reads them: an HTTP error status, or an `error` field in an HTTP 200 body, is an
+	 * [IOException] (a transport failure); a body that is no Ollama reply, a message-less one (`{}`,
+	 * `{"message":null}`) included, a [SerializationException]. Neither is the model's answer.
+	 *
+	 * @throws IOException on a refused connection, an HTTP error status or an `error` field
+	 * @throws SerializationException on a body that is no Ollama reply with a message
+	 */
+	suspend fun chat(
+		config: OllamaExecutorConfig,
+		systemPrompt: String?,
+		userPrompt: String,
+		jsonSchema: JsonObject,
+		seed: Long
+	): Reply {
+		val body = buildRequestBody(config, systemPrompt, userPrompt, jsonSchema, seed, config.think)
+		val httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build()
+		val response =
+			try {
+				val request =
+					HttpRequest
+						.newBuilder()
+						.uri(URI.create("${config.ollamaEndpoint}$CHAT_PATH"))
+						.header("Content-Type", "application/json")
+						.POST(HttpRequest.BodyPublishers.ofString(body))
+						.timeout(chatRequestTimeout(config))
+						.build()
+				httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString()).await()
+			} finally {
+				// Not close(): it waits for the exchange, which a cancelled cycle must not do.
+				httpClient.shutdownNow()
+			}
+		if (response.statusCode() != HTTP_OK) {
+			throw IOException("Ollama $CHAT_PATH answered HTTP ${response.statusCode()}: ${response.body()}")
+		}
+		val reply = json.decodeFromString<ChatResponse>(response.body())
+		reply.error?.let { throw IOException("Ollama $CHAT_PATH answered an error with HTTP $HTTP_OK: $it") }
+		// Every field of ChatResponse has a default, so `{}` decodes: a reply without a message is no Ollama reply.
+		val message = reply.message ?: throw SerializationException("Ollama $CHAT_PATH reply has no message")
+		return Reply(
+			content = message.content,
+			thinking = message.thinking,
+			doneReason = reply.doneReason,
+			evalCount = reply.evalCount,
+			promptEvalCount = reply.promptEvalCount
+		)
+	}
+
+	/**
+	 * The HTTP timeout of a [chat] request: the run's inference deadline plus [CHAT_TIMEOUT_MARGIN]. The adapter's cycle
+	 * deadline (the same [OllamaExecutorConfig.inferenceTimeout]) cancels the exchange first, so a slow reply ends as
+	 * the adapter's timeout; an HTTP timeout that fired first would end it as a transport fault instead (an
+	 * `HttpTimeoutException` is an [IOException]). The margin only bounds a caller without a deadline.
+	 */
+	internal fun chatRequestTimeout(config: OllamaExecutorConfig): Duration =
+		config.inferenceTimeout.plus(CHAT_TIMEOUT_MARGIN)
+
+	private val CHAT_TIMEOUT_MARGIN: Duration = Duration.ofSeconds(5)
+
 	/** Exposed for tests; matches the path Koog's own `OllamaClient` targets for `/api/chat`. */
 	const val CHAT_PATH: String = "/api/chat"
 
@@ -188,7 +279,8 @@ object SeededOllamaJsonClient {
 		systemPrompt: String?,
 		userPrompt: String,
 		jsonSchema: JsonObject?,
-		seed: Long
+		seed: Long,
+		think: Boolean? = null
 	): String {
 		val messages =
 			buildList {
@@ -206,7 +298,8 @@ object SeededOllamaJsonClient {
 						numCtx = config.contextWindowTokens,
 						seed = seed
 					),
-				stream = false
+				stream = false,
+				think = think
 			)
 		return json.encodeToString(request)
 	}

@@ -130,6 +130,8 @@ private val logger = KotlinLogging.logger {}
  *   is written and the process exits with code 3 (ruling R1: 10 s).
  *   The five watchdog defaults equal `WatchdogSettings.DEFAULT` of `:core` (pinned by `WatchdogDefaultsParityTest`);
  *   a negative or non-finite value is rejected like any malformed value.
+ * @property samplingSeed The sampling seed a `JSON_PLAN` run sends as `options.seed` (Issue #1632, [PROP_SAMPLING_SEED]);
+ *   `-D` only, no file tier.
  *
  * @since Issue #847 (SP2c.24 — headless N-run sweep driver and parameter grid);
  *   `inferenceTimeoutSeconds` added in Issue #893 iteration 2; `promptVariant` added in Issue #834
@@ -152,7 +154,8 @@ data class DispatcherRunConfig(
 	val watchdogMargin: Double = DEFAULT_WATCHDOG_MARGIN,
 	val watchdogFloorSeconds: Double = DEFAULT_WATCHDOG_FLOOR_SECONDS,
 	val watchdogFloorSecondsPerSimSecond: Double = DEFAULT_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND,
-	val watchdogGraceSeconds: Double = DEFAULT_WATCHDOG_GRACE_SECONDS
+	val watchdogGraceSeconds: Double = DEFAULT_WATCHDOG_GRACE_SECONDS,
+	val samplingSeed: Long = DEFAULT_SAMPLING_SEED
 ) {
 	init {
 		require(tickPeriodMs >= 0) { "tickPeriodMs must be >= 0, was $tickPeriodMs" }
@@ -205,6 +208,16 @@ data class DispatcherRunConfig(
 		const val PROP_WATCHDOG_FLOOR_SECONDS: String = "${PREFIX}watchdogFloorSeconds"
 		const val PROP_WATCHDOG_FLOOR_SECONDS_PER_SIM_SECOND: String = "${PREFIX}watchdogFloorSecondsPerSimSecond"
 		const val PROP_WATCHDOG_GRACE_SECONDS: String = "${PREFIX}watchdogGraceSeconds"
+
+		/**
+		 * The sampling seed of the JSON-plan mode (Issue #1632): sent as `options.seed` on every request of a
+		 * `JSON_PLAN` run and recorded as the run JSON's `params.seed`. A run value, not a model value: the tool-calling
+		 * mode cannot send a seed (pinned Koog), so it ignores this one and records `null`.
+		 */
+		const val PROP_SAMPLING_SEED: String = "${PREFIX}samplingSeed"
+
+		/** The code tier of [samplingSeed] (Issue #1632). */
+		const val DEFAULT_SAMPLING_SEED: Long = 42L
 
 		/**
 		 * No enforced spacing. The snapshot signal already paces the driver at one cycle per
@@ -348,7 +361,9 @@ data class DispatcherRunConfig(
 						fileProperties
 					),
 				watchdogGraceSeconds =
-					nonNegative(PROP_WATCHDOG_GRACE_SECONDS, DEFAULT_WATCHDOG_GRACE_SECONDS, properties, fileProperties)
+					nonNegative(PROP_WATCHDOG_GRACE_SECONDS, DEFAULT_WATCHDOG_GRACE_SECONDS, properties, fileProperties),
+				samplingSeed =
+					parseOrDefault(properties(PROP_SAMPLING_SEED), PROP_SAMPLING_SEED, DEFAULT_SAMPLING_SEED, String::toLongOrNull)
 			)
 
 		/** A non-negative, finite double setting of the precedence chain; anything else falls back to [fallback]. */

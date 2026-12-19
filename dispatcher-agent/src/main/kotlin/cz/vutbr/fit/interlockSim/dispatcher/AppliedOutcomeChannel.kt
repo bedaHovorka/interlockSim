@@ -46,7 +46,7 @@ fun interface AppliedOutcomeFeed {
  * **two different threads**:
  * - [DispatcherObservationProjector.captureOnSimThread] — kDisco simulation thread (the path of the
  *   test-only reference loop removed by Issue #1620; only tests take it now).
- * - [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgentImpl.buildUserPrompt] — the
+ * - [cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageRenderer.render] — the
  *   `dispatcher-agent-driver` thread ([AgentLoopDriver] runs on its own thread/coroutine, never
  *   the kDisco thread), the **live** path this outcome channel is built for.
  *
@@ -89,7 +89,7 @@ class AppliedOutcomeChannel(
 
 	/**
 	 * Called by [DispatcherObservationProjector.captureOnSimThread] (sim thread) or
-	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgentImpl.buildUserPrompt]
+	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageRenderer.render]
 	 * (`dispatcher-agent-driver` thread) — see class KDoc "Threading contract".
 	 */
 	override fun drainSince(fromTickIndex: Long): List<AppliedOutcome> =

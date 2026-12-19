@@ -154,3 +154,11 @@ fun interface KoogDispatchAgent {
 // Re-export domain types for convenience (defined in :core)
 typealias DispatchObservation = cz.vutbr.fit.interlockSim.sim.DispatchObservation
 typealias DispatchDecision = cz.vutbr.fit.interlockSim.sim.DispatchDecision
+
+/**
+ * A [KoogDispatchAgent] whose failed cycle `KoogAgentPlanAdapter` does not run again (Issue #1632): the adapter's
+ * bounded retry (Issue #1058) is for the tool-calling agent only. The JSON-plan agent declares it: its mode has no
+ * repair call, so a failed answer is the cycle's silent ending and a second request must not run in the same cycle.
+ * A marker on the seam, not a member with a default, so strict test doubles of [KoogDispatchAgent] stay unchanged.
+ */
+interface SingleAttemptDispatchAgent : KoogDispatchAgent

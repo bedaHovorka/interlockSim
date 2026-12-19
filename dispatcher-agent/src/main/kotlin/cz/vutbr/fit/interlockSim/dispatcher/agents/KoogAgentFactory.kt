@@ -238,7 +238,7 @@ class KoogAgentFactory(
 		 *
 		 * ## Queued trains carry no destination clause in any variant
 		 *
-		 * [KoogDispatchAgentImpl.renderQueuedTrainLine] deliberately renders a queued train as
+		 * [CycleMessageRenderer.renderQueuedTrainLine] deliberately renders a queued train as
 		 * approve-only, naming no topology endpoint at all — no admission step below may imply
 		 * otherwise, so none of them mentions a queued train's exit.
 		 */
@@ -452,7 +452,7 @@ class KoogAgentFactory(
 		 *   measurement ever asked for and that names no action the model can take.
 		 * - **"You have no tool for querying state"** is gone. The four-tool inventory two lines
 		 *   above already says which tools exist, and
-		 *   [KoogDispatchAgentImpl.buildUserPrompt] asserts every cycle that its two train lists are
+		 *   [CycleMessageRenderer.render] asserts every cycle that its two train lists are
 		 *   "the complete set of trains you may name this cycle". The property this sentence guarded
 		 *   is therefore still stated twice; only this third statement of it is gone.
 		 * - **"no_op is a correct and frequent answer…"** is gone *as a separate closing line*. The

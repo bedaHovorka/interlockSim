@@ -12,14 +12,15 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptBudget
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * How the dispatcher talks to the model (Issue #1587). Each mode comes with the leaf that builds it, and a profile that
- * names a mode this build does not have fails to load. Both modes send the same text for a tool result (the tool's
- * name, whether it failed, the output); they differ in the message that carries it (Issue #1638).
+ * names a mode this build does not have fails to load. The two tool-call modes send the same text for a tool result
+ * (the tool's name, whether it failed, the output); they differ in the message that carries it (Issue #1638).
  */
 enum class ToolMode {
 	/**
@@ -32,7 +33,14 @@ enum class ToolMode {
 	 * Koog's native tool calls, with each tool result sent as an Ollama `role=tool` message whose content names the
 	 * tool and its outcome (`NativeToolResultPromptExecutor`, Issue #1638).
 	 */
-	NATIVE_TOOL_RESULTS
+	NATIVE_TOOL_RESULTS,
+
+	/**
+	 * The JSON-plan mode (Issue #1632): one `/api/chat` call per cycle with Ollama's `format` (a JSON schema of the
+	 * V2 commands) and a sampling `seed`, never with `tools`; the model thinks once and answers one action list
+	 * (`JsonPlanDispatchAgent`). V2 only: a profile with this mode and a V1 prompt variant does not load.
+	 */
+	JSON_PLAN
 }
 
 /**
@@ -109,6 +117,10 @@ data class DispatcherModelProfile(
 		require(numCtx > 0) { "Profile '$id': numCtx must be > 0, was $numCtx" }
 		// [0, 1], not Ollama's [0, 2]: the range OllamaExecutorConfig itself enforces, so a profile never declares a
 		// temperature the executor would refuse at wiring; above 1 a dispatcher samples tool calls too freely.
+		require(toolMode != ToolMode.JSON_PLAN || promptVariant.toolSurface == ToolSurface.V2) {
+			"Profile '$id': tool mode ${ToolMode.JSON_PLAN} exists on the V2 surface only, the prompt variant " +
+				"$promptVariant is ${promptVariant.toolSurface}"
+		}
 		require(temperature in 0f..1f) { "Profile '$id': temperature must be in [0, 1], was $temperature" }
 		require(inferenceTimeoutSeconds >= 1) { "Profile '$id': inferenceTimeoutSeconds must be >= 1" }
 		require(maxAgentIterations >= 1) { "Profile '$id': maxAgentIterations must be >= 1" }

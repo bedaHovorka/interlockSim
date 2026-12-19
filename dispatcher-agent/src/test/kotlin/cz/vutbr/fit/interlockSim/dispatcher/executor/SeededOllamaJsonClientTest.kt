@@ -34,6 +34,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -76,6 +77,16 @@ class SeededOllamaJsonClientTest {
 				putJsonObject("action") { put("type", "string") }
 			}
 		}
+
+	@Test
+	fun `the HTTP timeout of chat is a little longer than the cycle deadline, so the deadline ends the cycle`() {
+		val config = OllamaExecutorConfig(inferenceTimeout = Duration.ofSeconds(30))
+
+		val timeout = SeededOllamaJsonClient.chatRequestTimeout(config)
+
+		assertThat(timeout > config.inferenceTimeout, name = "longer than the deadline").isTrue()
+		assertThat(timeout <= config.inferenceTimeout.plusSeconds(10), name = "only a little").isTrue()
+	}
 
 	@Test
 	fun `buildRequestBody nests seed inside options, not at the request root`() {
