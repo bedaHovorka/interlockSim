@@ -205,11 +205,16 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the YOUR ROUTES cut`() {
+	fun `the current schema version is the one introducing the pacing figures`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
+		// Issue #1618: the pacing figures follow #1249's YOUR_ROUTES cut.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING).isEqualTo(49)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES + 1)
 		// Issue #1249: the YOUR_ROUTES key of promptPartCuts follows #1637's prompt budget.
-		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES).isEqualTo(48)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET + 1)
 		// Issue #1637: the prompt tokens and the part cuts follow #1639's renewal cycles.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES + 1)
@@ -330,7 +335,8 @@ class DispatcherRunSnapshotTest {
 				idleBoundSimSeconds = 450.0,
 				warningLeadTimeSimSeconds = 45.0,
 				profileMatch = true,
-				profileOverrides = listOf("temperature")
+				profileOverrides = listOf("temperature"),
+				minimumPacedSpeed = 0.1
 			)
 		val snap = snapshotWith().copy(modelProfile = profile)
 
@@ -367,15 +373,48 @@ class DispatcherRunSnapshotTest {
 	}
 
 	/**
+	 * A version 48 file has no `minimumPacedSpeed` in its model profile record (Issue #1618 added it with the pacing
+	 * figures): it loads with the value absent and the other declared values kept.
+	 */
+	@Test
+	fun `a version-48 model profile without the minimum paced speed loads with it absent`() {
+		val declared =
+			ModelProfileRecord(
+				tag = "qwen2.5:7b-capped",
+				modelfileSha256 = "ab".repeat(32),
+				numPredict = 2048,
+				profileId = "qwen25-7b-instruct",
+				minimumPacedSpeed = 0.1
+			)
+		val current =
+			json
+				.parseToJsonElement(
+					json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(modelProfile = declared))
+				).jsonObject
+		assertThat(current.getValue("modelProfile").jsonObject.keys, name = "written").contains("minimumPacedSpeed")
+		val legacyProfile = JsonObject(current.getValue("modelProfile").jsonObject - "minimumPacedSpeed")
+		val legacy =
+			JsonObject(
+				current +
+					("schemaVersion" to JsonPrimitive(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)) +
+					("modelProfile" to legacyProfile)
+			)
+
+		val decoded = json.decodeFromJsonElement(DispatcherRunSnapshot.serializer(), legacy)
+
+		assertThat(decoded.modelProfile, name = "the other values kept").isEqualTo(declared.copy(minimumPacedSpeed = null))
+	}
+
+	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1249 made the last bump (the YOUR_ROUTES cut);
+	 * stored shape, with its KDoc history entry. Issue #1618 made the last bump (the pacing figures);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the YOUR ROUTES cut`() {
+	fun `the run JSON schema stays at the version of the pacing figures`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */

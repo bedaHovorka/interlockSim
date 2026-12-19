@@ -45,6 +45,8 @@ import kotlinx.serialization.Serializable
  * @property warningLeadTimeSimSeconds The warning lead time of #1249, simulated seconds.
  * @property profileMatch Whether the measured part equals the declared one; `null` when the read did not measure.
  * @property profileOverrides The profile keys a `-D` flag changed for this run, sorted.
+ * @property minimumPacedSpeed The lowest rate the R10 pacing controller may pace the run at (Issue #1618, schema 49);
+ *   `null` in a file before schema 49.
  */
 @Serializable
 data class ModelProfileRecord(
@@ -60,5 +62,6 @@ data class ModelProfileRecord(
 	val idleBoundSimSeconds: Double? = null,
 	val warningLeadTimeSimSeconds: Double? = null,
 	val profileMatch: Boolean? = null,
-	val profileOverrides: List<String>? = null
+	val profileOverrides: List<String>? = null,
+	val minimumPacedSpeed: Double? = null
 )

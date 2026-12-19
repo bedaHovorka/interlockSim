@@ -156,7 +156,12 @@ class Frame internal constructor(
 	 * the shown time live there; [Frame] keeps only the wiring and the test delegates.
 	 */
 	private val clock: SimulationClock =
-		SimulationClock(controlPanel, pacedTime = { simulationController.runner?.pacedSimulationTime() ?: 0.0 })
+		SimulationClock(
+			controlPanel,
+			pacedTime = { simulationController.runner?.pacedSimulationTime() ?: 0.0 },
+			// Issue #1618: the dispatcher's pacing of an LLM run, beside the user's speed; hidden after the run.
+			onRefresh = { statusBar.updatePacingIndicator(simulationController.runner?.activePacing) }
+		)
 
 	/** The current run's time tracker; owned by [clock], kept as a test seam. */
 	internal val simulationTimeTracker: SimulationTimeTracker?
@@ -370,6 +375,8 @@ class Frame internal constructor(
 							runWiring.detachFromStaleRun()
 							controlPanel.setStopEnabled(false)
 							controlPanel.updateStatus(ControlPanel.SimulationStatus.STOPPED)
+							// Issue #1618: the run's pacing badge goes with the run, whichever context is shown now.
+							statusBar.updatePacingIndicator(null)
 							// Issue #1072: stop the 10 Hz time-update timer and the 30 FPS animation
 							// loop when the run ends (natural completion or manual stop). Before this,
 							// natural completion left AnimationController ticking until the user clicked
@@ -619,6 +626,8 @@ class Frame internal constructor(
 		}
 		stopSimulation() // Stop any running simulation before switching context
 		clock.stopUpdates() // Cleanup existing timer
+		// Issue #1618: only the clock refreshes the pacing badge; an editing context starts no clock, so hide it here.
+		statusBar.updatePacingIndicator(null)
 
 		val previousSimulationContext = currentSimulationContext
 

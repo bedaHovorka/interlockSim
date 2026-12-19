@@ -15,9 +15,6 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
-import assertk.assertions.isGreaterThanOrEqualTo
-import assertk.assertions.isLessThan
-import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationController
@@ -27,7 +24,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.SelfPacedSimClock
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.SleepingPacingRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.SpeedDroppingPacingRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.SpeedDroppingSimClock
-import cz.vutbr.fit.interlockSim.dispatcher.testutil.assertThrottleArgsWithinBound
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.runProcessedCycles
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
@@ -59,13 +55,11 @@ import java.util.concurrent.TimeUnit
  * Unit tests for [AgentLoopDriver].
  *
  * Verifies:
- * - Correct cycle order: sense → decide → post → [SimulationController.awaitIfPaused]
- *   → [SimulationController.throttle]
+ * - Correct cycle order: sense → decide → post → [SimulationController.awaitIfPaused]; the driver thread
+ *   never calls [SimulationController.throttle] (Issue #1618: only the simulation thread applies a rate)
  * - Decisions returned by [DispatcherPlanner.plan] are posted to [ActuatorCommandQueue]
  * - Decisions are **posted** (not applied in-process) — the driver thread never
  *   mutates simulation state
- * - [SimulationController.throttle] receives the correct simulation-time delta
- *   (`snapshot.simTime - prevSimTime` from the previous cycle)
  * - [SimulationController] is only used in the driver; it is not accessible to the
  *   planner or observation
  *
@@ -103,12 +97,12 @@ class AgentLoopDriverTest {
 	inner class CycleOrder {
 		/**
 		 * The canonical invariant from SP0.10 (#732):
-		 * sense → decide → post → awaitIfPaused → throttle.
+		 * sense → decide → post → awaitIfPaused; since Issue #1618 no throttle follows on this thread.
 		 *
 		 * Verified by recording when each collaborator is invoked.
 		 */
 		@Test
-		@DisplayName("sense → decide → post → awaitIfPaused → throttle")
+		@DisplayName("sense → decide → post → awaitIfPaused, and no throttle on the driver thread (Issue #1618)")
 		fun cycleOrderIsCorrect() {
 			val callOrder = mutableListOf<String>()
 
@@ -137,8 +131,6 @@ class AgentLoopDriverTest {
 					}
 
 					override fun throttle(simDeltaSeconds: Double) {
-						// awaitIfPaused must have happened before throttle
-						assertThat(awaitCalledAfterPost).isTrue()
 						callOrder += "throttle"
 					}
 
@@ -159,12 +151,13 @@ class AgentLoopDriverTest {
 
 			runBlocking { driver.runCycle() }
 
-			assertThat(callOrder).containsExactly("sense", "decide", "awaitIfPaused", "throttle")
+			assertThat(callOrder).containsExactly("sense", "decide", "awaitIfPaused")
+			assertThat(controllerWithOrder.awaitCalledAfterPost).isTrue()
 		}
 
 		@Test
-		@DisplayName("awaitIfPaused is called before throttle within PACE step")
-		fun awaitIfPausedBeforeThrottle() {
+		@DisplayName("PACE honours the pause and reads no speed: the driver thread applies no rate (Issue #1618)")
+		fun paceHonoursPauseAndAppliesNoRate() {
 			val callOrder = mutableListOf<String>()
 			val orderedController =
 				object : SimulationController {
@@ -186,16 +179,17 @@ class AgentLoopDriverTest {
 
 					override fun requestResume() = Unit
 
-					override fun currentSpeedMultiplier(): Double = 1.0
+					override fun currentSpeedMultiplier(): Double {
+						callOrder += "currentSpeedMultiplier"
+						return 1.0
+					}
 				}
 
 			val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, orderedController)
 
 			runBlocking { driver.runCycle() }
 
-			val awaitIndex = callOrder.indexOf("awaitIfPaused")
-			val throttleIndex = callOrder.indexOf("throttle")
-			assertThat(awaitIndex < throttleIndex).isTrue()
+			assertThat(callOrder).containsExactly("awaitIfPaused")
 		}
 	}
 
@@ -256,66 +250,27 @@ class AgentLoopDriverTest {
 		}
 	}
 
-	// ── Throttle delta calculation ─────────────────────────────────────────────
+	// ── Stale-tick guard ───────────────────────────────────────────────────────
 
 	@Nested
-	@DisplayName("Throttle delta = snapshot.simTime - prevSimTime")
-	inner class ThrottleDelta {
+	@DisplayName("Stale-tick guard (polling mode)")
+	inner class StaleTick {
 		@Test
-		@DisplayName("first cycle: delta = snapshot.simTime (prevSimTime starts at 0.0)")
-		fun firstCycleDeltaEqualsSnapshotSimTime() {
-			every { perceptionPort.snapshot() } returns emptySnapshot(5.0)
-
-			runBlocking { makeDriver().runCycle() }
-
-			// #926: the delta is the raw simDelta minus the (real, monotonic-clock-measured) wall
-			// time spent inside planner.plan(), clamped at 0.0 — so it lies in [0.0, simDelta].
-			// Only assert that valid range here; a wall-clock-budget lower bound (e.g. > 4.9) would
-			// be flaky under CI GC/scheduler pauses. See PlannerWallTimeThrottleAdjustment for the
-			// dedicated subtraction/clamp tests.
-			assertThat(controller.lastThrottleDelta).isLessThanOrEqualTo(5.0)
-			assertThat(controller.lastThrottleDelta).isGreaterThanOrEqualTo(0.0)
-		}
-
-		@Test
-		@DisplayName("second cycle: delta = simTime(2) - simTime(1)")
-		fun secondCycleDeltaIsIncremental() {
-			every { perceptionPort.snapshot() } returnsMany
-				listOf(emptySnapshot(3.0), emptySnapshot(7.0))
-
-			val driver = makeDriver()
-			runBlocking {
-				driver.runCycle() // prevSimTime = 0 → delta = 3.0
-				driver.runCycle() // prevSimTime = 3.0 → delta = 4.0
-			}
-
-			// The second throttle call should receive delta = 7.0 - 3.0 = 4.0, minus a negligible
-			// wall-clock adjustment (#926 — see firstCycleDeltaEqualsSnapshotSimTime above). Assert
-			// only the valid [0.0, 4.0] range to avoid CI wall-clock flakiness.
-			assertThat(controller.lastThrottleDelta).isLessThanOrEqualTo(4.0)
-			assertThat(controller.lastThrottleDelta).isGreaterThanOrEqualTo(0.0)
-		}
-
-		@Test
-		@DisplayName("stagnant simTime: cycle is skipped — no re-decide, no throttle, pause still honoured (SP0.11)")
+		@DisplayName("stagnant simTime: cycle is skipped — no re-decide, pause still honoured (SP0.11)")
 		fun stagnantSimTimeSkipsCycle() {
 			// SP0.11: a snapshot whose simTime equals the previous cycle's is a re-read of the
 			// same sim tick. runCycle returns early — the dispatcher must NOT re-decide on
 			// identical state (duplicate-ReservePath source, Issue #742 investigation) and
-			// throttle is not called again; only awaitIfPaused still runs so pause is honoured.
+			// only awaitIfPaused still runs so pause is honoured.
 			every { perceptionPort.snapshot() } returns emptySnapshot(10.0)
 
 			val driver = makeDriver()
 			runBlocking {
-				driver.runCycle() // prevSimTime = 0 → processed, delta = 10.0
+				driver.runCycle() // prevSimTime = 0 → processed
 				driver.runCycle() // snapshot still 10.0 → skipped (early return)
 			}
 
-			// #926: negligible wall-clock adjustment (see firstCycleDeltaEqualsSnapshotSimTime above).
-			// Assert only the valid [0.0, 10.0] range to avoid CI wall-clock flakiness.
-			assertThat(controller.lastThrottleDelta).isLessThanOrEqualTo(10.0)
-			assertThat(controller.lastThrottleDelta).isGreaterThanOrEqualTo(0.0)
-			assertThat(controller.throttleCalls).isEqualTo(1)
+			assertThat(controller.throttleCalls).isEqualTo(0)
 			assertThat(controller.awaitCalls).isEqualTo(2)
 			coVerify(exactly = 1) { planner.plan(any()) }
 		}
@@ -545,19 +500,18 @@ class AgentLoopDriverTest {
 		}
 
 		@Test
-		@DisplayName("throttle is called once per cycle")
-		fun throttleCalledOncePerCycle() {
+		@DisplayName("throttle is never called on the driver thread (Issue #1618)")
+		fun throttleNeverCalledOnTheDriverThread() {
 			runBlocking { makeDriver().runCycle() }
 
-			assertThat(controller.throttleCalls).isEqualTo(1)
+			assertThat(controller.throttleCalls).isEqualTo(0)
 		}
 
 		@Test
-		@DisplayName("multiple cycles each call awaitIfPaused and throttle once")
+		@DisplayName("multiple cycles each call awaitIfPaused once and throttle never")
 		fun multiCycleCallsEachCallControllerOnce() {
 			// SP0.11: simTime must advance between cycles, otherwise runCycle treats the
-			// snapshot as a stale re-read and skips the PACE throttle (see
-			// stagnantSimTimeSkipsCycle for that contract).
+			// snapshot as a stale re-read and skips PACE (see stagnantSimTimeSkipsCycle).
 			every { perceptionPort.snapshot() } returnsMany
 				listOf(emptySnapshot(1.0), emptySnapshot(2.0), emptySnapshot(3.0))
 
@@ -569,71 +523,37 @@ class AgentLoopDriverTest {
 			}
 
 			assertThat(controller.awaitCalls).isEqualTo(cycleCount)
-			assertThat(controller.throttleCalls).isEqualTo(cycleCount)
+			assertThat(controller.throttleCalls).isEqualTo(0)
 		}
 	}
 
-	// ── Throttle double-count fix (Issue #926) ───────────────────────────────────
+	// ── The #926 residual budget, converted (Issue #1618) ─────────────────────────
 
 	@Nested
-	@DisplayName("Throttle delta accounts for wall time spent inside planner.plan()")
-	inner class PlannerWallTimeThrottleAdjustment {
+	@DisplayName("A long plan() leaves no residual budget on the driver thread (Issue #926, converted by #1618)")
+	inner class PlannerWallTimeNoDriverThrottle {
 		/**
-		 * Regression test for the throttle double-count defect (#926): before the fix,
-		 * `runCycle()` passed the full `simDelta` to [SimulationController.throttle]
-		 * regardless of how much wall-clock time `planner.plan()` had already consumed
-		 * (e.g. blocking on LLM inference) — so the sim-pacing sleep on top of that
-		 * already-elapsed wall time slowed every cycle far beyond the intended pace.
-		 *
-		 * The fix subtracts the wall time actually spent inside `planner.plan()`,
-		 * converted to sim-time units via the controller's active speed multiplier,
-		 * before calling [SimulationController.throttle]. A sleep can only ever run
-		 * *long* (scheduler jitter), never short, so the resulting throttle delta must
-		 * be strictly less than the raw `simDelta` and can be bounded below the
-		 * pre-fix value with a comfortable jitter margin.
+		 * The #926 shape: `planner.plan()` blocks on inference. Before Issue #1618 the driver throttled the simulated
+		 * delta minus the wall time spent inside `plan()` (the residual budget). The traffic-simulation-expert ruling
+		 * of 2026-12-12 moves every rate to the simulation thread (the R10 pacing controller): after a long `plan()`
+		 * the driver throttles nothing and does not read the speed it would have priced the wall time at.
 		 */
 		@Test
-		@DisplayName("throttle delta is reduced by planner wall time * speed multiplier")
-		fun throttleDeltaSubtractsPlannerWallTime() {
+		@DisplayName("a long plan() is followed by no throttle and no speed read")
+		fun longPlanLeavesNoDriverThrottle() {
 			controller.speedMultiplier = 2.0
 			every { perceptionPort.snapshot() } returns emptySnapshot(10.0)
-			val sleepMs = 100L
 			coEvery { planner.plan(any()) } coAnswers {
-				delay(sleepMs)
+				delay(100L)
 				listOf(DispatchDecision.NoAction)
 			}
 
-			runBlocking { makeDriver().runCycle() }
+			val processed = runBlocking { makeDriver().runCycle() }
 
-			assertThat(controller.throttleCalls).isEqualTo(1)
-			// Pre-fix (buggy) behaviour would have passed exactly 10.0 — assert strictly less.
-			assertThat(controller.lastThrottleDelta).isLessThan(10.0)
-			// wallElapsedInSimUnits >= 0.1s * 2.0x = 0.2s (delay() never returns early), so the
-			// adjusted delta must be at most 9.8; a generous upper margin absorbs scheduler jitter.
-			assertThat(controller.lastThrottleDelta).isLessThanOrEqualTo(9.85)
-			// Sanity floor: the adjustment should not be wildly larger than expected either.
-			assertThat(controller.lastThrottleDelta).isGreaterThan(9.0)
-		}
-
-		/**
-		 * Clamp test: when the wall time spent inside `planner.plan()` (scaled by the speed
-		 * multiplier) exceeds the raw `simDelta`, the adjusted delta must clamp at `0.0` rather
-		 * than go negative — a negative duration passed to `throttle()` would be nonsensical.
-		 */
-		@Test
-		@DisplayName("throttle delta clamps at 0.0 when planner wall time exceeds the sim-time budget")
-		fun throttleDeltaClampsAtZeroWhenPlannerExceedsBudget() {
-			controller.speedMultiplier = 1.0
-			every { perceptionPort.snapshot() } returns emptySnapshot(0.01)
-			coEvery { planner.plan(any()) } coAnswers {
-				delay(50L)
-				listOf(DispatchDecision.NoAction)
-			}
-
-			runBlocking { makeDriver().runCycle() }
-
-			assertThat(controller.throttleCalls).isEqualTo(1)
-			assertThat(controller.lastThrottleDelta).isEqualTo(0.0)
+			assertThat(processed).isTrue()
+			assertThat(controller.throttleCalls).isEqualTo(0)
+			assertThat(controller.speedReads).isEqualTo(0)
+			assertThat(controller.awaitCalls).isEqualTo(1)
 		}
 	}
 
@@ -651,17 +571,16 @@ class AgentLoopDriverTest {
 		 * later cycle saw the same 60 sim s gap — the period ratcheted to the longest `plan()` for
 		 * the rest of the run (Červený Újezd run r02: dispatcher actions exactly 58 sim s apart).
 		 *
+		 * Since Issue #1618 the driver thread applies no rate at all, so the pin is stronger: no throttle
+		 * argument (the #1340 bound was at most one control step per cycle; the pre-#1340 code gave about 60).
 		 * Speed 20 instead of the production 2.0 keeps the test short (a 60 sim s gap is 3 s of wall
-		 * clock, not 30 s); the defect does not depend on the speed. The pins are sim-time and cycle
-		 * counts that no machine load can move: every throttle argument after the long cycle is at
-		 * most one control step, and so their sum is at most one step per cycle (the old code gives
-		 * about 60 per cycle). The sim-time period between cycles includes real wall time, so it is
+		 * clock, not 30 s). The sim-time period between cycles includes real wall time, so it is
 		 * only printed, never asserted (the [cz.vutbr.fit.interlockSim.dispatcher.planner.OllamaTimeoutAbortTest]
 		 * ruling: counts, never wall clock).
 		 */
 		@Test
 		@Timeout(value = 60, unit = TimeUnit.SECONDS)
-		@DisplayName("throttle never re-sleeps sim time that already passed during a long plan()")
+		@DisplayName("no driver-thread throttle re-sleeps sim time that already passed during a long plan()")
 		fun throttleDoesNotResleepElapsedSimTime() {
 			val clock = SelfPacedSimClock(speedMultiplier = PACE_TEST_SPEED, controlStepSeconds = CONTROL_STEP)
 			val pacing = SleepingPacingRecorder(PACE_TEST_SPEED)
@@ -670,15 +589,13 @@ class AgentLoopDriverTest {
 		}
 
 		/**
-		 * The other side of the #1340 fix: sim time NOT yet matched on the wall clock is still slept
-		 * for. A sim that ran 10 sim s ahead between two instant cycles (an unpaced sim thread) gets
-		 * nearly the whole 10 s as the second throttle argument, so the fix is not "never throttle".
-		 * At speed 0.1 the 10 sim s are 100 s of wall clock, so the `> 5.0` floor holds unless the
-		 * two cycles are 50 s apart: load-proof.
+		 * The other side of the #1340 fix, converted by Issue #1618: a sim that ran 10 sim s ahead between two
+		 * instant cycles is no longer slept for on the driver thread. The simulation thread's pacing controller is the
+		 * only rate; the driver waits for the next snapshot signal instead.
 		 */
 		@Test
-		@DisplayName("sim time not yet matched on the wall clock is still throttled on a later cycle")
-		fun simTimeAheadOfWallClockIsStillThrottled() {
+		@DisplayName("sim time ahead of the wall clock is not throttled on the driver thread either")
+		fun simTimeAheadOfWallClockIsNotThrottledOnTheDriverThread() {
 			controller.speedMultiplier = 0.1
 			every { perceptionPort.snapshot() } returnsMany listOf(emptySnapshot(2.0), emptySnapshot(12.0))
 			val driver = makeDriver()
@@ -688,9 +605,7 @@ class AgentLoopDriverTest {
 				driver.runCycle()
 			}
 
-			assertThat(controller.throttleCalls).isEqualTo(2)
-			assertThat(controller.lastThrottleDelta).isLessThanOrEqualTo(10.0)
-			assertThat(controller.lastThrottleDelta).isGreaterThan(5.0)
+			assertThat(controller.throttleCalls).isEqualTo(0)
 		}
 
 		/**
@@ -718,7 +633,7 @@ class AgentLoopDriverTest {
 		 */
 		@Test
 		@Timeout(value = 60, unit = TimeUnit.SECONDS)
-		@DisplayName("a speed drop after a long plan() never re-prices the interval at the slow rate")
+		@DisplayName("a speed drop after a long plan() makes the driver thread throttle nothing either")
 		fun speedDropAfterLongCycleNeverRepricesTheInterval() {
 			val droppedSpeed = 0.1
 			val clock = SpeedDroppingSimClock(PACE_TEST_SPEED, droppedSpeed)
@@ -792,7 +707,7 @@ class AgentLoopDriverTest {
 
 			assertThat(results).containsExactly(true, true)
 			coVerify(exactly = 2) { planner.plan(any()) }
-			assertThat(controller.throttleCalls).isEqualTo(2)
+			assertThat(controller.throttleCalls).isEqualTo(0)
 		}
 
 		@Test
@@ -872,7 +787,7 @@ class AgentLoopDriverTest {
 			assertThat(processed).isTrue()
 			assertThat(commandQueue.drain()).containsExactly(DispatchDecision.ApproveTrain("T1"))
 			assertThat(controller.awaitCalls).isEqualTo(1)
-			assertThat(controller.throttleCalls).isEqualTo(1)
+			assertThat(controller.throttleCalls).isEqualTo(0)
 		}
 	}
 
@@ -895,8 +810,8 @@ class AgentLoopDriverTest {
 	 * ([throttleDeltas]), a one-shot long first `plan()` ([LONG_CYCLE_SIM_SECONDS] at
 	 * [PACE_TEST_SPEED] — the 30 s LLM shape) and [CYCLES] processed cycles, then the printed
 	 * measurement, whatever only one test pins as [extraAssertions], and the shared pins: the
-	 * processed-cycle count, the long cycle's sim-time gap, and the throttle-argument bound
-	 * ([assertThrottleArgsWithinBound] at one control step).
+	 * processed-cycle count, the long cycle's sim-time gap, and no throttle argument at all (Issue #1618: the
+	 * driver thread applies no rate).
 	 */
 	private fun pacedRunOfCyclesAfterOneLongPlan(
 		scenario: String,
@@ -922,7 +837,8 @@ class AgentLoopDriverTest {
 		assertThat(decidedAt.size, "processed cycles").isEqualTo(CYCLES)
 		// Cycle 2 sees the long cycle's gap; that gap is the cost of the long cycle itself.
 		assertThat(periods[0], "sim time the long cycle took").isGreaterThan(LONG_CYCLE_SIM_SECONDS / 2)
-		assertThrottleArgsWithinBound(throttleDeltas, CONTROL_STEP, 1)
+		// Issue #1618: the driver thread applies no rate at all, so nothing is slept again on it.
+		assertThat(throttleDeltas, "driver-thread throttle arguments").isEmpty()
 	}
 
 	// ── Helper: RecordingSimulationController ──────────────────────────────────
@@ -938,9 +854,6 @@ class AgentLoopDriverTest {
 		var throttleCalls: Int = 0
 			private set
 
-		var lastThrottleDelta: Double = Double.NaN
-			private set
-
 		/** Speed multiplier reported by [currentSpeedMultiplier]; test-configurable. Defaults to 1.0x. */
 		var speedMultiplier: Double = 1.0
 
@@ -950,7 +863,6 @@ class AgentLoopDriverTest {
 
 		override fun throttle(simDeltaSeconds: Double) {
 			throttleCalls++
-			lastThrottleDelta = simDeltaSeconds
 		}
 
 		override fun isPaused(): Boolean = false
@@ -963,6 +875,13 @@ class AgentLoopDriverTest {
 
 		override fun requestResume() = Unit
 
-		override fun currentSpeedMultiplier(): Double = speedMultiplier
+		/** Reads of [currentSpeedMultiplier]: the driver thread prices nothing since Issue #1618. */
+		var speedReads: Int = 0
+			private set
+
+		override fun currentSpeedMultiplier(): Double {
+			speedReads++
+			return speedMultiplier
+		}
 	}
 }
