@@ -100,7 +100,7 @@ class AiSweepDriverTest {
 	}
 
 	private fun driverWith(runner: SweepProcessRunner) =
-		AiSweepDriver(store = DefaultRunSnapshotStore(outputRoot), processRunner = runner)
+		AiSweepDriver(store = DefaultRunSnapshotStore(outputRoot), processRunner = runner, preflight = { null })
 
 	@Test
 	fun `a dry run enumerates every run and launches nothing`() {

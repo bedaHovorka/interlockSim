@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryActObserver
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryActObservers
@@ -112,12 +113,33 @@ internal class RunEndDisplay(
 		if (final) log.runEnd(snapshot, runEndTime, breaches).forEach(showNotice)
 	}
 
+	/**
+	 * The LLM run lost Ollama at [since] (Issue #1626): one WARNING entry, "LLM unreachable since T", per outage. It
+	 * opens no dialog. EDT only.
+	 */
+	fun llmUnreachable(since: Double) {
+		showNotice(
+			CollisionWarning.RunNotice(
+				trainId = null,
+				author = ActionAuthor.LLM.name,
+				kind = LLM_UNREACHABLE_KIND,
+				text = "${DispatcherDockLines.LLM_UNREACHABLE} since ${DispatcherDockLines.simClock(since)}",
+				time = since
+			)
+		)
+	}
+
 	private fun listAct(
 		row: CountedAutomatic,
 		trainId: String,
 		simTime: Double
 	) {
 		log.act(row, trainId, simTime)?.let(showNotice)
+	}
+
+	companion object {
+		/** The kind of the Warnings entry of an LLM outage (Issue #1626). */
+		const val LLM_UNREACHABLE_KIND: String = "LLM_UNREACHABLE"
 	}
 
 	private fun rowOf(row: ExpiryActRow): CountedAutomatic =

@@ -8,7 +8,9 @@ import cz.vutbr.fit.interlockSim.di.objectsModule
 import cz.vutbr.fit.interlockSim.di.simulationDesktopModule
 import cz.vutbr.fit.interlockSim.di.xmlModule
 import cz.vutbr.fit.interlockSim.dispatcher.di.dispatcherAgentModule
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelAvailability
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelShowReply
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -19,9 +21,23 @@ const val TEST_MODELFILE_SHA256: String = "0000000000000000000000000000000000000
 /**
  * A [ModelfileHashSource] that never calls Ollama (Issue #1342): an LLM example built by a test
  * records this profile instead of reading `/api/show` from whatever Ollama the machine runs.
+ *
+ * Issue #1626: it also reports the model pulled with the `tools` and `thinking` capabilities, so the LLM run
+ * preflight passes for an LLM example built through Koin. This is the CI seam, in test wiring only: production has no
+ * switch that skips the preflight.
  */
 val testModelfileHashSource: ModelfileHashSource =
-	ModelfileHashSource { tag -> ModelProfileRecord(tag, TEST_MODELFILE_SHA256, numPredict = null) }
+	object : ModelfileHashSource {
+		override fun fetch(tag: String): ModelProfileRecord =
+			ModelProfileRecord(tag, TEST_MODELFILE_SHA256, numPredict = null)
+
+		override fun show(tag: String): ModelShowReply =
+			ModelShowReply(fetch(tag), ModelAvailability.Shown(TEST_MODEL_CAPABILITIES))
+	}
+
+/** The capabilities the test modules' [ModelfileHashSource] reports for every tag (Issue #1626). */
+val TEST_MODEL_CAPABILITIES: Set<String> =
+	setOf("completion", ModelAvailability.TOOLS, ModelAvailability.THINKING)
 
 /**
  * Overrides `dispatcherAgentModule`'s Ollama-backed [ModelfileHashSource] with

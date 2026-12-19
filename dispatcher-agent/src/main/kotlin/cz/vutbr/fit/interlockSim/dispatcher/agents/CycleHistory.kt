@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LlmReachabilityBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 
@@ -103,6 +104,12 @@ class CycleHistory(
 	 * read by the dock on the event dispatch thread.
 	 */
 	val silentCycleBoard: SilentCycleBoard = SilentCycleBoard()
+
+	/**
+	 * Whether the run can reach Ollama, for the dispatcher dock (Issue #1626): written by `KoogAgentPlanAdapter` once
+	 * per cycle, read by the dock on the event dispatch thread.
+	 */
+	val reachabilityBoard: LlmReachabilityBoard = LlmReachabilityBoard()
 
 	/** Appends one cycle, dropping the oldest when [capacity] is reached. No-op when disabled. */
 	fun record(

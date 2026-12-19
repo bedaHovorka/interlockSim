@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -42,6 +43,13 @@ fun interface ModelfileHashSource {
 	 * `null` (not measured), and the run continues.
 	 */
 	fun fetch(tag: String): ModelProfileRecord
+
+	/**
+	 * The profile of [tag] together with what the read learned about the model's availability (Issue #1626), from
+	 * the same one read. Never throws. The default wraps [fetch] and measures no availability
+	 * ([ModelAvailability.NotMeasured]); [OllamaModelfileHashSource] reads both from its one `/api/show` reply.
+	 */
+	fun show(tag: String): ModelShowReply = ModelShowReply(fetch(tag), ModelAvailability.NotMeasured)
 }
 
 /**
@@ -74,6 +82,18 @@ class OllamaModelfileHashSource(
 		private val NUM_PREDICT_LINE = Regex("""^\s*num_predict\s+(-?\d+)\s*$""", RegexOption.MULTILINE)
 		private val json = Json { ignoreUnknownKeys = true }
 
+		private const val HTTP_NOT_FOUND = 404
+
+		/**
+		 * The capability names of an `/api/show` reply (Issue #1626): the strings of its `capabilities` array; empty
+		 * when the reply has none (an Ollama too old to report them), so such a model does not pass as tool-capable.
+		 */
+		internal fun capabilitiesOf(reply: JsonObject): Set<String> =
+			(reply["capabilities"] as? JsonArray)
+				?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+				?.toSet()
+				?: emptySet()
+
 		/** SHA-256 of [text] as UTF-8 bytes, in lowercase hex. */
 		internal fun sha256Hex(text: String): String =
 			MessageDigest
@@ -98,18 +118,27 @@ class OllamaModelfileHashSource(
 				}?.takeIf { it > 0 }
 	}
 
-	override fun fetch(tag: String): ModelProfileRecord =
+	override fun fetch(tag: String): ModelProfileRecord = show(tag).profile
+
+	/**
+	 * The one `/api/show` read of [tag] (Issue #1626): the profile and the model's availability. No HTTP reply (a
+	 * refused connection, the bound expired) is [ModelAvailability.Unreachable]; HTTP 404 is
+	 * [ModelAvailability.NotPulled]; another error status or an unreadable reply is [ModelAvailability.Failed].
+	 */
+	override fun show(tag: String): ModelShowReply =
 		try {
-			runBlocking { withTimeout(timeout.toMillis()) { show(tag) } }
+			runBlocking { withTimeout(timeout.toMillis()) { request(tag) } }
 		} catch (e: CancellationException) {
 			// withTimeout's TimeoutCancellationException: the bound expired. runBlocking is the
 			// outermost coroutine here, so no parent cancellation can arrive through it.
-			unmeasured(tag, "the call did not finish within ${timeout.toMillis()} ms", e)
+			val reason = "the call did not finish within ${timeout.toMillis()} ms"
+			ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
 		} catch (e: Exception) {
-			unmeasured(tag, e.message ?: e.javaClass.simpleName, e)
+			val reason = e.message ?: e.javaClass.simpleName
+			ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
 		}
 
-	private suspend fun show(tag: String): ModelProfileRecord {
+	private suspend fun request(tag: String): ModelShowReply {
 		val client =
 			HttpClient(CIO) {
 				install(HttpTimeout) {
@@ -125,25 +154,40 @@ class OllamaModelfileHashSource(
 				}
 			val body = response.bodyAsText()
 			if (!response.status.isSuccess()) {
-				return unmeasured(tag, "Ollama answered HTTP ${response.status.value}", null)
+				val reason = "Ollama answered HTTP ${response.status.value}"
+				val availability =
+					if (response.status.value == HTTP_NOT_FOUND) {
+						ModelAvailability.NotPulled
+					} else {
+						ModelAvailability.Failed(reason)
+					}
+				return ModelShowReply(unmeasured(tag, reason, null), availability)
 			}
 			val reply =
-				json.parseToJsonElement(body) as? JsonObject
-					?: return unmeasured(tag, "the reply is not a JSON object", null)
+				runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonObject
+					?: return failed(tag, "the reply is not a JSON object")
 			// `as? JsonPrimitive`, never `jsonPrimitive`: a field of the wrong shape must not throw
 			// out of the read, which would trade the clean English reason below for a raw
 			// IllegalArgumentException in the warning — the same deliberate read
 			// OllamaReplyObserver.observe makes on the /api/chat side.
 			val modelfile =
 				(reply["modelfile"] as? JsonPrimitive)?.contentOrNull
-					?: return unmeasured(tag, "the reply has no modelfile", null)
-			ModelProfileRecord(
-				tag = tag,
-				modelfileSha256 = sha256Hex(modelfile),
-				numPredict = numPredictOf((reply["parameters"] as? JsonPrimitive)?.contentOrNull)
+					?: return failed(tag, "the reply has no modelfile")
+			ModelShowReply(
+				ModelProfileRecord(
+					tag = tag,
+					modelfileSha256 = sha256Hex(modelfile),
+					numPredict = numPredictOf((reply["parameters"] as? JsonPrimitive)?.contentOrNull)
+				),
+				ModelAvailability.Shown(capabilitiesOf(reply))
 			)
 		}
 	}
+
+	private fun failed(
+		tag: String,
+		reason: String
+	): ModelShowReply = ModelShowReply(unmeasured(tag, reason, null), ModelAvailability.Failed(reason))
 
 	private fun unmeasured(
 		tag: String,

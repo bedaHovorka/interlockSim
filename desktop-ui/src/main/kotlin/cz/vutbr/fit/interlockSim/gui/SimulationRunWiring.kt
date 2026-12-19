@@ -56,7 +56,9 @@ internal class SimulationRunWiring(
 	private val logger = KotlinLogging.logger {}
 
 	// Issue #1624: the dispatcher-dock line, refreshed from the run's published values from RUNNING to STOPPED.
-	private val dockRefresher = DispatcherDockRefresher(dispatcherControlPanel)
+	// Issue #1626: each outage of the LLM run's Ollama also lists one WARNING entry in the Warnings tab.
+	private val dockRefresher =
+		DispatcherDockRefresher(dispatcherControlPanel, onUnreachable = { since -> runEndDisplay?.llmUnreachable(since) })
 
 	// Decision-listener hub wired to the active context's Koin scope (Issue #561, SP2b.6).
 	// Held so the STOPPED transition can detach the sink and stop the sim thread from

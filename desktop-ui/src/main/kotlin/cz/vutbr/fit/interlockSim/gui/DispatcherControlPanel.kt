@@ -98,6 +98,19 @@ class DispatcherControlPanel : JPanel() {
 	/** The last-cycle line (Issue #1624). */
 	private val lastCycleLabel: JLabel = JLabel(DispatcherDockLines.NO_SILENT_CYCLE)
 
+	/** The unreachable line (Issue #1626), visible only while the LLM run cannot reach Ollama. */
+	private val unreachableLabel: JLabel = JLabel("")
+
+	/** The text of the unreachable line, empty while it is hidden; for tests and accessibility. */
+	val unreachableText: String
+		get() = unreachableLabel.text
+
+	/** Whether the unreachable line is shown (Issue #1626). */
+	val isUnreachableShown: Boolean
+		get() = unreachableRow.isVisible
+
+	private val unreachableRow: JPanel
+
 	/** The text of the queue line, for tests and accessibility. */
 	val queueText: String
 		get() = queueLabel.text
@@ -223,6 +236,8 @@ class DispatcherControlPanel : JPanel() {
 		add(modelRow)
 		add(lineRow(queueLabel))
 		add(lineRow(lastCycleLabel))
+		unreachableRow = lineRow(unreachableLabel).also { it.isVisible = false }
+		add(unreachableRow)
 	}
 
 	/** One text row of the dock line, its full text also in the tooltip. */
@@ -244,6 +259,9 @@ class DispatcherControlPanel : JPanel() {
 		val values = dockSource?.invoke()
 		show(queueLabel, DispatcherDockLines.queueLine(values?.queues))
 		show(lastCycleLabel, DispatcherDockLines.lastCycleLine(values?.lastSilentCycle))
+		val unreachable = DispatcherDockLines.unreachableLine(values?.reachability)
+		show(unreachableLabel, unreachable.orEmpty())
+		if (unreachableRow.isVisible != (unreachable != null)) unreachableRow.isVisible = unreachable != null
 	}
 
 	private fun show(

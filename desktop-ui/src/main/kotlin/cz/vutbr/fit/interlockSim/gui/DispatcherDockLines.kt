@@ -11,15 +11,18 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.dispatcher.DockQueueFigures
 import cz.vutbr.fit.interlockSim.dispatcher.planner.LastSilentCycle
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LlmReachability
 import java.util.Locale
 
 /**
  * The published values the dispatcher-dock line shows (Issue #1624): the queue gauge's last sample and the last
- * silent cycle; each `null` until the run publishes one.
+ * silent cycle; each `null` until the run publishes one. Since Issue #1626 also whether the LLM run reaches Ollama
+ * ([reachability], `null` for a run with no LLM).
  */
 data class DispatcherDockValues(
 	val queues: DockQueueFigures?,
-	val lastSilentCycle: LastSilentCycle?
+	val lastSilentCycle: LastSilentCycle?,
+	val reachability: LlmReachability? = null
 )
 
 /**
@@ -31,6 +34,7 @@ data class DispatcherDockValues(
  *   (shown only when one waits). A rule-based arm has no high-level hand-off and shows "Queues: low m".
  * - "Last cycle: silent (CAUSE) at T=hh:mm:ss, k trains skipped": the silent-cycle cause of #1635, the simulated time
  *   of the cycle and k, the trains the skipped-trains note of #1413 names.
+ * - "LLM unreachable since T=hh:mm:ss" (Issue #1626), shown only while the LLM run cannot reach Ollama.
  */
 object DispatcherDockLines {
 	/** The queue line before a run publishes its first sample. */
@@ -61,6 +65,16 @@ object DispatcherDockLines {
 		val at = simClock(cycle.simTime)
 		return "Last cycle: silent (${cycle.cause.name}) at $at, ${cycle.skippedTrains} $trains skipped"
 	}
+
+	/** The text that starts the unreachable line and names its Warnings entry (Issue #1626). */
+	const val LLM_UNREACHABLE: String = "LLM unreachable"
+
+	/**
+	 * The unreachable line of [reachability] (Issue #1626): "LLM unreachable since T=hh:mm:ss" while the run cannot
+	 * reach Ollama, `null` (no line) while it can or for a run with no LLM.
+	 */
+	fun unreachableLine(reachability: LlmReachability?): String? =
+		reachability?.unreachableSince?.let { "$LLM_UNREACHABLE since ${simClock(it)}" }
 
 	/** Simulated [seconds] as "T=hh:mm:ss", whole seconds rounded down. */
 	fun simClock(seconds: Double): String {

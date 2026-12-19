@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.sweep
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
+import cz.vutbr.fit.interlockSim.context.watchdog.PREFLIGHT_FAILED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
@@ -77,10 +78,14 @@ private val logger = KotlinLogging.logger {}
  * @param store Where run snapshots are read from and abort snapshots are written to.
  * @param processRunner Seam for launching a run; the default forks a JVM. Tests substitute it so
  *   the driver's skip/timeout/report logic can be exercised without an LLM.
+ * @param preflight The campaign's preflight (Issue #1626), run once before the first child of a launching sweep
+ *   over its pending LLM cells (never on a dry run, never when no LLM run is pending); `main` passes
+ *   [OllamaSweepPreflight].
  */
 class AiSweepDriver(
 	private val store: RunSnapshotStore = DefaultRunSnapshotStore(),
-	private val processRunner: SweepProcessRunner = ForkedJvmSweepProcessRunner()
+	private val processRunner: SweepProcessRunner = ForkedJvmSweepProcessRunner(),
+	private val preflight: SweepPreflight
 ) {
 	/**
 	 * Runs [grid], writing results under [outputRoot], and renders `report.md` there.
@@ -88,6 +93,7 @@ class AiSweepDriver(
 	 * @param dryRun when `true`, enumerates and logs the runs without launching anything —
 	 *   the cheap way to check a grid file before committing hours to it.
 	 * @return a summary of what happened.
+	 * @throws SweepPreflightFailedException when the campaign's preflight fails (Issue #1626): no run is launched.
 	 */
 	fun run(
 		grid: SweepGrid,
@@ -112,6 +118,7 @@ class AiSweepDriver(
 		if (alreadyPresent.isNotEmpty()) {
 			logger.info { "[aiSweep] resuming: ${alreadyPresent.size} run(s) already present under $outputRoot" }
 		}
+		preflightPendingLlmCells(runs, alreadyPresent)
 
 		var skipped = 0
 		var completed = 0
@@ -143,6 +150,28 @@ class AiSweepDriver(
 		logger.info { "[aiSweep] finished: $summary" }
 		renderReport(outputRoot)
 		return summary
+	}
+
+	/**
+	 * The campaign's preflight (Issue #1626), once before the first child: only over the distinct LLM cells that still
+	 * have a pending run, and not at all when there is none (a resumed sweep whose LLM runs are present).
+	 *
+	 * @throws SweepPreflightFailedException when it fails: no run is launched.
+	 */
+	private fun preflightPendingLlmCells(
+		runs: List<SweepRun>,
+		alreadyPresent: Set<String>
+	) {
+		val pendingLlmCells =
+			runs
+				.filter { it.runId !in alreadyPresent && it.cell.arm == DispatcherArm.LLM_TOOL_CALLING }
+				.map { it.cell }
+				.distinct()
+		if (pendingLlmCells.isEmpty()) return
+		preflight.check(pendingLlmCells)?.let { message ->
+			logger.error { "[aiSweep] preflight failed, no run launched: $message" }
+			throw SweepPreflightFailedException(message)
+		}
 	}
 
 	/**
@@ -196,6 +225,17 @@ class AiSweepDriver(
 					"recording TIMEOUT_ABORT"
 			}
 			writeAbortSnapshot(run, RunEndCause.TIMEOUT_ABORT, fatalScan, processWallSeconds)
+			return SweepRunOutcome.ABORTED
+		}
+
+		if (result.exitCode == PREFLIGHT_FAILED_EXIT_CODE) {
+			// Issue #1626 (R50): a child's failed preflight is an infrastructure failure, not a run outcome. No run
+			// started, so the child wrote no run JSON; the synthetic abort record says so, as for a crash.
+			logger.error {
+				"[aiSweep] ${run.runId} failed its LLM preflight (exit $PREFLIGHT_FAILED_EXIT_CODE) — an " +
+					"infrastructure failure, recording CRASH"
+			}
+			writeAbortSnapshot(run, RunEndCause.CRASH, fatalScan, processWallSeconds)
 			return SweepRunOutcome.ABORTED
 		}
 

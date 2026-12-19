@@ -9,7 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelAvailability
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelShowReply
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.future.await
@@ -19,7 +21,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Per-run slot for the LLM run's model profile (Issue #1531), read once per run through
- * [ModelfileHashSource.fetch].
+ * [ModelfileHashSource.show]; since Issue #1626 the same read also carries the model's availability, which the LLM
+ * run preflight ([LlmRunPreflight]) checks before the run starts ([awaitReplyBlocking]).
  *
  * ## Why this exists
  *
@@ -33,7 +36,7 @@ import java.util.concurrent.TimeUnit
  *
  * ## Rules
  *
- * - **One read per run.** [start] runs [ModelfileHashSource.fetch] exactly once; a second [start]
+ * - **One read per run.** [start] runs [ModelfileHashSource.show] exactly once; a second [start]
  *   fails. Nothing is cached across runs by tag name: a rebuilt Modelfile under the same tag is
  *   the misconfiguration the profile exists to expose.
  * - **A failed read is absent.** A source that throws, or one that has not answered within
@@ -68,7 +71,7 @@ class ModelProfileHolder(
 	private val awaitBound: Duration = DEFAULT_AWAIT_BOUND
 ) {
 	@Volatile
-	private var read: CompletableFuture<ModelProfileRecord>? = null
+	private var read: CompletableFuture<ModelShowReply>? = null
 
 	/** `true` once [start] was called for this run, whether or not the read has a result yet. */
 	val isStarted: Boolean
@@ -89,20 +92,25 @@ class ModelProfileHolder(
 		source: ModelfileHashSource
 	) {
 		check(read == null) { "The model profile of this run is already being read" }
-		val absent = ModelProfileRecord(tag = tag, modelfileSha256 = null, numPredict = null)
+		val absentProfile = ModelProfileRecord(tag = tag, modelfileSha256 = null, numPredict = null)
+		val overBound =
+			ModelShowReply(
+				absentProfile,
+				ModelAvailability.Unreachable("the model profile read did not finish within ${awaitBound.toMillis()} ms")
+			)
 		val future =
-			CompletableFuture<ModelProfileRecord>()
-				.completeOnTimeout(absent, awaitBound.toMillis(), TimeUnit.MILLISECONDS)
+			CompletableFuture<ModelShowReply>()
+				.completeOnTimeout(overBound, awaitBound.toMillis(), TimeUnit.MILLISECONDS)
 		read = future
 		val reader =
 			Thread({
 				val profile =
 					try {
-						source.fetch(tag)
+						source.show(tag)
 					} catch (e: Throwable) {
 						// A one-shot metadata read has no state to corrupt; any failure means absent.
 						logger.warn(e) { "ModelProfileHolder: the model profile read of '$tag' failed; recorded as absent" }
-						absent
+						ModelShowReply(absentProfile, ModelAvailability.Failed(e.message ?: e.javaClass.simpleName))
 					}
 				if (!future.complete(profile)) {
 					logger.warn {
@@ -122,13 +130,20 @@ class ModelProfileHolder(
 	 * awaits its own dependent stage, because kotlinx's `CompletionStage.await()` cancels the future
 	 * it waits on when its caller is cancelled, and that must not end the run's shared read.
 	 */
-	suspend fun await(): ModelProfileRecord? = read?.thenApply { it }?.await()
+	suspend fun await(): ModelProfileRecord? = read?.thenApply { it.profile }?.await()
 
 	/**
 	 * Blocking form of [await] for callers that cannot suspend (the run recorder's `snapshot()` and
 	 * `finish()`): blocks the calling thread for at most [awaitBound] from [start].
 	 */
-	fun awaitBlocking(): ModelProfileRecord? = read?.join()
+	fun awaitBlocking(): ModelProfileRecord? = read?.join()?.profile
+
+	/**
+	 * The whole result of the read, profile and availability (Issue #1626), blocking for at most [awaitBound] from
+	 * [start]; `null` when no read was started (a run with no LLM). The LLM run preflight reads it before the run
+	 * starts, on a worker thread: never on the event dispatch thread, never in a kDisco process.
+	 */
+	fun awaitReplyBlocking(): ModelShowReply? = read?.join()
 
 	/**
 	 * Runs [action] with the read's result once it has one, on the thread that completes the read (or at once, on
@@ -136,7 +151,7 @@ class ModelProfileHolder(
 	 * wait, such as the GUI dispatcher dock (Issue #1587), which hands the result over to its own thread.
 	 */
 	fun whenComplete(action: (ModelProfileRecord) -> Unit) {
-		read?.thenAccept(action)
+		read?.thenAccept { action(it.profile) }
 	}
 
 	companion object {

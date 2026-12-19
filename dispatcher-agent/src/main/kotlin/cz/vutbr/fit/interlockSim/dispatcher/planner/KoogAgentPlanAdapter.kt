@@ -1046,11 +1046,14 @@ class KoogAgentPlanAdapter(
 			countOffersFrom?.let { nextSectionOffers?.skippedTrainIds ?: emptySet() }
 		cycleHistory.skippedTrainsNote.recordCycle(skippedTrainIds, silent = SilentCycleCause.isSilent(outcome))
 		// Issue #1624: the dock's last silent cycle, with k = the trains the note names after this cycle.
-		SilentCycleCause.of(outcome, timeoutNoOpCause)?.let { cause ->
+		val silentCause = SilentCycleCause.of(outcome, timeoutNoOpCause)
+		silentCause?.let { cause ->
 			cycleHistory.silentCycleBoard.publish(
 				LastSilentCycle(cause, simTime, cycleHistory.skippedTrainsNote.trainCount)
 			)
 		}
+		// Issue #1626: the dock's "LLM unreachable since T" line.
+		cycleHistory.reachabilityBoard.onCycle(silentCause, simTime, gotReply = (cycleReplies?.replyCount ?: 0) > 0)
 	}
 
 	/**

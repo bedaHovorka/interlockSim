@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
+import cz.vutbr.fit.interlockSim.context.watchdog.PREFLIGHT_FAILED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 
 /**
@@ -49,7 +50,13 @@ enum class RunOutcome(
 	 * also when the cancelled run returned within the grace period, so one cause maps to one code and a sweep can
 	 * tell a stall from a deadlock or a crash.
 	 */
-	ENGINE_STALLED(ENGINE_STALLED_EXIT_CODE)
+	ENGINE_STALLED(ENGINE_STALLED_EXIT_CODE),
+
+	/**
+	 * The LLM run preflight failed (Issue #1626): the model cannot call tools, or Ollama is down at start. No run
+	 * started and no run JSON is written; exit code 5 ([PREFLIGHT_FAILED_EXIT_CODE]).
+	 */
+	PREFLIGHT_FAILED(PREFLIGHT_FAILED_EXIT_CODE)
 }
 
 /**
@@ -74,6 +81,8 @@ enum class RunOutcome(
  * for [RunEndCause.DISPATCHER_IDLE] (Issue #1485, the run watchdog's idle-work trigger).
  * - [RunOutcome.ENGINE_STALLED] → [RunEndCause.ENGINE_STALLED] (Issue #1485, the run watchdog's engine-liveness
  *   trigger), with its own exit code.
+ * - [RunOutcome.PREFLIGHT_FAILED] → [RunEndCause.CRASH] (Issue #1626) — unreachable in practice, like
+ *   [RunOutcome.NOT_STARTED]: no run started, so nothing is persisted; there is no new end cause.
  *
  * @since Issue #847 round 4 (PR #891); updated Issue #909 (disambiguate TERMINATED_EARLY), Issue #1112
  */
@@ -83,6 +92,7 @@ fun RunOutcome.toRunEndCause(): RunEndCause =
 		RunOutcome.TERMINATED_EARLY -> RunEndCause.TERMINATED_EARLY
 		RunOutcome.NOT_STARTED -> RunEndCause.CRASH
 		RunOutcome.ENGINE_STALLED -> RunEndCause.ENGINE_STALLED
+		RunOutcome.PREFLIGHT_FAILED -> RunEndCause.CRASH
 	}
 
 /**

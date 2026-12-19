@@ -43,6 +43,15 @@ and pinned by `DispatcherRuntimeJoinTest`; do not remove it, and keep this modul
   `DefaultRunSnapshotStore.DEFAULT_ROOT` is that path relative to the working
   directory, so reading it from the module directory would silently produce an
   all-zero report. It reads existing JSON only.
+- **An LLM run passes the LLM run preflight first (Issue #1626).** `LlmRunPreflight` checks the run's one
+  `/api/show` read (Ollama reachable, model pulled, `tools`, and `thinking` when the profile sets `think`) before
+  the first tick; a failure starts no run (CLI exit code 5, `PREFLIGHT_FAILED_EXIT_CODE`; GUI dialog). CI has no
+  Ollama, so a test on an LLM example built through Koin keeps the fake `ModelfileHashSource` of
+  `InterlockSimTestModule` (it reports `tools`), and a test that goes through `Main` points `OLLAMA_BASE_URL` at a
+  `MockOllamaServer` (`:desktop-ui` test sources) that answers `/api/show` with `tools`. No production switch skips
+  the preflight. **Rule for later leaves:** a leaf that adds an LLM-example test and merges after #1626 uses the same
+  fake source or mock reply; its solo run with `CI=true` and `OLLAMA_BASE_URL` on a closed port proves that the test
+  passes without Ollama.
 - **MockWebServer is pinned to 5.x** because koog-agents' transitive aws-smithy
   forces okhttp 5.x, and mockwebserver 4.x crashes on the removed
   `okhttp3.internal.Util`.
