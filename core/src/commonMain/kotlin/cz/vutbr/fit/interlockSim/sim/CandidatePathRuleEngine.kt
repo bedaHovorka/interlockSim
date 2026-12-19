@@ -20,12 +20,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * **Dormant pipeline stage (Issue #978).** This engine has no production caller today; the
  * owner ruled it dormant, not dead (2026-09-25). It remains the intended design for
  * rule-based multi-route selection in [RuleBasedDispatcher] — SP2b.5 (Issue #560) shipped
- * only the rationale API ([selectWithRationale]; the decision-side list retired with the decision type, #1634), and wiring
- * this engine into [RuleBasedDispatcher]'s per-tick multi-route selection never landed.
+ * only the rationale API ([selectWithRationale]; the decision-side list retired with the decision type,
+ * #1634), and wiring this engine into [RuleBasedDispatcher]'s per-tick multi-route selection never landed.
  * Downstream, the SP2b.3 path-command translator was likewise unwired and is deleted (Issue #1480), and the
- * signal and switch decisions it would have fed had no live producer and retired with the decision type
- * (Issue #1634; the hold decision was retired in #1483) in production (`docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md`), and the production
- * ESA-11 switch-before-signal ordering is enforced instead by
+ * signal and switch decisions it would have fed had no live producer in production
+ * (`docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md`) and retired with the decision type (Issue #1634; the
+ * hold decision was retired in #1483), and the production ESA-11 switch-before-signal ordering is enforced instead by
  * [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]'s
  * `configureAndRegisterSwitches`, not here. Its only observers are its own unit tests
  * (`CandidatePathRuleEngineTest`, `DispatchDecisionSp2b5Test`); no golden/heavy/parity gate

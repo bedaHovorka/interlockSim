@@ -152,8 +152,8 @@ fun wireSynchronousDispatcher(
 			dispatcher.decide(observation).forEachIndexed { index, decision ->
 				// Same per-decision exception isolation as DispatchDecisionApplier
 				// (dispatcher-agent) — see that class's onControlStep() KDoc for the full
-				// incident. Not reachable via RuleBasedDispatcher today (it never emits the
-				// tool-driven subtypes an LLM-hallucinated argument could poison), but kept
+				// incident. Not reachable via RuleBasedDispatcher today (it emits only admissions and
+				// hop reservations, no command an LLM-hallucinated argument could poison), but kept
 				// consistent in case this synchronous path is ever wired to an LLM dispatcher.
 				try {
 					applyDecision(decision, loop, pipeline, planning, index.toLong())

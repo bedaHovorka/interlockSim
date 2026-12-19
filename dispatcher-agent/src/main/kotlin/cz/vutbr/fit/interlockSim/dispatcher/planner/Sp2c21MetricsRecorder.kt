@@ -111,7 +111,12 @@ class Sp2c21MetricsRecorder(
 				is HighLevelCommand.RequestRoute ->
 					"RequestRoute|${decision.train}|${decision.fromName}|${decision.toName}"
 				// A V2 command: its recorded kind and train (no producer reaches this recorder yet).
-				else -> "${decision.recordedKind()}|${decision.extractTrainId()}||"
+				is HighLevelCommand.SetRoute,
+				is HighLevelCommand.Reroute,
+				is HighLevelCommand.CancelRoute,
+				is HighLevelCommand.RenewRoute,
+				is HighLevelCommand.HoldTrain,
+				is HighLevelCommand.ReleaseHold -> "${decision.recordedKind()}|${decision.extractTrainId()}||"
 			}
 	}
 

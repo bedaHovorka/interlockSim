@@ -73,8 +73,8 @@ private val logger = KotlinLogging.logger {}
  * (SP3.1 #1456 Q9): at the control-step drain, inside a kDisco process, or in teardown. Its
  * production caller of [requestRoute] is the low-level executor `NetworkCommandExecutor`, which every arm's
  * applier reaches at the drain (Issue #1480; the decision-side helper retired in Issue #1634);
- * `TargetSelectionSingleEntryTest` pins that set. The routing thread and the dispatcher thread never call this port: they post
- * commands.
+ * `TargetSelectionSingleEntryTest` pins that set. The routing thread and the dispatcher thread never call
+ * this port: they post commands.
  *
  * @param env The simulation environment providing element lookups and routing services.
  * @param pathReservationService Path reservation service (defaults to

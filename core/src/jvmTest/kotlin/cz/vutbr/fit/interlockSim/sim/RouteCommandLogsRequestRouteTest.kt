@@ -27,8 +27,8 @@ import java.util.stream.Stream
 
 /**
  * Issue #1066 review round (PR #1082): every [RouteRequestResult] branch of a V1 route request must produce
- * its own log line ([logRequestRouteResult]; the tool-driven decision helper that called it retired in #1634). The sealed hierarchy
- * gained [RouteRequestResult.DivergesFromHeldRoute] in this PR, and Sonar's new-code report
+ * its own log line ([logRequestRouteResult]; the decision helper that called it retired in #1634). The sealed
+ * hierarchy gained [RouteRequestResult.DivergesFromHeldRoute] in this PR, and Sonar's new-code report
  * showed none of the `when` branches in `logRequestRouteResult` were exercised by tests at all —
  * only indirectly through integration runs that do not assert on log output.
  *

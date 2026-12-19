@@ -23,8 +23,8 @@ import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
  *
  * The switch count of the navigator's former `findCandidatePaths`, removed in Issue #1466 (no
  * production caller, and its switch-blind listing was unbounded). The candidate pipeline
- * (`CandidatePathRuleEngine`; the SP2b.3 path-command translator was deleted in Issue #1480) is dormant (Issue #978), so only its tests build
- * candidates, here.
+ * (`CandidatePathRuleEngine`; the SP2b.3 path-command translator was deleted in Issue #1480) is dormant
+ * (Issue #978), so only its tests build candidates, here.
  */
 fun pathCandidateOf(
 	start: PathSeparator,

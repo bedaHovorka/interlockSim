@@ -65,11 +65,10 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * ## Decision routing
  *
- * | Decision | Applied via |
- * |---|---|
- * | [HighLevelCommand.ApproveTrain] | [onApproveTrain] callback (into [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain]) |
- * | [HighLevelCommand.ReservePath] | [NetworkActuatorPort.requestRoute] |
- * | [HighLevelCommand.NoOp] | no-op |
+ * - [HighLevelCommand.ApproveTrain]: the [onApproveTrain] callback (into
+ *   [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain]).
+ * - [HighLevelCommand.ReservePath]: [NetworkActuatorPort.requestRoute].
+ * - [HighLevelCommand.NoOp]: no-op.
  *
  * Decisions are applied in FIFO order matching the posting order on the driver thread.
  *
@@ -232,11 +231,11 @@ class DispatchDecisionApplier(
 	 * decision and controls whether it is applied, held as a SEMI_AUTO row in [semiAutoRows] for
 	 * the operator, or dropped:
 	 *
-	 * | Effective mode | Behaviour |
-	 * |---|---|
-	 * | [DispatcherMode.AUTO] | Apply directly. |
-	 * | [DispatcherMode.SEMI_AUTO] | Hold it as a row in [semiAutoRows] (Issue #1619); it commits at the first drain after the operator's approval. If no holder is wired, the decision is dropped with a warning. |
-	 * | [DispatcherMode.MANUAL] | Drop the decision without invoking the actuator port; a debug line is logged. [HighLevelCommand.NoOp] passes through as a no-op regardless of mode. |
+	 * - [DispatcherMode.AUTO]: apply directly.
+	 * - [DispatcherMode.SEMI_AUTO]: hold it as a row in [semiAutoRows] (Issue #1619); it commits at the first
+	 *   drain after the operator's approval. If no holder is wired, the decision is dropped with a warning.
+	 * - [DispatcherMode.MANUAL]: drop the decision without invoking the actuator port; a debug line is logged.
+	 *   [HighLevelCommand.NoOp] passes through as a no-op regardless of mode.
 	 *
 	 * The mode is read once per decision via [DispatcherModeState.getEffectiveMode], so
 	 * a mode change becomes effective on the next drained decision.
@@ -329,7 +328,7 @@ class DispatchDecisionApplier(
 		private val logger = KotlinLogging.logger {}
 
 		/** Log prefix of this applier's route-command log lines (`logRequestRouteResult`, `logRouteRelease`). */
-		private const val TOOL_DRIVEN_LOG_PREFIX = "DispatchDecisionApplier"
+		private const val ROUTE_LOG_PREFIX = "DispatchDecisionApplier"
 
 		/** Fallback drop message when an [IllegalArgumentException] carries no message of its own. */
 		private const val INVALID_ARGUMENT_MESSAGE = "invalid argument"
@@ -1590,11 +1589,11 @@ class DispatchDecisionApplier(
 		command: HighLevelCommand.CancelTrainRoutes,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): Denial? {
-		logger.debug { "$TOOL_DRIVEN_LOG_PREFIX: applying ReleaseRoute trainName=${command.train}" }
+		logger.debug { "$ROUTE_LOG_PREFIX: applying ReleaseRoute trainName=${command.train}" }
 		val result = commit(command, correlation)
 		check(result is CommitResult.RouteReleased) { "A by-train release committed to $result" }
 		val release = result.release
-		logRouteRelease(TOOL_DRIVEN_LOG_PREFIX, command.train, release)
+		logRouteRelease(ROUTE_LOG_PREFIX, command.train, release)
 		publishOutcome(correlation) {
 			AppliedOutcome.Released(
 				trainId = command.train,
@@ -1642,12 +1641,12 @@ class DispatchDecisionApplier(
 			return ApplyResult(true, skippedDuplicate(command.train))
 		}
 		logger.debug {
-			"$TOOL_DRIVEN_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +
+			"$ROUTE_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +
 				"to=${command.toName}"
 		}
 		val committed = commit(command, correlation)
 		val result = routeResultOf(committed) ?: return refusedV1Route(command, committed, correlation)
-		logRequestRouteResult(TOOL_DRIVEN_LOG_PREFIX, command.train, command.fromName, command.toName, result)
+		logRequestRouteResult(ROUTE_LOG_PREFIX, command.train, command.fromName, command.toName, result)
 		if (result is RouteRequestResult.Reserved) {
 			appliedRequestRoutes.add(reservationKey)
 			onBlockTransition(command.train)

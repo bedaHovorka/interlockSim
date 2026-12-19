@@ -335,10 +335,8 @@ class DispatcherControlPanel : JPanel() {
 	 * "Why this route?" button has always shown it.
 	 *
 	 * Must be called from the EDT.
-	 *
-	 * @param decision The command the dispatcher applied
 	 */
-	fun updateDecisionRationale(decision: HighLevelCommand) {
+	fun updateDecisionRationale() {
 		lastDecisionRationale = emptyList()
 	}
 
