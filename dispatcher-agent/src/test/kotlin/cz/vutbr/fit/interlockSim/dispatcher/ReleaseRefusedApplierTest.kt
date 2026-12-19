@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.agents.Affordance
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CompactTextRenderer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.RenderContext
@@ -27,7 +28,6 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
@@ -69,7 +69,7 @@ class ReleaseRefusedApplierTest {
 				routeTable = RouteTable.EMPTY
 			)
 		correlationMap.newCycle()
-		queue.postAll(listOf(DispatchDecision.ReleaseRoute("T-087")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.CancelTrainRoutes("T-087")), ActionAuthor.LLM)
 		applier.onControlStep()
 		val outcomes = outcomeSink.drainSince(0L)
 		val rendered =

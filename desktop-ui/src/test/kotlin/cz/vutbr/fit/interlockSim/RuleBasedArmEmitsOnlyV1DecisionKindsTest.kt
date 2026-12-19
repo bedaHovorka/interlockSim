@@ -31,8 +31,9 @@ import java.util.concurrent.TimeUnit
 /**
  * Issue #1588 (PR 1, owner ruling R44), the decision-level half of the rule-based arms' run-level check: a whole
  * run of the planner-less arm of `ExampleRegistry.wireDispatcherAgent` emits no V2 and no hold decision. The
- * decision kinds of the run (the `DispatchDecision` class names the run recorder counts in
- * [DispatcherRunSnapshot.emittedByActionType]) stay inside the V1 set, and no train-waiting command kind leaves
+ * decision kinds of the run (the recorded kinds the run recorder counts in [DispatcherRunSnapshot.emittedByActionType]:
+ * a command's `recordedKind()`, so `CancelTrainRoutes` counts as `ReleaseRoute` and `no_op` as `NoAction`) stay
+ * inside the V1 set, and no train-waiting command kind leaves
  * the run: no hold, no renewal, no cancel or release by route id, no emergency kind (nothing produces one before
  * #1484) and no tool-driven V2 route (the arm's rule planner produces admissions and hop routes only). There is
  * deliberately no commit-observation seam on this arm (the command capture exists only on the routed LLM path),

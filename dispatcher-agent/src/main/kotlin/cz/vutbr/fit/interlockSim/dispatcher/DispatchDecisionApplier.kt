@@ -43,24 +43,18 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.DenialStage
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
-import cz.vutbr.fit.interlockSim.sim.DispatchDecisionKind
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListener
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
-import cz.vutbr.fit.interlockSim.sim.ToolDrivenOutcome
-import cz.vutbr.fit.interlockSim.sim.applyToolDrivenToActuator
 import cz.vutbr.fit.interlockSim.sim.logRequestRouteResult
 import cz.vutbr.fit.interlockSim.sim.logRouteRelease
-import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
-import cz.vutbr.fit.interlockSim.sim.toRationaleLogSuffix
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Sim-thread applier that drains its decision source ([queue]) at each simulation control
- * step and applies every [DispatchDecision] through the actuator ports.
+ * step and applies every [HighLevelCommand] through the actuator ports.
  *
  * Registered as a [ControlStepListener] on [ShuntingLoop][cz.vutbr.fit.interlockSim.sim.ShuntingLoop]
  * before the simulation starts.  [onControlStep] is called synchronously by
@@ -71,23 +65,22 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * ## Decision routing
  *
- * | Decision | Applied via |
- * |---|---|
- * | [DispatchDecision.ApproveTrain] | [onApproveTrain] callback (into [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain]) |
- * | [DispatchDecision.ReservePath] | [NetworkActuatorPort.requestRoute] |
- * | [DispatchDecision.NoAction] | no-op |
+ * - [HighLevelCommand.ApproveTrain]: the [onApproveTrain] callback (into
+ *   [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain]).
+ * - [HighLevelCommand.ReservePath]: [NetworkActuatorPort.requestRoute].
+ * - [HighLevelCommand.NoOp]: no-op.
  *
  * Decisions are applied in FIFO order matching the posting order on the driver thread.
  *
  * ## Through the translator (Issue #1480)
  *
- * Every decision with a command form ([toHighLevelCommand]) is carried out the way of every arm: the
+ * Every [HighLevelCommand] is carried out the way of every arm: the
  * translator against the tick's published snapshot ([snapshotSource]), the low-level queue and its drain,
  * all inside this control step ([InlineCommandPipeline]), so O = N = D; the port calls are the
  * [NetworkCommandExecutor]'s. Each drained decision is its own one-command batch, so the mode gate, the
  * SEMI_AUTO row and the apply-time cap check still run per decision, in drain order, as before.
- * The table above names the port each command reaches. [DispatchDecision.SetSignalAspect] and
- * [DispatchDecision.SetSwitchPosition] have no command form and keep today's direct port call. A CI twin
+ * The table above names the port each command reaches. The signal and switch decisions that had no command
+ * form retired with the decision type (Issue #1634), and with them the direct port call. A CI twin
  * hands its [HighLevelCommand]s in directly through [applyCommands], with no decision source.
  *
  * ## The routed path of the LLM arm (Issue #1481)
@@ -113,7 +106,7 @@ import java.util.concurrent.atomic.AtomicLong
  *   `STALE_SNAPSHOT` past K; nothing waits. If no holder is wired, drop with a warning.
  * - [DispatcherMode.MANUAL] — drop every actuating decision (a debug line is logged) except an
  *   [ActionAuthor.OPERATOR] one: under MANUAL the operator may end any hold (owner ruling R36, #1484).
- *   [DispatchDecision.NoAction] is unaffected — it is a no-op regardless of mode.
+ *   [HighLevelCommand.NoOp] is unaffected — it is a no-op regardless of mode.
  *
  * The high-level commands a caller hands in through [applyCommands] meet the MANUAL drop too (Issue #1483: a
  * hold arrives only as a command, never as a decision); they hold no SEMI_AUTO row (Issue #1619: only a decision of the queue does).
@@ -226,8 +219,7 @@ class DispatchDecisionApplier(
 	 * the loop's hold evaluator and the executor refuses a produced `SetSwitch` on the live switch reading of the
 	 * context. Every wiring on a simulation context passes it. `null` (the default, a unit test with no context)
 	 * builds the executor with [commandExecutorWithoutContext] on [networkActuator], [onApproveTrain] and
-	 * [trainLifecyclePort], with no switch reading: a produced `SetSwitch` is refused `CONFLICT`. The direct port
-	 * call of today's `SetSwitchPosition` decisions is unaffected either way.
+	 * [trainLifecyclePort], with no switch reading: a produced `SetSwitch` is refused `CONFLICT`.
 	 */
 	private val commandExecution: ArmCommandExecution? = null,
 	/**
@@ -239,11 +231,11 @@ class DispatchDecisionApplier(
 	 * decision and controls whether it is applied, held as a SEMI_AUTO row in [semiAutoRows] for
 	 * the operator, or dropped:
 	 *
-	 * | Effective mode | Behaviour |
-	 * |---|---|
-	 * | [DispatcherMode.AUTO] | Apply directly. |
-	 * | [DispatcherMode.SEMI_AUTO] | Hold it as a row in [semiAutoRows] (Issue #1619); it commits at the first drain after the operator's approval. If no holder is wired, the decision is dropped with a warning. |
-	 * | [DispatcherMode.MANUAL] | Drop the decision without invoking the actuator port; a debug line is logged. [DispatchDecision.NoAction] passes through as a no-op regardless of mode. |
+	 * - [DispatcherMode.AUTO]: apply directly.
+	 * - [DispatcherMode.SEMI_AUTO]: hold it as a row in [semiAutoRows] (Issue #1619); it commits at the first
+	 *   drain after the operator's approval. If no holder is wired, the decision is dropped with a warning.
+	 * - [DispatcherMode.MANUAL]: drop the decision without invoking the actuator port; a debug line is logged.
+	 *   [HighLevelCommand.NoOp] passes through as a no-op regardless of mode.
 	 *
 	 * The mode is read once per decision via [DispatcherModeState.getEffectiveMode], so
 	 * a mode change becomes effective on the next drained decision.
@@ -263,7 +255,7 @@ class DispatchDecisionApplier(
 	private val operatorRejectionSink: OperatorRejectionSink? = null,
 	/**
 	 * Optional observer notified (on the kDisco simulation thread) for each applied,
-	 * non-[DispatchDecision.NoAction] decision.
+	 * non-[HighLevelCommand.NoOp] decision.
 	 *
 	 * When `null` (the default) the applier does not surface applied decisions to any
 	 * listener. When non-null (e.g. a
@@ -271,8 +263,8 @@ class DispatchDecisionApplier(
 	 * per-context Koin scope), every gated, non-`NoAction` decision is forwarded
 	 * so a GUI ("Why this route?" panel) can display its rationale.
 	 *
-	 * Dropped decisions (under [DispatcherMode.MANUAL]), [DispatchDecision.NoAction], and
-	 * apply-time refusals (an [DispatchDecision.ApproveTrain] refused with
+	 * Dropped decisions (under [DispatcherMode.MANUAL]), [HighLevelCommand.NoOp], and
+	 * apply-time refusals (an [HighLevelCommand.ApproveTrain] refused with
 	 * [ApplyFailureCode.CAP_EXCEEDED_APPLY] — see [applyApproveTrain]) do not trigger the listener:
 	 * it fires only for decisions that were actually applied.
 	 *
@@ -280,7 +272,7 @@ class DispatchDecisionApplier(
 	 */
 	private val onDecisionApplied: DispatchDecisionListener? = null,
 	/**
-	 * Identity-keyed side map used to correlate each drained [DispatchDecision]
+	 * Identity-keyed side map used to correlate each drained [HighLevelCommand]
 	 * back to the [CommandId] and tick index assigned at post time.
 	 *
 	 * When `null` (the default) no correlation is performed and [outcomeSink] is never
@@ -335,8 +327,8 @@ class DispatchDecisionApplier(
 	companion object {
 		private val logger = KotlinLogging.logger {}
 
-		/** Log prefix this applier passes to the shared [applyToolDrivenToActuator] helper. */
-		private const val TOOL_DRIVEN_LOG_PREFIX = "DispatchDecisionApplier"
+		/** Log prefix of this applier's route-command log lines (`logRequestRouteResult`, `logRouteRelease`). */
+		private const val ROUTE_LOG_PREFIX = "DispatchDecisionApplier"
 
 		/** Fallback drop message when an [IllegalArgumentException] carries no message of its own. */
 		private const val INVALID_ARGUMENT_MESSAGE = "invalid argument"
@@ -529,12 +521,12 @@ class DispatchDecisionApplier(
 	 *
 	 * ## Why eviction is needed
 	 *
-	 * [appliedReservations] exists to suppress a *duplicate* [DispatchDecision.ReservePath]
+	 * [appliedReservations] exists to suppress a *duplicate* [HighLevelCommand.ReservePath]
 	 * decided twice before its first application is reflected back (see [applyReservePath]).
 	 * That in-flight race is only possible while the reservation is still active. Once ANY
 	 * block release happens for [trainId] (e.g. after a reversal re-approaches a hop it
 	 * already traversed once, or simply as it completes its journey and exits), a later
-	 * identical [DispatchDecision.ReservePath] is by construction a fresh request, not a
+	 * identical [HighLevelCommand.ReservePath] is by construction a fresh request, not a
 	 * stale duplicate in flight — so it must not stay suppressed.
 	 *
 	 * This is intentionally coarse (it clears every recorded hop for [trainId], not just the
@@ -554,11 +546,11 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * Result of applying one [DispatchDecision] — decouples two independent signals that used
+	 * Result of applying one [HighLevelCommand] — decouples two independent signals that used
 	 * to be conflated into a single `Boolean`.
 	 *
 	 * @property decisionApplied Whether [onDecisionApplied] should fire for this decision.
-	 *   `false` only for [DispatchDecision.NoAction], an [DispatchDecision.ApproveTrain]
+	 *   `false` only for [HighLevelCommand.NoOp], an [HighLevelCommand.ApproveTrain]
 	 *   refused at apply time ([ApplyFailureCode.CAP_EXCEEDED_APPLY]) and a V1 route command refused before the
 	 *   port ([refusedV1Route], Issue #1657).
 	 * @property denial The typed refusal to report to [actionOutcomeSink] (Issue #1464), or `null`
@@ -572,7 +564,7 @@ class DispatchDecisionApplier(
 	)
 
 	/**
-	 * Drains [queue] and applies each pending [DispatchDecision] via the actuator ports.
+	 * Drains [queue] and applies each pending [HighLevelCommand] via the actuator ports.
 	 *
 	 * Always called on the kDisco simulation thread from
 	 * [ShuntingLoop.iteration][cz.vutbr.fit.interlockSim.sim.ShuntingLoop].
@@ -581,7 +573,7 @@ class DispatchDecisionApplier(
 	 *
 	 * ## Per-decision exception isolation
 	 *
-	 * Tool-driven decisions ([DispatchDecision.RequestRoute] etc.) can carry
+	 * Tool-driven decisions ([HighLevelCommand.RequestRoute] etc.) can carry
 	 * LLM-hallucinated string arguments (for example a blank train name). An unknown endpoint
 	 * name no longer throws: [NetworkActuatorPort.requestRoute] returns
 	 * `RouteRequestResult.UnresolvedEndpoint` for it (Issue #973). Other argument checks still
@@ -624,7 +616,7 @@ class DispatchDecisionApplier(
 
 	/** Whether [decision] of an inline arm waits as a SEMI_AUTO row ([SemiAutoRowDrain.holdsInline], Issue #1619). */
 	private fun holdsRow(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): Boolean =
 		rowDrain?.holdsInline(decision, correlation, { modeState?.getEffectiveMode() }, snapshotSource, routeTable) == true
@@ -824,7 +816,7 @@ class DispatchDecisionApplier(
 		parent: RoutedDecision,
 		inFlight: RoutedInFlight
 	) {
-		val command = checkNotNull(parent.command)
+		val command = parent.command
 		val correlation = parent.correlation
 		if (!commandGateOpen(command, correlation.author)) {
 			inFlight.notCarried = CommitResult.NotCarried(parent.gateDenial())
@@ -832,7 +824,7 @@ class DispatchDecisionApplier(
 		}
 		val result =
 			try {
-				applyCommand(command, correlation, emptyList())
+				applyCommand(command, correlation)
 			} catch (e: IllegalArgumentException) {
 				logger.warn(e) { "Dropping routed ${command::class.simpleName} — invalid argument(s): ${e.message}" }
 				ApplyResult(true, Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
@@ -864,7 +856,7 @@ class DispatchDecisionApplier(
 		parent: RoutedDecision,
 		result: CommitResult
 	) {
-		val command = parent.command ?: return
+		val command = parent.command
 		val call = parent.v2CallOf() ?: return
 		publishOutcome(parent.correlation) {
 			commandOutcomeOf(call, command, result, networkActuator, it.id, it.tickIndex)
@@ -889,7 +881,7 @@ class DispatchDecisionApplier(
 		val gateOpen =
 			parentTally.gateOpen(parent, parts) {
 				parent.decision?.let { shouldApply(it, parent.correlation.author, routed = true) }
-					?: commandGateOpen(checkNotNull(parent.command), parent.correlation.author)
+					?: commandGateOpen(parent.command, parent.correlation.author)
 			}
 		if (!gateOpen) return CommitResult.NotCarried(parent.gateDenial())
 		// Issue #1572 review: an admission part consults the LIVE cap before each admission, the same
@@ -977,7 +969,7 @@ class DispatchDecisionApplier(
 	 * [dropInvalid]).
 	 */
 	private fun applyOne(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): Denial? {
 		try {
@@ -994,7 +986,7 @@ class DispatchDecisionApplier(
 			routedInFlight?.let { it.denial = it.denial ?: result.denial }
 			// Notify the action outcome sink with author attribution. No logging
 			// here — this runs on the sim thread and log calls inject latency.
-			if (decision !is DispatchDecision.NoAction) {
+			if (decision !is HighLevelCommand.NoOp) {
 				reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, result.denial, result.refusedAt)
 			}
 			return result.denial
@@ -1009,7 +1001,7 @@ class DispatchDecisionApplier(
 	 * [AppliedOutcome.DroppedInvalid] and reports a `DROPPED_INVALID` denial to the action outcome sink.
 	 */
 	private fun dropInvalid(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		correlation: CommandCorrelationMap.CommandAndTick?,
 		e: IllegalArgumentException
 	) {
@@ -1032,7 +1024,7 @@ class DispatchDecisionApplier(
 		}
 		// Notify the action outcome sink about the drop. No logging here —
 		// this runs on the sim thread.
-		if (decision !is DispatchDecision.NoAction) {
+		if (decision !is HighLevelCommand.NoOp) {
 			reportActionOutcome(
 				decision.recordedKind(),
 				decision.subject(),
@@ -1093,18 +1085,18 @@ class DispatchDecisionApplier(
 	 * the decision has been dropped by the mode gate (a debug/warn line has been
 	 * logged and no actuator side effect must occur).
 	 *
-	 * [DispatchDecision.NoAction] always returns `true` — applying it is a no-op
+	 * [HighLevelCommand.NoOp] always returns `true` — applying it is a no-op
 	 * regardless of mode, and short-circuiting it here would suppress the exhaustive-
 	 * `when` guarantee in [applyDecision]. Under MANUAL only an [ActionAuthor.OPERATOR] decision passes
 	 * ([manualDrops], owner ruling R36 on #1484).
 	 */
 	private fun shouldApply(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		author: ActionAuthor?,
 		routed: Boolean = false
 	): Boolean {
 		val state = modeState ?: return true
-		if (decision is DispatchDecision.NoAction) return true
+		if (decision is HighLevelCommand.NoOp) return true
 		return when (state.getEffectiveMode()) {
 			DispatcherMode.AUTO -> true
 			DispatcherMode.MANUAL -> !manualDrops(author, decision::class.simpleName)
@@ -1124,44 +1116,25 @@ class DispatchDecisionApplier(
 	}
 
 	// Returns `true` when the decision was actually applied (so [onDecisionApplied] should fire); `false`
-	// for [DispatchDecision.NoAction] and for an [DispatchDecision.ApproveTrain] refused at apply time
+	// for [HighLevelCommand.NoOp] and for an [HighLevelCommand.ApproveTrain] refused at apply time
 	// (CAP_EXCEEDED_APPLY) — those are not "applied" and must not surface to the GUI "Why this route?"
 	// observer. Every decision with a command form goes through the translator (Issue #1480).
 	private fun applyDecision(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		correlation: CommandCorrelationMap.CommandAndTick?
-	): ApplyResult =
-		when (decision) {
-			// ── Tool-driven subtypes with no command form: today's direct port call ──────
-			// SetSignalAspect and SetSwitchPosition publish no outcome (no AppliedOutcome is defined for them).
-			// A routed parent never takes the direct port call: its low-level command goes through the one
-			// fail-closed executor (the routing thread refuses these two decisions before they get here).
-			is DispatchDecision.SetSignalAspect ->
-				routedInFlight?.let { ApplyResult(true, denialOf(executeInFlight(it))) } ?: run {
-					val applied = applyThroughSharedHelper<ToolDrivenOutcome.SignalSet>(decision).applied
-					ApplyResult(true, if (applied) null else refusedSignal(decision))
-				}
-			is DispatchDecision.SetSwitchPosition ->
-				routedInFlight?.let { ApplyResult(true, denialOf(executeInFlight(it))) } ?: run {
-					val applied = applyThroughSharedHelper<ToolDrivenOutcome.SwitchSet>(decision).applied
-					ApplyResult(true, if (applied) null else refusedSwitch(decision))
-				}
-			else -> applyCommand(checkNotNull(decision.toHighLevelCommand()), correlation, decision.rationale)
-		}
+	): ApplyResult = applyCommand(decision, correlation)
 
 	/**
 	 * Carries out one [command] through the translator and the drain, with today's bookkeeping and outcomes
-	 * per command type (Issue #1480). [rationale] is the decision's, for the log lines; empty for a command a
-	 * CI twin hands in.
+	 * per command type (Issue #1480).
 	 */
 	private fun applyCommand(
 		command: HighLevelCommand,
-		correlation: CommandCorrelationMap.CommandAndTick?,
-		rationale: List<String>
+		correlation: CommandCorrelationMap.CommandAndTick?
 	): ApplyResult =
 		when (command) {
 			is HighLevelCommand.ApproveTrain -> {
-				val admitted = applyApproveTrain(command.train, rationale, correlation)
+				val admitted = applyApproveTrain(command.train, correlation)
 				ApplyResult(admitted, if (!admitted) capExceededDenial(command.train) else null)
 			}
 			// Same decisionApplied convention as the RequestRoute branch below: the actuator was reached
@@ -1170,12 +1143,12 @@ class DispatchDecisionApplier(
 			is HighLevelCommand.ReservePath -> applyReservePath(command, correlation)
 			is HighLevelCommand.NoOp -> ApplyResult(false)
 			// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
-			is HighLevelCommand.CancelTrainRoutes -> ApplyResult(true, applyReleaseRoute(command, correlation, rationale))
+			is HighLevelCommand.CancelTrainRoutes -> ApplyResult(true, applyReleaseRoute(command, correlation))
 			// decisionApplied stays true regardless of RouteRequestResult: the actuator was reached and the
 			// attempt is surfaced to the GUI "Why this route?" observer either way. Only the denial — which
 			// drives actionOutcomeSink's phase/code — varies with the actual result. A translator refusal
 			// never reached the actuator, so it is not applied ([refusedV1Route]).
-			is HighLevelCommand.RequestRoute -> applyRequestRoute(command, correlation, rationale)
+			is HighLevelCommand.RequestRoute -> applyRequestRoute(command, correlation)
 			// V2 commands, carried out with their typed denial. A set_route the port answered is counted like a V1
 			// route request: a grant as a block transition, a refusal as a failed reservation ([countRouteRequest]).
 			is HighLevelCommand.SetRoute,
@@ -1234,7 +1207,7 @@ class DispatchDecisionApplier(
 			val recorded = command.recordedAs()
 			val result =
 				try {
-					applyCommand(command, correlation, emptyList())
+					applyCommand(command, correlation)
 				} catch (e: IllegalArgumentException) {
 					logger.warn(e) { "applyCommands: dropping ${command::class.simpleName} — invalid argument(s): ${e.message}" }
 					ApplyResult(true, Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
@@ -1363,21 +1336,6 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * The denial of a refused [DispatchDecision.SetSignalAspect]: the port answered `false` (Issue #1485), so
-	 * the command was not carried out and must not restart the idle-work clock. Reuses
-	 * [DenialCode.DROPPED_INVALID]; a new code would reshape the per-code rows (schema bump).
-	 */
-	private fun refusedSignal(decision: DispatchDecision.SetSignalAspect): Denial =
-		Denial.Plain(DenialCode.DROPPED_INVALID, "Signal '${decision.semaphoreName}' does not exist or is constant")
-
-	/**
-	 * The denial of a refused [DispatchDecision.SetSwitchPosition], as [refusedSignal]. A "locked" switch is
-	 * really WAIT-class rather than NEVER; a future `set_switch` tool leaf owns a dedicated code.
-	 */
-	private fun refusedSwitch(decision: DispatchDecision.SetSwitchPosition): Denial =
-		Denial.Plain(DenialCode.DROPPED_INVALID, "Switch '${decision.switchName}' does not exist or is locked")
-
-	/**
 	 * Publishes an [AppliedOutcome] built by [outcome] to [outcomeSink] when [correlation] is
 	 * non-null; a no-op otherwise.
 	 *
@@ -1423,7 +1381,6 @@ class DispatchDecisionApplier(
 	 */
 	private fun applyApproveTrain(
 		train: String,
-		rationale: List<String>,
 		correlation: CommandCorrelationMap.CommandAndTick?
 	): Boolean {
 		val liveCount = liveAdmissionCount()
@@ -1445,10 +1402,7 @@ class DispatchDecisionApplier(
 			}
 			return false
 		}
-		logger.debug {
-			"Applying ApproveTrain: trainId=$train" +
-				rationale.toRationaleLogSuffix()
-		}
+		logger.debug { "Applying ApproveTrain: trainId=$train" }
 		commit(HighLevelCommand.ApproveTrain(train), correlation)
 		publishOutcome(correlation) {
 			AppliedOutcome.Approved(
@@ -1633,16 +1587,13 @@ class DispatchDecisionApplier(
 	 */
 	private fun applyReleaseRoute(
 		command: HighLevelCommand.CancelTrainRoutes,
-		correlation: CommandCorrelationMap.CommandAndTick?,
-		rationale: List<String>
+		correlation: CommandCorrelationMap.CommandAndTick?
 	): Denial? {
-		logger.debug {
-			"$TOOL_DRIVEN_LOG_PREFIX: applying ReleaseRoute trainName=${command.train}" + rationale.toRationaleLogSuffix()
-		}
+		logger.debug { "$ROUTE_LOG_PREFIX: applying ReleaseRoute trainName=${command.train}" }
 		val result = commit(command, correlation)
 		check(result is CommitResult.RouteReleased) { "A by-train release committed to $result" }
 		val release = result.release
-		logRouteRelease(TOOL_DRIVEN_LOG_PREFIX, command.train, release)
+		logRouteRelease(ROUTE_LOG_PREFIX, command.train, release)
 		publishOutcome(correlation) {
 			AppliedOutcome.Released(
 				trainId = command.train,
@@ -1654,21 +1605,6 @@ class DispatchDecisionApplier(
 			)
 		}
 		return release.refused
-	}
-
-	/**
-	 * Applies the tool-driven [decision] through [applyToolDrivenToActuator] — the single
-	 * source of its actuator call and logging — and returns the [ToolDrivenOutcome] the helper
-	 * reported, which must be a [T] for this decision subtype.
-	 *
-	 * @since Issue #960
-	 */
-	private inline fun <reified T : ToolDrivenOutcome> applyThroughSharedHelper(decision: DispatchDecision): T {
-		var reported: ToolDrivenOutcome? = null
-		decision.applyToolDrivenToActuator(networkActuator, TOOL_DRIVEN_LOG_PREFIX) { reported = it }
-		val outcome = reported
-		check(outcome is T) { "applyToolDrivenToActuator reported $outcome for $decision" }
-		return outcome
 	}
 
 	/**
@@ -1694,8 +1630,7 @@ class DispatchDecisionApplier(
 	 */
 	private fun applyRequestRoute(
 		command: HighLevelCommand.RequestRoute,
-		correlation: CommandCorrelationMap.CommandAndTick?,
-		rationale: List<String>
+		correlation: CommandCorrelationMap.CommandAndTick?
 	): ApplyResult {
 		val reservationKey = ReservationKey(command.train, command.fromName, command.toName)
 		if (reservationKey in appliedRequestRoutes) {
@@ -1706,12 +1641,12 @@ class DispatchDecisionApplier(
 			return ApplyResult(true, skippedDuplicate(command.train))
 		}
 		logger.debug {
-			"$TOOL_DRIVEN_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +
-				"to=${command.toName}" + rationale.toRationaleLogSuffix()
+			"$ROUTE_LOG_PREFIX: applying RequestRoute trainName=${command.train}, from=${command.fromName}, " +
+				"to=${command.toName}"
 		}
 		val committed = commit(command, correlation)
 		val result = routeResultOf(committed) ?: return refusedV1Route(command, committed, correlation)
-		logRequestRouteResult(TOOL_DRIVEN_LOG_PREFIX, command.train, command.fromName, command.toName, result)
+		logRequestRouteResult(ROUTE_LOG_PREFIX, command.train, command.fromName, command.toName, result)
 		if (result is RouteRequestResult.Reserved) {
 			appliedRequestRoutes.add(reservationKey)
 			onBlockTransition(command.train)
@@ -1731,44 +1666,6 @@ class DispatchDecisionApplier(
 				"$maxConcurrentTrains concurrent trains"
 		)
 }
-
-/**
- * Returns the tool name for this decision type, used in
- * [AppliedOutcome.DroppedInvalid.commandType] to identify which tool was attempted.
- *
- * Top-level `internal` so the mapping can be asserted directly by tests without constructing
- * a [DispatchDecisionApplier]. Reads [DispatchDecisionKind.commandType] since Issue #969.
- */
-internal fun DispatchDecision.commandTypeName(): String = kind.commandType
-
-/**
- * The command, train and endpoints of this decision, as an [ActionOutcome] names them (Issue #1464): the
- * route endpoints of [DispatchDecision.RequestRoute] and [DispatchDecision.ReservePath], none otherwise.
- */
-internal fun DispatchDecision.subject(): ActionSubject =
-	when (this) {
-		is DispatchDecision.RequestRoute -> ActionSubject(commandTypeName(), trainName, fromEndpointName, toEndpointName)
-		is DispatchDecision.ReservePath -> ActionSubject(commandTypeName(), trainId, fromSemaphoreName, toTargetName)
-		else -> ActionSubject(commandTypeName(), extractTrainId())
-	}
-
-/**
- * Returns the train identifier carried by this decision, or an empty string when no train
- * identifier is applicable (e.g. [DispatchDecision.NoAction]). Reads
- * [DispatchDecision.trainName] since Issue #969, except for [DispatchDecision.SetSignalAspect].
- *
- * Top-level `internal` for the same reason as [commandTypeName] — pure projection, no
- * applier state, exhaustively testable.
- */
-internal fun DispatchDecision.extractTrainId(): String =
-	// SetSignalAspect keeps the empty identifier it had before #969 even when it carries a
-	// trainName: the value reaches the model through AppliedOutcome.DroppedInvalid, and the
-	// trainName on SetSignalAspect is attribution for the reservation tracker, not the
-	// command's subject. Changing it would change what the agent is told.
-	if (kind == DispatchDecisionKind.SET_SIGNAL_ASPECT) "" else trainName ?: ""
-
-/** The decision kind an [ActionOutcome] records for this decision: its simple name, as always. */
-internal fun DispatchDecision.recordedKind(): String = this::class.simpleName ?: "Unknown"
 
 /** Whether this high-level command travels on the emergency channel (Issue #1484): `cancel_route` with `emergency`. */
 internal fun HighLevelCommand.isRestricting(): Boolean = this is HighLevelCommand.CancelRoute && emergency

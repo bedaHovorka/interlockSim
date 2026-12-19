@@ -29,13 +29,13 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.CancelRoute] to the
  * active [sinkHolder] (fire-and-forget). The sink the agent factory installs converts it to a
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ReleaseRoute] and posts it to the arm's hand-off
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand.CancelTrainRoutes] and posts it to the arm's hand-off
  * ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]) for the kDisco sim thread.
  *
  * Replaces `release_route` (SP1.7/Issue #774) in the four-tool actuator surface (SP2c.6).
  * The tool name change from `release_route` to `cancel_route` aligns with the sealed
  * [DispatchAction.CancelRoute] vocabulary; the underlying
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecision.ReleaseRoute] applied on the sim thread is
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand.CancelTrainRoutes] applied on the sim thread is
  * unchanged.
  *
  * ## Train-id validation (Issue #847 cleanup pass — agent-architect review finding)

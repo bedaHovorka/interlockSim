@@ -12,9 +12,12 @@ runner. Plain JVM module.
 
 **Dependency direction (do not break):** `:core` ← `:dispatcher-agent` ←
 `:desktop-ui`. `:fast-sim` must NEVER depend on this module — the native binary
-must not pull LLM dependencies. `RuleBasedDispatcher` and `DispatchDecision`
-deliberately live in `:core` to avoid a dependency cycle. Which
-`DispatchDecision` subtypes are live in production is audited in
+must not pull LLM dependencies. `RuleBasedDispatcher` and the command model
+(`HighLevelCommand`, which the `Dispatcher` seam returns) deliberately live in
+`:core` to avoid a dependency cycle. The V1 decision type and its signal and
+switch subtypes are retired (#1634); the V1 tools' wire names (`ReleaseRoute`,
+`NoAction`, `cancel_route`, `no_action`) stay, pinned by `CommandWireNamesTest`.
+The 2026 audit of that vocabulary is history:
 [../docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md](../docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md).
 
 **AWT dependency (deliberate).** This module was AWT-free until `DispatcherRuntime.join` (Issue #1586) gained its

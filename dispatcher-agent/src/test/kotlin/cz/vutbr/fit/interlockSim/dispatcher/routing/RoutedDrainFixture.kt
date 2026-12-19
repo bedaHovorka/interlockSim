@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
@@ -22,7 +23,6 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.every
 import io.mockk.mockk
 import java.util.concurrent.CopyOnWriteArrayList
@@ -47,7 +47,7 @@ class RoutedDrainFixture {
 
 	/** A routed parent of [decision] by [author] (the LLM by default), with [reason] (its action outcomes carry it). */
 	fun parent(
-		decision: DispatchDecision,
+		decision: HighLevelCommand,
 		reason: String = "",
 		author: ActionAuthor = ActionAuthor.LLM
 	): RoutedDecision =

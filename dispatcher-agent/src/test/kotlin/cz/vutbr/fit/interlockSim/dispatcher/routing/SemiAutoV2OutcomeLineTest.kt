@@ -31,7 +31,6 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -108,7 +107,7 @@ class SemiAutoV2OutcomeLineTest {
 
 	@Test
 	fun `a rejected V1 decision publishes no outcome line`() {
-		val parent = RoutedDecision(DispatchDecision.ApproveTrain("T1"), correlation())
+		val parent = RoutedDecision(HighLevelCommand.ApproveTrain("T1"), correlation())
 		val command = LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L)
 		pipeline.ledger.register(command, parent)
 		rows.reject(rows.hold(LowLevelBatch(1L, tick, tick, listOf(command)), "row").id)

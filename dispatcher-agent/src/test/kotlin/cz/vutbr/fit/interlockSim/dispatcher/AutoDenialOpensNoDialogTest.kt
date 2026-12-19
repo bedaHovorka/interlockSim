@@ -12,12 +12,12 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -50,7 +50,7 @@ class AutoDenialOpensNoDialogTest {
 				semiAutoRows = rows,
 				routeTable = RouteTable.EMPTY
 			)
-		queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "InOut-B")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.ReservePath("T1", "zA", "InOut-B")), ActionAuthor.LLM)
 
 		applier.onControlStep()
 

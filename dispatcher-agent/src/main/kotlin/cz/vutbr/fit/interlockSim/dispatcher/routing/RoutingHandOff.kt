@@ -18,8 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster
 import cz.vutbr.fit.interlockSim.dispatcher.EndedRunRefusals
 import cz.vutbr.fit.interlockSim.dispatcher.RunHandOff
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
-import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.isDecisionFamily
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
@@ -30,31 +29,24 @@ import kotlin.concurrent.withLock
  * outcome channel names it by (the same [CommandCorrelationMap.CommandAndTick] the old path registered).
  *
  * The hand-off carries the [HighLevelCommand] (Issue #1588, ruling of the traffic-simulation-expert): a V2 tool
- * posts its command as it is ([RoutingHandOff.postCommands]), and no new [DispatchDecision] subtype exists for it.
- * [decision] is the V1 view the applier's per-decision path still runs: the decision a V1 producer posted, or the
- * V1 decision of [command] ([toDispatchDecision]); `null` for a V2 command, which the drain carries out through
- * the fail-closed executor alone.
+ * posts its command as it is ([RoutingHandOff.postCommands]), and a V1 producer posts its commands of the decision
+ * family. [decision] is the view the applier's per-decision path runs: the [command] when it belongs to the V1
+ * decision family ([isDecisionFamily]); `null` for a V2 command, which the drain carries out through the fail-closed
+ * executor alone. Every parent has a command since the decision type retired (Issue #1634).
  *
- * @property command the high-level command; `null` only for a V1 decision with no command form
- *   (`SetSignalAspect`, `SetSwitchPosition`), which the routing thread refuses
+ * @property command the high-level command
  * @property v2Call the V2 tool call a V2 tool posted as a V1 [decision] (Issue #1630: V2's `approve_train` reuses
  *   the V1 tool), as the model made it, so an operator reject names the call; `null` for a V1 producer's decision
  *   and for a V2 command, whose call is its [command]'s
  * @since Issue #1481 (Goal 9B SP5.8)
  */
 data class RoutedDecision(
-	val command: HighLevelCommand?,
+	val command: HighLevelCommand,
 	val correlation: CommandCorrelationMap.CommandAndTick,
-	val decision: DispatchDecision? = command?.toDispatchDecision(),
 	val v2Call: String? = null
 ) {
-	/** A V1 [decision] posted as it is, with its command form (Issue #1480). */
-	constructor(decision: DispatchDecision, correlation: CommandCorrelationMap.CommandAndTick) :
-		this(decision.toHighLevelCommand(), correlation, decision)
-
-	init {
-		require(command != null || decision != null) { "A routed parent has a command or a decision" }
-	}
+	/** The [command] when the applier's per-decision path carries it out, `null` for a V2 command. */
+	val decision: HighLevelCommand? get() = command.takeIf { it.isDecisionFamily() }
 }
 
 /**
@@ -97,7 +89,7 @@ data class HighLevelCycleBatch(
  *   ([claimEmergencyCycle]). [handOverCycle] gives the cycle's batch that reserved id, or mints one when none was
  *   reserved; every hand-over and [discardCycle] ends the cycle, so a reserved id is never used twice.
  *
- * A [DispatchDecision.NoAction] is not an action and is not handed over; a cycle with nothing else hands nothing
+ * A [HighLevelCommand.NoOp] is not an action and is not handed over; a cycle with nothing else hands nothing
  * over. Every decision gets a fresh [CommandId] and the tick index [tickIndexSource] gives at post time, so its
  * outcome is attributed exactly as the old `ActuatorCommandQueue` path attributed it.
  *
@@ -152,7 +144,7 @@ class RoutingHandOff(
 	 * then refused (`false`), counted and logged.
 	 */
 	override fun postAll(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String
 	): Boolean = collect(decisions, author, reason) { null }
@@ -162,16 +154,16 @@ class RoutingHandOff(
 	 * each with the V2 call [callOf] names ([RoutedDecision.v2Call]), by [author]; otherwise as [postAll].
 	 */
 	fun postV2Decisions(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
-		callOf: (DispatchDecision) -> String?
+		callOf: (HighLevelCommand) -> String?
 	): Boolean = collect(decisions, author, "", callOf)
 
 	private fun collect(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String,
-		callOf: (DispatchDecision) -> String?
+		callOf: (HighLevelCommand) -> String?
 	): Boolean {
 		if (decisions.isEmpty()) return true
 		val tickIndex = tickIndexSource()
@@ -183,7 +175,7 @@ class RoutingHandOff(
 			for (decision in decisions) {
 				val id = CommandId(commandIds.incrementAndGet())
 				val correlation = CommandCorrelationMap.CommandAndTick(id, tickIndex, author, reason)
-				collected += RoutedDecision(decision.toHighLevelCommand(), correlation, decision, callOf(decision))
+				collected += RoutedDecision(decision, correlation, callOf(decision))
 			}
 		}
 		return true
@@ -250,7 +242,7 @@ class RoutingHandOff(
 	 */
 	fun handOverCycle(
 		observedTick: Long,
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String
 	): HighLevelCycleBatch? {
@@ -262,7 +254,7 @@ class RoutingHandOff(
 			if (!posted) return@synchronized null
 			val entries =
 				collected.toList().also { collected.clear() }.filterNot {
-					it.decision is DispatchDecision.NoAction || it.command is HighLevelCommand.NoOp
+					it.command is HighLevelCommand.NoOp
 				}
 			when {
 				entries.isEmpty() -> null

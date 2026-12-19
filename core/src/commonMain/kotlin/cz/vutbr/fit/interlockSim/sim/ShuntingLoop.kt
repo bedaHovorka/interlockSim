@@ -1178,8 +1178,8 @@ class ShuntingLoop(
 	 * [DispatchObservation.unapprovedTrains] in queue order.
 	 *
 	 * **Idempotency (SP0.11):** if no unapproved train named [trainId] exists (e.g. the
-	 * async driver posted a duplicate [DispatchDecision.ApproveTrain] decision), the call is silently
-	 * ignored. The train was already approved by an earlier decision in the same drain.
+	 * async driver posted a duplicate [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ApproveTrain]
+	 * command), the call is silently ignored. The train was already approved by an earlier decision in the same drain.
 	 *
 	 * Must be called on the kDisco simulation thread (typically from
 	 * [ControlStepListener.onControlStep]).

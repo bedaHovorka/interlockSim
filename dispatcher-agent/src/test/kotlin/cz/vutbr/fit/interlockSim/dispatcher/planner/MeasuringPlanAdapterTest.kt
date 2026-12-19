@@ -18,13 +18,13 @@ import assertk.assertions.isZero
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -133,7 +133,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `non-empty LLM result increments ollamaSuccessCount`() {
 			val agent = mockk<KoogDispatchAgent>()
-			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { agent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }
@@ -145,7 +145,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `multiple successful LLM cycles accumulate correctly`() {
 			val agent = mockk<KoogDispatchAgent>()
-			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { agent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 			val adapter = measuring(agent)
 
 			repeat(3) { runBlocking { adapter.plan(observation) } }
@@ -157,7 +157,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `success rate is 1_0 when all cycles succeed`() {
 			val agent = mockk<KoogDispatchAgent>()
-			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { agent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 			val adapter = measuring(agent)
 
 			repeat(5) { runBlocking { adapter.plan(observation) } }
@@ -287,7 +287,7 @@ class MeasuringPlanAdapterTest {
 			val agent = mockk<KoogDispatchAgent>()
 			coEvery { agent.decideAsync(any()) } coAnswers {
 				callCount++
-				if (callCount % 2 == 0) listOf(DispatchDecision.NoAction) else emptyList()
+				if (callCount % 2 == 0) listOf(HighLevelCommand.NoOp()) else emptyList()
 			}
 			val adapter = measuring(agent)
 
@@ -311,7 +311,7 @@ class MeasuringPlanAdapterTest {
 					// cycle 2's initial attempt AND its bounded retry (Issue #1058) both fail, so the
 					// cycle as a whole still ends in LLM_EXCEPTION rather than the retry masking it.
 					2, 3 -> throw RuntimeException("boom")
-					else -> listOf(DispatchDecision.NoAction) // cycle 3's initial attempt -> LLM_ACTIONS
+					else -> listOf(HighLevelCommand.NoOp()) // cycle 3's initial attempt -> LLM_ACTIONS
 				}
 			}
 			val adapter = measuring(agent)
@@ -370,7 +370,7 @@ class MeasuringPlanAdapterTest {
 			var n = 0
 			coEvery { agent.decideAsync(any()) } coAnswers {
 				n++
-				if (n <= 3) listOf(DispatchDecision.NoAction) else emptyList()
+				if (n <= 3) listOf(HighLevelCommand.NoOp()) else emptyList()
 			}
 			val adapter = measuring(agent)
 
@@ -393,7 +393,7 @@ class MeasuringPlanAdapterTest {
 			var n = 0
 			coEvery { agent.decideAsync(any()) } coAnswers {
 				n++
-				if (n % 3 == 0) emptyList() else listOf(DispatchDecision.NoAction)
+				if (n % 3 == 0) emptyList() else listOf(HighLevelCommand.NoOp())
 			}
 			val adapter = measuring(agent)
 
@@ -426,7 +426,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `does not throw with a cycle count not aligned to REPORT_EVERY_N_CYCLES`() {
 			val agent = mockk<KoogDispatchAgent>()
-			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { agent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 			val adapter = measuring(agent)
 
 			// 3 cycles — not a multiple of MeasuringPlanAdapter.REPORT_EVERY_N_CYCLES (10).
@@ -441,7 +441,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `does not mutate counters when called multiple times`() {
 			val agent = mockk<KoogDispatchAgent>()
-			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { agent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }
@@ -510,7 +510,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `logFinalSummary emits a line labeled 'final summary'`() {
 			val agent = mockk<KoogDispatchAgent>()
-			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { agent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 			val adapter = measuring(agent)
 
 			repeat(2) { runBlocking { adapter.plan(observation) } }
@@ -754,7 +754,7 @@ class MeasuringPlanAdapterTest {
 		@Test
 		fun `releaseAgent closes the cached Koog agent`() {
 			val agent = mockk<KoogDispatchAgent>(relaxUnitFun = true)
-			coEvery { agent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
+			coEvery { agent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 			val adapter = measuring(agent)
 
 			runBlocking { adapter.plan(observation) }

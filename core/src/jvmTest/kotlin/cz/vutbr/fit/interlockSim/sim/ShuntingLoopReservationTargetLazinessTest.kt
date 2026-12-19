@@ -4,6 +4,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetCandidate
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
@@ -33,7 +34,7 @@ import java.util.concurrent.TimeUnit
  * reservation — accounted for ~9% of `fast-sim example shuntingLoop 300` wall time.
  *
  * The contract: `candidateTargets` is populated **only** for inputs that could actually
- * yield a [DispatchDecision.ReservePath] — a train occupying the block and approaching this
+ * yield a [HighLevelCommand.ReservePath] — a train occupying the block and approaching this
  * input, or a path already set up toward it — and only when the path is not already extended
  * beyond it. For every other input it is empty.
  *

@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
 import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.InlineCommandPipeline
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
@@ -60,7 +61,7 @@ private val logger = KotlinLogging.logger {}
  *
  * ## One pipeline on one thread (Issue #1480)
  *
- * Each decision goes the way of every arm: [DispatchDecision.toHighLevelCommand], the translator
+ * Each command goes the way of every arm: the translator
  * against the tick's published snapshot, the low-level queue and its drain, all inside the control step
  * ([InlineCommandPipeline]), so O = N = D. The commands reach the ports through [NetworkCommandExecutor],
  * the executor the agent stack uses too; this wiring keeps only the loop's own counters and the run-end
@@ -151,11 +152,11 @@ fun wireSynchronousDispatcher(
 			dispatcher.decide(observation).forEachIndexed { index, decision ->
 				// Same per-decision exception isolation as DispatchDecisionApplier
 				// (dispatcher-agent) — see that class's onControlStep() KDoc for the full
-				// incident. Not reachable via RuleBasedDispatcher today (it never emits the
-				// tool-driven subtypes an LLM-hallucinated argument could poison), but kept
+				// incident. Not reachable via RuleBasedDispatcher today (it emits only admissions and
+				// hop reservations, no command an LLM-hallucinated argument could poison), but kept
 				// consistent in case this synchronous path is ever wired to an LLM dispatcher.
 				try {
-					applyDecision(decision, loop, actuatorPort, pipeline, planning, index.toLong())
+					applyDecision(decision, loop, pipeline, planning, index.toLong())
 				} catch (e: IllegalArgumentException) {
 					logger.warn(e) {
 						"wireSynchronousDispatcher: dropping decision ${decision::class.simpleName} — " +
@@ -287,7 +288,7 @@ internal fun applyTrainDecisions(
 
 /**
  * Issue #1304: tell the run-end accounting about a `RequestRoute` grant or refusal. Only the event is
- * emitted -- the loop's own counters stay untouched, as documented for `DispatchDecision.RequestRoute`.
+ * emitted -- the loop's own counters stay untouched, as documented for `HighLevelCommand.RequestRoute`.
  */
 private fun announceRouteRequest(
 	trainId: String,
@@ -305,23 +306,16 @@ private fun announceRouteRequest(
 }
 
 /**
- * Carries out one [decision] of the synchronous dispatcher through [pipeline] against the tick's
- * [planning] snapshot (Issue #1480). The two decision subtypes with no command form keep today's direct
- * port call through [applyToolDrivenToActuator].
+ * Carries out one [command] of the synchronous dispatcher through [pipeline] against the tick's
+ * [planning] snapshot (Issue #1480; the seam returns [HighLevelCommand] since Issue #1634).
  */
 internal fun applyDecision(
-	decision: DispatchDecision,
+	command: HighLevelCommand,
 	loop: ShuntingLoop,
-	actuatorPort: DefaultNetworkActuatorPort,
 	pipeline: InlineCommandPipeline,
 	planning: DispatchLoopSnapshot,
 	parentSeq: Long
 ) {
-	val command = decision.toHighLevelCommand()
-	if (command == null) {
-		decision.applyToolDrivenToActuator(actuatorPort, SYNC_LOG_PREFIX)
-		return
-	}
 	pipeline.run(
 		planning,
 		listOf(command),
@@ -341,7 +335,7 @@ private const val SYNC_LOG_PREFIX = "wireSynchronousDispatcher"
  *   reservation by kind (#1304), as `DispatchDecisionApplier` does too (ADR part 2 §2.4);
  * - a V1 route request, or a V2 `SetRoute`: the result is logged and announced to the run-end accounting
  *   (#1304), and the block-transition counter is left alone, as documented for
- *   `DispatchDecision.RequestRoute`;
+ *   `HighLevelCommand.RequestRoute`;
  * - a by-train release: its log lines;
  * - a hold on an arm without a train-lifecycle port: ignored with a warning.
  */

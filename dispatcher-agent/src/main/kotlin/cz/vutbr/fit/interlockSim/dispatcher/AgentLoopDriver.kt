@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
@@ -28,7 +29,6 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -45,7 +45,7 @@ import kotlinx.coroutines.delay
  *    [SimulationSnapshot] together with the queue and block inputs of the same tick
  * 2. **DECIDE**: calls [DispatcherPlanner.plan] with a [DispatchObservation] built from
  *    that record
- * 3. **ACT**: posts the returned [cz.vutbr.fit.interlockSim.sim.DispatchDecision]s to
+ * 3. **ACT**: posts the returned [cz.vutbr.fit.interlockSim.command.HighLevelCommand]s to
  *    [commandQueue] — a thread-safe handoff; the sim-thread
  *    [DispatchDecisionApplier] drains and applies them on the kDisco thread
  * 4. **PACE**: calls [SimulationController.awaitIfPaused] to honour pause/step
@@ -82,7 +82,7 @@ import kotlinx.coroutines.delay
  * queue with another tick's snapshot. With the default sensor port (the perception port's
  * published snapshot and empty dispatch inputs), [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher]
  * (via [cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter]) handles
- * this case gracefully (it returns [cz.vutbr.fit.interlockSim.sim.DispatchDecision.NoAction]).
+ * this case gracefully (it returns [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp]).
  *
  * @param perceptionPort Read-only sense port for the railway network state; read only by the
  *   default [dispatchLoopSensorPort] (its published [NetworkPerceptionPort.snapshot], never a
@@ -176,7 +176,7 @@ class AgentLoopDriver(
 	 * reported no tick outcome (Issue #1477): each one as an [ActionOutcome] with a `null` author and
 	 * [AuthoredAction.UNATTRIBUTED_TICK_INDEX], so the run recorder counts it in its unattributed-action
 	 * counter (`unattributedApplies`) and the clean-run rule judges the run not clean. A
-	 * [DispatchDecision.NoAction] is not an action and is not reported; an empty batch reports nothing.
+	 * [HighLevelCommand.NoOp] is not an action and is not reported; an empty batch reports nothing.
 	 *
 	 * Invoked on the dispatcher-agent driver thread, like [onTickRecord]. In production it is the same
 	 * [ActionOutcomeSink] the applier reports to (the aggregator and the run recorder, both thread-safe).
@@ -474,7 +474,7 @@ class AgentLoopDriver(
 	private suspend fun planHandingOverOnFailure(
 		observation: DispatchObservation,
 		observedTick: Long
-	): List<DispatchDecision> =
+	): List<HighLevelCommand> =
 		try {
 			planner.plan(observation)
 		} catch (e: CancellationException) {
@@ -491,20 +491,20 @@ class AgentLoopDriver(
 	 * Before throwing, every dispatching decision of the dropped [decisions] batch goes to
 	 * [droppedActionSink] as an unattributed action — a `null` author and
 	 * [AuthoredAction.UNATTRIBUTED_TICK_INDEX] — so the run record carries the unattributed-action
-	 * count the clean-run rule reads instead of no trace at all. [DispatchDecision.NoAction] is not an
+	 * count the clean-run rule reads instead of no trace at all. [HighLevelCommand.NoOp] is not an
 	 * action and is skipped; an empty batch reports nothing.
 	 *
 	 * @throws IllegalStateException always
 	 */
 	private fun failUnreportedCycle(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		observedTick: Long
 	): Nothing {
 		// Issue #1481: the actuator-tool emissions of the cycle stay handed over, as they stayed posted before.
 		cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
 		droppedActionSink?.let { sink ->
 			for (decision in decisions) {
-				if (decision is DispatchDecision.NoAction) continue
+				if (decision is HighLevelCommand.NoOp) continue
 				sink.onActionOutcome(
 					ActionOutcome(
 						phase = ActionPhase.EMITTED,
@@ -513,7 +513,7 @@ class AgentLoopDriver(
 							AuthoredAction(
 								author = null,
 								reason = "",
-								decisionKind = decision::class.simpleName ?: "Unknown",
+								decisionKind = decision.recordedKind(),
 								tickIndex = AuthoredAction.UNATTRIBUTED_TICK_INDEX
 							)
 					)

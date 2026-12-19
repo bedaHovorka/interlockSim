@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.QueuedTrainView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
@@ -64,9 +65,12 @@ class ActionValidatorQueueGatingIntegrationTest {
 	): ValidationVerdict {
 		val verdict = validator.validate(action, observation)
 		if (verdict is ValidationVerdict.Valid) {
-			// In production this would be the actual DispatchDecision derived from the action;
+			// In production this would be the actual HighLevelCommand derived from the action;
 			// here we post a NoAction placeholder so the queue interaction is observable.
-			queue.postAll(listOf(cz.vutbr.fit.interlockSim.sim.DispatchDecision.NoAction), ActionAuthor.LLM)
+			queue.postAll(
+				listOf(HighLevelCommand.NoOp()),
+				ActionAuthor.LLM
+			)
 		}
 		return verdict
 	}

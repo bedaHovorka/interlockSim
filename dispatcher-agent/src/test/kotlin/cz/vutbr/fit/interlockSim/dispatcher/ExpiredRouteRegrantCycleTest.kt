@@ -23,6 +23,7 @@ import assertk.assertions.isTrue
 import assertk.assertions.single
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
@@ -39,7 +40,6 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -248,7 +248,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 	private class RunRecord {
 		var hold: Hold? = null
 		val events = mutableListOf<ReservationExpired>()
-		val appliedReservePaths = mutableListOf<Pair<Double, DispatchDecision.ReservePath>>()
+		val appliedReservePaths = mutableListOf<Pair<Double, HighLevelCommand.ReservePath>>()
 		val reservations = mutableListOf<Reservation>()
 		val holdingsAfterQuarantine = mutableListOf<List<String?>>()
 		val occupiedAtEvents = mutableListOf<List<String?>>()
@@ -268,7 +268,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		): List<Double> =
 			appliedReservePaths
 				.filter { (_, decision) ->
-					decision.trainId == trainId &&
+					decision.train == trainId &&
 						(fromSemaphoreName == null || decision.fromSemaphoreName == fromSemaphoreName)
 				}.map { it.first }
 
@@ -373,7 +373,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 			onBlockTransition = stack.loop::incrementBlockTransition,
 			onFailedReservation = stack.loop::incrementFailedReservation,
 			onDecisionApplied = { decision ->
-				if (decision is DispatchDecision.ReservePath) {
+				if (decision is HighLevelCommand.ReservePath) {
 					record.appliedReservePaths += currentSimulationTime() to decision
 				}
 			},
@@ -432,7 +432,10 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 						loop.getInnerBlockInputs(),
 						loop.getOuterBlockInputs()
 					)
-				stack.queue.postAll(dispatcher.decide(observation), ActionAuthor.RULE_BASED)
+				stack.queue.postAll(
+					dispatcher.decide(observation),
+					ActionAuthor.RULE_BASED
+				)
 				applier.onControlStep()
 				scenario.holdAfterTheDispatcher()
 				recordHeldTrain(scenario.hold, stack.registry, record)

@@ -12,8 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.verify
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -30,7 +30,7 @@ class SemiAutoRowAgeFrozenWhilePausedTest {
 	@Test
 	fun `pause, approve, resume, and the row commits`() {
 		val f = SemiAutoRowStaleAfterKTest.Fixture()
-		val id = f.holdAtN(DispatchDecision.ReservePath("T1", "zA", "doA1"))
+		val id = f.holdAtN(HighLevelCommand.ReservePath("T1", "zA", "doA1"))
 		f.step()
 		val ageAtPause =
 			f.rows

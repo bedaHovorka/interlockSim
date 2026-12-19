@@ -10,9 +10,9 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import ai.koog.agents.core.agent.AIAgent
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Where the actual dispatch decisions go
  *
  * Actuator [DomainTool]s (`RequestRouteTool`, `ReleaseRouteTool`, etc.) post
- * [DispatchDecision]s directly to the arm's hand-off ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster])
+ * [HighLevelCommand]s directly to the arm's hand-off ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster])
  * as a side effect of their own
  * `execute()`, fire-and-forget, during [aiAgent]'s tool-calling loop. [decideAsync] therefore
  * always returns an empty list — that is the **normal, successful outcome**, not a sign the LLM
@@ -110,7 +110,7 @@ class KoogDispatchAgentImpl(
 	 */
 	internal val builtAgent: AIAgent<String, String> get() = aiAgent
 
-	override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> {
+	override suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand> {
 		val userPrompt = renderer.render(observation, currentCoroutineContext()[CyclePromptCuts])
 		val finalText = aiAgent.run(userPrompt)
 		logger.debug {

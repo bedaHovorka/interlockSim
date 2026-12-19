@@ -67,7 +67,6 @@ import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
@@ -603,7 +602,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		holder.current =
 			EmittedActionSink { action ->
 				if (action is DispatchAction.ApproveTrain) {
-					pipeline.handOff.postAll(listOf(DispatchDecision.ApproveTrain(action.trainId)), ActionAuthor.LLM)
+					pipeline.handOff.postAll(listOf(HighLevelCommand.ApproveTrain(action.trainId)), ActionAuthor.LLM)
 				}
 			}
 		holder.commandSink = { pipeline.handOff.postCommands(listOf(it), ActionAuthor.LLM) }

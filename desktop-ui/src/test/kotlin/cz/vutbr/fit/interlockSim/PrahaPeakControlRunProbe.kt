@@ -13,10 +13,10 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.ports.TrainMotionState
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -114,11 +114,11 @@ internal class PrahaPeakControlRunProbe {
 	/** Records one planner call: the observation [observation] and the [decisions] the planner returned. */
 	fun onPlan(
 		observation: DispatchObservation,
-		decisions: List<DispatchDecision>
+		decisions: List<HighLevelCommand>
 	) {
 		val time = observation.snapshot.simTime
 		planTicks +=
-			PlanTick(time, decisions.filterNot { it is DispatchDecision.NoAction }.map { it::class.simpleName ?: "?" })
+			PlanTick(time, decisions.filterNot { it is HighLevelCommand.NoOp }.map { it::class.simpleName ?: "?" })
 		val inputs = observation.innerBlockInputs + observation.outerBlockInputs
 		// The rule-based arm's observation carries train positions, not perceptions: the signal a standing train
 		// faces is the input it approaches.
@@ -175,7 +175,7 @@ internal class PrahaPeakControlRunProbe {
 		private val delegate: DispatcherPlanner,
 		private val probe: () -> PrahaPeakControlRunProbe?
 	) : DispatcherPlanner by delegate {
-		override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+		override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 			val decisions = delegate.plan(observation)
 			probe()?.onPlan(observation, decisions)
 			return decisions

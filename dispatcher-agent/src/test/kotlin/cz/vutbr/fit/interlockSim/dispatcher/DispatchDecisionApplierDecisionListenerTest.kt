@@ -13,10 +13,10 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
@@ -78,13 +78,13 @@ class DispatchDecisionApplierDecisionListenerTest {
 	fun appliedDecisions_fireListenerInOrder() {
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
 		val hub = DispatchDecisionListenerHub()
-		val captured = AtomicReference<List<DispatchDecision>>(emptyList())
+		val captured = AtomicReference<List<HighLevelCommand>>(emptyList())
 		hub.setSink { decision -> captured.set(captured.get() + decision) }
 		val (queue, applier) = makeApplier(listener = hub)
 		queue.postAll(
 			listOf(
-				DispatchDecision.ApproveTrain("T1"),
-				DispatchDecision.ReservePath("T1", "zA", "doA1")
+				HighLevelCommand.ApproveTrain("T1"),
+				HighLevelCommand.ReservePath("T1", "zA", "doA1")
 			),
 			ActionAuthor.LLM
 		)
@@ -98,10 +98,10 @@ class DispatchDecisionApplierDecisionListenerTest {
 	@DisplayName("NoAction does not fire the listener even though it passes the gate")
 	fun noAction_doesNotFireListener() {
 		val hub = DispatchDecisionListenerHub()
-		val captured = AtomicReference<List<DispatchDecision>>(emptyList())
+		val captured = AtomicReference<List<HighLevelCommand>>(emptyList())
 		hub.setSink { decision -> captured.set(captured.get() + decision) }
 		val (queue, applier) = makeApplier(listener = hub)
-		queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 
 		applier.onControlStep()
 
@@ -113,10 +113,10 @@ class DispatchDecisionApplierDecisionListenerTest {
 	fun manualDropped_decisionsDoNotFireListener() {
 		val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 		val hub = DispatchDecisionListenerHub()
-		val captured = AtomicReference<List<DispatchDecision>>(emptyList())
+		val captured = AtomicReference<List<HighLevelCommand>>(emptyList())
 		hub.setSink { decision -> captured.set(captured.get() + decision) }
 		val (queue, applier) = makeApplier(listener = hub, modeState = state)
-		queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 
 		applier.onControlStep()
 
@@ -128,7 +128,7 @@ class DispatchDecisionApplierDecisionListenerTest {
 	@DisplayName("null listener (default) is a no-op — backward compatibility")
 	fun nullListener_isNoOp() {
 		val (queue, applier) = makeApplier(listener = null)
-		queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 
 		applier.onControlStep() // must not throw
 

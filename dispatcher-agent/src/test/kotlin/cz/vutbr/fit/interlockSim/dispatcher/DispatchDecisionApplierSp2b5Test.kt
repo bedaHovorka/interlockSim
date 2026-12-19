@@ -18,9 +18,9 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.toRationaleLogSuffix
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
@@ -39,12 +39,10 @@ import ch.qos.logback.classic.Logger as LogbackLogger
  *
  * Covers two layers:
  * - The shared [toRationaleLogSuffix] formatter (now a top-level extension in `:core`,
- *   used by both the synchronous `applyToolDrivenToActuator` path and the asynchronous
- *   [DispatchDecisionApplier] path).
- * - The integration point: [DispatchDecisionApplier.applyDecision] actually appends the
- *   formatted rationale suffix to the emitted DEBUG log line — verified via a Logback
- *   `ListAppender` so the test fails if the `+ rationale.toRationaleLogSuffix()` call is
- *   removed (the isolation tests alone would not catch that).
+ *   used by every rationale log line).
+ * - The applier's DEBUG line of an admission, which carries no rationale suffix: a
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand] has no rationale (the decision-side list retired with
+ *   the decision type, Issue #1634), verified via a Logback `ListAppender`.
  *
  * @since Issue #560 (SP2b.5 — Goal 10)
  */
@@ -87,7 +85,7 @@ class DispatchDecisionApplierSp2b5Test {
 	// ── applyDecision appends rationale to the actual log line (Issue #560) ──────
 
 	/**
-	 * Verifies the integration point: a queued [DispatchDecision.ApproveTrain] with a
+	 * Verifies the integration point: a queued [HighLevelCommand.ApproveTrain] with a
 	 * non-empty rationale produces a DEBUG log event whose formatted message carries
 	 * the `" | rationale: […]"` suffix, and one with an empty rationale produces an
 	 * ApproveTrain log line with no `rationale:` substring.
@@ -140,24 +138,10 @@ class DispatchDecisionApplierSp2b5Test {
 			appender.list.map { it.formattedMessage }.filter { it.contains("Applying ApproveTrain") }
 
 		@Test
-		@DisplayName("ApproveTrain with non-empty rationale logs the suffix on the DEBUG line")
-		fun approveTrainWithRationale_logsSuffix() {
-			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1", rationale = listOf("Slot available"))), ActionAuthor.LLM)
-
-			applier.onControlStep()
-
-			val messages = approveTrainMessages()
-			assertThat(messages).isNotEmpty()
-			assertThat(messages.any { it.contains("Applying ApproveTrain: trainId=T1") }).isTrue()
-			assertThat(messages.any { it.contains(" | rationale: [Slot available]") }).isTrue()
-		}
-
-		@Test
-		@DisplayName("ApproveTrain with empty rationale logs no 'rationale:' substring")
+		@DisplayName("ApproveTrain logs no 'rationale:' substring (a command carries none, Issue #1634)")
 		fun approveTrainWithoutRationale_logsNoSuffix() {
 			val (queue, applier) = makeApplier()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM)
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 

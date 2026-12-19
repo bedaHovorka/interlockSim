@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -22,7 +23,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.DisplayName
@@ -75,7 +75,7 @@ class UnknownTrainRequestRouteApplierTest : DispatcherKoinTestBase() {
 				}
 			}
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute(PHANTOM, "A", "zA")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute(PHANTOM, "A", "zA")), ActionAuthor.LLM)
 		context.run()
 
 		val verdicts = outcomes.map { it.denial?.code }

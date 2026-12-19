@@ -22,6 +22,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationExpired
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
@@ -29,7 +30,6 @@ import cz.vutbr.fit.interlockSim.ports.BlockOccupancyReading
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import io.mockk.every
@@ -47,9 +47,9 @@ import org.slf4j.LoggerFactory
 class ExpiredRouteQuarantineTest {
 	private val kA = namedBlock("kA")
 	private val kB = namedBlock("kB")
-	private val reserveT = DispatchDecision.ReservePath(TRAIN, "zA", "doB1")
-	private val reserveOther = DispatchDecision.ReservePath(OTHER, "zB", "doA2")
-	private val approveOther = DispatchDecision.ApproveTrain(OTHER)
+	private val reserveT = HighLevelCommand.ReservePath(TRAIN, "zA", "doB1")
+	private val reserveOther = HighLevelCommand.ReservePath(OTHER, "zB", "doA2")
+	private val approveOther = HighLevelCommand.ApproveTrain(OTHER)
 
 	private lateinit var logger: Logger
 	private lateinit var appender: ListAppender<ILoggingEvent>
@@ -101,7 +101,7 @@ class ExpiredRouteQuarantineTest {
 		quarantine.onReservationExpired(tailExpired(TRAIN, kA))
 
 		assertThat(quarantine.decide(observation(mapOf(TRAIN to setOf("kA")))))
-			.containsExactly(DispatchDecision.NoAction)
+			.containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -130,7 +130,7 @@ class ExpiredRouteQuarantineTest {
 		assertThat(quarantine.decide(onKb)).containsExactly(reserveT)
 		// One more expiry on kB is the second strike on that footprint.
 		quarantine.onReservationExpired(tailExpired(TRAIN, kB))
-		assertThat(quarantine.decide(onKb)).containsExactly(DispatchDecision.NoAction)
+		assertThat(quarantine.decide(onKb)).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -143,7 +143,7 @@ class ExpiredRouteQuarantineTest {
 		// The loop publishes an input only for kA, but the snapshot reads both blocks as the train's.
 		val straddling =
 			observation(standing = mapOf(TRAIN to setOf("kA", "sw")), inputs = mapOf(TRAIN to setOf("kA")))
-		assertThat(quarantine.decide(straddling)).containsExactly(DispatchDecision.NoAction)
+		assertThat(quarantine.decide(straddling)).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -178,7 +178,7 @@ class ExpiredRouteQuarantineTest {
 
 		// Present, standing on nothing: the empty footprint matches the empty one of both events.
 		val presentOnNothing = observation(standing = emptyMap(), present = setOf(TRAIN))
-		assertThat(quarantine.decide(presentOnNothing)).containsExactly(DispatchDecision.NoAction)
+		assertThat(quarantine.decide(presentOnNothing)).containsExactly(HighLevelCommand.NoOp())
 		// Gone from the snapshot: forgotten.
 		assertThat(quarantine.decide(observation(standing = emptyMap(), present = emptySet())))
 			.containsExactly(reserveT)
@@ -202,7 +202,7 @@ class ExpiredRouteQuarantineTest {
 
 	private fun infoLines(): List<String> = appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
 
-	private fun innerReturning(vararg decisions: DispatchDecision): Dispatcher = Dispatcher { decisions.toList() }
+	private fun innerReturning(vararg decisions: HighLevelCommand): Dispatcher = Dispatcher { decisions.toList() }
 
 	private fun tailExpired(
 		trainId: String,

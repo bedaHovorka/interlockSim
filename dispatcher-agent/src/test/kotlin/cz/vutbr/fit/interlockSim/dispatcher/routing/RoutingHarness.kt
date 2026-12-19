@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
@@ -18,7 +19,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.mockk
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -113,7 +113,7 @@ class RoutingHarness(
 	fun handOver(vararg trains: String): HighLevelCycleBatch? =
 		pipeline.handOff.handOverCycle(
 			observedTick = tick,
-			decisions = trains.map { DispatchDecision.ApproveTrain(it) },
+			decisions = trains.map { HighLevelCommand.ApproveTrain(it) },
 			author = ActionAuthor.LLM,
 			reason = ""
 		)
