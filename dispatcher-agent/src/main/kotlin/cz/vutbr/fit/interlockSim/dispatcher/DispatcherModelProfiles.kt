@@ -22,8 +22,9 @@ private val logger = KotlinLogging.logger {}
  * `dispatcher-model-profiles.properties` beside `dispatcher-defaults.properties`.
  *
  * Keys are `<profileId>.<key>`; `<profileId>.tag` names the model tag the profile is chosen by. Precedence of a
- * profile value: `-D` system property > profile > code. `dispatcher-defaults.properties` keeps `model`,
- * `tickPeriodMs`, `historyN` and the `watchdog*` keys; the model-dependent keys moved here.
+ * profile value: `-D` system property > profile > code. `dispatcher-defaults.properties` keeps the
+ * default profile id (`defaultProfile`, Issue #1633), `tickPeriodMs`, `historyN` and the `watchdog*` keys; the
+ * model-dependent keys moved here.
  *
  * Unlike `dispatcher-defaults.properties`, a broken profile file is not a WARN: a shipped profile that does not
  * load stops the LLM run (the rule-based arms never read it). It fails to load when a value is malformed, when it
@@ -49,10 +50,30 @@ class DispatcherModelProfiles private constructor(
 	}
 
 	/**
+	 * The default profile: the one the `defaultProfile` id of `dispatcher-defaults.properties` names (Issue #1633). Its
+	 * tag is the model of a run with no `-D` model and no `-D` profile ([resolve]'s `defaultModel`); no model name is
+	 * a code constant.
+	 *
+	 * @param fileProperties the committed-file lookup, defaulting to [DispatcherDefaultsResource.shipped]
+	 * @throws IllegalStateException when the file names no default profile id, or one with no profile here
+	 */
+	fun defaultProfile(
+		fileProperties: (String) -> String? = { key -> DispatcherDefaultsResource.shipped.lookup(key) }
+	): DispatcherModelProfile {
+		val id =
+			checkNotNull(fileProperties(PROP_DEFAULT_PROFILE)?.takeIf { it.isNotBlank() }?.trim()) {
+				"dispatcher-defaults.properties names no $PROP_DEFAULT_PROFILE (shipped profiles: ${profiles.keys})"
+			}
+		return checkNotNull(
+			byId(id)
+		) { "$PROP_DEFAULT_PROFILE=$id names no shipped model profile (shipped: ${profiles.keys})" }
+	}
+
+	/**
 	 * The declared profile of an LLM run, resolved synchronously with no call to Ollama.
 	 *
 	 * The profile is the one `-Dinterlocksim.dispatcher.profile=<id>` names, else the one chosen by the model tag
-	 * (the `-D` model, else [defaultModel], the `model` of `dispatcher-defaults.properties`). With the profile flag,
+	 * (the `-D` model, else [defaultModel], the tag of [defaultProfile]). With the profile flag,
 	 * a `-D` model that differs from the profile's tag runs that tag on the named profile (`model` is then an
 	 * override). Then each `-D` flag of a profile key overrides the profile's value and is listed in
 	 * [DispatcherModelProfile.overrides]; a malformed `-D` value is a WARN and keeps the profile's value.
@@ -108,6 +129,13 @@ class DispatcherModelProfiles private constructor(
 		 * prompt variant, so `-D...promptVariant=V2 -D...toolMode=JSON_PLAN` runs a V1 profile's model on it.
 		 */
 		const val PROP_TOOL_MODE: String = "${DispatcherRunConfig.PREFIX}toolMode"
+
+		/**
+		 * The key of `dispatcher-defaults.properties` that names the default profile id ([defaultProfile], Issue #1633).
+		 * A key of its own, never [PROP_PROFILE]: the file only supplies the fallback tag, so the `-D` model and profile
+		 * precedence of [resolve] is unchanged.
+		 */
+		const val PROP_DEFAULT_PROFILE: String = "${DispatcherRunConfig.PREFIX}defaultProfile"
 
 		/** The `-D` override of the warning lead time of #1249. */
 		const val PROP_WARNING_LEAD_TIME: String = "${DispatcherRunConfig.PREFIX}warningLeadTimeSimSeconds"
@@ -341,13 +369,13 @@ class DispatcherModelProfiles private constructor(
 		/** The [ToolMode] named [name], or `null`. */
 		private fun toolModeOf(name: String): ToolMode? = ToolMode.entries.firstOrNull { it.name == name }
 
-		/** Code tier of `numCtx`: `OllamaExecutorConfig`'s fixed window (see its `contextWindowTokens` KDoc). */
+		/** Code tier of `numCtx` for a profile that leaves it out (see `OllamaExecutorConfig.contextWindowTokens`). */
 		private const val DEFAULT_NUM_CTX: Long = 16_384L
 
-		/** Code tier of `temperature`: `OllamaExecutorConfig`'s default. */
+		/** Code tier of `temperature` for a profile that leaves it out. */
 		private const val DEFAULT_TEMPERATURE: Float = 0.28f
 
-		/** Code tier of `maxAgentIterations`: `OllamaExecutorConfig`'s default. */
+		/** Code tier of `maxAgentIterations` for a profile that leaves it out. */
 		private const val DEFAULT_MAX_AGENT_ITERATIONS: Int = 20
 	}
 }

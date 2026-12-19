@@ -106,8 +106,8 @@ class OllamaSimpleExecutor(
 			// per application.
 			config.noOpSettingWarnings().forEach { logger.warn { it } }
 
-			// Validate that the model is tool-capable before constructing the executor
-			config.validateToolCapableModel()
+			// No model-name check here (Issue #1633): whether the model can call tools is read once, from its
+			// /api/show capabilities, by the LLM run preflight (LlmRunPreflight, #1626) before the first tick.
 
 			// Issue #1341: the Ollama client comes from the module-wide cancellable construction
 			// funnel, so the engine pin holds here too.
@@ -149,8 +149,8 @@ class OllamaSimpleExecutor(
 	 *
 	 * - **Connection failure:** the underlying `OllamaClient` throws; propagates to caller
 	 * - **Model not pulled:** the underlying `OllamaClient` throws; propagates to caller
-	 * - **Model lacks tool support:** [OllamaExecutorConfig.validateToolCapableModel] throws;
-	 *   propagates to caller
+	 * - **Model lacks tool support:** not checked here; the LLM run preflight
+	 *   ([cz.vutbr.fit.interlockSim.dispatcher.LlmRunPreflight], Issue #1626) refuses the run before its first tick
 	 *
 	 * ### Usage
 	 *

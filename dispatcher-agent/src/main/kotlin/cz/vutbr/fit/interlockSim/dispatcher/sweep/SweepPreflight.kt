@@ -39,11 +39,12 @@ class SweepPreflightFailedException(
  * [source] and the verdict of [LlmRunPreflight.evaluate]. No LLM cell, no check. A cell whose model has no shipped
  * profile fails the preflight with a message that names the cell, before any read.
  *
- * @param endpoint the Ollama base URL the children use (`OllamaExecutorConfig.default().ollamaEndpoint`)
+ * @param endpoint the Ollama base URL the children use ([OllamaExecutorConfig.endpoint]; reads no model profile, so
+ *   building this preflight for a rule-only or `--dry-run` grid loads none, Issue #1633)
  * @param source the `/api/show` reader; the default reads [endpoint]
  */
 class OllamaSweepPreflight(
-	private val endpoint: String = OllamaExecutorConfig.default().ollamaEndpoint,
+	private val endpoint: String = OllamaExecutorConfig.endpoint(),
 	private val source: ModelfileHashSource = OllamaModelfileHashSource(endpoint)
 ) : SweepPreflight {
 	override fun check(cells: List<SweepCell>): String? {

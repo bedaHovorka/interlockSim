@@ -36,8 +36,12 @@ and pinned by `DispatcherRuntimeJoinTest`; do not remove it, and keep this modul
   the task fails with instructions (`ollama serve` or
   `docker compose --profile ollama up -d --wait ollama`). If not reachable **in CI**, it warns and skips
   the `ollama-test` tag.
-- **`ollama-test` tag:** tests that need a live Ollama with `qwen2.5:7b-instruct`.
-  This is the only module using that tag.
+- **`ollama-test` tag:** tests that need a live Ollama with the model of one profile.
+  This is the only module using that tag. The model comes from one property (Issue #1633):
+  `./gradlew :dispatcher-agent:integrationTest -Dinterlocksim.dispatcher.profile=<profile id>`
+  (an id of `dispatcher-model-profiles.properties`, e.g. `thinkingcap-qwen-dispatcher`); Gradle forwards it
+  to the test JVM only when set, and unset runs the default profile (`qwen25-7b-instruct`,
+  `qwen2.5:7b-instruct`). The classes read it through `OllamaExecutorConfig.forLocalTesting`.
 - **`dispatcherReliabilityReport`** passes the absolute repository-root
   `build/reports/dispatcher-runs` as its argument on purpose (Issue #847):
   `DefaultRunSnapshotStore.DEFAULT_ROOT` is that path relative to the working
@@ -113,11 +117,12 @@ is the middle tier of a 3-tier precedence chain:
 2. the shipped properties resource
 3. code fallback constant (lowest)
 
-Missing or malformed values log WARN and fall through — never a failure. The
+Missing or malformed values log WARN and fall through — never a failure (except `defaultProfile`,
+whose absence or unknown id fails loading, Issue #1633). The
 shipped values are locked by `DispatcherDefaultsResourceTest`; change both
 together, and only with a measured justification (see the reliability report
-below for how the current defaults were chosen). The file keeps `model`,
-`tickPeriodMs`, `historyN` and the `watchdog*` keys.
+below for how the current defaults were chosen). The file keeps `defaultProfile`
+(the default model profile id, Issue #1633), `tickPeriodMs`, `historyN` and the `watchdog*` keys.
 
 **Model profiles (Issue #1587).** Every model-dependent setting is a value of
 one recorded profile per model in
@@ -129,7 +134,7 @@ mode, prompt variant, inference timeout, `maxAgentIterations`,
 `maxActionsPerTick`, the breaker, the expected p95 latency, the idle bound and
 the warning lead time of #1249 (both simulated seconds), and the minimum speed of
 the R10 pacing controller (`minimumPacedSpeed`, #1618; provisional 0.1x). Precedence:
-`-D` > profile > code. The `model` tag (`-D`, else the file above) picks the
+`-D` > profile > code. The `model` tag (`-D`, else the tag of the file's `defaultProfile`) picks the
 profile, resolved synchronously at wiring with no Ollama call; a tag with no
 shipped profile does not start an LLM run unless
 `-Dinterlocksim.dispatcher.profile=<id>` names one (`name` and `name:latest`
@@ -166,6 +171,13 @@ unparseable answer is `PARSE_ERROR`, an empty one `NO_TOOL_CALL`, a cut one
 `THINKING_TRUNCATED`; nothing acts and there is no repair call. The run JSON
 records `modelProfile.toolMode = JSON_PLAN` and the seed as `params.seed`
 (`null` in the tool-calling mode).
+**Never hard-coded (Issue #1633).** No model-dependent value is a code constant of this module: no model tag
+in code (the default model is the file's `defaultProfile` id, a missing or unknown id fails loading), no
+model-name list (tool capability is the #1626 preflight's), the V1 route block is the part budget
+`PromptPart.ROUTES` (3,000 of the old 5,600 `STATION_TOPOLOGY`), and `OllamaExecutorConfig`'s and
+`KoogAgentPlanAdapter`'s defaults are the default profile's. `RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS`
+stays as the decode default of old run JSON. `ModelConstantsTripwireTest` pins this; a new model needs a
+profile, not a code change.
 
 **Koog limitation** (version comes from `koogVersion` in
 [../gradle.properties](../gradle.properties)): no sampling seed can reach Ollama

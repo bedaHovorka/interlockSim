@@ -182,7 +182,7 @@ class DefaultRunSnapshotStoreTest {
 		assertThat(legacy.railwayOutcome.blockTransitions).isNull()
 		// #834/SP2c.11: params.inferenceTimeoutSeconds/promptVariant are absent from the literal
 		// JSON above and must decode to their defaults, not fail the whole file.
-		assertThat(legacy.params.inferenceTimeoutSeconds).isEqualTo(KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS)
+		assertThat(legacy.params.inferenceTimeoutSeconds).isEqualTo(RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS)
 		assertThat(legacy.params.promptVariant).isEqualTo(RunParameters.DEFAULT_PROMPT_VARIANT)
 		// Review finding #3 (Issue #834): the latency fields widened from Long to Long?; a v1 file
 		// that stored concrete values must still decode them (not collapse to null), and a stored 0

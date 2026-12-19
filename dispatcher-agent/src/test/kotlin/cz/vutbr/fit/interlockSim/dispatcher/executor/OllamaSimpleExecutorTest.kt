@@ -83,13 +83,16 @@ class OllamaSimpleExecutorTest {
 	}
 
 	@Test
-	fun `getExecutor rejects non-tool-capable model`() {
-		// Validation runs inside the lazy block BEFORE OllamaClient is constructed, so this
-		// throws without any network access (no Ollama needed). "mistral" is a bare tag that
-		// lacks tool/function-calling support per OllamaExecutorConfig.validateToolCapableModel.
+	fun `getExecutor judges no model by name`() {
+		// Issue #1633: the model-name deny-set is gone; a bare tag such as "mistral" builds its executor without any
+		// network access. Whether the model calls tools is the LLM run preflight's check (#1626, LlmRunPreflightTest).
 		val executor = OllamaSimpleExecutor(OllamaExecutorConfig(modelName = "mistral"))
 
-		assertThrows<IllegalArgumentException> { executor.getExecutor() }
+		try {
+			assertThat(executor.getExecutor()).isNotNull()
+		} finally {
+			executor.close()
+		}
 	}
 
 	@Test

@@ -173,10 +173,10 @@ object StationTopologySerializer {
 	private const val MAX_ROUTES_PER_PAIR = 16
 
 	/**
-	 * Token budget of the "Routes" section, estimated with [PromptTokenEstimate] (Issue #1155). It is
-	 * an approximate budget — about 3,000 estimated tokens, not an exact bound: the closing
-	 * "more routes not shown" note is appended only after the budget check, so its own estimated
-	 * tokens are not counted and the rendered section ends up slightly above this value.
+	 * The "Routes" section, bounded by the part budget [PromptPart.ROUTES] of the run's [PromptBudget] (Issues #1155,
+	 * #1633): about 3,000 tokens on V1, measured by the profile's calibrated count ([PromptBudget.tokensOf]). It is an
+	 * approximate budget, not an exact bound: the closing "more routes not shown" note is appended only after the
+	 * budget check, so its own tokens are not counted (they count under [PromptPart.STATION_TOPOLOGY]).
 	 *
 	 * The route list is path context only — every route request the model makes is copied from a
 	 * NEXT SECTION line of the cycle message — yet it is the one section that grows with the station:
@@ -184,8 +184,14 @@ object StationTopologySerializer {
 	 * whole 16,384-token context window ([cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig.contextWindowTokens]),
 	 * and Ollama trims an over-long prompt silently instead of rejecting it. vyhybna (4 routes) and
 	 * Červený Újezd (32 routes) stay far below this budget and render every route, unchanged.
+	 *
+	 * @property lines The route lines shown, each starting with a line break.
+	 * @property closing The closing note when routes were left out, else empty.
 	 */
-	internal const val MAX_ROUTE_SECTION_TOKENS = 3_000
+	data class RouteSection(
+		val lines: String,
+		val closing: String
+	)
 
 	/**
 	 * Stand-in for the train-name argument in the worked examples.
@@ -297,7 +303,8 @@ object StationTopologySerializer {
 	 */
 	fun toPromptText(
 		topology: StationTopology,
-		examples: WorkedExampleSource = WorkedExampleSource.ALPHABETICAL
+		examples: WorkedExampleSource = WorkedExampleSource.ALPHABETICAL,
+		promptBudget: PromptBudget = PromptBudget(ToolSurface.V1)
 	): String {
 		val sb = StringBuilder()
 		sb.append("=== STATION TOPOLOGY (static) ===\n")
@@ -337,7 +344,7 @@ object StationTopologySerializer {
 		if (topology.routes.isEmpty()) {
 			sb.append(" none")
 		} else {
-			appendRoutesWithinBudget(sb, topology.routes)
+			routeSection(topology.routes, promptBudget).let { sb.append(it.lines).append(it.closing) }
 		}
 		sb.append(workedExamplesText(topology, examples))
 		return sb.toString()
@@ -662,26 +669,23 @@ object StationTopologySerializer {
 	}
 
 	/**
-	 * Appends the route lines, bounded by [MAX_ROUTE_SECTION_TOKENS] (Issue #1155).
+	 * The route lines, bounded by the [PromptPart.ROUTES] budget of [promptBudget] (Issues #1155, #1633).
 	 *
-	 * When every route fits, the lines are appended in their original order, byte for byte as before
+	 * When every route fits, the lines come in their original order, byte for byte as before
 	 * the budget existed. Otherwise every ordered InOut pair gets its first route before any pair gets
-	 * its second (a stable sort on the route's index within its pair), lines are appended while they
+	 * its second (a stable sort on the route's index within its pair), lines are kept while they
 	 * fit, and one closing line states how many routes were left out and where the requests come from.
 	 *
 	 * That makes the budget approximate rather than exact: the closing line is appended after the
-	 * budget check, so its own estimated tokens (roughly 30) are not counted and the section as
-	 * rendered ends up slightly above [MAX_ROUTE_SECTION_TOKENS].
+	 * budget check, so its own tokens (roughly 30) are not counted in [PromptPart.ROUTES].
 	 */
-	private fun appendRoutesWithinBudget(
-		sb: StringBuilder,
-		routes: List<RouteDescriptor>
-	) {
+	internal fun routeSection(
+		routes: List<RouteDescriptor>,
+		promptBudget: PromptBudget
+	): RouteSection {
+		val limit = promptBudget.budgetOf(PromptPart.ROUTES)
 		val lines = routes.map { routeLine(it) }
-		if (PromptTokenEstimate.of(lines.joinToString("")) <= MAX_ROUTE_SECTION_TOKENS) {
-			lines.forEach { sb.append(it) }
-			return
-		}
+		if (promptBudget.tokensOf(lines.joinToString("")) <= limit) return RouteSection(lines.joinToString(""), "")
 		val rankInPair = mutableMapOf<Pair<String, String>, Int>()
 		val ranked =
 			routes
@@ -692,20 +696,20 @@ object StationTopologySerializer {
 					rank to routeLine(route)
 				}.sortedBy { it.first }
 				.map { it.second }
+		val shown = StringBuilder()
 		var spent = 0
-		var shown = 0
+		var count = 0
 		for (line in ranked) {
-			val cost = PromptTokenEstimate.of(line)
-			if (spent + cost > MAX_ROUTE_SECTION_TOKENS) break
-			sb.append(line)
+			val cost = promptBudget.tokensOf(line)
+			if (spent + cost > limit) break
+			shown.append(line)
 			spent += cost
-			shown++
+			count++
 		}
-		sb
-			.append("\n  (")
-			.append(routes.size - shown)
-			.append(" more routes not shown, to keep this prompt within its token budget. Every route ")
-			.append("request a train needs is named on its NEXT SECTION line in the cycle message.)")
+		val closing =
+			"\n  (" + (routes.size - count) + " more routes not shown, to keep this prompt within its token budget. " +
+				"Every route request a train needs is named on its NEXT SECTION line in the cycle message.)"
+		return RouteSection(shown.toString(), closing)
 	}
 
 	private fun routeLine(route: RouteDescriptor): String =

@@ -11,11 +11,13 @@ package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -42,6 +44,32 @@ class MainRunAiSweepGridRefusalTest {
 			try {
 				Main().runAiSweep(
 					arrayOf("aiSweep", "--grid", grid.toString(), "--out", dir.resolve("out").toString(), "--dry-run")
+				)
+			} finally {
+				stopKoin()
+			}
+
+		assertThat(exit).isEqualTo(2)
+	}
+
+	/**
+	 * Issue #1633 thread 1: the driver loads the model profiles when it is built, a rule-only dry run included, so a
+	 * profile set that does not load is a refused start (exit 2, one ERROR line), never a stack trace.
+	 */
+	@Test
+	fun `a rule-only dry run with a profile set that does not load exits 2`() {
+		val grid = dir.resolve("grid.json")
+		Files.writeString(grid, """{"repeat": 1, "axes": {"example": ["${ExampleNames.SHUNTING_LOOP}"]}}""")
+		val brokenProfiles = {
+			DispatcherModelProfiles.load(ByteArrayInputStream("broken-key-without-a-dot=1".toByteArray()))
+		}
+
+		startKoin { }
+		val exit =
+			try {
+				Main().runAiSweep(
+					arrayOf("aiSweep", "--grid", grid.toString(), "--out", dir.resolve("out").toString(), "--dry-run"),
+					profiles = brokenProfiles
 				)
 			} finally {
 				stopKoin()

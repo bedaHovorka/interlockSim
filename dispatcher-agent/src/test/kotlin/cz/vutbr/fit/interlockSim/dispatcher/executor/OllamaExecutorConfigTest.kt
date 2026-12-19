@@ -9,20 +9,25 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.executor
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
-import assertk.assertions.isTrue
+import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotNull
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
+import java.io.ByteArrayInputStream
 import java.time.Duration
 
 /**
@@ -40,14 +45,11 @@ import java.time.Duration
 class OllamaExecutorConfigTest {
 	@Test
 	fun `default config uses standard defaults`() {
-		// Pins the committed-file tier to empty explicitly (#834 fix-round-1 review finding):
-		// plain default() would let fileProperties silently default to the real shipped
-		// dispatcher-defaults.properties resource, which coincidentally matches today's compiled
-		// constants but stops doing so the moment #834 Task 14 commits the sweep's chosen values —
-		// at which point this test's name ("standard defaults", i.e. the compiled constants) would
-		// stop matching what it actually verifies. Pinning fileProperties to empty here makes the
-		// code-constant fallback path unambiguous and independent of the file's contents.
-		val config = OllamaExecutorConfig.default(fileProperties = { null })
+		// Pins the committed-file tier to the default profile id explicitly (#834 fix-round-1 review finding),
+		// independent of the shipped file's contents. Since Issue #1633 there is no code-constant tier: the values
+		// are the default profile's, and these literals pin that they are today's values (the request body of the
+		// default profile stays byte-equal).
+		val config = OllamaExecutorConfig.default(fileProperties = DEFAULT_PROFILE_FILE)
 
 		assertThat(config.ollamaEndpoint).isEqualTo("http://localhost:11434")
 		assertThat(config.modelName).isEqualTo("qwen2.5:7b-instruct")
@@ -84,11 +86,31 @@ class OllamaExecutorConfigTest {
 	}
 
 	@Test
-	fun `local testing config reduces inference timeout`() {
-		val config = OllamaExecutorConfig.forLocalTesting()
+	@DisplayName("#1633 thread 1: the endpoint reader reads only OLLAMA_BASE_URL, with the standard default")
+	fun endpointReadsOnlyTheEnvironment() {
+		assertThat(OllamaExecutorConfig.endpoint(env = emptyMap())).isEqualTo("http://localhost:11434")
+		assertThat(OllamaExecutorConfig.endpoint(env = mapOf("OLLAMA_BASE_URL" to "  "))).isEqualTo("http://localhost:11434")
+		assertThat(OllamaExecutorConfig.endpoint(env = mapOf("OLLAMA_BASE_URL" to "http://h:1")))
+			.isEqualTo("http://h:1")
+	}
 
-		assertThat(config.inferenceTimeout).isEqualTo(Duration.ofSeconds(10))
-		// Other settings should still match defaults
+	@Test
+	@DisplayName("#1633 thread 1: the endpoint needs no profile, where default() fails on a file with no profile id")
+	fun endpointNeedsNoProfile() {
+		val env = mapOf("OLLAMA_BASE_URL" to "http://h:1")
+
+		assertFailure { OllamaExecutorConfig.default(env = env, fileProperties = { null }) }
+			.isInstanceOf(IllegalStateException::class)
+		assertThat(OllamaExecutorConfig.endpoint(env)).isEqualTo("http://h:1")
+	}
+
+	@Test
+	fun `local testing config is the default profile's when no profile property is set`() {
+		// Issue #1633: the ollama-test model comes from one property (-Dinterlocksim.dispatcher.profile); unset, the
+		// default profile, with its own inference timeout (the old fixed 10 s was a model-dependent code constant).
+		val config = OllamaExecutorConfig.forLocalTesting(properties = { null })
+
+		assertThat(config.inferenceTimeout).isEqualTo(Duration.ofSeconds(30))
 		assertThat(config.modelName).isEqualTo("qwen2.5:7b-instruct")
 	}
 
@@ -170,32 +192,25 @@ class OllamaExecutorConfigTest {
 	}
 
 	@Test
-	fun `validateToolCapableModel rejects old model tags`() {
-		// "mistral" and "llama2" without version are not tool-capable
-		val badConfig1 = OllamaExecutorConfig(modelName = "mistral")
-		assertThrows<IllegalArgumentException> {
-			badConfig1.validateToolCapableModel()
-		}
-
-		val badConfig2 = OllamaExecutorConfig(modelName = "llama2")
-		assertThrows<IllegalArgumentException> {
-			badConfig2.validateToolCapableModel()
+	fun `no model-name list judges a bare tag`() {
+		// Issue #1633: the deny-set ("mistral", "llama2") is gone. Whether a model calls tools is read from its
+		// /api/show capabilities by the LLM run preflight of #1626 (LlmRunPreflightTest refuses a tag without
+		// `tools`); a bare tag builds a config and an executor like any other.
+		listOf("mistral", "llama2").forEach { tag ->
+			val executor = OllamaSimpleExecutor(OllamaExecutorConfig(modelName = tag))
+			try {
+				assertThat(executor.getExecutor()).isNotNull()
+			} finally {
+				executor.close()
+			}
 		}
 	}
 
 	@Test
-	fun `validateToolCapableModel accepts version-pinned models`() {
-		// Version-pinned tags should be accepted
-		val goodConfig1 = OllamaExecutorConfig(modelName = "mistral:7b-instruct-v0.3")
-		goodConfig1.validateToolCapableModel() // Should not throw
-
-		val goodConfig2 = OllamaExecutorConfig(modelName = "llama3.1:8b")
-		goodConfig2.validateToolCapableModel() // Should not throw
-
-		val goodConfig3 = OllamaExecutorConfig(modelName = "qwen2.5:7b-instruct")
-		goodConfig3.validateToolCapableModel() // Should not throw
-
-		assertThat(true).isTrue() // Dummy assertion; main check is no exceptions thrown
+	fun `version-pinned tags build a config with the tag as given`() {
+		listOf("mistral:7b-instruct-v0.3", "llama3.1:8b", "qwen2.5:7b-instruct").forEach { tag ->
+			assertThat(OllamaExecutorConfig(modelName = tag).modelName).isEqualTo(tag)
+		}
 	}
 
 	/**
@@ -255,43 +270,60 @@ class OllamaExecutorConfigTest {
 		assertThat(warnings).hasSize(2)
 	}
 
-	// #834 (SP2c.11): modelName/temperature committed-file tier. Mirrors DispatcherRunConfigTest's
-	// injectable-seam pattern, so none of these touch the real classpath resource except the
-	// regression-lock test.
+	// #834 (SP2c.11) committed-file tier, since Issue #1633 the default profile id. Mirrors DispatcherRunConfigTest's
+	// injectable-seam pattern, so none of these touch the real classpath resource except the regression-lock test.
 
 	@Test
-	@DisplayName("#834: a committed-file modelName/temperature beats the code fallback constant")
-	fun fileBeatsCodeFallbackForModelAndTemperature() {
+	@DisplayName("#1633: the committed-file default profile id picks the model and its temperature")
+	fun fileDefaultProfilePicksModelAndTemperature() {
 		val config =
 			OllamaExecutorConfig.default(
 				fileProperties = {
 					when (it) {
-						DispatcherRunConfig.PROP_MODEL -> "llama3.1:8b"
+						DispatcherModelProfiles.PROP_DEFAULT_PROFILE -> "thinkingcap-qwen-dispatcher"
 						DispatcherRunConfig.PROP_TEMPERATURE -> "0.5"
 						else -> null
 					}
 				}
 			)
 
-		assertThat(config.modelName).isEqualTo("llama3.1:8b")
-		assertThat(config.temperature).isEqualTo(0.5f)
+		assertThat(config.modelName).isEqualTo("thinkingcap-qwen-dispatcher:latest")
+		assertThat(config.temperature, name = "the profile's, a file temperature is not read").isEqualTo(1.0f)
 	}
 
 	@Test
-	@DisplayName("#834: an absent committed file falls back to the code constant, no exception")
-	fun absentFileFallsBackToCodeConstantForModelAndTemperature() {
-		val config = OllamaExecutorConfig.default(fileProperties = { null })
+	@DisplayName("#1633: default() takes the tool mode of the default profile the committed file names")
+	fun defaultTakesTheDefaultProfilesToolMode() {
+		val profiles =
+			DispatcherModelProfiles.load(
+				ByteArrayInputStream(
+					"native.tag=acme-native:1b\nnative.toolMode=${ToolMode.NATIVE_TOOL_RESULTS.name}\n".toByteArray()
+				)
+			)
 
-		assertThat(config.modelName).isEqualTo("qwen2.5:7b-instruct")
-		assertThat(config.temperature).isEqualTo(0.28f)
-	}
-
-	@Test
-	@DisplayName("#834: a malformed committed-file temperature falls back to the code constant, no exception")
-	fun malformedFileTemperatureFallsBackToCodeConstant() {
 		val config =
 			OllamaExecutorConfig.default(
-				fileProperties = { if (it == DispatcherRunConfig.PROP_TEMPERATURE) "warm" else null }
+				fileProperties = { if (it == DispatcherModelProfiles.PROP_DEFAULT_PROFILE) "native" else null },
+				profiles = profiles
+			)
+
+		assertThat(config.modelName).isEqualTo("acme-native:1b")
+		assertThat(config.toolMode).isEqualTo(ToolMode.NATIVE_TOOL_RESULTS)
+	}
+
+	@Test
+	@DisplayName("#1633: an absent committed file fails loading, with no code-constant model")
+	fun absentFileFailsLoading() {
+		assertFailure { OllamaExecutorConfig.default(fileProperties = { null }) }
+			.isInstanceOf(IllegalStateException::class)
+	}
+
+	@Test
+	@DisplayName("#1633: a committed-file temperature is not read; the default profile's applies")
+	fun fileTemperatureIsNotRead() {
+		val config =
+			OllamaExecutorConfig.default(
+				fileProperties = { if (it == DispatcherRunConfig.PROP_TEMPERATURE) "warm" else DEFAULT_PROFILE_FILE(it) }
 			)
 
 		assertThat(config.temperature).isEqualTo(0.28f)
@@ -308,5 +340,11 @@ class OllamaExecutorConfigTest {
 
 		assertThat(config.modelName).isEqualTo("qwen2.5:7b-instruct")
 		assertThat(config.temperature).isEqualTo(0.28f)
+	}
+
+	private companion object {
+		/** A committed file that names the shipped default profile id and nothing else. */
+		val DEFAULT_PROFILE_FILE: (String) -> String? =
+			{ if (it == DispatcherModelProfiles.PROP_DEFAULT_PROFILE) "qwen25-7b-instruct" else null }
 	}
 }
