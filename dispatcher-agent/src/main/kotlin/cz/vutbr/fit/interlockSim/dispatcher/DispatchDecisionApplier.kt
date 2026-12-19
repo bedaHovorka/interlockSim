@@ -23,7 +23,6 @@ import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.commandExecutorWithoutContext
-import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
@@ -392,6 +391,12 @@ class DispatchDecisionApplier(
 		outcomeSink?.publish(AppliedOutcome.OperatorRejected(call, id, tickIndex))
 	}
 
+	/**
+	 * The id of the routed V2 call being carried out through its V1 decision (Issue #1630: V2's `approve_train`): the
+	 * per-decision path publishes no V1 outcome for it, [executeRouted] publishes its one V2 line. Simulation thread only.
+	 */
+	private var v2LineFor: CommandId? = null
+
 	/** The held batch of the inline SEMI_AUTO row being carried out (Issue #1619); [commit] posts it. */
 	private var heldRowBatch: LowLevelBatch? = null
 
@@ -714,20 +719,12 @@ class DispatchDecisionApplier(
 				parentTally.note(parent, parts, commit)?.let { report -> reportParent(run, report) }
 			} else {
 				parent?.let(run.ledger::forgetParts)
-				if (unexecuted != null) reportRoutedRefusal(unexecuted, refusalOf(commit.result))
+				if (unexecuted != null) reportRoutedRefusal(unexecuted, routedRefusalOf(commit.result))
 			}
 		}
 		parentTally.unfinished().forEach { report -> reportParent(run, report) }
 		rowDrain?.settleRouted()
 	}
-
-	/** The refusal of a routed command the drain did not hand to [executeRouted] (stale, or a held replacement). */
-	private fun refusalOf(result: CommitResult): Denial =
-		when (result) {
-			is CommitResult.Refused -> result.denial
-			is CommitResult.NotCarried -> result.denial
-			else -> error("A routed command was neither carried out nor refused: $result")
-		}
 
 	/**
 	 * Reports a routed parent of several parts once (Issue #1572, ruling R37 Q1), unless the mode gate dropped it:
@@ -753,7 +750,7 @@ class DispatchDecisionApplier(
 				stillChanged = report.stillChanged.toList(),
 				id = it.id,
 				tickIndex = it.tickIndex,
-				call = parent.command?.takeIf { parent.decision == null }?.let(CommandOutcomeText::callOf),
+				call = parent.v2CallOf(),
 				firstRefusedTo = report.firstRefusedTo,
 				standsAt = report.standsAt
 			)
@@ -799,15 +796,20 @@ class DispatchDecisionApplier(
 			if (decision == null) {
 				applyRoutedCommand(parent, inFlight)
 			} else if (shouldApply(decision, parent.correlation.author, routed = true)) {
+				// Issue #1630: a V2 call posted as a V1 decision gets its one V2 line below, not the V1 outcome.
+				v2LineFor = parent.correlation.id.takeIf { parent.v2Call != null }
 				applyOne(decision, parent.correlation)
 			} else {
-				inFlight.notCarried = CommitResult.NotCarried(gateDenial(parent))
+				inFlight.notCarried = CommitResult.NotCarried(parent.gateDenial())
 			}
 		} finally {
 			routedInFlight = null
+			v2LineFor = null
 		}
 		val outcome = inFlight.outcome()
-		if (decision == null && inFlight.notCarried == null) publishCommandOutcome(parent, outcome)
+		if ((decision == null || parent.v2Call != null) && inFlight.notCarried == null) {
+			publishCommandOutcome(parent, outcome)
+		}
 		return outcome
 	}
 
@@ -824,7 +826,7 @@ class DispatchDecisionApplier(
 		val command = checkNotNull(parent.command)
 		val correlation = parent.correlation
 		if (!commandGateOpen(command, correlation.author)) {
-			inFlight.notCarried = CommitResult.NotCarried(gateDenial(parent))
+			inFlight.notCarried = CommitResult.NotCarried(parent.gateDenial())
 			return
 		}
 		val result =
@@ -862,7 +864,7 @@ class DispatchDecisionApplier(
 		result: CommitResult
 	) {
 		val command = parent.command ?: return
-		val call = CommandOutcomeText.callOf(command) ?: return
+		val call = parent.v2CallOf() ?: return
 		publishOutcome(parent.correlation) {
 			commandOutcomeOf(call, command, result, networkActuator, it.id, it.tickIndex)
 		}
@@ -888,7 +890,7 @@ class DispatchDecisionApplier(
 				parent.decision?.let { shouldApply(it, parent.correlation.author, routed = true) }
 					?: commandGateOpen(checkNotNull(parent.command), parent.correlation.author)
 			}
-		if (!gateOpen) return CommitResult.NotCarried(gateDenial(parent))
+		if (!gateOpen) return CommitResult.NotCarried(parent.gateDenial())
 		// Issue #1572 review: an admission part consults the LIVE cap before each admission, the same
 		// guard [applyApproveTrain] applies at apply time; part one's admission counts into the cap a
 		// part two of the same parent must still respect.
@@ -924,21 +926,6 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * The record of a routed command the mode gate dropped (Issue #1481): the stamp's only, never reported.
-	 *
-	 * Interim value: `NotCarried` with a `DROPPED_INVALID` detail, because the vocabulary has no gate code and a
-	 * new code would reshape the per-code rows (schema bump). A gate drop is NOT a denial (ADR part 1 §3.2): when
-	 * #1482 persists the stamps it must not count this stamp as a denial or a `DROPPED_INVALID` refusal; it is
-	 * recognised by its `NotCarried` result with this detail. `RoutedStampTruthTest` pins the exact value, so a
-	 * change here is deliberate.
-	 */
-	private fun gateDenial(parent: RoutedDecision): Denial =
-		Denial.Plain(
-			DenialCode.DROPPED_INVALID,
-			"${parent.recordedKindOf()} was dropped by the dispatcher mode gate and not carried out"
-		)
-
-	/**
 	 * The denial of a route request the duplicate guard skipped, after recording it on the routed command in flight,
 	 * if any, as not carried out (Issue #1481). Ruling R37 of #1572 (B1): a skipped duplicate is not a command
 	 * carried out, so the action outcome carries the same denial as the stamp and never reads `APPLIED` (it does not
@@ -962,7 +949,7 @@ class DispatchDecisionApplier(
 		refusedAt: RefusalPoint? = null
 	) {
 		val correlation = parent.correlation
-		val call = parent.command?.takeIf { parent.decision == null }?.let(CommandOutcomeText::callOf)
+		val call = parent.v2CallOf()
 		publishOutcome(correlation) {
 			when {
 				// Issue #1588: a V2 call's one outcome line, headed by the call as the model made it.
@@ -1404,7 +1391,7 @@ class DispatchDecisionApplier(
 		correlation: CommandCorrelationMap.CommandAndTick?,
 		outcome: (CommandCorrelationMap.CommandAndTick) -> AppliedOutcome
 	) {
-		if (correlation != null) {
+		if (correlation != null && correlation.id != v2LineFor) {
 			outcomeSink?.publish(outcome(correlation))
 		}
 	}

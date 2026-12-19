@@ -20,7 +20,6 @@ import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
 import cz.vutbr.fit.interlockSim.command.rowSummary
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
-import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingRun
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -255,8 +254,7 @@ internal class SemiAutoRowDrain(
 				OperatorRejection(
 					parent.commandTypeName(),
 					parent.trainIdOf(),
-					call =
-						parent.v2Call ?: parent.command?.takeIf { parent.decision == null }?.let(CommandOutcomeText::callOf),
+					call = parent.v2CallOf(),
 					author = parent.correlation.author,
 					id = parent.correlation.id,
 					tickIndex = parent.correlation.tickIndex
