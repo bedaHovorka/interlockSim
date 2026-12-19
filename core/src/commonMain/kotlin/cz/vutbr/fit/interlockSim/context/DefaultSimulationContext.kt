@@ -1341,9 +1341,9 @@ open class DefaultSimulationContext(
 		)
 	}
 
-	override fun onBlockEvent(listener: (BlockEvent) -> Unit) {
-		if (simulationHasStarted) return
-		pendingBlockEventListeners += listener
+	override fun onBlockEvent(listener: (BlockEvent) -> Unit): Boolean {
+		if (simulationHasStarted) return false
+		return pendingBlockEventListeners.add(listener)
 	}
 
 	override fun onSimulationEvent(listener: (KDiscoSimulationEvent) -> Unit) {

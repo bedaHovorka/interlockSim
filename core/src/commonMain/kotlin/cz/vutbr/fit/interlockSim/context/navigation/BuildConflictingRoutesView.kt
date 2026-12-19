@@ -25,8 +25,8 @@ import cz.vutbr.fit.interlockSim.util.sectionIdsOf
  * and never from a lazy Koin `scoped` get (a first `get` on the routing thread would walk the thread-confined
  * navigator there). Pass the view on as a value. The build warms the navigator's route cache.
  *
- * The view never acts (owner ruling R6): no code on the reservation path reads it. It has no production reader
- * yet; the first is the R40 count of the SP6 close-out.
+ * The view never acts (owner ruling R6): no code on the reservation path reads it. Its first production reader is
+ * the R40 count of the SP6 close-out (Issue #1616, `sim.metrics.wireConflictOverlapCount`), a passive observer.
  *
  * @throws IllegalStateException on a derivation error of the table (see [ConflictingRoutesTable.derive])
  */

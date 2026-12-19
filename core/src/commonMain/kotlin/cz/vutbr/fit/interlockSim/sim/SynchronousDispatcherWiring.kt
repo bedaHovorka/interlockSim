@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.sim.metrics.wireConflictOverlapCount
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import io.github.oshai.kotlinlogging.KotlinLogging
 
@@ -135,6 +136,8 @@ fun wireSynchronousDispatcher(
 		.getMetricsServices()
 		.getMetricsCollectionService()
 		.recordCapacity(dispatcher.maxConcurrentTrains, loop.topologyCapacity)
+	// Issue #1616: the R40 count, a passive observer of the kernel's events, recorded in the run JSON of every arm.
+	wireConflictOverlapCount(env)
 
 	loop.snapshotCaptureHook = perceptionPort::captureSnapshot
 	loop.controlStepListener =
@@ -200,6 +203,8 @@ fun wireInlineCommandSource(
 	// wireSynchronousDispatcher, so a scripted hold_train holds and a release_hold ends it (Issue #1582: from the
 	// shared factory).
 	val pipeline = inlinePipeline(loop, env, actuatorPort, routeTable, commitObserver)
+	// Issue #1616: the scripted twin records the R40 count, as the LLM arm does.
+	wireConflictOverlapCount(env)
 	loop.snapshotCaptureHook = perceptionPort::captureSnapshot
 	loop.controlStepListener =
 		ControlStepListener {

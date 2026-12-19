@@ -80,6 +80,7 @@ import cz.vutbr.fit.interlockSim.sim.RetryCap
  *   or entry-failure count of its own.
  * @property longestRefusedEntryWaitSeconds The longest refused-entry wait so far, in simulated seconds from its first
  *   refusal (Issue #1627); a wait still open counts up to the run end, once the run ended.
+ * @property conflictOverlaps The R40 count so far (Issue #1616); `null` when none was recorded at wiring.
  * @since Issue #1304 (Goal 6 SP6)
  */
 data class RunEndSummary(
@@ -119,7 +120,8 @@ data class RunEndSummary(
 	val maxRenewalsOfOneRoute: Int = 0,
 	val longestRenewedRouteUnenteredSeconds: Double = 0.0,
 	val refusedEntryWaits: Int = 0,
-	val longestRefusedEntryWaitSeconds: Double = 0.0
+	val longestRefusedEntryWaitSeconds: Double = 0.0,
+	val conflictOverlaps: ConflictOverlapFigures? = null
 )
 
 /**

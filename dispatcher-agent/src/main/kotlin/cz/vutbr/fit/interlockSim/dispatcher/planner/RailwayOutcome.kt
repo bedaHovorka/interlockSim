@@ -158,6 +158,11 @@ import kotlinx.serialization.Serializable
  * @property longestRefusedEntryWaitSeconds The longest refused-entry wait, in simulated seconds from its first refusal
  *   to its end; a wait still open at the run end counts up to it.
  *
+ * @property conflictOverlaps The R40 count (`RunRecord.conflictOverlaps`, schema version 53 provisional, Issue #1616):
+ *   the episodes of not-enforced route pairs live at once and of crossing section pairs occupied at once; `null` in
+ *   older files and in a run that did not wire it. A count above 0 is reported apart; it is no evidence of a
+ *   collision and none of safe movement (R18).
+ *
  * @see DispatcherRunSnapshot.railwayOutcome
  * @since Issue #834 (SP2c.11 — record what the railway achieved, not just decision hygiene)
  */
@@ -201,7 +206,8 @@ data class RailwayOutcome(
 	val maxRenewalsOfOneRoute: Long? = null,
 	val longestRenewedRouteUnenteredSeconds: Double? = null,
 	val refusedEntryWaits: Long? = null,
-	val longestRefusedEntryWaitSeconds: Double? = null
+	val longestRefusedEntryWaitSeconds: Double? = null,
+	val conflictOverlaps: ConflictOverlapsOutcome? = null
 ) {
 	companion object {
 		/**
@@ -213,3 +219,32 @@ data class RailwayOutcome(
 		val UNMEASURED: RailwayOutcome = RailwayOutcome()
 	}
 }
+
+/**
+ * The R40 count of a run as the run JSON holds it (Issue #1616): `RunRecord.conflictOverlaps`.
+ *
+ * @property notEnforcedRoutePairs both routes of a not-enforced pair of the conflicting-routes table live at once
+ * @property crossingSectionPairs both track sections of a crossing section pair occupied at once
+ */
+@Serializable
+data class ConflictOverlapsOutcome(
+	val notEnforcedRoutePairs: OverlapEpisodesOutcome,
+	val crossingSectionPairs: OverlapEpisodesOutcome
+) {
+	/** Whether either kind had an episode: such a run is reported apart. */
+	val anyEpisode: Boolean get() = notEnforcedRoutePairs.episodes > 0L || crossingSectionPairs.episodes > 0L
+}
+
+/**
+ * The episodes of one kind of the R40 count (Issue #1616).
+ *
+ * @property episodes the episodes of the run
+ * @property longestEpisodeSeconds the longest episode, in simulated seconds
+ * @property episodesByPair the episodes per pair that had one, by pair key
+ */
+@Serializable
+data class OverlapEpisodesOutcome(
+	val episodes: Long,
+	val longestEpisodeSeconds: Double,
+	val episodesByPair: Map<String, Long>
+)
