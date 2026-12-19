@@ -82,25 +82,29 @@ class RoutedReplayRuns(
 		planner: (ShuntingLoop) -> DispatcherPlanner = ::ruleBasedPlanner,
 		runRecordSink: (RunRecord) -> Unit = {},
 		plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED
-	): CommandStreamRecording {
-		val (context, loop) = newLoop(endTime)
-		// Issue #1588: the table built at wiring, as the LLM arm builds it, before the routing thread starts.
-		val table = buildRouteTable(context)
-		val pipeline =
-			RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = table, hooks = lockStep.hooks)
-		val capture = CommandStreamCapture(context, pipeline, runningHeader(), endTime.toDouble())
-		val oldQueue = ActuatorCommandQueue()
-		val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder)
-		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
-		val signal = DefaultSnapshotSignal()
-		val driver =
-			recordingDriver(loop, pipeline, oldQueue, lockStep.planner(planner(loop)), perception, signal, plannerAuthor)
-		queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
-		wireRecordingSteps(loop, perception, lockStep, applier, signal, queueGauge)
-		val runtime = DispatcherRuntime()
-		runtime.install(routed = pipeline, driverAction = recordingDriverAction(runtime, driver, lockStep))
-		return finishRecording(context, loop, capture, lockStep, recorder, runtime, runRecordSink)
-	}
+	): CommandStreamRecording =
+		withNewLoop(endTime) { context, loop ->
+			// Issue #1588: the table built at wiring, as the LLM arm builds it, before the routing thread starts.
+			val table = buildRouteTable(context)
+			val pipeline =
+				RoutedPipeline(
+					snapshotSource = loop::latestDispatchLoopSnapshot,
+					routeTable = table,
+					hooks = lockStep.hooks
+				)
+			val capture = CommandStreamCapture(context, pipeline, runningHeader(), endTime.toDouble())
+			val oldQueue = ActuatorCommandQueue()
+			val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder)
+			val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
+			val signal = DefaultSnapshotSignal()
+			val dispatcherPlanner = lockStep.planner(planner(loop))
+			val driver = recordingDriver(loop, pipeline, oldQueue, dispatcherPlanner, perception, signal, plannerAuthor)
+			queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
+			wireRecordingSteps(loop, perception, lockStep, applier, signal, queueGauge)
+			val runtime = DispatcherRuntime()
+			runtime.install(routed = pipeline, driverAction = recordingDriverAction(runtime, driver, lockStep))
+			finishRecording(context, loop, capture, lockStep, recorder, runtime, runRecordSink)
+		}
 
 	/** Replays [recording]: refused on a header mismatch, else re-simulated and compared. */
 	fun replay(
@@ -109,27 +113,34 @@ class RoutedReplayRuns(
 		queueGauge: DispatcherQueueGauge? = null
 	): ReplayVerdict {
 		recording.header.firstMismatch(running)?.let { return ReplayVerdict.Refused(it) }
-		val (context, loop) = newLoop(recording.requestedEndTime.toLong())
-		// Issue #1588: one table for the replay's pipeline and its feeder, built at wiring as the LLM arm builds it.
-		val table = buildRouteTable(context)
-		val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = table)
-		val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
-		val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, table, capture)
-		val feeder = RoutedReplayFeeder(recording, pipeline, table, capture.log::nameOf)
-		queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
-		wireReplaySteps(context, loop, feeder, applier, queueGauge)
-		context.setMainProcess(loop)
-		context.run()
-		val replayed = capture.recording(context.getMetricsServices().getMetricsCollectionService().runRecord())
-		return ReplayVerdict.of(recording.outcome, replayed.outcome, feeder.failure)
+		return withNewLoop(recording.requestedEndTime.toLong()) { context, loop ->
+			// Issue #1588: one table for the replay's pipeline and its feeder, built at wiring as the LLM arm does.
+			val table = buildRouteTable(context)
+			val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = table)
+			val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
+			val applier = applier(context, loop, ActuatorCommandQueue(), pipeline, table, capture)
+			val feeder = RoutedReplayFeeder(recording, pipeline, table, capture.log::nameOf)
+			queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
+			wireReplaySteps(context, loop, feeder, applier, queueGauge)
+			context.setMainProcess(loop)
+			context.run()
+			val replayed = capture.recording(context.getMetricsServices().getMetricsCollectionService().runRecord())
+			ReplayVerdict.of(recording.outcome, replayed.outcome, feeder.failure)
+		}
 	}
 
-	/** A fresh context with its InOuts read, and a `shuntingLoop` on it that ends at [end]. */
-	private fun newLoop(end: Long): Pair<DefaultSimulationContext, ShuntingLoop> {
-		val context = newContext()
-		context.getInOuts()
-		return context to ShuntingLoop(context, end)
-	}
+	/**
+	 * Runs [block] on a fresh context with its InOuts read and a `shuntingLoop` on it that ends at [end], then closes
+	 * the context (its Koin scope), as the retired determinism runner did with `use`.
+	 */
+	private fun <T> withNewLoop(
+		end: Long,
+		block: (DefaultSimulationContext, ShuntingLoop) -> T
+	): T =
+		newContext().use { context ->
+			context.getInOuts()
+			block(context, ShuntingLoop(context, end))
+		}
 
 	/**
 	 * The dispatcher of a recorded run: [planner] (already counted by the lock-step), handing over to [pipeline], its

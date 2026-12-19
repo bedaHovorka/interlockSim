@@ -136,6 +136,7 @@ class RoutedScriptedDeterminismRunner(
 					maxSpeedMultiplier = PlannerCapabilities.UNRESTRICTED
 				)
 
+			// RoutedLockStep parks the sim thread in step() for this whole cycle: the latest snapshot is its tick.
 			override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> =
 				scripted.commandsAt(loop.latestDispatchLoopSnapshot()).mapNotNull { it.toDispatchDecision() }
 		}

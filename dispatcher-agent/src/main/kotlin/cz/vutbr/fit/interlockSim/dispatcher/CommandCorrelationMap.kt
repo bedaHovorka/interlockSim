@@ -49,7 +49,8 @@ value class CommandId(
  * - [correlate] is called on the **kDisco simulation thread** from
  *   [DispatchDecisionApplier.onControlStep] before applying each drained decision.
  * - The cycle a registration is stamped with is read from [cycles], the context's correlation-cycle clock, which
- *   the **driver thread** advances (Issue #1620).
+ *   the **driver thread** advances ([CorrelationCycleCounter.advance], called by
+ *   [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter]; Issue #1620).
  *
  * The underlying [IdentityHashMap] is wrapped in [Collections.synchronizedMap] so
  * driver-thread writes are visible to sim-thread reads even in the absence of a
@@ -77,7 +78,8 @@ class CommandCorrelationMap(
 	 * [author] has no default (Issue #1477): every registration names who posted the command, so
 	 * an unknown actor is never credited to [ActionAuthor.LLM].
 	 *
-	 * The tick index is the current cycle of the map's [CorrelationCycleCounter] at registration time.
+	 * The tick index is the current cycle of the map's [CorrelationCycleCounter] at registration time, advanced by
+	 * [CorrelationCycleCounter.advance] via [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter].
 	 */
 	data class CommandAndTick(
 		val id: CommandId,
