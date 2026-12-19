@@ -18,7 +18,6 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
@@ -190,7 +189,6 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 						ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
 						agentService = CapturingAgentService(),
 						perceptionPort = fakePerceptionPort(),
-						commandQueue = ActuatorCommandQueue(),
 						dispatchLoopSensorPort = fakeSensorPort(),
 						sinkHolder = sinkHolder,
 						emissionPoster = handOff,
@@ -713,7 +711,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 	/**
 	 * Drives the real [KoogAgentFactory.createAgent] so the SP2c.6 queue-posting wrapper is installed
 	 * on [sinkHolder], then returns the captured tool surface so each actuator tool's end-to-end
-	 * `execute → sinkHolder.emit → wrapper → commandQueue.postAll` path can be exercised.
+	 * `execute → sinkHolder.emit → wrapper → DecisionPoster.postAll` path can be exercised.
 	 *
 	 * The wrapper converts each [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction] to a
 	 * [DispatchDecision] and posts it to [commandQueue]; the drained decisions are the assertions.
@@ -782,7 +780,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 
 		/**
 		 * `no_op` posts nothing — the wrapper maps [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp]
-		 * to an empty decision list, so `ActuatorCommandQueue.postAll` is a no-op. Would fail if NoOp
+		 * to an empty decision list, so the post to the hand-off (`DecisionPoster.postAll`) is a no-op. Would fail if NoOp
 		 * were mapped to a placeholder decision (e.g. NoAction) that actually enqueued.
 		 */
 		@Test

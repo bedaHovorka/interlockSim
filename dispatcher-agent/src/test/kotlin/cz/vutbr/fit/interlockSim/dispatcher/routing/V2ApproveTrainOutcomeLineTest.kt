@@ -19,10 +19,10 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.NoDecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -61,7 +61,7 @@ class V2ApproveTrainOutcomeLineTest {
 	private val admitted = mutableListOf<String>()
 	private val applier =
 		DispatchDecisionApplier(
-			queue = ActuatorCommandQueue(),
+			queue = NoDecisionChannel,
 			networkActuator = mockk<NetworkActuatorPort>(relaxed = true),
 			onApproveTrain = { admitted += it },
 			activeTrainCountProvider = { activeTrains },
