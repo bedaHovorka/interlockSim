@@ -39,6 +39,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *   `trafficSeed` key of #1641 (the replay header's `seed`), which a rule-based run records too, else the replay
  *   header of an LLM example's command stream (`ReplayHeaderRecord.seed`) of a file before that key; `null`
  *   otherwise. Part of the key, so runs of different traffic seeds never pool, and shown after the example.
+ * @property toolMode The run's recorded tool mode (`modelProfile.toolMode`), `null` for the inlined default; part of the key,
+ *   so a grid's tool-mode axis (Issue #1631) gives a row per mode, and named in the Profile cell when it is not the default.
  * @property pooledSeedSets For a pooled line of a grid that pools over seeds (Issue #1636): the number of distinct
  *   (sampling seed, traffic seed) pairs it pools; `null` for every ordinary row.
  *
@@ -51,7 +53,8 @@ internal data class ParameterSweepCellKey(
 	val profileOverrides: List<String> = emptyList(),
 	val toolNames: List<String>? = null,
 	val trafficSeed: Long? = null,
-	val pooledSeedSets: Int? = null
+	val pooledSeedSets: Int? = null,
+	val toolMode: String? = null
 ) {
 	/** The Example cell of the row, with the traffic seed when the run recorded one (Issue #1636). */
 	val exampleLabel: String
@@ -68,8 +71,11 @@ internal data class ParameterSweepCellKey(
 	/** The Profile cell of the row: [UNRECORDED] when the run recorded no model profile (Issue #1587). */
 	val profileLabel: String
 		get() =
-			profileId?.let { id -> if (profileOverrides.isEmpty()) id else "$id [${profileOverrides.joinToString { "+$it" }}]" }
-				?: UNRECORDED
+			profileId?.let { id ->
+				val overridden = if (profileOverrides.isEmpty()) id else "$id [${profileOverrides.joinToString { "+$it" }}]"
+				// Issue #1631: the tool mode is a run axis, named only off the inlined default, so older rows read as before.
+				if (toolMode == null || toolMode == INLINED_TOOL_MODE) overridden else "$overridden ($toolMode)"
+			} ?: UNRECORDED
 
 	companion object {
 		/** The Example cell of a run that named no example (a GUI run, a file before schema version 13). */
@@ -77,6 +83,9 @@ internal data class ParameterSweepCellKey(
 
 		/** The Profile cell of a run with no recorded model profile (a rule-based run, a file before schema 15). */
 		const val UNRECORDED = "-"
+
+		/** The tool mode a Profile cell does not name (the default of every shipped profile). */
+		private const val INLINED_TOOL_MODE = "INLINED_TOOL_CALLS"
 
 		/** The key of the cell [snapshot] belongs to; a blank example counts as none, so it reads as [UNNAMED]. */
 		fun of(snapshot: DispatcherRunSnapshot): ParameterSweepCellKey =
@@ -86,7 +95,9 @@ internal data class ParameterSweepCellKey(
 				snapshot.modelProfile?.profileId,
 				snapshot.modelProfile?.profileOverrides.orEmpty(),
 				snapshot.toolNames,
-				snapshot.trafficSeed ?: snapshot.commandStream?.header?.seed
+				snapshot.trafficSeed ?: snapshot.commandStream?.header?.seed,
+				// The inlined default and an unrecorded mode are one mode, as the Profile cell shows them (an aborted run records it).
+				toolMode = snapshot.modelProfile?.toolMode?.takeUnless { it == INLINED_TOOL_MODE }
 			)
 	}
 }

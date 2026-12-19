@@ -9,7 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
-import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
@@ -82,7 +81,9 @@ class CanonicalTrainNames {
 /**
  * The state-backed corpus of recorded `cervenyUjezdAI` cycle messages of the V2 check (Issue #1630, R47): 20 target
  * messages per V2 tool, rendered by the production V2 renderer from the deterministic scripted run of
- * [CorpusScript]. It is stored in test resources ([RESOURCE]) and its sha256 is recorded before the first live trial.
+ * [CorpusScript]. It is stored in test resources ([RESOURCE]) and its sha256 is recorded with every live result: a
+ * reviewed prompt starts a new measurement series with a regenerated corpus, and earlier live results stay tied to
+ * the corpus they ran on.
  */
 object V2TrialCorpus {
 	/** The corpus in test resources. */
@@ -100,8 +101,31 @@ object V2TrialCorpus {
 	/** The V2 tools, in surface order. */
 	val TOOLS: List<String> = ToolSurface.V2.toolNames
 
-	/** Loads the committed corpus. */
-	fun load(): List<CorpusEntry> = parse(checkNotNull(javaClass.getResource(RESOURCE)) { "Missing $RESOURCE" }.readText())
+	/** The committed Praha low-traffic corpus of Issue #1631 item 2 ([TrialNetwork.PRAHA_LOW_TRAFFIC]). */
+	const val PRAHA_RESOURCE: String = "/cz/vutbr/fit/interlockSim/dispatcher/trial/v2-trial-corpus-praha.tsv"
+
+	/** The run horizon the Praha corpus is drawn from, in simulated seconds (its 8 trains need longer than 600 s). */
+	const val PRAHA_HORIZON_SECONDS: Long = 1800L
+
+	/** The corpus resource of [network]. */
+	fun resourceOf(network: TrialNetwork): String =
+		when (network) {
+			TrialNetwork.CERVENY_UJEZD -> RESOURCE
+			TrialNetwork.PRAHA_LOW_TRAFFIC -> PRAHA_RESOURCE
+		}
+
+	/** The horizon the corpus of [network] is drawn from. */
+	fun horizonOf(network: TrialNetwork): Long =
+		when (network) {
+			TrialNetwork.CERVENY_UJEZD -> HORIZON_SECONDS
+			TrialNetwork.PRAHA_LOW_TRAFFIC -> PRAHA_HORIZON_SECONDS
+		}
+
+	/** Loads the committed corpus of [network]. */
+	fun load(network: TrialNetwork = TrialNetwork.CERVENY_UJEZD): List<CorpusEntry> {
+		val resource = resourceOf(network)
+		return parse(checkNotNull(javaClass.getResource(resource)) { "Missing $resource" }.readText())
+	}
 
 	fun parse(text: String): List<CorpusEntry> =
 		text.lines().filter { it.isNotBlank() && !it.startsWith("#") }.map(CorpusEntry::parse)
@@ -118,22 +142,35 @@ object V2TrialCorpus {
 		val simTime: Double,
 		val canonicalMessage: String,
 		val legalTools: Set<String>,
-		val holdsUnenteredRoute: Boolean = false
+		val holdsUnenteredRoute: Boolean = false,
+		/** The traffic seed of the run the cycle comes from. */
+		val seed: Long = SEED,
+		/**
+		 * The distinct legal calls other than `no_op` the cycle offers ([TrialJudge.legalCallsAt]), counted up to
+		 * [LEGAL_ACTION_CAP]: an L3 cycle of Issue #1631 offers at least that many.
+		 */
+		val legalActions: Int = 0
 	) {
 		/**
-		 * Whether this cycle is a target message of [tool]: a legal call of the tool exists in it; for `reroute`, an
-		 * active train holds an unentered route.
+		 * Whether this cycle is a target message of [tool] in the corpus of [network]: a legal call of the tool exists
+		 * in it; for `reroute` on `cervenyUjezd`, an active train holds an unentered route.
 		 *
-		 * `reroute` is the exception (traffic-simulation-expert ruling, 2026-12-19): since 4a5f63bb9 a reroute passes
-		 * every `set_route` guard (ADR part 2 §2.3), and on `cervenyUjezd` no reroute is legal under them: the train of
-		 * an unentered route has one useful target, the one it already holds. Its target messages are the states
-		 * where reroute is the tool in question, and 0/20 legal calls is expected there, not a defect by itself.
-		 * Reroute legality is measured on the Praha corpus.
+		 * `reroute` on `cervenyUjezd` is the exception (traffic-simulation-expert ruling, 2026-12-19): since 4a5f63bb9
+		 * a reroute passes every `set_route` guard (ADR part 2 §2.3), and on `cervenyUjezd` no reroute is legal under
+		 * them: the train of an unentered route has one useful target, the one it already holds. Its target messages
+		 * are the states where reroute is the tool in question, and 0/20 legal calls is expected there, not a defect by
+		 * itself. Reroute legality is measured on the Praha corpus, so there `reroute` keeps the legal-call rule.
 		 */
-		fun selects(tool: String): Boolean = if (tool == REROUTE) holdsUnenteredRoute else tool in legalTools
+		fun selects(
+			tool: String,
+			network: TrialNetwork = TrialNetwork.CERVENY_UJEZD
+		): Boolean = if (tool == REROUTE && network == TrialNetwork.CERVENY_UJEZD) holdsUnenteredRoute else tool in legalTools
 	}
 
 	private const val REROUTE = "reroute"
+
+	/** The cap of [Cycle.legalActions]: the L3 actions of Issue #1631 (3 actions, then a text end). */
+	const val LEGAL_ACTION_CAP: Int = 3
 
 	/**
 	 * Runs the script for [horizon] seconds and returns every cycle in order (the rebuild): the canonical message
@@ -146,8 +183,13 @@ object V2TrialCorpus {
 	 */
 	fun rebuild(
 		horizon: Long = HORIZON_SECONDS,
+		network: TrialNetwork = TrialNetwork.CERVENY_UJEZD,
+		profile: cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile = V2TrialRun.defaultProfileOnV2(),
+		seed: Long = SEED,
 		waitBoundSeconds: Long = V2TrialRun.SCRIPTED_WAIT_BOUND_SECONDS,
-		script: (V2TrialRun) -> ModelBackend = ::CorpusScript,
+		script: (V2TrialRun) -> ModelBackend = {
+			CorpusScript(it, network.holdEvery, network.admitCap, network.learnVia, network.routeHeldTrain)
+		},
 		track: (
 			cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 		) -> cz.vutbr.fit.interlockSim.context.DefaultSimulationContext = { it }
@@ -163,7 +205,11 @@ object V2TrialCorpus {
 					override fun chat(turn: ChatTurn): String = model.value.chat(turn)
 				},
 				waitBoundSeconds,
-				track = track
+				track = track,
+				profile = profile,
+				network = network,
+				jsonPlanFrom = Long.MAX_VALUE,
+				trafficSeed = seed
 			)
 		run.onCycle = { tick, message ->
 			val snapshot = run.snapshot()
@@ -171,13 +217,19 @@ object V2TrialCorpus {
 				snapshot.snapshot.trainPerceptions
 					.map { it.trainId }
 					.toSet()
+			val held = run.heldTrains()
 			cycles +=
 				Cycle(
 					tick,
 					snapshot.snapshot.simTime,
 					names.canonical(message),
-					TrialJudge.legalToolsAt(snapshot, run.routeTable, run.heldTrains()),
-					snapshot.snapshot.routes.any { !it.entered && it.trainId in active }
+					TrialJudge.legalToolsAt(snapshot, run.routeTable, held),
+					snapshot.snapshot.routes.any { !it.entered && it.trainId in active },
+					seed,
+					TrialJudge
+						.legalCallsAt(snapshot, run.routeTable, held)
+						.take(LEGAL_ACTION_CAP)
+						.count()
 				)
 		}
 		run.start()?.let { throw IllegalStateException("The scripted run failed", it) }
@@ -185,19 +237,38 @@ object V2TrialCorpus {
 	}
 
 	/**
-	 * Draws [PER_TOOL] entries per tool from [cycles], evenly spread over the cycles that are the tool's target
-	 * messages ([Cycle.selects]: where the tool is legal; for `reroute`, where a train holds an unentered route).
+	 * Every cycle of the scripted runs of [network] over its corpus seeds ([TrialNetwork.corpusSeeds]), seed by seed:
+	 * the cycles the corpus of [network] is drawn from.
 	 */
-	fun select(cycles: List<Cycle>): List<CorpusEntry> =
+	fun rebuildAll(
+		network: TrialNetwork,
+		profile: cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile = V2TrialRun.defaultProfileOnV2(),
+		track: (
+			cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+		) -> cz.vutbr.fit.interlockSim.context.DefaultSimulationContext = { it }
+	): List<Cycle> =
+		network.corpusSeeds.flatMap {
+			rebuild(horizonOf(network), network = network, profile = profile, seed = it, track = track)
+		}
+
+	/**
+	 * Draws [PER_TOOL] entries per tool from [cycles], evenly spread over the cycles that are the tool's target
+	 * messages of [network] ([Cycle.selects]: where the tool is legal; for `reroute` on `cervenyUjezd`, where a train
+	 * holds an unentered route).
+	 */
+	fun select(
+		cycles: List<Cycle>,
+		network: TrialNetwork = TrialNetwork.CERVENY_UJEZD
+	): List<CorpusEntry> =
 		TOOLS.flatMap { tool ->
-			val eligible = cycles.filter { it.selects(tool) }
+			val eligible = cycles.filter { it.selects(tool, network) }
 			check(eligible.size >= PER_TOOL) { "Only ${eligible.size} target cycles of $tool; need $PER_TOOL" }
 			(0 until PER_TOOL).map { i ->
 				val cycle = eligible[i * eligible.size / PER_TOOL]
 				CorpusEntry(
-					ExampleNames.CERVENY_UJEZD_AI,
-					CorpusScript.SCRIPT_ID,
-					SEED,
+					network.example,
+					network.scriptId,
+					cycle.seed,
 					cycle.tick,
 					cycle.simTime,
 					tool,
@@ -208,8 +279,9 @@ object V2TrialCorpus {
 
 	/** The corpus file of [entries]. */
 	fun render(entries: List<CorpusEntry>): String =
-		"# example\tscriptId\tseed\tstep\tsimTime\ttargetTool\tmessageSha256 (Issue #1630; regenerate only " +
-			"before the first live trial)\n" + entries.joinToString("\n", postfix = "\n") { it.line() }
+		"# example\tscriptId\tseed\tstep\tsimTime\ttargetTool\tmessageSha256 (Issues #1630, #1631; regenerate when " +
+			"a reviewed prompt starts a new measurement series; earlier live results stay tied to their corpus)\n" +
+			entries.joinToString("\n", postfix = "\n") { it.line() }
 }
 
 /**
@@ -475,6 +547,45 @@ object TrialJudge {
 				}
 			if (holdable) add("hold_train")
 		}
+	}
+
+	/**
+	 * The distinct legal calls other than `no_op` at [snapshot], lazily, tool by tool in surface order: an approval of
+	 * each queued train, a `set_route` and a `reroute` of each train to each route-table target, a cancel and a renewal
+	 * of each route, a release of each held train, and a hold of each train for each other train clear of each target.
+	 */
+	fun legalCallsAt(
+		snapshot: DispatchLoopSnapshot,
+		table: RouteTable,
+		held: Set<String>
+	): Sequence<Pair<String, Map<String, String>>> {
+		val trains = snapshot.snapshot.trainPerceptions.map { it.trainId }
+		val routes = snapshot.snapshot.routes.map { it.routeId }
+		val targets =
+			table.routes.values
+				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+				.flatMap { listOfNotNull(it.toName, it.stationTrackName) }
+				.distinct()
+		val candidates =
+			sequence {
+				if (trains.size <
+					CAPACITY
+				) {
+					snapshot.queuedTrains.forEach { yield("approve_train" to mapOf("trainId" to it.trainId)) }
+				}
+				listOf("set_route", "reroute").forEach { tool ->
+					trains.forEach { t -> targets.forEach { yield(tool to mapOf("train" to t, "target" to it)) } }
+				}
+				routes.forEach { yield("cancel_route" to mapOf("route" to it)) }
+				routes.forEach { yield("renew_route" to mapOf("route" to it)) }
+				held.forEach { yield("release_hold" to mapOf("train" to it)) }
+				trains.forEach { t ->
+					trains.filter { it != t }.forEach { f ->
+						targets.forEach { yield("hold_train" to mapOf("train" to t, "for_train" to f, "clear_of" to it)) }
+					}
+				}
+			}
+		return candidates.filter { (tool, a) -> judge(tool, a, snapshot, table, held).legal }
 	}
 
 	/** The admission cap of `cerveny_ujezd.xml`. */

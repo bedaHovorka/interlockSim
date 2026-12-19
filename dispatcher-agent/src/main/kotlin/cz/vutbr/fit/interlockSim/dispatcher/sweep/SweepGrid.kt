@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.sweep
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import kotlinx.serialization.SerializationException
@@ -220,7 +221,14 @@ data class SweepAxes(
 	 * `null` meaning "no fourth argument". Only the examples in [TRAFFIC_SEED_EXAMPLES] take one; any other is
 	 * refused before the first run ([SweepGridCheck]). Since Issue #1636.
 	 */
-	val trafficSeed: List<Long?> = listOf(null)
+	val trafficSeed: List<Long?> = listOf(null),
+	/**
+	 * Tool modes by [ToolMode] name (`-Dinterlocksim.dispatcher.toolMode`), or the empty string meaning "the profile's
+	 * own mode". A run axis of the acceptance grid (Issue #1631 item 5; ruling of #1636 fork 2), not a profile
+	 * override: the run keeps `profileMatch`, and a campaign grid takes it. Only an LLM cell takes one, and only a mode
+	 * its profile loads with ([SweepGridCheck]).
+	 */
+	val toolMode: List<String> = listOf("")
 ) {
 	init {
 		require(example.isNotEmpty()) { "axes.example must not be empty" }
@@ -240,6 +248,11 @@ data class SweepAxes(
 		require(profile.isNotEmpty()) { "axes.profile must not be empty" }
 		require(llmSeed.isNotEmpty()) { "axes.llmSeed must not be empty" }
 		require(trafficSeed.isNotEmpty()) { "axes.trafficSeed must not be empty" }
+		require(toolMode.isNotEmpty()) { "axes.toolMode must not be empty" }
+		require(toolMode.all { it.isBlank() || ToolMode.entries.any { mode -> mode.name == it } }) {
+			"axes.toolMode values must name a ToolMode (${ToolMode.entries.joinToString { it.name }}) or be \"\" " +
+				"(unset), was $toolMode"
+		}
 		// Issue #893 review (Copilot): only the UNSET sentinel (-1) means "omitted axis". Any
 		// other non-positive value is a configuration mistake that `cells()`'s `takeIf { it > 0 }`
 		// would otherwise silently collapse to `null` — indistinguishable from an omitted axis
@@ -273,6 +286,7 @@ data class SweepAxes(
 			inferenceTimeoutSeconds.flatMap { timeout -> promptVariant.map { variant -> timeout to variant } }
 		val profileAndSeeds: List<Triple<String, Long?, Long?>> =
 			profile.flatMap { id -> llmSeed.flatMap { llm -> trafficSeed.map { traffic -> Triple(id, llm, traffic) } } }
+		val modes: List<ToolMode?> = toolMode.map { name -> ToolMode.entries.firstOrNull { it.name == name } }
 		val product =
 			example.flatMap { exampleName ->
 				model.flatMap { modelName ->
@@ -281,21 +295,24 @@ data class SweepAxes(
 							historyN.flatMap { history ->
 								maxActionsPerTick.flatMap { maxActions ->
 									timeoutAndVariant.flatMap { (timeout, variantName) ->
-										profileAndSeeds.map { (profileId, llm, traffic) ->
+										profileAndSeeds.flatMap { (profileId, llm, traffic) ->
 											val namedProfile = profileId.takeIf { it.isNotBlank() }
-											SweepCell(
-												example = exampleName,
-												model = modelName.takeIf { it.isNotBlank() },
-												temperature = temp.takeIf { it >= 0.0 },
-												tickPeriodMs = period,
-												historyN = history,
-												maxActionsPerTick = maxActionsOf(maxActions, namedProfile),
-												inferenceTimeoutSeconds = timeout.takeIf { it > 0 },
-												promptVariant = PromptVariant.parse(variantName),
-												profile = namedProfile,
-												llmSeed = llm,
-												trafficSeed = traffic
-											).withoutLlmAxesOffTheLlmArm(maxActions)
+											modes.map { mode ->
+												SweepCell(
+													example = exampleName,
+													model = modelName.takeIf { it.isNotBlank() },
+													temperature = temp.takeIf { it >= 0.0 },
+													tickPeriodMs = period,
+													historyN = history,
+													maxActionsPerTick = maxActionsOf(maxActions, namedProfile),
+													inferenceTimeoutSeconds = timeout.takeIf { it > 0 },
+													promptVariant = PromptVariant.parse(variantName),
+													profile = namedProfile,
+													llmSeed = llm,
+													trafficSeed = traffic,
+													toolMode = mode
+												).withoutLlmAxesOffTheLlmArm(maxActions)
+											}
 										}
 									}
 								}

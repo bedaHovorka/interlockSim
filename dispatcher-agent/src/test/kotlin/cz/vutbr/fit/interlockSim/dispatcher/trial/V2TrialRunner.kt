@@ -10,8 +10,12 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
@@ -29,10 +33,31 @@ class TrialRecord(
 	 * The failure that ended the trial's run, `null` when it ran to its end: the trial is marked failed, and the live
 	 * check reruns it only when no model output came before it ([OllamaForwarding.rerunReason], R50).
 	 */
-	val runFailure: String? = null
+	val runFailure: String? = null,
+	/** The `/api/chat` exchanges the model answered in the judged cycle (Issue #1631: turns, leaks, timing). */
+	val exchanges: List<ChatExchange> = emptyList(),
+	/** The sampling seed of a JSON-plan trial, `null` in the tool-calling modes (Issue #1631). */
+	val samplingSeed: Long? = null,
+	/** Whether the judged cycle's first call was the harness's injected refused call (L2 of Issue #1631). */
+	val injected: Boolean = false,
+	/** In the JSON-plan mode: whether the model's answer parsed as the plan object; `null` in the tool-calling modes. */
+	val answerParsed: Boolean? = null,
+	/** The rebuilt message at the step in the form the corpus hashes (canonical names, tool-calling closing line). */
+	val stepMessage: String? = null
 ) {
-	val targetCalled: Boolean get() = calls.any { it.tool == entry.targetTool }
-	val anyLegal: Boolean get() = calls.any { it.legal }
+	/** The model's own calls: [calls] without the injected one. */
+	val modelCalls: List<TrialJudge.Judged> get() = if (injected) calls.drop(1) else calls
+
+	/**
+	 * Whether the judged cycle ended with a real text end (L3 of Issue #1631, every mode): the last reply parses, calls
+	 * no tool, has a non-blank `message.content` and `done_reason == "stop"` ([V2TrialRun.isTextEnd]). An empty, a
+	 * malformed or a cut (`done_reason=length`) reply is no text end.
+	 */
+	val endedWithText: Boolean
+		get() = exchanges.lastOrNull()?.let { V2TrialRun.isTextEnd(it.replyBody) } ?: false
+
+	val targetCalled: Boolean get() = modelCalls.any { it.tool == entry.targetTool }
+	val anyLegal: Boolean get() = modelCalls.any { it.legal }
 	val correctedAfterDenial: Boolean? get() = TrialJudge.correctedAfterDenial(calls)
 
 	/**
@@ -103,37 +128,111 @@ class ReplayRecord(
 class V2TrialRunner(
 	private val waitBoundSeconds: Long = V2TrialRun.SCRIPTED_WAIT_BOUND_SECONDS,
 	private val toolMode: ToolMode = ToolMode.INLINED_TOOL_CALLS,
-	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it }
+	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it },
+	private val profile: DispatcherModelProfile = V2TrialRun.defaultProfileOnV2().copy(toolMode = toolMode),
+	private val network: TrialNetwork = TrialNetwork.CERVENY_UJEZD
 ) {
-	/** One trial of [entry] with [model] answering the target cycle. */
+	private val jsonPlan: Boolean get() = profile.toolMode == ToolMode.JSON_PLAN
+
+	/**
+	 * One trial of [entry] with [model] answering the target cycle. The rebuilt message must have [expectedSha256] (the
+	 * corpus hash, or the hash the harness recorded for the cell's profile before its first trial, Issue #1631).
+	 *
+	 * With [injectDenial] (L2 of Issue #1631) the harness makes the cycle's first call, a refused `set_route` to an
+	 * endpoint that does not exist (of an unknown train when no train is active), so the model
+	 * reads a real typed denial: in the tool-calling modes as the result of that call in the same cycle, in the
+	 * JSON-plan mode as the result line that leads the next cycle message, which the model then answers.
+	 */
 	fun trial(
 		entry: CorpusEntry,
-		model: ModelBackend
+		model: ModelBackend,
+		expectedSha256: String = entry.messageSha256,
+		injectDenial: Boolean = false,
+		samplingSeed: Long = V2TrialRun.DEFAULT_SAMPLING_SEED
 	): TrialRecord {
-		val outcome = runTo(entry, model)
+		val judgeTick = if (jsonPlan && injectDenial) entry.step + 1 else entry.step
+		val outcome = runTo(entry, model, expectedSha256, judgeTick, injectDenial, samplingSeed)
 		val names = outcome.names
-		val atStep = outcome.run.exchanges.filter { it.turn.tick == entry.step }
-		val calls =
-			atStep.flatMapIndexed { i, exchange ->
-				// The next request carries one result per call of this reply, in call order, in either tool mode.
-				val next = atStep.getOrNull(i + 1)
-				val results = next?.let { V2TrialRun.toolResultsOfRequest(it.turn.requestBody) }.orEmpty()
-				V2TrialRun.toolCallsOf(exchange.replyBody).mapIndexed { j, (tool, json) ->
-					val result = results.getOrNull(j)
-					val judged = TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result)
-					judged.copy(
-						arguments = judged.arguments.mapValues { (_, v) -> names.canonical(v) },
-						result = judged.result?.let(names::canonical)
-					)
-				}
+		val atJudge = firstCycle(outcome.run.exchanges.filter { it.turn.tick == judgeTick })
+		val modelExchanges = atJudge.drop(if (injectDenial && !jsonPlan) 1 else 0)
+		val canonical = { judged: TrialJudge.Judged ->
+			judged.copy(
+				arguments = judged.arguments.mapValues { (_, v) -> names.canonical(v) },
+				result = judged.result?.let(names::canonical)
+			)
+		}
+		val judge = { tool: String, json: JsonObject, result: String? ->
+			canonical(TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result))
+		}
+		val (calls, parsed) =
+			if (jsonPlan) {
+				jsonPlanCalls(outcome, entry, judgeTick, injectDenial, judge)
+			} else {
+				toolCalls(atJudge, judge) to null
 			}
-		return TrialRecord(entry, outcome.messageMatches, calls, runFailure = outcome.failure?.toString())
+		return TrialRecord(
+			entry,
+			outcome.messageMatches,
+			calls,
+			exchanges = modelExchanges,
+			samplingSeed = samplingSeed.takeIf { jsonPlan },
+			injected = injectDenial,
+			answerParsed = parsed,
+			stepMessage = outcome.stepMessage,
+			runFailure = outcome.failure?.toString()
+		)
 	}
 
-	/** [record] with the drain reach of its legal calls replayed into the rebuilt state, offline. */
+	/**
+	 * The tool calls of the judged cycle [atStep], each judged with its JSON arguments as sent (the typed check of
+	 * [TrialJudge.judge]) and with its own result: the next request carries one result per call of this reply, in
+	 * call order, in either tool mode ([V2TrialRun.toolResultsOfRequest]).
+	 */
+	private fun toolCalls(
+		atStep: List<ChatExchange>,
+		judge: (String, JsonObject, String?) -> TrialJudge.Judged
+	): List<TrialJudge.Judged> =
+		atStep.flatMapIndexed { i, exchange ->
+			val next = atStep.getOrNull(i + 1)
+			val results = next?.let { V2TrialRun.toolResultsOfRequest(it.turn.requestBody) }.orEmpty()
+			V2TrialRun.toolCallsOf(exchange.replyBody).mapIndexed { j, (tool, json) ->
+				judge(tool, json, results.getOrNull(j))
+			}
+		}
+
+	/**
+	 * The JSON-plan answer of the judged cycle as calls, each judged with its raw JSON arguments (the typed check of
+	 * [TrialJudge.judge]); an answer the production parser refuses ([JsonPlanReplies.actionsOf]) is no plan and makes no
+	 * call. With an injected denial, the injected call leads.
+	 */
+	private fun jsonPlanCalls(
+		outcome: RunOutcome,
+		entry: CorpusEntry,
+		judgeTick: Long,
+		injected: Boolean,
+		judge: (String, JsonObject, String?) -> TrialJudge.Judged
+	): Pair<List<TrialJudge.Judged>, Boolean> {
+		val answer = outcome.run.exchanges.firstOrNull { it.turn.tick == judgeTick }
+		val actions = answer?.let { JsonPlanReplies.actionsOf(it.replyBody) }
+		val modelCalls = actions.orEmpty().map { (tool, args) -> judge(tool, args, null) }
+		if (!injected) return modelCalls to (actions != null)
+		val injectedExchange = outcome.run.exchanges.firstOrNull { it.turn.tick == entry.step }
+		val first = injectedExchange?.let { JsonPlanReplies.actionsOf(it.replyBody)?.firstOrNull() }
+		if (first == null) return modelCalls to (actions != null)
+		val (tool, args) = first
+		val result = answer?.turn?.lastContent?.let(JsonPlanReplies::firstResultLine)
+		val strings =
+			args.mapValues { (_, v) ->
+				outcome.names.canonical((v as? JsonPrimitive)?.contentOrNull ?: v.toString())
+			}
+		val injectedCall = TrialJudge.Judged(tool, strings, true, true, null, false, result)
+		return listOf(injectedCall) + modelCalls to (actions != null)
+	}
+
+	/** [record] with the drain reach of its legal calls replayed into the rebuilt state, offline (tool-calling modes). */
 	fun replay(record: TrialRecord): TrialRecord {
-		val legal = record.calls.filter { it.legal && it.tool != "no_op" }
-		val outcome = runTo(record.entry, ReplayBackend(legal))
+		val legal = record.modelCalls.filter { it.legal && it.tool != "no_op" }
+		val outcome = runTo(record.entry, ReplayBackend(legal), record.entry.messageSha256, record.entry.step, false, 0L)
 		val run = outcome.run
 		val stamps =
 			run.pipeline.stamps
@@ -158,7 +257,12 @@ class V2TrialRunner(
 			record.messageMatches && outcome.messageMatches,
 			record.calls,
 			ReplayRecord(parents.size, outcomes, accepted, emergencies.size, outcome.failure?.toString()),
-			record.runFailure
+			record.runFailure,
+			record.exchanges,
+			record.samplingSeed,
+			record.injected,
+			record.answerParsed,
+			record.stepMessage
 		)
 	}
 
@@ -169,25 +273,35 @@ class V2TrialRunner(
 		val snapshot: cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot?,
 		val held: Set<String>,
 		/** The failure that ended the run ([V2TrialRun.start]), `null` when it ran to its end. */
-		val failure: Throwable?
+		val failure: Throwable?,
+		val stepMessage: String?
 	)
 
+	@Suppress("LongParameterList")
 	private fun runTo(
 		entry: CorpusEntry,
-		model: ModelBackend
+		model: ModelBackend,
+		expectedSha256: String,
+		judgeTick: Long,
+		injectDenial: Boolean,
+		samplingSeed: Long
 	): RunOutcome {
 		val names = CanonicalTrainNames()
 		var matches = false
+		var stepMessage: String? = null
 		var snapshot: cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot? = null
 		var held = emptySet<String>()
 		lateinit var run: V2TrialRun
-		val script = lazy { CorpusScript(run) }
+		val script = lazy { CorpusScript(run, network.holdEvery, network.admitCap, network.learnVia, network.routeHeldTrain) }
 		val backend =
 			object : ModelBackend {
 				override fun chat(turn: ChatTurn): String =
 					when {
 						turn.tick < entry.step -> script.value.chat(turn)
-						turn.tick == entry.step -> model.chat(NamedTurn(turn, names))
+						turn.tick == entry.step && injectDenial && (jsonPlan || turn.turnInCycle == 0) ->
+							injectedReply(turn.cycleMessage)
+						turn.tick in entry.step..judgeTick -> model.chat(NamedTurn(turn, names))
+						jsonPlan -> JsonPlanReplies.EMPTY_PLAN_REPLY
 						else -> CorpusScript.DONE_REPLY
 					}
 
@@ -196,18 +310,51 @@ class V2TrialRunner(
 					body: String
 				): String = model.other(path, body)
 			}
-		run = V2TrialRun(ceil(entry.simTime).toLong() + TAIL_SECONDS, backend, waitBoundSeconds, toolMode, track)
+		run =
+			V2TrialRun(
+				ceil(entry.simTime).toLong() + TAIL_SECONDS + (judgeTick - entry.step) * CONTROL_STEP_SECONDS,
+				backend,
+				waitBoundSeconds,
+				toolMode,
+				track,
+				profile = profile,
+				network = network,
+				jsonPlanFrom = entry.step,
+				samplingSeed = samplingSeed,
+				trafficSeed = entry.seed
+			)
 		run.onCycle = { tick, message ->
 			val canonical = names.canonical(message)
-			if (tick == entry.step) {
-				matches = V2TrialCorpus.sha256(canonical) == entry.messageSha256
+			// The first cycle at a tick is the judged one: a cycle that ends without success (iterations exhausted, a
+			// timeout) is followed by another at the same tick, whose message no longer carries the consumed outcomes.
+			if (tick == entry.step && stepMessage == null) {
+				val form = JsonPlanReplies.toolCallingForm(canonical)
+				stepMessage = form
+				matches = V2TrialCorpus.sha256(form) == expectedSha256
+			}
+			if (tick == judgeTick && snapshot == null) {
 				snapshot = run.snapshot()
 				held = run.heldTrains()
 			}
 		}
 		val failure = run.start()
-		if (snapshot == null) throw IllegalStateException("The run never reached step ${entry.step} of $entry", failure)
-		return RunOutcome(run, names, matches, snapshot, held, failure)
+		if (snapshot == null) throw IllegalStateException("The run never reached step $judgeTick of $entry", failure)
+		return RunOutcome(run, names, matches, snapshot, held, failure, stepMessage)
+	}
+
+	/**
+	 * The harness's refused first call of an L2 trial (see [trial]): a `set_route` of the first active train to an
+	 * endpoint that does not exist (`UNKNOWN_ENDPOINT`), or of an unknown train when none is active (`UNKNOWN_TRAIN`);
+	 * both are typed denials of the V2 surface.
+	 */
+	private fun injectedReply(cycleMessage: String): String {
+		val train = ACTIVE_TRAIN.find(cycleMessage)?.groupValues?.get(1) ?: INJECTED_TRAIN
+		val args = mapOf("train" to train, "target" to INJECTED_TARGET)
+		return if (jsonPlan) {
+			JsonPlanReplies.reply(listOf("set_route" to args))
+		} else {
+			CorpusScript.toolCallReply(CorpusScript.call("set_route", *args.toList().toTypedArray()), INJECTED_ID)
+		}
 	}
 
 	/** Replays [calls] (train names in their ordinal form) one per turn, then ends the cycle. */
@@ -227,8 +374,25 @@ class V2TrialRunner(
 	companion object {
 		/** Simulated seconds after the target step: the batch is drained at the next control step (2 s later). */
 		const val TAIL_SECONDS: Long = 5L
+
+		/** Simulated seconds per control step of the lock-stepped run. */
+		private const val CONTROL_STEP_SECONDS: Long = 2L
 		private const val REPLAY_ID_BASE = 100_000
+		private const val INJECTED_ID = 900_000
 		private const val ERROR_RESULT = "returned an error"
+
+		/** The endpoint of the injected `set_route`: no point of any network has this name. */
+		const val INJECTED_TARGET: String = "no-such-endpoint"
+
+		/** The train of the injected `set_route` when no train is active. */
+		const val INJECTED_TRAIN: String = "Train #999999"
+		private val ACTIVE_TRAIN = Regex("""- (Train #\d+) \(active\)""")
+
+		/** The exchanges of the first cycle in [atTick] (a tick's exchanges, in order): up to the next cycle start. */
+		private fun firstCycle(atTick: List<ChatExchange>): List<ChatExchange> {
+			val next = atTick.drop(1).indexOfFirst { it.turn.turnInCycle == 0 }
+			return if (next < 0) atTick else atTick.take(next + 1)
+		}
 	}
 }
 

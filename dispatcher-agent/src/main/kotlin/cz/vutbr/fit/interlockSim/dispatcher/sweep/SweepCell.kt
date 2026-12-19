@@ -45,6 +45,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
  *   used only by a cell whose effective tool mode is `JSON_PLAN` (Issue #1636, [SweepGridCheck]).
  * @property trafficSeed The example's traffic (generator) seed, passed as its fourth argument, or `null` for none
  *   (Issue #1636).
+ * @property toolMode The tool mode the child runs (`-Dinterlocksim.dispatcher.toolMode`), or `null` for the profile's
+ *   own (Issue #1631 item 5): a run axis, not a profile override, so the run keeps `profileMatch`.
  */
 data class SweepCell(
 	val example: String,
@@ -57,7 +59,8 @@ data class SweepCell(
 	val promptVariant: PromptVariant? = null,
 	val profile: String? = null,
 	val llmSeed: Long? = null,
-	val trafficSeed: Long? = null
+	val trafficSeed: Long? = null,
+	val toolMode: ToolMode? = null
 ) {
 	/**
 	 * Filename- and run-id-safe identifier for this cell.
@@ -70,7 +73,7 @@ data class SweepCell(
 	 * so the scan cannot miss a match.
 	 *
 	 * The profile and the two seeds (Issue #1636) are appended only when set, so a cell without them keeps the run id
-	 * it had before, and a resumed sweep still finds its finished runs. Two different cells whose ids collide after
+	 * it had before, and a resumed sweep still finds its finished runs; the tool mode (Issue #1631) likewise. Two different cells whose ids collide after
 	 * sanitising are refused before the first run ([SweepGridCheck]).
 	 */
 	val slug: String
@@ -86,7 +89,8 @@ data class SweepCell(
 				"pv-${promptVariant?.name ?: "default"}",
 				profile?.let { "pr-${sanitise(it)}" },
 				llmSeed?.let { "ls-$it" },
-				trafficSeed?.let { "ts-$it" }
+				trafficSeed?.let { "ts-$it" },
+				toolMode?.let { "tm-${it.name}" }
 			).joinToString("_")
 
 	/** Deterministic run id for the [repeatIndex]-th repetition of this cell (1-based). */
@@ -115,6 +119,7 @@ data class SweepCell(
 			promptVariant?.let { put(DispatcherRunConfig.PROP_PROMPT_VARIANT, it.name) }
 			profile?.let { put(DispatcherModelProfiles.PROP_PROFILE, it) }
 			llmSeed?.let { put(DispatcherRunConfig.PROP_SAMPLING_SEED, it.toString()) }
+			toolMode?.let { put(DispatcherModelProfiles.PROP_TOOL_MODE, it.name) }
 		}
 
 	/**

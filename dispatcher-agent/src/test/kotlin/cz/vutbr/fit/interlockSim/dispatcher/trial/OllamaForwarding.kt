@@ -17,12 +17,18 @@ import java.net.http.HttpResponse
 import java.time.Duration
 
 /**
- * The model backend of a live V2 trial (Issue #1630): it forwards every request to the live Ollama at [ollama] and
- * notes each infrastructure failure (a transport error or an HTTP failure) as before or after the model's first
- * output, the target cycle's first answered `/api/chat` turn. Only the first kind reruns a trial (R50, [rerunReason]).
+ * The model backend of a live V2 trial (Issues #1630, #1631): it forwards every request to the live Ollama at [ollama]
+ * unchanged, returns Ollama's own reply body, and notes each infrastructure failure (a transport error, an HTTP
+ * failure, or no response within [responseTimeoutSeconds]) as before or after the model's first output, the target
+ * cycle's first answered `/api/chat` turn. Only the first kind reruns a trial (R50, [rerunReason]).
+ *
+ * @param responseTimeoutSeconds the response deadline of each forwarded request: the profile's inference timeout plus
+ *   the lock-step margin, so a stalled Ollama reply cannot outlive the trial that asked for it (it runs on the trial
+ *   server's worker, which a timed-out agent request does not cancel); a deadline passed is a transport failure
  */
 class OllamaForwarding(
-	private val ollama: String
+	private val ollama: String,
+	private val responseTimeoutSeconds: Long
 ) : ModelBackend {
 	/** Whether the model has answered a turn of the target cycle. */
 	@Volatile
@@ -53,13 +59,7 @@ class OllamaForwarding(
 	 * infrastructure failure before any model output, or the run's own failure before any model output. A failure
 	 * after the model answered keeps the trial: a model answer, empty or wrong, is never rerun.
 	 */
-	fun rerunReason(trial: TrialRecord): String? =
-		when {
-			!trial.messageMatches -> "message hash"
-			failureBeforeOutput != null -> failureBeforeOutput
-			trial.runFailure != null && !answered -> "run failure before model output: ${trial.runFailure}"
-			else -> null
-		}
+	fun rerunReason(trial: TrialRecord): String? = rerunReasonOf(trial, failureBeforeOutput, answered)
 
 	private fun note(failure: String) {
 		if (answered) {
@@ -79,6 +79,7 @@ class OllamaForwarding(
 				HttpRequest
 					.newBuilder(URI.create(ollama.trimEnd('/') + path))
 					.header("Content-Type", "application/json")
+					.timeout(Duration.ofSeconds(responseTimeoutSeconds))
 					.POST(HttpRequest.BodyPublishers.ofString(body))
 					.build()
 			val response = client.send(request, HttpResponse.BodyHandlers.ofString())
@@ -92,8 +93,25 @@ class OllamaForwarding(
 			"{}"
 		}
 
-	private companion object {
-		const val HTTP_OK = 200
-		const val CONNECT_SECONDS = 10L
+	companion object {
+		private const val HTTP_OK = 200
+		private const val CONNECT_SECONDS = 10L
+
+		/**
+		 * The R50 decision on [trial] in one place: rerun for a rebuilt message that differs from the corpus hash, for
+		 * an infrastructure failure before any model output ([failureBeforeOutput]), or for the run's own failure while
+		 * the model had not [answered]; `null` keeps the trial (a model answer, empty or wrong, is never rerun).
+		 */
+		fun rerunReasonOf(
+			trial: TrialRecord,
+			failureBeforeOutput: String?,
+			answered: Boolean
+		): String? =
+			when {
+				!trial.messageMatches -> "message hash"
+				failureBeforeOutput != null -> failureBeforeOutput
+				trial.runFailure != null && !answered -> "run failure before model output: ${trial.runFailure}"
+				else -> null
+			}
 	}
 }

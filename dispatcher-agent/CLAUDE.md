@@ -223,17 +223,22 @@ profile override: an exploratory grid runs it and the child records the keys in
 before the first run, except `promptVariant` on the default profile (R47). `llmSeed` is
 the LLM sampling seed (`-Dinterlocksim.dispatcher.samplingSeed`, recorded as
 `params.seed`): only a cell whose effective tool mode is `JSON_PLAN` takes one (the
-pinned Koog version has no seed on the tool-calling path; the tool-mode axis is #1631's).
+pinned Koog version has no seed on the tool-calling path). `toolMode` (Issue #1631) names
+tool modes (`INLINED_TOOL_CALLS`, `NATIVE_TOOL_RESULTS`, `JSON_PLAN`; the child gets the plain
+`-Dinterlocksim.dispatcher.toolMode`): a run axis, not a profile override, so the run keeps
+`profileMatch` and a campaign grid takes it; a cell refuses a mode its profile does not load
+with (`JSON_PLAN` on a V1 variant) and a mode on an example without an LLM dispatcher.
 `trafficSeed` is the generator seed passed as the fourth `example` argument
 (`ReplayHeader.seed`); only the examples in `TRAFFIC_SEED_EXAMPLES` take one (vyhybna,
 Červený Újezd and Praha, rule-based and LLM arm; not the `*Sync` twins). `SweepGridCheck`
 refuses, each with its own message and before the first run (a dry run too): a profile
 with a model, an unknown or unloadable profile, a sampling seed off `JSON_PLAN`, a traffic
 seed on an example without one, and two cells whose run ids collide after sanitising.
-The run id gains `_pr-`, `_ls-` and `_ts-` parts only when they are set, so older grids
-keep their ids and resume as before. The report splits rows by profile, `toolNames`,
-sampling seed and the traffic seed the run JSON records (the top-level `trafficSeed` key of
-#1641, on both arms; a file before that key falls back to the LLM examples' replay header).
+The run id gains `_pr-`, `_ls-`, `_ts-` and `_tm-` parts only when they are set, so older grids
+keep their ids and resume as before. The report splits rows by profile, tool mode (named in the
+Profile cell when it is not `INLINED_TOOL_CALLS`), `toolNames`, sampling seed and the traffic seed
+the run JSON records (the top-level `trafficSeed` key of #1641, on both arms; a file before that
+key falls back to the LLM examples' replay header).
 A rule-based or dispatcher-free cell ignores `llmSeed` and `profile` (no sampler, no profile),
 so a rule-based control arm can share a seeded grid without multiplying into identical runs;
 an axis that lists one value twice is refused. A run that times out or crashes is recorded
@@ -308,6 +313,36 @@ judged against different bars; each run's verdict reads its own.
 A run that exceeds `perRunTimeoutSeconds` is
 killed and recorded as `TIMEOUT_ABORT` rather than left absent — an absent failed
 run would silently improve the arm's measured rate.
+
+## Model acceptance test (`modelAcceptance`, Issue #1631) — manual only, never in CI
+
+The code of the #1445 acceptance test, so Order 10 runs it and writes no code. One command
+starts the whole run on a live Ollama:
+
+```bash
+./gradlew :dispatcher-agent:modelAcceptance -PacceptanceRun=/abs/path/run.json
+```
+
+The run file (strict JSON; an unknown key such as `temperature`, `top_p`, `top_k` or `num_ctx`
+does not load: a sampling point or a `num_ctx` is a profile of #1587) names `profiles` (ids),
+`toolModes` (with or without `JSON_PLAN`), the `baseToolMode` (each profile's base cell), the item
+plan `items` (`l1`/`l2`/`l3`/`perf`/`wired`: `BASE`, `ALL` or `NONE`; default L1-L3 and wired on
+the base cells, items 6-7 in every cell), `samplingSeeds` and `trafficSeeds`. The task runs the
+`ollama-test` classes `Acceptance*LiveCheck` of the `acceptance` test package in order: the
+preflight (the #1626 `/api/show` verdict plus `ollama ps` 100 % GPU and one model, the Ollama
+version, the digest, the enforced power limit and VRAM; a failed line stops every later stage),
+L1-L3 on the committed corpora (`cervenyUjezdAI` of #1630 and the Praha low-traffic corpus
+`v2-trial-corpus-praha.tsv`), one lock-stepped `cervenyUjezdAI` run per cell for items 6-7,
+and an `aiSweep` campaign grid per cell for item 8, then writes `build/acceptance/<profile>/`
+`result.json` and `result.md` (each cell folder also keeps the first `/api/chat` request body of
+each item, `first-request-<item>.json`, which the transport line names). Pass rules: `AcceptanceRules`; R50 reruns only infrastructure
+failures and voids a set after 2 reruns (a wired run that `aiSweep` records as `CRASH`, no model
+output, is moved aside and run again). Re-invoking the task resumes by trial id; a changed run file,
+commit (`-dirty` on an unclean tree), jar, profile or measured model (`identity.json`) is refused
+(`-PacceptanceOut=<folder>` starts a new run elsewhere). **Two models:** list
+both profile ids in `profiles` (each gets its base cell and its own result file), or run the task
+once per model with its own run file and `-PacceptanceOut`; no code changes. The CI
+self-check (`ModelAcceptanceSelfCheckTest`) runs the whole harness on scripted models.
 
 Results and interpretation live in two reports, and only these two:
 [../docs/GOAL_10_SP2C14_RELIABILITY_REPORT.md](../docs/GOAL_10_SP2C14_RELIABILITY_REPORT.md)
