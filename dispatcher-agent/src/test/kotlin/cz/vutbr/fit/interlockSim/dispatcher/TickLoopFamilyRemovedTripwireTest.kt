@@ -19,7 +19,7 @@ import java.io.File
  * (`DispatchTickLoop`), the members of its family and the old cross-thread `ActuatorCommandQueue` stay removed. One
  * run has one commit point, the `:core` low-level queue (ADR part 1 §1).
  *
- * Three checks:
+ * Four checks:
  * 1. **No class on the classpath.** No removed fully qualified name loads (the `:dispatcher-agent` main output and
  *    everything it depends on are on this test's classpath).
  * 2. **No type of a removed name, in main or test sources.** No Kotlin file of any source set of any module declares
@@ -29,6 +29,10 @@ import java.io.File
  * 3. **No live mention of the two central names in main sources.** A main source names `DispatchTickLoop` or
  *    `ActuatorCommandQueue` only inside backticks, as history; never in code or as a KDoc link, so no stale
  *    "see [Foo]" outlives its class.
+ * 4. **No KDoc link to a removed type, in main or test sources.** No link target names a removed type: by its fully
+ *    qualified name for every removed type, and by its simple name as any segment of the target for the names check 2
+ *    covers (`RunOutcome` and `FailureReason` have kept homonyms, so only their removed fully qualified names count).
+ *    Text inside backticks is no link and is skipped.
  *
  * Like every tripwire in this repository it fails and never fixes.
  *
@@ -64,6 +68,14 @@ class TickLoopFamilyRemovedTripwireTest {
 			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
 
 		val BACKTICK_SPAN = Regex("`[^`]*`")
+
+		/** A KDoc link target: the text of a `[...]` span without whitespace or nested brackets. */
+		val LINK_TARGET = Regex("""\[([^\[\]\s]+)]""")
+
+		/** Whether the KDoc link [target] names a removed type (see check 4 of the class KDoc). */
+		fun linksRemovedType(target: String): Boolean =
+			REMOVED_TYPES.any { target == it || target.startsWith("$it.") } ||
+				target.split('.').any { it in DECLARATION_CHECKED }
 
 		fun findRepositoryRoot(): File =
 			generateSequence(File("").absoluteFile) { it.parentFile }
@@ -125,5 +137,25 @@ class TickLoopFamilyRemovedTripwireTest {
 			}
 
 		assertThat(found, name = "live mentions of a removed name in main sources").isEmpty()
+	}
+
+	@Test
+	fun `no main or test source links a removed type in KDoc`() {
+		val found =
+			sourceSets.flatMap { (set, _) ->
+				kotlinFiles(set)
+					.flatMap { file ->
+						file
+							.readLines()
+							.withIndex()
+							.filter { line ->
+								LINK_TARGET.findAll(line.value.replace(BACKTICK_SPAN, "")).any {
+									linksRemovedType(it.groupValues[1])
+								}
+							}.map { "${file.relativeTo(root)}:${it.index + 1}: ${it.value.trim()}" }
+					}.toList()
+			}
+
+		assertThat(found, name = "KDoc links to a removed type").isEmpty()
 	}
 }
