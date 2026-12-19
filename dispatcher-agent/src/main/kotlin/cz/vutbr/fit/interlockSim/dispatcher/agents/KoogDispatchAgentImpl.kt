@@ -32,7 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ## Where the actual dispatch decisions go
  *
  * Actuator [DomainTool]s (`RequestRouteTool`, `ReleaseRouteTool`, etc.) post
- * [DispatchDecision]s directly to the shared `ActuatorCommandQueue` as a side effect of their own
+ * [DispatchDecision]s directly to the arm's hand-off ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster])
+ * as a side effect of their own
  * `execute()`, fire-and-forget, during [aiAgent]'s tool-calling loop. [decideAsync] therefore
  * always returns an empty list — that is the **normal, successful outcome**, not a sign the LLM
  * did nothing (see [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter], the only

@@ -533,7 +533,8 @@ class AgentLoopDriver(
 	 * ## Why wall clock and not simulated time
 	 *
 	 * #822 §5.5 specifies a tick period in *simulated* seconds, and on the synchronous
-	 * `DispatchTickLoop` path that is what it means. This driver is the asynchronous path, and its
+	 * `DispatchTickLoop` path (removed by Issue #1620) that is what it meant. This driver is the
+	 * asynchronous path, and its
 	 * cadence is not its own to choose: ticks arrive from [SnapshotSignal], which the sim thread
 	 * fires once per `ShuntingLoop` control step. Reinterpreting the parameter as a simulated-time
 	 * period here would mean changing that control step — which lives in `core/` and is off limits

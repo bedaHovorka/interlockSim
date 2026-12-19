@@ -557,7 +557,7 @@ sealed interface AppliedOutcome {
  * @property innerBlockInputs Directional block-input observations for all **inner** track blocks
  *   (RailSemaphore–RailSemaphore bounded). Populated by [DispatcherObservationProjector] from
  *   [cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort.snapshot] on each sim tick.
- *   Consumed by `RuleBasedEmissionStrategy` to convert a
+ *   Consumed by `RuleBasedEmissionStrategy` (until Issue #1620 removed it) to convert a
  *   [DispatcherObservation] back into a
  *   [cz.vutbr.fit.interlockSim.sim.DispatchObservation] for [cz.vutbr.fit.interlockSim.sim.Dispatcher.decide].
  *   Defaults to [emptyList] so existing callers predating this field are unaffected.

@@ -44,8 +44,8 @@ fun interface AppliedOutcomeFeed {
  * [publish] is called **on the kDisco simulation thread only**, from
  * [DispatchDecisionApplier.onControlStep]. [drainSince] has **two** callers on
  * **two different threads**:
- * - [DispatcherObservationProjector.captureOnSimThread] — kDisco simulation thread (the
- *   test-only `DispatchTickLoop` path).
+ * - [DispatcherObservationProjector.captureOnSimThread] — kDisco simulation thread (the path of the
+ *   test-only reference loop removed by Issue #1620; only tests take it now).
  * - [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgentImpl.buildUserPrompt] — the
  *   `dispatcher-agent-driver` thread ([AgentLoopDriver] runs on its own thread/coroutine, never
  *   the kDisco thread), the **live** path this outcome channel is built for.

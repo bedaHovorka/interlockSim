@@ -85,7 +85,7 @@ enum class RejectionCode {
 	 * `toEndpointName` — re-requesting the same route is a no-op that should not reach the
 	 * interlocking. This is the machine-readable defence against redundant same-target requests.
 	 *
-	 * The outer [ActionValidator] gate fires **before** any `ActuatorCommandQueue` post, and
+	 * The outer [ActionValidator] gate fires **before** any post to a decision hand-off, and
 	 * before [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService] is
 	 * reached, so the redundant request never becomes a
 	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision], never enters the queue, and never

@@ -290,7 +290,7 @@ object StationTopologySerializer {
 	 * "InOuts or Signals", and `PathReservationService` accepts any [DynamicPathSeparator] — so
 	 * semaphores are first-class endpoints. Advertising two of eight legal names left the model
 	 * only whole-loop end-to-end routes, instead of the section-by-section semaphore hops
-	 * `RuleBasedEmissionStrategy` emits, which massively over-reserved blocks and produced a
+	 * `RuleBasedEmissionStrategy` emitted (removed by Issue #1620), which massively over-reserved blocks and produced a
 	 * `ReservationConflict` flood with no train getting through. The two lists are therefore now
 	 * rendered under one shared "valid request_route endpoint names" heading, still labelled by
 	 * kind, and the worked example shows a signal-to-signal hop alongside the end-to-end route.
@@ -546,7 +546,7 @@ object StationTopologySerializer {
 	 * Appends a second example routing between two *signals*, so the model sees that a route need
 	 * not span the whole network from InOut to InOut. Reserving one section at a time is what the
 	 * rule-based dispatcher does
-	 * (`RuleBasedEmissionStrategy`) and it holds far fewer
+	 * (`RuleBasedDispatcher`'s hop-level `ReservePath`) and it holds far fewer
 	 * blocks per train, which is what keeps concurrent trains from conflicting. No-op when the
 	 * network has fewer than two signals.
 	 */

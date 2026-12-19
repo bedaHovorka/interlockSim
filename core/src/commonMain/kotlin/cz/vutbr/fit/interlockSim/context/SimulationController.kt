@@ -25,7 +25,8 @@ package cz.vutbr.fit.interlockSim.context
  *   `DefaultSimulationContext` (GUI/animated runs) — calls [awaitIfPaused],
  *   [throttle], [isPaused], [pollStepEvent], [pollStepTime];
  * - the **external driver coroutine** — the SP0.10 drive-loop driver (#732) — calls
- *   [awaitIfPaused]; the synchronous `DispatchTickLoop` also calls [throttle]. The async
+ *   [awaitIfPaused] (the synchronous `DispatchTickLoop` also called [throttle] until Issue #1620
+ *   removed it). The async
  *   `AgentLoopDriver` applies no rate since Issue #1618: on the LLM arm only the simulation
  *   thread throttles, through the pacing controller (`PacingSimulationController`, [RateThrottle]);
  * - [requestPause] is called by external agents (e.g. the collision detection

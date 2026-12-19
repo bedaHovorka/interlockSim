@@ -47,7 +47,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
  *
  * - `null` — deadline / timeout (no inference completed); the loop substitutes [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp] authored [ActionAuthor.TIMEOUT_NOOP].
  * - Empty list — the strategy ran and decided there is nothing to do this tick; the loop substitutes [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp] authored by [author].
- * - Non-empty list — actions to validate and execute (at most `DispatchTickLoop.maxActionsPerTick` will be applied).
+ * - Non-empty list — actions to validate and execute (the removed loop applied at most its `maxActionsPerTick`).
  *
  * ## Threading
  *

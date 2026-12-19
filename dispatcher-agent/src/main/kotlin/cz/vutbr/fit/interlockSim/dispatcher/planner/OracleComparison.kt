@@ -14,8 +14,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *
  * The shadow oracle calls [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher.decide] on the
  * same [cz.vutbr.fit.interlockSim.sim.DispatchObservation] the LLM received, then **discards**
- * the oracle's decisions — they are never posted to the
- * `ActuatorCommandQueue`.
+ * the oracle's decisions — they are never posted to any decision hand-off
+ * ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]).
  *
  * Comparison is performed on **normalised action kinds** (`kind|trainId|from|to`),
  * order-insensitive set equality, never `equals` on the decision data classes (whose `rationale`

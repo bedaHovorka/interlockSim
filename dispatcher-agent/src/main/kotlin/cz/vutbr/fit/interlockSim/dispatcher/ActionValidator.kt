@@ -28,9 +28,9 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  * `RequestRouteTool`'s tool-local [RejectionCode] checks and
  * [DispatchDecisionApplier][cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]'s
  * `ApplyFailureCode` checks at apply time, not via this class. This class is exercised by its own
- * unit test suite and by the P10 determinism gate (`RuleBasedDispatcherDeterminismRunner`) and the
- * `PausedClockSpikeHarness` / `HeadlessPacingFeasibilityTest` timing harnesses via
- * `DispatchTickLoop`, and is kept as the reference loop's own legality table. No test executes
+ * unit test suite. It was the legality table of the Goal 10 reference loop (`DispatchTickLoop`), which
+ * Issue #1620 removed together with the P10 gate runner and the paused-clock harnesses that drove it; the
+ * tools, the applier and `ExampleRegistry` still use it. No test executes
  * this table against the production layers named above; `RejectionCodeExhaustivenessTest` locks
  * only 1:1 enum-name coverage between [RejectionCode] and this class, so parity between the
  * tool-local and apply-time checks is not guaranteed by this class's existence.
@@ -41,14 +41,14 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  *   of their arguments. Calling [validate] 1 000× on the same inputs always returns
  *   structurally equal [ValidationVerdict] values.
  * - **No simulation state**: this class holds no reference to
- *   [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort], `ActuatorCommandQueue`, or any
+ *   [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort], a decision hand-off, or any
  *   other live simulation object. All information comes from the constructor-supplied static
  *   sets and the [DispatcherObservation] passed at call time.
  *
  * ## Defence-in-depth contract
  *
  * [ActionValidator] is the **outer** gate: it runs on the agent driver thread before any
- * `ActuatorCommandQueue.postAll` call. The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
+ * [DecisionPoster.postAll] call. The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
  * guard that was added in commit `e1e4b660` is the **inner** gate: it runs on the kDisco
  * simulation thread when `reservePath` is actually applied. Both gates check the same
  * reservation-conflict predicate for [DispatchAction.RequestRoute] (specifically
@@ -149,13 +149,13 @@ class ActionValidator(
 	 * [DispatchAction.NoOp]. The action-count limit applies only to individually-valid non-NoOp
 	 * actions.
 	 *
-	 * ## Production caller (SP2c.5)
+	 * ## Former loop caller (SP2c.5; removed by Issue #1620)
 	 *
-	 * `DispatchTickLoop` does NOT call this
-	 * batch method: it validates each emitted action one at a time via [validate] and enforces the
+	 * The reference loop (`DispatchTickLoop`) did NOT call this
+	 * batch method: it validated each emitted action one at a time via [validate] and enforced the
 	 * per-tick cap with `take(maxActionsPerTick)` on the emission list. The optimistic intra-tick
-	 * projection (`applyOptimistically`) feeds each action's post-state into the next [validate]
-	 * call, so within-tick duplicates are caught by the single-action conflict rule rather than by
+	 * projection (`applyOptimistically`) fed each action's post-state into the next [validate]
+	 * call, so within-tick duplicates were caught by the single-action conflict rule rather than by
 	 * [RejectionCode.DUPLICATE_ACTION_THIS_TICK]. This batch method is therefore exercised by tests
 	 * and by any future caller that validates a pre-built action list in one shot; it is kept in sync
 	 * with [validate] so the two paths cannot drift.
@@ -454,9 +454,9 @@ class ActionValidator(
 		trainInList: TrainView?
 	): ValidationVerdict.Rejected? {
 		// Section-scoped requests (Issue #848 / #829) target an intermediate hop, not the train's
-		// final destination — `RuleBasedEmissionStrategy`'s per-block-boundary ReservePath mapping is
-		// the production example. Only EndToEnd requests are checked against the declared
-		// destination.
+		// final destination — the `request_route` tool's Signal-target requests, and before Issue #1620 the
+		// per-block-boundary ReservePath mapping of `RuleBasedEmissionStrategy`. Only EndToEnd requests are
+		// checked against the declared destination.
 		if (action.scope == RouteScope.EndToEnd &&
 			trainInList != null &&
 			action.toEndpointName != trainInList.destinationInOutName

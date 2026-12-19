@@ -276,9 +276,8 @@ class Sp2c21MetricsRecorder(
 	 * Must be called exactly once when the run ends to set the run-completion flag.
 	 *
 	 * - Pass `true` when all trains exited and no terminal failure was observed
-	 *   (natural completion — [cz.vutbr.fit.interlockSim.dispatcher.agents.RunOutcome.Completed]).
-	 * - Pass `false` when the run ended abnormally
-	 *   ([cz.vutbr.fit.interlockSim.dispatcher.agents.RunOutcome.Failed]).
+	 *   (natural completion; the removed reference loop called it `RunOutcome.Completed`, Issue #1620).
+	 * - Pass `false` when the run ended abnormally (that loop's `RunOutcome.Failed`).
 	 *
 	 * Until this is called, [Sp2c21MetricsSnapshot.correctAt1] returns `0.0`.
 	 */

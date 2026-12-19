@@ -1689,7 +1689,8 @@ class DispatchDecisionApplier(
 	 * flight, and re-applying it would corrupt the `PathReservationRegistry` merge exactly as
 	 * `applyReservePath`'s guard prevents for `ReservePath`. Recording the triple only on
 	 * `Reserved` keeps the guard aligned with actual successful application. A grant also counts a block
-	 * transition, restoring that count for the `DispatchTickLoop`-emitted `RequestRoute` path.
+	 * transition, restoring that count for the `RequestRoute` path (emitted by the reference loop until
+	 * Issue #1620 removed it, and by the `request_route` tool).
 	 */
 	private fun applyRequestRoute(
 		command: HighLevelCommand.RequestRoute,

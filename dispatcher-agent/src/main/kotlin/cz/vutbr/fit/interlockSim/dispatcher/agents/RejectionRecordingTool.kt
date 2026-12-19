@@ -20,9 +20,9 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  * ## Why the tool boundary (Issue #847 round 4)
  *
  * It is the only place a live `shuntingLoopAI` run rejects anything. The LLM calls the four
- * actuator tools directly and their emissions reach `ActuatorCommandQueue` through `SinkHolder`;
- * `ActionValidator`, the component that would otherwise produce [RejectionCode]s, is reached only
- * from `DispatchTickLoop`, which is never constructed in production. Consequently
+ * actuator tools directly and their emissions reach the arm's hand-off through `SinkHolder`;
+ * `ActionValidator`, the component that would otherwise produce [RejectionCode]s, has no live caller
+ * (its only one, the never-constructed reference loop, was removed by Issue #1620). Consequently
  * `DispatcherRunSnapshot.rejectionsByCode` — the field #846's aggregator renders its "Failure
  * Modes" table from — was structurally always empty, and rounds 2 and 3 had to produce their
  * rejected-call figures by grepping the log.

@@ -72,7 +72,8 @@ import java.util.concurrent.atomic.AtomicLong
  * The raw JSON string from [SeededOllamaJsonClient.requestJson] is parsed by [parseActions].
  * Entries with an unknown `action` value or completely unparseable structures are silently
  * dropped (they will be reflected as `BLANK_ARGUMENT` or just absent from the tick). The
- * returned list is then passed to `DispatchTickLoop` for validation.
+ * returned list goes to the caller for validation (the reference loop that validated it was removed
+ * by Issue #1620; only this class's own tests call it now).
  *
  * ## Author
  *
@@ -142,8 +143,8 @@ class ConstrainedJsonEmissionStrategy(
 	 * [cz.vutbr.fit.interlockSim.dispatcher.agents.ObservationRenderer]). [observation] is
 	 * passed through to supply the tick index for [AttributedAction.tick].
 	 *
-	 * Returns `null` on any I/O or parse failure so the caller (`DispatchTickLoop`) substitutes
-	 * a [ActionAuthor.TIMEOUT_NOOP] no-op.
+	 * Returns `null` on any I/O or parse failure so the caller can substitute a
+	 * [ActionAuthor.TIMEOUT_NOOP] no-op (as the reference loop removed by Issue #1620 did).
 	 */
 	override suspend fun emit(
 		prompt: String,
