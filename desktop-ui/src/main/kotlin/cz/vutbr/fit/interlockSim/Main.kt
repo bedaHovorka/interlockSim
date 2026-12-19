@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.di.guiModule
 import cz.vutbr.fit.interlockSim.di.interlockSimModule
 import cz.vutbr.fit.interlockSim.di.windowLayoutModule
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.LlmRunPreflight
 import cz.vutbr.fit.interlockSim.dispatcher.PreflightVerdict
@@ -554,10 +555,18 @@ class Main {
 	 * process. Only a sweep that could not be *performed* (unreadable or invalid grid, bad flags)
 	 * exits non-zero. The verdict lives in `report.md`, not in `$?`.
 	 *
-	 * @return The process exit status: 0 if the sweep ran, 2 if the command line or grid file was rejected, 5
-	 *   ([PREFLIGHT_FAILED_EXIT_CODE]) if the campaign's LLM preflight failed before run 1 (Issue #1626).
+	 * @param profiles The model profiles the driver checks the grid against, loaded when the driver is built (a
+	 *   rule-only and a `--dry-run` grid included); defaults to the shipped ones. A profile set that does not load
+	 *   ([IllegalStateException] or [IllegalArgumentException]) is a refused start, exit 2 (Issue #1633). Injectable
+	 *   so a test can hand in a broken set.
+	 * @return The process exit status: 0 if the sweep ran, 2 if the command line, the grid file or the shipped model
+	 *   profiles were rejected, 5 ([PREFLIGHT_FAILED_EXIT_CODE]) if the campaign's LLM preflight failed before run 1
+	 *   (Issue #1626).
 	 */
-	fun runAiSweep(args: Array<String>): Int {
+	fun runAiSweep(
+		args: Array<String>,
+		profiles: () -> DispatcherModelProfiles = { DispatcherModelProfiles.shipped }
+	): Int {
 		val command =
 			try {
 				AiSweepCommand.parse(args)
@@ -582,11 +591,24 @@ class Main {
 				return SWEEP_USAGE_EXIT_CODE
 			}
 
+		val driver =
+			try {
+				AiSweepDriver(
+					store = DefaultRunSnapshotStore(command.outputRoot),
+					preflight = OllamaSweepPreflight(),
+					profiles = profiles()
+				)
+			} catch (e: IllegalStateException) {
+				// Issue #1633: the shipped model profiles (or the default profile id) do not load.
+				logger.error { "Cannot start sweep: ${e.message}" }
+				return SWEEP_USAGE_EXIT_CODE
+			} catch (e: IllegalArgumentException) {
+				logger.error { "Cannot start sweep: ${e.message}" }
+				return SWEEP_USAGE_EXIT_CODE
+			}
+
 		return try {
-			AiSweepDriver(
-				store = DefaultRunSnapshotStore(command.outputRoot),
-				preflight = OllamaSweepPreflight()
-			).run(
+			driver.run(
 				grid = grid,
 				outputRoot = command.outputRoot,
 				mainClass = CHILD_MAIN_CLASS,

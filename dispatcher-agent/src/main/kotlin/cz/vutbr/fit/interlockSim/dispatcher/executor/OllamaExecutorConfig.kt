@@ -171,11 +171,21 @@ data class OllamaExecutorConfig(
 			get() = DispatcherModelProfiles.shipped.defaultProfile()
 
 		/**
+		 * The Ollama base URL of this machine (Issue #1633 thread 1): the `OLLAMA_BASE_URL` environment variable, else
+		 * `http://localhost:11434`. It reads no model profile, so a caller that needs only the endpoint (the sweep
+		 * preflight, built for every grid, rule-only and `--dry-run` ones too) does not load the profile files.
+		 *
+		 * @param env Environment variables to read the override from; defaults to the real process environment.
+		 */
+		fun endpoint(env: Map<String, String> = System.getenv()): String =
+			env[OLLAMA_BASE_URL_ENV_VAR]?.takeIf { it.isNotBlank() } ?: DEFAULT_OLLAMA_ENDPOINT
+
+		/**
 		 * Create a production config with defaults (singleton).
 		 *
 		 * Used by [DispatcherAgentModule] to provide the global Ollama executor config.
 		 *
-		 * [ollamaEndpoint][OllamaExecutorConfig.ollamaEndpoint] defaults to `http://localhost:11434`,
+		 * [ollamaEndpoint][OllamaExecutorConfig.ollamaEndpoint] is [endpoint]: `http://localhost:11434`,
 		 * overridable via the `OLLAMA_BASE_URL` environment variable. This matters once
 		 * dispatcher-agent is wired into the `app` container: on Windows/macOS Docker Desktop,
 		 * `localhost` inside a container does not reach a native Ollama install or the host, even
@@ -206,7 +216,7 @@ data class OllamaExecutorConfig(
 		): OllamaExecutorConfig {
 			val profile = DispatcherModelProfiles.shipped.defaultProfile(fileProperties)
 			return OllamaExecutorConfig(
-				ollamaEndpoint = env[OLLAMA_BASE_URL_ENV_VAR]?.takeIf { it.isNotBlank() } ?: DEFAULT_OLLAMA_ENDPOINT,
+				ollamaEndpoint = endpoint(env),
 				modelName = profile.tag,
 				temperature = profile.temperature,
 				inferenceTimeout = Duration.ofSeconds(profile.inferenceTimeoutSeconds),

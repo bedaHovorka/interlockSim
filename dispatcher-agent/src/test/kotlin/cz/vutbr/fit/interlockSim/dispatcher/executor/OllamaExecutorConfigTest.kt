@@ -84,6 +84,25 @@ class OllamaExecutorConfigTest {
 	}
 
 	@Test
+	@DisplayName("#1633 thread 1: the endpoint reader reads only OLLAMA_BASE_URL, with the standard default")
+	fun endpointReadsOnlyTheEnvironment() {
+		assertThat(OllamaExecutorConfig.endpoint(env = emptyMap())).isEqualTo("http://localhost:11434")
+		assertThat(OllamaExecutorConfig.endpoint(env = mapOf("OLLAMA_BASE_URL" to "  "))).isEqualTo("http://localhost:11434")
+		assertThat(OllamaExecutorConfig.endpoint(env = mapOf("OLLAMA_BASE_URL" to "http://h:1")))
+			.isEqualTo("http://h:1")
+	}
+
+	@Test
+	@DisplayName("#1633 thread 1: the endpoint needs no profile, where default() fails on a file with no profile id")
+	fun endpointNeedsNoProfile() {
+		val env = mapOf("OLLAMA_BASE_URL" to "http://h:1")
+
+		assertFailure { OllamaExecutorConfig.default(env = env, fileProperties = { null }) }
+			.isInstanceOf(IllegalStateException::class)
+		assertThat(OllamaExecutorConfig.endpoint(env)).isEqualTo("http://h:1")
+	}
+
+	@Test
 	fun `local testing config is the default profile's when no profile property is set`() {
 		// Issue #1633: the ollama-test model comes from one property (-Dinterlocksim.dispatcher.profile); unset, the
 		// default profile, with its own inference timeout (the old fixed 10 s was a model-dependent code constant).
