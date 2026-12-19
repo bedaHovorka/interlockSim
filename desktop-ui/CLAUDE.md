@@ -128,6 +128,14 @@ final poll without a record (an abandoned run) still re-reads it from a one-shot
 no record after that, the end cause reads "stopped manually" after a manual stop and "–" otherwise (#1326). With `MetricGroup.TRAIN_WAIT` off, Queued, Blocked and
 Open contentions show "–" (not measured).
 
+**Operator display of a failed run (#1622):** at STOPPED the dashboard also shows the run line ("Run clean" /
+"Run not clean: n expiries, m sweeps", reasons in its tooltip), the failure line of the one end cause
+(`RunHealthText`), p95 D−N, p95 D−O and the stale and commit refusals, all from the frozen run snapshot that
+`DispatcherRunSummaries.Persisted` carries (a manual stop's deferred write delivers it later); "–" while running and
+for a value the arm lacks. `RunEndDisplay` installs the counted-act observers (`ExpiryActObservers`,
+`OrphanReservationSweeper.actObservers`) before `run()` and lists each act, and each R9 breach at run end, as a
+WARNING-only `CollisionWarning.RunNotice`: 20 per kind, then one summary entry (`RunNoticeLog`).
+
 ## Main Window Layout (Goal 6, #1421)
 
 One layout for both modes, so nothing jumps when the mode changes (design:

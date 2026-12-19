@@ -203,6 +203,8 @@ class WarningPanel : JPanel() {
 
 				is CollisionWarning.EmergencyAct ->
 					"⚠ $time  [${warning.trainId}]  Emergency STOP at ${warning.signalName}"
+
+				is CollisionWarning.RunNotice -> "ℹ $time  ${warning.text}"
 			}
 		}
 
@@ -241,6 +243,8 @@ class WarningPanel : JPanel() {
 
 				is CollisionWarning.EmergencyAct ->
 					"<html><b>Emergency act</b><br>${warning.describe()}</html>"
+
+				is CollisionWarning.RunNotice -> "<html><b>Run notice</b> (${warning.kind})<br>${warning.text}</html>"
 			}
 	}
 

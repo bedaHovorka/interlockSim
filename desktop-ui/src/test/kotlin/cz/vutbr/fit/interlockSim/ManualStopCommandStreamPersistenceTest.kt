@@ -85,6 +85,11 @@ class ManualStopCommandStreamPersistenceTest : KoinTestBase() {
 		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.MANUAL_STOP)
 		assertThat(snapshot.commandStream, name = "command stream").isNotNull()
 		assertThat(snapshot.cyclesUndrained, name = "undrained cycles").isEqualTo(0L)
+		// Issue #1622: the GUI gets the snapshot it shows from the handed-off run end, not from the call.
+		assertThat(persisted.snapshot, name = "snapshot in the call").isNull()
+		val shown = checkNotNull(persisted.pendingSnapshot).get(WAIT_SECONDS, TimeUnit.SECONDS)
+		assertThat(shown?.runId, name = "the snapshot shown is the one written").isEqualTo(snapshot.runId)
+		assertThat(shown?.commandStream, name = "with its command stream").isNotNull()
 	}
 
 	@Test
@@ -120,6 +125,9 @@ class ManualStopCommandStreamPersistenceTest : KoinTestBase() {
 		assertThat(persisted.pending, name = "handed off").isNull()
 		assertThat(persisted.file, name = "file written in the call").isNotNull()
 		assertThat(DefaultRunSnapshotStore(root).readAll(root).single().commandStream).isNotNull()
+		// Issue #1622: the snapshot the GUI shows comes with the call.
+		assertThat(persisted.snapshot?.commandStream, name = "snapshot shown").isNotNull()
+		assertThat(persisted.pendingSnapshot, name = "nothing pending").isNull()
 	}
 
 	@Test

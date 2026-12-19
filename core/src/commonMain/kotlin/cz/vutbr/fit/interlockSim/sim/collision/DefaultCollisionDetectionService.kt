@@ -316,6 +316,7 @@ class DefaultCollisionDetectionService(
 					"for block $block at t=${warning.time}"
 			}
 			is CollisionWarning.EmergencyAct -> warning.describe()
+			is CollisionWarning.RunNotice -> warning.text
 			else -> warning.toString()
 		}
 

@@ -95,12 +95,19 @@ object DispatcherRunSummaries {
 	 *   manual stop of an LLM run that reported STOPPED before its simulation thread delivered
 	 *   `RunEnded` waits there for the run's command stream; it completes with the file written, or
 	 *   `null`. `null` when the run was persisted in the call.
+	 * @property snapshot The frozen snapshot of a run that wired a dispatcher, as written (Issue #1622): the GUI's
+	 *   run-health lines and run notices read it. `null` for a run with no dispatcher or no recorder, and when the
+	 *   run end was handed off ([pendingSnapshot]).
+	 * @property pendingSnapshot With [pending]: completes with the snapshot the handed-off run end froze (`null` for a
+	 *   run with no dispatcher) (Issue #1622).
 	 */
 	data class Persisted(
 		val file: Path?,
 		val endCause: RunEndCause,
 		val railwayOutcome: RailwayOutcome,
-		val pending: CompletableFuture<Path?>? = null
+		val pending: CompletableFuture<Path?>? = null,
+		val snapshot: DispatcherRunSnapshot? = null,
+		val pendingSnapshot: CompletableFuture<DispatcherRunSnapshot?>? = null
 	)
 
 	/**
@@ -233,10 +240,11 @@ object DispatcherRunSummaries {
 		val stream = capture.tryClaim()
 		if (stream != null || cause != RunEndCause.MANUAL_STOP) return complete(end, stream)
 		val pending = CompletableFuture<Path?>()
+		val pendingSnapshot = CompletableFuture<DispatcherRunSnapshot?>()
 		// Not a daemon (fix round 2, N1): an application closed right after the stop still writes the run JSON; the
 		// thread ends by itself after the bounded wait and the write. A failure is logged, as nobody else reads it.
-		Thread({ persistAfterRunEnd(end, capture, runEndWait, pending) }, "run-end-persistence").start()
-		return Persisted(null, effectiveCause, outcome, pending)
+		Thread({ persistAfterRunEnd(end, capture, runEndWait, pending, pendingSnapshot) }, "run-end-persistence").start()
+		return Persisted(null, effectiveCause, outcome, pending, pendingSnapshot = pendingSnapshot)
 	}
 
 	/**
@@ -270,18 +278,23 @@ object DispatcherRunSummaries {
 
 	/**
 	 * The handed-off write of a manual stop: waits for the run end, then [complete]s it and completes [pending] with
-	 * the file. A failure is logged at ERROR with its cause before [pending] completes with it.
+	 * the file and [pendingSnapshot] with the snapshot (Issue #1622). A failure is logged at ERROR with its cause
+	 * before both complete with it.
 	 */
 	private fun persistAfterRunEnd(
 		end: RunEnd,
 		capture: CommandStreamCapture,
 		runEndWait: RunEndWait,
-		pending: CompletableFuture<Path?>
+		pending: CompletableFuture<Path?>,
+		pendingSnapshot: CompletableFuture<DispatcherRunSnapshot?>
 	) {
 		try {
-			pending.complete(complete(end, capture.awaitClaim(runEndWait.attempts, runEndWait.intervalMillis)).file)
+			val done = complete(end, capture.awaitClaim(runEndWait.attempts, runEndWait.intervalMillis))
+			pendingSnapshot.complete(done.snapshot)
+			pending.complete(done.file)
 		} catch (e: Exception) {
 			logger.error(e) { "Persisting run ${end.recorder.runId} after its manual stop failed; its run JSON is lost" }
+			pendingSnapshot.completeExceptionally(e)
 			pending.completeExceptionally(e)
 		}
 	}
@@ -351,24 +364,27 @@ object DispatcherRunSummaries {
 				recorder.finish(end.cause)
 			}
 		recorder.logFinalSummary()
-		val store = end.store ?: return Persisted(null, end.cause, end.outcome)
+		// Issue #1622: the snapshot the GUI shows -- as written, and only for a run that wired a dispatcher.
+		val shown = if (end.wiresDispatcher) end.labelled(snapshot) else null
+		val store = end.store ?: return Persisted(null, end.cause, end.outcome, snapshot = shown)
 		if (!writtenRecorders.add(recorder)) {
 			logger.debug { "Run ${recorder.runId} already written; not writing it a second time" }
-			return Persisted(null, end.cause, end.outcome)
+			return Persisted(null, end.cause, end.outcome, snapshot = shown)
 		}
 		return try {
 			val armed = if (end.wiresDispatcher) snapshot else withoutDispatcher(snapshot)
 			Persisted(
 				store.write(end.labelled(armed)),
 				end.cause,
-				end.outcome
+				end.outcome,
+				snapshot = shown
 			)
 		} catch (e: IOException) {
 			// A run whose measurement file cannot be written is a lost data point, not a failed
 			// simulation: the run itself completed and its console summary is already logged. #847's
 			// sweep detects the gap from the missing file rather than from a crashed process.
 			logger.error(e) { "Failed to persist dispatcher run ${recorder.runId}" }
-			Persisted(null, end.cause, end.outcome)
+			Persisted(null, end.cause, end.outcome, snapshot = shown)
 		}
 	}
 

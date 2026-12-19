@@ -6,6 +6,7 @@ import cz.vutbr.fit.interlockSim.context.RouteFinder
 import cz.vutbr.fit.interlockSim.context.SimulationProcessFactory
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTopologyNavigator
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryActObservers
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultTrainNavigationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
@@ -106,12 +107,15 @@ val sharedSimulationTestScopesModule: Module =
 					registry,
 					pathInfoBuilder,
 					routeFinder,
-					expiryClocks = get<ExpiryClocks>()
+					expiryClocks = get<ExpiryClocks>(),
+					expiryActObservers = get<ExpiryActObservers>()
 				)
 			}
 
 			// Issue #1484: one expiry clocks seam per context, as in CoreModule.
 			scoped<ExpiryClocks> { ExpiryClocks() }
+			// Issue #1622: the expiry act observer slot, one per context, as in CoreModule.
+			scoped<ExpiryActObservers> { ExpiryActObservers() }
 
 			scoped<TrainNavigationService> {
 				val context =
