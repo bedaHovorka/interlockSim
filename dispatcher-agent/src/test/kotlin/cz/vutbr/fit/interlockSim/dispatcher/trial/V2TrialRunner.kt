@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -34,7 +35,10 @@ class TrialRecord(
 	val anyLegal: Boolean get() = calls.any { it.legal }
 	val correctedAfterDenial: Boolean? get() = TrialJudge.correctedAfterDenial(calls)
 
-	/** The interface defects of the trial: a call outside the surface, a code outside its row, a result over its cap. */
+	/**
+	 * The interface defects of the trial: a call outside the surface, a code outside its row, a result over its cap, a
+	 * result whose tool name is not its call's (the results are matched to the calls by position).
+	 */
 	fun defects(): List<String> =
 		buildList {
 			calls.filter { !it.inSurface }.forEach { add("call outside the surface: ${it.tool}") }
@@ -49,6 +53,9 @@ class TrialRecord(
 				if (result != null && call.inSurface && PromptTokenEstimate.of(result) > cap) {
 					add("${call.tool}: result of ${PromptTokenEstimate.of(result)} tokens over $cap: $result")
 				}
+			}
+			calls.filter { it.result != null && !it.result.startsWith("Tool ${it.tool} returned") }.forEach {
+				add("${it.tool}: the result at its position names another tool: ${it.result}")
 			}
 			replay?.defects?.let { addAll(it) }
 		}
@@ -95,6 +102,7 @@ class ReplayRecord(
  */
 class V2TrialRunner(
 	private val waitBoundSeconds: Long = V2TrialRun.SCRIPTED_WAIT_BOUND_SECONDS,
+	private val toolMode: ToolMode = ToolMode.INLINED_TOOL_CALLS,
 	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it }
 ) {
 	/** One trial of [entry] with [model] answering the target cycle. */
@@ -107,9 +115,9 @@ class V2TrialRunner(
 		val atStep = outcome.run.exchanges.filter { it.turn.tick == entry.step }
 		val calls =
 			atStep.flatMapIndexed { i, exchange ->
-				// The next request carries one result per call of this reply, in call order (the inlined results).
+				// The next request carries one result per call of this reply, in call order, in either tool mode.
 				val next = atStep.getOrNull(i + 1)
-				val results = V2TrialRun.toolResultsOf(next?.turn?.lastContent.orEmpty())
+				val results = next?.let { V2TrialRun.toolResultsOfRequest(it.turn.requestBody) }.orEmpty()
 				V2TrialRun.toolCallsOf(exchange.replyBody).mapIndexed { j, (tool, json) ->
 					val result = results.getOrNull(j)
 					val judged = TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result)
@@ -141,11 +149,10 @@ class V2TrialRunner(
 				.groupingBy { it.second.id as Any }
 				.eachCount()
 		val accepted =
-			run.exchanges.count {
-				it.turn.tick == record.entry.step &&
-					V2TrialRun.TOOL_RESULT.containsMatchIn(it.turn.lastContent) &&
-					ERROR_RESULT !in it.turn.lastContent
-			}
+			run.exchanges
+				.filter { it.turn.tick == record.entry.step }
+				.flatMap { V2TrialRun.toolResultsOfRequest(it.turn.requestBody) }
+				.count { V2TrialRun.TOOL_RESULT.containsMatchIn(it) && ERROR_RESULT !in it }
 		return TrialRecord(
 			record.entry,
 			record.messageMatches && outcome.messageMatches,
@@ -189,7 +196,7 @@ class V2TrialRunner(
 					body: String
 				): String = model.other(path, body)
 			}
-		run = V2TrialRun(ceil(entry.simTime).toLong() + TAIL_SECONDS, backend, waitBoundSeconds, track)
+		run = V2TrialRun(ceil(entry.simTime).toLong() + TAIL_SECONDS, backend, waitBoundSeconds, toolMode, track)
 		run.onCycle = { tick, message ->
 			val canonical = names.canonical(message)
 			if (tick == entry.step) {
