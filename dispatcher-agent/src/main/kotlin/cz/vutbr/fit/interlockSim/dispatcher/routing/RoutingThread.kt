@@ -18,7 +18,6 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.toHighLevelCommand
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicLong
 
@@ -333,9 +332,9 @@ class RoutingThread(
 		parentSeq: Long,
 		entry: RoutedDecision
 	): EntryTranslation {
-		val command = entry.decision.toHighLevelCommand()
+		val command = entry.command
 		if (command == null) {
-			ledger.refuse(entry, refusal("${entry.decision::class.simpleName} has no command form"), batch.cycleId)
+			ledger.refuse(entry, refusal("${entry.decision?.let { it::class.simpleName }} has no command form"), batch.cycleId)
 			return EntryTranslation(emptyList(), refused = true)
 		}
 		val translation =

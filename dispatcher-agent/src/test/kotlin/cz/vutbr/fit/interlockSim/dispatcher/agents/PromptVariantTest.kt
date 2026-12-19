@@ -120,6 +120,7 @@ class PromptVariantTest {
 		}
 	}
 
+	// Issue #1588: every V1-surface variant; the V2 prompt is pinned by V2PromptTest.
 	@Nested
 	@DisplayName("Properties every variant must hold")
 	inner class EveryVariant {
@@ -131,7 +132,7 @@ class PromptVariantTest {
 		 * cell that changes the cap.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("states the per-tick action budget from the value passed in, never a literal")
 		fun statesTheBudgetFromTheArgument(variant: PromptVariant) {
 			assertThat(promptFor(variant, maxActions = 2)).contains("At most 2 actions besides no_op")
@@ -145,7 +146,7 @@ class PromptVariantTest {
 		 * because the whole prompt half of P8's determinism guarantee rests on this.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("is byte-identical across repeated builds with the same inputs (P8)")
 		fun isDeterministic(variant: PromptVariant) {
 			assertThat(promptFor(variant)).isEqualTo(promptFor(variant))
@@ -158,7 +159,7 @@ class PromptVariantTest {
 		 * variants; this is the cheap per-variant guard on the instruction half alone.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("contains no numbered-option line and no menu verb (C9)")
 		fun hasNoMenuArtifacts(variant: PromptVariant) {
 			NoMenuAssertions.assertNoMenuArtifacts(promptFor(variant))
@@ -172,7 +173,7 @@ class PromptVariantTest {
 		 * for the topology half. This is the same guard for the instruction half, per variant.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("carries no concrete train name for the model to copy")
 		fun carriesNoCopyableTrainName(variant: PromptVariant) {
 			val prompt = promptFor(variant)
@@ -188,7 +189,7 @@ class PromptVariantTest {
 		 * stops the model reaching for one.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("names exactly the four actuator tools and denies any direct signal/switch tool")
 		fun namesTheActuatorSurface(variant: PromptVariant) {
 			val prompt = promptFor(variant)
@@ -205,7 +206,7 @@ class PromptVariantTest {
 		 * is stated is allowed to differ.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("states that request_route endpoints are InOut/Signal names and never a Block ID")
 		fun statesTheEndpointVocabulary(variant: PromptVariant) {
 			assertThat(promptFor(variant)).contains("never a Block ID")
@@ -213,7 +214,7 @@ class PromptVariantTest {
 
 		/** #893's fix, and what took journeys per run from 0 to 1-3. */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("carries the NEXT SECTION routing procedure, including the no-NEXT-SECTION case")
 		fun carriesTheNextSectionProcedure(variant: PromptVariant) {
 			val prompt = promptFor(variant)
@@ -225,7 +226,7 @@ class PromptVariantTest {
 
 		/** Admission before routing, with the concrete concurrent-train ceiling spelled out. */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("states that admission comes first, with the concrete concurrent-train cap")
 		fun statesAdmissionFirst(variant: PromptVariant) {
 			val prompt = promptFor(variant)
@@ -241,7 +242,7 @@ class PromptVariantTest {
 		 * with the wording, it must still say that a plain-text reply is what ends a tick.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("tells the model that only a plain-text reply ends the tick")
 		fun statesHowATickEnds(variant: PromptVariant) {
 			assertThat(promptFor(variant)).contains("Only a plain-text reply ends the tick")
@@ -249,7 +250,7 @@ class PromptVariantTest {
 
 		/** The anti-churn rule, kept in every variant. */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("tells the model to stop acting on a train rejected twice in one tick")
 		fun statesTheTwoRejectionsRule(variant: PromptVariant) {
 			assertThat(promptFor(variant)).contains(
@@ -260,7 +261,7 @@ class PromptVariantTest {
 
 		/** One of #896's two terminal rejection directives. */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("tells the model never to approve_train a train already listed as active")
 		fun statesTheNeverApproveActiveDirective(variant: PromptVariant) {
 			assertThat(promptFor(variant)).contains("Never call approve_train for a train already listed as active")
@@ -280,7 +281,7 @@ class PromptVariantTest {
 		 * budget" clause.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("states that actions past the budget are refused, without refusing no_op")
 		fun statesThatActionsPastTheBudgetAreRefused(variant: PromptVariant) {
 			val budgetLines =

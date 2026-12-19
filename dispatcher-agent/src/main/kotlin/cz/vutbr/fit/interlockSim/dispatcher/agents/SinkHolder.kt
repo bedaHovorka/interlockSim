@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import java.util.concurrent.CopyOnWriteArrayList
@@ -85,6 +86,17 @@ class SinkHolder(
 	@Volatile
 	var current: EmittedActionSink = initial
 
+	/**
+	 * Where a V2 tool's [HighLevelCommand] goes (Issue #1588): the LLM arm's high-level hand-off, installed by
+	 * `KoogAgentFactory` next to [current]. The hand-off carries the command as it is; no [DispatchAction] stands
+	 * for it.
+	 */
+	@Volatile
+	var commandSink: (HighLevelCommand) -> Boolean = { true }
+
+	/** V2 commands emitted this cycle, in emission order (Issue #1588); cleared by [resetCycleEmissionCount]. */
+	private val commandsThisCycle = CopyOnWriteArrayList<HighLevelCommand>()
+
 	private val emissionCount = AtomicInteger(0)
 
 	/** Non-NoOp emissions accepted so far this cycle; the quantity [maxActionsPerTick] bounds. */
@@ -154,6 +166,57 @@ class SinkHolder(
 		}
 	}
 
+	/**
+	 * What the last [emitCommand] (or [tryEmitCommand]) of this holder gave, so a caller of the Boolean
+	 * [tryEmitCommand] can tell a cap refusal from a refused hand-off; `null` before the first command and after
+	 * [resetCycleEmissionCount]. Read it on the thread that emitted, right after the call (the driver thread).
+	 */
+	@Volatile
+	var lastCommandEmission: CommandEmission? = null
+		private set
+
+	/**
+	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588): [emitCommand]
+	 * as a Boolean.
+	 *
+	 * @return `true` if the command was emitted, `false` if it was not, for any reason (the per-cycle cap, or a
+	 *   [commandSink] that refused it); [lastCommandEmission] says which
+	 */
+	fun tryEmitCommand(command: HighLevelCommand): Boolean = emitCommand(command) == CommandEmission.EMITTED
+
+	/**
+	 * Emits the V2 [command] to [commandSink] unless it would exceed [maxActionsPerTick] (Issue #1588). It shares the
+	 * cap and the counters with [tryEmit]: a `renew_route` counts against the cap like every other action (open
+	 * point of #1588, recommendation recorded in its PR); a [HighLevelCommand.NoOp] never does. A command the sink
+	 * refuses (the hand-off of an ended run) gives its cap slot back and is not recorded as emitted.
+	 *
+	 * @return [CommandEmission.EMITTED], [CommandEmission.CAP_EXCEEDED] when the per-cycle cap refused the command,
+	 *   or [CommandEmission.NOT_HANDED_OVER] when [commandSink] refused it; also kept in [lastCommandEmission]
+	 */
+	fun emitCommand(command: HighLevelCommand): CommandEmission =
+		emitCommandOnce(command).also { lastCommandEmission = it }
+
+	private fun emitCommandOnce(command: HighLevelCommand): CommandEmission {
+		val counted = command !is HighLevelCommand.NoOp
+		if (counted) {
+			while (true) {
+				val currentCount = actionCount.get()
+				if (currentCount >= maxActionsPerTick) return CommandEmission.CAP_EXCEEDED
+				if (actionCount.compareAndSet(currentCount, currentCount + 1)) break
+			}
+		}
+		if (!commandSink(command)) {
+			if (counted) actionCount.decrementAndGet()
+			return CommandEmission.NOT_HANDED_OVER
+		}
+		emissionCount.incrementAndGet()
+		commandsThisCycle.add(command)
+		return CommandEmission.EMITTED
+	}
+
+	/** V2 commands emitted since the last [resetCycleEmissionCount], in emission order (Issue #1588). */
+	fun emittedCommandsThisCycle(): List<HighLevelCommand> = commandsThisCycle.toList()
+
 	/** `true` iff [emit] was called at least once since the last [resetCycleEmissionCount]. */
 	fun actedThisCycle(): Boolean = emissionCount.get() > 0
 
@@ -168,5 +231,19 @@ class SinkHolder(
 		emissionCount.set(0)
 		actionCount.set(0)
 		emittedThisCycle.clear()
+		commandsThisCycle.clear()
+		lastCommandEmission = null
 	}
+}
+
+/** What became of a V2 command offered to [SinkHolder.tryEmitCommand] (Issue #1588). */
+enum class CommandEmission {
+	/** Handed to the command sink and counted this cycle. */
+	EMITTED,
+
+	/** Refused: this cycle's action cap is spent. */
+	CAP_EXCEEDED,
+
+	/** Refused by the command sink: the hand-off's run has ended, so the command goes nowhere. */
+	NOT_HANDED_OVER
 }

@@ -276,6 +276,13 @@ interface NetworkActuatorPort {
 		throw UnsupportedOperationException("renewRouteById is not supported by this port")
 
 	/**
+	 * The id (`R<n>`) of the newest live route of [train], or `null` when it holds none (Issue #1588): the route a
+	 * `set_route` granted at this drain, which its outcome line names. Read on the simulation thread, right after
+	 * the commit. The default knows no route ids.
+	 */
+	fun newestRouteIdOf(train: String): String? = null
+
+	/**
 	 * Command a named rail switch to the given position.
 	 *
 	 * The switch is set only if it is not currently locked (i.e. no train is occupying

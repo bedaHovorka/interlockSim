@@ -42,6 +42,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
@@ -1122,6 +1123,11 @@ class ExampleRegistry {
 		// Issue #1588 (R44): the arm's route table, built here before run() and before the routing thread starts.
 		val routeTable = armRouteTableOf(context, offThreadArm)
 		val routed = if (offThreadArm) routedPipelineOf(context, loop, routeTable) else null
+		// Issue #1588: the V2 tools pre-check on the same table and the same published snapshot as the routing thread.
+		if (routed != null) context.scope.publish(V2ToolInputs(routeTable, loop::latestDispatchLoopSnapshot))
+		// Issue #1588: a mis-wired LLM arm (V2 without these inputs or without a routing hand-off) fails the run start
+		// here, not lazily as silent cycles on the agent's first build.
+		if (plannerTickSource != null) context.scope.get<KoogAgentFactory>().checkWiring()
 		val capture = commandStreamCaptureOf(context, routed, stream, modeState)
 		val replayFeeder = replayFeederOf(context, routed, capture, replay, routeTable)
 		// Issue #1483: every other arm (the rule-based arms) leaves the ActuatorCommandQueue too. The driver hands

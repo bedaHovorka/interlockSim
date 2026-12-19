@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.PreparedEntryJourney
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
@@ -428,6 +429,8 @@ val dispatcherAgentModule: Module =
 					// (ExampleRegistry.wireDispatcherAgent) after this factory is resolved — so read
 					// lazily, like runRecorderProvider above.
 					stationCapacityProvider = { publishedOrNull<StationCapacity>() },
+					// Issue #1588: the V2 tools' route table and snapshot, published by the LLM wiring before run().
+					v2InputsProvider = { publishedOrNull<V2ToolInputs>() },
 					// Issue #1301: the structural worked example runs the reservation target query,
 					// which must not run on the dispatcher thread once the simulation runs. The example
 					// setup resolves this factory while it builds the run (ExampleRegistry's

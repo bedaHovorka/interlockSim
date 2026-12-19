@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -191,6 +192,61 @@ class CancelRouteCascadeTest : PathReservationServiceTestBase() {
 		assertThat(result).isInstanceOf<CommitResult.Refused>()
 		assertThat((result as CommitResult.Refused).denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
 		assertThat(registry.heldRoutes().map { it.id }).containsExactly(1L, 2L, 3L)
+	}
+
+	/** Issue #1588 (`cancel_route` row `NO_ROUTE_HELD` at N): an id no live route has translates to nothing. */
+	@Test
+	fun anUnknownRouteIdIsRefusedNoRouteHeldAtTranslation() {
+		reserveThreeRoutes()
+
+		val cycle = cancel("R9")
+
+		assertThat(cycle.commits).isEmpty()
+		assertThat(
+			cycle.refusals
+				.single()
+				.denial.code
+		).isEqualTo(DenialCode.NO_ROUTE_HELD)
+		assertThat(registry.heldRoutes().map { it.id }).containsExactly(1L, 2L, 3L)
+	}
+
+	/**
+	 * Issue #1588 (`cancel_route` row `NO_ROUTE_HELD` at commit): an id live at N and freed before D is refused
+	 * `PRECONDITION_CHANGED` at commit, and nothing else changes.
+	 */
+	@Test
+	fun aRouteFreedBetweenNAndDIsRefusedAtCommitAndNothingElseChanges() {
+		reserveThreeRoutes()
+		val planning = snapshot()
+		cancel("R3", planning)
+
+		val result = cancel("R3", planning).commits.single().result
+
+		assertThat(result).isInstanceOf<CommitResult.Refused>()
+		assertThat((result as CommitResult.Refused).denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
+		assertThat(registry.heldRoutes().map { it.id }).containsExactly(1L, 2L)
+	}
+
+	/**
+	 * Issue #1588 (railway-civil-engineer, 2026-12-08): with the train in approach of the route's start signal, the
+	 * signal goes to STOP at once and the approach-locked sections stay reserved: "signal at STOP, release
+	 * deferred". The start signal shows STOP before any track section of the chain is free.
+	 */
+	@Test
+	fun aCancelInApproachPutsTheStartSignalToStopBeforeAnySectionIsFree() {
+		reserveThreeRoutes()
+		enterR1()
+		val start = findSemaphoreByName("s1")
+		assertThat(start.signal.isAllowing(), "s1 shows proceed before the cancel").isTrue()
+
+		val release =
+			(cancel("R2", snapshot(enteredShown = setOf(1L))).commits.single().result as CommitResult.RouteReleased)
+				.release
+
+		assertThat(start.signal.isAllowing(), "s1 shows STOP after the cancel").isFalse()
+		assertThat(release.deferred, "release deferred").isTrue()
+		assertThat(registry.heldRoutes().map { it.id }, name = "no section of the chain free yet")
+			.containsExactly(1L, 2L, 3L)
 	}
 
 	private companion object {
