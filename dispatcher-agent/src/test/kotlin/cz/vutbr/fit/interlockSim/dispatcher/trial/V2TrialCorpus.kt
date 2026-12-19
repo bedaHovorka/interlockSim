@@ -359,6 +359,29 @@ object TrialJudge {
 		}
 	}
 
+	/**
+	 * The call of [tool] with [arguments] ([CorpusScript.call] form) with each argument in its schema's JSON type, so a
+	 * replayed `emergency` is the boolean the tool schema asks for, not a string.
+	 */
+	fun typedCall(
+		tool: String,
+		arguments: Map<String, String>
+	): String {
+		val types = PARAMETER_TYPES[tool].orEmpty()
+		val json =
+			JsonObject(
+				arguments.mapValues { (name, value) ->
+					when (types[name]) {
+						DomainToolParameterType.Boolean -> JsonPrimitive(value.toBooleanStrict())
+						DomainToolParameterType.Integer -> JsonPrimitive(value.toLong())
+						DomainToolParameterType.Float -> JsonPrimitive(value.toDouble())
+						else -> JsonPrimitive(value)
+					}
+				}
+			)
+		return "$tool\u0000$json"
+	}
+
 	/** The parameter types of each V2 tool, read from the production tools of `ToolGroupRegistry.assembleV2Tools`. */
 	private val PARAMETER_TYPES: Map<String, Map<String, DomainToolParameterType>> =
 		ToolGroupRegistry()

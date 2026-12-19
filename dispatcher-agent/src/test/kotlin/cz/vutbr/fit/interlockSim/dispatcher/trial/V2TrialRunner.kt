@@ -61,12 +61,16 @@ class ReplayRecord(
 	/** The outcomes published for them, by outcome id. */
 	val outcomesById: Map<Any, Int>,
 	/** The calls the tools accepted (a call over the action cap is refused before the hand-off). */
-	val accepted: Int
+	val accepted: Int,
+	/** The emergency commands of the target cycle that reached the drain (they have no parent and no outcome). */
+	val emergencies: Int = 0
 ) {
 	val defects: List<String>
 		get() =
 			buildList {
-				if (drainedParents != accepted) add("replay: $accepted accepted calls but $drainedParents parents drained")
+				if (drainedParents + emergencies != accepted) {
+					add("replay: $accepted accepted calls but $drainedParents parents and $emergencies emergencies drained")
+				}
 				outcomesById.filterValues { it != 1 }.forEach { (id, n) -> add("replay: $n outcomes for parent $id") }
 				if (outcomesById.size != drainedParents) {
 					add("replay: ${outcomesById.size} outcome ids for $drainedParents drained parents")
@@ -115,11 +119,14 @@ class V2TrialRunner(
 		val legal = record.calls.filter { it.legal && it.tool != "no_op" }
 		val outcome = runTo(record.entry, ReplayBackend(legal))
 		val run = outcome.run
+		val stamps =
+			run.pipeline.stamps
+				.stamps()
+				.filter { it.observedTick == record.entry.step }
+		// An emergency command has no parent and publishes no outcome: it completes once per command, through its stamp.
+		val (emergencies, routed) = stamps.partition { it.emergencyPostedTick != null }
 		val parents = IdentityHashMap<Any, Unit>()
-		run.pipeline.stamps
-			.stamps()
-			.filter { it.observedTick == record.entry.step }
-			.forEach { parents[it.parent] = Unit }
+		routed.forEach { parents[it.parent] = Unit }
 		val outcomes =
 			run.outcomes
 				.filter { (tick, _) -> tick > record.entry.step }
@@ -135,7 +142,7 @@ class V2TrialRunner(
 			record.entry,
 			record.messageMatches && outcome.messageMatches,
 			record.calls,
-			ReplayRecord(parents.size, outcomes, accepted)
+			ReplayRecord(parents.size, outcomes, accepted, emergencies.size)
 		)
 	}
 
@@ -194,12 +201,8 @@ class V2TrialRunner(
 		override fun chat(turn: ChatTurn): String {
 			val call = calls.getOrNull(turn.turnInCycle) ?: return CorpusScript.DONE_REPLY
 			val names = (turn as? NamedTurn)?.names
-			val args =
-				call.arguments
-					.mapValues { (_, v) -> names?.real(v) ?: v }
-					.toList()
-					.toTypedArray()
-			return CorpusScript.toolCallReply(CorpusScript.call(call.tool, *args), ids.incrementAndGet())
+			val args = call.arguments.mapValues { (_, v) -> names?.real(v) ?: v }
+			return CorpusScript.toolCallReply(TrialJudge.typedCall(call.tool, args), ids.incrementAndGet())
 		}
 	}
 
