@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.sweep
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -209,8 +210,9 @@ data class SweepAxes(
 	val profile: List<String> = listOf(""),
 	/**
 	 * LLM sampling seeds (`-Dinterlocksim.dispatcher.samplingSeed`, recorded as `params.seed`), or `null` meaning
-	 * "unset". Only a cell whose effective tool mode is `JSON_PLAN` takes one (Issue #1632); any other is refused
-	 * before the first run ([SweepGridCheck]). Since Issue #1636.
+	 * "unset". Only an LLM cell whose effective tool mode is `JSON_PLAN` takes one (Issue #1632); any other LLM cell is
+	 * refused before the first run ([SweepGridCheck]). A rule-based or dispatcher-free cell has no sampler and ignores
+	 * it, as it ignores [profile]. Since Issue #1636.
 	 */
 	val llmSeed: List<Long?> = listOf(null),
 	/**
@@ -259,7 +261,8 @@ data class SweepAxes(
 	}
 
 	/**
-	 * The cartesian product, in axis-declaration order.
+	 * The cartesian product, in axis-declaration order, without repeated cells: a cell off the LLM arm ignores
+	 * [profile] and [llmSeed] (Issue #1636).
 	 *
 	 * The two innermost axes are pre-flattened into a pair list rather than nested as
 	 * one more `flatMap` level, so adding the #834 variant axis leaves this comprehension at
@@ -270,28 +273,30 @@ data class SweepAxes(
 			inferenceTimeoutSeconds.flatMap { timeout -> promptVariant.map { variant -> timeout to variant } }
 		val profileAndSeeds: List<Triple<String, Long?, Long?>> =
 			profile.flatMap { id -> llmSeed.flatMap { llm -> trafficSeed.map { traffic -> Triple(id, llm, traffic) } } }
-		return example.flatMap { exampleName ->
-			model.flatMap { modelName ->
-				temperature.flatMap { temp ->
-					tickPeriodMs.flatMap { period ->
-						historyN.flatMap { history ->
-							maxActionsPerTick.flatMap { maxActions ->
-								timeoutAndVariant.flatMap { (timeout, variantName) ->
-									profileAndSeeds.map { (profileId, llm, traffic) ->
-										val namedProfile = profileId.takeIf { it.isNotBlank() }
-										SweepCell(
-											example = exampleName,
-											model = modelName.takeIf { it.isNotBlank() },
-											temperature = temp.takeIf { it >= 0.0 },
-											tickPeriodMs = period,
-											historyN = history,
-											maxActionsPerTick = maxActionsOf(maxActions, namedProfile),
-											inferenceTimeoutSeconds = timeout.takeIf { it > 0 },
-											promptVariant = PromptVariant.parse(variantName),
-											profile = namedProfile,
-											llmSeed = llm,
-											trafficSeed = traffic
-										)
+		val product =
+			example.flatMap { exampleName ->
+				model.flatMap { modelName ->
+					temperature.flatMap { temp ->
+						tickPeriodMs.flatMap { period ->
+							historyN.flatMap { history ->
+								maxActionsPerTick.flatMap { maxActions ->
+									timeoutAndVariant.flatMap { (timeout, variantName) ->
+										profileAndSeeds.map { (profileId, llm, traffic) ->
+											val namedProfile = profileId.takeIf { it.isNotBlank() }
+											SweepCell(
+												example = exampleName,
+												model = modelName.takeIf { it.isNotBlank() },
+												temperature = temp.takeIf { it >= 0.0 },
+												tickPeriodMs = period,
+												historyN = history,
+												maxActionsPerTick = maxActionsOf(maxActions, namedProfile),
+												inferenceTimeoutSeconds = timeout.takeIf { it > 0 },
+												promptVariant = PromptVariant.parse(variantName),
+												profile = namedProfile,
+												llmSeed = llm,
+												trafficSeed = traffic
+											).withoutLlmAxesOffTheLlmArm(maxActions)
+										}
 									}
 								}
 							}
@@ -299,8 +304,20 @@ data class SweepAxes(
 					}
 				}
 			}
-		}
+		return product.distinct()
 	}
+
+	/**
+	 * This cell without its sampling seed and profile unless it runs the LLM arm (Issue #1636): a rule-based or
+	 * dispatcher-free run has no sampler and reads no profile, so both are ignored there, and [cells] drops the copies
+	 * they would multiply into. A rule-based control arm can so share a seeded, profiled grid with the LLM arm.
+	 */
+	private fun SweepCell.withoutLlmAxesOffTheLlmArm(maxActions: Int): SweepCell =
+		if (arm == DispatcherArm.LLM_TOOL_CALLING) {
+			this
+		} else {
+			copy(profile = null, llmSeed = null, maxActionsPerTick = maxActionsOf(maxActions, null))
+		}
 
 	/** A cell without a profile runs the unset cap as the production default; a profile cell leaves it unset. */
 	private fun maxActionsOf(

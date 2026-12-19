@@ -450,6 +450,35 @@ class SweepProfileAndSeedAxesTest {
 		).isNull()
 	}
 
+	// ── Seeds and profiles on the arms without an LLM ─────────────────────────
+
+	@Test
+	fun `a rule-based cell ignores the sampling seed and the profile and does not multiply`() {
+		val runner = RecordingRunner()
+		val grid =
+			grid(
+				SweepAxes(
+					example = listOf(ExampleNames.SHUNTING_LOOP_AI, ExampleNames.SHUNTING_LOOP, ExampleNames.MULTI_TRAIN_LOOP),
+					profile = listOf("planner"),
+					llmSeed = listOf(1L, 2L)
+				)
+			)
+
+		driver(runner, jsonPlanProfiles).run(grid, outputRoot, mainClass)
+
+		val cells = grid.axes.cells()
+		assertThat(cells.map { Triple(it.example, it.profile, it.llmSeed) }).containsExactly(
+			Triple(ExampleNames.SHUNTING_LOOP_AI, "planner", 1L),
+			Triple(ExampleNames.SHUNTING_LOOP_AI, "planner", 2L),
+			Triple(ExampleNames.SHUNTING_LOOP, null, null),
+			Triple(ExampleNames.MULTI_TRAIN_LOOP, null, null)
+		)
+		assertThat(runner.launched).hasSize(4)
+		val ruleFlags = runner.launched.first { it.exampleName == ExampleNames.SHUNTING_LOOP }.systemProperties
+		assertThat(ruleFlags.keys).doesNotContain(DispatcherRunConfig.PROP_SAMPLING_SEED)
+		assertThat(ruleFlags.keys).doesNotContain(DispatcherModelProfiles.PROP_PROFILE)
+	}
+
 	@Test
 	fun `resume finds a finished profile run by its run id`() {
 		val grid = grid(SweepAxes(profile = listOf(QWEN), trafficSeed = listOf(3L)))
