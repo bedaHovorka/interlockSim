@@ -201,6 +201,11 @@ class DefaultDispatcherRunRecorder(
 	// the THINKING_TRUNCATED cause of timeoutNoOpByCause does not reach (see generationCutCycles).
 	private val generationCutCycles = AtomicLong(0L)
 
+	// Issue #1639: the most LLM renewals of one cycle, and the cycles whose cap refused a call while a renewal was
+	// emitted; the two per-cycle figures the action cap is sized from at the acceptance test.
+	private val maxRenewalsPerCycle = AtomicLong(0L)
+	private val cappedCyclesWithRenewal = AtomicLong(0L)
+
 	// Issue #1635: eval_count and the thinking/content lengths of every /api/chat reply, per run and per cause.
 	private val ollamaReplyStats = OllamaReplyStatsAccumulator()
 
@@ -331,6 +336,8 @@ class DefaultDispatcherRunRecorder(
 		ticksByOutcome.getValue(record.outcome.name).incrementAndGet()
 		record.timeoutNoOpCause?.let { cause -> timeoutNoOpByCause.getValue(cause.name).incrementAndGet() }
 		if (record.generationCut) generationCutCycles.incrementAndGet()
+		maxRenewalsPerCycle.accumulateAndGet(record.llmRenewals.toLong(), ::maxOf)
+		if (record.actionLimitRefused && record.llmRenewals > 0) cappedCyclesWithRenewal.incrementAndGet()
 		ollamaReplyStats.record(record.ollamaReplies, SilentCycleCause.of(record.outcome, record.timeoutNoOpCause))
 		record.latencyMs?.let { latencySamplesMs.add(it) }
 		record.silentNonIdleCycleIndex?.let { silentNonIdleCycleIndices.add(it) }
@@ -679,7 +686,19 @@ class DefaultDispatcherRunRecorder(
 			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause),
 			// Issue #1635: present for an LLM arm (a measured zero when no reply came), absent for the others.
 			ollamaReplyStats = if (arm in LLM_ARMS) ollamaReplyStats.snapshot() else null
-		).withDenialFigures().withCommandStream().withToolSurface()
+		).withDenialFigures().withCommandStream().withToolSurface().withRenewalCycles()
+	}
+
+	/**
+	 * [this] with the two per-cycle renewal figures (Issue #1639): present for an LLM arm (a measured zero), absent
+	 * (`null`) for the others.
+	 */
+	private fun DispatcherRunSnapshot.withRenewalCycles(): DispatcherRunSnapshot {
+		if (arm !in LLM_ARMS) return this
+		return copy(
+			maxLlmRenewalsInOneCycle = maxRenewalsPerCycle.get(),
+			actionLimitCyclesWithRenewal = cappedCyclesWithRenewal.get()
+		)
 	}
 
 	/**

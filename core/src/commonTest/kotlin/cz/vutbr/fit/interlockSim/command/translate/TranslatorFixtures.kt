@@ -36,7 +36,7 @@ import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 internal object TranslatorFixtures {
 	const val TICK: Long = 5L
 
-	private fun entry(
+	fun entry(
 		from: String,
 		to: String,
 		key: String,
@@ -98,7 +98,8 @@ internal object TranslatorFixtures {
 		tick: Long = TICK,
 		routes: List<RouteReading> = listOf(r1, r3),
 		perceptions: List<TrainPerceptionReading> =
-			listOf(perception("T1", "S1"), perception("T2", "S2"), perception("T3", "B", velocity = 5.0))
+			listOf(perception("T1", "S1"), perception("T2", "S2"), perception("T3", "B", velocity = 5.0)),
+		plannedStopPendingTrains: List<String> = emptyList()
 	): DispatchLoopSnapshot =
 		DispatchLoopSnapshot(
 			queuedTrains = listOf(QueuedTrainObservation("T4", destinationInOutName = "B", entryInOutName = "A")),
@@ -114,6 +115,7 @@ internal object TranslatorFixtures {
 					timetables = perceptions.map { TimetableReading(it.trainId, "A", "B", 0.0, 0.0) },
 					trainPerceptions = perceptions,
 					routes = routes
-				)
+				),
+			plannedStopPendingTrains = plannedStopPendingTrains
 		)
 }

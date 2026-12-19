@@ -15,13 +15,18 @@ import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.EmergencyChannel
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 
@@ -90,6 +95,42 @@ class EmergencyLatencyRecordedTest {
 		assertThat(stream.map { it.parentSeq }).containsExactly(0L, 0L, null)
 		assertThat(stream.last().command, name = "no parent for EMERGENCY_SYSTEM").isEqualTo(null)
 		assertThat((snapshot.cyclesPartial ?: 0L) + (snapshot.cyclesRefused ?: 0L)).isEqualTo(0L)
+	}
+
+	@Test
+	fun `a tool post stamped with its cycle's O is a breach when D - O is over one`() {
+		// Issue #1639 review: the cycle observed O = 10; the tool ran at tick 11, the drain at 12 (D - O = 2).
+		val handOff = RoutingHandOff().also { it.beginCycle(10L) }
+		val queue = EmergencyCommandQueue { 11L }
+		queue.post(LowLevelCommand.EmergencyCancel("R1", ActionAuthor.LLM, 0L), checkNotNull(handOff.claimEmergencyCycle()))
+		val commit =
+			LowLevelDrain(
+				LowLevelCommandQueue(),
+				{ _, _, _ -> CommitResult.Done },
+				emergency = EmergencyChannel(queue) { _, _ -> CommitResult.Done }
+			).drainAt(12L).single()
+		val recorder =
+			DefaultDispatcherRunRecorder(
+				runId = "emergency-latency-tool",
+				arm = DispatcherArm.LLM_TOOL_CALLING,
+				params = RunParameters(0L, 0, 0.28, 3, "qwen2.5:7b-instruct", null)
+			)
+
+		recorder.recordCommandStream(
+			CommandStreamRecording(
+				header = ReplayHeader.running(0L, "<network/>", 300.0),
+				requestedEndTime = 600.0,
+				trains = emptyList(),
+				commands = listOf(RecordedCommand.of(0L, commit, HighLevelCommand.CancelRoute("R1", emergency = true))),
+				outcome = ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap())
+			),
+			undrainedCycles = 0L,
+			refusedAtTranslation = emptySet()
+		)
+
+		assertThat(Triple(commit.observedTick, commit.snapshotTick, commit.emergencyPostedTick))
+			.isEqualTo(Triple(10L, 10L, 11L))
+		assertThat(recorder.snapshot().emergencyLatencyBreaches, name = "D - N = 2").isEqualTo(1L)
 	}
 
 	@Test

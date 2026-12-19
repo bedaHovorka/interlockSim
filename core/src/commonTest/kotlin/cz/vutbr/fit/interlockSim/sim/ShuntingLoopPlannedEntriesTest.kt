@@ -40,6 +40,9 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 	private companion object {
 		/** Past the latest possible entry: second 3300 + 600 s late + the spacing of the entry line. */
 		const val END_TIME: Long = 4500L
+
+		/** Long enough for the first planned train to enter, stand its dwell and leave. */
+		const val PENDING_END_TIME: Long = 1800L
 	}
 
 	/** One entered train as the loop recorded it, without the run-local train name. */
@@ -152,6 +155,50 @@ class ShuntingLoopPlannedEntriesTest : CommonKoinTestBase() {
 			}
 			assertThat(loop.plannedTrainNumberOf("Train #0"), name = "a name never queued").isNull()
 		}
+	}
+
+	/** One control-step reading of the first planned train: when, whether listed as stop-pending, its ready second. */
+	private data class PendingSample(
+		val second: Double,
+		val pending: Boolean,
+		val readySecond: Double?
+	)
+
+	/**
+	 * The planned-stop fact of the planning snapshot (#1678 chain ruling, 2026-12-15): a planned train is listed in
+	 * `plannedStopPendingTrains` from its queueing until its ready second, and then not. The synchronous rule
+	 * dispatcher moves the train; a sampler reads the published snapshot at every control step before it acts.
+	 */
+	@Test
+	fun aPlannedTrainIsListedAsStopPendingFromQueueingUntilItsReadySecondAndThenNot() {
+		val samples = mutableListOf<PendingSample>()
+		val plan = PlannedArrivals { PlannedEntries.of(PrahaPeakTimetable.trains.take(1), ArrivalDisturbance.None) }
+		runShuntingLoop(newContext(), PENDING_END_TIME, plannedArrivals = plan, beforeRun = { loop ->
+			val dispatcherStep = checkNotNull(loop.controlStepListener)
+			loop.controlStepListener =
+				ControlStepListener {
+					val snapshot = loop.latestDispatchLoopSnapshot()
+					val train =
+						snapshot.queuedTrains.firstOrNull()?.trainId
+							?: snapshot.snapshot.trainPerceptions
+								.firstOrNull()
+								?.trainId
+					if (train != null) {
+						val ready = loop.getApprovedTrains().firstOrNull { it.name == train }?.plannedReadySecond
+						val pending = train in snapshot.plannedStopPendingTrains
+						samples += PendingSample(snapshot.snapshot.simTime, pending, ready)
+					}
+					dispatcherStep.onControlStep()
+				}
+		})
+
+		val readySecond = checkNotNull(samples.lastOrNull { it.readySecond != null }?.readySecond) { "never stood" }
+		assertThat(samples.first().pending, name = "pending at queueing").isTrue()
+		assertThat(samples.filter { it.second < readySecond }.all { it.pending }, name = "pending before $readySecond")
+			.isTrue()
+		val after = samples.filter { it.second >= readySecond }
+		assertThat(after.isNotEmpty(), name = "a sample at or after the ready second").isTrue()
+		assertThat(after.none { it.pending }, name = "pending at or after $readySecond").isTrue()
 	}
 
 	@Test

@@ -43,6 +43,12 @@ internal class PlanningView(
 	/** Whether [train] waits in the admission queue. */
 	fun isQueued(train: String): Boolean = snapshot.queuedTrains.any { it.trainId == train }
 
+	/**
+	 * Whether [train] still awaits its planned departure ([DispatchLoopSnapshot.plannedStopPendingTrains], #1678 chain
+	 * ruling): its route chain ends at its first station-track route.
+	 */
+	fun awaitsPlannedDeparture(train: String): Boolean = train in snapshot.plannedStopPendingTrains
+
 	/** Whether the snapshot knows [train] at all. */
 	fun isKnown(train: String): Boolean = isActive(train) || isQueued(train)
 

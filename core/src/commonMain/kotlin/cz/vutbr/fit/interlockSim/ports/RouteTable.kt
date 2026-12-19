@@ -73,6 +73,15 @@ data class RouteTable internal constructor(
 
 	private val keysByAlias: Map<String, String> = keyAliases.entries.associate { (key, alias) -> alias to key }
 
+	private val entriesByStart: Map<String, List<RouteTableEntry>> =
+		routes.values.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }.groupBy { it.fromName }
+
+	/**
+	 * The elementary routes that start at [fromName], in table order (Issue #1639: the next routes of a multi-route
+	 * chain); empty when none does.
+	 */
+	fun entriesFrom(fromName: String): List<RouteTableEntry> = entriesByStart[fromName].orEmpty()
+
 	/** The route key of [alias], or `null` when [alias] is not an alias of this table (a full key included). */
 	fun keyOfAlias(alias: String): String? = keysByAlias[alias]
 

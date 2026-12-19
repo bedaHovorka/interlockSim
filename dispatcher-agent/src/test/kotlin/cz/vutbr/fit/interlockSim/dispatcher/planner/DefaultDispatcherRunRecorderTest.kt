@@ -510,6 +510,26 @@ class DefaultDispatcherRunRecorderTest {
 			.isEqualTo(0L)
 	}
 
+	/**
+	 * Issue #1639 (agent-architect ruling (b) on #1588): the two per-cycle figures the action cap is sized from — the
+	 * most LLM renewals of one cycle, and the cycles in which the cap refused a call while a renewal was emitted.
+	 * Present (a measured zero) for an LLM arm, absent for a rule-based one.
+	 */
+	@Test
+	fun `the per-cycle renewal figures take the cycle maximum and count capped cycles with a renewal`() {
+		val r = llmRecorder()
+		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 1.0, llmRenewals = 2, actionLimitRefused = true))
+		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 2.0, llmRenewals = 3))
+		r.onTick(TickRecord(TickOutcome.LLM_ACTIONS, simTime = 3.0, actionLimitRefused = true))
+		val ruleBased = recorder().apply { onTick(TickRecord(TickOutcome.RULE_FALLBACK, simTime = 5.0)) }
+
+		assertThat(r.snapshot().maxLlmRenewalsInOneCycle).isEqualTo(3L)
+		assertThat(r.snapshot().actionLimitCyclesWithRenewal).isEqualTo(1L)
+		assertThat(llmRecorder().snapshot().maxLlmRenewalsInOneCycle, "a measured zero").isEqualTo(0L)
+		assertThat(ruleBased.snapshot().maxLlmRenewalsInOneCycle, "no LLM cycles").isNull()
+		assertThat(ruleBased.snapshot().actionLimitCyclesWithRenewal, "no LLM cycles").isNull()
+	}
+
 	@Test
 	fun `snapshot has correct schemaVersion`() {
 		val snap = recorder().snapshot()

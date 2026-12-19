@@ -16,6 +16,10 @@ import kotlinx.atomicfu.locks.synchronized
  * The dispatcher cycle an emergency command comes from (command-model ADR part 1 §4): its id, the tick O it observed
  * and the tick N of the snapshot its tool or translator read. D − N > 1 counts as an R9 latency breach.
  *
+ * The id is the cycle's own (Issue #1484 convention): the inline pipeline's cycle id, or for a V2 tool post the id of
+ * the batch its cycle hands over, so the cycle counters group the emergency with its cycle. For a V2 tool post N is
+ * the cycle's tick, like O (ADR part 1 §4; Issue #1639 review): the tool runs inside the cycle that observed O.
+ *
  * @since Issue #1484 (Goal 9B SP5.11)
  */
 data class EmergencyCycle(

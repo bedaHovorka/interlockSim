@@ -1233,12 +1233,13 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
   - `ToolSurface { V1, V2 }` replaces `ALLOWED_NAMES`, and the check becomes `assertExactly(tools, version)`.
   - `BASELINE`, `REVISED` and `REVISED_STRUCTURAL` map to V1. A new SP11 variant maps to V2.
   - The run JSON records the surface version (#1476).
-  - **Built (#1588 PR 2), V2 under construction** (ruling of the agent-architect, 2026-12-08): `ToolSurface { V1, V2 }`
+  - **Built (#1588 PR 2; V2 completed by #1639)** (ruling of the agent-architect, 2026-12-08): `ToolSurface { V1, V2 }`
     is derived from the prompt variant (`PromptVariant.toolSurface`; the model profile stores the variant only,
-    #1587), and `ActuatorToolSurface.ALLOWED_NAMES` is `ToolSurface.V1`'s view. V2 holds the five tools built so
-    far: `approve_train` (the V1 tool), `set_route(train, target, via?)`, `cancel_route(route)`, `renew_route(route)`
-    and `no_op` (the V1 tool). Only `-Dinterlocksim.dispatcher.promptVariant=V2` selects the one V2 variant, the
-    minimum; no shipped profile does. The run JSON records `toolSurface` and `toolNames` (schema 45).
+    #1587), and `ActuatorToolSurface.ALLOWED_NAMES` is `ToolSurface.V1`'s view. V2 holds eight tools:
+    `approve_train` (the V1 tool), `set_route(train, target, via?)` (also multi-route chains), `reroute(train, target,
+    via?)`, `cancel_route(route, emergency?)`, `renew_route(route)`, `hold_train(train, for_train, clear_of)`,
+    `release_hold(train)` and `no_op(reason?)`. `-Dinterlocksim.dispatcher.promptVariant=V2` or the ThinkingCap
+    profile (#1639) selects the one V2 variant. The run JSON records `toolSurface` and `toolNames` (schema 45).
     The hand-off carries `HighLevelCommand` (`RoutedDecision.command`; a V1 decision keeps its decision view); a V2
     tool emits through `SinkHolder.tryEmitCommand`, which shares the per-cycle cap: a `renew_route` counts against
     `maxActionsPerTick`. Each V2 call gets one outcome line (`AppliedOutcome.CommandOutcome`), headed by the call
@@ -1307,6 +1308,28 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
     - *Hold tools on the wired LLM arm:* `hold_train` then `release_hold`, a hold that ends by itself when
       `for_train` has cleared `clear_of`, and a hold never released that ends the run `DISPATCHER_IDLE` by the
       hold clock (`V2ToolsWiredRunCiTest`).
+  - **Built (#1639 row (b)): V2 complete.** `ToolSurface.V2` holds the ADR's eight tools; the surface check expects
+    exactly them, and V1 stays byte-equal and the default.
+    - *`cancel_route(route, emergency?)`:* with `emergency` the V2 tool posts an `EmergencyCancel` (author `LLM`,
+      the cycle of its snapshot) to the arm's emergency queue (`EmergencyPoster`, through the MANUAL author table)
+      as soon as it runs, outside the cycle batch and the per-cycle cap; a cycle that times out later does not
+      withdraw it (`EmergencyPostedBeforeTimeoutCommitsTest`, pin 10). The pre-check refuses only an unknown id; on
+      an entered route the result reads "signal at STOP; route kept: train inside, release needs nouzové rušení
+      závěru". The production LLM arm publishes its `ArmCommandExecution`, so the tools and the planner reach the
+      queue the applier drains.
+    - *`no_op(reason?)`:* the V2 text (`V2NoOpTool`), `reason` at most eight words (a longer one is cut, never
+      refused); the V1 `no_op` keeps its schema byte for byte.
+    - *Multi-route `set_route`:* a target no single route reaches is planned over the route-table chain (at most
+      four routes, `MAX_CHAIN_ROUTES`), one `SetRoute` child per route in travel order, each after the first
+      linked to the route before it (`LowLevelCommand.SetRoute.afterSetRouteOf`). `via` names the first route by
+      its key alias; several first routes are refused `AMBIGUOUS_TARGET` with their aliases, and one first route
+      with several ways on after it is refused `AMBIGUOUS_TARGET` naming the signal where it ends. At the drain
+      the children commit in travel order; at the first refused child the later ones are `NotCarried`, the earlier
+      granted routes are kept, and the one outcome line names the route refused and the signal where the train
+      stands (`MultiRouteSetRouteChainTest`, `ChainParentOutcomeTest`).
+    - *Profiles:* the provisional ThinkingCap profile runs `V2`; the default profile stays V1 through Order 9.
+    - *Run JSON (schema 46):* `maxLlmRenewalsInOneCycle` and `actionLimitCyclesWithRenewal`, the
+      per-cycle figures the action cap is sized from at the acceptance test (ruling (b)).
 - **Frozen variants keep the 4 old tools: accepted.** They keep their schema text byte for byte, and their
   behaviour too (§2.7). (one amendment: §2.7, #1461)
 

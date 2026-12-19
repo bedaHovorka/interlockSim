@@ -16,6 +16,9 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
+import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.agents.V2SystemPrompt
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelFactory
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
@@ -109,6 +112,10 @@ class ModelProfileRequestBodyTest {
 		assertThat(options.getValue("temperature").jsonPrimitive.double).isEqualTo(1.0)
 		assertThat(options.getValue("num_ctx").jsonPrimitive.long).isEqualTo(16_384L)
 		assertThat(body["think"]?.jsonPrimitive?.boolean).isNotNull().isEqualTo(true)
+		// Issue #1639: the variant Order 10 runs; its system prompt is the V2 one.
+		assertThat(profile.promptVariant).isEqualTo(PromptVariant.V2)
+		assertThat(KoogAgentFactory.buildSystemPrompt(profile.maxActionsPerTick, profile.promptVariant, 2))
+			.isEqualTo(V2SystemPrompt.build(profile.maxActionsPerTick, 2))
 	}
 
 	@Test

@@ -37,7 +37,7 @@ import org.junit.jupiter.api.Test
 class HoldAndRerouteToolsTest : DispatcherKoinTestBase() {
 	private val emitted = mutableListOf<HighLevelCommand>()
 	private val holder = SinkHolder(maxActionsPerTick = 1).also { it.commandSink = { command -> emitted.add(command) } }
-	private val inputs = V2ToolInputs(RouteTable.EMPTY) { DispatchLoopSnapshot.EMPTY }
+	private val inputs = V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY })
 
 	private fun call(
 		tool: DomainTool,

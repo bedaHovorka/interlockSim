@@ -64,6 +64,9 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
  * @property snapshot The perception snapshot captured on the sim thread in the same tick as the
  *   lists above (Issue #1354), so a reader never pairs a queue with another tick's snapshot;
  *   [SimulationSnapshot.EMPTY] when nothing has been captured.
+ * @property plannedStopPendingTrains The trains, queued or approved, that still await their planned departure
+ *   (`Train.awaitsPlannedDeparture`), sorted (#1678 chain ruling, 2026-12-15). A V2 `set_route` chain of such a
+ *   train ends at its first station-track route. Empty without a planned timetable.
  *
  * @see DispatchLoopSensorPort
  * @since Issue #563 (SP4.1 — Goal 10 reactive-train agent)
@@ -73,7 +76,8 @@ data class DispatchLoopSnapshot(
 	val innerBlockInputs: List<BlockInputObservation>,
 	val outerBlockInputs: List<BlockInputObservation>,
 	val tick: Long = 0L,
-	val snapshot: SimulationSnapshot = SimulationSnapshot.EMPTY
+	val snapshot: SimulationSnapshot = SimulationSnapshot.EMPTY,
+	val plannedStopPendingTrains: List<String> = emptyList()
 ) {
 	companion object {
 		/**
@@ -92,7 +96,7 @@ data class DispatchLoopSnapshot(
 
 /**
  * The single mirroring point from the sim thread's [ShuntingLoop.TickObservation] to the
- * reader-facing [DispatchLoopSnapshot]: the five fields pair 1:1, by reference, so a reader
+ * reader-facing [DispatchLoopSnapshot]: the six fields pair 1:1, by reference, so a reader
  * cannot inherit a stale value from an omitted field. A field added to one record type must be
  * mirrored here exactly once — never re-derived at a conversion call site, where the data-class
  * defaults ([tick] 0, [snapshot] EMPTY) would silently absorb the omission (Issue #1354).
@@ -103,5 +107,6 @@ fun ShuntingLoop.TickObservation.toDispatchLoopSnapshot(): DispatchLoopSnapshot 
 		innerBlockInputs = innerBlockInputs,
 		outerBlockInputs = outerBlockInputs,
 		tick = tick,
-		snapshot = snapshot
+		snapshot = snapshot,
+		plannedStopPendingTrains = plannedStopPendingTrains
 	)

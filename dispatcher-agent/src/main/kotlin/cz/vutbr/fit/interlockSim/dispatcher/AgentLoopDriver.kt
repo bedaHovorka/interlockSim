@@ -472,6 +472,8 @@ class AgentLoopDriver(
 		// Issue #1477: forget the previous cycle's outcome, so a cycle that reports none is never
 		// credited to the author of the cycle before. The listener fires synchronously inside plan().
 		lastTickOutcome = null
+		// Issue #1639 review: an emergency a tool posts during plan() carries this cycle's O and id.
+		cycleHandOff?.beginCycle(record.tick)
 		val decisions = planHandingOverOnFailure(observation, record.tick)
 		logger.debug { "AgentLoopDriver: decided ${decisions.size} decision(s)" }
 

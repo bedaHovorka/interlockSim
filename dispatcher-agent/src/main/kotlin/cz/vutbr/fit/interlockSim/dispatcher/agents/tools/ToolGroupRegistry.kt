@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.ReleaseHoldTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.RenewRouteTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.RerouteTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.SetRouteTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2NoOpTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
@@ -87,7 +88,7 @@ class ToolGroupRegistry {
 	/**
 	 * The eight tools of [cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface.V2] (Issues #1588, #1639):
 	 * `approve_train` (the V1 tool, unchanged), `set_route`, `reroute`, `cancel_route` by route id, `renew_route`,
-	 * `hold_train`, `release_hold` and `no_op` (the V1 tool; its V2 `reason?` text comes with #1639 row (b)).
+	 * `hold_train`, `release_hold` and `no_op` with its V2 text ([V2NoOpTool], `reason?` of at most eight words).
 	 */
 	fun assembleV2Tools(
 		inputs: V2ToolInputs,
@@ -103,6 +104,6 @@ class ToolGroupRegistry {
 			RenewRouteTool(sinkHolder, inputs),
 			HoldTrainTool(sinkHolder, inputs),
 			ReleaseHoldTool(sinkHolder, inputs),
-			NoOpTool(sinkHolder)
+			V2NoOpTool(sinkHolder)
 		)
 }

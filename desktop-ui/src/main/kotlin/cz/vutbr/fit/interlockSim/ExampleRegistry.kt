@@ -42,7 +42,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
-import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
@@ -981,7 +980,9 @@ class ExampleRegistry {
 				LlmCircuitBreaker(
 					failureThreshold = profile.circuitBreakerFailureThreshold,
 					cooldownSeconds = profile.circuitBreakerCooldownSeconds
-				)
+				),
+			// Issue #1639: the emergency queue of the applier built later; a V2 emergency cancel posts there.
+			emergencyQueueSource = { armEmergencyQueue(context) }
 		)
 	}
 
@@ -1124,7 +1125,7 @@ class ExampleRegistry {
 		val routeTable = armRouteTableOf(context, offThreadArm)
 		val routed = if (offThreadArm) routedPipelineOf(context, loop, routeTable) else null
 		// Issue #1588: the V2 tools pre-check on the same table and the same published snapshot as the routing thread.
-		if (routed != null) context.scope.publish(V2ToolInputs(routeTable, loop::latestDispatchLoopSnapshot))
+		if (routed != null) context.scope.publish(v2ToolInputsOf(context, loop, routeTable))
 		// Issue #1588: a mis-wired LLM arm (V2 without these inputs or without a routing hand-off) fails the run start
 		// here, not lazily as silent cycles on the agent's first build.
 		if (plannerTickSource != null) context.scope.get<KoogAgentFactory>().checkWiring()
@@ -1372,7 +1373,7 @@ class ExampleRegistry {
 			// Issue #1483 (ADR part 2 §2.5): the hold port, which the loop evaluates at every control step, and the
 			// executor with the switch reading it refuses a produced SetSwitch on (#1480), from one factory (#1582).
 			// Issue #1580: the hold clock only where the step is not wrapped in the idle-work step.
-			commandExecution = agentArmCommandExecution(context, loop, actuatorPort, routeTable, idleWatchdogStepArmed),
+			commandExecution = publishedAgentArmCommandExecution(context, loop, actuatorPort, routeTable, idleWatchdogStepArmed),
 			onDecisionApplied = decisionListener,
 			modeState = context.scope.getOrNull<DispatcherModeState>(),
 			semiAutoApprover = semiAutoGateway?.let { gw -> gw::approve },

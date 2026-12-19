@@ -56,8 +56,19 @@ internal class ParentOutcomeTally {
 		when {
 			// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
 			report.gateOpen == false -> Unit
-			denial == null -> changedBy(commit.command, commit.result)?.let(report.stillChanged::add)
-			report.denial == null -> report.denial = denial
+			denial == null -> {
+				report.carried++
+				report.noteChanged(commit.command, commit.result)
+				(commit.command as? LowLevelCommand.SetRoute)?.let { report.standsAt = it.toName }
+			}
+			report.denial == null -> {
+				report.denial = denial
+				val route = commit.command as? LowLevelCommand.SetRoute
+				report.firstRefusedTo = route?.toName
+				// Issue #1639 review: a chain refused at its first route, with nothing carried out before it, stops
+				// the train at that route's start signal; the line names the route and the signal, as for a later one.
+				if (route != null && route.afterSetRouteOf == null && report.carried == 0) report.standsAt = route.fromName
+			}
 		}
 		if (report.seen < report.parts) return null
 		open.remove(parent)
@@ -105,11 +116,52 @@ internal class ParentReport(
 	/** The parts noted so far. */
 	var seen: Int = 0
 
+	/** The parts carried out so far (Issue #1639: a chain refused at its head with none before it). */
+	var carried: Int = 0
+
 	/** The first refusal in drain order, or `null` while every part noted was carried out. */
 	var denial: Denial? = null
 
-	/** What the carried-out parts changed, in drain order, from their success stamps. */
-	val stillChanged: MutableList<String> = mutableListOf()
+	/** What the carried-out parts changed, in drain order; `null` holds the place of the routes set ([routesSet]). */
+	private val changed: MutableList<String?> = mutableListOf()
+
+	/** The granted `SetRoute` parts, in drain order, with what each changed (Issue #1639). */
+	private val routesSet: MutableList<Pair<LowLevelCommand.SetRoute, String>> = mutableListOf()
+
+	/**
+	 * What the carried-out parts changed, in drain order, from their success stamps. The routes a chain set are one
+	 * entry where the first of them stands (Issue #1639 review): one route names itself, several name their count,
+	 * the first signal and the last target, so the line of a long chain stays readable and within its token cap.
+	 */
+	val stillChanged: List<String>
+		get() = changed.map { it ?: routesSetText() }
+
+	/** Notes what the carried-out [command] changed, read from its success stamp [result] ([changedBy]). */
+	fun noteChanged(
+		command: LowLevelCommand,
+		result: CommitResult
+	) {
+		val text = changedBy(command, result) ?: return
+		if (command !is LowLevelCommand.SetRoute) {
+			changed += text
+			return
+		}
+		if (routesSet.isEmpty()) changed += null
+		routesSet += command to text
+	}
+
+	private fun routesSetText(): String =
+		routesSet.singleOrNull()?.second
+			?: "${routesSet.size} routes set, ${routesSet.first().first.fromName} -> ${routesSet.last().first.toName}"
+
+	/**
+	 * Where the train of a broken chain stands (Issue #1639): the target of the last route a part set, or the start
+	 * signal of a chain refused at its first route with no part carried out before it; `null` otherwise.
+	 */
+	var standsAt: String? = null
+
+	/** The target of the first refused route part (Issue #1639: the route where a chain broke), or `null`. */
+	var firstRefusedTo: String? = null
 
 	/** Whether the gate dropped the parent: nothing of it is reported. */
 	val gateDropped: Boolean get() = gateOpen == false

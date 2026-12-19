@@ -81,7 +81,8 @@ object CommandCodec {
 					command.toName,
 					command.routeKey,
 					command.countsBlockTransition.toString(),
-					command.afterReleaseOf
+					command.afterReleaseOf,
+					command.afterSetRouteOf
 				) + encode(command.precondition)
 			is LowLevelCommand.ReleaseRoute -> listOf("ReleaseRoute", command.routeId)
 			is LowLevelCommand.ReleaseTrainRoutes -> listOf("ReleaseTrainRoutes", command.train)
@@ -142,6 +143,7 @@ object CommandCodec {
 		val routeKey = t.optional()
 		val counts = t.text().toBooleanStrict()
 		val afterReleaseOf = t.optional()
+		val afterSetRouteOf = t.optional()
 		return LowLevelCommand.SetRoute(
 			train = train,
 			fromName = from,
@@ -151,7 +153,8 @@ object CommandCodec {
 			countsBlockTransition = counts,
 			afterReleaseOf = afterReleaseOf,
 			author = author,
-			parentSeq = parentSeq
+			parentSeq = parentSeq,
+			afterSetRouteOf = afterSetRouteOf
 		)
 	}
 

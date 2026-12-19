@@ -132,8 +132,25 @@ class CommandCodecTest {
 
 		val tokens = CommandCodec.encode(replacement)
 
-		assertThat(tokens).isEqualTo(listOf("SetRoute", "Train_1", "S1", "S3", "S1-S3", "false", "R7", null))
+		assertThat(tokens).isEqualTo(listOf("SetRoute", "Train_1", "S1", "S3", "S1-S3", "false", "R7", null, null))
 		assertThat(CommandCodec.decodeLowLevel(tokens, ActionAuthor.LLM, 0L)).isEqualTo(replacement)
+	}
+
+	@Test
+	fun `a later route of a multi-route chain keeps its link to the route before it`() {
+		val child =
+			LowLevelCommand.SetRoute(
+				"Train_1",
+				"S3",
+				"B",
+				"S3-B",
+				precondition = null,
+				author = ActionAuthor.LLM,
+				parentSeq = 0L,
+				afterSetRouteOf = "S1-S3"
+			)
+
+		assertThat(CommandCodec.decodeLowLevel(CommandCodec.encode(child), ActionAuthor.LLM, 0L)).isEqualTo(child)
 	}
 
 	@Test

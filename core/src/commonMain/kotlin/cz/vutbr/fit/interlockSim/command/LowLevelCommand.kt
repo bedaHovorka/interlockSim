@@ -40,6 +40,11 @@ sealed interface LowLevelCommand {
 	 * ([LowLevelDrain], command-model ADR part 2 §2.3, the reroute row). After a deferral the kernel grants the
 	 * replacement only if all its sections are free ([cz.vutbr.fit.interlockSim.ports.RouteRecheck.replacesRouteId],
 	 * Issue #1639). Only the translation of a `reroute` sets it; `null` otherwise.
+	 *
+	 * [afterSetRouteOf] is the chain link of a multi-route `set_route` (Issue #1639; traffic-simulation-expert ruling
+	 * 2026-12-12): the route key of the route before this one in the same chain, set by the command right before it
+	 * at the same drain. Unless that route was granted, this one is not carried out ([LowLevelDrain]): a later route
+	 * is never set without the route before it. `null` for the first route of a chain and every other command.
 	 */
 	data class SetRoute(
 		val train: String,
@@ -50,7 +55,8 @@ sealed interface LowLevelCommand {
 		val countsBlockTransition: Boolean = false,
 		val afterReleaseOf: String? = null,
 		override val author: ActionAuthor?,
-		override val parentSeq: Long
+		override val parentSeq: Long,
+		val afterSetRouteOf: String? = null
 	) : LowLevelCommand
 
 	/** Release the route [routeId] and its chain, worked out at commit (ADR part 2 §2.4). */

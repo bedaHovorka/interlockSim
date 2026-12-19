@@ -57,12 +57,16 @@ object CommandOutcomeText {
 		when (command) {
 			is HighLevelCommand.SetRoute -> call("set_route", command.train, command.target, command.via?.let { "via $it" })
 			is HighLevelCommand.Reroute -> call("reroute", command.train, command.target, command.via?.let { "via $it" })
-			is HighLevelCommand.CancelRoute -> call("cancel_route", command.routeId)
+			is HighLevelCommand.CancelRoute ->
+				call("cancel_route", command.routeId, EMERGENCY_ARG.takeIf { command.emergency })
 			is HighLevelCommand.RenewRoute -> call("renew_route", command.routeId)
 			is HighLevelCommand.HoldTrain -> call("hold_train", command.train, command.forTrain, command.clearOf)
 			is HighLevelCommand.ReleaseHold -> call("release_hold", command.train)
 			else -> null
 		}
+
+	/** How a call header shows `emergency = true` of `cancel_route` (KTL B2). */
+	private const val EMERGENCY_ARG = "emergency"
 
 	private fun call(
 		tool: String,
@@ -113,21 +117,51 @@ object CommandOutcomeText {
 		val header = outcome.call?.let { PromptTokenEstimate.of(it) + 1 } ?: 0
 		val parts = outcome.stillChanged
 		val denial = outcome.denial
+		val brokenChain = outcome.firstRefusedTo?.let { refusedTo -> outcome.standsAt?.let { refusedTo to it } }
+		if (denial != null && brokenChain != null) {
+			// Issue #1639: a chain that broke names the route refused and where the train stops; the kernel's detail
+			// would not fit the refused-line cap with long names (ADR part 2 §2.3), so the code and class stand alone.
+			// What the earlier parts still changed follows (review of row b): the prompt says a refused call changed
+			// nothing unless its line says "still changed".
+			val broken = { cap: Int -> brokenChain(denial, brokenChain.first, brokenChain.second, cap) }
+			return if (parts.isEmpty()) {
+				"${broken(MAX_REFUSAL_TOKENS - 1)}."
+			} else {
+				refusedParent(broken, parts, MAX_REFUSED_LINE_TOKENS - header)
+			}
+		}
 		return when {
 			denial == null ->
 				if (parts.isEmpty()) "applied." else fitted("applied — ", parts, MAX_GRANTED_LINE_TOKENS - header)
 			parts.isEmpty() -> refusal(denial)
-			else -> refusedParent(denial, parts, MAX_REFUSED_LINE_TOKENS - header)
+			else -> refusedParent({ refusal(denial, it) }, parts, MAX_REFUSED_LINE_TOKENS - header)
 		}
 	}
 
 	/**
-	 * A refused parent whose carried-out [parts] changed something, within [budget] tokens: what changed comes
+	 * The body of a broken chain within [cap] tokens: the route refused ([refusedTo]) and the signal the train stops
+	 * at ([standsAt]); over the cap both names are cut as echoed arguments are ([echo]), then the end.
+	 */
+	private fun brokenChain(
+		denial: Denial,
+		refusedTo: String,
+		standsAt: String,
+		cap: Int
+	): String {
+		val text = { to: String, at: String -> "${head(denial)} — to $to not set, stops at $at" }
+		val whole = text(refusedTo, standsAt)
+		if (PromptTokenEstimate.of(whole) <= cap) return whole
+		val echoed = text(echo(refusedTo), echo(standsAt))
+		return if (PromptTokenEstimate.of(echoed) <= cap) echoed else cut(echoed, cap - 1)
+	}
+
+	/**
+	 * A refused parent whose carried-out [parts] changed something, within [budget] tokens: what changed is sized
 	 * first, cut to at least [MIN_CHANGED_TOKENS] (the released route must stay visible, its signal shows STOP),
-	 * and the refusal takes the rest, at most [MAX_REFUSAL_TOKENS].
+	 * and the [refusal] body, given its cap, takes the rest, at most [MAX_REFUSAL_TOKENS].
 	 */
 	private fun refusedParent(
-		denial: Denial,
+		refusal: (cap: Int) -> String,
 		parts: List<String>,
 		budget: Int
 	): String {
@@ -135,7 +169,7 @@ object CommandOutcomeText {
 		val partsRoom = maxOf(MIN_CHANGED_TOKENS, budget - MAX_REFUSAL_TOKENS - PromptTokenEstimate.of("$label."))
 		val changed = closed(fitted("", parts, partsRoom).removeSuffix("."))
 		val refusalRoom = budget - PromptTokenEstimate.of("$label$changed")
-		return "${refusal(denial, minOf(MAX_REFUSAL_TOKENS, refusalRoom))}$label$changed"
+		return "${refusal(minOf(MAX_REFUSAL_TOKENS, refusalRoom))}$label$changed"
 	}
 
 	/** [text] with its closing `.`, unless a cut already ends it with `…`. */
@@ -178,7 +212,7 @@ object CommandOutcomeText {
 		denial: Denial,
 		cap: Int
 	): String {
-		val head = "REFUSED (${denial.code.name}, ${denial.denialClass.name})"
+		val head = head(denial)
 		if (denial is Denial.Stale) return "$head — planned on an older state of the station; plan it again."
 		var alternatives = denial.alternatives.take(MAX_ALTERNATIVES)
 		var detail = detailOf(denial)
@@ -203,6 +237,8 @@ object CommandOutcomeText {
 	 */
 	private fun detailOf(denial: Denial): String =
 		if (denial is Denial.PreconditionChanged) PreconditionChangedText.tailOf(denial.detail) else denial.detail
+
+	private fun head(denial: Denial): String = "REFUSED (${denial.code.name}, ${denial.denialClass.name})"
 
 	private fun body(
 		head: String,
