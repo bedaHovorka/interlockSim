@@ -22,9 +22,19 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.dispatcher.EmergencyPoster
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.CancelRouteByIdTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.EMERGENCY_ENTERED
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2NoOpTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteReading
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -250,6 +260,103 @@ class EmergencyPostedBeforeTimeoutCommitsTest {
 
 		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_WITH_EMERGENCY)
 		assertThat((refused.single().result as CommitResult.Refused).denial.code).isEqualTo(DenialCode.DROPPED_INVALID)
+	}
+
+	@Test
+	fun `pin 10 - cancel_route with emergency from the V2 tool posts at once and commits after its cycle timed out`() {
+		// Issue #1639: the real tool is the producer now; the snapshot shows R1, entered by its train.
+		val snapshot =
+			DispatchLoopSnapshot.EMPTY.copy(
+				tick = published,
+				snapshot =
+					SimulationSnapshot.EMPTY.copy(
+						routes = listOf(RouteReading("R1", "Train #2", "S1", "S2", listOf("s1"), entered = true))
+					)
+			)
+		val tool = CancelRouteByIdTool(SinkHolder(), V2ToolInputs(RouteTable.EMPTY, { snapshot }) { poster })
+		var result: ToolResult? = null
+		val planAdapter = planWith(agent { result = tool.execute(mapOf("route" to "R1", "emergency" to true)) })
+
+		plan(planAdapter)
+
+		assertThat(result).isEqualTo(ToolResult.Success(EMERGENCY_ENTERED))
+		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.TIMEOUT_WITH_EMERGENCY)
+		published = 8L
+		val commit =
+			LowLevelDrain(
+				LowLevelCommandQueue(),
+				{ _, _, _ -> CommitResult.Done },
+				emergency = EmergencyChannel(queue) { _, _ -> CommitResult.Done }
+			).drainAt(8L).single()
+		assertThat(commit.command).isEqualTo(llmCancel)
+		// The figures of #1484: P = 7, D = 8 (D - P <= 1), N = 7 (D - N = 1).
+		assertThat(commit.emergencyPostedTick).isEqualTo(7L)
+		assertThat(commit.snapshotTick).isEqualTo(7L)
+		assertThat(commit.drainTick - commit.snapshotTick).isLessThanOrEqualTo(1L)
+	}
+
+	@Test
+	fun `pin 11 - a cycle whose only call is an emergency cancel is LLM_ACTIONS with a history line`() {
+		// KTL B2: the success path counted such a cycle as silent, and the history showed no call of it.
+		val snapshot =
+			DispatchLoopSnapshot.EMPTY.copy(
+				tick = published,
+				snapshot =
+					SimulationSnapshot.EMPTY.copy(
+						routes = listOf(RouteReading("R1", "Train #2", "S1", "S2", listOf("s1"), entered = false))
+					)
+			)
+		val sinkHolder = SinkHolder()
+		val history = CycleHistory(capacity = 3)
+		val tool = CancelRouteByIdTool(sinkHolder, V2ToolInputs(RouteTable.EMPTY, { snapshot }) { poster })
+		val planAdapter =
+			adapter(
+				agent(timesOut = false) { tool.execute(mapOf("route" to "R1", "emergency" to true)) },
+				Duration.ofSeconds(5),
+				sinkHolder = sinkHolder,
+				cycleHistory = history,
+				circuitBreaker = circuitBreaker,
+				emergencyQueue = queue
+			)
+		planAdapter.addTickListener { ticks += it }
+
+		plan(planAdapter)
+
+		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.LLM_ACTIONS)
+		assertThat(history.snapshot().single().calls).containsExactly("cancel_route(R1, emergency)")
+	}
+
+	@Test
+	fun `pin 12 - a cycle with an emergency cancel and a no_op is LLM_ACTIONS`() {
+		// Review of #1639 row b: the no_op made the cycle silent although its emergency post acted.
+		val snapshot =
+			DispatchLoopSnapshot.EMPTY.copy(
+				tick = published,
+				snapshot =
+					SimulationSnapshot.EMPTY.copy(
+						routes = listOf(RouteReading("R1", "Train #2", "S1", "S2", listOf("s1"), entered = false))
+					)
+			)
+		val sinkHolder = SinkHolder()
+		val cancel = CancelRouteByIdTool(sinkHolder, V2ToolInputs(RouteTable.EMPTY, { snapshot }) { poster })
+		val noOp = V2NoOpTool(sinkHolder)
+		val planAdapter =
+			adapter(
+				agent(timesOut = false) {
+					cancel.execute(mapOf("route" to "R1", "emergency" to true))
+					noOp.execute(mapOf("reason" to "nothing else to do"))
+				},
+				Duration.ofSeconds(5),
+				sinkHolder = sinkHolder,
+				cycleHistory = CycleHistory(capacity = 3),
+				circuitBreaker = circuitBreaker,
+				emergencyQueue = queue
+			)
+		planAdapter.addTickListener { ticks += it }
+
+		plan(planAdapter)
+
+		assertThat(ticks.map { it.outcome }).containsExactly(TickOutcome.LLM_ACTIONS)
 	}
 
 	private companion object {

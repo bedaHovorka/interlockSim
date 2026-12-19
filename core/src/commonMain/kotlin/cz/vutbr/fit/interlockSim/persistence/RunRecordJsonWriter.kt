@@ -151,7 +151,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 45
+	const val SCHEMA_VERSION: Int = 46
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -453,6 +453,8 @@ object RunRecordJsonWriter {
 			putAbsent("ollamaReplyStats")
 			// Schema 45 (Issue #1588): a run without an LLM was given no tool surface.
 			putAbsent("toolSurface", "toolNames")
+			// Schema 46 (Issue #1639): a run without an LLM has no LLM cycles to count renewals in.
+			putAbsent("maxLlmRenewalsInOneCycle", "actionLimitCyclesWithRenewal")
 			putJsonObject("commandSource") {
 				put("kind", if (arm(run.record) == ARM_RULE_BASED) SOURCE_RULE_BASED else SOURCE_NONE)
 				put("name", "")
@@ -532,6 +534,7 @@ object RunRecordJsonWriter {
 			put("example", run.example)
 			putAbsent("processWallSeconds", "modelProfile", "generationCutCycles", "ollamaReplyStats")
 			putAbsent("toolSurface", "toolNames")
+			putAbsent("maxLlmRenewalsInOneCycle", "actionLimitCyclesWithRenewal")
 			putJsonObject("commandSource") {
 				put("kind", if (arm == ARM_RULE_BASED) SOURCE_RULE_BASED else SOURCE_NONE)
 				put("name", "")
