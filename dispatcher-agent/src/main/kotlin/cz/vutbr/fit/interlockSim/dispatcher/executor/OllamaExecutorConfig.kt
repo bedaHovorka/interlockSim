@@ -208,13 +208,16 @@ data class OllamaExecutorConfig(
 		 * @param fileProperties Committed-resource lookup for the default profile id, defaulting
 		 *   to [DispatcherDefaultsResource.shipped]. Injectable so tests can pin the file tier
 		 *   without depending on the real classpath resource's contents.
+		 * @param profiles The model profiles the default profile id names one of, defaulting to the shipped ones.
+		 *   Injectable so tests can pin a profile whose values differ from the shipped default's.
 		 * @throws IllegalStateException when [fileProperties] names no default profile, or an unknown one
 		 */
 		fun default(
 			env: Map<String, String> = System.getenv(),
-			fileProperties: (String) -> String? = { key -> DispatcherDefaultsResource.shipped.lookup(key) }
+			fileProperties: (String) -> String? = { key -> DispatcherDefaultsResource.shipped.lookup(key) },
+			profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped
 		): OllamaExecutorConfig {
-			val profile = DispatcherModelProfiles.shipped.defaultProfile(fileProperties)
+			val profile = profiles.defaultProfile(fileProperties)
 			return OllamaExecutorConfig(
 				ollamaEndpoint = endpoint(env),
 				modelName = profile.tag,
@@ -222,7 +225,8 @@ data class OllamaExecutorConfig(
 				inferenceTimeout = Duration.ofSeconds(profile.inferenceTimeoutSeconds),
 				maxAgentIterations = profile.maxAgentIterations,
 				contextWindowTokens = profile.numCtx,
-				think = profile.think
+				think = profile.think,
+				toolMode = profile.toolMode
 			)
 		}
 

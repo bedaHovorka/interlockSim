@@ -20,12 +20,14 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
+import java.io.ByteArrayInputStream
 import java.time.Duration
 
 /**
@@ -287,6 +289,26 @@ class OllamaExecutorConfigTest {
 
 		assertThat(config.modelName).isEqualTo("thinkingcap-qwen-dispatcher:latest")
 		assertThat(config.temperature, name = "the profile's, a file temperature is not read").isEqualTo(1.0f)
+	}
+
+	@Test
+	@DisplayName("#1633: default() takes the tool mode of the default profile the committed file names")
+	fun defaultTakesTheDefaultProfilesToolMode() {
+		val profiles =
+			DispatcherModelProfiles.load(
+				ByteArrayInputStream(
+					"native.tag=acme-native:1b\nnative.toolMode=${ToolMode.NATIVE_TOOL_RESULTS.name}\n".toByteArray()
+				)
+			)
+
+		val config =
+			OllamaExecutorConfig.default(
+				fileProperties = { if (it == DispatcherModelProfiles.PROP_DEFAULT_PROFILE) "native" else null },
+				profiles = profiles
+			)
+
+		assertThat(config.modelName).isEqualTo("acme-native:1b")
+		assertThat(config.toolMode).isEqualTo(ToolMode.NATIVE_TOOL_RESULTS)
 	}
 
 	@Test
