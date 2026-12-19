@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
@@ -365,6 +366,91 @@ class SweepProfileAndSeedAxesTest {
 	}
 
 	@Test
+	fun `an aborted run shares its cell row with its successful sibling and counts in its Runs`() {
+		val grid =
+			SweepGrid(
+				endTimeSeconds = 60,
+				repeat = 2,
+				perRunTimeoutSeconds = 30,
+				axes = SweepAxes(profile = listOf(QWEN), trafficSeed = listOf(3L))
+			)
+		val cell = grid.axes.cells().single()
+		var launches = 0
+		val firstCompletesSecondTimesOut =
+			SweepProcessRunner { request ->
+				launches++
+				if (launches > 1) return@SweepProcessRunner SweepProcessResult(exitCode = null, timedOut = true)
+				// What a real child of this cell records: its profile, its tool surface and its traffic seed.
+				val runId = request.systemProperties.getValue(DispatcherRunConfig.PROP_RUN_ID)
+				DefaultRunSnapshotStore(outputRoot).write(
+					abortedSnapshot(runId, DispatcherArm.LLM_TOOL_CALLING, cell.runParameters(), RunEndCause.NATURAL_COMPLETION)
+						.copy(
+							example = ExampleNames.SHUNTING_LOOP_AI,
+							modelProfile =
+								ModelProfileRecord(
+									tag = cell.runParameters().model,
+									modelfileSha256 = "hash",
+									numPredict = 512,
+									profileId = QWEN,
+									profileOverrides = emptyList()
+								),
+							toolSurface = PromptVariant.REVISED.toolSurface.name,
+							toolNames = PromptVariant.REVISED.toolSurface.toolNames,
+							trafficSeed = 3L
+						)
+				)
+				SweepProcessResult(exitCode = 0, timedOut = false)
+			}
+
+		driver(firstCompletesSecondTimesOut).run(grid, outputRoot, mainClass)
+
+		val rows =
+			Files
+				.readString(outputRoot.resolve("report.md"))
+				.substringAfter("### Railway Outcomes")
+				.substringBefore("### Performance")
+				.lines()
+				.filter { it.startsWith("| ${DispatcherArm.LLM_TOOL_CALLING} ") }
+		assertThat(rows).hasSize(1)
+		assertThat(rows.single().split("|").map { it.trim() }[RUNS_COLUMN]).isEqualTo("2")
+	}
+
+	@Test
+	fun `an aborted run carries the identity a real child of its cell records`() {
+		val failing = SweepProcessRunner { SweepProcessResult(exitCode = null, timedOut = true) }
+		driver(failing).run(
+			grid(SweepAxes(example = listOf(ExampleNames.SHUNTING_LOOP_AI, ExampleNames.SHUNTING_LOOP), profile = listOf(QWEN))),
+			outputRoot,
+			mainClass
+		)
+
+		val byArm = DefaultRunSnapshotStore(outputRoot).readAll(outputRoot).associateBy { it.arm }
+		val llm = byArm.getValue(DispatcherArm.LLM_TOOL_CALLING)
+		assertThat(llm.modelProfile?.profileId).isEqualTo(QWEN)
+		assertThat(llm.modelProfile?.profileOverrides).isEqualTo(emptyList())
+		assertThat(llm.modelProfile?.profileMatch).isNull()
+		assertThat(llm.toolNames).isEqualTo(PromptVariant.REVISED.toolSurface.toolNames)
+		assertThat(llm.trafficSeed).isEqualTo(0L)
+		val rule = byArm.getValue(DispatcherArm.RULE_BASED)
+		assertThat(rule.modelProfile).isNull()
+		assertThat(rule.toolNames).isNull()
+		assertThat(rule.trafficSeed).isEqualTo(0L)
+	}
+
+	@Test
+	fun `an aborted run of an example without a traffic seed records none`() {
+		val failing = SweepProcessRunner { SweepProcessResult(exitCode = null, timedOut = true) }
+		driver(failing).run(grid(SweepAxes(example = listOf(ExampleNames.MULTI_TRAIN_LOOP))), outputRoot, mainClass)
+
+		assertThat(
+			DefaultRunSnapshotStore(outputRoot)
+				.readAll(outputRoot)
+				.single()
+				.trafficSeed
+		).isNull()
+	}
+
+	@Test
 	fun `resume finds a finished profile run by its run id`() {
 		val grid = grid(SweepAxes(profile = listOf(QWEN), trafficSeed = listOf(3L)))
 		val writing =
@@ -431,5 +517,8 @@ class SweepProfileAndSeedAxesTest {
 	private companion object {
 		const val QWEN = "qwen25-7b-instruct"
 		const val THINKINGCAP = "thinkingcap-qwen-dispatcher"
+
+		/** The Runs column of a Railway Outcomes row split on `|` (a leading empty part, then the columns). */
+		const val RUNS_COLUMN = 14
 	}
 }

@@ -13,8 +13,12 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.PREFLIGHT_FAILED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
@@ -318,6 +322,7 @@ class AiSweepDriver(
 		try {
 			store.write(
 				abortedSnapshot(run.runId, run.cell.arm, run.cell.runParameters(profiles), cause, fatalScan, run.cell.example)
+					.withCellIdentity(run.cell, profiles)
 					.copy(processWallSeconds = processWallSeconds)
 			)
 		} catch (e: IOException) {
@@ -655,3 +660,34 @@ internal fun abortedSnapshot(
 	)
 
 private fun zeroed(keys: List<String>): Map<String, Long> = keys.associateWith { 0L }
+
+/**
+ * [this] aborted snapshot with the cell identity a real child of [cell] records (Issue #1636), so the aborted run
+ * lands in its cell's Parameter Sweep row ([cz.vutbr.fit.interlockSim.dispatcher.planner.ParameterSweepCellKey]) and
+ * counts against its successful siblings there, instead of forming a row of its own:
+ *
+ * - the model profile of an LLM cell, as the child resolves it from the cell's `-D` flags and records it
+ *   ([DispatcherModelProfile.recordOf]): its id and overrides, with the measured part absent (the killed child's
+ *   `/api/show` read is unknown, so `profileMatch` is `null` or, with an override, `false`); `null` for the other arms;
+ * - the tool surface and `toolNames` of an LLM cell, derived from the recorded prompt variant as the recorder derives
+ *   them; `null` for the other arms;
+ * - the traffic seed of an example in [TRAFFIC_SEED_EXAMPLES]: the cell's own, or the examples' default seed `0`
+ *   when the cell passes none; `null` for every other example.
+ */
+internal fun DispatcherRunSnapshot.withCellIdentity(
+	cell: SweepCell,
+	profiles: DispatcherModelProfiles
+): DispatcherRunSnapshot {
+	val llm = cell.arm == DispatcherArm.LLM_TOOL_CALLING
+	val surface = if (llm) PromptVariant.parse(params.promptVariant)?.toolSurface ?: ToolSurface.DEFAULT else null
+	val profile = if (llm) cell.resolvedProfile(profiles) else null
+	return copy(
+		modelProfile = profile?.recordOf(ModelProfileRecord(tag = params.model, modelfileSha256 = null, numPredict = null)),
+		toolSurface = surface?.name,
+		toolNames = surface?.toolNames,
+		trafficSeed = if (cell.example in TRAFFIC_SEED_EXAMPLES) cell.trafficSeed ?: DEFAULT_TRAFFIC_SEED else null
+	)
+}
+
+/** The traffic seed an example of [TRAFFIC_SEED_EXAMPLES] runs without a fourth argument (`:desktop-ui`'s default). */
+private const val DEFAULT_TRAFFIC_SEED: Long = 0L
