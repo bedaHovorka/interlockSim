@@ -18,6 +18,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
@@ -71,7 +72,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		run: AcceptanceRunFile,
 		model: (DispatcherModelProfile) -> AttemptModel,
 		commands: CommandRunner = ScriptedAcceptance.Commands(),
-		sweep: WiredRunner = ScriptedAcceptance.Sweep()
+		sweep: WiredRunner = ScriptedAcceptance.Sweep(),
+		waitBoundSeconds: Long = WAIT_BOUND_SECONDS
 	) = ModelAcceptanceHarness(
 		run = run,
 		outRoot = out,
@@ -80,7 +82,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		wiredRunner = sweep,
 		commands = commands,
 		model = model,
-		track = { it.tracked() }
+		track = { it.tracked() },
+		waitBoundSeconds = { waitBoundSeconds }
 	)
 
 	private fun verdicts(result: AcceptanceResult): Map<String, Set<Verdict>> =
@@ -227,6 +230,34 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `a perf run that crashes after model output is kept with its failure and item 7 is not a pass`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				items = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.ALL, CellScope.NONE)
+			)
+
+		val result =
+			harness(run, { ScriptedAcceptance.StallsAfterOutputModel(STALL_AFTER) }, waitBoundSeconds = 1L).runAll().single()
+
+		val item7 = result.passLines.single { it.item == "7" }
+		assertThat(item7.verdict, name = item7.figure).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(item7.figure).contains("run failed at cycle")
+		assertThat(TrialLedger(out.resolve(PROFILE)).infra(), name = "reruns").isEmpty()
+		val perf =
+			Json.decodeFromString(
+				PerfRun.serializer(),
+				out
+					.resolve(PROFILE)
+					.resolve(ToolMode.INLINED_TOOL_CALLS.name)
+					.resolve(ModelAcceptanceHarness.PERF_FILE)
+					.readText()
+			)
+		assertThat(perf.failure, name = "recorded failure").isNotNull()
+		assertThat(perf.reachedCycles < perf.plannedCycles, name = "reached ${perf.reachedCycles} < planned").isTrue()
+	}
+
+	@Test
 	fun `a failed machine-state check stops the run before the first trial`() {
 		val good = ScriptedAcceptance.GoodModel()
 		val harness = harness(runFile(), { good }, commands = ScriptedAcceptance.Commands(ScriptedAcceptance.PS_TWO_MODELS))
@@ -292,5 +323,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	private companion object {
 		const val PROFILE = "thinkingcap-qwen-dispatcher"
 		const val SAMPLING_SEED = 11L
+		const val STALL_AFTER = 10
+		const val WAIT_BOUND_SECONDS = 30L
 	}
 }

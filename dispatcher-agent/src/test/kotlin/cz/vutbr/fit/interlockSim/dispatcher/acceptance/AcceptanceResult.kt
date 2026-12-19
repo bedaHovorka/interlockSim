@@ -206,7 +206,8 @@ data class AcceptanceResult(
 			val wired = mutableMapOf<String, List<AcceptanceRules.WiredRun>>()
 			for (cell in cells) {
 				lines += trialLines(run, cell, outcomes, voidPrefixes)
-				val perfCycles = perfOf(folder, cell)
+				val perfRun = perfOf(folder, cell)
+				val perfCycles = perfRun?.cycles.orEmpty()
 				val cellCalls = outcomes.filter { it.cell == cell.id }.flatMap { it.facts } + perfCycles.flatten()
 				val numCtx = cell.profile(profiles).numCtx
 				if (cell in run.cellsOf(run.items.perf) || cellCalls.isNotEmpty()) {
@@ -219,7 +220,7 @@ data class AcceptanceResult(
 						if ("${cell.id}/perf/" in voidPrefixes) {
 							PassLine("7", cell.id, verdict = Verdict.VOID, figure = "void", rule = "R50")
 						} else {
-							AcceptanceRules.perf(cell.id, figures, profile.expectedNumPredict)
+							AcceptanceRules.perf(cell.id, figures, profile.expectedNumPredict, perfRun)
 						}
 				}
 				if (cell in run.cellsOf(run.items.wired)) {
@@ -258,7 +259,7 @@ data class AcceptanceResult(
 				plan = plan,
 				preflight = preflight,
 				passLines = lines,
-				transport = cells.map { transportOf(it, outcomes, perfOf(folder, it), cells) },
+				transport = cells.map { transportOf(it, outcomes, perfOf(folder, it)?.cycles.orEmpty(), cells) },
 				perf = perf,
 				wired = wired,
 				voidSets = voidSets
@@ -310,13 +311,12 @@ data class AcceptanceResult(
 		private fun perfOf(
 			folder: File,
 			cell: AcceptanceCell
-		): List<List<OllamaCallFacts>> =
+		): PerfRun? =
 			folder
 				.resolve(cell.toolMode.name)
 				.resolve(ModelAcceptanceHarness.PERF_FILE)
 				.takeIf { it.exists() }
-				?.let { json.decodeFromString(ModelAcceptanceHarness.PERF_SERIALIZER, it.readText()) }
-				.orEmpty()
+				?.let { json.decodeFromString(PerfRun.serializer(), it.readText()) }
 
 		private fun transportOf(
 			cell: AcceptanceCell,

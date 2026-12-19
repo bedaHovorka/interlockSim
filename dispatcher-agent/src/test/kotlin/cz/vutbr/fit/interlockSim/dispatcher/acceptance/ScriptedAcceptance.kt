@@ -97,7 +97,6 @@ object ScriptedAcceptance {
 	 * object where the schema asks for a string). Stringified, the reason would read as the text `"{}"`.
 	 */
 	class ObjectReasonPlanModel : ScriptedModel() {
-
 		override fun answer(turn: ChatTurn): String {
 			val plan =
 				buildJsonObject {
@@ -156,6 +155,22 @@ object ScriptedAcceptance {
 				return "{}"
 			}
 			return good.chat(turn).also { answered = true }
+		}
+	}
+
+	/**
+	 * A model that answers its first [answers] `/api/chat` turns as the good model and then stalls past any lock-step
+	 * bound, so the run fails after model output (the trial server interrupts the stalled call when the run ends).
+	 */
+	class StallsAfterOutputModel(
+		private val answers: Int
+	) : ScriptedModel() {
+		private val good = GoodModel()
+		private val calls = AtomicInteger()
+
+		override fun answer(turn: ChatTurn): String {
+			if (calls.incrementAndGet() > answers) Thread.sleep(STALL_MILLIS)
+			return good.chat(turn)
 		}
 	}
 
@@ -227,6 +242,7 @@ object ScriptedAcceptance {
 		PS_ONE_MODEL +
 			"qwen2.5:7b-instruct                   845dbda0ea48    6 GB     100% GPU     16384      4 minutes from now\n"
 
+	private const val STALL_MILLIS = 600_000L
 	private const val FORMAT = "\"format\""
 	private const val TOOL_TURNS = 3
 	private const val PLAN_ACTIONS = 3

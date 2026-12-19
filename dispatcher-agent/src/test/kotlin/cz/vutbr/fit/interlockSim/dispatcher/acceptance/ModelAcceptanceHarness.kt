@@ -16,6 +16,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
+import cz.vutbr.fit.interlockSim.dispatcher.trial.ChatExchange
 import cz.vutbr.fit.interlockSim.dispatcher.trial.ChatTurn
 import cz.vutbr.fit.interlockSim.dispatcher.trial.CorpusEntry
 import cz.vutbr.fit.interlockSim.dispatcher.trial.ModelBackend
@@ -26,7 +27,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialCorpus
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRun
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRunner
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -40,6 +40,21 @@ class AcceptancePreflightFailedException(
 data class Provenance(
 	val commit: String,
 	val jarSha256: String
+)
+
+/**
+ * The item 6/7 run of one cell as `perf.json` keeps it (Issue #1631): the facts of each answered cycle's calls, the
+ * planned and reached cycles, and the failure that ended the run after model output, if any.
+ */
+@Serializable
+data class PerfRun(
+	val plannedCycles: Int,
+	val reachedCycles: Int,
+	/** The failure that ended the run ([V2TrialRun.start]), `null` when it ran to its end. */
+	val failure: String? = null,
+	/** An infrastructure failure after the model's first output (R50 keeps the run). */
+	val failureAfterOutput: String? = null,
+	val cycles: List<List<OllamaCallFacts>>
 )
 
 /**
@@ -88,6 +103,10 @@ class ModelAcceptanceHarness(
 		ForwardingAttempt(endpoint, it.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS)
 	},
 	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it },
+	/** The lock-step wait bound of a live cycle of a profile: its inference timeout plus the live margin. */
+	private val waitBoundSeconds: (DispatcherModelProfile) -> Long = {
+		it.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS
+	},
 	private val profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped,
 	private val log: (String) -> Unit = ::println
 ) {
@@ -162,7 +181,7 @@ class ModelAcceptanceHarness(
 		val profile = cell.profile(profiles)
 		val runner =
 			V2TrialRunner(
-				waitBoundSeconds = profile.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS,
+				waitBoundSeconds = waitBoundSeconds(profile),
 				toolMode = cell.toolMode,
 				track = track,
 				profile = profile,
@@ -204,7 +223,11 @@ class ModelAcceptanceHarness(
 		}
 	}
 
-	/** Items 6 and 7: one lock-stepped `cervenyUjezdAI` run per cell whose every cycle the model answers. */
+	/**
+	 * Items 6 and 7: one lock-stepped `cervenyUjezdAI` run per cell whose every cycle the model answers. R50 applies to
+	 * the run as to a trial: a failure before any model output (transport, or the run's own failure) reruns it; a
+	 * failure after output keeps the run, and `perf.json` records the failure and the planned and reached cycles.
+	 */
 	fun perf() {
 		requirePreflightPassed()
 		for (cell in run.cellsOf(run.items.perf)) {
@@ -214,19 +237,22 @@ class ModelAcceptanceHarness(
 			val id = "${cell.id}/perf/"
 			while (ledger.reruns(id) <= AcceptanceRules.MAX_RERUNS) {
 				val attempt = model(cell.profile(profiles))
-				val cycles =
+				val perfRun =
 					try {
 						perfRun(cell, attempt)
 					} catch (e: IllegalStateException) {
 						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, e.message ?: e.toString()))
 						continue
 					}
-				val failure = attempt.failureBeforeOutput
-				if (failure != null) {
-					ledger.append(InfraEvent(id, InfraCause.TRANSPORT, failure))
-				} else {
-					file.writeText(json.encodeToString(PERF_SERIALIZER, cycles))
-					break
+				val before = attempt.failureBeforeOutput
+				when {
+					before != null -> ledger.append(InfraEvent(id, InfraCause.TRANSPORT, before))
+					perfRun.failure != null && !attempt.answered ->
+						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, "run failure before model output: ${perfRun.failure}"))
+					else -> {
+						file.writeText(json.encodeToString(PerfRun.serializer(), perfRun))
+						break
+					}
 				}
 			}
 		}
@@ -235,14 +261,14 @@ class ModelAcceptanceHarness(
 	private fun perfRun(
 		cell: AcceptanceCell,
 		attempt: AttemptModel
-	): List<List<OllamaCallFacts>> {
+	): PerfRun {
 		val profile = cell.profile(profiles)
 		val cycles = perfCyclesOf(run, cell)
 		val trialRun =
 			V2TrialRun(
 				cycles * CONTROL_STEP_SECONDS + V2TrialRunner.TAIL_SECONDS,
 				attempt,
-				profile.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS,
+				waitBoundSeconds(profile),
 				cell.toolMode,
 				track,
 				profile = profile,
@@ -250,14 +276,13 @@ class ModelAcceptanceHarness(
 				samplingSeed = run.samplingSeeds.first(),
 				trafficSeed = run.trafficSeeds.first()
 			)
-		trialRun.start()
+		val failure = trialRun.start()
 		val jsonPlan = cell.toolMode == ToolMode.JSON_PLAN
-		return trialRun.exchanges
-			.groupBy { it.turn.tick }
-			.toSortedMap()
-			.values
-			.take(cycles)
-			.map { cycle -> cycle.map { OllamaCallFacts.of(it, ToolSurface.V2.toolNames, contentLeaks = !jsonPlan) } }
+		val facts =
+			cyclesOf(trialRun.exchanges)
+				.take(cycles)
+				.map { cycle -> cycle.map { OllamaCallFacts.of(it, ToolSurface.V2.toolNames, contentLeaks = !jsonPlan) } }
+		return PerfRun(cycles, facts.size, failure?.toString(), attempt.failureAfterOutput, facts)
 	}
 
 	/** Item 8: the `aiSweep` grid of each cell the run plan names. */
@@ -380,7 +405,14 @@ class ModelAcceptanceHarness(
 		const val LIVE_WAIT_MARGIN_SECONDS: Long = 120L
 		private const val CONTROL_STEP_SECONDS = 2L
 
-		val PERF_SERIALIZER = ListSerializer(ListSerializer(OllamaCallFacts.serializer()))
+		/**
+		 * The cycles of [exchanges], in order: a cycle starts at each exchange with `turnInCycle == 0` (not at each tick:
+		 * a cycle that ends without success is followed by another at the same tick).
+		 */
+		fun cyclesOf(exchanges: List<ChatExchange>): List<List<ChatExchange>> =
+			buildList<MutableList<ChatExchange>> {
+				exchanges.forEach { if (it.turn.turnInCycle == 0 || isEmpty()) add(mutableListOf(it)) else last() += it }
+			}
 
 		/**
 		 * The cycles of the item 6/7 run of [cell]: the run file's count, and in the JSON-plan mode (one call per cycle)

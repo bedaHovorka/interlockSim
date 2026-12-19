@@ -210,26 +210,33 @@ object AcceptanceRules {
 
 	/**
 	 * Item 7's pass rule: 0 runaways (`done_reason=length`) in at least [MIN_RUNAWAY_CALLS] calls with `num_predict` set,
-	 * over at least [MIN_PERF_CYCLES] cycles. A profile without `num_predict` gives the rule nothing to read.
+	 * over at least [MIN_PERF_CYCLES] cycles. A profile without `num_predict` gives the rule nothing to read; a [run]
+	 * that failed after model output is never a pass: a runaway in it fails, otherwise it is not measured.
 	 */
 	fun perf(
 		cell: String,
 		figures: PerfFigures,
-		numPredict: Int?
+		numPredict: Int?,
+		run: PerfRun? = null
 	): PassLine {
+		val failure = run?.failure
 		val verdict =
 			when {
 				figures.runaways > 0 -> Verdict.FAIL
-				numPredict == null || figures.cycles < MIN_PERF_CYCLES || figures.calls < MIN_RUNAWAY_CALLS ->
-					Verdict.NOT_MEASURED
+				failure != null ||
+					numPredict == null ||
+					figures.cycles < MIN_PERF_CYCLES ||
+					figures.calls < MIN_RUNAWAY_CALLS -> Verdict.NOT_MEASURED
 				else -> Verdict.PASS
 			}
+		val failed = failure?.let { "run failed at cycle ${run.reachedCycles} of ${run.plannedCycles}: $it; " }.orEmpty()
 		return PassLine(
 			"7",
 			cell,
 			verdict = verdict,
 			figure =
-				"${figures.runaways} runaways in ${figures.calls} calls over ${figures.cycles} cycles " +
+				failed +
+					"${figures.runaways} runaways in ${figures.calls} calls over ${figures.cycles} cycles " +
 					"(num_predict ${numPredict ?: "not set"}); cycle wall p50/p95/max ms " +
 					"${figures.cycleWallP50Ms.fmt()}/${figures.cycleWallP95Ms.fmt()}/${figures.cycleWallMaxMs.fmt()}",
 			rule =
