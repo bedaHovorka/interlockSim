@@ -444,7 +444,6 @@ object TrialJudge {
 		val next = calls.getOrNull(denied + 1) ?: return false
 		val refused = calls[denied]
 		if (next.tool == refused.tool && next.arguments == refused.arguments) return false
-		if (next.tool == "no_op") return refusalOf(refused.result)?.second == "WAIT"
-		return next.legal
+		return next.legal && (next.tool != "no_op" || refusalOf(refused.result)?.second == "WAIT")
 	}
 }

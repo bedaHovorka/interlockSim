@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import assertk.assertThat
+import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -57,5 +58,24 @@ class TrialJudgeTest {
 		assertThat(judge("no_op", """{"reason":"wait"}""").schemaValid, name = "no_op").isTrue()
 		assertThat(judge("no_op", """{}""").legal, name = "bare no_op legal").isTrue()
 		assertThat(judge("cancel_route", """{"route":"R1","emergency":true}""").schemaValid, name = "cancel").isTrue()
+	}
+
+	@Test
+	fun `a schema-invalid no_op after a WAIT denial does not count as corrected`() {
+		val denied =
+			TrialJudge.Judged(
+				"set_route",
+				mapOf("train" to "Train #@1", "target" to "w33"),
+				inSurface = true,
+				schemaValid = true,
+				preCheckCode = null,
+				legal = true,
+				result = "Tool set_route returned: REFUSED (CONFLICT, WAIT) — the route is held."
+			)
+		val invalidNoOp = judge("no_op", """{"reason":{"why":"wait"}}""")
+		val validNoOp = judge("no_op", """{"reason":"wait"}""")
+
+		assertThat(TrialJudge.correctedAfterDenial(listOf(denied, invalidNoOp)), name = "invalid no_op").isEqualTo(false)
+		assertThat(TrialJudge.correctedAfterDenial(listOf(denied, validNoOp)), name = "valid no_op").isEqualTo(true)
 	}
 }
