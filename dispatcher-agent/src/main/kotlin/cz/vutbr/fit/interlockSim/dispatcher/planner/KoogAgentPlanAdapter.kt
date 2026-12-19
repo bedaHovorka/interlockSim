@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CyclePromptCuts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
@@ -359,7 +360,7 @@ class KoogAgentPlanAdapter(
 			// The cycle's replies ride in the coroutine context, where OllamaReplyObserver's hook
 			// finds them (Issue #1342).
 			val decisions =
-				withContext(replies) {
+				withContext(replies + (cyclePromptCuts ?: CyclePromptCuts())) {
 					withTimeout(inferenceTimeout.toMillis()) { agent.decideAsync(observation) }
 				}
 			InferenceAttempt.Success(decisions, mark.elapsedNow().inWholeMilliseconds)
@@ -413,6 +414,7 @@ class KoogAgentPlanAdapter(
 		// previous cycle's actions as their own.
 		sinkHolder.resetCycleEmissionCount()
 		cycleReplies = null
+		cyclePromptCuts = null
 		// Issue #1635: the breaker check runs before agent creation, so an open breaker also spares the
 		// creation (and its Ollama warm-up) that a down Ollama would fail on every cycle.
 		if (!circuitBreaker.shouldAttempt(observation.snapshot.simTime)) {
@@ -498,6 +500,8 @@ class KoogAgentPlanAdapter(
 		// A fresh sink per cycle, so a cut never leaks into the next cycle (Issue #1342).
 		val replies = OllamaCycleReplies()
 		cycleReplies = replies
+		// Issue #1637: the cycle message records its cut parts here.
+		cyclePromptCuts = CyclePromptCuts()
 		var attempt = attemptInference(a, observation, cycleStart, replies)
 		if (replies.generationCut) {
 			return reportCutCycle(attempt, observation)
@@ -827,6 +831,10 @@ class KoogAgentPlanAdapter(
 	@Volatile
 	private var cycleReplies: OllamaCycleReplies? = null
 
+	/** The prompt cuts of the cycle in progress (Issue #1637), read by [reportTick]; `null` before an inference starts. */
+	@Volatile
+	private var cyclePromptCuts: CyclePromptCuts? = null
+
 	/** The emergency-queue mark of the cycle in progress ([acceptedLlmEmergencyPosts] at its start; Issue #1484). */
 	@Volatile
 	private var emergencyPostMark: Long = 0L
@@ -1014,7 +1022,9 @@ class KoogAgentPlanAdapter(
 		timeoutNoOpCause: TimeoutNoOpCause? = null,
 		generationCut: Boolean = false
 	) {
-		val (nextSectionOffers, nextSectionOffersFailed) = countNextSectionOffers(countOffersFrom)
+		// Issue #1637: a train the cycle message left out was offered no NEXT SECTION.
+		val shownFrom = countOffersFrom?.withoutActiveTrains(cyclePromptCuts?.hiddenActiveTrainIds.orEmpty())
+		val (nextSectionOffers, nextSectionOffersFailed) = countNextSectionOffers(shownFrom)
 		tickListeners.onTick(
 			TickRecord(
 				outcome,
@@ -1026,7 +1036,8 @@ class KoogAgentPlanAdapter(
 				generationCut = generationCut,
 				ollamaReplies = cycleReplies?.replyFacts ?: emptyList(),
 				llmRenewals = sinkHolder.renewalsThisCycle(),
-				actionLimitRefused = sinkHolder.capRefusedThisCycle()
+				actionLimitRefused = sinkHolder.capRefusedThisCycle(),
+				promptCuts = cyclePromptCuts?.cutParts.orEmpty()
 			)
 		)
 		cycleHistory.record(simTime, outcome, sinkHolder.emittedActionsThisCycle(), v2CallsThisCycle())

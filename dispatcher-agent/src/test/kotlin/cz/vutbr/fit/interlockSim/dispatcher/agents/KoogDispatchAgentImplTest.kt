@@ -70,6 +70,18 @@ class KoogDispatchAgentImplTest {
 		outerBlockInputs = emptyList()
 	)
 
+	@Test
+	fun `a prompt budget of another tool surface than the agent's is refused`() {
+		assertFailure {
+			KoogDispatchAgentImpl(
+				mockk<AIAgent<String, String>>(),
+				toolSurface = ToolSurface.V1,
+				promptBudget = PromptBudget(ToolSurface.V2)
+			)
+		}.isInstanceOf(IllegalArgumentException::class)
+			.messageContains("promptBudget.surface V2 must equal toolSurface V1")
+	}
+
 	// ── Issue #893 (phase beta, task B1): NEXT SECTION facts on active-train lines ────────────
 
 	/**

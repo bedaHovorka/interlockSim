@@ -1128,7 +1128,7 @@ class ExampleRegistry {
 		if (routed != null) context.scope.publish(v2ToolInputsOf(context, loop, routeTable))
 		// Issue #1588: a mis-wired LLM arm (V2 without these inputs or without a routing hand-off) fails the run start
 		// here, not lazily as silent cycles on the agent's first build.
-		if (plannerTickSource != null) context.scope.get<KoogAgentFactory>().checkWiring()
+		if (plannerTickSource != null) context.scope.get<KoogAgentFactory>().checkWiring(context)
 		val capture = commandStreamCaptureOf(context, routed, stream, modeState)
 		val replayFeeder = replayFeederOf(context, routed, capture, replay, routeTable)
 		// Issue #1483: every other arm (the rule-based arms) leaves the ActuatorCommandQueue too. The driver hands
