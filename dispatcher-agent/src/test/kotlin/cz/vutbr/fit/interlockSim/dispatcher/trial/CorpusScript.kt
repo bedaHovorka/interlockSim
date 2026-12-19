@@ -131,11 +131,21 @@ class CorpusScript(
 		fun toolCallReply(
 			call: String,
 			id: Int
+		): String = toolCallsReply(listOf(call), id)
+
+		/** The reply body that makes every tool call of [calls] ([CorpusScript.call]), in order, as reply number [id]. */
+		fun toolCallsReply(
+			calls: List<String>,
+			id: Int
 		): String {
-			val (name, arguments) = call.split('\u0000', limit = 2)
+			val toolCalls =
+				calls.withIndex().joinToString(",", "[", "]") { (i, call) ->
+					val (name, arguments) = call.split('\u0000', limit = 2)
+					val callId = if (calls.size == 1) "c$id" else "c$id-$i"
+					"""{"id":"$callId","function":{"name":"$name","arguments":$arguments}}"""
+				}
 			return """{"model":"qwen2.5:7b-instruct","message":{"role":"assistant","content":"","tool_calls":""" +
-				"""[{"id":"c$id","function":{"name":"$name","arguments":$arguments}}]},"done":true,""" +
-				""""done_reason":"stop","prompt_eval_count":900,"eval_count":5}"""
+				"""$toolCalls},"done":true,"done_reason":"stop","prompt_eval_count":900,"eval_count":5}"""
 		}
 	}
 }

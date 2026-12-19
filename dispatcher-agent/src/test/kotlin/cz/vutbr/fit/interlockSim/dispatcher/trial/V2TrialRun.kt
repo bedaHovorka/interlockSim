@@ -398,6 +398,20 @@ class V2TrialRun(
 				?.content
 				.orEmpty()
 
+		/**
+		 * The tool results [lastContent] (the last message of a request) carries, in call order: the agent inlines the
+		 * results of one reply's calls as one message, one `Tool <name> returned…` part per call
+		 * (`ToolResultInliningPromptExecutor`). Empty when it is no tool result.
+		 */
+		fun toolResultsOf(lastContent: String): List<String> =
+			if (!TOOL_RESULT.containsMatchIn(lastContent)) {
+				emptyList()
+			} else {
+				lastContent.split(RESULT_START).filter { it.isNotBlank() }.map { it.trimEnd('\n') }
+			}
+
+		private val RESULT_START = Regex("""\n(?=Tool \w+ returned)""")
+
 		/** The tool calls of a reply body, in order: name and arguments. */
 		fun toolCallsOf(replyBody: String): List<Pair<String, JsonObject>> =
 			runCatching {

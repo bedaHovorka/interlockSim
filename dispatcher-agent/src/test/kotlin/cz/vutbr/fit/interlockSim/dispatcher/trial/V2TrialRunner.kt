@@ -95,13 +95,11 @@ class V2TrialRunner(
 		val atStep = outcome.run.exchanges.filter { it.turn.tick == entry.step }
 		val calls =
 			atStep.flatMapIndexed { i, exchange ->
-				V2TrialRun.toolCallsOf(exchange.replyBody).map { (tool, json) ->
-					val result =
-						atStep
-							.getOrNull(i + 1)
-							?.turn
-							?.lastContent
-							?.takeIf { V2TrialRun.TOOL_RESULT.containsMatchIn(it) }
+				// The next request carries one result per call of this reply, in call order (the inlined results).
+				val next = atStep.getOrNull(i + 1)
+				val results = V2TrialRun.toolResultsOf(next?.turn?.lastContent.orEmpty())
+				V2TrialRun.toolCallsOf(exchange.replyBody).mapIndexed { j, (tool, json) ->
+					val result = results.getOrNull(j)
 					val judged = TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result)
 					judged.copy(
 						arguments = judged.arguments.mapValues { (_, v) -> names.canonical(v) },
