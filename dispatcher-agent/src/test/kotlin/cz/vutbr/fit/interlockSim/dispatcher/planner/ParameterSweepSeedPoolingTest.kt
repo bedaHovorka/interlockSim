@@ -40,12 +40,20 @@ class ParameterSweepSeedPoolingTest {
 		runId: String,
 		seed: Long? = null,
 		trafficSeed: Long? = null,
-		toolNames: List<String>? = null
+		toolNames: List<String>? = null,
+		toolMode: String? = null
 	): DispatcherRunSnapshot =
 		runSnapshot(runId = runId, arm = DispatcherArm.LLM_TOOL_CALLING, model = "qwen", seed = seed)
 			.copy(
 				example = ExampleNames.SHUNTING_LOOP_AI,
-				modelProfile = ModelProfileRecord("qwen:1", modelfileSha256 = null, numPredict = null, profileId = "alpha"),
+				modelProfile =
+					ModelProfileRecord(
+						"qwen:1",
+						modelfileSha256 = null,
+						numPredict = null,
+						profileId = "alpha",
+						toolMode = toolMode
+					),
 				toolNames = toolNames,
 				commandStream = trafficSeed?.let(::streamWithSeed)
 			)
@@ -125,6 +133,24 @@ class ParameterSweepSeedPoolingTest {
 		assertThat(rows.map { it[EXAMPLE_COLUMN] to it[RUNS_COLUMN] }).containsExactly(
 			"${ExampleNames.SHUNTING_LOOP} (traffic seed 0)" to "1",
 			"${ExampleNames.SHUNTING_LOOP} (traffic seed 7)" to "2"
+		)
+	}
+
+	@Test
+	fun `runs of one profile in different tool modes are separate rows and name the mode off the inlined one - 1631`() {
+		val rows =
+			llmRows(
+				listOf(
+					llmRun("a", toolMode = "INLINED_TOOL_CALLS"),
+					llmRun("b", toolMode = "JSON_PLAN"),
+					llmRun("c", toolMode = "JSON_PLAN")
+				),
+				poolOverSeeds = true
+			)
+
+		assertThat(rows.map { it[PROFILE_COLUMN] to it[RUNS_COLUMN] }).containsExactly(
+			"alpha" to "1",
+			"alpha (JSON_PLAN)" to "2"
 		)
 	}
 
@@ -227,6 +253,7 @@ class ParameterSweepSeedPoolingTest {
 	private companion object {
 		const val SEED_COLUMN = 6
 		const val EXAMPLE_COLUMN = 11
+		const val PROFILE_COLUMN = 12
 		const val RUNS_COLUMN = 13
 	}
 }
