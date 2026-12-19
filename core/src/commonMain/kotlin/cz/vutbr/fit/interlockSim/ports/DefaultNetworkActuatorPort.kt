@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.ports
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
@@ -277,6 +278,23 @@ class DefaultNetworkActuatorPort(
 			.filter { it.trainId == train }
 			.maxOfOrNull { it.id }
 			?.let(RouteIds::format)
+	}
+
+	/** See [NetworkActuatorPort.registerDeferredTrainCancel]; the kernel side is the service's deferred-cancel table. */
+	override fun registerDeferredTrainCancel(
+		trainName: String,
+		author: ActionAuthor?
+	) {
+		pathReservationService.rememberDeferredTrainCancel(trainName, author)
+	}
+
+	/** See [NetworkActuatorPort.registerDeferredRouteCancel]; a malformed id registers nothing. */
+	override fun registerDeferredRouteCancel(
+		routeId: String,
+		author: ActionAuthor?
+	) {
+		val seq = RouteIds.parse(routeId) ?: return
+		pathReservationService.rememberDeferredRouteCancel(seq, author)
 	}
 
 	/**
