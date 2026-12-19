@@ -44,12 +44,16 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptBudget
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.dispatcher.agents.V2SystemPrompt
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanAgentService
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerTickListener
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
@@ -72,6 +76,9 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -115,6 +122,14 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 	@Volatile
 	private var nextCall: () -> String? = { null }
 
+	/** Supplies the scripted JSON-plan answer's actions from the run's live state (Issue #1632); set per test. */
+	@Volatile
+	private var nextPlan: () -> List<JsonObject> = { emptyList() }
+
+	/** The JSON-plan request bodies and the action lists answered to them, in order (Issue #1632). */
+	private val jsonPlanBodies = CopyOnWriteArrayList<String>()
+	private val jsonPlans = CopyOnWriteArrayList<List<JsonObject>>()
+
 	@BeforeEach
 	fun startServer() {
 		server = MockWebServer()
@@ -123,6 +138,14 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 				override fun dispatch(request: RecordedRequest): MockResponse {
 					if (request.path != "/api/chat") return json("{}")
 					val body = request.body.readUtf8()
+					// Issue #1632: a JSON-plan request (it carries `format`) is one whole cycle, answered by one plan.
+					if (Json.parseToJsonElement(body).jsonObject.containsKey("format")) {
+						jsonPlanBodies += body
+						val plan = nextPlan()
+						jsonPlans += plan
+						val content = JsonObject(mapOf("actions" to JsonArray(plan))).toString()
+						return json(chat("""{"role":"assistant","content":${JsonPrimitive(content)}}"""))
+					}
 					// The turn after a tool result (inlined as "Tool x returned", ToolResultInliningPromptExecutor) ends
 					// the cycle with plain text; the cycle's first turn gets one call.
 					val call = if (TOOL_RESULT.containsMatchIn(lastContent(body).orEmpty())) null else nextCall()
@@ -376,6 +399,76 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		).isGreaterThan(IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS)
 	}
 
+	@Test
+	fun `JSON-plan mode, one seeded request per cycle, three actions reach the drain, results in the next message`() {
+		val ticks = CopyOnWriteArrayList<TickRecord>()
+		val run = wire(jsonPlan = true, tickListener = { ticks += it })
+		nextPlan = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active = snapshot.snapshot.trainPerceptions.map { it.trainId }
+			buildList {
+				if (queued != null && active.size < 2) add(action("approve_train", "trainId" to queued))
+				snapshot.snapshot.routes.forEach { add(action("renew_route", "route" to it.routeId)) }
+				active.forEach { train ->
+					run.nextHopTarget(train)?.let { add(action("set_route", "train" to train, "target" to it)) }
+				}
+			}.take(3)
+		}
+
+		run.start()
+
+		val bodies = jsonPlanBodies.map { Json.parseToJsonElement(it).jsonObject }
+		assertThat(bodies, name = "JSON-plan requests").isNotEmpty()
+		bodies.forEach { body ->
+			assertThat(body.containsKey("tools"), name = "tools").isEqualTo(false)
+			assertThat(body["options"]!!.jsonObject["seed"]!!.jsonPrimitive.content, name = "seed").isEqualTo("$JSON_PLAN_SEED")
+		}
+		assertThat(bodies.size, name = "requests = inference cycles").isEqualTo(ticks.count { it.latencyMs != null })
+		val drained = run.pipeline.stamps.stamps()
+		val threeCommandPlan =
+			jsonPlans.firstOrNull { plan ->
+				val commands = plan.mapNotNull(::commandOf)
+				commands.size == 3 && commands.all { command -> drained.any { it.parent == command } }
+			}
+		assertThat(threeCommandPlan != null, name = "a three-action answer whose three commands all reached the drain")
+			.isTrue()
+		checkNotNull(threeCommandPlan).mapNotNull(::commandOf).forEach { command ->
+			drained.filter { it.parent == command }.forEach { stamp ->
+				assertThat(stamp.command.author, name = "author").isEqualTo(ActionAuthor.LLM)
+			}
+		}
+		run.outcomesPerParent().forEach { (id, count) -> assertThat(count, name = "outcomes of $id").isEqualTo(1) }
+		val messages =
+			bodies.map {
+				it["messages"]!!
+					.jsonArray
+					.last()
+					.jsonObject["content"]!!
+					.jsonPrimitive.content
+			}
+		assertThat(
+			messages.any { it.startsWith(JsonPlanDispatchAgent.RESULTS_HEADER) && it.contains("- renew_route(R") },
+			name = "a cycle message led by the previous answer's results"
+		).isTrue()
+	}
+
+	private fun action(
+		name: String,
+		vararg arguments: Pair<String, String>
+	): JsonObject =
+		JsonObject(mapOf("action" to JsonPrimitive(name)) + arguments.associate { it.first to JsonPrimitive(it.second) })
+
+	/** The high-level command a JSON-plan action becomes, or `null` for `approve_train`. */
+	private fun commandOf(action: JsonObject): HighLevelCommand? {
+		fun arg(key: String) = action.getValue(key).jsonPrimitive.content
+		return when (arg("action")) {
+			"renew_route" -> HighLevelCommand.RenewRoute(arg("route"))
+			"set_route" -> HighLevelCommand.SetRoute(arg("train"), arg("target"))
+			else -> null
+		}
+	}
+
 	/** One wired, not yet started V2 run. */
 	private inner class V2Run(
 		val loop: ShuntingLoop,
@@ -473,7 +566,9 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 
 	private fun wire(
 		intrude: Boolean = false,
-		holds: Boolean = false
+		holds: Boolean = false,
+		jsonPlan: Boolean = false,
+		tickListener: PlannerTickListener? = null
 	): V2Run {
 		val context = TestFixtures.newShuntingSimulationContext().tracked()
 		context.getInOuts()
@@ -519,9 +614,16 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		ToolSurface.assertExactly(tools, ToolSurface.V2)
 		val config = OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/'), maxAgentIterations = 20)
 		val executor = OllamaSimpleExecutor(config)
+		// Issue #1632: the JSON-plan mode's agent service where the tool-calling mode's builds a Koog agent.
+		val service =
+			if (jsonPlan) {
+				JsonPlanAgentService(config, JSON_PLAN_SEED, holder.maxActionsPerTick)
+			} else {
+				DefaultAgentService(executor, config)
+			}
 		val agent =
 			runBlocking {
-				DefaultAgentService(executor, config).createDispatchAgent(
+				service.createDispatchAgent(
 					modelName = config.modelName,
 					tools = tools,
 					systemPrompt = V2SystemPrompt.build(holder.maxActionsPerTick, loop.stationCapacity),
@@ -532,6 +634,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		coEvery { factory.createAgent(any()) } returns agent
 		val oldQueue = DirectDecisionHandOff(CommandCorrelationMap())
 		val adapter = KoogAgentPlanAdapter(factory, context, Duration.ofSeconds(20), CorrelationCycleCounter(), holder)
+		tickListener?.let(adapter::addTickListener)
 		val signal = DefaultSnapshotSignal()
 		val driver =
 			AgentLoopDriver(
@@ -604,6 +707,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 			}
 
 		const val MODEL = "qwen2.5:7b-instruct"
+		const val JSON_PLAN_SEED = 4711L
 		const val END_TIME = 600L
 		const val INTRUDER = "Intruder"
 		val TOOL_RESULT = Regex("""Tool \w+ returned""")

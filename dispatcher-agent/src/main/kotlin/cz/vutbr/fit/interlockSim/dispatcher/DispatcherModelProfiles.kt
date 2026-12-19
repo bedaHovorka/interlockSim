@@ -103,6 +103,12 @@ class DispatcherModelProfiles private constructor(
 		/** Names the profile of the run when its model tag has none (or to run a tag on another profile). */
 		const val PROP_PROFILE: String = "${DispatcherRunConfig.PREFIX}profile"
 
+		/**
+		 * The `-D` override of the tool mode (Issue #1632): how a run selects the JSON-plan mode, applied after the
+		 * prompt variant, so `-D...promptVariant=V2 -D...toolMode=JSON_PLAN` runs a V1 profile's model on it.
+		 */
+		const val PROP_TOOL_MODE: String = "${DispatcherRunConfig.PREFIX}toolMode"
+
 		/** The `-D` override of the warning lead time of #1249. */
 		const val PROP_WARNING_LEAD_TIME: String = "${DispatcherRunConfig.PREFIX}warningLeadTimeSimSeconds"
 
@@ -165,6 +171,8 @@ class DispatcherModelProfiles private constructor(
 			listOf(
 				KEY_TEMPERATURE,
 				KEY_PROMPT_VARIANT,
+				// After the prompt variant (Issue #1632): JSON_PLAN needs the V2 surface the variant flag may select.
+				KEY_TOOL_MODE,
 				KEY_INFERENCE_TIMEOUT,
 				KEY_MAX_ACTIONS,
 				KEY_BREAKER_THRESHOLD,
@@ -227,7 +235,7 @@ class DispatcherModelProfiles private constructor(
 			): T? = raw(key)?.let { requireNotNull(parse(it)) { "Profile '$id': malformed $key='$it'" } }
 			val tag = requireNotNull(raw(KEY_TAG)) { "Profile '$id' has no $KEY_TAG" }
 			val toolMode =
-				parsed(KEY_TOOL_MODE) { name -> ToolMode.entries.firstOrNull { it.name == name } }
+				parsed(KEY_TOOL_MODE, ::toolModeOf)
 					?: ToolMode.INLINED_TOOL_CALLS
 			val lead = parsed(KEY_WARNING_LEAD_TIME, String::toDoubleOrNull)
 			require(lead == null || lead < ROUTE_TTL_SIM_SECONDS) {
@@ -316,6 +324,7 @@ class DispatcherModelProfiles private constructor(
 			when (key) {
 				KEY_TEMPERATURE -> raw.toFloatOrNull()?.let { profile.copy(temperature = it) }
 				KEY_PROMPT_VARIANT -> PromptVariant.parse(raw)?.let { profile.copy(promptVariant = it) }
+				KEY_TOOL_MODE -> toolModeOf(raw)?.let { profile.copy(toolMode = it) }
 				KEY_INFERENCE_TIMEOUT -> raw.toLongOrNull()?.let { profile.copy(inferenceTimeoutSeconds = it) }
 				KEY_MAX_ACTIONS -> raw.toIntOrNull()?.let { profile.copy(maxActionsPerTick = it) }
 				KEY_BREAKER_THRESHOLD -> raw.toIntOrNull()?.let { profile.copy(circuitBreakerFailureThreshold = it) }
@@ -324,6 +333,9 @@ class DispatcherModelProfiles private constructor(
 				KEY_WARNING_LEAD_TIME -> raw.toDoubleOrNull()?.let { profile.copy(warningLeadTimeSimSeconds = it) }
 				else -> null
 			}
+
+		/** The [ToolMode] named [name], or `null`. */
+		private fun toolModeOf(name: String): ToolMode? = ToolMode.entries.firstOrNull { it.name == name }
 
 		/** Code tier of `numCtx`: `OllamaExecutorConfig`'s fixed window (see its `contextWindowTokens` KDoc). */
 		private const val DEFAULT_NUM_CTX: Long = 16_384L

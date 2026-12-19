@@ -58,7 +58,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
  * ## Threading
  *
  * Both the writer ([record], from `KoogAgentPlanAdapter.plan`) and the reader
- * ([renderPromptBlock], from `KoogDispatchAgentImpl.buildUserPrompt` inside the same `plan` call)
+ * ([renderPromptBlock], from `CycleMessageRenderer.render` inside the same `plan` call)
  * run on the `dispatcher-agent-driver` thread. The internal deque is nevertheless guarded, for the
  * same defensive-publication reason [SinkHolder] uses atomics: the planner is reachable from more
  * than one wrapper and the cost here is negligible.

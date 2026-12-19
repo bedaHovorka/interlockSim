@@ -127,7 +127,8 @@ class OllamaSimpleExecutor(
 			// carries the text (Issue #1638): a user message (inlined) or a role=tool message (native).
 			val ollama = MultiLLMPromptExecutor(LLMProvider.Ollama to client)
 			when (config.toolMode) {
-				ToolMode.INLINED_TOOL_CALLS -> ToolResultInliningPromptExecutor(ollama)
+				// A JSON-plan run (Issue #1632) sends no tool call through this executor; it keeps the inlined default.
+				ToolMode.INLINED_TOOL_CALLS, ToolMode.JSON_PLAN -> ToolResultInliningPromptExecutor(ollama)
 				ToolMode.NATIVE_TOOL_RESULTS -> NativeToolResultPromptExecutor(ollama)
 			}
 		}

@@ -161,7 +161,7 @@ object NextHopResolver {
 	 * The NEXT SECTION outcome for every active train of [observation], resolved together by a
 	 * single [resolveAll] call over the snapshot's train positions — the same-tick same-target
 	 * dedup included. This is the one map both prompt-facing readers derive their facts from: the
-	 * cycle message's NEXT SECTION lines (`KoogDispatchAgentImpl.buildUserPrompt`) and the skipped
+	 * cycle message's NEXT SECTION lines (`CycleMessageRenderer.render`) and the skipped
 	 * offer count (`NextSectionOfferCounter.LIVE`) call it in the same cycle, so the hops the model
 	 * was shown and the hops the count names can never diverge.
 	 *
