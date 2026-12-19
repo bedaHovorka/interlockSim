@@ -10,8 +10,10 @@
 package cz.vutbr.fit.interlockSim.sim.metrics
 
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.buildConflictingRoutesView
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
@@ -73,6 +75,20 @@ class ConflictOverlapCountOnNetworksTest : CommonKoinTestBase() {
 				assertThat(sections.containsAll(listOf(crossing.firstSectionId, crossing.secondSectionId)), name = row.pairKey)
 					.isEqualTo(true)
 			}
+		}
+	}
+
+	/** Review finding of #1616: every route of a not-enforced pair carries its two ends, a section at one at least. */
+	@Test
+	fun everyRouteOfANotEnforcedPairHasItsEndsInTheView() {
+		val view = buildConflictingRoutesView(load(NetworkResources.CERVENY_UJEZD_XML))
+		val routes = view.notEnforcedRows.flatMap { listOf(it.routeA, it.routeB) }.distinct()
+		for (route in routes) {
+			val ends = view.routeEnds[route]
+			assertThat(ends, name = "ends of $route").isNotNull()
+			assertThat(ends!!.beforeEntrySectionIds + ends.afterExitSectionIds, name = "neighbours of $route").isNotEmpty()
+			assertThat(ends.beforeEntrySectionIds.intersect(ends.afterExitSectionIds.toSet()), name = "both ends of $route")
+				.isEmpty()
 		}
 	}
 

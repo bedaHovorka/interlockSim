@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.sim.metrics
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.ports.RouteEnds
 import cz.vutbr.fit.interlockSim.ports.SectionCrossing
 import kotlin.test.Test
 
@@ -37,6 +38,83 @@ class ConflictOverlapCounterTest {
 		sections: List<String>,
 		at: Double
 	) = sections.forEach { onReleased(it, train, at) }
+
+	/**
+	 * Review finding of #1616: a route of one section has no order to check, so its direction comes from the
+	 * neighbour sections the train holds. Four single-section routes: X→Y and Y→X over `s`, P→Q and Q→P over `t`,
+	 * `s` crosses `t`; `x0`/`y0` touch `s` at its X/Y end, `p0`/`q0` touch `t` at its P/Q end.
+	 */
+	private fun singleSectionCounter(): ConflictOverlapCounter =
+		ConflictOverlapCounter(
+			routeSections = mapOf(X_Y to listOf("s"), Y_X to listOf("s"), P_Q to listOf("t"), Q_P to listOf("t")),
+			notEnforcedPairs = listOf(P_Q to X_Y, P_Q to Y_X, Q_P to X_Y, Q_P to Y_X),
+			crossingPairs = listOf(SectionCrossing("s", "t")),
+			routeEnds =
+				mapOf(
+					X_Y to RouteEnds(listOf("x0"), listOf("y0")),
+					Y_X to RouteEnds(listOf("y0"), listOf("x0")),
+					P_Q to RouteEnds(listOf("p0"), listOf("q0")),
+					Q_P to RouteEnds(listOf("q0"), listOf("p0"))
+				)
+		)
+
+	@Test
+	fun twoCrossingBidirectionalSingleSectionRoutesHeldOnceCountOneEpisode() {
+		val counter = singleSectionCounter()
+		// T1 stands on x0 and is granted s (X→Y); T2 stands on p0 and is granted t (P→Q).
+		counter.grant("T1", listOf("x0", "s"), 0.0)
+		counter.grant("T2", listOf("p0", "t"), 1.0)
+		counter.free("T1", listOf("x0", "s"), 4.0)
+
+		val figures = counter.figures(liveEpisodesAt = null).notEnforcedRoutePairs
+
+		assertThat(figures.episodes, name = "episodes").isEqualTo(1)
+		assertThat(figures.episodesByPair, name = "pairs").isEqualTo(mapOf("$P_Q|$X_Y" to 1))
+	}
+
+	@Test
+	fun aSingleSectionRouteTakesItsDirectionFromTheSectionReservedAheadOfIt() {
+		val counter = singleSectionCounter()
+		// Neither train holds a section behind it; each commit reserves the section ahead after the route's own.
+		counter.grant("T1", listOf("s", "x0"), 0.0)
+		counter.grant("T2", listOf("t", "q0"), 1.0)
+
+		val figures = counter.figures(liveEpisodesAt = 5.0).notEnforcedRoutePairs
+
+		assertThat(figures.episodesByPair, name = "pairs").isEqualTo(mapOf("$P_Q|$Y_X" to 1))
+	}
+
+	@Test
+	fun aSingleSectionRouteHeldWithNoNeighbourIsNotCounted() {
+		val counter = singleSectionCounter()
+		// A train that holds only the section itself (it started on it) has no known direction.
+		counter.grant("T1", listOf("s"), 0.0)
+		counter.grant("T2", listOf("p0", "t"), 1.0)
+
+		assertThat(counter.figures(liveEpisodesAt = 5.0).notEnforcedRoutePairs.episodes, name = "episodes").isEqualTo(0)
+	}
+
+	@Test
+	fun aSingleSectionRouteFromTheNetworkEdgeIsLiveForATrainEnteringFromIt() {
+		val counter =
+			ConflictOverlapCounter(
+				routeSections = mapOf(IN_Y to listOf("s"), Y_IN to listOf("s"), P_Q to listOf("t")),
+				notEnforcedPairs = listOf(IN_Y to P_Q, P_Q to Y_IN),
+				crossingPairs = emptyList(),
+				routeEnds =
+					mapOf(
+						IN_Y to RouteEnds(emptyList(), listOf("y0")),
+						Y_IN to RouteEnds(listOf("y0"), emptyList()),
+						P_Q to RouteEnds(listOf("p0"), listOf("q0"))
+					)
+			)
+		// T1 enters from the InOut end of s: nothing lies behind it there.
+		counter.grant("T1", listOf("s"), 0.0)
+		counter.grant("T2", listOf("p0", "t"), 1.0)
+
+		assertThat(counter.figures(liveEpisodesAt = 5.0).notEnforcedRoutePairs.episodesByPair, name = "pairs")
+			.isEqualTo(mapOf("$IN_Y|$P_Q" to 1))
+	}
 
 	@Test
 	fun bothRoutesOfANotEnforcedPairLiveAtOnceCountOneEpisode() {
@@ -164,5 +242,11 @@ class ConflictOverlapCounterTest {
 	private companion object {
 		const val ROUTE_A = "S1→S2[]"
 		const val ROUTE_B = "S3→S4[]"
+		const val X_Y = "X→Y[]"
+		const val Y_X = "Y→X[]"
+		const val P_Q = "P→Q[]"
+		const val Q_P = "Q→P[]"
+		const val IN_Y = "IN→Y[]"
+		const val Y_IN = "Y→IN[]"
 	}
 }

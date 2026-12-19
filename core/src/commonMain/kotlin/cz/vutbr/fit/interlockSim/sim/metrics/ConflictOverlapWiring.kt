@@ -64,5 +64,6 @@ internal fun conflictOverlapCounterOf(view: ConflictingRoutesView): ConflictOver
 	ConflictOverlapCounter(
 		routeSections = view.routeSectionIds,
 		notEnforcedPairs = view.notEnforcedRows.map { it.routeA to it.routeB },
-		crossingPairs = view.rows.flatMap { it.crossings }.distinct()
+		crossingPairs = view.rows.flatMap { it.crossings }.distinct(),
+		routeEnds = view.routeEnds
 	)

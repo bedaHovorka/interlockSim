@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.sim.metrics
 
+import cz.vutbr.fit.interlockSim.ports.RouteEnds
 import cz.vutbr.fit.interlockSim.ports.SectionCrossing
 
 /**
@@ -20,7 +21,15 @@ import cz.vutbr.fit.interlockSim.ports.SectionCrossing
  * sections, reserved in the route's travel order, until that train holds none of them any more (released by
  * passage, cancel, expiry or sweep). The kernel grants the blocks of one commit in travel order
  * (`CandidateCommitter` announces its forward blocks in path order), so the order check tells a route from the
- * reverse route over the same sections; a route of one section has no order to check.
+ * reverse route over the same sections.
+ *
+ * **A route of one section** has no order to check, so its direction comes from the sections the same train holds
+ * at its ends ([RouteEnds]): it is live when the train holds a section behind its entry end reserved before the
+ * route's section (the train came from there), or a section ahead of its exit end reserved after it (the same commit
+ * runs on). A route that enters at the edge of the network (no section behind its entry end) is also live when the
+ * train holds no section at its exit end reserved before it: it can only have come in from the edge. A train that
+ * holds the section with no neighbour inside the network (it started on it) has no known direction, so neither the
+ * route nor its reverse is live for it until it reserves a neighbour; such an overlap is not counted.
  *
  * **Occupied section.** A section is occupied from its `OccupancySet` until its `OccupancyCleared`.
  *
@@ -30,11 +39,13 @@ import cz.vutbr.fit.interlockSim.ports.SectionCrossing
  * @param routeSections the sections of every route of [notEnforcedPairs], in travel order, by route key
  * @param notEnforcedPairs the not-enforced pairs (`routeA` < `routeB`)
  * @param crossingPairs the crossing section pairs
+ * @param routeEnds the sections at the two ends of each route, by route key; read for a route of one section only
  */
 internal class ConflictOverlapCounter(
 	routeSections: Map<String, List<String>>,
 	notEnforcedPairs: List<Pair<String, String>>,
-	crossingPairs: List<SectionCrossing>
+	crossingPairs: List<SectionCrossing>,
+	private val routeEnds: Map<String, RouteEnds> = emptyMap()
 ) : ConflictOverlapSource {
 	private val sectionsOfRoute: Map<String, List<String>> =
 		notEnforcedPairs
@@ -43,9 +54,10 @@ internal class ConflictOverlapCounter(
 			.associateWith { routeSections[it].orEmpty() }
 			.filterValues { it.isNotEmpty() }
 
+	/** The routes to check when a section is reserved: its own, and every one-section route it is a neighbour of. */
 	private val routesOfSection: Map<String, List<String>> =
 		sectionsOfRoute.entries
-			.flatMap { (route, sections) -> sections.distinct().map { it to route } }
+			.flatMap { (route, sections) -> (sections + neighboursOf(route, sections)).distinct().map { it to route } }
 			.groupBy({ it.first }, { it.second })
 
 	private val routePairEpisodes =
@@ -132,10 +144,33 @@ internal class ConflictOverlapCounter(
 	): Boolean {
 		val sequences =
 			sectionsOfRoute.getValue(route).map { section ->
-				holder[section]?.takeIf { it.first == trainId }?.second ?: return false
+				heldBy(section, trainId) ?: return false
 			}
-		return sequences.first() <= sequences.last()
+		if (sequences.size > 1) return sequences.first() <= sequences.last()
+		val own = sequences.single()
+		val ends = routeEnds[route] ?: return false
+		val heldBefore = { section: String -> heldBy(section, trainId)?.let { it < own } == true }
+		val heldAfter = { section: String -> heldBy(section, trainId)?.let { it > own } == true }
+		return ends.beforeEntrySectionIds.any(heldBefore) ||
+			ends.afterExitSectionIds.any(heldAfter) ||
+			(ends.beforeEntrySectionIds.isEmpty() && ends.afterExitSectionIds.none(heldBefore))
 	}
+
+	/** The reservation sequence number of [section] when [trainId] holds it. */
+	private fun heldBy(
+		section: String,
+		trainId: String
+	): Long? = holder[section]?.takeIf { it.first == trainId }?.second
+
+	private fun neighboursOf(
+		route: String,
+		sections: List<String>
+	): List<String> =
+		if (sections.size == 1) {
+			routeEnds[route]?.let { it.beforeEntrySectionIds + it.afterExitSectionIds }.orEmpty()
+		} else {
+			emptyList()
+		}
 
 	/** The episodes of a set of pairs whose parts become true and false. */
 	private class EpisodeTracker(
