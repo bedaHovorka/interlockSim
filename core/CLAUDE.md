@@ -60,9 +60,10 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
   (the translation of a dispatcher's `renew_route`) and decoded only by the replay `CommandCodec`; no translator,
   applier, hold, sweeper or control arm renews by itself. Every module's `src/` trees are inputs of its task.
 - **The V1 decision family is retired (Issue #1634):** the `Dispatcher` seam returns `HighLevelCommand`, and
-  `RetiredDispatchDecisionArchitectureTest` (a plain `jvmTest`) fails when any source of any module, KDoc included,
-  names the retired decision type, its kind enum, its signal and switch subtypes or the deleted path-command
-  translator. The recorded wire names (`ReleaseRoute`, `NoAction`) are strings and stay.
+  `retiredDecisionTypesCheck` runs `RetiredDispatchDecisionArchitectureTest`, which fails when any source of any
+  module, KDoc included, names the retired decision type, its kind enum, its signal and switch subtypes or the
+  deleted path-command translator (and `RetiredHoldDecisionArchitectureTest`, #1483). The recorded wire names
+  (`ReleaseRoute`, `NoAction`) are strings and stay. Every module's `src/` trees are inputs of its task.
 - **Only the command executor registers a deferred cancel:** `deferredCancelRegistrationCheck` (Issue #1664) runs
   `DeferredCancelRegistrationArchitectureTest`: the port's `registerDeferredTrainCancel` / `registerDeferredRouteCancel`
   are called only by `NetworkCommandExecutor`, and the kernel's `rememberDeferred…Cancel` only by
