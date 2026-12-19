@@ -122,3 +122,20 @@ internal fun pooledSeedCells(
 			val runs = members.flatMap { it.report.snapshots }
 			ParameterSweepCell(group.second.copy(pooledSeedSets = members.size), aggregate(runs), outcomeOf(runs))
 		}
+
+/**
+ * The ranked [cells] of a grid that pools over seeds, with their pooled lines (Issue #1636): the cells of one group
+ * (equal but for their seeds, as [pooledSeedCells] groups them) stay together, in the order of each group's best-ranked
+ * cell, and each group's pooled line follows its own per-seed rows.
+ */
+internal fun withPooledSeedLines(
+	cells: List<ParameterSweepCell>,
+	aggregate: (List<DispatcherRunSnapshot>) -> ArmReport,
+	outcomeOf: (List<DispatcherRunSnapshot>) -> RailwayOutcome
+): List<ParameterSweepCell> {
+	val pooledByGroup =
+		pooledSeedCells(cells, aggregate, outcomeOf).associateBy { it.report.arm to it.key.copy(pooledSeedSets = null) }
+	return cells
+		.groupBy { it.report.arm to it.key.withoutSeeds }
+		.flatMap { (group, members) -> members + listOfNotNull(pooledByGroup[group]) }
+}

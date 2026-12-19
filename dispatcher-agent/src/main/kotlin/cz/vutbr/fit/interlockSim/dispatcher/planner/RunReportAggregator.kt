@@ -917,11 +917,10 @@ class RunReportAggregator(
 		sb.appendLine()
 
 		val cells = parameterSweepCells(reports)
-		// Issue #1636: a grid that pools over seeds adds its pooled lines after the per-seed ones.
-		val ranked =
-			if (poolOverSeeds) cells + pooledSeedCells(cells, ::aggregate, ::aggregateRailwayOutcome) else cells
+		// Issue #1636: a grid that pools over seeds adds each group's pooled line right after the group's per-seed rows.
+		val ranked = if (poolOverSeeds) withPooledSeedLines(cells, ::aggregate, ::aggregateRailwayOutcome) else cells
 
-		appendParameterSweepLegend(sb)
+		appendParameterSweepLegend(sb, poolOverSeeds)
 		appendHygieneTable(sb, ranked)
 		appendOutcomesTable(sb, ranked)
 		// Issue #1306, #1333: the same cells, so wall time is never pooled across networks.
@@ -1066,7 +1065,10 @@ class RunReportAggregator(
 	 * Legend for the Parameter Sweep tables. Several of these metrics have names that sound
 	 * interchangeable and are not — see each bullet for the exact numerator and denominator.
 	 */
-	private fun appendParameterSweepLegend(sb: StringBuilder) {
+	private fun appendParameterSweepLegend(
+		sb: StringBuilder,
+		poolOverSeeds: Boolean
+	) {
 		sb.appendLine("### Legend")
 		sb.appendLine()
 		sb.appendLine(
@@ -1152,8 +1154,20 @@ class RunReportAggregator(
 				"termination-gated and is the authoritative per-cell outcome figure; `journeysCompleted` is " +
 				"still reported alongside it, for comparison only."
 		)
+		if (poolOverSeeds) appendPooledLinesLegend(sb)
 		sb.appendLine(PerformanceReportSection.legend())
 		sb.appendLine()
+	}
+
+	/** The legend bullet of the pooled lines of a grid that pools over seeds (Issue #1636). */
+	private fun appendPooledLinesLegend(sb: StringBuilder) {
+		sb.appendLine(
+			"- **Pooled lines (issue #1636)** — a line whose Seed reads `pooled over n seed sets` follows the " +
+				"per-seed rows of its group: the rows equal but for their sampling and traffic seeds, kept together. " +
+				"Its Runs, Passing and Gate cover all n seed sets and repeat the runs those per-seed rows already " +
+				"count, so never add it to them; it is a reading across seeds, not the arm's verdict (Arm " +
+				"Comparison gives that). The wall-time budget below the Performance table counts every run once."
+		)
 	}
 
 	/** The legend bullet of the Exits by own InOut and Exit bar columns (Issue #1315). */

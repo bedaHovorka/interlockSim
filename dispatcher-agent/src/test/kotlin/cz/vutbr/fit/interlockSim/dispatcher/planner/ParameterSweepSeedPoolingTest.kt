@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsExactly
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.ExampleNames
@@ -183,6 +184,44 @@ class ParameterSweepSeedPoolingTest {
 		assertThat(pooled.size).isEqualTo(3)
 		assertThat(pooled).isEqualTo(budgetLines(poolOverSeeds = false))
 		assertThat(pooled.single { it.startsWith("- Aborted runs") }).contains("): 1;")
+	}
+
+	@Test
+	fun `each pooled line follows its own group's per-seed rows`() {
+		val runs =
+			listOf(
+				llmRun("a", seed = 1),
+				llmRun("b", seed = 2),
+				llmRun("c", seed = 1).copy(example = ExampleNames.CERVENY_UJEZD_AI),
+				llmRun("d", seed = 2).copy(example = ExampleNames.CERVENY_UJEZD_AI)
+			)
+
+		val rows = llmRows(runs, poolOverSeeds = true)
+
+		assertThat(rows.map { it[EXAMPLE_COLUMN] to it[SEED_COLUMN].startsWith("pooled") }).containsExactly(
+			ExampleNames.CERVENY_UJEZD_AI to false,
+			ExampleNames.CERVENY_UJEZD_AI to false,
+			ExampleNames.CERVENY_UJEZD_AI to true,
+			ExampleNames.SHUNTING_LOOP_AI to false,
+			ExampleNames.SHUNTING_LOOP_AI to false,
+			ExampleNames.SHUNTING_LOOP_AI to true
+		)
+	}
+
+	@Test
+	fun `the legend explains the pooled lines only in a pooled report`() {
+		val runs = listOf(llmRun("a", seed = 1), llmRun("b", seed = 2))
+
+		val pooled = aggregator.renderMarkdown(listOf(aggregator.aggregate(runs)), poolOverSeeds = true)
+		val unpooled = aggregator.renderMarkdown(listOf(aggregator.aggregate(runs)), poolOverSeeds = false)
+
+		assertThat(pooled).contains(
+			"- **Pooled lines (issue #1636)** — a line whose Seed reads `pooled over n seed sets` follows the " +
+				"per-seed rows of its group"
+		)
+		assertThat(pooled).contains("repeat the runs those per-seed rows already count")
+		assertThat(pooled).contains("not the arm's verdict")
+		assertThat(unpooled).doesNotContain("Pooled lines (issue #1636)")
 	}
 
 	private companion object {
