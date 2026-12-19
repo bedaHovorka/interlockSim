@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.isNotSameInstanceAs
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
@@ -138,10 +139,9 @@ class DispatcherAgentModuleTest : DispatcherKoinTestBase() {
 	fun ollamaExecutorConfigDefaultsAreToolCapableModel() {
 		val config: OllamaExecutorConfig by inject(OllamaExecutorConfig::class.java)
 
-		// Default model should be tool-capable (qwen2.5:7b-instruct per spec)
-		assertThat(config.modelName).isInstanceOf(String::class)
-		// Validation should not throw for default config
-		config.validateToolCapableModel()
+		// The wired config is the resolved profile's (Issue #1587); its tag comes from the default profile id of
+		// dispatcher-defaults.properties, never a code constant (Issue #1633). Tool capability is the preflight's.
+		assertThat(config.modelName).isEqualTo(DispatcherModelProfiles.shipped.defaultProfile().derivedTag)
 	}
 
 	@Test

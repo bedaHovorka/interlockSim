@@ -147,8 +147,9 @@ Expected output: JSON list of pulled models, including `qwen2.5:7b-instruct`.
 | `retryAttempts` | `3` | Retries on transient failure |
 
 **Note:** only `ollamaEndpoint` is consumed at executor-construction time (as the
-`OllamaClient`'s `baseUrl`). `modelName` feeds [validateToolCapableModel]
-fail-fast validation; `temperature`/`topP`/`maxTokens`/`inferenceTimeout` are per-call
+`OllamaClient`'s `baseUrl`). `modelName` is not judged by name since Issue #1633: whether the model
+calls tools is read from its `/api/show` capabilities by the LLM run preflight (`LlmRunPreflight`,
+Issue #1626); `temperature`/`topP`/`maxTokens`/`inferenceTimeout` are per-call
 `Prompt`/`LLModel` parameters in Koog's API and are threaded through when a `Prompt` is
 built and executed — that wiring is SP1.6 (#551), not this executor.
 

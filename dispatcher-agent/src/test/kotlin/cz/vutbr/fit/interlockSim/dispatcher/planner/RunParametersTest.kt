@@ -101,7 +101,7 @@ class RunParametersTest {
 
 		val decoded = json.decodeFromString(RunParameters.serializer(), legacyParamsJson)
 
-		assertThat(decoded.inferenceTimeoutSeconds).isEqualTo(KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS)
+		assertThat(decoded.inferenceTimeoutSeconds).isEqualTo(RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS)
 		assertThat(decoded.promptVariant).isEqualTo(RunParameters.DEFAULT_PROMPT_VARIANT)
 	}
 
@@ -115,7 +115,7 @@ class RunParametersTest {
 	}
 
 	@Test
-	@DisplayName("the Kotlin-level default for inferenceTimeoutSeconds matches KoogAgentPlanAdapter's own default")
+	@DisplayName("the Kotlin-level default for inferenceTimeoutSeconds is the named legacy value")
 	fun kotlinDefaultMatchesAdapterDefault() {
 		val params =
 			RunParameters(
@@ -127,7 +127,7 @@ class RunParametersTest {
 				seed = null
 			)
 
-		assertThat(params.inferenceTimeoutSeconds).isEqualTo(KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS)
+		assertThat(params.inferenceTimeoutSeconds).isEqualTo(RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS)
 		assertThat(params.promptVariant).isEqualTo(RunParameters.DEFAULT_PROMPT_VARIANT)
 	}
 

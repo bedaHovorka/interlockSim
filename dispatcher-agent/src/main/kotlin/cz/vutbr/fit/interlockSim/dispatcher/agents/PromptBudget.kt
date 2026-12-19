@@ -23,8 +23,18 @@ enum class PromptPart(
 	/** The DISPATCHER procedure and rules (`KoogAgentFactory.buildSystemPrompt`). */
 	PROCEDURE(true),
 
-	/** The STATION TOPOLOGY block with its route block, without the worked examples. */
+	/**
+	 * The STATION TOPOLOGY block without its route lines ([ROUTES]) and without the worked examples. The closing
+	 * "… more routes not shown" line of a cut route block counts here.
+	 */
 	STATION_TOPOLOGY(true),
+
+	/**
+	 * The route lines of the V1 STATION TOPOLOGY (Issue #1633): the lines `StationTopologySerializer.routeSection`
+	 * shows within this budget, by its own ordering. V2 renders no route block. A static part, but not a counted cut
+	 * part: its cut is the serializer's own closing line, fixed per station and run.
+	 */
+	ROUTES(true),
 
 	/** The worked examples at the end of the V1 STATION TOPOLOGY block (`StationTopologySerializer.workedExamplesText`). */
 	WORKED_EXAMPLES(true),
@@ -81,9 +91,15 @@ enum class PromptPart(
  *   is counted in the run JSON (`promptPartCuts`).
  *
  * The budgets were set on the static parts measured with [PromptTokenEstimate] (V1 / V2, as
- * `PromptStaticPartsBudgetTest` prints them): procedure 592 / 640; STATION TOPOLOGY on vyhybna 357 / 138, on Červený
+ * `PromptStaticPartsBudgetTest` printed them at #1637): procedure 592 / 640; STATION TOPOLOGY on vyhybna 357 / 138, on Červený
  * Újezd 3,073 / 396, on Praha 5,316 / 1,630; worked examples 221 to 238 / none; tool schemas 744 on vyhybna, 752 on
  * Červený Újezd, 748 on Praha / 595 on every station.
+ * The V1 route block (until #1633 the code constant `MAX_ROUTE_SECTION_TOKENS`) is the part [PromptPart.ROUTES] of
+ * 3,000, carved out of the V1 STATION TOPOLOGY budget (5,600 → 2,600), so the V1 sum is unchanged. A budget is bound
+ * to `num_ctx` by the profile-load fit rule ([fits]), not scaled from it.
+ *
+ * [PromptTokenEstimate] alone is the uncalibrated fallback (factor 1.0); every budget reads [tokensOf], the estimate
+ * through the profile's calibration on measured `prompt_eval_count` (#1637).
  *
  * @property surface The tool surface the budgets are read for.
  * @property tokenFactor The profile's calibration factor: measured `prompt_eval_count` per estimated token.
@@ -183,7 +199,8 @@ class PromptBudget(
 		private val V1_BUDGETS: Map<PromptPart, Int> =
 			mapOf(
 				PromptPart.PROCEDURE to 900,
-				PromptPart.STATION_TOPOLOGY to 5_600,
+				PromptPart.STATION_TOPOLOGY to 2_600,
+				PromptPart.ROUTES to 3_000,
 				PromptPart.WORKED_EXAMPLES to 400,
 				PromptPart.TOOL_SCHEMAS to 900,
 				PromptPart.CYCLE_HISTORY to 600,
@@ -202,6 +219,7 @@ class PromptBudget(
 			mapOf(
 				PromptPart.PROCEDURE to 800,
 				PromptPart.STATION_TOPOLOGY to 2_000,
+				PromptPart.ROUTES to 0,
 				PromptPart.WORKED_EXAMPLES to 0,
 				PromptPart.TOOL_SCHEMAS to 800,
 				PromptPart.CYCLE_HISTORY to 300,

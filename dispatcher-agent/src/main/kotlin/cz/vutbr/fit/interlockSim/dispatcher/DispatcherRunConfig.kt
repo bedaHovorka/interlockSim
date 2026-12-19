@@ -90,8 +90,7 @@ private val logger = KotlinLogging.logger {}
  *   [cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore.DEFAULT_ROOT].
  * @property inferenceTimeoutSeconds Maximum wall-clock time a single LLM cycle may take before
  *   [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] gives up and falls back
- *   to the rule-based dispatcher for that cycle. Defaults to
- *   [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS]
+ *   to the rule-based dispatcher for that cycle. Defaults to [DEFAULT_INFERENCE_TIMEOUT_SECONDS]
  *   (30s), reproducing the pre-Issue-#893-iteration-2 behaviour — the production default is
  *   unchanged; a longer budget (e.g. 90s) is a grid-only measurement value, never a production
  *   default (traffic-simulation-expert + agent-architect ruling, Issue #893).
@@ -233,7 +232,8 @@ data class DispatcherRunConfig(
 		const val DEFAULT_MAX_ACTIONS_PER_TICK: Int = 3
 
 		/**
-		 * Matches [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS].
+		 * The profile loader's code tier for a profile that leaves `inferenceTimeoutSeconds` out; the default profile
+		 * sets it (Issue #1633).
 		 * The production default is unchanged by Issue #893 iteration 2 — only the sweep grid may
 		 * override it, per the traffic-simulation-expert + agent-architect ruling.
 		 */

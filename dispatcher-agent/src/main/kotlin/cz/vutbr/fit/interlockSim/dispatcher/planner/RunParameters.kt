@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
  *   every cycle times out; 90 s → clean cycles and completed journeys), and #835 requires any
  *   measured rate to name the value it ran at — this field is what lets a run JSON answer that
  *   question on its own, and lets [RunReportAggregator.appendParameterSweep]'s grouping tell two
- *   cells that differ only in this axis apart. Defaults to [KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS]
+ *   cells that differ only in this axis apart. Defaults to [LEGACY_INFERENCE_TIMEOUT_SECONDS]
  *   (30s), the deadline every run used before this field existed, so decoding a run JSON that
  *   predates the field records the deadline that actually applied rather than an unknown value.
  * @property promptVariant Which system-prompt revision produced this run. A plain `String` rather
@@ -78,7 +78,7 @@ data class RunParameters(
 	val maxActionsPerTick: Int,
 	val model: String,
 	val seed: Long?,
-	val inferenceTimeoutSeconds: Long = KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS,
+	val inferenceTimeoutSeconds: Long = LEGACY_INFERENCE_TIMEOUT_SECONDS,
 	val promptVariant: String = DEFAULT_PROMPT_VARIANT,
 	val circuitBreakerFailureThreshold: Int = LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD,
 	val circuitBreakerCooldownSeconds: Double = LlmCircuitBreaker.DEFAULT_COOLDOWN_SECONDS
@@ -92,5 +92,12 @@ data class RunParameters(
 		 * "a prompt was used", just not which revision of it.
 		 */
 		const val DEFAULT_PROMPT_VARIANT: String = "unspecified"
+
+		/**
+		 * Legacy value (Issue #1633): the inference deadline of a run JSON written before [inferenceTimeoutSeconds]
+		 * existed, and the value a run with no model records (the rule-based arms; `:core`'s `RunRecordJsonWriter`
+		 * writes the same 30). Never a model value: an LLM run records its model profile's deadline.
+		 */
+		const val LEGACY_INFERENCE_TIMEOUT_SECONDS: Long = 30L
 	}
 }
