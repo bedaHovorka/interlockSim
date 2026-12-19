@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.module.Module
 import org.koin.test.get
+import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
@@ -84,6 +85,18 @@ class ConflictOverlapRunJsonPathsTest : KoinTestBase() {
 			.isEqualTo(true)
 	}
 
+	@Test
+	fun `a simgui context of a network file carries the count before its run`() {
+		val xmlFile = File(SIMGUI_FIXTURE_DIR.apply { mkdirs() }, "vyhybna.xml")
+		checkNotNull(javaClass.classLoader.getResourceAsStream(BuiltinNetworks.VYHYBNA_XML_PATH)) { "no vyhybna" }
+			.use { input -> xmlFile.outputStream().use { input.copyTo(it) } }
+		val context =
+			(get<Main>().simulationContextOf(arrayOf("simgui", xmlFile.path)) as DefaultSimulationContext).tracked()
+
+		assertThat(context.getMetricsServices().getMetricsCollectionService().hasConflictOverlaps(), name = "simgui")
+			.isEqualTo(true)
+	}
+
 	private fun assertMeasured(
 		example: String,
 		registry: Map<String, (SimulationContextFactory, Array<String>) -> SimulationContext>,
@@ -114,5 +127,8 @@ class ConflictOverlapRunJsonPathsTest : KoinTestBase() {
 		const val END_TIME = "30"
 		const val RUN_ID = "r40-run-json-paths"
 		const val SIM_RUN_NAME = "sim-vyhybna.xml"
+
+		/** Below the working directory, as `Main.createContext` requires. */
+		val SIMGUI_FIXTURE_DIR = File("build/tmp/conflictOverlapRunJsonPathsTest")
 	}
 }
