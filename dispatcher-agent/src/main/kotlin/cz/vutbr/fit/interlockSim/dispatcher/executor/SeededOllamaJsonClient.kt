@@ -230,7 +230,7 @@ object SeededOllamaJsonClient {
 						.uri(URI.create("${config.ollamaEndpoint}$CHAT_PATH"))
 						.header("Content-Type", "application/json")
 						.POST(HttpRequest.BodyPublishers.ofString(body))
-						.timeout(config.inferenceTimeout)
+						.timeout(chatRequestTimeout(config))
 						.build()
 				httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString()).await()
 			} finally {
@@ -252,6 +252,17 @@ object SeededOllamaJsonClient {
 			promptEvalCount = reply.promptEvalCount
 		)
 	}
+
+	/**
+	 * The HTTP timeout of a [chat] request: the run's inference deadline plus [CHAT_TIMEOUT_MARGIN]. The adapter's cycle
+	 * deadline (the same [OllamaExecutorConfig.inferenceTimeout]) cancels the exchange first, so a slow reply ends as
+	 * the adapter's timeout; an HTTP timeout that fired first would end it as a transport fault instead (an
+	 * `HttpTimeoutException` is an [IOException]). The margin only bounds a caller without a deadline.
+	 */
+	internal fun chatRequestTimeout(config: OllamaExecutorConfig): Duration =
+		config.inferenceTimeout.plus(CHAT_TIMEOUT_MARGIN)
+
+	private val CHAT_TIMEOUT_MARGIN: Duration = Duration.ofSeconds(5)
 
 	/** Exposed for tests; matches the path Koog's own `OllamaClient` targets for `/api/chat`. */
 	const val CHAT_PATH: String = "/api/chat"

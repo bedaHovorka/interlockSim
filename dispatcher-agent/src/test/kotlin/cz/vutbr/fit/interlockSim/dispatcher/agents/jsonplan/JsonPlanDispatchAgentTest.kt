@@ -200,6 +200,34 @@ class JsonPlanDispatchAgentTest {
 		assertThat(second).contains("- set_route(T9, S7): T9 is unknown")
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = ["transport", "parse", "cut"])
+	fun `a failed cycle keeps the previous answer's results for the next message`(failure: String) {
+		answer("""{"actions":[{"action":"set_route","train":"T1","target":"S5"}]}""")
+		when (failure) {
+			"transport" -> server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"boom"}"""))
+			"parse" -> answer("""{"actions":[""")
+			else -> answer("""{"actions":[{"action":"renew_route","route":"R2"}]}""", doneReason = "length")
+		}
+		answer("""{"actions":[]}""")
+		val agent = agent()
+
+		decide(agent)
+		runCatching { decide(agent) }
+		decide(agent)
+
+		requestBody()
+		requestBody()
+		val third =
+			requestBody()["messages"]!!
+				.jsonArray
+				.last()
+				.jsonObject["content"]!!
+				.jsonPrimitive.content
+		assertThat(third).contains(JsonPlanDispatchAgent.RESULTS_HEADER)
+		assertThat(third).contains("- set_route(T1, S5): accepted")
+	}
+
 	@Test
 	fun `an emergency cancel runs before the other actions of the answer`() {
 		answer(

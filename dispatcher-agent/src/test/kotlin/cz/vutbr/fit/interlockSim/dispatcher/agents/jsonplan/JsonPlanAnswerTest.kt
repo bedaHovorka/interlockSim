@@ -126,4 +126,22 @@ class JsonPlanAnswerTest {
 		assertThat(argsOf("""{"actions":[{"action":"typed","count":3,"ratio":2.5,"side":"left"}]}"""))
 			.isEqualTo(mapOf("count" to "3", "ratio" to "2.5", "side" to "left"))
 	}
+
+	@ParameterizedTest
+	@ValueSource(strings = ["[]", "\"actions\"", "{}", "{\"reason\":\"go\"}", "{\"actions\":{}}"])
+	fun `an answer without an action list rejects the answer`(content: String) {
+		assertRejected(content)
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = ["\"set_route\"", "[]", "null", "7"])
+	fun `an action that is no JSON object rejects the answer`(entry: String) {
+		assertRejected("""{"actions":[{"action":"set_route","train":"T1","target":"S5"},$entry]}""")
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = ["{\"train\":\"T1\",\"target\":\"S5\"}", "{\"action\":null}", "{\"action\":[]}"])
+	fun `an action without a tool name rejects the answer`(entry: String) {
+		assertRejected("""{"actions":[$entry]}""")
+	}
 }

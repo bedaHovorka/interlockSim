@@ -53,7 +53,8 @@ import kotlinx.serialization.json.JsonObject
  *   channel. An `emergency` cancel runs first, before the other actions are handed off (ADR part 2 §2.6); the others
  *   keep their answer order.
  * - The tools' results reach the model in the next cycle message (no tool loop inside a cycle): one line per action
- *   under [RESULTS_HEADER], ahead of the message; the outcomes at the drain come as on the tool-calling path.
+ *   under [RESULTS_HEADER], ahead of the message; the outcomes at the drain come as on the tool-calling path. A cycle
+ *   that ends without a parsed answer (timeout, transport fault, cut, unparseable) keeps them for the next message.
  *
  * [decideAsync] always returns an empty list: the commands went to the hand-off through the tools, exactly as on the
  * tool-calling path.
@@ -87,14 +88,15 @@ class JsonPlanDispatchAgent(
 	/** The `format` of every request: one source with the tools. */
 	private val schema: JsonObject = JsonPlanSchema.of(tools, maxActions)
 
-	/** The result lines of the previous answer, shown once in the next cycle message. */
+	/** The result lines of the last answer that acted, shown in each cycle message until the next answer is parsed. */
 	@Volatile
 	private var pendingResults: List<String> = emptyList()
 
 	override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> {
 		val context = currentCoroutineContext()
+		// The previous answer's results stay pending until a new answer replaces them: a timeout, a transport fault, a
+		// cut or an unparseable answer shows them again in the next message.
 		val message = resultsBlock() + renderer.render(observation, context[CyclePromptCuts])
-		pendingResults = emptyList()
 		val replies = context[OllamaCycleReplies]
 		val reply =
 			try {
