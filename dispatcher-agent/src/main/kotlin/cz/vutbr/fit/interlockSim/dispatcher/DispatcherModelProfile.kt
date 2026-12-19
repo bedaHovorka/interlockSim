@@ -203,6 +203,9 @@ data class DispatcherModelProfile(
 	/**
 	 * The run JSON's model profile: the measured part [measured] with this declared profile's values that
 	 * `RunParameters` does not already hold, so every value is recorded exactly once.
+	 *
+	 * `profileMatch` is `false` whenever a `-D` flag overrode a profile value ([overrides] not empty; Issue #1636):
+	 * such a run did not run the profile as declared, whatever Ollama reports. Otherwise it is [matches].
 	 */
 	fun recordOf(measured: ModelProfileRecord): ModelProfileRecord =
 		measured.copy(
@@ -214,7 +217,11 @@ data class DispatcherModelProfile(
 			expectedP95CycleLatencySeconds = expectedP95CycleLatencySeconds,
 			idleBoundSimSeconds = idleBoundSimSeconds,
 			warningLeadTimeSimSeconds = warningLeadTimeSimSeconds,
-			profileMatch = matches(measured),
+			profileMatch =
+				when {
+					overrides.isNotEmpty() -> false
+					else -> matches(measured)
+				},
 			profileOverrides = overrides,
 			minimumPacedSpeed = minimumPacedSpeed
 		)
@@ -229,7 +236,8 @@ fun DispatcherModelProfile.runRecordProvider(measured: () -> ModelProfileRecord?
 	val warned = AtomicBoolean(false)
 	return {
 		measured()?.let(::recordOf)?.also { record ->
-			if (record.profileMatch == false && warned.compareAndSet(false, true)) {
+			// The WARN is about the measured part only; an override is already listed in profileOverrides.
+			if (matches(record) == false && warned.compareAndSet(false, true)) {
 				profileLogger.warn {
 					"The model profile '$id' does not match what Ollama reports for '${record.tag}': expected Modelfile " +
 						"${expectedModelfileSha256 ?: "(not pinned)"} and num_predict ${expectedNumPredict ?: "(none)"}, " +
