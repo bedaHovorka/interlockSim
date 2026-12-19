@@ -251,6 +251,10 @@ class ExampleRegistry {
 				// Initialize dynamic wrapper map by calling getInOuts()
 				context.getInOuts()
 				context.apply(block)
+				// Issue #1616: every example records the R40 count, also one that wires no dispatcher (multiTrainLoop,
+				// threeTrainLoop); a context the block already wired keeps its count.
+				wireConflictOverlapCount(context)
+				context
 			}
 
 	/**

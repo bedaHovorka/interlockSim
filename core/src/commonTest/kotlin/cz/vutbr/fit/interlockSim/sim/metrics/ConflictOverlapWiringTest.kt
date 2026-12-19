@@ -25,7 +25,7 @@ import kotlin.test.Test
 
 /**
  * The R40 count is wired by the rule-based arm's own wiring (Issue #1616), so the control arm and `:fast-sim` record
- * it; a run whose wiring never asked for it records none.
+ * it; a bare run whose wiring never asked for it records none.
  */
 class ConflictOverlapWiringTest : CommonKoinTestBase() {
 	private fun load(xml: String): DefaultSimulationContext =
@@ -50,12 +50,28 @@ class ConflictOverlapWiringTest : CommonKoinTestBase() {
 		assertThat(context.record().conflictOverlaps, name = "Červený Újezd R40 count").isNotNull()
 	}
 
+	/**
+	 * A bare `:core` run with no wiring writes no run JSON and records no count; every path that writes a run JSON
+	 * wires it (the `sim` mode, every example and every dispatcher wiring of `:desktop-ui`, and `:fast-sim`).
+	 */
 	@Test
-	fun aRunWiredWithoutTheCountRecordsNone() {
+	fun aBareCoreRunThatWritesNoRunJsonRecordsNoCount() {
 		val context = load(NetworkResources.VYHYBNA_XML)
 		runShuntingLoop(context, END_TIME, wireDispatcher = { _, _ -> })
 
-		assertThat(context.record().conflictOverlaps, name = "R40 count of a dispatcher-less run").isNull()
+		assertThat(context.record().conflictOverlaps, name = "R40 count of a bare core run").isNull()
+	}
+
+	/** Review finding of #1616: a wiring after the run started has its listener dropped, so it records nothing. */
+	@Test
+	fun aWiringAfterTheRunStartedRecordsNoCount() {
+		val context = load(NetworkResources.VYHYBNA_XML)
+		runShuntingLoop(context, END_TIME, wireDispatcher = { _, _ -> })
+
+		wireConflictOverlapCount(context)
+
+		assertThat(context.getMetricsServices().getMetricsCollectionService().hasConflictOverlaps(), name = "recorded")
+			.isFalse()
 	}
 
 	@Test

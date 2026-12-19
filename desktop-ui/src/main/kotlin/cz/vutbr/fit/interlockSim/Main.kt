@@ -53,6 +53,7 @@ import cz.vutbr.fit.interlockSim.gui.RunRecipe
 import cz.vutbr.fit.interlockSim.sim.TextReporter
 import cz.vutbr.fit.interlockSim.sim.Verbosity
 import cz.vutbr.fit.interlockSim.sim.metrics.performanceLine
+import cz.vutbr.fit.interlockSim.sim.metrics.wireConflictOverlapCount
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
@@ -171,6 +172,8 @@ class Main {
 		// Issue #1625 review: one run JSON per run -- the stall sink's minimal one before the guard's exit, or the
 		// run's own after it returned.
 		val writeClaim = SimRunPersistence.WriteClaim()
+		// Issue #1616: the sim mode's run JSON holds a measured R40 count; a context its wiring counts already keeps it.
+		wireConflictOverlapCount(context)
 		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { report ->
 			SimRunPersistence.persistEngineStall(context, runName, report.simTime, writeClaim)
 		}
