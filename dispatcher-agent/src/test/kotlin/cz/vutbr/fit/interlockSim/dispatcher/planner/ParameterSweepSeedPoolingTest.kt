@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -159,6 +160,29 @@ class ParameterSweepSeedPoolingTest {
 		val rows = llmRows(listOf(llmRun("a", seed = 1), llmRun("b", seed = 1)), poolOverSeeds = true)
 
 		assertThat(rows.filter { it[SEED_COLUMN].startsWith("pooled") }).isEmpty()
+	}
+
+	@Test
+	fun `the budget lines of a pooled grid count every run once, as the unpooled report does`() {
+		val runs =
+			listOf(
+				llmRun("a", seed = 1).copy(processWallSeconds = 10.0, endCause = RunEndCause.TIMEOUT_ABORT),
+				llmRun("b", seed = 2).copy(processWallSeconds = 20.0),
+				llmRun("c", seed = 2).copy(processWallSeconds = 30.0)
+			)
+
+		fun budgetLines(poolOverSeeds: Boolean): List<String> =
+			aggregator
+				.renderMarkdown(listOf(aggregator.aggregate(runs)), poolOverSeeds)
+				.substringAfter("Wall-time budget")
+				.lines()
+				.filter { it.startsWith("- Whole run") || it.startsWith("- Kernel only") || it.startsWith("- Aborted runs") }
+
+		val pooled = budgetLines(poolOverSeeds = true)
+
+		assertThat(pooled.size).isEqualTo(3)
+		assertThat(pooled).isEqualTo(budgetLines(poolOverSeeds = false))
+		assertThat(pooled.single { it.startsWith("- Aborted runs") }).contains("): 1;")
 	}
 
 	private companion object {
