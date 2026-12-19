@@ -381,13 +381,15 @@ class DispatchDecisionApplier(
 	/**
 	 * A parent the operator rejected (Issue #1619, ruling F4): it goes to [operatorRejectionSink], and a V2 call also
 	 * to the next cycle message as one [AppliedOutcome.OperatorRejected] line (Issue #1630). A V1 decision publishes
-	 * nothing, so the V1 cycle message stays byte-equal.
+	 * nothing, so the V1 cycle message stays byte-equal. A rejection with a call is a routed parent's, whose id and
+	 * tick index come from its correlation together; one with neither publishes nothing.
 	 */
 	private fun onOperatorRejected(rejection: OperatorRejection) {
 		operatorRejectionSink?.onOperatorRejected(rejection)
 		val call = rejection.call ?: return
 		val id = rejection.id ?: return
-		outcomeSink?.publish(AppliedOutcome.OperatorRejected(call, id, rejection.tickIndex ?: 0L))
+		val tickIndex = rejection.tickIndex ?: return
+		outcomeSink?.publish(AppliedOutcome.OperatorRejected(call, id, tickIndex))
 	}
 
 	/** The held batch of the inline SEMI_AUTO row being carried out (Issue #1619); [commit] posts it. */

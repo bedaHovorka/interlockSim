@@ -137,6 +137,10 @@ object CommandOutcomeText {
 	 * A refused route release (`RELEASE_REFUSED`, Issue #1630): code and class, the cut point the kernel named, if
 	 * any, and when it clears, then [REFUSED_NOTHING_CHANGED]. The kernel's own detail is over the cap, so the line
 	 * says it in the V2 words.
+	 *
+	 * The words are tied to the one cause the kernel refuses a release for (#1258): the route cannot be cut where the
+	 * train stands, and the refusal clears when the train moves. They do not read the denial's detail; a kernel
+	 * refusal for another cause needs its own words here, or this line would tell the model the wrong cause.
 	 */
 	private fun refusedRelease(denial: Denial): String {
 		val at = denial.conflictAt?.let { " (at ${it.name})" }.orEmpty()
