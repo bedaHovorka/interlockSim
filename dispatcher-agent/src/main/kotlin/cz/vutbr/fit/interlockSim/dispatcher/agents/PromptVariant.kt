@@ -61,7 +61,23 @@ enum class PromptVariant {
 	 * Origin, target and destination of the examples change together, so the arm measures
 	 * "structural vs alphabetical examples", not one name.
 	 */
-	REVISED_STRUCTURAL;
+	REVISED_STRUCTURAL,
+
+	/**
+	 * The V2 prompt, the minimum (Issue #1588; agent-architect, 2026-12-08): [REVISED]'s framing with the V2 tool
+	 * procedure. It names no `request_route` and no `from` argument; the NEXT SECTION of an active train is
+	 * offered as a `set_route` target. Its surface is [ToolSurface.V2] (under construction), and only
+	 * `-Dinterlocksim.dispatcher.promptVariant=V2` selects it: no shipped profile does.
+	 */
+	V2;
+
+	/** The tool surface this variant's prompt describes (Issue #1588): [ToolSurface.V2] for [V2], else [ToolSurface.V1]. */
+	val toolSurface: ToolSurface
+		get() =
+			when (this) {
+				BASELINE, REVISED, REVISED_STRUCTURAL -> ToolSurface.V1
+				V2 -> ToolSurface.V2
+			}
 
 	companion object {
 		/**

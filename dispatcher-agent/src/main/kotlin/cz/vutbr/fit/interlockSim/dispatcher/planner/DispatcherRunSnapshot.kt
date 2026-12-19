@@ -309,6 +309,11 @@ import kotlinx.serialization.Serializable
  *   Ollama `/api/chat` replies, as a distribution per run and as sums per silent-cycle cause ([OllamaReplyStats],
  *   Issue #1635). `null` for a run with no LLM arm, a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot, and files
  *   before schema 42.
+ * @property toolSurface the tool surface the LLM was given (`V1` or `V2`, `ToolSurface`, Issue #1588), derived from
+ *   the run's prompt variant; `null` for a run with no LLM arm and for files before schema 45
+ * @property toolNames the exact tool names of [toolSurface], in assembly order (Issue #1588); a report never pools
+ *   runs whose tool names differ: [RunReportAggregator.aggregateByArm] keys an arm's report by them (a run of an LLM
+ *   arm without them counts as V1), and the Parameter Sweep cells are split by the prompt variant they derive from
  *
  * @see DispatcherRunRecorder
  * @see RunSnapshotStore
@@ -404,7 +409,9 @@ data class DispatcherRunSnapshot(
 	 * schema 44): a detail of [endCause] that never replaces it. `null` when the join completed or the run had no
 	 * dispatcher thread.
 	 */
-	val dispatcherJoinTimeoutSeconds: Double? = null
+	val dispatcherJoinTimeoutSeconds: Double? = null,
+	val toolSurface: String? = null,
+	val toolNames: List<String>? = null
 ) {
 	companion object {
 		/**
@@ -623,9 +630,19 @@ data class DispatcherRunSnapshot(
 		 *   completed or the run had no dispatcher thread. A nullable field with a default, so every version 1-43
 		 *   file still decodes; a replay refuses a version 43 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 45 (Issue #1588), the versioned tool surface: the snapshot gained [toolSurface] and
+		 *   [toolNames]. Both default to `null`, so every version 1-44 file still decodes; a replay refuses a
+		 *   version 44 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 44
+		const val CURRENT_SCHEMA_VERSION: Int = 45
+
+		/**
+		 * Schema version that introduced [toolSurface] and [toolNames] (Issue #1588). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE: Int = 45
 
 		/**
 		 * Schema version that introduced [dispatcherJoinTimeoutSeconds] (Issue #1586). Pinned, in the

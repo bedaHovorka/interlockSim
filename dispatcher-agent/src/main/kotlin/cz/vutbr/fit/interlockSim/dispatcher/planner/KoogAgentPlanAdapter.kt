@@ -11,9 +11,11 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
@@ -830,6 +832,20 @@ class KoogAgentPlanAdapter(
 	/** Whether a tool of the cycle in progress posted an emergency command the queue accepted (Issue #1484). */
 	private fun postedEmergencyThisCycle(): Boolean = acceptedLlmEmergencyPosts() > emergencyPostMark
 
+	/** This cycle's V2 tool calls as the model made them (Issue #1588), for the cycle history. */
+	private fun v2CallsThisCycle(): List<String> =
+		sinkHolder.emittedCommandsThisCycle().mapNotNull(CommandOutcomeText::callOf)
+
+	/**
+	 * The emitted actions the skipped NEXT SECTION offers are counted from (Issue #1588): a V2 `set_route` acts on
+	 * its train's offer as a V1 `request_route` does, so it stands in as one, with no origin.
+	 */
+	private fun emittedForOfferCount(): List<DispatchAction> =
+		sinkHolder.emittedActionsThisCycle() +
+			sinkHolder.emittedCommandsThisCycle().filterIsInstance<HighLevelCommand.SetRoute>().map {
+				DispatchAction.RequestRoute(it.train, fromEndpointName = "", toEndpointName = it.target)
+			}
+
 	/**
 	 * Classifies an acting cycle from its emissions: [TickOutcome.LLM_ACTIONS], or
 	 * [TickOutcome.LLM_NO_OP] when every emission this cycle was an explicit `no_op` (Issue #834,
@@ -841,10 +857,11 @@ class KoogAgentPlanAdapter(
 	 * disjunct), where "no no_op among zero emissions" means the actions came back as the return
 	 * value — the action case.
 	 */
-
 	private fun outcomeFromEmissions(): TickOutcome {
 		val emitted = sinkHolder.emittedActionsThisCycle()
-		return if (emitted.isNotEmpty() && emitted.all { it is DispatchAction.NoOp }) {
+		// Issue #1588: a V2 command is an action, so a cycle with one is no no_op cycle.
+		val v2Actions = sinkHolder.emittedCommandsThisCycle().any { it !is HighLevelCommand.NoOp }
+		return if (!v2Actions && emitted.isNotEmpty() && emitted.all { it is DispatchAction.NoOp }) {
 			TickOutcome.LLM_NO_OP
 		} else {
 			TickOutcome.LLM_ACTIONS
@@ -997,7 +1014,7 @@ class KoogAgentPlanAdapter(
 				ollamaReplies = cycleReplies?.replyFacts ?: emptyList()
 			)
 		)
-		cycleHistory.record(simTime, outcome, sinkHolder.emittedActionsThisCycle())
+		cycleHistory.record(simTime, outcome, sinkHolder.emittedActionsThisCycle(), v2CallsThisCycle())
 		// Issue #1413: a count that failed still showed a message, so it names no train rather than stale ones.
 		val skippedTrainIds =
 			countOffersFrom?.let { nextSectionOffers?.skippedTrainIds ?: emptySet() }
@@ -1037,7 +1054,7 @@ class KoogAgentPlanAdapter(
 			null -> null to false
 			else ->
 				try {
-					nextSectionOfferCounter.count(observation, sinkHolder.emittedActionsThisCycle()) to false
+					nextSectionOfferCounter.count(observation, emittedForOfferCount()) to false
 				} catch (e: Exception) {
 					logger.warn(e) {
 						"KoogAgentPlanAdapter: counting the skipped NEXT SECTION offers failed — recording the " +

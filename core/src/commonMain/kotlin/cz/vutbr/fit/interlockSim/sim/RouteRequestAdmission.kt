@@ -385,6 +385,24 @@ object RouteRequestAdmission {
 	}
 
 	/**
+	 * Whether an input of [inputs] owned by [trainId] and facing one of [from] lists [exitName] as a station-exit
+	 * candidate one section ahead (Issue #1588): V2 `set_route` then lets [admits] judge another exit of the
+	 * train's own line (Issue #1299) instead of refusing it `TARGET_NOT_TRAIN_DESTINATION`. A membership check
+	 * only; it selects nothing.
+	 */
+	fun listsStationExit(
+		inputs: List<BlockInputObservation>,
+		trainId: String,
+		from: Collection<String>,
+		exitName: String
+	): Boolean =
+		inputs.any { input ->
+			input.ownerTrainId == trainId &&
+				input.towardSemaphoreName in from &&
+				input.candidateTargets.any { it.name == exitName && it.kind == SeparatorKind.IN_OUT }
+		}
+
+	/**
 	 * Whether [name] leads toward this input's own exit: the exit itself as a station-exit candidate,
 	 * or a signal beyond which it is reachable.
 	 */

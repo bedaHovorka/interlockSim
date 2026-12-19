@@ -118,7 +118,8 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 		 * otherwise reach a real sweep run untested.
 		 */
 		@ParameterizedTest
-		@EnumSource(PromptVariant::class)
+		// Issue #1588: the V2 prompt needs the wiring's route table; V2PromptTest checks its text for menus.
+		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("no numbered-option lines, no 'option'/'choose one'/'select' token")
 		fun systemPromptHasNoMenuArtifacts(variant: PromptVariant) {
 			loadShuntingLoopContext().use { context ->

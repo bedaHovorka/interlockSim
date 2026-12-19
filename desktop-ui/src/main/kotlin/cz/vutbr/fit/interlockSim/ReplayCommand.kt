@@ -24,7 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedReplayFeeder
-import cz.vutbr.fit.interlockSim.dispatcher.routing.toDispatchDecision
+import cz.vutbr.fit.interlockSim.dispatcher.routing.hasRoutedForm
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
@@ -197,8 +197,9 @@ internal class ReplayCommand(
 				refused("the recorded command ${it.seq} came through the emergency channel, which this replay does not feed")
 			)
 		}
-		// Fix round 2 (M4): the replay feeds the arm's applier decisions; a parent with no decision form cannot be fed.
-		recording.commands.firstOrNull { it.parent?.toDispatchDecision() == null }?.let {
+		// Fix round 2 (M4): a parent the routed replay cannot feed is refused here. Issue #1588: the feeder's own
+		// predicate, so a V2 parent it carries out (set_route, cancel_route by id, renew_route) is replayed too.
+		recording.commands.firstOrNull { it.parent?.hasRoutedForm() != true }?.let {
 			return Read.Refused(
 				refused("the recorded command ${it.seq} has the parent ${it.parent}, which has no decision form")
 			)

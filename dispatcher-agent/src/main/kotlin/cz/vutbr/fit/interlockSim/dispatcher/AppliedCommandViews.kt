@@ -29,7 +29,10 @@ internal const val RENEW_ROUTE_COMMAND: String = "renew_route"
  * hands in directly are recorded alike (Issue #1480). `null` for a `no_op`, which is never an action.
  *
  * Only the commands the agent stack carries out today have a name of their own; a V2 command is recorded
- * under its own simple name and the train it names (SP11 gives the V2 tools their record rows).
+ * under its own simple name and the train it names (SP11 gives the V2 tools their record rows). Its subject spells
+ * the call's arguments as `RejectionRecordingTool` does for a pre-check refusal of the same call: `via` as `from`,
+ * the target as `to`, and the route id of `cancel_route` and `renew_route` (which name no train) as `to`, so the
+ * refusals of two different routes never chain as one in `RepeatCounter`.
  */
 internal fun HighLevelCommand.recordedAs(): Pair<String, ActionSubject>? =
 	when (this) {
@@ -43,10 +46,10 @@ internal fun HighLevelCommand.recordedAs(): Pair<String, ActionSubject>? =
 			"RequestRoute" to ActionSubject(DispatchDecisionKind.REQUEST_ROUTE.commandType, train, fromName, toName)
 		is HighLevelCommand.CancelTrainRoutes ->
 			"ReleaseRoute" to ActionSubject(DispatchDecisionKind.RELEASE_ROUTE.commandType, train)
-		is HighLevelCommand.SetRoute -> "SetRoute" to ActionSubject("set_route", train, to = target)
-		is HighLevelCommand.Reroute -> "Reroute" to ActionSubject("reroute", train, to = target)
-		is HighLevelCommand.CancelRoute -> "CancelRoute" to ActionSubject("cancel_route", "")
-		is HighLevelCommand.RenewRoute -> "RenewRoute" to ActionSubject(RENEW_ROUTE_COMMAND, "")
+		is HighLevelCommand.SetRoute -> "SetRoute" to ActionSubject("set_route", train, via.orEmpty(), target)
+		is HighLevelCommand.Reroute -> "Reroute" to ActionSubject("reroute", train, via.orEmpty(), target)
+		is HighLevelCommand.CancelRoute -> "CancelRoute" to ActionSubject("cancel_route", "", to = routeId)
+		is HighLevelCommand.RenewRoute -> "RenewRoute" to ActionSubject(RENEW_ROUTE_COMMAND, "", to = routeId)
 		is HighLevelCommand.HoldTrain -> "HoldTrain" to ActionSubject("hold_train", train)
 		is HighLevelCommand.ReleaseHold -> "ReleaseHold" to ActionSubject("release_hold", train)
 	}

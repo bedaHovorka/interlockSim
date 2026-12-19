@@ -453,6 +453,26 @@ sealed interface AppliedOutcome {
 		override val id: CommandId,
 		override val tickIndex: Long
 	) : AppliedOutcome
+
+	/**
+	 * The one outcome line of a V2 tool call (Issue #1588; agent-architect, 2026-12-08): headed by the V2 tool name
+	 * and the model's own arguments ([call], e.g. `set_route(Train 5, k5)`), then what came of it. A granted
+	 * `set_route` names its route id ([routeId]); a `cancel_route` whose train is in approach is [deferred]: its
+	 * start signal is at STOP and the approach-locked sections stay reserved.
+	 */
+	data class CommandOutcome(
+		/** The V2 tool call as the model made it: tool name and its own arguments. */
+		val call: String,
+		val applied: Boolean,
+		/** The refusal; `null` exactly when [applied]. */
+		val denial: Denial?,
+		/** The id of the route a granted `set_route` set, when it is known. */
+		val routeId: String? = null,
+		/** Whether a granted `cancel_route` put its signal to STOP and deferred the release. */
+		val deferred: Boolean = false,
+		override val id: CommandId,
+		override val tickIndex: Long
+	) : AppliedOutcome
 }
 
 /**

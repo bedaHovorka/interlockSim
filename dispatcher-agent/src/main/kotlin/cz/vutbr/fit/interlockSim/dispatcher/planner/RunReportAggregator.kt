@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.time.Instant
@@ -196,7 +197,8 @@ class RunReportAggregator(
 	/**
 	 * Aggregates [snapshots] for a single arm into an [ArmReport].
 	 *
-	 * All snapshots are expected to share the same [DispatcherRunSnapshot.arm].
+	 * All snapshots are expected to share the same [DispatcherRunSnapshot.arm] and [effectiveToolNames]; the report
+	 * carries the first counted run's tool names.
 	 * If [snapshots] is empty the result has `runCount = 0` and `gatePassed = false`.
 	 *
 	 * Issue #1479: a run of an LLM arm counts only when its command source is an LLM
@@ -222,6 +224,15 @@ class RunReportAggregator(
 	 */
 	fun countsInArmReport(snapshot: DispatcherRunSnapshot): Boolean =
 		snapshot.arm !in LLM_ARMS || snapshot.commandSourceOrDerived().kind == CommandSourceKind.LLM
+
+	/**
+	 * The tool names [snapshot]'s run was given, as a report keys it (Issue #1588: a report never pools runs with
+	 * different tool names): the recorded [DispatcherRunSnapshot.toolNames]; for a run of an LLM arm that recorded
+	 * none (a file before schema 45) the default V1 surface's names, which every such run was given; `null` for an
+	 * arm without an LLM.
+	 */
+	fun effectiveToolNames(snapshot: DispatcherRunSnapshot): List<String>? =
+		snapshot.toolNames ?: ToolSurface.DEFAULT.toolNames.takeIf { snapshot.arm in LLM_ARMS }
 
 	private fun emptyReport(arm: DispatcherArm): ArmReport {
 		val emptyParams = RunParameters(0L, 0, 0.0, 0, "", null)
@@ -313,14 +324,19 @@ class RunReportAggregator(
 			rejectionCounts = rejectionCounts,
 			applyFailureCounts = applyFailureCounts,
 			authorCounts = authorCounts,
-			snapshots = snapshots
+			snapshots = snapshots,
+			toolNames = effectiveToolNames(snapshots.first())
 		)
 	}
 
 	/**
-	 * One [ArmReport] per arm, in [DispatcherArm] order: every arm with a dispatcher, even one
-	 * without runs (shown with zero runs), and [DispatcherArm.NO_DISPATCHER] only when it has runs
-	 * (Issue #676), so a report over dispatcher runs keeps its layout.
+	 * One [ArmReport] per arm and tool surface, in [DispatcherArm] order: every arm with a dispatcher,
+	 * even one without runs (shown with zero runs), and [DispatcherArm.NO_DISPATCHER] only when it has
+	 * runs (Issue #676), so a report over dispatcher runs keeps its layout.
+	 *
+	 * Since Issue #1588 an arm's runs are split by their [effectiveToolNames]: a report never pools runs
+	 * given different tools. The default V1 surface comes first, then the others by name; an arm whose
+	 * runs all share one surface keeps its single report.
 	 *
 	 * @since Issue #676 (Goal 6 SP5)
 	 */
@@ -330,10 +346,20 @@ class RunReportAggregator(
 		val byArm = snapshots.filter(::countsInArmReport).groupBy { it.arm }
 		return DispatcherArm.entries
 			.filter { it.hasDispatcher || it in byArm }
-			.map { arm ->
-				// aggregate() reports RULE_BASED for an empty list, having no snapshot to read the
-				// arm from; put the right arm back so an empty arm does not misreport itself.
-				aggregate(byArm[arm] ?: emptyList()).let { if (it.runCount == 0) it.copy(arm = arm) else it }
+			.flatMap { arm ->
+				val bySurface = byArm[arm].orEmpty().groupBy(::effectiveToolNames)
+				if (bySurface.isEmpty()) {
+					// aggregate() reports RULE_BASED for an empty list, having no snapshot to read the
+					// arm from; put the right arm back so an empty arm does not misreport itself.
+					listOf(aggregate(emptyList()).copy(arm = arm))
+				} else {
+					bySurface.entries
+						.sortedWith(
+							compareBy<Map.Entry<List<String>?, List<DispatcherRunSnapshot>>> {
+								it.key != null && it.key != ToolSurface.DEFAULT.toolNames
+							}.thenBy { it.key?.joinToString(",").orEmpty() }
+						).map { aggregate(it.value) }
+				}
 			}
 	}
 
@@ -440,7 +466,7 @@ class RunReportAggregator(
 		sb.appendLine("|" + "---|".repeat(ARM_COMPARISON_COLUMNS.size))
 		for (r in reports) {
 			sb.appendLine(
-				"| ${r.arm} " +
+				"| ${r.label} " +
 					"| ${r.runCount} " +
 					"| ${r.passingRuns} " +
 					"| ${verdictText(r)} " +
@@ -521,7 +547,7 @@ class RunReportAggregator(
 		for (r in reports) {
 			val scanned = r.snapshots.mapNotNull { it.loggedFatalSimExceptionCount }
 			sb.appendLine(
-				"| ${r.arm} | ${r.runCount} | ${scanned.count { it > 0L }} | ${scanned.size} | " +
+				"| ${r.label} | ${r.runCount} | ${scanned.count { it > 0L }} | ${scanned.size} | " +
 					"${r.runCount - scanned.size} |"
 			)
 		}
@@ -567,7 +593,7 @@ class RunReportAggregator(
 		sb.appendLine()
 
 		val codes = RejectionCode.entries.map { it.denialCode }
-		val header = "| Rejection Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
+		val header = "| Rejection Code | " + reports.joinToString(" | ") { it.label } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
 		sb.appendLine(separator)
@@ -591,7 +617,7 @@ class RunReportAggregator(
 		sb.appendLine()
 
 		val codes = ApplyFailureCode.entries.map { it.denialCode }
-		val header = "| Apply Failure Code | " + reports.joinToString(" | ") { it.arm.name } + " |"
+		val header = "| Apply Failure Code | " + reports.joinToString(" | ") { it.label } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
 		sb.appendLine(separator)
@@ -629,7 +655,7 @@ class RunReportAggregator(
 			val refusals = if (measured.isEmpty()) "n/a" else measured.sum().toString()
 			val runsWithRefusal = if (measured.isEmpty()) "n/a" else measured.count { it > 0L }.toString()
 			sb.appendLine(
-				"| ${r.arm} | ${r.runCount} | $refusals | $runsWithRefusal | ${measured.size} | " +
+				"| ${r.label} | ${r.runCount} | $refusals | $runsWithRefusal | ${measured.size} | " +
 					"${r.runCount - measured.size} |"
 			)
 		}
@@ -683,7 +709,7 @@ class RunReportAggregator(
 					)
 				}
 			sb.appendLine(
-				"| ${r.arm} | ${r.runCount} | ${cells.joinToString(" | ")} | ${measured.size} | " +
+				"| ${r.label} | ${r.runCount} | ${cells.joinToString(" | ")} | ${measured.size} | " +
 					"${r.runCount - measured.size} |"
 			)
 		}
@@ -702,7 +728,7 @@ class RunReportAggregator(
 		sb.appendLine()
 
 		val authors = ActionAuthor.entries
-		val header = "| Action Author | " + reports.joinToString(" | ") { it.arm.name } + " |"
+		val header = "| Action Author | " + reports.joinToString(" | ") { it.label } + " |"
 		val separator = "|---|" + reports.joinToString("|") { "---" } + "|"
 		sb.appendLine(header)
 		sb.appendLine(separator)
@@ -741,7 +767,7 @@ class RunReportAggregator(
 				}
 
 			sb.appendLine(
-				"| ${r.arm} " +
+				"| ${r.label} " +
 					"| ${r.params.tickPeriodMs} " +
 					"| ${fmtLatency(if (p50s.isEmpty()) null else percentile50(p50s))} " +
 					"| ${fmtLatency(if (p95s.isEmpty()) null else percentile95(p95s))} " +
@@ -1130,7 +1156,7 @@ class RunReportAggregator(
 	private fun paramsRowPrefix(cell: ParameterSweepCell): String {
 		val r = cell.report
 		val p = cell.key.params
-		return "| ${r.arm} " +
+		return "| ${r.label} " +
 			"| ${p.model.ifEmpty { if (r.arm.hasDispatcher) "rule-based" else "none" }} " +
 			"| ${p.temperature} " +
 			"| ${p.tickPeriodMs} " +

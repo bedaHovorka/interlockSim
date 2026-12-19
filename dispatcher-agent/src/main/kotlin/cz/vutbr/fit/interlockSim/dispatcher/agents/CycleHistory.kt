@@ -79,11 +79,13 @@ class CycleHistory(
 	 * @property outcome Planner-level classification of the cycle, as reported to
 	 *   [cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerTickListener].
 	 * @property actions Actions the agent emitted during the cycle, in emission order.
+	 * @property calls The V2 tool calls of the cycle as the model made them (Issue #1588), in emission order.
 	 */
 	data class Entry(
 		val simTime: Double,
 		val outcome: TickOutcome,
-		val actions: List<DispatchAction>
+		val actions: List<DispatchAction>,
+		val calls: List<String> = emptyList()
 	)
 
 	private val entries: ArrayDeque<Entry> = ArrayDeque()
@@ -99,14 +101,15 @@ class CycleHistory(
 	fun record(
 		simTime: Double,
 		outcome: TickOutcome,
-		actions: List<DispatchAction>
+		actions: List<DispatchAction>,
+		calls: List<String> = emptyList()
 	) {
 		if (capacity == 0) return
 		synchronized(entries) {
 			while (entries.size >= capacity) {
 				entries.removeFirst()
 			}
-			entries.addLast(Entry(simTime, outcome, actions.toList()))
+			entries.addLast(Entry(simTime, outcome, actions.toList(), calls.toList()))
 		}
 	}
 
@@ -131,7 +134,7 @@ class CycleHistory(
 		return buildString {
 			appendLine("=== YOUR LAST ${recorded.size} CYCLE(S), OLDEST FIRST ===")
 			recorded.forEach { entry ->
-				appendLine("t=${entry.simTime} ${entry.outcome.name}: ${renderActions(entry.actions)}")
+				appendLine("t=${entry.simTime} ${entry.outcome.name}: ${renderActions(entry.actions, entry.calls)}")
 			}
 			appendLine(
 				"This is what you already did. Do not repeat an action that is still in effect; " +
@@ -140,17 +143,21 @@ class CycleHistory(
 		}
 	}
 
-	private fun renderActions(actions: List<DispatchAction>): String {
-		if (actions.isEmpty()) return "no action emitted"
-		return actions.joinToString("; ") { action ->
-			when (action) {
-				is DispatchAction.ApproveTrain -> "${action.kind}(${action.trainId})"
-				is DispatchAction.RequestRoute ->
-					"${action.kind}(${action.trainId}, ${action.fromEndpointName} -> ${action.toEndpointName})"
-
-				is DispatchAction.CancelRoute -> "${action.kind}(${action.trainId})"
-				DispatchAction.NoOp -> action.kind
-			}
-		}
+	private fun renderActions(
+		actions: List<DispatchAction>,
+		calls: List<String>
+	): String {
+		if (actions.isEmpty() && calls.isEmpty()) return "no action emitted"
+		return (actions.map(::renderAction) + calls).joinToString("; ")
 	}
+
+	private fun renderAction(action: DispatchAction): String =
+		when (action) {
+			is DispatchAction.ApproveTrain -> "${action.kind}(${action.trainId})"
+			is DispatchAction.RequestRoute ->
+				"${action.kind}(${action.trainId}, ${action.fromEndpointName} -> ${action.toEndpointName})"
+
+			is DispatchAction.CancelRoute -> "${action.kind}(${action.trainId})"
+			DispatchAction.NoOp -> action.kind
+		}
 }

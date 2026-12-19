@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.commandExecutorWithoutContext
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
@@ -646,7 +647,7 @@ class DispatchDecisionApplier(
 			val unexecuted = run.ledger.take(commit.command)
 			val parent = unexecuted ?: lastRoutedParent
 			lastRoutedParent = null
-			run.stamps.record(commit, parent?.decision?.toHighLevelCommand())
+			run.stamps.record(commit, parent?.command)
 			commitObserver(commit)
 			val parts = parent?.let(run.ledger::partsOf) ?: 0
 			if (parent != null && parts > 1) {
@@ -679,13 +680,13 @@ class DispatchDecisionApplier(
 	) {
 		run.ledger.forgetParts(report.parent)
 		if (report.gateDropped) return
-		val decision = report.parent.decision
-		val correlation = report.parent.correlation
+		val parent = report.parent
+		val correlation = parent.correlation
 		val denial = report.denial
 		publishOutcome(correlation) {
 			AppliedOutcome.ParentOutcome(
-				commandType = decision.commandTypeName(),
-				trainId = decision.extractTrainId(),
+				commandType = parent.commandTypeName(),
+				trainId = parent.trainIdOf(),
 				applied = denial == null,
 				denial = denial,
 				stillChanged = report.stillChanged.toList(),
@@ -693,8 +694,8 @@ class DispatchDecisionApplier(
 				tickIndex = it.tickIndex
 			)
 		}
-		if (denial == null) onDecisionApplied?.onDecisionApplied(decision)
-		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial)
+		if (denial == null) parent.decision?.let { onDecisionApplied?.onDecisionApplied(it) }
+		reportActionOutcome(parent.recordedKindOf(), parent.subjectOf(), correlation, denial)
 	}
 
 	/**
@@ -729,16 +730,80 @@ class DispatchDecisionApplier(
 		if (parts > 1) return executePart(parent, parts, command, snapshotTick, drainTick)
 		val inFlight = RoutedInFlight(command, snapshotTick, drainTick)
 		routedInFlight = inFlight
+		val decision = parent.decision
 		try {
-			if (shouldApply(parent.decision, parent.correlation.author)) {
-				applyOne(parent.decision, parent.correlation)
+			if (decision == null) {
+				applyRoutedCommand(parent, inFlight)
+			} else if (shouldApply(decision, parent.correlation.author)) {
+				applyOne(decision, parent.correlation)
 			} else {
-				inFlight.notCarried = CommitResult.NotCarried(gateDenial(parent.decision))
+				inFlight.notCarried = CommitResult.NotCarried(gateDenial(parent))
 			}
 		} finally {
 			routedInFlight = null
 		}
-		return inFlight.outcome()
+		val outcome = inFlight.outcome()
+		if (decision == null && inFlight.notCarried == null) publishCommandOutcome(parent, outcome)
+		return outcome
+	}
+
+	/**
+	 * Carries out a routed V2 [parent] (Issue #1588: a command with no V1 decision) through [applyCommand], which
+	 * reaches the one fail-closed executor through [inFlight], and records it under its command name
+	 * ([recordedAs]; a `renew_route` keeps [RENEW_ROUTE_COMMAND], which the idle clock skips). The mode gate is
+	 * [commandGateOpen].
+	 */
+	private fun applyRoutedCommand(
+		parent: RoutedDecision,
+		inFlight: RoutedInFlight
+	) {
+		val command = checkNotNull(parent.command)
+		val correlation = parent.correlation
+		if (!commandGateOpen(command, correlation.author)) {
+			inFlight.notCarried = CommitResult.NotCarried(gateDenial(parent))
+			return
+		}
+		val result =
+			try {
+				applyCommand(command, correlation, emptyList())
+			} catch (e: IllegalArgumentException) {
+				logger.warn(e) { "Dropping routed ${command::class.simpleName} — invalid argument(s): ${e.message}" }
+				ApplyResult(true, Denial.Plain(DenialCode.DROPPED_INVALID, e.message ?: INVALID_ARGUMENT_MESSAGE))
+			}
+		inFlight.denial = inFlight.denial ?: result.denial
+		command.recordedAs()?.let { (kind, subject) ->
+			reportActionOutcome(kind, subject, correlation, result.denial, result.refusedAt)
+		}
+	}
+
+	/**
+	 * The mode gate of a routed V2 command (Issue #1588): AUTO carries it out; MANUAL drops it by
+	 * [ManualModeAuthority]'s author table; SEMI_AUTO drops it, because the approval gateway approves decisions
+	 * and V2 runs only in AUTO for now (ADR part 2 §2.1: AUTO is the only mode that can give a clean run).
+	 */
+	private fun commandGateOpen(
+		command: HighLevelCommand,
+		author: ActionAuthor?
+	): Boolean =
+		when (modeState?.getEffectiveMode()) {
+			null, DispatcherMode.AUTO -> true
+			DispatcherMode.MANUAL -> !manualDrops(author, command::class.simpleName, command.isRestricting())
+			DispatcherMode.SEMI_AUTO -> {
+				logger.warn { "Dropping routed ${command::class.simpleName} under SEMI_AUTO: V2 runs in AUTO only" }
+				false
+			}
+		}
+
+	/** Publishes the one outcome line of a routed V2 [parent] that came to [result] (Issue #1588). */
+	private fun publishCommandOutcome(
+		parent: RoutedDecision,
+		result: CommitResult
+	) {
+		val command = parent.command ?: return
+		val call = CommandOutcomeText.callOf(command) ?: return
+		publishOutcome(parent.correlation) {
+			commandOutcomeOf(call, command, result, networkActuator, it.id, it.tickIndex)
+		}
 	}
 
 	/** The live active-train count if a provider is wired, else `null` (no live cap is in effect). */
@@ -756,9 +821,12 @@ class DispatchDecisionApplier(
 		snapshotTick: Long,
 		drainTick: Long
 	): CommitResult {
-		if (!parentTally.gateOpen(parent, parts) { shouldApply(parent.decision, parent.correlation.author) }) {
-			return CommitResult.NotCarried(gateDenial(parent.decision))
-		}
+		val gateOpen =
+			parentTally.gateOpen(parent, parts) {
+				parent.decision?.let { shouldApply(it, parent.correlation.author) }
+					?: commandGateOpen(checkNotNull(parent.command), parent.correlation.author)
+			}
+		if (!gateOpen) return CommitResult.NotCarried(gateDenial(parent))
 		// Issue #1572 review: an admission part consults the LIVE cap before each admission, the same
 		// guard [applyApproveTrain] applies at apply time; part one's admission counts into the cap a
 		// part two of the same parent must still respect.
@@ -797,10 +865,10 @@ class DispatchDecisionApplier(
 	 * recognised by its `NotCarried` result with this detail. `RoutedStampTruthTest` pins the exact value, so a
 	 * change here is deliberate.
 	 */
-	private fun gateDenial(decision: DispatchDecision): Denial =
+	private fun gateDenial(parent: RoutedDecision): Denial =
 		Denial.Plain(
 			DenialCode.DROPPED_INVALID,
-			"${decision::class.simpleName} was dropped by the dispatcher mode gate and not carried out"
+			"${parent.recordedKindOf()} was dropped by the dispatcher mode gate and not carried out"
 		)
 
 	/**
@@ -826,22 +894,25 @@ class DispatchDecisionApplier(
 		denial: Denial,
 		refusedAt: RefusalPoint? = null
 	) {
-		val decision = parent.decision
 		val correlation = parent.correlation
+		val call = parent.command?.takeIf { parent.decision == null }?.let(CommandOutcomeText::callOf)
 		publishOutcome(correlation) {
-			if (denial is Denial.Stale) {
-				AppliedOutcome.Stale(decision.commandTypeName(), decision.extractTrainId(), denial, it.id, it.tickIndex)
-			} else {
-				AppliedOutcome.DroppedInvalid(
-					decision.commandTypeName(),
-					decision.extractTrainId(),
-					denial.detail,
-					it.id,
-					it.tickIndex
-				)
+			when {
+				// Issue #1588: a V2 call's one outcome line, headed by the call as the model made it.
+				call != null -> AppliedOutcome.CommandOutcome(call, false, denial, id = it.id, tickIndex = it.tickIndex)
+				denial is Denial.Stale ->
+					AppliedOutcome.Stale(parent.commandTypeName(), parent.trainIdOf(), denial, it.id, it.tickIndex)
+				else ->
+					AppliedOutcome.DroppedInvalid(
+						parent.commandTypeName(),
+						parent.trainIdOf(),
+						denial.detail,
+						it.id,
+						it.tickIndex
+					)
 			}
 		}
-		reportActionOutcome(decision.recordedKind(), decision.subject(), correlation, denial, refusedAt)
+		reportActionOutcome(parent.recordedKindOf(), parent.subjectOf(), correlation, denial, refusedAt)
 	}
 
 	/**
@@ -1053,7 +1124,8 @@ class DispatchDecisionApplier(
 			// drives actionOutcomeSink's phase/code — varies with the actual result. A translator refusal
 			// never reached the actuator, so it is not applied ([refusedV1Route]).
 			is HighLevelCommand.RequestRoute -> applyRequestRoute(command, correlation, rationale)
-			// V2 commands: no producer reaches this applier yet (SP11); carried out with their typed denial.
+			// V2 commands, carried out with their typed denial. A set_route the port answered is counted like a V1
+			// route request: a grant as a block transition, a refusal as a failed reservation ([countRouteRequest]).
 			is HighLevelCommand.SetRoute,
 			is HighLevelCommand.Reroute,
 			is HighLevelCommand.CancelRoute,
@@ -1061,11 +1133,28 @@ class DispatchDecisionApplier(
 			is HighLevelCommand.HoldTrain,
 			is HighLevelCommand.ReleaseHold -> {
 				val result = commit(command, correlation)
+				if (command is HighLevelCommand.SetRoute) countRouteRequest(command.train, result)
 				val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
 				refusedAtTranslation = false
 				ApplyResult(true, denialOf(result), refusedAt)
 			}
 		}
+
+	/**
+	 * The run bookkeeping of a V2 `set_route` of [train] that [committed] (review of #1588 PR 2): a reservation the
+	 * port granted counts one block transition and one it refused counts one failed reservation, as the V1
+	 * `ReservePath` and `RequestRoute` paths count theirs. A refusal before the port counts neither.
+	 */
+	private fun countRouteRequest(
+		train: String,
+		committed: CommitResult
+	) {
+		when (val result = (committed as? CommitResult.RouteRequested)?.result) {
+			null -> Unit
+			is RouteRequestResult.Reserved -> onBlockTransition(train)
+			is RouteRequestResult.Denied -> onFailedReservation(train, result)
+		}
+	}
 
 	/**
 	 * Carries out the high-level [commands] a CI twin hands in directly, inline and in order, each with

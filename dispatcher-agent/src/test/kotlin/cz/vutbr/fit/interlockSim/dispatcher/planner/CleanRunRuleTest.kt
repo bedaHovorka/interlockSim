@@ -433,7 +433,8 @@ class CleanRunRuleTest {
 			SilentCycleCause.TRANSPORT,
 			SilentCycleCause.ITERATIONS_EXHAUSTED
 		).forEach { assertThat(it.sinceSchema, name = it.name).isEqualTo(SCHEMA_OF_1635) }
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1586)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_SP11_SILENT_CAUSES).isEqualTo(SCHEMA_OF_1635)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT).isEqualTo(SCHEMA_OF_1586)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")

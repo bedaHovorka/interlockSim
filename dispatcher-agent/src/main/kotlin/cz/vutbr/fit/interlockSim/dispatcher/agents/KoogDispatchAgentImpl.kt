@@ -57,7 +57,9 @@ class KoogDispatchAgentImpl(
 	private val aiAgent: AIAgent<String, String>,
 	private val cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 	private val outcomeFeed: AppliedOutcomeFeed? = null,
-	private val stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
+	private val stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,
+	/** Which tools the cycle message names (Issue #1588): on [ToolSurface.V2] a NEXT SECTION is a `set_route` target. */
+	private val toolSurface: ToolSurface = ToolSurface.DEFAULT
 ) : KoogDispatchAgent {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -298,6 +300,9 @@ class KoogDispatchAgentImpl(
 	 * [renderAppliedOutcome] does over [AppliedOutcome].
 	 */
 	private fun renderNextHopClause(outcome: NextHopOutcome): String =
+		if (toolSurface == ToolSurface.V2) V2SystemPrompt.nextHopClause(outcome) else renderV1NextHopClause(outcome)
+
+	private fun renderV1NextHopClause(outcome: NextHopOutcome): String =
 		when (outcome) {
 			is NextHopOutcome.Hop ->
 				"NEXT SECTION to reserve: from \"${outcome.fromSignalName}\" to \"${outcome.toTargetName}\" " +
@@ -444,6 +449,9 @@ class KoogDispatchAgentImpl(
 
 			// Issue #1572: one line per parent of several low-level commands; no V1 command produces it.
 			is AppliedOutcome.ParentOutcome -> renderParentOutcome(outcome)
+
+			// Issue #1588: the one line of a V2 tool call, headed by the call as the model made it.
+			is AppliedOutcome.CommandOutcome -> "${outcome.call}: ${CommandOutcomeText.of(outcome)}"
 		}
 
 	/** The line of a parent of several low-level commands (Issue #1572): applied, or its first refusal. */

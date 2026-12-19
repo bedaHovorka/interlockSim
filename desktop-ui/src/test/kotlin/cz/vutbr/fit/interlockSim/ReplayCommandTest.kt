@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
@@ -250,16 +251,48 @@ class ReplayCommandTest : KoinTestBase() {
 		assertThat(result.message).contains("the recording's build is ${ReplayHeaderRecord.UNRECORDED}")
 	}
 
+	/**
+	 * A parent the routed replay cannot feed (`hasRoutedForm`) is refused before any replay starts: a `reroute`, and
+	 * an emergency `cancel_route` recorded without its emergency post tick.
+	 */
 	@Test
 	fun `a recorded parent with no decision form is refused with exit code 2`(
 		@TempDir dir: Path
 	) {
-		val stream = validStream().withCommand { it.copy(command = listOf("SetRoute", "T1", "B", null)) }
+		val parents =
+			mapOf(
+				"reroute" to listOf("Reroute", "T1", "B", null),
+				"emergency" to listOf("CancelRoute", "R1", "true")
+			)
+
+		parents.forEach { (kind, parent) ->
+			val stream = validStream().withCommand { it.copy(command = parent) }
+
+			val result = command().run(runJsonWithStream(dir.resolve(kind), stream))
+
+			assertThat(result.exitCode, name = "exit code for $kind").isEqualTo(ReplayCommand.EXIT_REFUSED)
+			assertThat(result.message, name = "message for $kind").contains("has no decision form")
+		}
+	}
+
+	/**
+	 * Issue #1588 review: the CLI gate is the routed feeder's own predicate, so a V2 `set_route` parent passes the read
+	 * and reaches the replay. The batch names a snapshot the replay never keeps, so the replay stops at once with the
+	 * missing-snapshot failure (exit 4) rather than the read's refusal (exit 2).
+	 */
+	@Test
+	fun `a recorded V2 set_route parent passes the read and reaches the replay`(
+		@TempDir dir: Path
+	) {
+		val stream =
+			validStream().withCommand {
+				it.copy(command = listOf("SetRoute", "T1", "B", null), observedAt = 0L, snapshotAt = 3L, drainedAt = 1L)
+			}
 
 		val result = command().run(runJsonWithStream(dir, stream))
 
-		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
-		assertThat(result.message).contains("has no decision form")
+		assertThat(result.message).doesNotContain("has no decision form")
+		assertThat(result.exitCode, name = result.message).isEqualTo(ReplayCommand.EXIT_FAILED)
 	}
 
 	/**

@@ -30,8 +30,8 @@ import kotlin.random.Random
  *   cycle on the tick it just published and waits until that cycle is over and every batch handed over so far was
  *   posted by the routing thread;
  * - the dispatcher thread calls [cycleDone] after each completed cycle;
- * - the planner is wrapped by [planner], which counts the cycles that hand a batch over, and the routing thread
- *   runs [hooks], which count the batches it posted.
+ * - the planner is wrapped by [planner], which counts the cycles that hand a batch over (returned decisions or
+ *   actuator-tool emissions), and the routing thread runs [hooks], which count the batches it posted.
  *
  * So a batch observed at tick O is translated on snapshot N = O and drained at the next control step, D = N + 1,
  * on every machine.
@@ -61,12 +61,22 @@ class RoutedLockStep(
 	private var heldUntil: Long? = null
 	private var ended = false
 
-	/** [inner], counting each cycle whose decisions hand a batch over (any decision but a `NoAction`). */
-	fun planner(inner: DispatcherPlanner): DispatcherPlanner =
+	/**
+	 * [inner], counting each cycle that hands a batch over: its returned decisions hold one that is not a
+	 * `NoAction`, or its actuator tools posted an action to the hand-off during the cycle ([toolActions] after
+	 * `plan()` returns, e.g. `SinkHolder.actionsThisCycle`; the tool-emitted actions and the returned decisions go
+	 * over as one batch). Counted on the dispatcher thread before the hand-over, so the simulation thread waits in
+	 * [step] until the routing thread has posted that batch, also when every action of the cycle was tool-emitted.
+	 */
+	fun planner(
+		inner: DispatcherPlanner,
+		toolActions: () -> Int = { 0 }
+	): DispatcherPlanner =
 		object : DispatcherPlanner by inner {
 			override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> =
 				inner.plan(observation).also { decisions ->
-					if (decisions.any { it !is DispatchDecision.NoAction }) update { handedBatches++ }
+					val handsOver = decisions.any { it !is DispatchDecision.NoAction } || toolActions() > 0
+					if (handsOver) update { handedBatches++ }
 				}
 		}
 

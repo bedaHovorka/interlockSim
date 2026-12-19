@@ -10,9 +10,11 @@
 package cz.vutbr.fit.interlockSim.ports
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClocks
 import cz.vutbr.fit.interlockSim.context.navigation.HeldSignalMarks
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.RouteChainState
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
@@ -264,6 +266,17 @@ class DefaultNetworkActuatorPort(
 				)
 			}
 		}
+	}
+
+	/** See [NetworkActuatorPort.newestRouteIdOf]: the registry's live routes; a non-context environment has none. */
+	override fun newestRouteIdOf(train: String): String? {
+		val context = env as? SimulationContext ?: return null
+		return context.scope
+			.get<PathReservationRegistry>()
+			.heldRoutes()
+			.filter { it.trainId == train }
+			.maxOfOrNull { it.id }
+			?.let(RouteIds::format)
 	}
 
 	/**

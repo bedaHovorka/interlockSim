@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 
 /**
@@ -58,6 +59,9 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  *   [ApplyFailureCode] (the schema-13 legacy names minus `CONDITION_FAILED`, Issue #1464).
  * @property authorCounts Total action counts per [ActionAuthor] across all runs.
  * @property snapshots The raw snapshots used to build this report (for Per-Run Detail).
+ * @property toolNames The effective tool names every aggregated run was given
+ *   ([RunReportAggregator.effectiveToolNames]): part of the report's identity with [arm], so a report never pools
+ *   runs whose tool names differ (Issue #1588); `null` for an arm without an LLM and for an empty report.
  *
  * @since Issue #846 (SP2c.23 — cross-run aggregator + Markdown report + Gradle task)
  */
@@ -81,5 +85,19 @@ data class ArmReport(
 	val rejectionCounts: Map<DenialCode, Long>,
 	val applyFailureCounts: Map<DenialCode, Long>,
 	val authorCounts: Map<ActionAuthor, Long>,
-	val snapshots: List<DispatcherRunSnapshot>
-)
+	val snapshots: List<DispatcherRunSnapshot>,
+	val toolNames: List<String>? = null
+) {
+	/**
+	 * The arm as the report renders it: the [arm] name alone for the default V1 tool surface (and for an arm without
+	 * an LLM), so a V1-only report reads as before Issue #1588, and the name with its tool surface otherwise, e.g.
+	 * `LLM_TOOL_CALLING (V2)`; tool names that match no [ToolSurface] are listed instead.
+	 */
+	val label: String
+		get() {
+			val names = toolNames ?: return arm.name
+			if (names == ToolSurface.DEFAULT.toolNames) return arm.name
+			val surface = ToolSurface.entries.firstOrNull { it.toolNames == names }
+			return "${arm.name} (${surface?.name ?: names.joinToString(",")})"
+		}
+}
