@@ -182,6 +182,16 @@ class DispatcherModelProfilesTest {
 	}
 
 	@Test
+	fun `the minimum paced speed is a profile value, 0_1x in both shipped profiles and by default (Issue 1618)`() {
+		DispatcherModelProfiles.shipped.profiles.values.forEach { profile ->
+			assertThat(profile.minimumPacedSpeed, name = profile.id).isEqualTo(0.1)
+		}
+		assertThat(load("p.tag=m:1\n").byId("p")?.minimumPacedSpeed).isEqualTo(0.1)
+		assertThat(load("p.tag=m:1\np.minimumPacedSpeed=0.25\n").byId("p")?.minimumPacedSpeed).isEqualTo(0.25)
+		assertFailure { load("p.tag=m:1\np.minimumPacedSpeed=0.05\n") }.messageContains("minimumPacedSpeed")
+	}
+
+	@Test
 	fun `a profile that names an unbuilt tool mode does not load`() {
 		assertFailure { load("p.tag=m:1\np.toolMode=JSON_PLAN\n") }.messageContains("toolMode")
 	}
@@ -354,7 +364,7 @@ class DispatcherModelProfilesTest {
 
 	@Test
 	fun `the run record holds the declared values that RunParameters does not`() {
-		val profile = differentProfile().copy(overrides = listOf("temperature"))
+		val profile = differentProfile().copy(overrides = listOf("temperature"), minimumPacedSpeed = 0.25)
 		val record = profile.recordOf(ModelProfileRecord(profile.derivedTag, "abc", 1000))
 
 		assertThat(record)
@@ -372,7 +382,8 @@ class DispatcherModelProfilesTest {
 					idleBoundSimSeconds = 222.0,
 					warningLeadTimeSimSeconds = 33.0,
 					profileMatch = true,
-					profileOverrides = listOf("temperature")
+					profileOverrides = listOf("temperature"),
+					minimumPacedSpeed = 0.25
 				)
 			)
 	}

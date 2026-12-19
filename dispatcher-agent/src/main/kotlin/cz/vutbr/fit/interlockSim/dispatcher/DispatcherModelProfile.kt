@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.context.SimulationPacing
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptBudget
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
@@ -55,6 +56,8 @@ enum class ToolMode {
  * @property idleBoundSimSeconds The idle bound of the run watchdog's idle-work trigger (#1485), simulated seconds.
  * @property warningLeadTimeSimSeconds The warning lead time of #1249 in simulated seconds, below the route TTL;
  *   `null` = not set for this model yet.
+ * @property minimumPacedSpeed The lowest rate the R10 pacing controller paces an LLM run at (Issue #1618), simulated
+ *   seconds per wall second; provisional 0.1x ([DEFAULT_MINIMUM_PACED_SPEED]).
  * @property provisional `true` while the profile has not passed its acceptance test.
  * @property promptTokenFactor The calibration factor of the prompt budget (Issue #1637): measured
  *   `prompt_eval_count` per `PromptTokenEstimate` token, one per profile, measured once.
@@ -82,6 +85,7 @@ data class DispatcherModelProfile(
 	val expectedP95CycleLatencySeconds: Double?,
 	val idleBoundSimSeconds: Double,
 	val warningLeadTimeSimSeconds: Double?,
+	val minimumPacedSpeed: Double = DEFAULT_MINIMUM_PACED_SPEED,
 	val provisional: Boolean = false,
 	val overrides: List<String> = emptyList(),
 	val promptTokenFactor: Double = DEFAULT_PROMPT_TOKEN_FACTOR,
@@ -125,6 +129,10 @@ data class DispatcherModelProfile(
 		require(promptTokenFactor > 0 && promptTokenFactor.isFinite()) {
 			"Profile '$id': promptTokenFactor must be > 0 and finite"
 		}
+		require(minimumPacedSpeed in SimulationPacing.MIN_SPEED..SimulationPacing.MAX_SPEED) {
+			"Profile '$id': minimumPacedSpeed must be in [${SimulationPacing.MIN_SPEED}..${SimulationPacing.MAX_SPEED}], " +
+				"was $minimumPacedSpeed"
+		}
 	}
 
 	/** The prompt budget of this profile's surface with its calibration factor (Issue #1637). */
@@ -155,6 +163,9 @@ data class DispatcherModelProfile(
 		/** The source of [DEFAULT_PROMPT_TOKEN_FACTOR]. */
 		const val DEFAULT_PROMPT_TOKEN_FACTOR_SOURCE: String =
 			"PromptTokenEstimate offline calibration on the Qwen2.5 tokenizer, 2026-10-31; not measured on prompt_eval_count"
+
+		/** The code tier of [minimumPacedSpeed]: 0.1x, provisional (Issue #1618; the PR may tune it). */
+		const val DEFAULT_MINIMUM_PACED_SPEED: Double = SimulationPacing.MIN_SPEED
 	}
 
 	/**
@@ -182,7 +193,8 @@ data class DispatcherModelProfile(
 			idleBoundSimSeconds = idleBoundSimSeconds,
 			warningLeadTimeSimSeconds = warningLeadTimeSimSeconds,
 			profileMatch = matches(measured),
-			profileOverrides = overrides
+			profileOverrides = overrides,
+			minimumPacedSpeed = minimumPacedSpeed
 		)
 }
 

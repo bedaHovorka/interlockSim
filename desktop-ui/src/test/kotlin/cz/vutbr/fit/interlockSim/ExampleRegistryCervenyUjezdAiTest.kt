@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
+import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.agentDriverLoopOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
@@ -80,6 +81,8 @@ class ExampleRegistryCervenyUjezdAiTest : KoinTestBase() {
 		// The headless pacing controller must be the SAME instance Main hands to context.run().
 		assertThat(ctx.scope.publishedOrNull<SimulationController>())
 			.isNotNull()
+			.isInstanceOf<PacingSimulationController>()
+			.transform { it.delegate }
 			.isInstanceOf<ThrottlingSimulationController>()
 		// DispatcherRunSummaries writes a run JSON only when an AgentDriverLoop exists.
 		assertThat(ctx.scope.agentDriverLoopOrNull(), "agent driver loop").isNotNull()

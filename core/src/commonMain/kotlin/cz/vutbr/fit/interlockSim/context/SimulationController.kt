@@ -24,9 +24,10 @@ package cz.vutbr.fit.interlockSim.context
  * - the **simulation coroutine** — the controlled event loop in
  *   `DefaultSimulationContext` (GUI/animated runs) — calls [awaitIfPaused],
  *   [throttle], [isPaused], [pollStepEvent], [pollStepTime];
- * - the **external driver coroutine** — the SP0.10 drive-loop driver (#732), which
- *   paces its own sense→decide→act cycle independently of the kernel — calls
- *   [awaitIfPaused] and [throttle];
+ * - the **external driver coroutine** — the SP0.10 drive-loop driver (#732) — calls
+ *   [awaitIfPaused]; the synchronous `DispatchTickLoop` also calls [throttle]. The async
+ *   `AgentLoopDriver` applies no rate since Issue #1618: on the LLM arm only the simulation
+ *   thread throttles, through the pacing controller (`PacingSimulationController`, [RateThrottle]);
  * - [requestPause] is called by external agents (e.g. the collision detection
  *   service) from arbitrary threads.
  *
@@ -163,6 +164,9 @@ interface SimulationController {
 	 *
 	 * Implementations with no real notion of a multiplier (headless/no-op controllers) must
 	 * return `1.0`.
+	 *
+	 * Since Issue #1618 the `AgentLoopDriver` no longer reads it; the pacing controller reads it as the user's speed,
+	 * the upper bound of its paced rate.
 	 *
 	 * @return the active speed multiplier; always `1.0` for controllers that do not vary pacing
 	 * @since Issue #926 (Goal 10 Wave 2 — throttle double-count fix)
