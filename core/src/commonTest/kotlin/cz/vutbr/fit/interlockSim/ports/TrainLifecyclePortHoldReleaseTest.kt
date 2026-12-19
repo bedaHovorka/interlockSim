@@ -174,7 +174,7 @@ class TrainLifecyclePortHoldReleaseTest {
 	fun `the refusal of releaseHold says the train is not held and not that it has no route`() {
 		val denial = (port.releaseHold("T1") as HoldOutcome.Refused).denial
 
-		assertThat(denial.detail).isEqualTo("Train 'T1' is not held; there is no hold to release")
+		assertThat(denial.detail).isEqualTo("no hold to release")
 	}
 
 	@Test

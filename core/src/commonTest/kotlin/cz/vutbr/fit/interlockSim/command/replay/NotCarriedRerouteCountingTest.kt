@@ -48,7 +48,7 @@ class NotCarriedRerouteCountingTest {
 		CommitResult.NotCarried(
 			Denial.PreconditionChanged(
 				code = DenialCode.PRECONDITION_CHANGED,
-				detail = "The replacement route for train 'Train_1' was not carried out",
+				detail = "replacement not carried out",
 				conflictAt = ConflictElement(ConflictKind.ROUTE, "R7"),
 				n = 1L,
 				d = 2L

@@ -263,7 +263,7 @@ class KoogRealPromptOllamaTest : DispatcherKoinTestBase() {
 			cycleHistory: CycleHistory,
 			outcomeFeed: AppliedOutcomeFeed?,
 			stationCapacity: Int,
-			toolSurface: ToolSurface
+			messageParts: CycleMessageParts
 		): KoogDispatchAgent =
 			delegate.createDispatchAgent(
 				modelName = modelName,

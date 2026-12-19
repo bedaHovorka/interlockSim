@@ -34,15 +34,17 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import org.junit.jupiter.api.Test
 
 /**
  * ADR part 2 §2.3, the reroute row, at the agent stack's applier: the set half of a `reroute` is carried
- * out only when its cancellation completed at the drain (the drain gates the pair by
- * [cz.vutbr.fit.interlockSim.command.LowLevelCommand.SetRoute.afterReleaseOf], Issue #1480). When the
- * cancellation is refused or deferred, the replacement's outcome names both facts — the cancellation's
- * refusal or deferral *and* that the replacement was not carried out — so the agent is not told one
+ * out only when its cancellation went through at the drain (the drain gates the pair by
+ * [cz.vutbr.fit.interlockSim.command.LowLevelCommand.SetRoute.afterReleaseOf], Issue #1480); a cancellation
+ * deferred in the approach lock goes through, and the kernel judges the replacement (Issue #1639). When the
+ * cancellation is refused, the replacement's outcome names both facts — the cancellation's
+ * refusal *and* that the replacement was not carried out — so the agent is not told one
  * misleading denial for a command that in truth did not happen.
  */
 class RerouteReplacementGatedTest {
@@ -84,7 +86,7 @@ class RerouteReplacementGatedTest {
 		val denial = outcomes.single().denial!!
 		assertThat(denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
 		assertThat(denial.detail).isEqualTo(
-			"The replacement route for train 'T1' was not carried out: " +
+			"replacement not carried out: " +
 				"the cancellation of R1 was refused: RELEASE_REFUSED"
 		)
 		verify(exactly = 0) { actuator.requestRoute(any(), any(), any()) }
@@ -92,21 +94,20 @@ class RerouteReplacementGatedTest {
 	}
 
 	@Test
-	fun `a deferred cancellation keeps the whole reroute back`() {
+	fun `a deferred cancellation hands the replacement to the kernel with the free-section rule`() {
 		every { actuator.releaseRouteById("R1") } returns
 			RouteRelease(anyReleased = false, deferredBlockIds = listOf("z1"), routeState = ReleasedRouteState.LIVE)
+		val recheck = slot<RouteRecheck>()
+		every { actuator.requestRoute("T1", "S1", "S3", capture(recheck)) } returns
+			RouteRequestResult.Reserved("T1", blocksCount = 1)
 
 		rerouteThrough()
 
-		val denial = outcomes.single().denial!!
-		assertThat(outcomes.single().phase).isEqualTo(ActionPhase.APPLIED_THEN_FAILED)
-		assertThat(denial.code).isEqualTo(DenialCode.PRECONDITION_CHANGED)
-		assertThat(denial.detail).isEqualTo(
-			"The replacement route for train 'T1' was not carried out: " +
-				"the cancellation of R1 is deferred in the approach lock"
-		)
-		verify(exactly = 0) { actuator.requestRoute(any(), any(), any()) }
-		verify(exactly = 0) { actuator.requestRoute(any(), any(), any(), any<RouteRecheck>()) }
+		// Issue #1639: the approach lock put the start signal to STOP; the replacement is asked of the kernel, which
+		// refuses it on a section the lock still holds (RouteRecheck.replacesRouteId).
+		verify(exactly = 1) { actuator.requestRoute("T1", "S1", "S3", any<RouteRecheck>()) }
+		assertThat(recheck.captured.replacesRouteId).isEqualTo("R1")
+		assertThat(outcomes.single().phase).isEqualTo(ActionPhase.APPLIED)
 	}
 
 	@Test

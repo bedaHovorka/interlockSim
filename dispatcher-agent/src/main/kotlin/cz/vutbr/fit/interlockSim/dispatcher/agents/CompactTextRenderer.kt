@@ -265,12 +265,15 @@ class CompactTextRenderer : ObservationRenderer {
 
 			// Issue #1572: one line per parent of several low-level commands; no V1 command produces it.
 			is AppliedOutcome.ParentOutcome ->
-				"${outcome.commandType} ${outcome.trainId} : " +
-					(outcome.denial?.let { "${it.code.name} (${it.denialClass.name})" } ?: "APPLIED") +
-					outcome.stillChanged
-						.takeIf { it.isNotEmpty() }
-						?.joinToString("; ", prefix = " — changed: ")
-						.orEmpty()
+				outcome.call?.let { "$it : ${CommandOutcomeText.ofParent(outcome)}" }
+					?: (
+						"${outcome.commandType} ${outcome.trainId} : " +
+							(outcome.denial?.let { "${it.code.name} (${it.denialClass.name})" } ?: "APPLIED") +
+							outcome.stillChanged
+								.takeIf { it.isNotEmpty() }
+								?.joinToString("; ", prefix = " — changed: ")
+								.orEmpty()
+					)
 
 			// Issue #1588: the one line of a V2 tool call, headed by the call as the model made it.
 			is AppliedOutcome.CommandOutcome -> "${outcome.call} : ${CommandOutcomeText.of(outcome)}"

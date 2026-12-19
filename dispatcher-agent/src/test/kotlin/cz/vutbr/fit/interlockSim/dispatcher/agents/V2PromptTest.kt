@@ -67,6 +67,17 @@ class V2PromptTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `the V2 prompt does not claim a refused reroute changed nothing`() {
+		val prompt = V2SystemPrompt.build(3, 2)
+
+		assertThat(prompt).doesNotContain("A REFUSED call changed nothing and needs no cancel_route.")
+		assertThat(prompt).contains(
+			"A REFUSED call changed nothing unless its line says 'still changed'; then it needs no cancel_route for " +
+				"what it did not set."
+		)
+	}
+
+	@Test
 	fun `the V2 topology lists the station tracks as set_route targets and not as track sections`() {
 		lateinit var tracks: List<String>
 		val topology =
@@ -93,6 +104,19 @@ class V2PromptTest : DispatcherKoinTestBase() {
 			NextHopOutcome.NoSectionReservable,
 			NextHopOutcome.ClaimedByAnotherTrain("S3")
 		).forEach { assertNoV1Vocabulary(V2SystemPrompt.nextHopClause(it), it.toString()) }
+	}
+
+	/**
+	 * Ruling D2 on #1639 (traffic-simulation-expert, 2026-12-16): where more than one route reaches the target, the
+	 * NEXT SECTION line names the key alias of the resolver's route as `via`, so the offered call passes the
+	 * pre-check; with no `via` the line is the one above, byte for byte.
+	 */
+	@Test
+	fun `a NEXT SECTION with more than one route there names the resolver's route as via`() {
+		assertThat(V2SystemPrompt.nextHopClause(NextHopOutcome.Hop("S1", "S14"), via = "K79"))
+			.isEqualTo("NEXT SECTION: set_route target \"S14\" via \"K79\" — the one route that helps this train now.")
+		assertThat(V2SystemPrompt.nextHopClause(NextHopOutcome.Hop("S1", "S14")))
+			.isEqualTo("NEXT SECTION: set_route target \"S14\" — the one route that helps this train now.")
 	}
 
 	@Test
