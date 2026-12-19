@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.fastsim
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
@@ -182,6 +183,10 @@ class RunRecordPersistenceTest {
 					)
 				)
 			assertThat(readTextFile(path)).isEqualTo(expected)
+			// Issue #1625: a native run has no Logback to capture its FATALs: not measured (null), never 0.
+			val json = readTextFile(path)
+			assertThat(json).contains("\"capturedFatalSimExceptionCount\": null")
+			assertThat(json).contains("\"capturedFatalSimExceptionFirstMessage\": null")
 		}
 	}
 

@@ -379,6 +379,7 @@ class RunReportAggregator(
 
 		appendArmComparison(sb, reports)
 		appendFatalExceptions(sb, reports)
+		appendFatalCountCrossCheck(sb, reports)
 		appendPerRunDetail(sb, reports)
 		appendFailureModes(sb, reports)
 		appendApplyFailures(sb, reports)

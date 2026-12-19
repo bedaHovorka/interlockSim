@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.RunFailureEnd
+import cz.vutbr.fit.interlockSim.RunFatalCapture
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.FirstRunEnd
 import cz.vutbr.fit.interlockSim.context.HostRunEnd
@@ -353,47 +354,65 @@ class SimulationRunner(
 			}
 			runEnd = (context as? DefaultSimulationContext)?.prepareRunEnd() ?: FirstRunEnd()
 			armEngineWatchdog()
+			// Issue #1625: the run's FATAL capture counts until the STOPPED handler writes the run JSON.
+			RunFatalCapture.startIn(context.scope)
+			// Resolved here on the EDT, bound on the simulation thread below (ruling D1 of #1625).
+			val capture = RunFatalCapture.of(context.scope)
 			dispatcherRuntime = dispatcherRuntimeOf(context)
 			val end = runEnd
 			val joinBound = joinBoundSeconds
 			val thread =
 				Thread(
-					@Suppress("TooGenericExceptionCaught") {
-						try {
-							// Issue #1585: the dispatcher thread starts before the run and stops in the finally below;
-							// Issue #1586: that finally also joins it, bounded, before this thread ends.
-							runWithDispatcher(dispatcherRuntime, joinBound) { runRecordingItsEnd(end) }
-						} catch (e: InterruptedException) {
-							logger.debug { "Simulation thread interrupted: ${e.message}" }
-							Thread.currentThread().interrupt()
-						} catch (t: Throwable) {
-							// Also a failure a run-end cancellation carries as suppressed (Issue #1324), as headless.
-							// A cause written during the run (a user stop, a process failure) stays (Issue #1586).
-							logger.error(t) { "Simulation thread terminated unexpectedly" }
-						} finally {
-							// Issue #1032 review follow-up (PR #1071): clear the dispatcher-agent
-							// liveness flag from this shared exit point too. It runs for every way
-							// the simulation thread can end — natural completion, an interrupt, or
-							// an unrelated Throwable escaping context.run() without ever calling
-							// stop()/errorStop() (e.g. a bug in a dispatcher component) — so it
-							// covers exits that reach neither ShuntingLoop.interLoopSleep's
-							// end-time branch nor DefaultSimulationContext.stop(). Safe casts make
-							// this a no-op for non-ShuntingLoop runs; idempotent with the GUI's
-							// own pre-interrupt clear in SimulationController.stop().
-							val mainProcess = (context as? DefaultSimulationContext)?.mainProcess
-							(mainProcess as? ShuntingLoop)?.signalStopped()
-							synchronized(lifecycleLock) {
-								if (simThread === Thread.currentThread()) {
-									simThread = null
-								}
-							}
-						}
+					{
+						// Issue #1625 (ruling D1): this thread and the dispatcher threads it starts are the run's threads for
+						// the FATAL capture, also for the failure logged in runSimulationThread.
+						RunFatalCapture.boundTo(capture) { runSimulationThread(end, joinBound) }
 					},
 					"SimulationRunner-sim"
 				)
 			thread.isDaemon = true
 			simThread = thread
 			thread.start()
+		}
+	}
+
+	/**
+	 * The body of the simulation thread [start] launches: the run with its dispatcher (Issue #1585, #1586), how it
+	 * ended recorded into [end], and the shared exit point that clears the thread's liveness state.
+	 */
+	@Suppress("TooGenericExceptionCaught")
+	private fun runSimulationThread(
+		end: FirstRunEnd,
+		joinBound: Double
+	) {
+		try {
+			// Issue #1585: the dispatcher thread starts before the run and stops in the finally below;
+			// Issue #1586: that finally also joins it, bounded, before this thread ends.
+			runWithDispatcher(dispatcherRuntime, joinBound) { runRecordingItsEnd(end) }
+		} catch (e: InterruptedException) {
+			logger.debug { "Simulation thread interrupted: ${e.message}" }
+			Thread.currentThread().interrupt()
+		} catch (t: Throwable) {
+			// Also a failure a run-end cancellation carries as suppressed (Issue #1324), as headless.
+			// A cause written during the run (a user stop, a process failure) stays (Issue #1586).
+			logger.error(t) { "Simulation thread terminated unexpectedly" }
+		} finally {
+			// Issue #1032 review follow-up (PR #1071): clear the dispatcher-agent
+			// liveness flag from this shared exit point too. It runs for every way
+			// the simulation thread can end — natural completion, an interrupt, or
+			// an unrelated Throwable escaping context.run() without ever calling
+			// stop()/errorStop() (e.g. a bug in a dispatcher component) — so it
+			// covers exits that reach neither ShuntingLoop.interLoopSleep's
+			// end-time branch nor DefaultSimulationContext.stop(). Safe casts make
+			// this a no-op for non-ShuntingLoop runs; idempotent with the GUI's
+			// own pre-interrupt clear in SimulationController.stop().
+			val mainProcess = (context as? DefaultSimulationContext)?.mainProcess
+			(mainProcess as? ShuntingLoop)?.signalStopped()
+			synchronized(lifecycleLock) {
+				if (simThread === Thread.currentThread()) {
+					simThread = null
+				}
+			}
 		}
 	}
 

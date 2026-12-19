@@ -14,6 +14,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
@@ -366,6 +367,9 @@ class CrossPlatformParityTest {
 		assertThat(native.schemaVersion, name = "native schema version")
 			.isEqualTo(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
 		assertThat(comparable(native), name = "native run JSON").isEqualTo(comparable(jvmSnapshots.single()))
+		// Issue #1625: the JVM measured its in-run FATAL count, the native run did not (null, never 0).
+		assertThat(jvmSnapshots.single().capturedFatalSimExceptionCount, name = "JVM FATAL count").isEqualTo(0L)
+		assertThat(native.capturedFatalSimExceptionCount, name = "native FATAL count").isNull()
 	}
 
 	/**
@@ -390,6 +394,9 @@ class CrossPlatformParityTest {
 			rejectionsByCode = snapshot.rejectionsByCode.filterValues { it != 0L },
 			applyFailuresByCode = snapshot.applyFailuresByCode.filterValues { it != 0L },
 			actionsByAuthor = snapshot.actionsByAuthor.filterValues { it != 0L },
-			railwayOutcome = snapshot.railwayOutcome.copy(wallSeconds = null, realTimeRatio = null)
+			railwayOutcome = snapshot.railwayOutcome.copy(wallSeconds = null, realTimeRatio = null),
+			// Issue #1625: only the JVM counts its FATALs in the run; the native run writes them as not measured.
+			capturedFatalSimExceptionCount = null,
+			capturedFatalSimExceptionFirstMessage = null
 		)
 }
