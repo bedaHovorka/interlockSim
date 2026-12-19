@@ -145,6 +145,17 @@ interface RoutingServices {
 	fun getHeldSignalMarks(): HeldSignalMarks = getPathReservationService() as? HeldSignalMarks ?: HeldSignalMarks.NONE
 
 	/**
+	 * Get the expiry deadline of a train's holding (Issue #1249): when the kernel reservation expiry acts on it. Served
+	 * by the same instance as [getPathReservationService]; a reservation service without a kernel expiry (a test
+	 * double) gets [ExpiryDeadlineQuery.NONE], which reports no running clock.
+	 *
+	 * @return the ExpiryDeadlineQuery of this simulation context's reservation service
+	 * @since Issue #1249
+	 */
+	fun getExpiryDeadlineQuery(): ExpiryDeadlineQuery =
+		getPathReservationService() as? ExpiryDeadlineQuery ?: ExpiryDeadlineQuery.NONE
+
+	/**
 	 * Get the expiry clocks seam (Issue #1484): the per-context [ExpiryClocks] that a live hold freezes and a
 	 * renewal restarts. The same instance the context's reservation expiry reads.
 	 *

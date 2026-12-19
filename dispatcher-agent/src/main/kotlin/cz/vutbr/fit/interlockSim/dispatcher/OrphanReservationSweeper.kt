@@ -230,6 +230,23 @@ class OrphanReservationSweeper(
 	private val holdings = mutableMapOf<String, Holding>()
 
 	/**
+	 * Per owner, the simulated second its C4 or C5 clock reaches [staleAfterSimSeconds], as the last [sweep] left the
+	 * clocks (Issue #1249). Replaced whole at the end of each sweep, so a reader on another thread (the LLM cycle
+	 * message) sees one sweep's values.
+	 */
+	@Volatile
+	private var deadlines: Map<String, Double> = emptyMap()
+
+	/**
+	 * The simulated second at which this sweeper acts on [owner]'s holding (C4 for an un-travelled route, C5 for the
+	 * tail ahead of a standing train) when nothing else happens, as the last [sweep] left its clock (Issue #1249,
+	 * agent-architect ruling D3). `null` when the sweeper tracks no holding of [owner]: a frozen owner (a live hold),
+	 * a standing train with no [partialReleaser], or an owner that holds nothing. A pure read; the value lags the
+	 * clocks by at most one sweep.
+	 */
+	fun deadlineOf(owner: String): Double? = deadlines[owner]
+
+	/**
 	 * A refused release of one owner (Issue #1258): its held set (block id and state) and the simulated time of
 	 * the refusal.
 	 */
@@ -437,6 +454,10 @@ class OrphanReservationSweeper(
 		refusalLogged.retainAll(heldByTrain.keys)
 		// An owner that holds nothing any more ended its episode, however it ended (Issue #1476).
 		countedEpisodes.values.forEach { it.retainAll(heldByTrain.keys) }
+		deadlines =
+			holdings
+				.filterKeys { !expiryClocks.isFrozen(it) }
+				.mapValues { (owner, holding) -> clockStart(owner, holding) + staleAfterSimSeconds }
 	}
 
 	private fun releasePhantom(

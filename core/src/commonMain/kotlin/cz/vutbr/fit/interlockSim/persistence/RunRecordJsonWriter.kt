@@ -151,7 +151,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 47
+	const val SCHEMA_VERSION: Int = 48
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a

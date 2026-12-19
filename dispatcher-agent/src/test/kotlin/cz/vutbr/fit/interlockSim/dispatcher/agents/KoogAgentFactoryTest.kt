@@ -116,6 +116,8 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 			private set
 		var capturedV2Inputs: V2ToolInputs? = null
 			private set
+		var capturedYourRoutes: YourRoutesBlock? = null
+			private set
 
 		override suspend fun createDispatchAgent(
 			modelName: String,
@@ -128,6 +130,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 		): KoogDispatchAgent {
 			capturedStationCapacity = stationCapacity
 			capturedV2Inputs = messageParts.v2Inputs
+			capturedYourRoutes = messageParts.yourRoutes
 			capturedTools = tools
 			capturedSystemPrompt = systemPrompt
 			capturedCycleHistory = cycleHistory
