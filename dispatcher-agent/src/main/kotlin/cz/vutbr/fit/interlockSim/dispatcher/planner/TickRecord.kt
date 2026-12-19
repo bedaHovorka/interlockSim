@@ -71,6 +71,12 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyFacts
  *   Issue #1639); with [llmRenewals] > 0 it feeds [DispatcherRunSnapshot.actionLimitCyclesWithRenewal].
  * @param promptCuts The dynamic prompt parts this cycle's message cut to their budget (Issue #1637); feeds
  *   [DispatcherRunSnapshot.promptPartCuts].
+ * @param failedAfterEmissionCause The cause of a failure that ended this cycle after it had emitted (Issue #1714):
+ *   one of [SilentCycleCause.FAILED_AFTER_EMISSION]; the tick keeps the [outcome] its emissions classify (#1058).
+ *   `null` on every other cycle. [DefaultDispatcherRunRecorder] counts it into
+ *   [DispatcherRunSnapshot.cyclesFailedAfterEmissionByCause], adds a [SilentCycleCause.TIMEOUT] to
+ *   [DispatcherRunSnapshot.cyclesTimedOut] and leaves the cycle out of the success count of
+ *   [DispatcherRunSnapshot.llmSuccessRate].
  *
  * @see PlannerTickListener
  * @see TickOutcome
@@ -92,7 +98,8 @@ data class TickRecord(
 	val ollamaReplies: List<OllamaReplyFacts> = emptyList(),
 	val llmRenewals: Int = 0,
 	val actionLimitRefused: Boolean = false,
-	val promptCuts: Set<PromptPart> = emptySet()
+	val promptCuts: Set<PromptPart> = emptySet(),
+	val failedAfterEmissionCause: SilentCycleCause? = null
 ) {
 	init {
 		val expectsCause = outcome == TickOutcome.TIMEOUT_NOOP

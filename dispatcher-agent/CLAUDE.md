@@ -85,7 +85,11 @@ agent creation), `ITERATIONS_EXHAUSTED` (`maxAgentIterations` hit), `BREAKER_OPE
 `EXCEPTION`. Files up to schema 41 carry `EMPTY_PLAN` instead of `NO_TOOL_CALL`/`PARSE_ERROR`. The mapping
 from `ticksByOutcome`/`timeoutNoOpByCause` keys is the table in the `SilentCycleCause` KDoc (pinned by
 `SilentCycleCauseMappingTest`); exceptions are classified by `InferenceFailureClassifier`. A silent cycle
-never breaks a clean run (`CleanRunRule`). `ollamaReplyStats` holds `eval_count` and the thinking and
+never breaks a clean run (`CleanRunRule`). Only a server failure (`TIMEOUT`, `TRANSPORT`, `EXCEPTION`) feeds the
+circuit breaker; `ITERATIONS_EXHAUSTED`, `PARSE_ERROR` and `NO_TOOL_CALL` record a breaker success (#1714). A cycle that
+fails after a partial emission keeps its LLM_ACTIONS/LLM_NO_OP outcome and counts under its cause in
+`cyclesFailedAfterEmissionByCause` (schema 54); `cyclesTimedOut` includes its deadline miss and `llmSuccessRate`
+does not count it as a success. `ollamaReplyStats` holds `eval_count` and the thinking and
 content lengths of the run's `/api/chat` replies (p50, p95, max per run; sums per cause).
 
 ## Prompt tokens and the prompt budget (Issue #1637, schema 47)
