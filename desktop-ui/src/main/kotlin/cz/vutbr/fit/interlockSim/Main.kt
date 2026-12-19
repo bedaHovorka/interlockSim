@@ -444,8 +444,9 @@ class Main {
 		// so build/reports/dispatcher-runs/ was never created by any run at all.
 		//
 		// TERMINATED_EARLY maps to RunEndCause.TERMINATED_EARLY: a run that stopped short
-		// of its requested horizon is not a natural completion, and #846's pass criterion is
-		// `completedNaturally && !terminalFallbackEngaged && c7Clean`.
+		// of its requested horizon is not a natural completion, and RunReportAggregator.runPassed
+		// requires `completedNaturally` (and, for an LLM or scripted run, the clean-run rule,
+		// CleanRunRule, which also refuses an end cause other than natural completion; #1619).
 		//
 		// Issue #930: finishAndPersist may downgrade a NATURAL_COMPLETION to STARVED when the
 		// railway achieved nothing. The process exit code is deliberately left alone — it is

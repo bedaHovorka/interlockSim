@@ -27,16 +27,42 @@ import java.util.Locale
  * ## Gate logic (A4)
  *
  * ```
- * runPassed  = completedNaturally && !terminalFallbackEngaged && c7Clean &&
+ * runPassed  = completedNaturally && !terminalFallbackEngaged && cleanTerm &&
  *              (arm == RULE_BASED || actionableTickRate >= MIN_ACTIONABLE_RATE) &&
  *              exitTermAcceptable
+ * cleanTerm  = if (commandSource in {LLM, SCRIPTED}) CleanRunRule.isClean else c7Clean
  * exitTermAcceptable = bar == null || trainsExited == null ||
  *              trainsExited - (wrongExits ?: 0) >= bar      // bar = ExitPassBars.barFor(example)
- * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { it.c7Clean }
+ * gatePassed = runCount >= 10 && passingRuns >= 8 && snapshots.all { armCleanTerm }
+ * armCleanTerm = (commandSource in {LLM, SCRIPTED} && !completedNaturally) || cleanTerm
  * ```
  *
- * A **single** non-`c7Clean` run fails the whole arm even at 10/10 completions.
- * C7 is a deterministic-component correctness gate, not a majority vote.
+ * A **single** run that fails its arm clean term fails the whole arm even at 10/10 completions.
+ * The clean term is a correctness gate, not a majority vote.
+ *
+ * **The arm term judges correctness only (ruling of 2026-12-18).** [CleanRunRule] also fails a run on its end
+ * cause (`NOT_NATURAL_COMPLETION`) and on absent counters (`SCHEMA_BEFORE_CLEAN_RUN_RULE`), which is what a
+ * timed-out, crashed or killed run the sweep replaces by an aborted snapshot carries. That is a liveness failure,
+ * not a correctness one, so a run in the rule's scope that did not complete naturally is left out of the arm term:
+ * it costs only its own [runPassed], which keeps the full rule. A run outside the scope keeps the `c7Clean` term
+ * over every run, unchanged.
+ *
+ * **The clean term (Issue #1619).** A run in the scope of [CleanRunRule] (its recorded
+ * [DispatcherRunSnapshot.commandSource] is [CommandSourceKind.LLM] or [CommandSourceKind.SCRIPTED]) is judged by
+ * that rule, so an `OPERATOR` action (a SEMI_AUTO approval) fails it: a clean run is autonomous. `c7Clean` does not
+ * see an `OPERATOR` action. A run outside the scope ([CommandSourceKind.RULE_BASED], [CommandSourceKind.NONE], or a
+ * file with no recorded source) keeps the `c7Clean` term, as the actionable-rate clause exempts the rule-based arm,
+ * so a control arm's verdict does not move (the #895 "10 / 0 FAIL" lesson). The scope reads the recorded source,
+ * never [commandSourceOrDerived], as [CleanRunRule] does. `c7Clean` is still written and shown in the report; no
+ * gate term reads it for a run in the rule's scope.
+ *
+ * The rule is stricter than `c7Clean` in more than the `OPERATOR` author. An `LLM` or `SCRIPTED` run now fails its
+ * [runPassed] on any [CleanRunRule.Violation]: an action by a counted author other than `LLM` and `TIMEOUT_NOOP`
+ * (`OPERATOR`, `RULE_BASED`, `RULE_FALLBACK`, `SAFETY_NET`, and the counted automatics of `EXPIRY`, `ORPHAN_SWEEP`,
+ * `EMERGENCY_SYSTEM` and `WATCHDOG`), an applied action with no author (`unattributedApplies > 0`), an incomplete
+ * counter record (`INCOMPLETE_COUNTERS`), an end cause other than natural completion, or a file of a schema before
+ * the rule (`SCHEMA_BEFORE_CLEAN_RUN_RULE`). So an LLM report re-aggregated today can change its verdict against the
+ * one first published; only a file with no recorded command source keeps it, since it keeps the `c7Clean` term.
  *
  * The `actionableTickRate` threshold (Issue #927) was introduced to make the gate
  * *actionable-rate AND railway outcome*, after a measured run at `tickPeriodMs=20000` scored
@@ -51,7 +77,7 @@ import java.util.Locale
  *
  * | Section | Content |
  * |---|---|
- * | Arm Comparison | one row per arm, headline metrics |
+ * | Arm Comparison | one row per arm, headline metrics; then one line per run that fails the arm clean term |
  * | Logged FATAL Simulation Exceptions | FATAL runs per arm, then each run that logged one |
  * | Per-Run Detail | one row per run, outcome histogram |
  * | Failure Modes | [RejectionCode] × arm — most actionable for prompt iteration |
@@ -266,10 +292,11 @@ class RunReportAggregator(
 
 		val passingRuns = snapshots.count { runPassed(it) }
 		val allC7Clean = snapshots.all { it.c7Clean }
+		val allClean = snapshots.all(::armCleanTermPassed)
 		val runCount = snapshots.size
 		// Issue #676: a run without a dispatcher measures no dispatcher, so its arm never passes.
 		val gatePassed =
-			arm.hasDispatcher && runCount >= MIN_RUN_COUNT && passingRuns >= MIN_PASSING_RUNS && allC7Clean
+			arm.hasDispatcher && runCount >= MIN_RUN_COUNT && passingRuns >= MIN_PASSING_RUNS && allClean
 
 		val llmSuccessRates = snapshots.map { it.llmSuccessRate }.sorted()
 		val actionableTickRates = snapshots.map { it.actionableTickRate }.sorted()
@@ -394,8 +421,8 @@ class RunReportAggregator(
 	// ── Gate predicate ────────────────────────────────────────────────────────
 
 	/**
-	 * Per-run pass predicate: the run completed naturally, the terminal fallback never engaged, no
-	 * C7 violation was observed, its decision rate cleared [MIN_ACTIONABLE_RATE] (Issue #927) and
+	 * Per-run pass predicate: the run completed naturally, the terminal fallback never engaged, its
+	 * clean term held ([cleanTermPassed], Issue #1619), its decision rate cleared [MIN_ACTIONABLE_RATE] (Issue #927) and
 	 * its railway moved at least its example's exit bar of trains out by their timetabled InOut
 	 * (Issue #895, per example since Issue #1315).
 	 *
@@ -423,9 +450,26 @@ class RunReportAggregator(
 	fun runPassed(snapshot: DispatcherRunSnapshot): Boolean =
 		snapshot.completedNaturally &&
 			!snapshot.terminalFallbackEngaged &&
-			snapshot.c7Clean &&
+			cleanTermPassed(snapshot) &&
 			actionableRateAcceptable(snapshot) &&
 			railwayOutcomeAcceptable(snapshot)
+
+	/**
+	 * The clean term of [runPassed] and of the arm gate (Issue #1619): [CleanRunRule] for a run whose recorded
+	 * command source is in the rule's scope ([CleanRunRule.SCOPE]), `c7Clean` for any other run. See the class
+	 * KDoc.
+	 */
+	fun cleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
+		if (snapshot.commandSource?.kind in CleanRunRule.SCOPE) CleanRunRule.isClean(snapshot) else snapshot.c7Clean
+
+	/**
+	 * The clean term of the arm gate ([ArmReport.gatePassed]): [cleanTermPassed], except that a run in the scope
+	 * of [CleanRunRule] which did not complete naturally passes it, since the arm term judges correctness only
+	 * (ruling of 2026-12-18, see the class KDoc). Such a run still fails its own [runPassed].
+	 */
+	fun armCleanTermPassed(snapshot: DispatcherRunSnapshot): Boolean =
+		(snapshot.commandSource?.kind in CleanRunRule.SCOPE && !snapshot.completedNaturally) ||
+			cleanTermPassed(snapshot)
 
 	/** See [runPassed] for why the rule-based arm and the no-dispatcher arm are exempt. */
 	private fun actionableRateAcceptable(snapshot: DispatcherRunSnapshot): Boolean =
@@ -479,6 +523,30 @@ class RunReportAggregator(
 					"| ${fmtLatency(r.p95LatencyMs)} " +
 					"| ${boolSymbol(r.allC7Clean)} |"
 			)
+		}
+		sb.appendLine()
+		appendCleanTermFailures(sb, reports)
+	}
+
+	/**
+	 * One footnote line under Arm Comparison for each run that fails its arm's clean term
+	 * ([armCleanTermPassed]), so an arm FAIL from that term names its cause: the [CleanRunRule.violations] of a
+	 * run in the rule's scope, `c7Clean = false` for any other run. Nothing is rendered when no run fails it.
+	 */
+	private fun appendCleanTermFailures(
+		sb: StringBuilder,
+		reports: List<ArmReport>
+	) {
+		val failures = reports.flatMap { r -> r.snapshots.filterNot(::armCleanTermPassed) }
+		if (failures.isEmpty()) return
+		for (snap in failures) {
+			val cause =
+				if (snap.commandSource?.kind in CleanRunRule.SCOPE) {
+					CleanRunRule.violations(snap).joinToString(", ")
+				} else {
+					"c7Clean = false"
+				}
+			sb.appendLine("- Clean term failed: run `${snap.runId}` (${snap.arm}): $cause")
 		}
 		sb.appendLine()
 	}
