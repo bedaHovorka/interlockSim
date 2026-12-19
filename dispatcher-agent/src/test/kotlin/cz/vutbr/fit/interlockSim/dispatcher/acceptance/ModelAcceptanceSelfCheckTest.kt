@@ -74,12 +74,13 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		model: (DispatcherModelProfile) -> AttemptModel,
 		commands: CommandRunner = ScriptedAcceptance.Commands(),
 		sweep: WiredRunner = ScriptedAcceptance.Sweep(),
-		waitBoundSeconds: Long = WAIT_BOUND_SECONDS
+		waitBoundSeconds: Long = WAIT_BOUND_SECONDS,
+		provenance: Provenance = Provenance("commit-under-test", "jar-sha256-under-test")
 	) = ModelAcceptanceHarness(
 		run = run,
 		outRoot = out,
 		endpoint = endpoint,
-		provenance = Provenance("commit-under-test", "jar-sha256-under-test"),
+		provenance = provenance,
 		wiredRunner = sweep,
 		commands = commands,
 		model = model,
@@ -348,6 +349,56 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `a resumed run with another jar or another measured model is refused`() {
+		harness(runFile(), { ScriptedAcceptance.GoodModel() }).preflight()
+
+		assertFailure { harness(runFile(), { ScriptedAcceptance.GoodModel() }, provenance = Provenance("c", "other-jar")) }
+			.messageContains("-PacceptanceOut")
+		val otherDigest =
+			harness(runFile(), { ScriptedAcceptance.GoodModel() }, ScriptedAcceptance.Commands(digest = "fedcba987654"))
+		assertFailure { otherDigest.preflight() }.messageContains("-PacceptanceOut")
+	}
+
+	@Test
+	fun `a wired run that aborts with no model output is rerun - the rest resume and the exit codes are recorded`() {
+		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly)
+
+		val result =
+			harness(run, {
+				ScriptedAcceptance.GoodModel()
+			}, sweep = ScriptedAcceptance.CrashingSweep(1, runs = 1)).runAll().single()
+
+		assertThat(verdicts(result).getValue("8")).isEqualTo(setOf(Verdict.PASS))
+		assertThat(TrialLedger(out.resolve(PROFILE)).infra().size, name = "reruns").isEqualTo(1)
+		assertThat(result.wiredExits.values.single(), name = "exit codes").isEqualTo(listOf(0, 0))
+		assertThat(
+			result.wired.values
+				.single()
+				.map { it.endCause }
+				.toSet()
+		).isEqualTo(setOf("NATURAL_COMPLETION"))
+	}
+
+	@Test
+	fun `a wired set that needs more than 2 reruns is void`() {
+		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly).copy(wiredRepeat = 1)
+
+		val result =
+			harness(run, {
+				ScriptedAcceptance.GoodModel()
+			}, sweep = ScriptedAcceptance.CrashingSweep(9)).runAll().single()
+
+		assertThat(verdicts(result).getValue("8")).isEqualTo(setOf(Verdict.VOID))
+		assertThat(result.voidSets.single().reruns).isEqualTo(AcceptanceRules.MAX_RERUNS + 1)
+		assertThat(
+			result.wiredExits.values
+				.single()
+				.size,
+			name = "aiSweep invocations"
+		).isEqualTo(AcceptanceRules.MAX_RERUNS + 1)
+	}
+
+	@Test
 	fun `the Praha corpus runs through the harness without a live model`() {
 		val run =
 			runFile(
@@ -373,6 +424,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		assertThat(plan.wiredRuns).isEqualTo(2 * AcceptanceRules.WIRED_RUNS)
 		assertThat(out.resolve(ModelAcceptanceHarness.PLAN_FILE).exists()).isFalse()
 	}
+
+	private val wiredOnly = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.ALL)
 
 	private companion object {
 		const val PROFILE = "thinkingcap-qwen-dispatcher"

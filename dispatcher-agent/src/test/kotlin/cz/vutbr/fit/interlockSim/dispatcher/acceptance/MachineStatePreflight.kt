@@ -73,10 +73,20 @@ data class PreflightReport(
 	/** The model load time of the prewarm request (`load_duration`), ms. */
 	val loadMs: Double? = null,
 	/** The used and total VRAM after the prewarm, MiB, as `nvidia-smi` reports them. */
-	val vram: String? = null
+	val vram: String? = null,
+	/** The measured identity of the model: the Modelfile hash, `num_predict` and digest; `null` where not read. */
+	val measured: MeasuredIdentity? = null
 ) {
 	val passed: Boolean get() = lines.all { it.passed }
 }
+
+/** The measured identity of a profile's model, pinned at the first preflight (Issue #1631 resume rule). */
+@Serializable
+data class MeasuredIdentity(
+	val modelfileSha256: String?,
+	val numPredict: Int?,
+	val digest: String?
+)
 
 /**
  * The preflight of the acceptance test (Issue #1631 item 1), run once per profile before its first trial. It first
@@ -127,10 +137,11 @@ class MachineStatePreflight(
 		lines += PreflightLine("prewarm load", "POST $endpoint/api/generate $body", load.second, load.first != null)
 		lines += psLine(tag, runTags)
 		lines += commandLine("Ollama version", listOf("ollama", "--version")) { it.isNotBlank() }
-		lines += digestLine(tag)
+		val (digestLine, digest) = digestLine(tag)
+		lines += digestLine
 		val (powerLine, vram) = gpuLine()
 		lines += powerLine
-		return PreflightReport(profile.id, lines, load.first, vram)
+		return PreflightReport(profile.id, lines, load.first, vram, MeasuredIdentity(hash, show.profile.numPredict, digest))
 	}
 
 	private fun commandLine(
@@ -159,7 +170,7 @@ class MachineStatePreflight(
 		}
 
 	/** `ollama list`: the model's digest (the ID column of its row). */
-	private fun digestLine(tag: String): PreflightLine {
+	private fun digestLine(tag: String): Pair<PreflightLine, String?> {
 		val result = commands.run(listOf("ollama", "list"))
 		val digest = rowsOf(result.output).firstOrNull { sameTag(it.first(), tag) }?.getOrNull(1)
 		return PreflightLine(
@@ -167,7 +178,7 @@ class MachineStatePreflight(
 			"ollama list",
 			digest ?: result.output.trim(),
 			result.exitCode == 0 && digest != null
-		)
+		) to digest
 	}
 
 	/** `nvidia-smi`: the enforced power limit at least [AcceptanceRules.MIN_ENFORCED_POWER_WATTS]; the VRAM in use. */

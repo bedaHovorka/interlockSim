@@ -181,7 +181,8 @@ object ScriptedAcceptance {
 
 	/** Machine-state commands of a machine that passes; [ps] may be replaced to fail one check. */
 	class Commands(
-		private val ps: String = PS_ONE_MODEL
+		private val ps: String = PS_ONE_MODEL,
+		private val digest: String = DIGEST
 	) : CommandRunner {
 		override fun run(command: List<String>): CommandResult =
 			when (command.joinToString(" ")) {
@@ -190,7 +191,7 @@ object ScriptedAcceptance {
 				"ollama list" ->
 					CommandResult(
 						0,
-						"NAME                                  ID              SIZE      MODIFIED\n$TAG    0123456789ab    17 GB     2 days ago\n"
+						"NAME                                  ID              SIZE      MODIFIED\n$TAG    $digest    17 GB     2 days ago\n"
 					)
 				else ->
 					if (command.firstOrNull() ==
@@ -222,6 +223,39 @@ object ScriptedAcceptance {
 	}
 
 	/**
+	 * An `aiSweep` that resumes by run id like the real one (a run with a JSON under the output folder is skipped) and
+	 * records a synthetic `CRASH` (no model output) for each of the grid's first [runs] runs on its first [crashes]
+	 * attempts, and a natural end otherwise.
+	 */
+	class CrashingSweep(
+		private val crashes: Int,
+		private val runs: Int = Int.MAX_VALUE
+	) : WiredRunner {
+		private val attempts = mutableMapOf<String, Int>()
+
+		override fun run(
+			grid: File,
+			out: File
+		): Int {
+			val sweep = Json.decodeFromString(SweepGrid.serializer(), grid.readText())
+			val store = DefaultRunSnapshotStore(out.toPath())
+			val existing = if (out.exists()) store.readAll(out.toPath()).map { it.runId }.toSet() else emptySet()
+			val crashing =
+				sweep
+					.expand()
+					.take(runs)
+					.map { it.runId }
+					.toSet()
+			sweep.expand().filter { it.runId !in existing }.forEach {
+				val attempt = attempts.merge(it.runId, 1, Int::plus)!!
+				val cause = if (it.runId in crashing && attempt <= crashes) RunEndCause.CRASH else RunEndCause.NATURAL_COMPLETION
+				store.write(runSnapshot(runId = it.runId, arm = DispatcherArm.LLM_TOOL_CALLING).copy(endCause = cause))
+			}
+			return 0
+		}
+	}
+
+	/**
 	 * An Ollama that answers the preflight's `/api/show` (tools and thinking, the Modelfile's `num_predict` [numPredict])
 	 * and the prewarm's `/api/generate`.
 	 */
@@ -243,6 +277,7 @@ object ScriptedAcceptance {
 		}
 
 	const val TAG: String = "thinkingcap-qwen-dispatcher:latest"
+	const val DIGEST: String = "0123456789ab"
 
 	/** The `num_predict` the ThinkingCap profile expects of its Modelfile. */
 	const val SHIPPED_NUM_PREDICT: Int = 8192

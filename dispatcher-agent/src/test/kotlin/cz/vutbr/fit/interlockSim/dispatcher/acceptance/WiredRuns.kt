@@ -91,6 +91,39 @@ object WiredRuns {
 		file.writeText(json.encodeToString(SweepGrid.serializer(), grid))
 	}
 
+	/** The file in a cell folder that lists the exit code of each `aiSweep` invocation of its grid, one per line. */
+	const val EXITS_FILE: String = "wired-exits.txt"
+
+	/** Appends [exit] to the exit codes of the cell folder [cellFolder]. */
+	fun recordExit(
+		cellFolder: File,
+		exit: Int
+	) = cellFolder.resolve(EXITS_FILE).appendText("$exit\n")
+
+	/** The exit codes recorded in the cell folder [cellFolder], in order. */
+	fun exitsOf(cellFolder: File): List<Int> =
+		cellFolder
+			.resolve(EXITS_FILE)
+			.takeIf { it.exists() }
+			?.readLines()
+			?.mapNotNull { it.trim().toIntOrNull() }
+			.orEmpty()
+
+	/**
+	 * Moves the run JSON of [runId] out of [out] into [aside], so a rerun of the grid (`aiSweep` resumes by run id)
+	 * runs it again; `false` when no file of it was found.
+	 */
+	fun moveAside(
+		out: File,
+		runId: String,
+		aside: File
+	): Boolean {
+		val files = out.walkTopDown().filter { it.isFile && it.name.endsWith("-$runId.json") }.toList()
+		aside.mkdirs()
+		files.forEach { it.renameTo(aside.resolve("${System.nanoTime()}-${it.name}")) }
+		return files.isNotEmpty()
+	}
+
 	/** The runs of [grid] found under [out], as item 8 reads them; a run that left no JSON is absent. */
 	fun read(
 		grid: SweepGrid,

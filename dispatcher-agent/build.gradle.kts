@@ -381,12 +381,16 @@ val modelAcceptance by tasks.registering(Test::class) {
     val jar = rootProject.file("desktop-ui/build/libs/interlockSim.jar")
     val out = providers.gradleProperty("acceptanceOut").map { file(it) }.orElse(rootProject.file("build/acceptance"))
     val commit = providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText
+    // A dirty tree is not the commit it names (the BUILD_COMMIT rule of the root CLAUDE.md): the result records
+    // "<sha>-dirty", so a result is never tied to a clean commit it did not run.
+    val dirty = providers.exec { commandLine("git", "status", "--porcelain") }.standardOutput.asText
     doFirst {
         require(runFile.isPresent) { "modelAcceptance needs -PacceptanceRun=<run file> (Issue #1631)" }
         systemProperty("interlocksim.acceptance.runFile", file(runFile.get()).absolutePath)
         systemProperty("interlocksim.acceptance.jar", jar.absolutePath)
         systemProperty("interlocksim.acceptance.out", out.get().absolutePath)
-        systemProperty("interlocksim.acceptance.commit", commit.get().trim())
+        val suffix = if (dirty.get().isNotBlank()) "-dirty" else ""
+        systemProperty("interlocksim.acceptance.commit", commit.get().trim() + suffix)
     }
     testLogging {
         events("passed", "skipped", "failed")

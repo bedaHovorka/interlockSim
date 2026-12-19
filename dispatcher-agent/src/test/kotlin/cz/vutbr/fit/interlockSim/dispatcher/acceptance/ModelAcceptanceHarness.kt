@@ -43,6 +43,17 @@ data class Provenance(
 )
 
 /**
+ * The tested identity of a run (Issue #1631), pinned in `identity.json` at the first start: the provenance, the
+ * identity of each profile of the run file, and the measured model of each profile after its first preflight.
+ */
+@Serializable
+data class RunIdentity(
+	val provenance: Provenance,
+	val profiles: Map<String, ProfileIdentity>,
+	val measured: Map<String, MeasuredIdentity> = emptyMap()
+)
+
+/**
  * The item 6/7 run of one cell as `perf.json` keeps it (Issue #1631): the facts of each answered cycle's calls, the
  * planned and reached cycles, and the failure that ended the run after model output, if any.
  */
@@ -119,6 +130,7 @@ class ModelAcceptanceHarness(
 	init {
 		run.check(profiles)
 		pinRunFile()
+		pinIdentity()
 		val plan = RunPlan.of(run, profiles)
 		outRoot.resolve(PLAN_FILE).writeText(json.encodeToString(RunPlan.serializer(), plan))
 		log(plan.render())
@@ -134,6 +146,7 @@ class ModelAcceptanceHarness(
 					folderOf(id).resolve(PREFLIGHT_FILE).writeText(json.encodeToString(PreflightReport.serializer(), it))
 				}
 			}
+		pinMeasured(reports.filter { it.passed })
 		reports.firstOrNull { !it.passed }?.let { failed ->
 			val line = failed.lines.first { !it.passed }
 			throw AcceptancePreflightFailedException(
@@ -286,15 +299,36 @@ class ModelAcceptanceHarness(
 		return PerfRun(cycles, facts.size, failure?.toString(), attempt.failureAfterOutput, facts)
 	}
 
-	/** Item 8: the `aiSweep` grid of each cell the run plan names. */
+	/**
+	 * Item 8: the `aiSweep` grid of each cell the run plan names, with R50 applied to its runs. After each `aiSweep`
+	 * invocation (its exit code is recorded), every run that aborted with no model output (the sweep's synthetic
+	 * `CRASH` for a failed child preflight or launch) is an infrastructure failure: it is counted, its run JSON is moved
+	 * aside and the grid runs again (`aiSweep` resumes the rest by run id). More than [AcceptanceRules.MAX_RERUNS]
+	 * reruns void the cell's wired set.
+	 */
 	fun wired() {
 		requirePreflightPassed()
 		for (cell in run.cellsOf(run.items.wired)) {
 			val grid = WiredRuns.gridOf(run, cell)
 			val gridFile = cellFolder(cell).resolve(WIRED_GRID_FILE)
 			WiredRuns.write(grid, gridFile)
-			val exit = wiredRunner.run(gridFile, folderOf(cell.profile).resolve(WIRED_DIR))
-			log("Acceptance: aiSweep of ${cell.id} exited with $exit")
+			val ledger = TrialLedger(folderOf(cell.profile))
+			val set = wiredSetOf(cell)
+			val out = folderOf(cell.profile).resolve(WIRED_DIR)
+			while (ledger.reruns(set) <= AcceptanceRules.MAX_RERUNS) {
+				val exit = wiredRunner.run(gridFile, out)
+				WiredRuns.recordExit(cellFolder(cell), exit)
+				log("Acceptance: aiSweep of ${cell.id} exited with $exit")
+				val crashed = WiredRuns.read(grid, out).filter { it.endCause == NO_OUTPUT_ABORT }
+				if (crashed.isEmpty()) break
+				crashed.forEach {
+					ledger.append(InfraEvent("$set${it.runId}", InfraCause.HARNESS_CRASH, "aiSweep recorded $NO_OUTPUT_ABORT"))
+					WiredRuns.moveAside(out, it.runId, folderOf(cell.profile).resolve(WIRED_ASIDE_DIR))
+				}
+			}
+			if (ledger.reruns(set) > AcceptanceRules.MAX_RERUNS) {
+				log("Acceptance: the wired set of ${cell.id} is void (more than ${AcceptanceRules.MAX_RERUNS} reruns)")
+			}
 		}
 	}
 
@@ -380,6 +414,44 @@ class ModelAcceptanceHarness(
 		}
 	}
 
+	/**
+	 * Pins the tested identity in `identity.json` at the first start: the provenance (commit, jar sha256) and the
+	 * identity of every profile of the run file (#1587). A resumed run with another identity is refused, so completed
+	 * trials are never labelled with an identity they did not run on.
+	 */
+	private fun pinIdentity() {
+		val identity =
+			RunIdentity(provenance, run.profiles.associateWith { ProfileIdentity.of(checkNotNull(profiles.byId(it))) })
+		val file = outRoot.resolve(IDENTITY_FILE)
+		if (!file.exists()) {
+			file.writeText(json.encodeToString(RunIdentity.serializer(), identity))
+			return
+		}
+		val pinned = json.decodeFromString(RunIdentity.serializer(), file.readText())
+		check(pinned.copy(measured = emptyMap()) == identity) {
+			"The tested identity differs from the one pinned at the first start ($file): pinned ${pinned.provenance} " +
+				"${pinned.profiles}, now $provenance ${identity.profiles}; use a new -PacceptanceOut"
+		}
+	}
+
+	/**
+	 * Pins the measured identity of each passed preflight [reports] (Modelfile hash, `num_predict`, digest) at its
+	 * first preflight; a later preflight that measures another one is refused.
+	 */
+	private fun pinMeasured(reports: List<PreflightReport>) {
+		val file = outRoot.resolve(IDENTITY_FILE)
+		val pinned = json.decodeFromString(RunIdentity.serializer(), file.readText())
+		val measured = reports.mapNotNull { r -> r.measured?.let { r.profile to it } }.toMap()
+		measured.forEach { (id, now) ->
+			val before = pinned.measured[id] ?: return@forEach
+			check(before == now) {
+				"The measured model of '$id' differs from the one pinned at the first preflight ($file): pinned $before, " +
+					"now $now; use a new -PacceptanceOut"
+			}
+		}
+		file.writeText(json.encodeToString(RunIdentity.serializer(), pinned.copy(measured = measured + pinned.measured)))
+	}
+
 	private fun requirePreflightPassed() {
 		run.profiles.forEach { id ->
 			val file = folderOf(id).resolve(PREFLIGHT_FILE)
@@ -421,6 +493,15 @@ class ModelAcceptanceHarness(
 		const val PERF_FILE: String = "perf.json"
 		const val WIRED_GRID_FILE: String = "wired-grid.json"
 		const val WIRED_DIR: String = "wired"
+		const val WIRED_ASIDE_DIR: String = "wired-aside"
+		const val IDENTITY_FILE: String = "identity.json"
+
+		/** The end cause `aiSweep` records for a run with no model output (a failed child preflight or launch). */
+		const val NO_OUTPUT_ABORT: String = "CRASH"
+
+		/** The infrastructure-event prefix of [cell]'s wired set. */
+		fun wiredSetOf(cell: AcceptanceCell): String = "${cell.id}/wired/"
+
 		const val RESULT_JSON: String = "result.json"
 		const val RESULT_MD: String = "result.md"
 

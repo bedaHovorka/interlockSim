@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
@@ -51,7 +52,23 @@ data class ProfileIdentity(
 	val numCtx: Long,
 	val temperature: Float,
 	val provisional: Boolean
-)
+) {
+	companion object {
+		/** The identity of [profile]. */
+		fun of(profile: DispatcherModelProfile): ProfileIdentity =
+			ProfileIdentity(
+				profile.id,
+				profile.tag,
+				profile.derivedTag,
+				profile.expectedModelfileSha256,
+				profile.expectedNumPredict,
+				profile.think,
+				profile.numCtx,
+				profile.temperature,
+				profile.provisional
+			)
+	}
+}
 
 /** A set that needed more than [AcceptanceRules.MAX_RERUNS] infrastructure reruns (R50). */
 @Serializable
@@ -79,6 +96,8 @@ data class AcceptanceResult(
 	val transport: List<TransportLine>,
 	val perf: Map<String, PerfFigures>,
 	val wired: Map<String, List<AcceptanceRules.WiredRun>>,
+	/** The exit code of each `aiSweep` invocation of a cell's wired grid, in order (a rerun adds one). */
+	val wiredExits: Map<String, List<Int>> = emptyMap(),
 	val voidSets: List<VoidSet>
 ) {
 	/** The result as the Markdown table Order 10 posts. */
@@ -156,6 +175,12 @@ data class AcceptanceResult(
 			appendLine()
 			perf.forEach { (cellId, f) -> appendLine("- $cellId: $f") }
 			appendLine()
+			if (wiredExits.isNotEmpty()) {
+				appendLine("## Wired runs (item 8)")
+				appendLine()
+				wiredExits.forEach { (cellId, exits) -> appendLine("- $cellId: aiSweep exit codes $exits; runs ${wired[cellId]}") }
+				appendLine()
+			}
 			appendLine("## Void sets")
 			appendLine()
 			if (voidSets.isEmpty()) {
@@ -204,6 +229,7 @@ data class AcceptanceResult(
 			}
 			val perf = mutableMapOf<String, PerfFigures>()
 			val wired = mutableMapOf<String, List<AcceptanceRules.WiredRun>>()
+			val wiredExits = mutableMapOf<String, List<Int>>()
 			for (cell in cells) {
 				lines += trialLines(run, cell, outcomes, voidPrefixes)
 				val perfRun = perfOf(folder, cell)
@@ -226,7 +252,13 @@ data class AcceptanceResult(
 				if (cell in run.cellsOf(run.items.wired)) {
 					val runs = WiredRuns.read(WiredRuns.gridOf(run, cell), folder.resolve(ModelAcceptanceHarness.WIRED_DIR))
 					wired[cell.id] = runs
-					lines += AcceptanceRules.wired(cell.id, runs)
+					wiredExits[cell.id] = WiredRuns.exitsOf(folder.resolve(cell.toolMode.name))
+					lines +=
+						if (ModelAcceptanceHarness.wiredSetOf(cell) in voidPrefixes) {
+							PassLine("8", cell.id, verdict = Verdict.VOID, figure = "void", rule = "R50")
+						} else {
+							AcceptanceRules.wired(cell.id, runs)
+						}
 				}
 			}
 			val plan =
@@ -234,18 +266,7 @@ data class AcceptanceResult(
 					json.decodeFromString(RunPlan.serializer(), it.readText())
 				}
 			return AcceptanceResult(
-				profile =
-					ProfileIdentity(
-						profile.id,
-						profile.tag,
-						profile.derivedTag,
-						profile.expectedModelfileSha256,
-						profile.expectedNumPredict,
-						profile.think,
-						profile.numCtx,
-						profile.temperature,
-						profile.provisional
-					),
+				profile = ProfileIdentity.of(profile),
 				provenance = provenance,
 				corpusSha256 =
 					run.corpora.associateWith { example ->
@@ -262,6 +283,7 @@ data class AcceptanceResult(
 				transport = cells.map { transportOf(it, outcomes, perfOf(folder, it)?.cycles.orEmpty(), cells) },
 				perf = perf,
 				wired = wired,
+				wiredExits = wiredExits,
 				voidSets = voidSets
 			)
 		}

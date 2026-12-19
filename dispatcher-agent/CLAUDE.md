@@ -335,8 +335,10 @@ L1-L3 on the committed corpora (`cervenyUjezdAI` of #1630 and the Praha low-traf
 `v2-trial-corpus-praha.tsv`), one lock-stepped `cervenyUjezdAI` run per cell for items 6-7,
 and an `aiSweep` campaign grid per cell for item 8, then writes `build/acceptance/<profile>/`
 `result.json` and `result.md`. Pass rules: `AcceptanceRules`; R50 reruns only infrastructure
-failures and voids a set after 2 reruns. Re-invoking the task resumes by trial id; a changed run
-file is refused (`-PacceptanceOut=<folder>` starts a new run elsewhere). **Two models:** list
+failures and voids a set after 2 reruns (a wired run that `aiSweep` records as `CRASH`, no model
+output, is moved aside and run again). Re-invoking the task resumes by trial id; a changed run file,
+commit (`-dirty` on an unclean tree), jar, profile or measured model (`identity.json`) is refused
+(`-PacceptanceOut=<folder>` starts a new run elsewhere). **Two models:** list
 both profile ids in `profiles` (each gets its base cell and its own result file), or run the task
 once per model with its own run file and `-PacceptanceOut`; no code changes. The CI
 self-check (`ModelAcceptanceSelfCheckTest`) runs the whole harness on scripted models.
