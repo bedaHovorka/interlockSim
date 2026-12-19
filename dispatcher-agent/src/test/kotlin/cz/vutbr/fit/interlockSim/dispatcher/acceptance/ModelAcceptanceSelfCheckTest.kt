@@ -22,6 +22,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
@@ -279,6 +280,46 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		assertFailure { harness.trials(TrialItem.L1) }.isInstanceOf<AcceptancePreflightFailedException>()
 		assertThat(good.requests).isEmpty()
 		assertThat(TrialLedger(out.resolve(PROFILE)).outcomes()).isEmpty()
+	}
+
+	@Test
+	fun `a Modelfile whose num_predict differs from the profile fails the preflight and prints the measured value`() {
+		val other = ScriptedAcceptance.ollama(numPredict = 4096)
+		try {
+			val harness =
+				ModelAcceptanceHarness(
+					run = runFile(),
+					outRoot = out,
+					endpoint = other.url("/").toString().trimEnd('/'),
+					provenance = Provenance("commit-under-test", "jar-sha256-under-test"),
+					wiredRunner = ScriptedAcceptance.Sweep(),
+					commands = ScriptedAcceptance.Commands(),
+					model = { ScriptedAcceptance.GoodModel() },
+					track = { it.tracked() }
+				)
+
+			assertFailure { harness.preflight() }.isInstanceOf<AcceptancePreflightFailedException>().messageContains("Modelfile")
+			val report =
+				Json.decodeFromString(
+					PreflightReport.serializer(),
+					out.resolve(PROFILE).resolve("preflight.json").readText()
+				)
+			assertThat(report.lines.single { it.check.startsWith("Modelfile") }.output).contains("num_predict 4096")
+		} finally {
+			other.shutdown()
+		}
+	}
+
+	@Test
+	fun `the prewarm loads the model with the profile's num_ctx`() {
+		harness(runFile(), { ScriptedAcceptance.GoodModel() }).preflight()
+
+		val bodies =
+			List(ollama.requestCount) {
+				ollama.takeRequest()
+			}.filter { it.path == "/api/generate" }.map { it.body.readUtf8() }
+		val profile = checkNotNull(DispatcherModelProfiles.shipped.byId(PROFILE))
+		assertThat(bodies.single()).contains("\"num_ctx\":${profile.numCtx}")
 	}
 
 	@Test

@@ -221,8 +221,11 @@ object ScriptedAcceptance {
 		}
 	}
 
-	/** An Ollama that answers the preflight's `/api/show` (tools and thinking) and the prewarm's `/api/generate`. */
-	fun ollama(): MockWebServer =
+	/**
+	 * An Ollama that answers the preflight's `/api/show` (tools and thinking, the Modelfile's `num_predict` [numPredict])
+	 * and the prewarm's `/api/generate`.
+	 */
+	fun ollama(numPredict: Int = SHIPPED_NUM_PREDICT): MockWebServer =
 		MockWebServer().apply {
 			dispatcher =
 				object : MockDispatcher() {
@@ -230,7 +233,7 @@ object ScriptedAcceptance {
 						when (request.path) {
 							"/api/show" ->
 								json(
-									"""{"modelfile":"FROM x\n","parameters":"num_predict 8192","capabilities":["completion","tools","thinking"]}"""
+									"""{"modelfile":"FROM x\n","parameters":"num_predict $numPredict","capabilities":["completion","tools","thinking"]}"""
 								)
 							"/api/generate" -> json("""{"model":"$TAG","response":"","done":true,"load_duration":2500000000}""")
 							else -> MockResponse().setResponseCode(404)
@@ -240,6 +243,9 @@ object ScriptedAcceptance {
 		}
 
 	const val TAG: String = "thinkingcap-qwen-dispatcher:latest"
+
+	/** The `num_predict` the ThinkingCap profile expects of its Modelfile. */
+	const val SHIPPED_NUM_PREDICT: Int = 8192
 	const val PS_ONE_MODEL: String =
 		"NAME                                  ID              SIZE     PROCESSOR    CONTEXT    UNTIL\n" +
 			"$TAG    0123456789ab    20 GB    100% GPU     16384      4 minutes from now\n"

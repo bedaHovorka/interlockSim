@@ -116,14 +116,15 @@ class MachineStatePreflight(
 		val expected = profile.expectedModelfileSha256
 		lines +=
 			PreflightLine(
-				"Modelfile hash",
-				"the /api/show read above (sha256 of its modelfile)",
-				"$hash (profile expects ${expected ?: "no pinned hash"})",
-				hash != null && (expected == null || expected == hash)
+				"Modelfile hash and num_predict",
+				"the /api/show read above (sha256 of its modelfile, num_predict of its parameters)",
+				"$hash, num_predict ${show.profile.numPredict ?: "not set"} (profile expects " +
+					"${expected ?: "no pinned hash"}, num_predict ${profile.expectedNumPredict ?: "not set"})",
+				hash != null && profile.matches(show.profile) == true
 			)
-		val load = prewarm(tag)
-		lines +=
-			PreflightLine("prewarm load", "POST $endpoint/api/generate {\"model\":\"$tag\"}", load.second, load.first != null)
+		val body = prewarmBody(tag, profile.numCtx)
+		val load = prewarm(body)
+		lines += PreflightLine("prewarm load", "POST $endpoint/api/generate $body", load.second, load.first != null)
 		lines += psLine(tag, runTags)
 		lines += commandLine("Ollama version", listOf("ollama", "--version")) { it.isNotBlank() }
 		lines += digestLine(tag)
@@ -190,15 +191,24 @@ class MachineStatePreflight(
 		) to vram
 	}
 
-	/** Loads [tag] with an empty prompt; the reply's `load_duration` in ms, or `null` and why not. */
-	private fun prewarm(tag: String): Pair<Double?, String> =
+	/**
+	 * The prewarm request of [tag]: an empty prompt with the profile's [numCtx], as `OllamaModelPrewarmer` sends it, so
+	 * the model is loaded with the cell's context and the first trial does not reload it.
+	 */
+	private fun prewarmBody(
+		tag: String,
+		numCtx: Long
+	): String = """{"model":"$tag","prompt":"","stream":false,"options":{"num_predict":1,"num_ctx":$numCtx}}"""
+
+	/** Sends the prewarm [body]; the reply's `load_duration` in ms, or `null` and why not. */
+	private fun prewarm(body: String): Pair<Double?, String> =
 		try {
 			val request =
 				HttpRequest
 					.newBuilder(URI.create("$endpoint/api/generate"))
 					.header("Content-Type", "application/json")
 					.timeout(Duration.ofSeconds(PREWARM_TIMEOUT_SECONDS))
-					.POST(HttpRequest.BodyPublishers.ofString("{\"model\":\"$tag\",\"prompt\":\"\",\"stream\":false}"))
+					.POST(HttpRequest.BodyPublishers.ofString(body))
 					.build()
 			val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
 			if (response.statusCode() != HTTP_OK) {
