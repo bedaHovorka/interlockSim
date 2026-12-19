@@ -10,8 +10,11 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import assertk.assertThat
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.RepeatedTest
@@ -57,7 +60,8 @@ class RoutedScriptedDeterminismTest : DispatcherKoinTestBase() {
 
 /**
  * Checks [result] of repetition [repetition] against [baseline] (taken from repetition 1, in which a train must
- * exit) and returns the baseline to keep.
+ * exit, no act is credited to `RULE_BASED` and the run JSON is a clean run by [CleanRunRule]) and returns the baseline
+ * to keep.
  */
 internal fun assertSameAsBaseline(
 	repetition: Int,
@@ -66,6 +70,12 @@ internal fun assertSameAsBaseline(
 ): RoutedScriptedDeterminismRunner.RunResult {
 	if (repetition == 1) {
 		assertThat(result.railway.trainsExited ?: 0L, name = "baseline trains exited").isGreaterThan(0L)
+		// Thread 1 of #1700: the scripted twin of the LLM arm credits its commands to LLM, never to RULE_BASED.
+		assertThat(
+			result.snapshot.actionsByAuthor[ActionAuthor.RULE_BASED.name] ?: 0L,
+			name = "baseline RULE_BASED acts"
+		).isEqualTo(0L)
+		assertThat(CleanRunRule.violations(result.snapshot), name = "baseline clean-run violations").isEmpty()
 		return result
 	}
 	val first = checkNotNull(baseline) { "Repetition 1 sets the baseline" }

@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.BuiltinNetworks
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
@@ -71,14 +72,16 @@ class RoutedReplayRuns(
 	 * Records one run paced by [lockStep]. With [recorder] the applier reports every action outcome to it, and the
 	 * run's stream is recorded into it at the end. [planner] builds the dispatcher thread's planner for the run's
 	 * loop; the default is the rule-based planner (Issue #1620 adds the #1479 scripted source). [runRecordSink] gets
-	 * the run record of the run's end.
+	 * the run record of the run's end. [plannerAuthor] is the author the driver credits [planner]'s decisions to: the
+	 * rule-based planner's `RULE_BASED` by default, `LLM` for the scripted twin of the LLM arm (Issue #1620).
 	 */
 	fun record(
 		lockStep: RoutedLockStep = RoutedLockStep(),
 		recorder: DispatcherRunRecorder? = null,
 		queueGauge: DispatcherQueueGauge? = null,
 		planner: (ShuntingLoop) -> DispatcherPlanner = ::ruleBasedPlanner,
-		runRecordSink: (RunRecord) -> Unit = {}
+		runRecordSink: (RunRecord) -> Unit = {},
+		plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED
 	): CommandStreamRecording {
 		val (context, loop) = newLoop(endTime)
 		// Issue #1588: the table built at wiring, as the LLM arm builds it, before the routing thread starts.
@@ -90,7 +93,8 @@ class RoutedReplayRuns(
 		val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder)
 		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 		val signal = DefaultSnapshotSignal()
-		val driver = recordingDriver(loop, pipeline, oldQueue, lockStep.planner(planner(loop)), perception, signal)
+		val driver =
+			recordingDriver(loop, pipeline, oldQueue, lockStep.planner(planner(loop)), perception, signal, plannerAuthor)
 		queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
 		wireRecordingSteps(loop, perception, lockStep, applier, signal, queueGauge)
 		val runtime = DispatcherRuntime()
@@ -127,14 +131,18 @@ class RoutedReplayRuns(
 		return context to ShuntingLoop(context, end)
 	}
 
-	/** The dispatcher of a recorded run: [planner] (already counted by the lock-step), handing over to [pipeline]. */
+	/**
+	 * The dispatcher of a recorded run: [planner] (already counted by the lock-step), handing over to [pipeline], its
+	 * decisions credited to [plannerAuthor].
+	 */
 	private fun recordingDriver(
 		loop: ShuntingLoop,
 		pipeline: RoutedPipeline,
 		oldQueue: ActuatorCommandQueue,
 		planner: DispatcherPlanner,
 		perception: DefaultNetworkPerceptionPort,
-		signal: DefaultSnapshotSignal
+		signal: DefaultSnapshotSignal,
+		plannerAuthor: ActionAuthor
 	): AgentLoopDriver =
 		AgentLoopDriver(
 			perceptionPort = perception,
@@ -144,7 +152,8 @@ class RoutedReplayRuns(
 			dispatchLoopSensorPort = DefaultDispatchLoopSensorPort(loop::getLatestObservation),
 			snapshotSignal = signal,
 			isSimActive = loop::isSimActive,
-			cycleHandOff = pipeline.handOff
+			cycleHandOff = pipeline.handOff,
+			plannerAuthor = plannerAuthor
 		)
 
 	/** The control step of a recorded run: publish the tick to [lockStep], drain, then release one dispatcher cycle. */

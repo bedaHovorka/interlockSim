@@ -9,12 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
@@ -62,10 +64,13 @@ class RoutedScriptedDeterminismRunner(
 	 *   their generation ordinal (the process-wide train counter names the trains of each run differently)
 	 * @property railway the run JSON's railway figures, as read back, without the two wall-clock measurements
 	 *   (`wallSeconds`, `realTimeRatio`: how fast the host ran the run, never a railway value)
+	 * @property snapshot the run JSON as read back, for the baseline's authorship and clean-run checks; never
+	 *   compared between runs as a whole (it carries the run's wall-clock figures)
 	 */
 	data class RunResult(
 		val commandStream: String,
-		val railway: RailwayOutcome
+		val railway: RailwayOutcome,
+		val snapshot: DispatcherRunSnapshot
 	)
 
 	/** Runs the scripted source once and writes its run JSON under [dir]. */
@@ -80,7 +85,9 @@ class RoutedScriptedDeterminismRunner(
 			runs.record(
 				recorder = recorder,
 				planner = { loop -> scriptedPlanner(scripted, loop) },
-				runRecordSink = { record = it }
+				runRecordSink = { record = it },
+				// The scripted twin of the LLM arm: its commands carry author LLM (CleanRunRule).
+				plannerAuthor = ActionAuthor.LLM
 			)
 		val snapshot = recorder.finishScriptedRun(checkNotNull(record) { "The routed run ended without a run record" })
 		val written = DefaultRunSnapshotStore(dir).write(snapshot)
@@ -92,7 +99,8 @@ class RoutedScriptedDeterminismRunner(
 				recording.trains.withIndex().fold(stream.toString()) { text, (index, train) ->
 					text.replace("\"$train\"", "\"train#${index + 1}\"")
 				},
-			railway = loaded.railwayOutcome.copy(wallSeconds = null, realTimeRatio = null)
+			railway = loaded.railwayOutcome.copy(wallSeconds = null, realTimeRatio = null),
+			snapshot = loaded
 		)
 	}
 
