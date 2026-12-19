@@ -50,6 +50,17 @@ data class SectionCrossing(
 )
 
 /**
+ * The sections that touch a route at its two ends (Issue #1616), named by their `sectionId`, in `String` order: what
+ * lies behind the route's first section at its entry end and ahead of its last section at its exit end. An empty
+ * [beforeEntrySectionIds] means the route enters at the edge of the network (an InOut). The R40 count reads the
+ * travel direction of a route of one section from them.
+ */
+data class RouteEnds(
+	val beforeEntrySectionIds: List<String>,
+	val afterExitSectionIds: List<String>
+)
+
+/**
  * One unordered conflicting pair of train routes (spec #1487 Section 4), with [routeA] < [routeB] by
  * `String.compareTo`. Both are route keys `from→to[sw1:POS,…]`, byte-identical to
  * [RouteTableEntry.routeKey], so a reader can join the pair with the [RouteTable].
@@ -92,11 +103,17 @@ data class ConflictingRoutePair(
  *
  * @property rows every conflicting pair, in pair-key order
  * @property notModelled the table-level marks of the types the model cannot express: flank (e) and overlap (f)
+ * @property routeSectionIds the `sectionId`s of every route named in [rows], in travel order, by route key (Issue
+ *   #1616: the R40 count tells when such a route is live)
+ * @property routeEnds the sections touching every route named in [rows] at its entry and exit end, by route key
+ *   (Issue #1616: the travel direction of a route of one section)
  */
 @ConsistentCopyVisibility
 data class ConflictingRoutesView internal constructor(
 	val rows: List<ConflictingRoutePair>,
-	val notModelled: Map<ConflictType, ModelStatus>
+	val notModelled: Map<ConflictType, ModelStatus>,
+	val routeSectionIds: Map<String, List<String>>,
+	val routeEnds: Map<String, RouteEnds>
 ) {
 	private val rowByPairKey: Map<String, ConflictingRoutePair> by lazy { rows.associateBy { it.pairKey } }
 

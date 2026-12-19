@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing operatorRejected`() {
+	fun `the current schema version is the one introducing the R40 count`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS)
+		// Issue #1616 (provisional 53): the R40 count follows #1619's operatorRejected.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED + 1)
 		// Issue #1619 (provisional 52): operatorRejected follows #1624's queue depths.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS + 1)
@@ -417,13 +420,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1624 made the last bump (the queue depths);
+	 * stored shape, with its KDoc history entry. Issue #1616 made the last bump (the R40 count);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of operatorRejected`() {
+	fun `the run JSON schema stays at the version of the R40 count`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */

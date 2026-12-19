@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.sim.RefusedEntry
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
+import cz.vutbr.fit.interlockSim.sim.metrics.OverlapEpisodes
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.RunStall
 import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
@@ -140,8 +141,16 @@ fun RunRecord.toRailwayOutcome(): RailwayOutcome =
 		maxRenewalsOfOneRoute = maxRenewalsOfOneRoute.toLong(),
 		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds,
 		refusedEntryWaits = refusedEntryWaits.toLong(),
-		longestRefusedEntryWaitSeconds = longestRefusedEntryWaitSeconds
+		longestRefusedEntryWaitSeconds = longestRefusedEntryWaitSeconds,
+		conflictOverlaps =
+			conflictOverlaps?.let {
+				ConflictOverlapsOutcome(it.notEnforcedRoutePairs.toOutcome(), it.crossingSectionPairs.toOutcome())
+			}
 	)
+
+/** Issue #1616: one kind of the R40 count, as the run JSON holds it. */
+private fun OverlapEpisodes.toOutcome(): OverlapEpisodesOutcome =
+	OverlapEpisodesOutcome(episodes.toLong(), longestEpisodeSeconds, episodesByPair.mapValues { it.value.toLong() })
 
 /**
  * The outcome of a run read before it ended, so without a [RunRecord]: the three figures a

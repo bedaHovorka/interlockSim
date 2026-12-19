@@ -363,6 +363,6 @@ class PlanningSnapshotValueTypeArchitectureTest {
 
 		/** The value types of the conflicting-routes view (Issue #1592); never part of the per-tick snapshot. */
 		val EXPECTED_CONFLICT_VIEW_TYPES: List<KClass<*>> =
-			listOf(ConflictingRoutesView::class, ConflictingRoutePair::class, SectionCrossing::class)
+			listOf(ConflictingRoutesView::class, ConflictingRoutePair::class, SectionCrossing::class, RouteEnds::class)
 	}
 }
