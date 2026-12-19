@@ -26,6 +26,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isSameInstanceAs
+import assertk.assertions.isTrue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
@@ -72,11 +73,15 @@ class NativeToolResultPromptExecutorTest {
 
 	/**
 	 * A delegate shaped like Koog 1.1.1's `MultiLLMPromptExecutor`: the [ResolvedModel] overloads are the real calls,
-	 * and the [LLModel] overloads only forward to them. Koog's agent calls the [ResolvedModel] overloads, so a wrapper
-	 * that forwarded those straight to its delegate (`PromptExecutorAPI by delegate`) would skip the rewrite.
+	 * and the [LLModel] overloads only forward to them. Koog's agent calls the [ResolvedModel] overloads, which are
+	 * interface defaults: `PromptExecutorAPI by delegate` would forward them straight here and skip the rewrite, so the
+	 * wrapper overrides all four explicitly, and each one captures the prompt it receives. [models] and [close] record
+	 * that the wrapper forwarded them through the delegation.
 	 */
 	private class ResolvedModelCapturingExecutor : PromptExecutor() {
 		var capturedPrompt: Prompt? = null
+			private set
+		var closed = false
 			private set
 
 		override suspend fun execute(
@@ -94,6 +99,23 @@ class NativeToolResultPromptExecutorTest {
 			tools: List<ToolDescriptor>
 		): LLMChoice = listOf(execute(prompt, resolvedModel, tools))
 
+		override fun executeStreaming(
+			prompt: Prompt,
+			resolvedModel: ResolvedModel,
+			tools: List<ToolDescriptor>
+		): Flow<StreamFrame> {
+			capturedPrompt = prompt
+			return emptyFlow()
+		}
+
+		override suspend fun moderate(
+			prompt: Prompt,
+			model: ResolvedModel
+		): ModerationResult {
+			capturedPrompt = prompt
+			return ModerationResult(false, emptyMap())
+		}
+
 		override suspend fun execute(
 			prompt: Prompt,
 			model: LLModel,
@@ -110,14 +132,18 @@ class NativeToolResultPromptExecutorTest {
 			prompt: Prompt,
 			model: LLModel,
 			tools: List<ToolDescriptor>
-		): Flow<StreamFrame> = emptyFlow()
+		): Flow<StreamFrame> = executeStreaming(prompt, ResolvedModel(model), tools)
 
 		override suspend fun moderate(
 			prompt: Prompt,
 			model: LLModel
-		): ModerationResult = throw UnsupportedOperationException("not used by these tests")
+		): ModerationResult = moderate(prompt, ResolvedModel(model))
 
-		override fun close() = Unit
+		override suspend fun models(): List<LLModel> = listOf(DELEGATE_MODEL)
+
+		override fun close() {
+			closed = true
+		}
 	}
 
 	private val model = LLModel(provider = LLMProvider.Ollama, id = "test-model", capabilities = emptyList())
@@ -240,5 +266,36 @@ class NativeToolResultPromptExecutorTest {
 			}
 
 		assertThat(outputOf(seen)).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	fun `executeStreaming on the ResolvedModel path hands the delegate the rewritten result`() {
+		val seen =
+			forwardOnResolvedModel(toolResultPrompt) {
+				it.executeStreaming(toolResultPrompt, ResolvedModel(model), emptyList())
+			}
+
+		assertThat(outputOf(seen)).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	fun `moderate on the ResolvedModel path hands the delegate the rewritten result`() {
+		val seen = forwardOnResolvedModel(toolResultPrompt) { it.moderate(toolResultPrompt, ResolvedModel(model)) }
+
+		assertThat(outputOf(seen)).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	fun `models and close reach the delegate through the delegation`() {
+		val delegate = ResolvedModelCapturingExecutor()
+		val executor = NativeToolResultPromptExecutor(delegate)
+
+		assertThat(runBlocking { executor.models() }).containsExactly(DELEGATE_MODEL)
+		executor.close()
+		assertThat(delegate.closed).isTrue()
+	}
+
+	private companion object {
+		val DELEGATE_MODEL = LLModel(provider = LLMProvider.Ollama, id = "delegate-model", capabilities = emptyList())
 	}
 }

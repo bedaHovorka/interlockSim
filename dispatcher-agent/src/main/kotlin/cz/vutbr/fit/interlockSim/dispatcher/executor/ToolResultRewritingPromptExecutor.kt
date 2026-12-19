@@ -13,13 +13,13 @@ import ai.koog.agents.core.tools.ToolDescriptor
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.ModerationResult
 import ai.koog.prompt.executor.model.PromptExecutor
+import ai.koog.prompt.executor.model.PromptExecutorAPI
+import ai.koog.prompt.executor.model.ResolvedModel
 import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.LLMChoice
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.streaming.StreamFrame
-import ai.koog.prompt.structure.json.generator.BasicJsonSchemaGenerator
-import ai.koog.prompt.structure.json.generator.StandardJsonSchemaGenerator
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -27,15 +27,18 @@ import kotlinx.coroutines.flow.Flow
  * shell of the tool modes' transports (Issue #1638). [ToolResultInliningPromptExecutor] folds each result into user
  * text; [NativeToolResultPromptExecutor] keeps it a `role=tool` message and names the tool in its content.
  *
- * The members below forward to [delegate] by hand on purpose, not through `PromptExecutorAPI by delegate`: Kotlin's
- * delegation would also forward the `ResolvedModel` overloads, which Koog's agent calls, straight to [delegate] and
- * past the rewrite; written out, those overloads keep [PromptExecutor]'s default and reach the rewriting members here.
+ * Every member that does not carry a prompt (`models()`, `resolveModel`, the JSON schema generators, `close()`)
+ * reaches [delegate] through `PromptExecutorAPI by delegate`. The members that carry one are overridden here and hand
+ * [delegate] the rewritten prompt: the four [LLModel] overloads and, explicitly, the four [ResolvedModel] overloads.
+ * Those last four are interface defaults, so `by delegate` alone would forward them straight to [delegate] and past
+ * the rewrite; Koog's agent calls exactly those, so leaving one out sends the raw tool results to the model.
  *
  * @property delegate The real executor this one wraps; receives the rewritten [Prompt].
  */
 abstract class ToolResultRewritingPromptExecutor(
 	private val delegate: PromptExecutor
-) : PromptExecutor() {
+) : PromptExecutor(),
+	PromptExecutorAPI by delegate {
 	/** [userMessage], which carries at least one [MessagePart.Tool.Result], with its tool results rewritten. */
 	protected abstract fun rewrite(userMessage: Message.User): Message.User
 
@@ -62,15 +65,28 @@ abstract class ToolResultRewritingPromptExecutor(
 		model: LLModel
 	): ModerationResult = delegate.moderate(rewritten(prompt), model)
 
-	override suspend fun models(): List<LLModel> = delegate.models()
+	override suspend fun execute(
+		prompt: Prompt,
+		model: ResolvedModel,
+		tools: List<ToolDescriptor>
+	): Message.Assistant = delegate.execute(rewritten(prompt), model, tools)
 
-	override fun getStandardJsonSchemaGenerator(model: LLModel): StandardJsonSchemaGenerator =
-		delegate.getStandardJsonSchemaGenerator(model)
+	override fun executeStreaming(
+		prompt: Prompt,
+		resolvedModel: ResolvedModel,
+		tools: List<ToolDescriptor>
+	): Flow<StreamFrame> = delegate.executeStreaming(rewritten(prompt), resolvedModel, tools)
 
-	override fun getBasicJsonSchemaGenerator(model: LLModel): BasicJsonSchemaGenerator =
-		delegate.getBasicJsonSchemaGenerator(model)
+	override suspend fun executeMultipleChoices(
+		prompt: Prompt,
+		resolvedModel: ResolvedModel,
+		tools: List<ToolDescriptor>
+	): LLMChoice = delegate.executeMultipleChoices(rewritten(prompt), resolvedModel, tools)
 
-	override fun close() = delegate.close()
+	override suspend fun moderate(
+		prompt: Prompt,
+		model: ResolvedModel
+	): ModerationResult = delegate.moderate(rewritten(prompt), model)
 
 	/** [prompt] with every user message's tool results rewritten, or the same instance when it carries none. */
 	private fun rewritten(prompt: Prompt): Prompt {
