@@ -26,6 +26,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import org.junit.jupiter.api.DisplayName
@@ -82,6 +83,9 @@ class DispatcherModelProfilesTest {
 		assertThat(profile.warningLeadTimeSimSeconds).isEqualTo(45.0)
 		assertThat(profile.inferenceTimeoutSeconds).isEqualTo(330L)
 		assertThat(profile.provisional).isTrue()
+		// Issue #1639: the provisional ThinkingCap profile runs the V2 prompt and its eight tools.
+		assertThat(profile.promptVariant).isEqualTo(PromptVariant.V2)
+		assertThat(profile.promptVariant.toolSurface).isEqualTo(ToolSurface.V2)
 	}
 
 	@Test

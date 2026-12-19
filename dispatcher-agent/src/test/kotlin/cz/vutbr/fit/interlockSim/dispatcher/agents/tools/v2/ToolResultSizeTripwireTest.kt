@@ -10,9 +10,11 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2
 
 import assertk.assertThat
+import assertk.assertions.isGreaterThan
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
@@ -21,11 +23,14 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
+import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
+import cz.vutbr.fit.interlockSim.dispatcher.ParentOutcomeTally
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
 import cz.vutbr.fit.interlockSim.dispatcher.changedBy
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadNetworkContext
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
@@ -36,6 +41,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
@@ -195,7 +201,37 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 						tickIndex = 1L
 					)
 				)
-		val successTokens = PromptTokenEstimate.of(ACCEPTED)
+		// Issue #1639 row (b): the emergency results are successes too.
+		val successTokens = listOf(ACCEPTED, EMERGENCY_POSTED, EMERGENCY_ENTERED).maxOf { PromptTokenEstimate.of(it) }
+		val longest = names.maxBy { PromptTokenEstimate.of(it) }
+		// A route ends at a signal or an exit: the break and the stop are the longest route targets of the station.
+		val longestSignal =
+			table.routes.values
+				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+				.map { it.toName }
+				.maxBy { PromptTokenEstimate.of(it) }
+		val chainCall = "reroute($TRAIN, ${CommandOutcomeText.echo(longestSignal)}, via $longestAlias)"
+		// Issue #1639 review: a broken chain also names what still changed, here a reroute's release and two routes.
+		val brokenChain =
+			"$chainCall: " +
+				CommandOutcomeText.ofParent(
+					AppliedOutcome.ParentOutcome(
+						commandType = "reroute",
+						trainId = TRAIN,
+						applied = false,
+						denial = RouteRequestResult.Conflict(longest, OTHER_TRAIN).denial,
+						stillChanged =
+							listOf(
+								"routes $ROUTE, $EXITED_ROUTE, $ENTERED_ROUTE released",
+								"2 routes set, $longestSignal -> $longestSignal"
+							),
+						id = CommandId(2L),
+						tickIndex = 1L,
+						call = chainCall,
+						firstRefusedTo = longestSignal,
+						standsAt = longestSignal
+					)
+				)
 		println(
 			"ToolResultSizeTripwireTest: success $successTokens, refusal body ${PromptTokenEstimate.of(maxBody)} " +
 				"($maxBody), call header ${PromptTokenEstimate.of(maxCall)} ($maxCall), refused line " +
@@ -208,6 +244,11 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 		assertThat(PromptTokenEstimate.of(maxCall), name = "call header").isLessThanOrEqualTo(MAX_CALL_HEADER_TOKENS)
 		assertThat(PromptTokenEstimate.of(maxRefused), name = "refused line").isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
 		assertThat(PromptTokenEstimate.of(granted), name = "granted line").isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
+		println("ToolResultSizeTripwireTest: broken-chain line ${PromptTokenEstimate.of(brokenChain)} ($brokenChain)")
+		assertThat(
+			PromptTokenEstimate.of(brokenChain),
+			name = "broken-chain line"
+		).isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
 	}
 
 	/**
@@ -311,6 +352,84 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 			.isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
 	}
 
+	/**
+	 * The granted line of a multi-route `set_route` (Issue #1639 acceptance): the longest route-table chain of Praha
+	 * (the most routes a `set_route` plans, at most [CHAIN_ROUTES], each starting where the one before it ends, never
+	 * on past an exit; the longest line among them), every route granted, through the real [ParentOutcomeTally].
+	 */
+	@Test
+	fun `the granted line of the longest Praha route chain stays within the granted-line cap`() {
+		buildPraha()
+		val entries = table.routes.values.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
+		val exits =
+			table.throughRoutes.keys
+				.flatMap { listOf(it.fromName, it.toName) }
+				.toSet()
+		val chains = mutableListOf<List<RouteTableEntry>>()
+
+		fun extend(chain: List<RouteTableEntry>) {
+			chains += chain
+			val last = chain.last()
+			if (chain.size == CHAIN_ROUTES || last.toName in exits) return
+			val visited = chain.map { it.fromName }.toSet() + last.toName
+			entries.filter { it.fromName == last.toName && it.toName !in visited }.forEach { extend(chain + it) }
+		}
+		entries.forEach { extend(listOf(it)) }
+		val most = chains.maxOf { it.size }
+		val lines = chains.filter { it.size == most }.map(::grantedChainLine)
+		val longest = lines.maxBy { PromptTokenEstimate.of(it) }
+		println("ToolResultSizeTripwireTest: longest chain ($most routes) line ${PromptTokenEstimate.of(longest)} ($longest)")
+
+		// Praha's longest chain is 3 routes (2026-12-18); a chain of one route is no chain.
+		assertThat(most, name = "routes of the longest chain").isGreaterThan(1)
+		assertThat(PromptTokenEstimate.of(longest), name = "granted chain line").isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
+	}
+
+	/** The line the model reads for [chain], every route granted: the call header, then [CommandOutcomeText.ofParent]. */
+	private fun grantedChainLine(chain: List<RouteTableEntry>): String {
+		val command = HighLevelCommand.SetRoute(TRAIN, chain.last().toName)
+		val parent =
+			RoutedDecision(command, CommandCorrelationMap.CommandAndTick(CommandId(1L), 0L, ActionAuthor.LLM, ""))
+		val tally = ParentOutcomeTally()
+		val report =
+			chain
+				.mapIndexed { index, entry ->
+					val child =
+						LowLevelCommand.SetRoute(
+							train = TRAIN,
+							fromName = entry.fromName,
+							toName = entry.toName,
+							routeKey = entry.routeKey,
+							precondition = null,
+							countsBlockTransition = false,
+							author = ActionAuthor.LLM,
+							parentSeq = 0L,
+							afterSetRouteOf = chain.getOrNull(index - 1)?.routeKey
+						)
+					tally.gateOpen(parent, chain.size) { true }
+					tally.note(
+						parent,
+						chain.size,
+						CommandCommit(1L, 1L, 1L, 2L, child, CommitResult.RouteRequested(RouteRequestResult.Reserved(TRAIN, 1)))
+					)
+				}.last()
+		val call = checkNotNull(CommandOutcomeText.callOf(command))
+		return "$call: " +
+			CommandOutcomeText.ofParent(
+				AppliedOutcome.ParentOutcome(
+					commandType = "set_route",
+					trainId = TRAIN,
+					applied = true,
+					denial = null,
+					stillChanged = checkNotNull(report).stillChanged,
+					id = CommandId(1L),
+					tickIndex = 1L,
+					call = call,
+					standsAt = report.standsAt
+				)
+			)
+	}
+
 	/** The `NOT CARRIED` denials of the real [LowLevelDrain]: a refused cancellation and none before the set half. */
 	private fun notCarriedDenials(): List<Denial> {
 		val replacement =
@@ -362,6 +481,9 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 		/** A realistic late snapshot and drain tick of a long Praha run: five digits each. */
 		const val DRAIN_N = 99_998L
 		const val DRAIN_D = 99_999L
+
+		/** The most routes a multi-route `set_route` plans (`MAX_CHAIN_ROUTES` of the translator, Issue #1639). */
+		const val CHAIN_ROUTES = 4
 
 		const val TRAIN = "Train #9999"
 		const val ROUTE = "R9999"

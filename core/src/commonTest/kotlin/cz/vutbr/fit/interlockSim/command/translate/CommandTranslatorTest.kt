@@ -222,7 +222,19 @@ class CommandTranslatorTest {
 
 	@Test
 	fun `set_route to a known target no route from the origin reaches is refused TARGET_NOT_NEXT_SECTION`() {
-		val refusal = translate(HighLevelCommand.SetRoute("T1", "B")).refusals.single()
+		// Issue #1639: B is now reached by a chain of two routes (MultiRouteSetRouteChainTest). S9 starts a route of
+		// the table, so it is a known name, but no route and no chain from S1 ends there.
+		val s9ToB = TranslatorFixtures.entry("S9", "B", "S9-B", listOf("n1"))
+		val table =
+			RouteTable(
+				routes = TranslatorFixtures.routeTable.routes + (RoutePair("S9", "B") to RouteLookup.Found(listOf(s9ToB))),
+				throughRoutes = TranslatorFixtures.routeTable.throughRoutes
+			)
+		val refusal =
+			CommandTranslator
+				.translate(TranslatorFixtures.snapshot(), table, listOf(HighLevelCommand.SetRoute("T1", "S9")), author, 9L)
+				.refusals
+				.single()
 
 		assertThat(refusal.denial.code).isEqualTo(DenialCode.TARGET_NOT_NEXT_SECTION)
 		assertThat(refusal.denial.alternatives).containsExactly("S2", "S3")

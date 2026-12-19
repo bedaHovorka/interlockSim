@@ -374,6 +374,8 @@ class ShuntingLoop(
 	 *   per control step; 0 means nothing has been published. Not simulation time.
 	 * @property snapshot The perception snapshot [snapshotCaptureHook] returned in the same
 	 *   tick; [SimulationSnapshot.EMPTY] before the first publish or without a hook.
+	 * @property plannedStopPendingTrains The queued and approved trains whose `awaitsPlannedDeparture` holds this
+	 *   tick, sorted (#1678 chain ruling, 2026-12-15); read-only bookkeeping, no decision of this loop reads it.
 	 *
 	 * @since Issue #733 (SP0.11 — Goal 10); single-snapshot publication added by the
 	 *   SP0.11 review follow-up; made public by the tearing-fix follow-up; [tick] and
@@ -384,7 +386,8 @@ class ShuntingLoop(
 		val innerBlockInputs: List<BlockInputObservation>,
 		val outerBlockInputs: List<BlockInputObservation>,
 		val tick: Long = 0L,
-		val snapshot: SimulationSnapshot = SimulationSnapshot.EMPTY
+		val snapshot: SimulationSnapshot = SimulationSnapshot.EMPTY,
+		val plannedStopPendingTrains: List<String> = emptyList()
 	)
 
 	// Test-observability counters (#365) — incremented from existing lifecycle sites only.
@@ -688,7 +691,10 @@ class ShuntingLoop(
 					},
 				outerBlockInputs = outerTrackblocks.map { (block, sem) -> toBlockInputObservation(block, sem) },
 				tick = ++publishedTickCount,
-				snapshot = captured
+				snapshot = captured,
+				// #1678 chain ruling: read-only bookkeeping for the V2 translator; sorted, never in hash-set order.
+				plannedStopPendingTrains =
+					(approwedTrains + unapprowedTrains).filter { it.awaitsPlannedDeparture }.map { it.name }.sorted()
 			)
 		ownExitWaitingSince = ownExitWaitsThisTick.toMap()
 		ownExitWaitsThisTick.clear()

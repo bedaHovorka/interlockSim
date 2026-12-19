@@ -143,7 +143,7 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 	 */
 	@Test
 	fun `a V2 factory hands its V2 tool inputs to the agent, a V1 factory none`() {
-		val inputs = V2ToolInputs(RouteTable.EMPTY) { DispatchLoopSnapshot.EMPTY }
+		val inputs = V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY })
 		listOf(PromptVariant.V2 to inputs, PromptVariant.REVISED to null).forEach { (variant, expected) ->
 			loadShuntingLoopContext().use { context ->
 				val agentService = CapturingAgentService()

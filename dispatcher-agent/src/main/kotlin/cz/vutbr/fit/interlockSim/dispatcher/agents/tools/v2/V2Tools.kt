@@ -9,8 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
+import cz.vutbr.fit.interlockSim.dispatcher.EmergencyPoster
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandEmission
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
@@ -19,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.NoOpTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.cutReplyToolRefusal
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.stringParam
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
@@ -34,11 +39,15 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  *
  * @property routeTable the arm's table, the one the routing thread translates with
  * @property snapshot the latest published planning snapshot (the routing thread's source as well)
+ * @property emergencyPoster the arm's way onto the emergency channel, read when a tool posts (Issue #1639:
+ *   `cancel_route` with `emergency` posts there as soon as the tool runs); `null` on an arm without the channel,
+ *   where the argument is refused
  * @since Issue #1588
  */
 class V2ToolInputs(
 	val routeTable: RouteTable,
-	val snapshot: () -> DispatchLoopSnapshot
+	val snapshot: () -> DispatchLoopSnapshot,
+	val emergencyPoster: () -> EmergencyPoster? = { null }
 )
 
 /** The `route` parameter of `cancel_route` and `renew_route`: a route id `R<n>`. */
@@ -148,15 +157,78 @@ class CancelRouteByIdTool(
 
 	override val description: String =
 		"Cancel a route by its id (like R17) when no train needs it. A route its train has entered cannot be " +
-			"cancelled."
+			"cancelled. With emergency true its start signal goes to STOP at once, also on an entered route."
 
-	override val parameters: List<DomainToolParameter> = listOf(routeParameter())
+	override val parameters: List<DomainToolParameter> =
+		listOf(
+			routeParameter(),
+			DomainToolParameter(
+				EMERGENCY_PARAM,
+				"Optional: true to put the start signal to STOP at once, for danger only",
+				DomainToolParameterType.Boolean,
+				required = false
+			)
+		)
 
 	override suspend fun execute(args: Map<String, Any?>): ToolResult {
 		val route = args.stringParam(ROUTE_PARAM) ?: return blank(ROUTE_PARAM)
+		if (args.isTrue(EMERGENCY_PARAM)) return postEmergency(route)
 		return preCheckAndEmit(HighLevelCommand.CancelRoute(route), inputs, sinkHolder)
 	}
+
+	/**
+	 * `cancel_route(route, emergency = true)` (ADR part 2 §2.6, Issue #1639): pre-checked like the plain cancel, then
+	 * posted to the emergency channel at once, outside the cycle batch and the per-cycle cap (putting a signal to
+	 * STOP is always allowed); a cycle that times out later does not withdraw it. The pre-check refuses only an
+	 * unknown id; on a route its train has entered the STOP half is carried out and the release half is refused at
+	 * D, which the result says.
+	 */
+	private suspend fun postEmergency(route: String): ToolResult {
+		val snapshot = inputs.snapshot()
+		CommandTranslator
+			.preCheck(snapshot, inputs.routeTable, HighLevelCommand.CancelRoute(route, emergency = true))
+			?.let { return refused(it.denial) }
+		cutReplyToolRefusal()?.let { return it }
+		// Issue #1639 review: as a routed post after the end of the run, an emergency post then is not carried out.
+		if (sinkHolder.runEnded()) return ToolResult.Error(NOT_HANDED_OVER)
+		val poster =
+			inputs.emergencyPoster()
+				?: return refused(Denial.Plain(DenialCode.DROPPED_INVALID, "no emergency channel on this arm"))
+		// Issue #1639 review (traffic-simulation-expert ruling): the post carries its own cycle's id, with the cycle's
+		// O as both O and N; only an arm with no hand-off cycle stamps the snapshot the tool read.
+		val cycle =
+			sinkHolder.emergencyCycleSource()
+				?: EmergencyCycle(cycleId = snapshot.tick, observedTick = snapshot.tick, snapshotTick = snapshot.tick)
+		if (!poster.post(LowLevelCommand.EmergencyCancel(route, ActionAuthor.LLM, 0L), cycle)) {
+			return refused(Denial.Plain(DenialCode.DROPPED_INVALID, "dropped by the dispatcher mode"))
+		}
+		sinkHolder.recordEmergency(HighLevelCommand.CancelRoute(route, emergency = true))
+		val entered = snapshot.snapshot.routes.any { it.routeId == route && it.entered }
+		return ToolResult.Success(if (entered) EMERGENCY_ENTERED else EMERGENCY_POSTED)
+	}
 }
+
+/** The `emergency` parameter of `cancel_route` (Issue #1639). */
+internal const val EMERGENCY_PARAM = "emergency"
+
+/** The result of an emergency cancel of a route its train has not entered (ADR part 2 §2.6). */
+internal const val EMERGENCY_POSTED: String = "posted; the start signal goes to STOP at the next step."
+
+/**
+ * The result of an emergency cancel of a route its train has entered (ADR part 2 §2.6,
+ * `EmergencyCancelEnteredRouteStopsTest`): putting a signal to STOP is always allowed, releasing an entered route is
+ * not.
+ */
+internal const val EMERGENCY_ENTERED: String =
+	"signal at STOP; route kept: train inside, release needs nouzové rušení závěru."
+
+/** Whether the argument [name] is `true` (a JSON boolean, or the string `true` a model may send). */
+private fun Map<String, Any?>.isTrue(name: String): Boolean =
+	when (val value = this[name]) {
+		is Boolean -> value
+		is String -> value.equals("true", ignoreCase = true)
+		else -> false
+	}
 
 /**
  * `renew_route(route)` (ADR part 2 §2.3, Issue #1588; kernel renewal #1589): keep a route set against the
@@ -282,3 +354,43 @@ private fun routeParameter(): DomainToolParameter =
 
 private fun blank(parameter: String): ToolResult.Error =
 	ToolResult.Error("$parameter is required and must be a non-blank string", rejection = RejectionCode.BLANK_ARGUMENT)
+
+/** The most words a V2 `no_op` reason takes (ADR part 2 §2.3, Issue #1639). */
+internal const val NO_OP_REASON_MAX_WORDS: Int = 8
+
+/**
+ * `no_op(reason?)` of surface V2 (ADR part 2 §2.3, Issue #1639): the V2 text of the V1 tool, which it carries out
+ * unchanged ([NoOpTool]: a silent cycle, `TickOutcome.LLM_NO_OP`). `reason` is optional and at most
+ * [NO_OP_REASON_MAX_WORDS] words; longer reasons are cut to that many, never refused. The V1 `no_op` keeps its
+ * schema byte for byte.
+ */
+class V2NoOpTool(
+	sinkHolder: SinkHolder
+) : DomainTool {
+	private val noOp = NoOpTool(sinkHolder)
+
+	override val name: String = noOp.name
+
+	override val description: String = "End a tick in which no action is needed."
+
+	override val parameters: List<DomainToolParameter> =
+		listOf(
+			DomainToolParameter(
+				"reason",
+				"Optional: why, in at most $NO_OP_REASON_MAX_WORDS words",
+				DomainToolParameterType.String,
+				required = false
+			)
+		)
+
+	override suspend fun execute(args: Map<String, Any?>): ToolResult {
+		val reason =
+			args["reason"]
+				?.toString()
+				?.split(Regex("\\s+"))
+				?.filter { it.isNotEmpty() }
+				?.take(NO_OP_REASON_MAX_WORDS)
+				?.joinToString(" ")
+		return noOp.execute(if (reason.isNullOrEmpty()) emptyMap() else mapOf("reason" to reason))
+	}
+}

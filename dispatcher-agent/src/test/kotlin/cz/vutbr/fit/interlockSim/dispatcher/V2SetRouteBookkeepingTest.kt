@@ -47,6 +47,9 @@ import org.junit.jupiter.api.Test
  * A `reroute` is a parent of two parts (Issue #1639 review): its `SetRoute` part is counted by the same rule when it
  * reached the kernel - granted, one block transition; refused by the port, one failed reservation - and a part not
  * carried out (its release refused) or a reroute the translator refused counts neither.
+ *
+ * The children of a multi-route `set_route` chain follow the same rule, one per child that reached the kernel: each
+ * granted route counts a block transition, a refused one a failed reservation, a later child not carried out nothing.
  */
 class V2SetRouteBookkeepingTest {
 	private val actuator = mockk<NetworkActuatorPort>()
@@ -197,20 +200,84 @@ class V2SetRouteBookkeepingTest {
 		assertThat(failures).isEmpty()
 	}
 
+	private fun chainChild(
+		from: String,
+		to: String,
+		after: String?
+	) = LowLevelCommand.SetRoute(
+		train = "T1",
+		fromName = from,
+		toName = to,
+		routeKey = "$from-$to",
+		precondition = null,
+		author = ActionAuthor.LLM,
+		parentSeq = 0L,
+		afterSetRouteOf = after
+	)
+
+	@Test
+	fun `a routed set_route chain counts each child that reached the kernel and none not carried out`() {
+		val refused = RouteRequestResult.UnknownTrain("T1")
+		val port =
+			mockk<NetworkActuatorPort>(relaxed = true) {
+				every { requestRoute("T1", "S1", "S2") } returns RouteRequestResult.Reserved("T1", 1)
+				every { requestRoute("T1", "S2", "S5") } returns refused
+			}
+		val applier =
+			routed.routedApplier(
+				port,
+				onFailedReservation = { train, result -> failures += train to result },
+				onBlockTransition = { transitions += it }
+			)
+		val parent =
+			RoutedDecision(
+				HighLevelCommand.SetRoute("T1", "B"),
+				CommandCorrelationMap.CommandAndTick(CommandId(1L), 0L, ActionAuthor.LLM, "")
+			)
+		routed.post(
+			chainChild("S1", "S2", null) to parent,
+			chainChild("S2", "S5", "S1-S2") to parent,
+			chainChild("S5", "B", "S2-S5") to parent
+		)
+
+		routed.drain(applier)
+
+		assertThat(transitions, name = "the granted first route").containsExactly("T1")
+		assertThat(failures, name = "the refused second route; the third was not carried out").containsExactly(
+			"T1" to refused
+		)
+	}
+
+	@Test
+	fun `an inline set_route chain counts each child that reached the kernel`() {
+		val refused = RouteRequestResult.UnknownTrain("T1")
+		every { actuator.requestRoute("T1", "S2", "S3", any<RouteRecheck>()) } returns RouteRequestResult.Reserved("T1", 1)
+		every { actuator.requestRoute("T1", "S3", "S5", any<RouteRecheck>()) } returns refused
+		// S5 is two routes ahead of T1 at S2: S2 -> S3, then S3 -> S5.
+		applier().applyCommands(listOf(HighLevelCommand.SetRoute("T1", "S5")), ActionAuthor.LLM, "chain pin", 1L)
+
+		assertThat(transitions, name = "the granted first route").containsExactly("T1")
+		assertThat(failures, name = "the refused second route").containsExactly("T1" to refused)
+	}
+
 	/**
-	 * A table stub answering from a real map, as [RerouteReplacementGatedTest] builds it: one route S2 -> S3, and
-	 * one S2 -> S4 for the inline reroute.
+	 * A table stub answering from a real map, as [RerouteReplacementGatedTest] builds it: one route S2 -> S3, one
+	 * S2 -> S4 for the inline reroute and one S3 -> S5 for the inline chain.
 	 */
 	private fun routeTable(): RouteTable =
 		mockk {
 			every { routes } returns
 				mapOf(
 					RoutePair("S2", "S3") to RouteLookup.Found(listOf(entry("S3", "z1"))),
-					RoutePair("S2", "S4") to RouteLookup.Found(listOf(entry("S4", "w1")))
+					RoutePair("S2", "S4") to RouteLookup.Found(listOf(entry("S4", "w1"))),
+					RoutePair("S3", "S5") to RouteLookup.Found(listOf(S3_TO_S5))
 				)
 			every { throughRoutes } returns emptyMap()
 			every { lookup(any(), any()) } answers {
 				routes[RoutePair(firstArg(), secondArg())]
+			}
+			every { entriesFrom(any()) } answers {
+				routes.filterKeys { it.fromName == firstArg() }.values.flatMap { (it as RouteLookup.Found).routes }
 			}
 		}
 
@@ -220,6 +287,9 @@ class V2SetRouteBookkeepingTest {
 	) = RouteTableEntry("S2", to, "S2-$to", listOf(section), emptyList(), emptyList(), emptyList(), null)
 
 	private companion object {
+		/** The second route of the chain pin: from S3, where S2 -> S3 ends. */
+		val S3_TO_S5 = RouteTableEntry("S3", "S5", "S3-S5", listOf("z2"), emptyList(), emptyList(), emptyList(), null)
+
 		val RELEASED = RouteRelease(anyReleased = true, deferredBlockIds = emptyList())
 
 		/** T1 stands at signal S2 and holds [routes] (none by default). */

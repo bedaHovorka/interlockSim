@@ -121,7 +121,7 @@ class V2PromptTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the V2 tool results name no V1 tool and no from argument`() {
-		val inputs = V2ToolInputs(RouteTable.EMPTY) { DispatchLoopSnapshot.EMPTY }
+		val inputs = V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY })
 		val holder = SinkHolder()
 		val results =
 			runBlocking {

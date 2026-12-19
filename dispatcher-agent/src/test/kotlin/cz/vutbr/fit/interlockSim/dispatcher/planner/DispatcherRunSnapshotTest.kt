@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the tool surface`() {
+	fun `the current schema version is the one introducing the renewal cycles`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES)
+		// Issue #1639: the per-cycle renewal figures follow #1588's tool surface.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE + 1)
 		// Issue #1588: the tool surface follows #1586's join time-out.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JOIN_TIMEOUT + 1)
@@ -365,9 +368,9 @@ class DispatcherRunSnapshotTest {
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the tool surface`() {
+	fun `the run JSON schema stays at the version of the renewal cycles`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */

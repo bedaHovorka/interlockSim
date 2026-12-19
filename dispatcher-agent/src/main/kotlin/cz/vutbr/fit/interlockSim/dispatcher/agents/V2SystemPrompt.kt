@@ -80,7 +80,8 @@ object V2SystemPrompt {
 			appendLine(
 				"- Call reroute only to send a train whose route it has not entered to another target. Call " +
 					"hold_train to keep a train at its signal until another train has passed a point (clear_of); " +
-					"the hold ends by itself then, or by release_hold."
+					"the hold ends by itself then, or by release_hold. Call cancel_route with emergency true only " +
+					"for danger: it puts the start signal to STOP at once."
 			)
 			appendLine(
 				"- Otherwise — none of the steps above applied — call no_op once and then reply. That is the " +

@@ -108,7 +108,7 @@ effective values, `modelProfile` the rest, with `profileMatch` against the
 measured `/api/show` read and `profileOverrides`), and the GUI dispatcher dock
 shows the tag and profile id (R52). `ModelProfileHolder` stays the measured read.
 Shipped: `qwen25-7b-instruct` (the default, today's values) and
-`thinkingcap-qwen-dispatcher` (provisional until the Order 10 acceptance test;
+`thinkingcap-qwen-dispatcher` (the V2 prompt variant, Issue #1639; provisional until the Order 10 acceptance test;
 ruling F2 of #1587). Its `inferenceTimeoutSeconds` (330 s) bounds a whole cycle
 of 2-3 requests: the per-request rule `num_predict / decode rate < timeout`
 (8192 / 26.7 = 307 s) is necessary, not sufficient. Its pacing of 0.417 sim s
@@ -148,8 +148,10 @@ swept axes are `example`, `model`, `temperature`, `tickPeriodMs`, `historyN`,
 `maxActionsPerTick`, `inferenceTimeoutSeconds` (per-cycle LLM inference deadline)
 and `promptVariant` (DISPATCHER system-prompt revision: `BASELINE`, `REVISED` — the
 shipped default — or `REVISED_STRUCTURAL`, REVISED's instructions with worked examples taken
-from the station's structure, Issue #1301; `V2`, the V2 tool surface under construction, Issue #1588,
-selected only by `-D`); there is deliberately no
+from the station's structure, Issue #1301; `V2`, the eight V2 tools `approve_train`, `set_route`
+(also multi-route chains), `reroute`, `cancel_route` by route id (with `emergency`), `renew_route`,
+`hold_train`, `release_hold` and `no_op(reason?)`, Issues #1588 and #1639, selected by `-D` or by the
+ThinkingCap profile); there is deliberately no
 `seed` axis, because the pinned Koog version has no path to Ollama's `seed`
 option. An axis omitted from a grid keeps its default — the example below omits
 `inferenceTimeoutSeconds` and `promptVariant` on purpose.

@@ -162,6 +162,7 @@ class LowLevelDrain(
 						CommitResult.Refused(staleDenial(batch.snapshotTick, drainTick))
 					} else {
 						heldReplacement(command, batch.snapshotTick, drainTick, commits)
+							?: brokenChain(command, batch.snapshotTick, drainTick, commits)
 							?: executor.execute(command, batch.snapshotTick, drainTick)
 					}
 				val commit =
@@ -240,6 +241,38 @@ class LowLevelDrain(
 					}
 			}
 		return notCarried(routeId, snapshotTick, drainTick, cause)
+	}
+
+	/**
+	 * The `NOT CARRIED` result for a later route of a multi-route `set_route` chain
+	 * ([LowLevelCommand.SetRoute.afterSetRouteOf], Issue #1639) whose route before it was not granted at this drain:
+	 * the chain commits in travel order, and at the first route refused the later ones are not carried out; the
+	 * earlier granted routes are kept and the train stops at the signal where the chain broke
+	 * (traffic-simulation-expert ruling 2026-12-12). `null` when the command is no chain link or its link held.
+	 */
+	private fun brokenChain(
+		command: LowLevelCommand,
+		snapshotTick: Long,
+		drainTick: Long,
+		commits: List<CommandCommit>
+	): CommitResult.NotCarried? {
+		val setRoute = command as? LowLevelCommand.SetRoute ?: return null
+		val before = setRoute.afterSetRouteOf ?: return null
+		val previous = commits.lastOrNull()
+		val previousRoute = previous?.command as? LowLevelCommand.SetRoute
+		val granted =
+			previousRoute?.routeKey == before &&
+				(previous.result as? CommitResult.RouteRequested)?.result is RouteRequestResult.Reserved
+		if (granted) return null
+		return CommitResult.NotCarried(
+			Denial.PreconditionChanged(
+				code = DenialCode.PRECONDITION_CHANGED,
+				detail = "not set: the route before it, to ${previousRoute?.toName ?: setRoute.fromName}, was not set",
+				conflictAt = ConflictElement(ConflictKind.ROUTE, setRoute.routeKey),
+				n = snapshotTick,
+				d = drainTick
+			)
+		)
 	}
 
 	/**
