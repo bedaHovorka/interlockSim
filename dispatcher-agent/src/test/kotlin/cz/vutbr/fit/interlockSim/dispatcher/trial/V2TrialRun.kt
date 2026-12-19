@@ -155,6 +155,9 @@ class V2TrialRun(
 	private val runtime = DispatcherRuntime()
 	private val executor: OllamaSimpleExecutor
 
+	/** The run's plan adapter: its cached agent is released at the run end ([start]), as production does. */
+	private val adapter: KoogAgentPlanAdapter
+
 	@Volatile
 	private var cycleMessage = ""
 
@@ -214,7 +217,7 @@ class V2TrialRun(
 				routeWarningLeadSimSeconds = YourRoutesSources.warningLeadOf(profile)
 			)
 		factory.checkWiring(context)
-		val adapter =
+		adapter =
 			KoogAgentPlanAdapter(
 				factory,
 				context,
@@ -291,11 +294,15 @@ class V2TrialRun(
 			.filter { execution.holdPort.isHeld(it) }
 			.toSet()
 
-	/** Runs the simulation to its end; the failure that ended it, if any, is returned, not thrown. */
+	/**
+	 * Runs the simulation to its end; the failure that ended it, if any, is returned, not thrown. Once the dispatcher
+	 * has stopped, the adapter's cached agent is released before the shared executor closes, so no agent leaks.
+	 */
 	fun start(): Throwable? =
 		try {
 			runCatching { runWithDispatcher(runtime) { context.run() } }.exceptionOrNull()
 		} finally {
+			adapter.releaseAgent()
 			executor.close()
 			modelCalls.shutdownNow()
 			callsInFlight.forEach { it.cancel(true) }
