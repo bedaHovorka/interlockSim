@@ -270,22 +270,26 @@ val heavyTest by tasks.registering(Test::class) {
 }
 
 // ===========================================
-// Removed-types tripwire task (Issue #1620; cloned from :core:dtMaxSingleSiteCheck, #1377)
+// Removed-types tripwire task (Issues #1620, #1617; cloned from :core:dtMaxSingleSiteCheck, #1377)
 // ===========================================
-// TickLoopFamilyRemovedTripwireTest scans the src trees of every module; those trees are otherwise no input of
-// :dispatcher-agent:test, so an edit in another module would leave the test UP-TO-DATE. This task runs it alone with
-// those trees as declared inputs. test excludes it and is finalizedBy it; check depends on it.
+// TickLoopFamilyRemovedTripwireTest (#1620) and TickLoopUsersRemovedTripwireTest (#1617) scan the src trees of every
+// module; those trees are otherwise no input of :dispatcher-agent:test, so an edit in another module would leave the
+// tests UP-TO-DATE. This task runs the two alone with those trees as declared inputs. test excludes them and is
+// finalizedBy it; check depends on it.
 
 val removedTypesSkippedDirectories =
     listOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
 
 val removedTypesCheck by tasks.registering(Test::class) {
     group = "verification"
-    description = "Run TickLoopFamilyRemovedTripwireTest (Issue #1620) with every module's src trees as inputs"
+    description =
+        "Run TickLoopFamilyRemovedTripwireTest (Issue #1620) and TickLoopUsersRemovedTripwireTest (Issue #1617) " +
+        "with every module's src trees as inputs"
 
     useJUnitPlatform()
     filter {
         includeTestsMatching("*.TickLoopFamilyRemovedTripwireTest")
+        includeTestsMatching("*.TickLoopUsersRemovedTripwireTest")
         isFailOnNoMatchingTests = true
     }
 
@@ -326,6 +330,7 @@ val removedTypesCheck by tasks.registering(Test::class) {
 
 tasks.test {
     filter.excludeTestsMatching("*.TickLoopFamilyRemovedTripwireTest")
+    filter.excludeTestsMatching("*.TickLoopUsersRemovedTripwireTest")
     finalizedBy(removedTypesCheck)
 }
 

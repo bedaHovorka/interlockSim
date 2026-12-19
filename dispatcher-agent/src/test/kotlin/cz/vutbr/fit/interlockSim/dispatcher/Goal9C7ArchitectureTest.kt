@@ -9,8 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.AffordanceAnnotator
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ConflictHintLatch
 import cz.vutbr.fit.interlockSim.sim.conflict.DefaultConflictResolver
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -29,8 +27,8 @@ import org.junit.jupiter.api.Test
  * - `wireDispatcherAgent` never resolves `ConflictResolver` as a direct field of the
  *   dispatcher-agent classes below.
  *
- * **Option (a) adopted:** demote to information source — `ConflictDetectedEvent` feeds
- * affordance reasons via [ConflictHintLatch]. The LLM remains the only actor.
+ * **Option (a) adopted:** demote to information source — `ConflictDetectedEvent` fed
+ * affordance reasons via `ConflictHintLatch`. The LLM remains the only actor.
  *
  * ## Goal 9B revision (Issue #1453, SP2.1)
  *
@@ -56,10 +54,13 @@ import org.junit.jupiter.api.Test
  *    `DispatchLoopActuatorPort`) — prevents the conflict-resolution engine from ever enacting decisions. Until
  *    Issue #1620 the list named the old `ActuatorCommandQueue`, removed there.
  *
- * 3. **[ConflictHintLatch]** holds **no field** of any actuator type — it is a pure
- *    perception-path accumulator.
- *
  * Issue #1620 dropped the old queue from check 1 together with the class.
+ *
+ * Issue #1617 dropped check 3 ("`ConflictHintLatch` holds no actuator field") and the matching
+ * `AffordanceAnnotator` check together with both classes: their only production user was the Goal 10
+ * reference loop removed by #1620, so no production loop built an annotator and no model ever read a
+ * latched hint. The hints a model reads are #1443 part (b) work; on the LLM path the in-turn pre-check
+ * of each tool (ADR part 2 §2.3) validates a command. `TickLoopUsersRemovedTripwireTest` keeps both out.
  *
  * Tests use reflection on `declaredFields`, mirroring the style in
  * [ActionValidatorPurityTest].
@@ -72,9 +73,6 @@ class Goal9C7ArchitectureTest {
 
 	private val commitPointTypeNames =
 		listOf("LowLevelCommandQueue", "RoutingHandOff", "DirectDecisionHandOff")
-
-	private val actuatorTypeNames =
-		commitPointTypeNames + listOf("NetworkActuatorPort", "DispatchLoopActuatorPort")
 
 	// ── Helper ──────────────────────────────────────────────────────────────────
 
@@ -139,36 +137,6 @@ class Goal9C7ArchitectureTest {
 				DefaultConflictResolver::class.java,
 				listOf("DispatchLoopActuatorPort")
 			)
-		}
-	}
-
-	// ── 5. ConflictHintLatch: no actuator fields (pure perception accumulator) ──
-
-	@Nested
-	@DisplayName("ConflictHintLatch: no actuator fields (perception-path only)")
-	inner class ConflictHintLatchActuatorIsolation {
-		@Test
-		@DisplayName("ConflictHintLatch holds no actuator-type fields")
-		fun conflictHintLatchHoldsNoActuatorFields() {
-			assertNoForbiddenFields(ConflictHintLatch::class.java, actuatorTypeNames)
-		}
-
-		@Test
-		@DisplayName("ConflictHintLatch holds no ConflictResolver field (not an orchestrator)")
-		fun conflictHintLatchHoldsNoConflictResolverField() {
-			assertNoForbiddenFields(ConflictHintLatch::class.java, listOf("ConflictResolver"))
-		}
-	}
-
-	// ── 6. AffordanceAnnotator: no actuator fields ────────────────────────────
-
-	@Nested
-	@DisplayName("AffordanceAnnotator: no actuator fields (annotation is perception-only)")
-	inner class AffordanceAnnotatorActuatorIsolation {
-		@Test
-		@DisplayName("AffordanceAnnotator holds no actuator-type fields")
-		fun affordanceAnnotatorHoldsNoActuatorFields() {
-			assertNoForbiddenFields(AffordanceAnnotator::class.java, actuatorTypeNames)
 		}
 	}
 }
