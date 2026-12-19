@@ -12,8 +12,9 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
-import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
@@ -64,7 +65,8 @@ class DispatchDecisionApplierModeGatingTest {
 
 	private fun makeApplier(
 		modeState: DispatcherModeState?,
-		semiAutoApprover: ((DispatchDecision) -> Boolean)? = null
+		semiAutoRows: SemiAutoRowHolder? = null,
+		rejections: MutableList<OperatorRejection> = mutableListOf()
 	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
 		val queue = ActuatorCommandQueue()
 		val applier =
@@ -74,7 +76,8 @@ class DispatchDecisionApplierModeGatingTest {
 				onApproveTrain = onApproveTrain,
 				trainLifecyclePort = trainLifecyclePort,
 				modeState = modeState,
-				semiAutoApprover = semiAutoApprover,
+				semiAutoRows = semiAutoRows,
+				operatorRejectionSink = { rejections += it },
 				routeTable = HoldCommandFixture.routeTable(),
 				snapshotSource = { HoldCommandFixture.snapshot("T1") }
 			)
@@ -209,16 +212,15 @@ class DispatchDecisionApplierModeGatingTest {
 		}
 	}
 
-	// ── SEMI_AUTO mode: consult approver ──────────────────────────────────────
+	// ── SEMI_AUTO mode: a non-modal row (Issue #1619; converted from the blocking approver) ──
 
 	@Nested
 	@DisplayName("SEMI_AUTO mode")
 	inner class SemiAutoMode {
-		@Test
-		@DisplayName("SEMI_AUTO with approver returning true applies decisions")
-		fun semiAuto_approverTrue_applies() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = { true })
+		private val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
+		private val rows = SemiAutoRowHolder()
+
+		private fun postTwo(queue: ActuatorCommandQueue) =
 			queue.postAll(
 				listOf(
 					DispatchDecision.ApproveTrain("T1"),
@@ -226,25 +228,70 @@ class DispatchDecisionApplierModeGatingTest {
 				),
 				ActionAuthor.LLM
 			)
+
+		@Test
+		@DisplayName("SEMI_AUTO holds each decision as a row and applies nothing until approval")
+		fun semiAuto_holdsRows() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
+			postTwo(queue)
+
+			applier.onControlStep()
+
+			assertThat(rows.views().map { it.state })
+				.containsExactly(SemiAutoRowState.WAITING, SemiAutoRowState.WAITING)
+			assertThat(approvedTrains).isEmpty()
+			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
+		}
+
+		@Test
+		@DisplayName("SEMI_AUTO rows the operator approved commit at the next drain")
+		fun semiAuto_approvedRowsCommit() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
+			postTwo(queue)
+			applier.onControlStep()
+			rows.views().forEach { rows.approve(it.id) }
 
 			applier.onControlStep()
 
 			assertThat(approvedTrains).containsExactly("T1")
 			verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
+			assertThat(rows.views().map { it.state })
+				.containsExactly(SemiAutoRowState.COMMITTED, SemiAutoRowState.COMMITTED)
 		}
 
 		@Test
-		@DisplayName("SEMI_AUTO with approver returning false drops decisions")
-		fun semiAuto_approverFalse_drops() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = { false })
-			queue.postAll(
-				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				),
-				ActionAuthor.LLM
-			)
+		@DisplayName("SEMI_AUTO rows the operator rejected are never applied and reach the rejection sink")
+		fun semiAuto_rejectedRowsDrop() {
+			val rejections = mutableListOf<OperatorRejection>()
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows, rejections = rejections)
+			postTwo(queue)
+			applier.onControlStep()
+			rows.views().forEach { rows.reject(it.id) }
+
+			applier.onControlStep()
+
+			assertThat(approvedTrains).isEmpty()
+			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
+			assertThat(rejections.map { it.trainId }).containsExactly("T1", "T1")
+		}
+
+		@Test
+		@DisplayName("SEMI_AUTO rows keep the decisions' order and name them in words")
+		fun semiAuto_rowsInOrder() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
+			postTwo(queue)
+
+			applier.onControlStep()
+
+			assertThat(rows.views().map { it.summary })
+				.containsExactly("admit train T1", "route for T1 from zA to doA1")
+		}
+
+		@Test
+		@DisplayName("SEMI_AUTO with no row holder wired drops actuating decisions")
+		fun semiAuto_noHolder_drops() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = null)
+			postTwo(queue)
 
 			applier.onControlStep()
 
@@ -253,60 +300,15 @@ class DispatchDecisionApplierModeGatingTest {
 		}
 
 		@Test
-		@DisplayName("SEMI_AUTO approver receives each decision in order")
-		fun semiAuto_approverSeesEachDecision() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val seen = mutableListOf<DispatchDecision>()
-			val approver: (DispatchDecision) -> Boolean = { d ->
-				seen.add(d)
-				true
-			}
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = approver)
-			val d1 = DispatchDecision.ApproveTrain("T1")
-			val d2 = DispatchDecision.ReservePath("T1", "zA", "doA1")
-			queue.postAll(listOf(d1, d2), ActionAuthor.LLM)
-
-			applier.onControlStep()
-
-			assertThat(seen).containsExactly(d1, d2)
-		}
-
-		@Test
-		@DisplayName("SEMI_AUTO with no approver wired drops actuating decisions")
-		fun semiAuto_noApprover_drops() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = null)
-			queue.postAll(
-				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				),
-				ActionAuthor.LLM
-			)
-
-			applier.onControlStep()
-
-			assertThat(approvedTrains).isEmpty()
-			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
-		}
-
-		@Test
-		@DisplayName("SEMI_AUTO approver is not consulted for NoAction (bypass)")
-		fun semiAuto_noAction_bypassesApprover() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			var calls = 0
-			val approver: (DispatchDecision) -> Boolean = {
-				calls++
-				false
-			}
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = approver)
+		@DisplayName("SEMI_AUTO holds no row for NoAction (bypass)")
+		fun semiAuto_noAction_holdsNoRow() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
 			queue.postAll(listOf(DispatchDecision.NoAction), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
 			assertThat(approvedTrains).isEmpty()
-			// NoAction bypasses the approver — it is a no-op regardless of mode.
-			assertThat(calls).isEqualTo(0)
+			assertThat(rows.views()).isEmpty()
 		}
 	}
 

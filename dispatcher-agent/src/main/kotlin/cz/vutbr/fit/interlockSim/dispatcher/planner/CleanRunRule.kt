@@ -81,11 +81,11 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
  * |---|---|---|
  * | `cyclesPartial`, `cyclesRefused`, `cyclesStale`, `cyclesUndrained`, `cyclesTimedOut` | cycle counters | #1482 |
  * | `drainLagDnDistribution`, `drainLagDoDistribution` | D−N and D−O (undrained left out of D−N) | #1482 |
- * | `staleRefusalsByAuthor` | `staleRefusals` by author (the total is #1463's) | #1481 (schema 21); `OPERATOR` #1440 |
+ * | `staleRefusalsByAuthor` | `staleRefusals` by author (the total is #1463's) | #1481 (schema 21); `OPERATOR` #1619 (a SEMI_AUTO row refused stale) |
  * | `translationRefusalsByCode`, `translationRefusalsByAuthor` | refusals at translation (N) | #1572 (schema 23) |
  * | `pacingRateDistribution`, `secondsAtMinimumSpeed` | recomputes (at most one per control step) per applied paced rate (two decimals, summed per key); **simulated** seconds at the paced minimum; `null` without pacing | #1618 (schema 49) |
  * | `emergencyLatencyBreaches` | R9 latency breaches | #1484 |
- * | `operatorRejected` | SEMI_AUTO approvals the operator rejected | #1440 |
+ * | `operatorRejected` | SEMI_AUTO rows the operator rejected; > 0 is not clean ([Violation.OPERATOR_REJECTED]), required from schema 52 ([DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED]) | #1619 (schema 52) |
  * | `TIMEOUT_WITH_EMERGENCY` (a `ticksByOutcome` key) | a timed-out cycle that posted an emergency command | #1484 |
  * | `seq`, `cycleId`, `observedAt`, `snapshotAt`, `drainedAt` | seq, cycle id, O, N, D (own schema number) | #1482 |
  *
@@ -132,7 +132,13 @@ object CleanRunRule {
 		UNATTRIBUTED_ACTIONS,
 
 		/** Out of the rule's scope: the run's command source is not LLM or scripted, or is absent. */
-		NO_COMMAND_SOURCE
+		NO_COMMAND_SOURCE,
+
+		/**
+		 * The operator rejected at least one SEMI_AUTO row (Issue #1619; ADR §2.1): not a denial and not an action,
+		 * but a run the operator steered is not autonomous.
+		 */
+		OPERATOR_REJECTED
 	}
 
 	/** The #1476 schema, the floor of [AUTHOR_SINCE_SCHEMA]. */
@@ -195,7 +201,8 @@ object CleanRunRule {
 			!counted.keys.containsAll(requiredCountedAutomaticKeys(schema)) ||
 				!snapshot.actionsByAuthor.keys.containsAll(requiredAuthorKeys(schema)) ||
 				silent == null ||
-				!silent.keys.containsAll(requiredSilentCycleCauseKeys(schema))
+				!silent.keys.containsAll(requiredSilentCycleCauseKeys(schema)) ||
+				(schema >= DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_REJECTED && snapshot.operatorRejected == null)
 		val authorBelowRows =
 			CountedAutomatic.entries
 				.groupBy { it.author.name }
@@ -205,6 +212,21 @@ object CleanRunRule {
 		return missingKey || authorBelowRows
 	}
 
+	/**
+	 * The schema condition [snapshot] fails: [Violation.SCHEMA_BEFORE_CLEAN_RUN_RULE] for a file before the rule's
+	 * schema or without a `countedAutomatics` map, else [Violation.INCOMPLETE_COUNTERS] when [incomplete]; `null`
+	 * when it passes.
+	 */
+	private fun schemaViolation(snapshot: DispatcherRunSnapshot): Violation? {
+		val counted = snapshot.countedAutomatics
+		return when {
+			snapshot.schemaVersion < DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE || counted == null ->
+				Violation.SCHEMA_BEFORE_CLEAN_RUN_RULE
+			incomplete(snapshot, counted) -> Violation.INCOMPLETE_COUNTERS
+			else -> null
+		}
+	}
+
 	/** Whether [snapshot] is a clean run. */
 	fun isClean(snapshot: DispatcherRunSnapshot): Boolean = violations(snapshot).isEmpty()
 
@@ -212,13 +234,7 @@ object CleanRunRule {
 	fun violations(snapshot: DispatcherRunSnapshot): List<Violation> =
 		buildList {
 			if (snapshot.endCause != RunEndCause.NATURAL_COMPLETION) add(Violation.NOT_NATURAL_COMPLETION)
-			if (snapshot.schemaVersion < DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE ||
-				snapshot.countedAutomatics == null
-			) {
-				add(Violation.SCHEMA_BEFORE_CLEAN_RUN_RULE)
-			} else if (incomplete(snapshot, snapshot.countedAutomatics)) {
-				add(Violation.INCOMPLETE_COUNTERS)
-			}
+			schemaViolation(snapshot)?.let(::add)
 			val counted = snapshot.actionsByAuthor.filterKeys { it !in ALLOWED_AUTHORS.map(ActionAuthor::name) }
 			if (counted.values.any { it != 0L }) add(Violation.COUNTED_AUTHOR_ACTED)
 			if (snapshot.unattributedApplies != 0L) add(Violation.UNATTRIBUTED_ACTIONS)
@@ -227,5 +243,6 @@ object CleanRunRule {
 			val inScope = snapshot.commandSource?.kind in SCOPE
 			val sourceExpected = snapshot.schemaVersion >= DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE
 			if (!inScope && (snapshot.commandSource != null || sourceExpected)) add(Violation.NO_COMMAND_SOURCE)
+			if ((snapshot.operatorRejected ?: 0L) > 0L) add(Violation.OPERATOR_REJECTED)
 		}
 }

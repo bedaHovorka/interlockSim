@@ -42,8 +42,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * A parent decision whose translation has several low-level commands (a V2 `reroute` is `ReleaseRoute` +
- * `SetRoute`) gets one outcome, not one per command (Issue #1572, ruling R37 Q1): the mode gate and the SEMI_AUTO
- * approver run once for the parent, every part is carried out and stamped on its own, and the parent is reported
+ * `SetRoute`) gets one outcome, not one per command (Issue #1572, ruling R37 Q1): the mode gate runs once for the
+ * parent (SEMI_AUTO was decided at post time, Issue #1619 ruling F1, so the drain does not gate it again), every part is carried out and stamped on its own, and the parent is reported
  * once, with one action outcome and one [AppliedOutcome.ParentOutcome]. It reads "applied" only if every part was
  * carried out; otherwise it carries the first refusal in drain order and names what its carried-out parts still
  * changed, from their success stamps.
@@ -55,7 +55,6 @@ class OutcomePerParentTest {
 	private val fixture = RoutedDrainFixture()
 	private val channel = AppliedOutcomeChannel()
 	private val admitted = mutableListOf<String>()
-	private var approvals = 0
 
 	private fun applier(
 		actuator: NetworkActuatorPort = mockk(relaxed = true),
@@ -69,10 +68,6 @@ class OutcomePerParentTest {
 		activeTrainCountProvider = activeTrainCountProvider,
 		maxConcurrentTrains = maxConcurrentTrains,
 		modeState = mode?.let { DispatcherModeState(it) },
-		semiAutoApprover = {
-			approvals++
-			true
-		},
 		outcomeSink = channel,
 		actionOutcomeSink = { fixture.actionOutcomes += it },
 		snapshotSource = fixture::published,
@@ -85,7 +80,7 @@ class OutcomePerParentTest {
 	private fun parentOutcomes() = channel.drainSince(0L).filterIsInstance<AppliedOutcome.ParentOutcome>()
 
 	@Test
-	fun `a parent with two routed commands is gated once and reported once as applied`() {
+	fun `a parent with two routed commands is reported once as applied, ungated at the drain in SEMI_AUTO`() {
 		val applier = applier(mode = DispatcherMode.SEMI_AUTO)
 		val parent = fixture.parent(DispatchDecision.ApproveTrain("T1"))
 		fixture.post(admit("T1") to parent, admit("T2") to parent)
@@ -94,7 +89,6 @@ class OutcomePerParentTest {
 
 		assertThat(admitted, name = "admissions").containsExactly("T1", "T2")
 		assertThat(fixture.results(), name = "stamps").containsExactly(CommitResult.Admitted, CommitResult.Admitted)
-		assertThat(approvals, name = "approver calls").isEqualTo(1)
 		assertThat(fixture.actionOutcomes.map { it.phase to it.denial }, name = "action outcomes")
 			.containsExactly(ActionPhase.APPLIED to null)
 		assertThat(parentOutcomes().map { Triple(it.applied, it.denial, it.stillChanged) }, name = "outcome lines")
