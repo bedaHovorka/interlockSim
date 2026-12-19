@@ -56,7 +56,9 @@ internal object PerformanceReportSection {
 
 	/**
 	 * Appends the Performance table for [cells] (ranked Parameter Sweep cells), one row per cell
-	 * starting with [paramsRowPrefix], then the SP11 budget line over every run of [cells].
+	 * starting with [paramsRowPrefix], then the SP11 budget line over every run of [cells] once: a pooled line of a
+	 * grid that pools over seeds ([ParameterSweepCellKey.pooledSeedSets], Issue #1636) repeats the runs of its per-seed
+	 * rows, so its runs are left out of the budget.
 	 */
 	fun append(
 		sb: StringBuilder,
@@ -76,7 +78,7 @@ internal object PerformanceReportSection {
 			sb.appendLine(paramsRowPrefix(cell) + row(cell.report.snapshots))
 		}
 		sb.appendLine()
-		budgetLines(cells.flatMap { it.report.snapshots }).forEach(sb::appendLine)
+		budgetLines(cells.filter { it.key.pooledSeedSets == null }.flatMap { it.report.snapshots }).forEach(sb::appendLine)
 		sb.appendLine()
 	}
 

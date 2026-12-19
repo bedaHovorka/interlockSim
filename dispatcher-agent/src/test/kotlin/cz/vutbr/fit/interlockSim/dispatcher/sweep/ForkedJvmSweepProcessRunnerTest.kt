@@ -79,6 +79,30 @@ class ForkedJvmSweepProcessRunnerTest {
 	}
 
 	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	@DisplayName("a traffic seed is the fourth example argument of the child (Issue #1636)")
+	fun passesTheTrafficSeedAsTheFourthArgument(
+		@TempDir tempDir: Path
+	) {
+		val sentinel = tempDir.resolve("seed-sentinel.txt")
+		val result =
+			ForkedJvmSweepProcessRunner().run(
+				SweepProcessRequest(
+					mainClass = SweepSmokeMain::class.java.name,
+					exampleName = "smokeExample",
+					endTimeSeconds = 7L,
+					systemProperties = mapOf(SweepSmokeMain.SENTINEL_PROPERTY to sentinel.toString()),
+					timeoutSeconds = 50L,
+					logFile = tempDir.resolve("seed.log"),
+					trafficSeed = 11L
+				)
+			)
+
+		assertThat(result.exitCode).isEqualTo(0)
+		assertThat(sentinel.readText()).isEqualTo("example smokeExample 7 11")
+	}
+
+	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a child that overruns its budget is killed and reported as timedOut with no exit code")
 	fun killsChildThatExceedsItsTimeout(

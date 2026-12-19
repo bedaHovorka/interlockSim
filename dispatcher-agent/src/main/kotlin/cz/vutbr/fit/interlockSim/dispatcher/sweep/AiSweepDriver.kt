@@ -13,7 +13,12 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.context.watchdog.PREFLIGHT_FAILED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
@@ -47,7 +52,7 @@ private val logger = KotlinLogging.logger {}
  *
  * ## One forked JVM per run
  *
- * Each run is a child process (`<java> -cp <classpath> <mainClass> example <name> <endTime>`)
+ * Each run is a child process (`<java> -cp <classpath> <mainClass> example <name> <endTime> [<trafficSeed>]`)
  * carrying the cell's `-D` properties. In-process repetition was rejected for three concrete
  * reasons, not on principle:
  *
@@ -81,11 +86,14 @@ private val logger = KotlinLogging.logger {}
  * @param preflight The campaign's preflight (Issue #1626), run once before the first child of a launching sweep
  *   over its pending LLM cells (never on a dry run, never when no LLM run is pending); `main` passes
  *   [OllamaSweepPreflight].
+ * @param profiles The model profiles the grid's profile cells resolve against (Issue #1636): the shipped ones, which
+ *   the forked children read; tests substitute a set with a `JSON_PLAN` profile.
  */
 class AiSweepDriver(
 	private val store: RunSnapshotStore = DefaultRunSnapshotStore(),
 	private val processRunner: SweepProcessRunner = ForkedJvmSweepProcessRunner(),
-	private val preflight: SweepPreflight
+	private val preflight: SweepPreflight,
+	private val profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped
 ) {
 	/**
 	 * Runs [grid], writing results under [outputRoot], and renders `report.md` there.
@@ -93,6 +101,8 @@ class AiSweepDriver(
 	 * @param dryRun when `true`, enumerates and logs the runs without launching anything —
 	 *   the cheap way to check a grid file before committing hours to it.
 	 * @return a summary of what happened.
+	 * @throws SweepGridException when the grid fails [SweepGridCheck] (Issue #1636): no run is launched, a dry run
+	 *   included.
 	 * @throws SweepPreflightFailedException when the campaign's preflight fails (Issue #1626): no run is launched.
 	 */
 	fun run(
@@ -101,6 +111,8 @@ class AiSweepDriver(
 		mainClass: String,
 		dryRun: Boolean = false
 	): SweepSummary {
+		// Issue #1636: refused before the first run, and on a dry run, which exists to check a grid.
+		SweepGridCheck.check(grid, profiles)
 		val runs = grid.expand()
 		logger.info {
 			"[aiSweep] grid expands to ${runs.size} run(s): ${grid.axes.cells().size} cell(s) x " +
@@ -148,7 +160,7 @@ class AiSweepDriver(
 
 		val summary = SweepSummary(runs.size, skipped, completed, failed, aborted)
 		logger.info { "[aiSweep] finished: $summary" }
-		renderReport(outputRoot)
+		renderReport(outputRoot, grid.poolOverSeeds)
 		return summary
 	}
 
@@ -198,7 +210,8 @@ class AiSweepDriver(
 				endTimeSeconds = run.endTimeSeconds,
 				systemProperties = run.cell.systemProperties(run.runId, outputRoot.toString()),
 				timeoutSeconds = timeoutSeconds,
-				logFile = logFile
+				logFile = logFile,
+				trafficSeed = run.cell.trafficSeed
 			)
 
 		// Issue #1306: the whole-run wall (JVM start, network loading, run, persistence), next to the
@@ -308,7 +321,8 @@ class AiSweepDriver(
 	) {
 		try {
 			store.write(
-				abortedSnapshot(run.runId, run.cell.arm, run.cell.runParameters(), cause, fatalScan, run.cell.example)
+				abortedSnapshot(run.runId, run.cell.arm, run.cell.runParameters(profiles), cause, fatalScan, run.cell.example)
+					.withCellIdentity(run.cell, profiles)
 					.copy(processWallSeconds = processWallSeconds)
 			)
 		} catch (e: IOException) {
@@ -409,7 +423,10 @@ class AiSweepDriver(
 		}
 	}
 
-	private fun renderReport(outputRoot: Path) {
+	private fun renderReport(
+		outputRoot: Path,
+		poolOverSeeds: Boolean
+	) {
 		val snapshots = store.readAll(outputRoot)
 		if (snapshots.isEmpty()) {
 			logger.warn { "[aiSweep] no run snapshots under $outputRoot — no report rendered" }
@@ -419,7 +436,7 @@ class AiSweepDriver(
 		// One report per dispatcher arm, an empty one too; NO_DISPATCHER only with runs (Issue #676).
 		val reports = aggregator.aggregateByArm(snapshots)
 		val reportFile = outputRoot.resolve("report.md")
-		Files.writeString(reportFile, aggregator.renderMarkdown(reports))
+		Files.writeString(reportFile, aggregator.renderMarkdown(reports, poolOverSeeds))
 		logger.info { "[aiSweep] report written to $reportFile (${snapshots.size} run(s))" }
 	}
 
@@ -478,6 +495,7 @@ data class SweepSummary(
  *   logging configuration emits several hundred megabytes per 600 s run, so inheriting twenty of
  *   them into one stream is not viable, and `logback.xml`'s shared append-mode
  *   `logs/interlockSim.log` would merge every run of the sweep into a single unbounded file.
+ * @property trafficSeed The example's traffic seed, passed as its fourth argument, or `null` for none (Issue #1636).
  */
 data class SweepProcessRequest(
 	val mainClass: String,
@@ -485,7 +503,8 @@ data class SweepProcessRequest(
 	val endTimeSeconds: Long,
 	val systemProperties: Map<String, String>,
 	val timeoutSeconds: Long,
-	val logFile: Path
+	val logFile: Path,
+	val trafficSeed: Long? = null
 )
 
 /**
@@ -528,6 +547,7 @@ class ForkedJvmSweepProcessRunner : SweepProcessRunner {
 				add("example")
 				add(request.exampleName)
 				add(request.endTimeSeconds.toString())
+				request.trafficSeed?.let { add(it.toString()) }
 			}
 		logger.debug { "[aiSweep] exec: ${command.joinToString(" ")}" }
 
@@ -640,3 +660,34 @@ internal fun abortedSnapshot(
 	)
 
 private fun zeroed(keys: List<String>): Map<String, Long> = keys.associateWith { 0L }
+
+/**
+ * [this] aborted snapshot with the cell identity a real child of [cell] records (Issue #1636), so the aborted run
+ * lands in its cell's Parameter Sweep row ([cz.vutbr.fit.interlockSim.dispatcher.planner.ParameterSweepCellKey]) and
+ * counts against its successful siblings there, instead of forming a row of its own:
+ *
+ * - the model profile of an LLM cell, as the child resolves it from the cell's `-D` flags and records it
+ *   ([DispatcherModelProfile.recordOf]): its id and overrides, with the measured part absent (the killed child's
+ *   `/api/show` read is unknown, so `profileMatch` is `null` or, with an override, `false`); `null` for the other arms;
+ * - the tool surface and `toolNames` of an LLM cell, derived from the recorded prompt variant as the recorder derives
+ *   them; `null` for the other arms;
+ * - the traffic seed of an example in [TRAFFIC_SEED_EXAMPLES]: the cell's own, or the examples' default seed `0`
+ *   when the cell passes none; `null` for every other example.
+ */
+internal fun DispatcherRunSnapshot.withCellIdentity(
+	cell: SweepCell,
+	profiles: DispatcherModelProfiles
+): DispatcherRunSnapshot {
+	val llm = cell.arm == DispatcherArm.LLM_TOOL_CALLING
+	val surface = if (llm) PromptVariant.parse(params.promptVariant)?.toolSurface ?: ToolSurface.DEFAULT else null
+	val profile = if (llm) cell.resolvedProfile(profiles) else null
+	return copy(
+		modelProfile = profile?.recordOf(ModelProfileRecord(tag = params.model, modelfileSha256 = null, numPredict = null)),
+		toolSurface = surface?.name,
+		toolNames = surface?.toolNames,
+		trafficSeed = if (cell.example in TRAFFIC_SEED_EXAMPLES) cell.trafficSeed ?: DEFAULT_TRAFFIC_SEED else null
+	)
+}
+
+/** The traffic seed an example of [TRAFFIC_SEED_EXAMPLES] runs without a fourth argument (`:desktop-ui`'s default). */
+private const val DEFAULT_TRAFFIC_SEED: Long = 0L
