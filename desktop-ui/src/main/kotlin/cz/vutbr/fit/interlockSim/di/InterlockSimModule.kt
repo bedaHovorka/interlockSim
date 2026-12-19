@@ -168,7 +168,8 @@ val interlockSimModule: Module =
 			editingModule,
 			coreModule, // simulationCoreModule + navigationModule (commonMain, KMP-clean)
 			dispatcherAgentModule, // Goal 10 dispatcher singleton/scope bindings
-			simulationDesktopModule // JVM-only: ContextTransformer, DefaultSimulationContextFactory, ExampleRegistry
+			simulationDesktopModule, // JVM-only: ContextTransformer, DefaultSimulationContextFactory, ExampleRegistry
+			runFatalCaptureModule // Issue #1625: the run-scoped FATAL capture of every run JSON
 			// NOTE: guiModule, guiDispatcherModule, and animationModule are NOT included by default
 			// Load them explicitly when GUI is needed (edit mode, animated sim mode)
 		)

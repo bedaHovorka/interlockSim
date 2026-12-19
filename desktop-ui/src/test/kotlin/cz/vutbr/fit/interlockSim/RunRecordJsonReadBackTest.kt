@@ -16,6 +16,7 @@ import assertk.assertions.doesNotContain
 import assertk.assertions.endsWith
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
+import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import cz.ksimulantenbande.kdisco.Continuous
 import cz.ksimulantenbande.kdisco.Process
@@ -242,6 +243,9 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		get<Main>().runExampleContext(context, endTime.toDouble(), example)
 
 		val record = checkNotNull(recordSource.runRecord()) { "run record" }
+		// Issue #1625: the JVM measured its FATAL capture in the run; the writer transcribes what it is given (a native
+		// run gives null), so the native side is handed the JVM's figures to compare the rest key for key.
+		val jvmCapture = DefaultRunSnapshotStore(jvmRoot).readAll(jvmRoot).single()
 		val nativePath =
 			RunRecordJsonWriter.write(
 				nativeRoot.toString(),
@@ -253,7 +257,9 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 					processFailure = mainProcess.expectedFailure,
 					engineRetryBound = mainProcess == MainProcess.RETRY_BOUND,
 					watchdogStop = mainProcess.watchdogStop,
-					traffic = traffic
+					traffic = traffic,
+					capturedFatalSimExceptionCount = jvmCapture.capturedFatalSimExceptionCount,
+					capturedFatalSimExceptionFirstMessage = jvmCapture.capturedFatalSimExceptionFirstMessage
 				),
 				TIMESTAMP
 			)
@@ -270,6 +276,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		assertThat(jvm.endCause, name = "JVM end cause").isEqualTo(expectedCause)
 		assertThat(jvm.processFailure, name = "JVM process failure").isEqualTo(mainProcess.expectedFailure)
 		assertThat(jvm.arm, name = "JVM arm").isEqualTo(expectedArm)
+		assertThat(jvm.capturedFatalSimExceptionCount, name = "JVM in-run FATAL count, measured").isNotNull()
 		if (mainProcess.watchdogStop != null) {
 			// The run is not clean for the watchdog's own two reasons (a run without a dispatcher has a third).
 			assertThat(CleanRunRule.violations(jvm), name = "a watchdog stop is never clean")

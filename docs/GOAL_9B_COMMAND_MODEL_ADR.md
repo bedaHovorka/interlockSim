@@ -1000,6 +1000,16 @@ member. Since #1331 its events are `atRunEnd` and give only
 an advisory WARNING. A queue left unresolved at the end is a railway-quality result (`ExitPassBars`,
 `RunEndCause.STARVED`), not an authorship result.
 
+**FATAL in the run record (#1625, SP10.4; run JSON schema 50).** A run
+that failed shows its FATAL in its own run JSON, whoever launched it: every JVM run that writes one records
+`capturedFatalSimExceptionCount` and `capturedFatalSimExceptionFirstMessage`, counted inside the run by a run-scoped
+Logback appender (`RunFatalCapture`, bound `scoped` per context) over the one constant
+`FatalExceptionScanner.FATAL_MARKER_PATTERN`; a native `fast-sim` run writes both as `null` (not measured). The end
+cause stays the run's one end cause (#1586) and no exit code changes. `aiSweep` keeps its log scan as a cross-check
+and its report lists the runs whose two counts differ; the in-run count is expected to be the higher (it also sees
+a FATAL logged as a throwable), so only an in-run count below the scan is marked a discrepancy. By owner ruling R39 the JVM `sim` mode writes a run JSON too,
+with command source `NONE`, which `CleanRunRule` does not judge.
+
 ---
 
 ### 1b.6 Rule for the SP6 reachability proof

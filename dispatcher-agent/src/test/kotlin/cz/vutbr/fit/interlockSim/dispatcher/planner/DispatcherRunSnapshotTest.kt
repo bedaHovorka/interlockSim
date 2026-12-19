@@ -205,11 +205,14 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the pacing figures`() {
+	fun `the current schema version is the one introducing the in-run FATAL capture`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE)
+		// Issue #1625: the in-run FATAL capture follows #1618's pacing figures.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE).isEqualTo(50)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING + 1)
 		// Issue #1618: the pacing figures follow #1249's YOUR_ROUTES cut.
-		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING).isEqualTo(49)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES + 1)
 		// Issue #1249: the YOUR_ROUTES key of promptPartCuts follows #1637's prompt budget.
@@ -408,13 +411,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1618 made the last bump (the pacing figures);
+	 * stored shape, with its KDoc history entry. Issue #1625 made the last bump (the in-run FATAL capture);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the pacing figures`() {
+	fun `the run JSON schema stays at the version of the in-run FATAL capture`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */
@@ -821,6 +824,34 @@ class DispatcherRunSnapshotTest {
 
 		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
 		assertThat(decoded.loggedFatalSimExceptionCount).isNull()
+	}
+
+	// ── In-run FATAL capture (Issue #1625) ──
+
+	@Test
+	fun `a snapshot defaults to no in-run FATAL capture, written as JSON null and never as zero`() {
+		val snap = snapshotWith()
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		assertThat(encoded).contains("\"capturedFatalSimExceptionCount\": null")
+		assertThat(encoded).contains("\"capturedFatalSimExceptionFirstMessage\": null")
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded.capturedFatalSimExceptionCount).isNull()
+	}
+
+	@Test
+	fun `serialization round-trips an in-run FATAL capture next to a different log scan`() {
+		val snap =
+			snapshotWith(loggedFatalSimExceptionCount = 0L).copy(
+				capturedFatalSimExceptionCount = 2L,
+				capturedFatalSimExceptionFirstMessage = "SimulationException[FATAL]: Fault injected at time 5.0"
+			)
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+		assertThat(encoded).contains("\"capturedFatalSimExceptionCount\": 2")
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
+		assertThat(decoded).isEqualTo(snap)
+		assertThat(decoded.loggedFatalSimExceptionCount, name = "log scan").isEqualTo(0L)
 	}
 
 	@Test

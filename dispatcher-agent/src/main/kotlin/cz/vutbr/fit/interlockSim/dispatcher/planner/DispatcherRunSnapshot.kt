@@ -163,7 +163,9 @@ import kotlinx.serialization.Serializable
  *   itself could not run (log missing or unreadable) — *not measured*, never *measured as none*;
  *   `0` is the positive finding that the log was read in full and contained no FATAL marker.
  *   `null` for any run recorded before this field existed (including runs that stored
- *   `fatalExceptionCount` under the pre-rename field name).
+ *   `fatalExceptionCount` under the pre-rename field name). Issue #1625: Logback renders a logged throwable as
+ *   `<class name>: <message>`, without the marker, so this scan can count fewer than the in-run
+ *   [capturedFatalSimExceptionCount]; the sweep report lists the runs whose two counts differ.
  * @property loggedFatalSimExceptionFirstMessage The first matching log line (trimmed), verbatim;
  *   `null` whenever [loggedFatalSimExceptionCount] is `null` or `0`.
  * @property circuitBreakerState State of the LLM circuit breaker when the snapshot was captured;
@@ -432,7 +434,18 @@ data class DispatcherRunSnapshot(
 	val actionLimitCyclesWithRenewal: Long? = null,
 	val promptPartCuts: Map<String, Long>? = null,
 	val pacingRateDistribution: Map<String, Long>? = null,
-	val secondsAtMinimumSpeed: Double? = null
+	val secondsAtMinimumSpeed: Double? = null,
+	/**
+	 * The FATAL `SimulationException` log events the run counted from inside the run (Issue #1625, schema
+	 * 50): `RunFatalCapture` of `:desktop-ui`, a run-scoped Logback appender over
+	 * [cz.vutbr.fit.interlockSim.dispatcher.sweep.FatalExceptionScanner.FATAL_MARKER_PATTERN], counting until the run
+	 * JSON is written. Kept apart from [loggedFatalSimExceptionCount], the `aiSweep` log scan, so the sweep report can
+	 * show a run whose two counts differ. `null` means not measured (a native `fast-sim` run, a run whose capture never
+	 * started, an `aiSweep` synthetic record), never zero.
+	 */
+	val capturedFatalSimExceptionCount: Long? = null,
+	/** The first text that [capturedFatalSimExceptionCount] matched, trimmed; `null` when that is `null` or `0`. */
+	val capturedFatalSimExceptionFirstMessage: String? = null
 ) {
 	companion object {
 		/**
@@ -673,9 +686,15 @@ data class DispatcherRunSnapshot(
 		 *   `minimumPacedSpeed`. Nullable fields with defaults, so every version 1-48 file still decodes; a replay
 		 *   refuses a version 48 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 50 (Issue #1625), the in-run FATAL capture: added [capturedFatalSimExceptionCount] and
+		 *   [capturedFatalSimExceptionFirstMessage], written by every JVM run that writes a run JSON (the `sim` mode
+		 *   included since owner ruling R39) and `null` from a native `fast-sim` run. Nullable fields with defaults, so
+		 *   every version 1-49 file still decodes; a replay refuses a version 49 recording (`ReplayHeader`, schema
+		 *   mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 49
+		const val CURRENT_SCHEMA_VERSION: Int = 50
 
 		/**
 		 * Schema version that introduced the prompt-token figures of [ollamaReplyStats] and [promptPartCuts]
@@ -694,6 +713,12 @@ data class DispatcherRunSnapshot(
 		 * in the style of [SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES].
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_PACING: Int = 49
+
+		/**
+		 * Schema version that introduced [capturedFatalSimExceptionCount] (Issue #1625). Pinned, in the style of
+		 * [SCHEMA_VERSION_INTRODUCING_PACING].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE: Int = 50
 
 		/**
 		 * Schema version that introduced [maxLlmRenewalsInOneCycle] and [actionLimitCyclesWithRenewal] (Issue #1639).

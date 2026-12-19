@@ -20,7 +20,7 @@ and never runs in CI.
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
 `prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`) recorded in its
-run JSON (the stream since schema 22; the running schema is 49 (the chain-Y join renumbered the provisional chain-X numbers), and a recording of another schema is refused), with no
+run JSON (the stream since schema 22; the running schema is 50 (the chain-Y join renumbered the provisional chain-X numbers), and a recording of another schema is refused), with no
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The effective
@@ -62,6 +62,18 @@ Without the property only a run with a dispatcher agent writes one, to
 `build/reports/dispatcher-runs/`. The native `fast-sim` writes the same JSON with
 `--runs-root=<dir>`, filed under the `*Sync` twin's name (see [fast-sim/CLAUDE.md](../fast-sim/CLAUDE.md));
 `RunRecordJsonReadBackTest` holds the two equal.
+
+**FATAL in every run JSON and the `sim` mode's run JSON (Issue #1625, owner ruling R39):** every JVM run that writes
+a run JSON (`example`, `exampleGui`, `sim`) records `capturedFatalSimExceptionCount` and
+`capturedFatalSimExceptionFirstMessage`, counted inside the run by `RunFatalCapture`, a run-scoped Logback appender
+over `FatalExceptionScanner.FATAL_MARKER_PATTERN` that counts only the run's threads (the run thread bound by
+`RunFatalCapture.bound` and the threads it creates); a native `fast-sim` run writes both as `null`. `aiSweep` keeps its
+log scan (`loggedFatalSimExceptionCount`) and its report lists the runs whose two counts differ, marking only an
+in-run count below the scan as a discrepancy (`captured >= scanned` is expected). The `sim` mode writes
+its run JSON through `RunRecordJsonWriter` (`SimRunPersistence`), for a natural end and for a failed run, with
+command source `NONE`: to `<runs root>/no_dispatcher/<yyyyMMdd-HHmmss>-<run id>.json`, the runs root being
+`-Dinterlocksim.dispatcher.runsRoot` or else `build/reports/dispatcher-runs`, filed under `sim-<file name>`; a run
+that spins past the watchdog's grace gets the stall sink's minimal `ENGINE_STALLED` JSON instead (one claim per run).
 
 ## Run and Package Tasks
 
