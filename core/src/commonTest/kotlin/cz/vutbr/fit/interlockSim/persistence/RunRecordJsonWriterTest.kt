@@ -584,7 +584,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(50)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(51)
 	}
 
 	@Test
@@ -730,6 +730,16 @@ class RunRecordJsonWriterTest {
 			)
 
 		RunRecordJsonWriter.FATAL_CAPTURE_KEYS.forEach { key ->
+			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
+		}
+	}
+
+	@Test
+	fun `a run without the routing thread writes every queue depth key as null - Issue 1624`() {
+		val json = parse(RunRecordJsonWriter.snapshotJson(run()))
+
+		RunRecordJsonWriter.QUEUE_DEPTH_KEYS.forEach { key ->
+			assertThat(json.containsKey(key), name = "key $key").isTrue()
 			assertThat(json.getValue(key), name = "value of $key").isEqualTo(JsonNull)
 		}
 	}

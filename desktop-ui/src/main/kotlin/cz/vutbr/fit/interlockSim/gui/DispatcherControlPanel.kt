@@ -36,11 +36,15 @@ import javax.swing.JPanel
  * │ Mode: [AUTO ▼]  ● Active     │
  * │ [Why this route?]            │
  * │ Model: <tag> - profile <id>  │
+ * │ Queues: high n / low m, ...  │
+ * │ Last cycle: silent (CAUSE).. │
  * └──────────────────────────────┘
  * ```
  * Rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421). The model row (owner ruling
  * R52, Issue #1587) names the model of an LLM run from its start, HTML-wrapped at [MODEL_TEXT_WIDTH] so its text
- * cannot push the panel past the dock; see [DispatcherModelLine].
+ * cannot push the panel past the dock; see [DispatcherModelLine]. The queue row and the last-cycle row (Issue #1624)
+ * show the published values of [dockSource] at each [refreshDockLines]; see [DispatcherDockLines]. Every row keeps
+ * its full text in its tooltip, so a row the narrow dock cuts is still readable.
  *
  * **Integration:**
  * - Direct-constructed by [Frame] (one panel per main window); not Koin-injected.
@@ -87,6 +91,26 @@ class DispatcherControlPanel : JPanel() {
 	/** The plain text of the model line, for tests and accessibility. */
 	val modelText: String
 		get() = shownModelLine
+
+	/** The queue line (Issue #1624). */
+	private val queueLabel: JLabel = JLabel(DispatcherDockLines.QUEUES_EMPTY)
+
+	/** The last-cycle line (Issue #1624). */
+	private val lastCycleLabel: JLabel = JLabel(DispatcherDockLines.NO_SILENT_CYCLE)
+
+	/** The text of the queue line, for tests and accessibility. */
+	val queueText: String
+		get() = queueLabel.text
+
+	/** The text of the last-cycle line, for tests and accessibility. */
+	val lastCycleText: String
+		get() = lastCycleLabel.text
+
+	/**
+	 * The published values the queue and last-cycle lines show (Issue #1624); `null` shows the empty states. Set by
+	 * [DispatcherDockRefresher]; a test sets fixed values and calls [refreshDockLines] directly.
+	 */
+	var dockSource: (() -> DispatcherDockValues)? = null
 
 	/** Holds the last decision's rationale for display on button click. */
 	private var lastDecisionRationale: List<String> = emptyList()
@@ -192,10 +216,43 @@ class DispatcherControlPanel : JPanel() {
 		val modelRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4))
 		modelRow.isOpaque = false
 		modelRow.add(modelLabel)
+		modelLabel.toolTipText = modelLabel.text
 
 		add(headerPanel)
 		add(buttonRow)
 		add(modelRow)
+		add(lineRow(queueLabel))
+		add(lineRow(lastCycleLabel))
+	}
+
+	/** One text row of the dock line, its full text also in the tooltip. */
+	private fun lineRow(label: JLabel): JPanel {
+		label.toolTipText = label.text
+		return JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+			isOpaque = false
+			add(label)
+		}
+	}
+
+	/**
+	 * Shows the values of [dockSource] on the queue and last-cycle lines (Issue #1624), or their empty states when no
+	 * source is set. Reads only the source's published values.
+	 *
+	 * Must be called from the EDT.
+	 */
+	fun refreshDockLines() {
+		val values = dockSource?.invoke()
+		show(queueLabel, DispatcherDockLines.queueLine(values?.queues))
+		show(lastCycleLabel, DispatcherDockLines.lastCycleLine(values?.lastSilentCycle))
+	}
+
+	private fun show(
+		label: JLabel,
+		text: String
+	) {
+		if (label.text == text) return
+		label.text = text
+		label.toolTipText = text
 	}
 
 	/**

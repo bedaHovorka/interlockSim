@@ -445,7 +445,29 @@ data class DispatcherRunSnapshot(
 	 */
 	val capturedFatalSimExceptionCount: Long? = null,
 	/** The first text that [capturedFatalSimExceptionCount] matched, trimmed; `null` when that is `null` or `0`. */
-	val capturedFatalSimExceptionFirstMessage: String? = null
+	val capturedFatalSimExceptionFirstMessage: String? = null,
+	/**
+	 * The commands handed over to the routing thread and not yet taken, sampled once per control step just before
+	 * the drain (Issue #1624, schema 51): the depth (as a string, increasing) to the count of steps that
+	 * saw it, in the form of [drainLagDnDistribution]. `null` for a run without the routing thread. Not
+	 * replay-comparable: it depends on when the routing thread takes a batch (wall-clock thread timing), and a replay
+	 * has no routing thread.
+	 */
+	val queueDepthHighDistribution: Map<String, Long>? = null,
+	/**
+	 * The commands each control step's drain took from the low-level queue, read inside the drain's critical section
+	 * (Issue #1624, review thread 2), keyed like [queueDepthHighDistribution]; the emergency queue is not counted.
+	 * Replay-comparable: a replay's drains take what its recording's drains took. `null` for a run without the
+	 * routing thread.
+	 */
+	val queueDepthLowDistribution: Map<String, Long>? = null,
+	/**
+	 * The largest age in control steps (D − O) of the oldest waiting batch over the run's samples (Issue #1624): of
+	 * the high hand-off's oldest batch at the sample and of the oldest batch the step's drain took; `0` when no batch
+	 * ever waited at a sample. Not replay-comparable, because its high part is not. `null` for a run without the
+	 * routing thread.
+	 */
+	val queueOldestAgeMax: Long? = null
 ) {
 	companion object {
 		/**
@@ -692,9 +714,20 @@ data class DispatcherRunSnapshot(
 		 *   every version 1-49 file still decodes; a replay refuses a version 49 recording (`ReplayHeader`, schema
 		 *   mismatch).
 		 *
+		 * - Version 51 (Issue #1624), the dispatcher queue depths: added [queueDepthHighDistribution],
+		 *   [queueDepthLowDistribution] and [queueOldestAgeMax], filled for a run with the routing thread and `null`
+		 *   otherwise (every rule-based and native run). Nullable fields with defaults, so every version 1-50 file still
+		 *   decodes; a replay refuses a version 50 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 50
+		const val CURRENT_SCHEMA_VERSION: Int = 51
+
+		/**
+		 * Schema version that introduced [queueDepthHighDistribution], [queueDepthLowDistribution] and
+		 * [queueOldestAgeMax] (Issue #1624). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS: Int = 51
 
 		/**
 		 * Schema version that introduced the prompt-token figures of [ollamaReplyStats] and [promptPartCuts]

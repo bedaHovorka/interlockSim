@@ -1045,6 +1045,12 @@ class KoogAgentPlanAdapter(
 		val skippedTrainIds =
 			countOffersFrom?.let { nextSectionOffers?.skippedTrainIds ?: emptySet() }
 		cycleHistory.skippedTrainsNote.recordCycle(skippedTrainIds, silent = SilentCycleCause.isSilent(outcome))
+		// Issue #1624: the dock's last silent cycle, with k = the trains the note names after this cycle.
+		SilentCycleCause.of(outcome, timeoutNoOpCause)?.let { cause ->
+			cycleHistory.silentCycleBoard.publish(
+				LastSilentCycle(cause, simTime, cycleHistory.skippedTrainsNote.trainCount)
+			)
+		}
 	}
 
 	/**

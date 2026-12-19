@@ -205,11 +205,14 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the in-run FATAL capture`() {
+	fun `the current schema version is the one introducing the queue depths`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS)
+		// Issue #1624: the queue depths follow #1625's FATAL capture.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS).isEqualTo(51)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE + 1)
 		// Issue #1625: the in-run FATAL capture follows #1618's pacing figures.
-		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE).isEqualTo(50)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING + 1)
 		// Issue #1618: the pacing figures follow #1249's YOUR_ROUTES cut.
@@ -411,13 +414,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1625 made the last bump (the in-run FATAL capture);
+	 * stored shape, with its KDoc history entry. Issue #1624 made the last bump (the queue depths);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the in-run FATAL capture`() {
+	fun `the run JSON schema stays at the version of the queue depths`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_QUEUE_DEPTHS)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */
@@ -824,6 +827,35 @@ class DispatcherRunSnapshotTest {
 
 		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), encoded)
 		assertThat(decoded.loggedFatalSimExceptionCount).isNull()
+	}
+
+	// ── Queue depths (Issue #1624) ──
+
+	@Test
+	fun `a snapshot defaults to no queue depths, written as JSON null`() {
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith())
+
+		assertThat(encoded).contains("\"queueDepthHighDistribution\": null")
+		assertThat(encoded).contains("\"queueDepthLowDistribution\": null")
+		assertThat(encoded).contains("\"queueOldestAgeMax\": null")
+	}
+
+	@Test
+	fun `serialization round-trips the queue depths of a routed run`() {
+		val snap =
+			snapshotWith().copy(
+				queueDepthHighDistribution = linkedMapOf("0" to 40L, "2" to 3L),
+				queueDepthLowDistribution = linkedMapOf("0" to 42L, "1" to 1L),
+				queueOldestAgeMax = 2L
+			)
+
+		val decoded =
+			json.decodeFromString(
+				DispatcherRunSnapshot.serializer(),
+				json.encodeToString(DispatcherRunSnapshot.serializer(), snap)
+			)
+
+		assertThat(decoded).isEqualTo(snap)
 	}
 
 	// ── In-run FATAL capture (Issue #1625) ──

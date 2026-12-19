@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.command
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 
@@ -76,6 +77,13 @@ class EmergencyCommandQueue(
 	private val lock = SynchronizedObject()
 	private val pending = ArrayDeque<EmergencyPost>()
 	private val acceptedByAuthor = mutableMapOf<ActionAuthor?, Long>()
+	private val publishedPending = atomic(0)
+
+	/**
+	 * The posts not drained yet, published inside the lock by every post and drain and read without it (Issue #1624,
+	 * ruling D5): the dispatcher dock's "+E n". A single atomic load; nothing in a run decision reads it.
+	 */
+	val waitingPosts: Int get() = publishedPending.value
 
 	/**
 	 * Posts [command] of [cycle] (`null` for a post with no dispatcher cycle, `EMERGENCY_SYSTEM`) behind every
@@ -106,6 +114,7 @@ class EmergencyCommandQueue(
 	): Long {
 		val postedTick = tickSource()
 		pending.addLast(EmergencyPost(command, cycle, postedTick))
+		publishedPending.value = pending.size
 		return postedTick
 	}
 
@@ -115,7 +124,10 @@ class EmergencyCommandQueue(
 			if (pending.isEmpty()) {
 				emptyList()
 			} else {
-				pending.toList().also { pending.clear() }
+				pending.toList().also {
+					pending.clear()
+					publishedPending.value = 0
+				}
 			}
 		}
 

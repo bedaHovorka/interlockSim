@@ -96,6 +96,12 @@ class DispatcherRuntime(
 	 */
 	val joinTimeoutSeconds: Double? get() = joinTimeoutBacking
 
+	/**
+	 * The queue gauge of this context's run (Issue #1624): the wiring attaches the arm's queues, the control step
+	 * samples it ([sampleQueues]), the dispatcher dock and the run JSON read its published figures.
+	 */
+	val queueGauge: DispatcherQueueGauge = DispatcherQueueGauge()
+
 	/** Whether the dispatcher thread should keep cycling: from [start] to [stop]. The driver loop polls it. */
 	val isActive: Boolean get() = active
 
@@ -265,6 +271,17 @@ class DispatcherRuntime(
 				"control step"
 		}
 	}
+
+	/**
+	 * Simulation thread, once per control step, after the lock-step barrier and the replay feeder (Issue #1624, ruling
+	 * D6): runs the step's [drain] and samples the queues around it at the step's tick D into [queueGauge], the high
+	 * hand-off before the drain and the low-level queue at the drain's own boundary (review thread 2). No lock, no
+	 * wait.
+	 */
+	fun sampleQueues(
+		tick: Long,
+		drain: () -> Unit
+	) = queueGauge.sample(tick, drain)
 
 	/**
 	 * Simulation thread, at the control step: ends the run through [SimulationEnvironment.endRunByWatchdog] with
