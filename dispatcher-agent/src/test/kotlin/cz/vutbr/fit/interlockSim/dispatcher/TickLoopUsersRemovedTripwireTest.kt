@@ -25,13 +25,16 @@ import java.io.File
  * - `DispatcherPreferenceStore` counted actions per author and latched `c7Clean`; both live in the run record of
  *   #1476 (`DispatcherRunSnapshot.actionsByAuthor`, `DispatcherRunSnapshot.c7Clean` and `CleanRunRule`).
  *
- * Three checks:
+ * Four checks:
  * 1. **No class on the classpath.** No removed fully qualified name loads (the `:dispatcher-agent` main output is on
  *    this test's classpath).
  * 2. **No type of a removed name, in main or test sources.** No Kotlin file of any source set of any module declares
  *    a class, interface, object or type alias with a removed simple name.
  * 3. **No mention in main sources.** No main source names a removed simple name as a whole word, in code, KDoc or
  *    comments, so no stale "see [Foo]" outlives its class.
+ * 4. **No KDoc link to a removed type, in main or test sources.** No link target names a removed type, by its fully
+ *    qualified name or by its simple name as any segment of the target (check 3 already covers main sources; this
+ *    one adds test sources). Text inside backticks is no link and is skipped.
  *
  * Like every tripwire in this repository it fails and never fixes.
  *
@@ -54,6 +57,16 @@ class TickLoopUsersRemovedTripwireTest {
 
 		val SKIPPED_DIRECTORIES =
 			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
+
+		val BACKTICK_SPAN = Regex("`[^`]*`")
+
+		/** A KDoc link target: the text of a `[...]` span without whitespace or nested brackets. */
+		val LINK_TARGET = Regex("""\[([^\[\]\s]+)]""")
+
+		/** Whether the KDoc link [target] names a removed type (see check 4 of the class KDoc). */
+		fun linksRemovedType(target: String): Boolean =
+			REMOVED_TYPES.any { target == it || target.startsWith("$it.") } ||
+				target.split('.').any { it in SIMPLE_NAMES }
 
 		fun findRepositoryRoot(): File =
 			generateSequence(File("").absoluteFile) { it.parentFile }
@@ -112,6 +125,26 @@ class TickLoopUsersRemovedTripwireTest {
 			linesMatching(sourceSets.filter { it.second }.map { it.first }, name),
 			name = "mentions of a removed type in main sources"
 		).isEmpty()
+	}
+
+	@Test
+	fun `no main or test source links a removed type in KDoc`() {
+		val found =
+			sourceSets.flatMap { (set, _) ->
+				kotlinFiles(set)
+					.flatMap { file ->
+						file
+							.readLines()
+							.withIndex()
+							.filter { line ->
+								LINK_TARGET.findAll(line.value.replace(BACKTICK_SPAN, "")).any {
+									linksRemovedType(it.groupValues[1])
+								}
+							}.map { "${file.relativeTo(root)}:${it.index + 1}: ${it.value.trim()}" }
+					}.toList()
+			}
+
+		assertThat(found, name = "KDoc links to a removed type").isEmpty()
 	}
 
 	@Test
