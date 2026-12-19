@@ -593,6 +593,10 @@ class Main {
 				dryRun = command.dryRun
 			)
 			0
+		} catch (e: SweepGridException) {
+			// Issue #1636: SweepGridCheck refused the grid before the first run, a dry run included.
+			logger.error { "Cannot start sweep: ${e.message}" }
+			SWEEP_USAGE_EXIT_CODE
 		} catch (e: SweepPreflightFailedException) {
 			// Issue #1626: the campaign's preflight failed before run 1; the driver logged the message.
 			logger.error { "Cannot start sweep: ${e.message}" }
