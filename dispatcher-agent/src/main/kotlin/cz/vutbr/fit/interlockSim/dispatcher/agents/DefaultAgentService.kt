@@ -94,7 +94,8 @@ class DefaultAgentService(
 			cycleHistory,
 			outcomeFeed,
 			stationCapacity,
-			messageParts.toolSurface,
+			messageParts.promptBudget.surface,
+			messageParts.promptBudget,
 			messageParts.v2Inputs
 		)
 	}

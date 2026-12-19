@@ -127,15 +127,25 @@ class CycleHistory(
 	 * The caller places this **before** the current snapshot, per #822 §5.4: the lost-in-the-middle
 	 * result puts history in the middle of the message and the state the model must act on last,
 	 * closest to generation.
+	 *
+	 * With a [budget] the entry lines are cut to the [PromptPart.CYCLE_HISTORY] budget from their oldest end (Issue
+	 * #1637): the newest entries stay, and one line right after the header says how many older cycles are not
+	 * shown; the cut is recorded on [cuts]. A history within its budget renders byte for byte as without one.
 	 */
-	fun renderPromptBlock(): String {
+	fun renderPromptBlock(
+		budget: PromptBudget? = null,
+		cuts: CyclePromptCuts? = null
+	): String {
 		val recorded = snapshot()
 		if (recorded.isEmpty()) return ""
+		val lines = recorded.map { "t=${it.simTime} ${it.outcome.name}: ${renderActions(it.actions, it.calls)}" }
+		val fitted =
+			budget?.fitNewestLines(PromptPart.CYCLE_HISTORY, lines) { "… $it older cycles not shown" }
+				?: PromptBudget.FittedLines(lines, 0)
+		if (fitted.cut) cuts?.record(PromptPart.CYCLE_HISTORY)
 		return buildString {
 			appendLine("=== YOUR LAST ${recorded.size} CYCLE(S), OLDEST FIRST ===")
-			recorded.forEach { entry ->
-				appendLine("t=${entry.simTime} ${entry.outcome.name}: ${renderActions(entry.actions, entry.calls)}")
-			}
+			fitted.lines.forEach { appendLine(it) }
 			appendLine(
 				"This is what you already did. Do not repeat an action that is still in effect; " +
 					"a train you approved stays approved."

@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the renewal cycles`() {
+	fun `the current schema version is the one introducing the prompt budget`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET)
+		// Issue #1637: the prompt tokens and the part cuts follow #1639's renewal cycles.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES + 1)
 		// Issue #1639: the per-cycle renewal figures follow #1588's tool surface.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_TOOL_SURFACE + 1)
@@ -364,13 +367,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1413 made the last bump (the silent failure causes);
+	 * stored shape, with its KDoc history entry. Issue #1637 made the last bump (the prompt budget);
 	 * its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the renewal cycles`() {
+	fun `the run JSON schema stays at the version of the prompt budget`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_RENEWAL_CYCLES)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */

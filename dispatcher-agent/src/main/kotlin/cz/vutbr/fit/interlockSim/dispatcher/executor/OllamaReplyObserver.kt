@@ -39,12 +39,15 @@ private val logger = KotlinLogging.logger {}
  * @property thinkingChars The length of `message.thinking`, `0` when absent.
  * @property contentChars The length of `message.content`, `0` when absent.
  * @property doneReason The reply's `done_reason`, `null` when absent.
+ * @property promptEvalCount The reply's `prompt_eval_count` (Issue #1637): the prompt tokens Ollama reports for the
+ *   call, read from Ollama's own reply, never through a proxy; `null` when the reply carried none.
  */
 data class OllamaReplyFacts(
 	val evalCount: Int?,
 	val thinkingChars: Int,
 	val contentChars: Int,
-	val doneReason: String?
+	val doneReason: String?,
+	val promptEvalCount: Int? = null
 )
 
 /**
@@ -118,11 +121,12 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 		doneReason: String?,
 		evalCount: Int?,
 		thinkingChars: Int = 0,
-		contentChars: Int = 0
+		contentChars: Int = 0,
+		promptEvalCount: Int? = null
 	) {
 		replies.incrementAndGet()
 		malformed.set(false)
-		facts.add(OllamaReplyFacts(evalCount, thinkingChars, contentChars, doneReason))
+		facts.add(OllamaReplyFacts(evalCount, thinkingChars, contentChars, doneReason, promptEvalCount))
 		this.evalCount.set(evalCount)
 		// Re-set per reply, not cleared only on a cut: a complete reply after an earlier cut must
 		// not be sealed by the actuator gate.
@@ -139,9 +143,9 @@ class OllamaCycleReplies : AbstractCoroutineContextElement(Key) {
 }
 
 /**
- * The Ktor client plugin that reads `done_reason`, `eval_count` and the lengths of `message.thinking` and
- * `message.content` (Issue #1635) from every Ollama `/api/chat` reply and records them on the calling cycle's
- * [OllamaCycleReplies] (Issue #1342, option A of the agent-architect ruling).
+ * The Ktor client plugin that reads `done_reason`, `eval_count`, `prompt_eval_count` (Issue #1637) and the lengths
+ * of `message.thinking` and `message.content` (Issue #1635) from every Ollama `/api/chat` reply and records them on
+ * the calling cycle's [OllamaCycleReplies] (Issue #1342, option A of the agent-architect ruling).
  *
  * Installed on the base client of [cancellableOllamaHttpClientFactory], so every Koog
  * `OllamaClient` of the module carries it: `KtorKoogHttpClient.Factory` derives its served client
@@ -200,7 +204,8 @@ object OllamaReplyObserver {
 			doneReason = (reply["done_reason"] as? JsonPrimitive)?.contentOrNull,
 			evalCount = (reply["eval_count"] as? JsonPrimitive)?.intOrNull,
 			thinkingChars = (message?.get("thinking") as? JsonPrimitive)?.contentOrNull?.length ?: 0,
-			contentChars = (message?.get("content") as? JsonPrimitive)?.contentOrNull?.length ?: 0
+			contentChars = (message?.get("content") as? JsonPrimitive)?.contentOrNull?.length ?: 0,
+			promptEvalCount = (reply["prompt_eval_count"] as? JsonPrimitive)?.intOrNull
 		)
 	}
 }

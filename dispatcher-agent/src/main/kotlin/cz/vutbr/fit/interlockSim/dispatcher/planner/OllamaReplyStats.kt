@@ -77,6 +77,13 @@ data class ReplyFigureSums(
  * @property contentChars The distribution of the `content` lengths; `null` when there was no reply.
  * @property bySilentCycleCause The replies of the silent cycles summed by [SilentCycleCause] name, every cause of
  *   the current schema present.
+ * @property promptEvalCount The distribution of `prompt_eval_count` over the replies that carried one (Issue #1637):
+ *   the prompt tokens of each call as Ollama reports them; `null` when none did.
+ * @property contextShiftCalls The calls whose `prompt_eval_count + eval_count` reached the run's `num_ctx` (Ollama
+ *   shifts the context window then); `null` when the run's `num_ctx` is unknown (no model profile), never a
+ *   measured zero.
+ * @property maxPromptPlusEvalCount The largest `prompt_eval_count + eval_count` of one call; `null` when no reply
+ *   carried a `prompt_eval_count`.
  */
 @Serializable
 data class OllamaReplyStats(
@@ -84,7 +91,10 @@ data class OllamaReplyStats(
 	val evalCount: ReplyFigureDistribution?,
 	val thinkingChars: ReplyFigureDistribution?,
 	val contentChars: ReplyFigureDistribution?,
-	val bySilentCycleCause: Map<String, ReplyFigureSums>
+	val bySilentCycleCause: Map<String, ReplyFigureSums>,
+	val promptEvalCount: ReplyFigureDistribution? = null,
+	val contextShiftCalls: Long? = null,
+	val maxPromptPlusEvalCount: Long? = null
 )
 
 /**
@@ -97,6 +107,10 @@ internal class OllamaReplyStatsAccumulator {
 	private val evalCounts = mutableListOf<Long>()
 	private val thinkingChars = mutableListOf<Long>()
 	private val contentChars = mutableListOf<Long>()
+
+	// Issue #1637: per call, prompt_eval_count and its sum with eval_count (the latter only when the former is known).
+	private val promptEvalCounts = mutableListOf<Long>()
+	private val promptPlusEvalCounts = mutableListOf<Long>()
 	private val sumsByCause: Map<SilentCycleCause, LongArray> =
 		SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).associateWith { LongArray(SUM_FIELDS) }
 
@@ -110,6 +124,10 @@ internal class OllamaReplyStatsAccumulator {
 				reply.evalCount?.let { evalCounts.add(it.toLong()) }
 				thinkingChars.add(reply.thinkingChars.toLong())
 				contentChars.add(reply.contentChars.toLong())
+				reply.promptEvalCount?.let { prompt ->
+					promptEvalCounts.add(prompt.toLong())
+					promptPlusEvalCounts.add(prompt.toLong() + (reply.evalCount ?: 0))
+				}
 			}
 			val sums = cause?.let { sumsByCause[it] } ?: return
 			sums[REPLIES] += replies.size.toLong()
@@ -119,8 +137,11 @@ internal class OllamaReplyStatsAccumulator {
 		}
 	}
 
-	/** The stats recorded so far. */
-	fun snapshot(): OllamaReplyStats =
+	/**
+	 * The stats recorded so far; [numCtx] is the run's context window (`num_ctx` of its model profile), `null` when
+	 * unknown, which leaves [OllamaReplyStats.contextShiftCalls] absent.
+	 */
+	fun snapshot(numCtx: Long? = null): OllamaReplyStats =
 		synchronized(lock) {
 			OllamaReplyStats(
 				replies = thinkingChars.size.toLong(),
@@ -131,7 +152,10 @@ internal class OllamaReplyStatsAccumulator {
 					SilentCycleCause.carriedAt(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).associate { cause ->
 						val sums = sumsByCause.getValue(cause)
 						cause.name to ReplyFigureSums(sums[REPLIES], sums[EVAL], sums[THINKING], sums[CONTENT])
-					}
+					},
+				promptEvalCount = ReplyFigureDistribution.of(promptEvalCounts.toList()),
+				contextShiftCalls = numCtx?.let { window -> promptPlusEvalCounts.count { it >= window }.toLong() },
+				maxPromptPlusEvalCount = promptPlusEvalCounts.maxOrNull()
 			)
 		}
 

@@ -339,6 +339,19 @@ object StationTopologySerializer {
 		} else {
 			appendRoutesWithinBudget(sb, topology.routes)
 		}
+		sb.append(workedExamplesText(topology, examples))
+		return sb.toString()
+	}
+
+	/**
+	 * The worked examples [toPromptText] ends with (Issue #1637): a prompt part of its own, so the part budget can
+	 * measure it apart from the topology lists before it. Empty when the topology has fewer than two InOuts.
+	 */
+	internal fun workedExamplesText(
+		topology: StationTopology,
+		examples: WorkedExampleSource = WorkedExampleSource.ALPHABETICAL
+	): String {
+		val sb = StringBuilder()
 		when (examples) {
 			WorkedExampleSource.ALPHABETICAL -> appendWorkedExample(sb, topology)
 			WorkedExampleSource.STRUCTURAL -> appendStructuralWorkedExample(sb, topology)

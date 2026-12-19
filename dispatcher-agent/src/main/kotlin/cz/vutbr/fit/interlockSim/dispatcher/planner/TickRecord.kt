@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptPart
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyFacts
 
 /**
@@ -68,6 +69,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyFacts
  *   [DispatcherRunSnapshot.maxLlmRenewalsInOneCycle].
  * @param actionLimitRefused Whether the per-cycle action cap refused a call this cycle (`ACTION_LIMIT_EXCEEDED`,
  *   Issue #1639); with [llmRenewals] > 0 it feeds [DispatcherRunSnapshot.actionLimitCyclesWithRenewal].
+ * @param promptCuts The dynamic prompt parts this cycle's message cut to their budget (Issue #1637); feeds
+ *   [DispatcherRunSnapshot.promptPartCuts].
  *
  * @see PlannerTickListener
  * @see TickOutcome
@@ -88,7 +91,8 @@ data class TickRecord(
 	val generationCut: Boolean = false,
 	val ollamaReplies: List<OllamaReplyFacts> = emptyList(),
 	val llmRenewals: Int = 0,
-	val actionLimitRefused: Boolean = false
+	val actionLimitRefused: Boolean = false,
+	val promptCuts: Set<PromptPart> = emptySet()
 ) {
 	init {
 		val expectsCause = outcome == TickOutcome.TIMEOUT_NOOP

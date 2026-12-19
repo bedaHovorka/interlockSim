@@ -73,7 +73,7 @@ class SilentLlmRunCiTwinTest : KoinTestBase() {
 	private val silentAgentFactory: KoogAgentFactory =
 		mockk<KoogAgentFactory>().also {
 			coEvery { it.createAgent(any()) } returns silentAgent
-			every { it.checkWiring() } just Runs
+			every { it.checkWiring(any()) } just Runs
 		}
 
 	@BeforeEach

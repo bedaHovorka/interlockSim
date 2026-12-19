@@ -431,6 +431,8 @@ val dispatcherAgentModule: Module =
 					stationCapacityProvider = { publishedOrNull<StationCapacity>() },
 					// Issue #1588: the V2 tools' route table and snapshot, published by the LLM wiring before run().
 					v2InputsProvider = { publishedOrNull<V2ToolInputs>() },
+					// Issue #1637: the profile's calibration factor of the prompt budget.
+					promptTokenFactor = get<DispatcherModelProfile>().promptTokenFactor,
 					// Issue #1301: the structural worked example runs the reservation target query,
 					// which must not run on the dispatcher thread once the simulation runs. The example
 					// setup resolves this factory while it builds the run (ExampleRegistry's

@@ -225,6 +225,24 @@ class DispatcherModelProfilesTest {
 	}
 
 	@Test
+	fun `a -D prompt variant whose surface budget does not fit the profile's num_ctx does not start`() {
+		// A V1 variant on ThinkingCap: the V1 budget of 12,400 plus num_predict 8,192 is not below num_ctx 16,384.
+		assertFailure {
+			shipped.resolve(
+				DEFAULT_TAG,
+				flags(
+					DispatcherModelProfiles.PROP_PROFILE to "thinkingcap-qwen-dispatcher",
+					DispatcherRunConfig.PROP_PROMPT_VARIANT to "REVISED"
+				)
+			)
+		}.isInstanceOf(IllegalStateException::class)
+			.hasMessage(
+				"Profile 'thinkingcap-qwen-dispatcher': num_ctx 16384 cannot hold the V1 prompt budget of 12400 tokens " +
+					"plus num_predict 8192 (Issue #1637)"
+			)
+	}
+
+	@Test
 	fun `a -D profile flag that names no profile does not start`() {
 		assertFailure { shipped.resolve(DEFAULT_TAG, flags(DispatcherModelProfiles.PROP_PROFILE to "nope")) }
 			.hasMessage(

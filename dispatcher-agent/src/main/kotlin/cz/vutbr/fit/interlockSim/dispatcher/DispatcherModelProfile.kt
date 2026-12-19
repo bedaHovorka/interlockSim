@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptBudget
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -55,6 +56,11 @@ enum class ToolMode {
  * @property warningLeadTimeSimSeconds The warning lead time of #1249 in simulated seconds, below the route TTL;
  *   `null` = not set for this model yet.
  * @property provisional `true` while the profile has not passed its acceptance test.
+ * @property promptTokenFactor The calibration factor of the prompt budget (Issue #1637): measured
+ *   `prompt_eval_count` per `PromptTokenEstimate` token, one per profile, measured once.
+ * @property promptTokenFactorSource Where [promptTokenFactor] comes from (the measurement, or the tokenizer family
+ *   it is taken from).
+ * @property promptTokenFactorProvisional `true` while [promptTokenFactor] is not measured on this profile's model.
  * @property overrides The keys a `-D` flag changed for this run, sorted; empty for the shipped values.
  */
 data class DispatcherModelProfile(
@@ -77,7 +83,10 @@ data class DispatcherModelProfile(
 	val idleBoundSimSeconds: Double,
 	val warningLeadTimeSimSeconds: Double?,
 	val provisional: Boolean = false,
-	val overrides: List<String> = emptyList()
+	val overrides: List<String> = emptyList(),
+	val promptTokenFactor: Double = DEFAULT_PROMPT_TOKEN_FACTOR,
+	val promptTokenFactorSource: String = DEFAULT_PROMPT_TOKEN_FACTOR_SOURCE,
+	val promptTokenFactorProvisional: Boolean = true
 ) {
 	init {
 		require(id.isNotBlank() && '.' !in id) { "A profile id is a non-blank name without a dot, was '$id'" }
@@ -113,6 +122,39 @@ data class DispatcherModelProfile(
 		) {
 			"Profile '$id': warningLeadTimeSimSeconds must be > 0 and finite"
 		}
+		require(promptTokenFactor > 0 && promptTokenFactor.isFinite()) {
+			"Profile '$id': promptTokenFactor must be > 0 and finite"
+		}
+	}
+
+	/** The prompt budget of this profile's surface with its calibration factor (Issue #1637). */
+	val promptBudget: PromptBudget
+		get() = PromptBudget(promptVariant.toolSurface, promptTokenFactor)
+
+	/**
+	 * Whether the prompt budget of this profile's surface plus its `num_predict` stays below its `num_ctx`
+	 * ([PromptBudget.fits], Issue #1637).
+	 */
+	val promptBudgetFits: Boolean
+		get() = PromptBudget.fits(promptVariant.toolSurface, numCtx, expectedNumPredict)
+
+	/** Why this profile's `num_ctx` cannot hold its prompt budget and its output, for a load failure. */
+	internal fun promptBudgetMisfit(): String =
+		"Profile '$id': num_ctx $numCtx cannot hold the ${promptVariant.toolSurface} prompt budget of " +
+			"${PromptBudget.totalOf(promptVariant.toolSurface)} tokens plus num_predict ${expectedNumPredict ?: 0} " +
+			"(Issue #1637)"
+
+	companion object {
+		/**
+		 * The calibration factor of a profile that sets none: 1.0, from the offline calibration of
+		 * `PromptTokenEstimate` against the Qwen2.5 `tokenizer.json` (within 3 %), not from a measured
+		 * `prompt_eval_count`.
+		 */
+		const val DEFAULT_PROMPT_TOKEN_FACTOR: Double = 1.0
+
+		/** The source of [DEFAULT_PROMPT_TOKEN_FACTOR]. */
+		const val DEFAULT_PROMPT_TOKEN_FACTOR_SOURCE: String =
+			"PromptTokenEstimate offline calibration on the Qwen2.5 tokenizer, 2026-10-31; not measured on prompt_eval_count"
 	}
 
 	/**
