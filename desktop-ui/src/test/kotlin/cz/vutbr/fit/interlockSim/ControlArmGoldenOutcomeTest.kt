@@ -12,11 +12,14 @@ package cz.vutbr.fit.interlockSim
 import assertk.all
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.planner.ConflictOverlapsOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
+import cz.vutbr.fit.interlockSim.dispatcher.planner.OverlapEpisodesOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -119,6 +122,16 @@ class ControlArmGoldenOutcomeTest : KoinTestBase() {
 			prop(ControlArmOutcome::blockTransitions).isEqualTo(golden.expected.blockTransitions)
 			prop(ControlArmOutcome::failedReservations).isEqualTo(golden.expected.failedReservations)
 			prop(ControlArmOutcome::endCause).isEqualTo(golden.expected.endCause)
+		}
+		// Issue #1616: every control-arm run JSON holds the R40 count; only Červený Újezd has a not-enforced pair or a
+		// crossing section pair, so every other control arm counts no episode.
+		val overlaps = checkNotNull(snapshot.railwayOutcome.conflictOverlaps) { "${golden.label}: no R40 count" }
+		logger.info { "Control-arm R40 count ${golden.label}: $overlaps" }
+		if (golden.example != ExampleNames.CERVENY_UJEZD) {
+			assertThat(overlaps.anyEpisode, name = "${golden.label}: an R40 episode").isFalse()
+		} else {
+			// The control arm is deterministic, so its R40 count is pinned as a golden figure (a new figure, no outcome).
+			assertThat(overlaps, name = "${golden.label}: R40 count").isEqualTo(CERVENY_UJEZD_OVERLAPS)
 		}
 	}
 
@@ -244,6 +257,33 @@ class ControlArmGoldenOutcomeTest : KoinTestBase() {
 				praha(seed = 6, ownInOutExits = 7, classAFallback = 1, blockTransitions = 16),
 				praha(seed = 7, ownInOutExits = 6, classAFallback = 2, blockTransitions = 16),
 				praha(seed = 8, ownInOutExits = 7, classAFallback = 1, blockTransitions = 16)
+			)
+
+		/**
+		 * The R40 count of the `cervenyUjezd` control arm (Issue #1616): its not-enforced route-pair episodes and its
+		 * crossing section-pair episodes. Same rule as [GOLDEN]: never re-recorded without a ruling.
+		 */
+		val CERVENY_UJEZD_OVERLAPS: ConflictOverlapsOutcome =
+			ConflictOverlapsOutcome(
+				notEnforcedRoutePairs =
+					OverlapEpisodesOutcome(
+						episodes = 5,
+						longestEpisodeSeconds = 18.81350146521197,
+						episodesByPair =
+							mapOf(
+								"e31→east_exit_2[vE2:BRANCH,vE3:BRANCH,vE5:MAIN]|homeE1→w33[vE1:BRANCH,vE4:BRANCH,vE6:BRANCH]" to 1L,
+								"homeW1→e32[vW1:BRANCH,vW4:BRANCH,vW6:MAIN]|homeW2→e31[vW2:BRANCH,vW3:BRANCH,vW5:MAIN]" to 1L,
+								"homeW1→e32[vW1:BRANCH,vW4:BRANCH,vW6:MAIN]|w30→west_entry_2[vW2:BRANCH,vW3:BRANCH,vW5:BRANCH]" to 1L,
+								"w30→west_entry_2[vW2:BRANCH,vW3:BRANCH,vW5:BRANCH]|w33→west_entry_1[vW1:BRANCH,vW4:BRANCH,vW6:BRANCH]" to
+									2L
+							)
+					),
+				crossingSectionPairs =
+					OverlapEpisodesOutcome(
+						episodes = 1,
+						longestEpisodeSeconds = 1.8180070408009215,
+						episodesByPair = mapOf("(7,31)-(8,32)|(8,31)-(7,32)" to 1L)
+					)
 			)
 
 		@JvmStatic

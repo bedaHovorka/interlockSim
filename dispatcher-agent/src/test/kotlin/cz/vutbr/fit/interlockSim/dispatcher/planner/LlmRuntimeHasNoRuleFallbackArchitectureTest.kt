@@ -21,7 +21,8 @@ import java.nio.file.Path
  * run no fallback acts after a silent cycle. The planner of the LLM arm ([KoogAgentPlanAdapter]), the driver that runs
  * it ([cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver]) and its measuring decorator ([MeasuringPlanAdapter]) must
  * not hold a [Dispatcher] (the type `RuleBasedDispatcher` implements) and must not name the rule-based dispatcher
- * or the removed fallback members in code. Comments and string prose may tell the history.
+ * or the removed fallback members in code, nor `ExpiredRouteQuarantine` (the test-source reference consumer of
+ * expired routes, Issue #1616: the SP6 wired proof). Comments and string prose may tell the history.
  *
  * The rule-based arms keep their dispatcher; they are wired elsewhere (`ExampleRegistry`, `:fast-sim`).
  */
@@ -39,7 +40,9 @@ class LlmRuntimeHasNoRuleFallbackArchitectureTest {
 			Regex("""\bRuleBasedDispatcher\b"""),
 			Regex("""\bRuleBasedPlanAdapter\b"""),
 			Regex("""\bfallbackDispatcher\b"""),
-			Regex("""\brunFallback\b""")
+			Regex("""\brunFallback\b"""),
+			// Issue #1616 (SP6 wired proof): nor the test-source reference consumer of expired routes.
+			Regex("""\bExpiredRouteQuarantine\b""")
 		)
 
 	/**

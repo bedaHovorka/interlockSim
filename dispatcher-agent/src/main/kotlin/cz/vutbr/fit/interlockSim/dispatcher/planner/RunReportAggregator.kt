@@ -85,6 +85,7 @@ import java.util.Locale
  * | Author Attribution | [ActionAuthor] × arm |
  * | Skipped NEXT SECTION Offers | per arm, offered hops the LLM left unrequested on fallback-skipping cycles |
  * | Latency | arm × tick period, p50/p95/max and deadline-miss count |
+ * | Conflict Overlaps (R40) | each run with an R40 episode, apart (Issue #1616) |
  * | Parameter Sweep | one row per cell: [RunParameters], example and profile ([ParameterSweepCellKey]) |
  *
  * @param store Used to load per-run JSON snapshots for the Gradle task entry point.
@@ -95,6 +96,9 @@ class RunReportAggregator(
 	private val store: RunSnapshotStore
 ) {
 	companion object {
+		/** The heading of the R40 section (Issue #1616), [appendConflictOverlaps]. */
+		const val CONFLICT_OVERLAPS_HEADING: String = "## Conflict Overlaps (R40)"
+
 		/** The arms whose runs an LLM issues; a run of one counts only with an LLM command source (#1479). */
 		private val LLM_ARMS: Set<DispatcherArm> = setOf(DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON)
 
@@ -416,6 +420,8 @@ class RunReportAggregator(
 		appendAuthorAttribution(sb, reports)
 		appendSkippedNextSectionOffers(sb, reports)
 		appendLatency(sb, reports)
+		// Issue #1616 (R40): the runs with an R40 episode, apart; before the Parameter Sweep, outside its tables.
+		appendConflictOverlaps(sb, reports)
 		appendParameterSweep(sb, reports, poolOverSeeds)
 
 		return sb.toString()

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.command.replay
 
+import cz.vutbr.fit.interlockSim.sim.metrics.OverlapEpisodes
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.StationTrackUse
 
@@ -110,8 +111,29 @@ data class ReplayOutcome(
 				"stationTrackDeviations" to record.stationTrackDeviations.toString(),
 				// Issue #1645: keyed by the run-local ordinal already, so written as recorded, in ordinal order.
 				"entryAttemptsByTrain" to record.entryAttemptsByTrain.entries.joinToString { "${it.key}=${it.value}" },
-				"capHits" to record.capHits.joinToString { "${it.train}:${it.cap.name}" }
+				"capHits" to record.capHits.joinToString { "${it.train}:${it.cap.name}" },
+				// Issue #1616: the R40 count, a railway figure; NOT_RECORDED when the run recorded none.
+				NOT_ENFORCED_ROUTE_PAIRS to overlapFigure(record.conflictOverlaps?.notEnforcedRoutePairs),
+				CROSSING_SECTION_PAIRS to overlapFigure(record.conflictOverlaps?.crossingSectionPairs)
 			)
+
+		/** The figure name of the not-enforced route pairs of the R40 count (Issue #1616). */
+		const val NOT_ENFORCED_ROUTE_PAIRS: String = "conflictOverlaps.notEnforcedRoutePairs"
+
+		/** The figure name of the crossing section pairs of the R40 count (Issue #1616). */
+		const val CROSSING_SECTION_PAIRS: String = "conflictOverlaps.crossingSectionPairs"
+
+		/** The figures of the R40 count: a recording that lacks one, or holds [NOT_RECORDED], is not compared on it. */
+		val CONFLICT_OVERLAP_FIGURES: Set<String> = setOf(NOT_ENFORCED_ROUTE_PAIRS, CROSSING_SECTION_PAIRS)
+
+		/** The value of a figure the run did not record. */
+		const val NOT_RECORDED: String = "notRecorded"
+
+		private fun overlapFigure(episodes: OverlapEpisodes?): String =
+			episodes?.let {
+				"episodes=${it.episodes} longest=${it.longestEpisodeSeconds} pairs=" +
+					it.episodesByPair.entries.joinToString { (pair, count) -> "$pair=$count" }
+			} ?: NOT_RECORDED
 
 		/**
 		 * The refuse-entry figure of [record] — every entry named through [train], in the order of their
@@ -205,8 +227,18 @@ object ReplayComparator {
 	): ReplayDifference? =
 		listDifference(EVENTS, recorded.events, replayed.events, ::eventFields)
 			?: listDifference(EXITS, recorded.exits, replayed.exits, ::exitFields)
-			?: mapDifference(FIGURES, recorded.figures, replayed.figures)
+			?: mapDifference(FIGURES, recorded.figures.withUnrecordedOf(replayed.figures), replayed.figures)
 			?: mapDifference(AUTHORS, recorded.authorCounters, replayed.authorCounters)
+
+	/**
+	 * Issue #1616: a recording that did not record the R40 count (an older schema, or a run wired without it)
+	 * compares as not recorded: such a figure takes the replayed value, so it is never a difference.
+	 */
+	private fun Map<String, String>.withUnrecordedOf(replayed: Map<String, String>): Map<String, String> {
+		val unrecorded =
+			ReplayOutcome.CONFLICT_OVERLAP_FIGURES.filter { this[it] == null || this[it] == ReplayOutcome.NOT_RECORDED }
+		return if (unrecorded.isEmpty()) this else this + unrecorded.mapNotNull { key -> replayed[key]?.let { key to it } }
+	}
 
 	private fun eventFields(event: RailwayEvent): List<Pair<String, String>> =
 		listOf(

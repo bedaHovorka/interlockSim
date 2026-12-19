@@ -86,6 +86,8 @@ import cz.vutbr.fit.interlockSim.sim.RefusedEntry
  *   is counted here, once per wait, and in no error count.
  * @property longestRefusedEntryWaitSeconds The longest refused-entry wait, in simulated seconds from its first refusal
  *   to its end (a wait still open at the run end counts up to it); 0 in a run without one.
+ * @property conflictOverlaps The R40 count (Issue #1616): the episodes of not-enforced route pairs live at once and
+ *   of crossing section pairs occupied at once; `null` when the run recorded none (not recorded).
  * @since Issue #676 (Goal 6 SP5)
  */
 data class RunRecord(
@@ -125,7 +127,8 @@ data class RunRecord(
 	val maxRenewalsOfOneRoute: Int = 0,
 	val longestRenewedRouteUnenteredSeconds: Double = 0.0,
 	val refusedEntryWaits: Int = 0,
-	val longestRefusedEntryWaitSeconds: Double = 0.0
+	val longestRefusedEntryWaitSeconds: Double = 0.0,
+	val conflictOverlaps: ConflictOverlapFigures? = null
 ) {
 	/** Planned stops made on another station track than the planned one (Issue #1590). */
 	val stationTrackDeviations: Int get() = stationTrackUses.count { it.isDeviation }
@@ -213,6 +216,7 @@ fun RunEndSummary.toRunRecord(): RunRecord? {
 		maxRenewalsOfOneRoute = maxRenewalsOfOneRoute,
 		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds,
 		refusedEntryWaits = refusedEntryWaits,
-		longestRefusedEntryWaitSeconds = longestRefusedEntryWaitSeconds
+		longestRefusedEntryWaitSeconds = longestRefusedEntryWaitSeconds,
+		conflictOverlaps = conflictOverlaps
 	)
 }

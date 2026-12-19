@@ -328,6 +328,10 @@ class DefaultMetricsCollectionService(
 	override fun recordThroughRouteCapacity(capacity: ThroughRouteCapacity) =
 		runEndAccounting.recordThroughRouteCapacity(capacity)
 
+	override fun recordConflictOverlaps(source: ConflictOverlapSource) = runEndAccounting.recordConflictOverlaps(source)
+
+	override fun hasConflictOverlaps(): Boolean = runEndAccounting.hasConflictOverlaps()
+
 	// ── Internal event handler (internal for test access) ────────────────────
 
 	/**

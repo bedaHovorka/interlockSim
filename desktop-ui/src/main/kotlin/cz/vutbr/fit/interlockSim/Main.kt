@@ -53,6 +53,7 @@ import cz.vutbr.fit.interlockSim.gui.RunRecipe
 import cz.vutbr.fit.interlockSim.sim.TextReporter
 import cz.vutbr.fit.interlockSim.sim.Verbosity
 import cz.vutbr.fit.interlockSim.sim.metrics.performanceLine
+import cz.vutbr.fit.interlockSim.sim.metrics.wireConflictOverlapCount
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
@@ -171,6 +172,8 @@ class Main {
 		// Issue #1625 review: one run JSON per run -- the stall sink's minimal one before the guard's exit, or the
 		// run's own after it returned.
 		val writeClaim = SimRunPersistence.WriteClaim()
+		// Issue #1616: the sim mode's run JSON holds a measured R40 count; a context its wiring counts already keeps it.
+		wireConflictOverlapCount(context)
 		armEngineWatchdog(context, DispatcherRunConfig.fromProperties(), exitAction) { report ->
 			SimRunPersistence.persistEngineStall(context, runName, report.simTime, writeClaim)
 		}
@@ -747,8 +750,11 @@ class Main {
 		}
 	}
 
-	/** The simulation context of `simgui` [args], with every report type: its first run, or a later Start (R43). */
-	private fun simulationContextOf(args: Array<String>): SimulationContext {
+	/**
+	 * The simulation context of `simgui` [args], with every report type: its first run, or a later Start (R43).
+	 * Internal, not private, so a test can check the context it builds (#1616).
+	 */
+	internal fun simulationContextOf(args: Array<String>): SimulationContext {
 		val rawContext = createContext(args)
 		val context: SimulationContext =
 			when (rawContext) {
@@ -767,6 +773,8 @@ class Main {
 					)
 				}
 			}
+		// Issue #1616: the GUI run writes a run JSON, so its first run and every Start-again recipe get the count.
+		wireConflictOverlapCount(context)
 		context.addReportTypes(*ReportType.values())
 		return context
 	}

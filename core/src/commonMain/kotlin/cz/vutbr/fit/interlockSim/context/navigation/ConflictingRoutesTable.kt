@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.ports.ConflictType
 import cz.vutbr.fit.interlockSim.ports.ConflictingRoutePair
 import cz.vutbr.fit.interlockSim.ports.ConflictingRoutesView
 import cz.vutbr.fit.interlockSim.ports.ModelStatus
+import cz.vutbr.fit.interlockSim.ports.RouteEnds
 import cz.vutbr.fit.interlockSim.ports.SectionCrossing
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import cz.vutbr.fit.interlockSim.util.DynamicWrapperUtils
@@ -36,6 +37,10 @@ import cz.vutbr.fit.interlockSim.util.Point
  *   (the travel direction on that section)
  * @property switches the running switch positions, by switch name in `String` order; a switch wired
  *   on two legs only has no position choice and is left out
+ * @property beforeEntry the other sections that end at the entry point of the first section, in `String` order;
+ *   empty at the edge of the network (Issue #1616)
+ * @property afterExit the other sections that end at the exit point of the last section, in `String` order
+ *   (Issue #1616)
  */
 internal data class TableRoute(
 	val from: String,
@@ -44,7 +49,9 @@ internal data class TableRoute(
 	val toIsInOut: Boolean,
 	val sections: List<String>,
 	val entries: List<Point>,
-	val switches: Map<String, RailSwitch.Conf>
+	val switches: Map<String, RailSwitch.Conf>,
+	val beforeEntry: List<String> = emptyList(),
+	val afterExit: List<String> = emptyList()
 ) {
 	/** The route key `from→to[sw1:POS,sw2:POS…]` (spec #1487 Question 2), switches in `String` order ([routeKeyOf]). */
 	val key: String = routeKeyOf(from, to, switches)
@@ -156,8 +163,24 @@ internal class ConflictingRoutesTable private constructor(
 						lineTrack = row.lineTrack
 					)
 				},
-			notModelled = notModelled.toMap()
+			notModelled = notModelled.toMap(),
+			routeSectionIds = routeSectionIdsOf(::idOf),
+			routeEnds = routeEndsOf(::idOf)
 		)
+	}
+
+	/** Issue #1616: the sections of every route named in a row, in travel order, renamed by [idOf], in key order. */
+	private fun routeSectionIdsOf(idOf: (String) -> String): Map<String, List<String>> {
+		val named = rows.flatMap { listOf(it.routeA, it.routeB) }.toSet()
+		return routes.filter { it.key in named }.associate { route -> route.key to route.sections.map(idOf) }
+	}
+
+	/** Issue #1616: the sections touching every route named in a row at its two ends, renamed by [idOf]. */
+	private fun routeEndsOf(idOf: (String) -> String): Map<String, RouteEnds> {
+		val named = rows.flatMap { listOf(it.routeA, it.routeB) }.toSet()
+		return routes.filter { it.key in named }.associate { route ->
+			route.key to RouteEnds(route.beforeEntry.map(idOf).sorted(), route.afterExit.map(idOf).sorted())
+		}
 	}
 
 	companion object {
@@ -188,7 +211,7 @@ internal class ConflictingRoutesTable private constructor(
 					.map { it.second.name }
 					.toSet()
 			val crossings = findSectionCrossings(sections.map { it.second }, environment.getGraph().nodeSet())
-			val routes = deriveRoutes(environment, navigator, sectionName)
+			val routes = deriveRoutes(environment, navigator, sectionName).map { it.withEnds(sections.map { s -> s.second }) }
 			val rows = mutableListOf<ConflictRow>()
 			for (i in routes.indices) {
 				for (j in i + 1 until routes.size) {
@@ -283,6 +306,25 @@ internal class ConflictingRoutesTable private constructor(
 				crossings = crossings,
 				enforced = types.any { it != ConflictType.CROSSING },
 				lineTrack = shared.isNotEmpty() && shared.all { it in lineSections }
+			)
+		}
+
+		/**
+		 * Issue #1616: [this] with the sections that end at its entry point and at its exit point, from the grid
+		 * [segments]; the exit point of the last section is its end other than its entry point.
+		 */
+		private fun TableRoute.withEnds(segments: List<NamedSegment>): TableRoute {
+			if (sections.isEmpty()) return this
+
+			fun sectionsAt(
+				point: Point,
+				section: String
+			): List<String> = segments.filter { it.name != section && (it.from == point || it.to == point) }.map { it.name }
+			val last = segments.first { it.name == sections.last() }
+			val exit = if (last.from == entries.last()) last.to else last.from
+			return copy(
+				beforeEntry = sectionsAt(entries.first(), sections.first()).sorted(),
+				afterExit = sectionsAt(exit, last.name).sorted()
 			)
 		}
 

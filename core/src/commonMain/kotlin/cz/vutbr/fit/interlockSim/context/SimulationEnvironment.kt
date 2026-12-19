@@ -512,9 +512,11 @@ interface SimulationEnvironment : NetworkState {
 	 * Listeners registered after [run] has started are silently ignored (this is based on simulation start,
 	 * not on context freezing).
 	 *
+	 * @return `true` when [listener] is registered, `false` when the run has started and it is dropped (Issue #1616:
+	 *   a caller whose figure depends on the events can tell a dropped listener)
 	 * @since Issue #569 (Goal 10 prereq)
 	 */
-	fun onBlockEvent(listener: (BlockEvent) -> Unit)
+	fun onBlockEvent(listener: (BlockEvent) -> Unit): Boolean
 
 	/**
 	 * Subscribe to raw kdisco simulation events (process lifecycle, resource changes, custom payloads).

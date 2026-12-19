@@ -176,7 +176,15 @@ object RunRecordJsonWriter {
 		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 52
+	const val SCHEMA_VERSION: Int = 53
+
+	/**
+	 * The one older run JSON schema whose recordings a replay under [SCHEMA_VERSION] accepts (`ReplayHeader`, Issue
+	 * #1616): the bump from it only added the R40 count, which the replay comparison takes as not recorded when a
+	 * recording lacks it. Next to [SCHEMA_VERSION] so a join renumbers both; a later bump that changes what a
+	 * recording means sets it to [SCHEMA_VERSION] (no older schema accepted).
+	 */
+	const val REPLAYABLE_OLDER_SCHEMA_VERSION: Int = 52
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -773,6 +781,8 @@ object RunRecordJsonWriter {
 			// Schema 40 (Issue #1627): the refused-entry waits, as RunRecord.toRailwayOutcome maps them.
 			put("refusedEntryWaits", record.refusedEntryWaits.toLong())
 			put("longestRefusedEntryWaitSeconds", record.longestRefusedEntryWaitSeconds)
+			// Schema 53 (Issue #1616, provisional): the R40 count, as RunRecord.toRailwayOutcome maps it.
+			put(CONFLICT_OVERLAPS_KEY, conflictOverlapsJson(record.conflictOverlaps))
 		}
 
 	/**
