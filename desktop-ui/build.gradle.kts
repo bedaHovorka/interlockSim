@@ -30,6 +30,7 @@ val junitPlatformVersion: String by project
 val junitJupiterVersion: String by project
 val assertkVersion: String by project
 val mockkVersion: String by project
+val mockwebserverVersion: String by project
 val koinVersion: String by project
 val javaVersion: String by project
 val kotlinVersion: String by project
@@ -60,6 +61,8 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter-params:$junitJupiterVersion")
     testImplementation("com.willowtreeapps.assertk:assertk:$assertkVersion")
     testImplementation("io.mockk:mockk:$mockkVersion")
+    // Issue #1626: the LLM run preflight's /api/show tests run against a mock Ollama, never a live one.
+    testImplementation("com.squareup.okhttp3:mockwebserver:$mockwebserverVersion")
     testImplementation("io.insert-koin:koin-test:$koinVersion")
     testImplementation("io.insert-koin:koin-test-junit5:$koinVersion")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")

@@ -17,6 +17,14 @@ package cz.vutbr.fit.interlockSim.context.watchdog
 const val ENGINE_STALLED_EXIT_CODE: Int = 3
 
 /**
+ * The process exit code of an LLM run whose preflight failed (Issue #1626, kotlin-tech-lead ruling of 2026-12-12): the
+ * model cannot call tools, or Ollama is down at start. No run started, so no run JSON is written. `example` uses 1 for
+ * an early end and 3 for [ENGINE_STALLED_EXIT_CODE], `replay` uses 0-4 and the `aiSweep` usage error is 2; 5 collides
+ * with none of them.
+ */
+const val PREFLIGHT_FAILED_EXIT_CODE: Int = 5
+
+/**
  * The settings of the run watchdog's engine-liveness trigger (Issue #1485, trigger 1; ruling R1 and R4).
  *
  * [DEFAULT] holds the committed values. `:dispatcher-agent`'s `DispatcherRunConfig` reads the same settings
