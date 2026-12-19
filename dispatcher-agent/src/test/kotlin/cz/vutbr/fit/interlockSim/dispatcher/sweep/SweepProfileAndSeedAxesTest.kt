@@ -479,6 +479,26 @@ class SweepProfileAndSeedAxesTest {
 		assertThat(ruleFlags.keys).doesNotContain(DispatcherModelProfiles.PROP_PROFILE)
 	}
 
+	// ── Repeated axis values ──────────────────────────────────────────────────
+
+	@Test
+	fun `an axis with a repeated value is refused before the first run, naming the axis and the value`() {
+		val runner = RecordingRunner()
+
+		assertFailure {
+			driver(runner, jsonPlanProfiles).run(
+				grid(SweepAxes(profile = listOf("planner"), llmSeed = listOf(1L, 1L))),
+				outputRoot,
+				mainClass,
+				dryRun = true
+			)
+		}.isInstanceOf<SweepGridException>().messageContains("The axis llmSeed repeats the value 1")
+		assertFailure {
+			driver(runner).run(grid(SweepAxes(temperature = listOf(0.5, 0.5))), outputRoot, mainClass)
+		}.isInstanceOf<SweepGridException>().messageContains("The axis temperature repeats the value 0.5")
+		assertThat(runner.launched).isEmpty()
+	}
+
 	@Test
 	fun `resume finds a finished profile run by its run id`() {
 		val grid = grid(SweepAxes(profile = listOf(QWEN), trafficSeed = listOf(3L)))

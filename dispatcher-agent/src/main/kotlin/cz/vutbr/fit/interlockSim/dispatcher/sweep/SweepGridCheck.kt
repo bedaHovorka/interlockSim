@@ -25,7 +25,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
  * - a cell sets `trafficSeed` on an example outside [TRAFFIC_SEED_EXAMPLES];
  * - a [SweepGrid.campaign] grid has a profile cell that overrides a profile-owned value; the one sanctioned override
  *   is the prompt variant on the default profile (R47);
- * - two different cells share one run id after sanitising.
+ * - two different cells share one run id after sanitising;
+ * - an axis lists one value twice (identical cells with the same run ids).
+ *
+ * A rule-based or dispatcher-free cell ignores `llmSeed` and `profile` ([SweepAxes.cells]), so neither is refused
+ * there.
  */
 object SweepGridCheck {
 	/** The prompt-variant key of [cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile.overrides]. */
@@ -38,6 +42,7 @@ object SweepGridCheck {
 		grid: SweepGrid,
 		profiles: DispatcherModelProfiles
 	) {
+		repeatedAxisValue(grid.axes)?.let { throw SweepGridException(it) }
 		val cells = grid.axes.cells()
 		cells.firstNotNullOfOrNull { refusal(it, grid.campaign, profiles) }?.let { throw SweepGridException(it) }
 		collision(cells)?.let { throw SweepGridException(it) }
@@ -89,6 +94,31 @@ object SweepGridCheck {
 				"a campaign runs its profiles unchanged"
 		}
 	}
+
+	/** The refusal of the first axis that lists one value twice, which would give identical cells and run ids. */
+	private fun repeatedAxisValue(axes: SweepAxes): String? =
+		listOf(
+			"example" to axes.example,
+			"model" to axes.model,
+			"temperature" to axes.temperature,
+			"tickPeriodMs" to axes.tickPeriodMs,
+			"historyN" to axes.historyN,
+			"maxActionsPerTick" to axes.maxActionsPerTick,
+			"inferenceTimeoutSeconds" to axes.inferenceTimeoutSeconds,
+			"promptVariant" to axes.promptVariant,
+			"profile" to axes.profile,
+			"llmSeed" to axes.llmSeed,
+			"trafficSeed" to axes.trafficSeed
+		).firstNotNullOfOrNull { (name, values) ->
+			values
+				.groupingBy { it }
+				.eachCount()
+				.entries
+				.firstOrNull { it.value > 1 }
+				?.let { (value, _) ->
+					"The axis $name repeats the value $value; a repeated value gives identical cells with the same run ids"
+				}
+		}
 
 	private fun collision(cells: List<SweepCell>): String? =
 		cells
