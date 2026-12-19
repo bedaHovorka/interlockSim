@@ -80,6 +80,35 @@ object ScriptedAcceptance {
 			}
 	}
 
+	/**
+	 * A JSON-plan model whose plan the production parser refuses: three `no_op` actions, each with `reason: {}` (an
+	 * object where the schema asks for a string). Stringified, the reason would read as the text `"{}"`.
+	 */
+	class ObjectReasonPlanModel : AttemptModel {
+		override val infraFailure: String? = null
+
+		override fun chat(turn: ChatTurn): String {
+			val plan =
+				buildJsonObject {
+					put("reason", "scripted")
+					put(
+						"actions",
+						buildJsonArray {
+							repeat(PLAN_ACTIONS) {
+								add(
+									buildJsonObject {
+										put("action", "no_op")
+										putJsonObject("reason") {}
+									}
+								)
+							}
+						}
+					)
+				}
+			return reply(content = plan.toString())
+		}
+	}
+
 	/** A model whose every attempt fails in the transport before any output (an infrastructure failure, R50). */
 	class TransportFailingModel : AttemptModel {
 		val attempts = AtomicInteger()

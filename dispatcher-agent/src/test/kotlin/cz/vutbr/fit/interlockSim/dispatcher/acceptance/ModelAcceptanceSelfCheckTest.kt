@@ -170,6 +170,24 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `a JSON plan of three no_op actions with an object reason fails L1 and L3 - the production parser refuses it`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.JSON_PLAN),
+				items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.ALL, CellScope.NONE, CellScope.NONE)
+			).copy(baseToolMode = ToolMode.JSON_PLAN)
+
+		val result = harness(run, { ScriptedAcceptance.ObjectReasonPlanModel() }).runAll().single()
+
+		val v = verdicts(result)
+		assertThat(v.getValue("L1"), name = "L1").isEqualTo(setOf(Verdict.FAIL))
+		assertThat(v.getValue("L3"), name = "L3").isEqualTo(setOf(Verdict.FAIL))
+		val outcomes = TrialLedger(out.resolve(PROFILE)).outcomes()
+		assertThat(outcomes.map { it.answerParsed }.toSet(), name = "answer parsed").isEqualTo(setOf(false))
+		assertThat(outcomes.flatMap { it.calls }, name = "calls of an unparseable answer").isEmpty()
+	}
+
+	@Test
 	fun `a model that fails in the transport is rerun twice and its sets are void`() {
 		val failing = ScriptedAcceptance.TransportFailingModel()
 		val run =

@@ -10,16 +10,23 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageRenderer
+import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanAgentService
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanAnswer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanSchema
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
+import cz.vutbr.fit.interlockSim.ports.RouteTable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -33,30 +40,41 @@ object JsonPlanReplies {
 	val EMPTY_PLAN_REPLY: String = reply(emptyList())
 
 	/**
-	 * The actions of the plan in the reply body [replyBody] (tool name and argument values as text), or `null` when the
-	 * answer is no plan object with an `actions` list of action objects that name a tool.
+	 * The actions of the plan in the reply body [replyBody], each its tool name and its raw argument object (the action
+	 * object without [JsonPlanSchema.ACTION_KEY]), or `null` when the production parser refuses the answer
+	 * ([JsonPlanAnswer.parse] against the V2 tools, as [JsonPlanDispatchAgent] parses it): an answer that does not act
+	 * in production is no plan here either, so no stringified argument can make it pass.
 	 */
-	fun actionsOf(replyBody: String): List<Pair<String, Map<String, String>>>? =
+	fun actionsOf(replyBody: String): List<Pair<String, JsonObject>>? {
+		val content = contentOf(replyBody) ?: return null
+		try {
+			JsonPlanAnswer.parse(content, V2_TOOLS)
+		} catch (_: SerializationException) {
+			return null
+		}
+		val plan = Json.parseToJsonElement(content).jsonObject
+		return plan.getValue(JsonPlanSchema.ACTIONS_KEY).jsonArray.map { element ->
+			val action = element.jsonObject
+			action.getValue(JsonPlanSchema.ACTION_KEY).jsonPrimitive.content to
+				JsonObject(action.filterKeys { it != JsonPlanSchema.ACTION_KEY })
+		}
+	}
+
+	/** The `message.content` text of the reply body [replyBody], or `null` when it has none. */
+	private fun contentOf(replyBody: String): String? =
 		runCatching {
-			val content =
-				Json
-					.parseToJsonElement(replyBody)
-					.jsonObject
-					.getValue("message")
-					.jsonObject
-					.getValue("content")
-					.jsonPrimitive
-					.content
-			val plan = Json.parseToJsonElement(content) as JsonObject
-			(plan.getValue(JsonPlanSchema.ACTIONS_KEY) as JsonArray).map { element ->
-				val action = element as JsonObject
-				val tool = (action.getValue(JsonPlanSchema.ACTION_KEY) as JsonPrimitive).content
-				tool to
-					action
-						.filterKeys { it != JsonPlanSchema.ACTION_KEY }
-						.mapValues { (_, v) -> (v as? JsonPrimitive)?.contentOrNull ?: v.toString() }
-			}
+			Json
+				.parseToJsonElement(replyBody)
+				.jsonObject["message"]
+				?.jsonObject
+				?.get("content")
+				?.jsonPrimitive
+				?.contentOrNull
 		}.getOrNull()
+
+	/** The V2 tools the JSON-plan agent parses an answer against (the production surface, as `KoogAgentFactory` builds it). */
+	private val V2_TOOLS: List<DomainTool> =
+		ToolGroupRegistry().assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder())
 
 	/** An Ollama reply body whose content is the plan of [actions]. */
 	fun reply(actions: List<Pair<String, Map<String, String>>>): String {

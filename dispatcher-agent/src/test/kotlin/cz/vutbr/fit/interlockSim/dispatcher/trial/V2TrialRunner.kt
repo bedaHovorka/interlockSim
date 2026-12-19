@@ -14,6 +14,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
@@ -155,16 +157,13 @@ class V2TrialRunner(
 				result = judged.result?.let(names::canonical)
 			)
 		}
+		val judge = { tool: String, json: JsonObject, result: String? ->
+			canonical(TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result))
+		}
 		val (calls, parsed) =
 			if (jsonPlan) {
-				val judge = { tool: String, args: Map<String, String>, result: String? ->
-					canonical(TrialJudge.judge(tool, args, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result))
-				}
 				jsonPlanCalls(outcome, entry, judgeTick, injectDenial, judge)
 			} else {
-				val judge = { tool: String, json: JsonObject, result: String? ->
-					canonical(TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result))
-				}
 				toolCalls(atJudge, judge) to null
 			}
 		return TrialRecord(
@@ -197,13 +196,17 @@ class V2TrialRunner(
 			}
 		}
 
-	/** The JSON-plan answer of the judged cycle as calls; with an injected denial, the injected call leads. */
+	/**
+	 * The JSON-plan answer of the judged cycle as calls, each judged with its raw JSON arguments (the typed check of
+	 * [TrialJudge.judge]); an answer the production parser refuses ([JsonPlanReplies.actionsOf]) is no plan and makes no
+	 * call. With an injected denial, the injected call leads.
+	 */
 	private fun jsonPlanCalls(
 		outcome: RunOutcome,
 		entry: CorpusEntry,
 		judgeTick: Long,
 		injected: Boolean,
-		judge: (String, Map<String, String>, String?) -> TrialJudge.Judged
+		judge: (String, JsonObject, String?) -> TrialJudge.Judged
 	): Pair<List<TrialJudge.Judged>, Boolean> {
 		val answer = outcome.run.exchanges.firstOrNull { it.turn.tick == judgeTick }
 		val actions = answer?.let { JsonPlanReplies.actionsOf(it.replyBody) }
@@ -214,8 +217,11 @@ class V2TrialRunner(
 		if (first == null) return modelCalls to (actions != null)
 		val (tool, args) = first
 		val result = answer?.turn?.lastContent?.let(JsonPlanReplies::firstResultLine)
-		val injectedCall =
-			TrialJudge.Judged(tool, args.mapValues { (_, v) -> outcome.names.canonical(v) }, true, true, null, false, result)
+		val strings =
+			args.mapValues { (_, v) ->
+				outcome.names.canonical((v as? JsonPrimitive)?.contentOrNull ?: v.toString())
+			}
+		val injectedCall = TrialJudge.Judged(tool, strings, true, true, null, false, result)
 		return listOf(injectedCall) + modelCalls to (actions != null)
 	}
 
