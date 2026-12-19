@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
+import cz.vutbr.fit.interlockSim.dispatcher.PacingFigures
 
 /**
  * Lifecycle recorder for a single dispatcher run.
@@ -126,6 +127,15 @@ interface DispatcherRunRecorder {
 		refusedAtTranslation: Set<Long> = emptySet()
 	) {
 		// No stream by default: a recorder without the field keeps every schema-22 key null.
+	}
+
+	/**
+	 * Records the source of the run's pacing figures (Issue #1618): the LLM arm's R10 pacing controller. The snapshot
+	 * reads [figures] each time it is built and carries `pacingRateDistribution` and `secondsAtMinimumSpeed`; without
+	 * a call both stay `null`. Call it before [finish]. The default records nothing.
+	 */
+	fun recordPacing(figures: () -> PacingFigures) {
+		// No pacing by default: a recorder without the field keeps both schema-49 keys null.
 	}
 
 	/**

@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
@@ -98,9 +99,10 @@ class SilentLlmRunCiTwinTest : KoinTestBase() {
 				END_TIME.toInt().toString()
 			).tracked()
 		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
-		// Test speed only: the pacing controller stays the same instance, only faster on the wall clock.
-		(checkNotNull(context.scope.publishedOrNull<SimulationController>()) as ThrottlingSimulationController)
-			.speedMultiplier = ThrottlingSimulationController.MAX_SPEED
+		// Test speed only: the pacing controller stays the same instance, only faster on the wall clock. Its throttle
+		// (the user's speed of a headless run, Issue #1618) is raised; the instant silent cycles pace nothing below it.
+		val pacing = checkNotNull(context.scope.publishedOrNull<SimulationController>()) as PacingSimulationController
+		(pacing.delegate as ThrottlingSimulationController).speedMultiplier = ThrottlingSimulationController.MAX_SPEED
 		val loop = context.mainProcess as ShuntingLoop
 
 		get<Main>().runExampleContext(context, END_TIME, ExampleNames.SHUNTING_LOOP_AI)

@@ -301,7 +301,8 @@ These cases are counted on their own:
   - for emergency commands, the D−N distribution, the R9 latency-breach count (D−N > 1) and the defect count
     D − P > 1 (keys decided in #1476);
   - the pacing controller's rate distribution and the time it spends at its minimum speed (QA 6; key decided in
-    #1476).
+    #1476; built by #1618 as `pacingRateDistribution` and `secondsAtMinimumSpeed`, the latter in simulated seconds,
+    schema 49).
 
   Together these meet requirement 4. The key spellings beyond #1463's are decided in #1476.
 
@@ -370,6 +371,13 @@ schema number are decided in #1476.
 - It clamps the rate to a range from a minimum above zero to a maximum.
 - It never waits for a command or a snapshot.
 - The rate is applied in `SimulationController.throttle` on the simulation thread.
+- Built in #1618 (SP6.4): `DispatcherPacing` computes the rate (clamp((K − 0.5) × Δ / p95, minimum, user speed),
+  recomputed at most once per control step), `CycleLatencyWindow` publishes the p95 of the last 20 model-call
+  cycles (`TRANSPORT` and breaker-open cycles left out, a deadline miss counted at the deadline, the profile's
+  expected p95 filling the empty slots), and `PacingSimulationController` applies the smaller of the user's speed and
+  the paced rate through the run's own throttle (`RateThrottle`, one throttle only). Before any p95 is published
+  nothing is paced below the user's speed. The minimum is the profile value `minimumPacedSpeed` (provisional 0.1x).
+  The `AgentLoopDriver` applies no rate any more; only the LLM arm paces.
 
 **Engine rule (c).** The pacing controller must keep `Simulation.run` under `runBlocking` or a single-thread
 dispatcher.

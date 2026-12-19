@@ -118,7 +118,8 @@ one recorded profile per model in
 expected Modelfile hash and `num_predict`, `think`, `num_ctx`, temperature, tool
 mode, prompt variant, inference timeout, `maxAgentIterations`,
 `maxActionsPerTick`, the breaker, the expected p95 latency, the idle bound and
-the warning lead time of #1249 (both simulated seconds). Precedence:
+the warning lead time of #1249 (both simulated seconds), and the minimum speed of
+the R10 pacing controller (`minimumPacedSpeed`, #1618; provisional 0.1x). Precedence:
 `-D` > profile > code. The `model` tag (`-D`, else the file above) picks the
 profile, resolved synchronously at wiring with no Ollama call; a tag with no
 shipped profile does not start an LLM run unless

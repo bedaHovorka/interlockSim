@@ -151,7 +151,7 @@ object RunRecordJsonWriter {
 		)
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 48
+	const val SCHEMA_VERSION: Int = 49
 
 	/**
 	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
@@ -470,6 +470,8 @@ object RunRecordJsonWriter {
 			putTraffic(run.traffic)
 			// Schema 44 (Issue #1586): a run without a dispatcher thread has no join to time out.
 			putAbsent("dispatcherJoinTimeoutSeconds")
+			// Schema 49 (Issue #1618): a run without an LLM dispatcher is never paced.
+			putAbsent("pacingRateDistribution", "secondsAtMinimumSpeed")
 		}
 	}
 
@@ -544,7 +546,7 @@ object RunRecordJsonWriter {
 			putJsonObject("countedAutomatics") { put(WATCHDOG_STOP_ROW, 1L) }
 			putAbsent("silentCyclesByCause", "processFailure")
 			putTraffic(run.traffic)
-			putAbsent("dispatcherJoinTimeoutSeconds")
+			putAbsent("dispatcherJoinTimeoutSeconds", "pacingRateDistribution", "secondsAtMinimumSpeed")
 		}
 	}
 

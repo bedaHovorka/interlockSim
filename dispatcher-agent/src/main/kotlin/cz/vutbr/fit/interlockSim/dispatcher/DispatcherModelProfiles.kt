@@ -127,6 +127,7 @@ class DispatcherModelProfiles private constructor(
 		private const val KEY_P95 = "expectedP95CycleLatencySeconds"
 		private const val KEY_IDLE_BOUND = "idleBoundSimSeconds"
 		private const val KEY_WARNING_LEAD_TIME = "warningLeadTimeSimSeconds"
+		private const val KEY_MINIMUM_PACED_SPEED = "minimumPacedSpeed"
 		private const val KEY_PROVISIONAL = "provisional"
 		private const val KEY_TOKEN_FACTOR = "promptTokenFactor"
 		private const val KEY_TOKEN_FACTOR_SOURCE = "promptTokenFactorSource"
@@ -152,6 +153,7 @@ class DispatcherModelProfiles private constructor(
 				KEY_P95,
 				KEY_IDLE_BOUND,
 				KEY_WARNING_LEAD_TIME,
+				KEY_MINIMUM_PACED_SPEED,
 				KEY_PROVISIONAL,
 				KEY_TOKEN_FACTOR,
 				KEY_TOKEN_FACTOR_SOURCE,
@@ -261,6 +263,9 @@ class DispatcherModelProfiles private constructor(
 					idleBoundSimSeconds =
 						parsed(KEY_IDLE_BOUND, String::toDoubleOrNull) ?: DispatcherRunConfig.DEFAULT_IDLE_BOUND_SIM_SECONDS,
 					warningLeadTimeSimSeconds = lead,
+					minimumPacedSpeed =
+						parsed(KEY_MINIMUM_PACED_SPEED, String::toDoubleOrNull)
+							?: DispatcherModelProfile.DEFAULT_MINIMUM_PACED_SPEED,
 					provisional = parsed(KEY_PROVISIONAL, String::toBooleanStrictOrNull) ?: false,
 					promptTokenFactor =
 						parsed(KEY_TOKEN_FACTOR, String::toDoubleOrNull) ?: DispatcherModelProfile.DEFAULT_PROMPT_TOKEN_FACTOR,

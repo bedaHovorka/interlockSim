@@ -305,6 +305,13 @@ import kotlinx.serialization.Serializable
  * @property timetableLevel The `PrahaPeakTimetable.Level` name of a timetable run (`PEAK`, `LEVEL_16`); `null` alike.
  * @property disturbanceRange The `DisturbanceRange` name of a timetable run (`NONE`, `NORMAL`, `LATE_AND_BUNCHED`);
  *   `null` alike. `NONE` is a timetable setting, so generator traffic is `null`, not `NONE`.
+ * @property pacingRateDistribution The R10 pacing controller's applied rate (Issue #1618): recomputes (at most one
+ *   per control step) per effective rate, keyed by the rate with two decimals (ascending; rates that round to one key
+ *   are summed), in the form of [drainLagDnDistribution]. A
+ *   wall-time-driven figure, left out of `ReplayOutcome`. `null` for a run without pacing (every arm but the LLM arm)
+ *   and in files before schema 49.
+ * @property secondsAtMinimumSpeed The time the applied rate was the paced minimum speed, in **simulated** seconds
+ *   (machine-independent, comparable with the horizon). `null` exactly when [pacingRateDistribution] is.
  * @property ollamaReplyStats `eval_count` and the character lengths of `thinking` and `content` of the run's
  *   Ollama `/api/chat` replies, as a distribution per run and as sums per silent-cycle cause ([OllamaReplyStats],
  *   Issue #1635). `null` for a run with no LLM arm, a synthetic `TIMEOUT_ABORT` / `CRASH` snapshot, and files
@@ -423,7 +430,9 @@ data class DispatcherRunSnapshot(
 	val toolNames: List<String>? = null,
 	val maxLlmRenewalsInOneCycle: Long? = null,
 	val actionLimitCyclesWithRenewal: Long? = null,
-	val promptPartCuts: Map<String, Long>? = null
+	val promptPartCuts: Map<String, Long>? = null,
+	val pacingRateDistribution: Map<String, Long>? = null,
+	val secondsAtMinimumSpeed: Double? = null
 ) {
 	companion object {
 		/**
@@ -659,9 +668,14 @@ data class DispatcherRunSnapshot(
 		 *   `YOUR_ROUTES`. Every version 1-47 file still decodes (the map simply lacks the key); a replay refuses a
 		 *   version 47 recording (`ReplayHeader`, schema mismatch).
 		 *
+		 * - Version 49 (Issue #1618), the R10 pacing controller: added [pacingRateDistribution] and
+		 *   [secondsAtMinimumSpeed], `null` for a run without pacing, and [modelProfile] gained the profile's
+		 *   `minimumPacedSpeed`. Nullable fields with defaults, so every version 1-48 file still decodes; a replay
+		 *   refuses a version 48 recording (`ReplayHeader`, schema mismatch).
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 48
+		const val CURRENT_SCHEMA_VERSION: Int = 49
 
 		/**
 		 * Schema version that introduced the prompt-token figures of [ollamaReplyStats] and [promptPartCuts]
@@ -674,6 +688,12 @@ data class DispatcherRunSnapshot(
 		 * [SCHEMA_VERSION_INTRODUCING_PROMPT_BUDGET].
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES: Int = 48
+
+		/**
+		 * Schema version that introduced [pacingRateDistribution] and [secondsAtMinimumSpeed] (Issue #1618). Pinned,
+		 * in the style of [SCHEMA_VERSION_INTRODUCING_YOUR_ROUTES].
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_PACING: Int = 49
 
 		/**
 		 * Schema version that introduced [maxLlmRenewalsInOneCycle] and [actionLimitCyclesWithRenewal] (Issue #1639).

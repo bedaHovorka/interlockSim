@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamFigures
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.dispatcher.PacingFigures
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
@@ -261,6 +262,9 @@ class DefaultDispatcherRunRecorder(
 	// Issue #1482: the routed path's command stream and the cycles it left undrained, recorded once at run end; Issue
 	// #1572: with the cycles that had a decision refused at translation.
 	private val recordedCommandStream = AtomicReference<RecordedStream?>(null)
+
+	/** The pacing figures' source of the LLM arm (Issue #1618), or `null` for a run without pacing. */
+	private val pacingFigures = AtomicReference<(() -> PacingFigures)?>(null)
 
 	private data class RecordedStream(
 		val recording: CommandStreamRecording,
@@ -688,8 +692,20 @@ class DefaultDispatcherRunRecorder(
 			commandSource = commandSource.get() ?: CommandSource.forArm(arm, params.model),
 			countedAutomatics = counted,
 			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause)
-		).withDenialFigures().withCommandStream().withToolSurface().withRenewalCycles().withOllamaReplyStats()
+		).withDenialFigures()
+			.withStreamAndArmFigures()
 	}
+
+	/**
+	 * [this] with the command stream and the figures of the LLM arm: tool surface, renewal cycles, reply stats and
+	 * pacing (Issue #1618).
+	 */
+	private fun DispatcherRunSnapshot.withStreamAndArmFigures(): DispatcherRunSnapshot =
+		withCommandStream()
+			.withToolSurface()
+			.withRenewalCycles()
+			.withOllamaReplyStats()
+			.withPacing()
 
 	/**
 	 * [this] with the Ollama reply stats and the prompt-part cuts: present for an LLM arm (a measured zero when no
@@ -734,6 +750,19 @@ class DefaultDispatcherRunRecorder(
 		}
 		val surface = parsed?.toolSurface ?: ToolSurface.DEFAULT
 		return copy(toolSurface = surface.name, toolNames = surface.toolNames)
+	}
+
+	/** [this] with the pacing figures of the LLM arm (Issue #1618); unchanged (both keys `null`) without pacing. */
+	private fun DispatcherRunSnapshot.withPacing(): DispatcherRunSnapshot {
+		val figures = pacingFigures.get()?.invoke() ?: return this
+		return copy(
+			pacingRateDistribution = figures.pacingRateDistribution,
+			secondsAtMinimumSpeed = figures.secondsAtMinimumSpeed
+		)
+	}
+
+	override fun recordPacing(figures: () -> PacingFigures) {
+		pacingFigures.set(figures)
 	}
 
 	/**

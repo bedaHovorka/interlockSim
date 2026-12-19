@@ -71,8 +71,7 @@ class PausedClockSimTimeInvarianceTest : IntegrationKoinTestBase() {
 			Thread.sleep(WINDOW_MILLIS)
 			val runningAdvance = controller.observedSimTime - runningBefore
 
-			harness.runner.isPaused = true
-			awaitPark(harness)
+			pauseAndAwaitPark(harness)
 
 			// Measurement: over an identical window with the clock paused, it must not move at all.
 			val pausedBefore = controller.observedSimTime
@@ -97,8 +96,7 @@ class PausedClockSimTimeInvarianceTest : IntegrationKoinTestBase() {
 
 			repeat(PAUSE_CYCLES) {
 				val simTimeAtRequest = controller.observedSimTime
-				harness.runner.isPaused = true
-				awaitPark(harness)
+				pauseAndAwaitPark(harness)
 				latencies += (controller.simTimeAtPark ?: error("simulation thread never parked")) - simTimeAtRequest
 				harness.runner.isPaused = false
 				// Let the run make progress so the next pause lands at a different point in the cycle.
@@ -114,12 +112,19 @@ class PausedClockSimTimeInvarianceTest : IntegrationKoinTestBase() {
 		}
 	}
 
-	/** Blocks until the simulation thread records a park, clearing the previous record first. */
-	private fun awaitPark(
+	/**
+	 * Pauses the run and blocks until the simulation thread records the park.
+	 *
+	 * The previous park record is cleared *before* the pause is requested (Issue #1618 review): a pause that lands in
+	 * a paced gap cuts the gap at once, so the thread can reach `awaitIfPaused` and record the park before this
+	 * thread runs on. Clearing after the request would erase that park, and the held thread never records another.
+	 */
+	private fun pauseAndAwaitPark(
 		harness: PausedClockSpikeHarness,
 		timeoutMillis: Long = PARK_WAIT_MILLIS
 	) {
 		harness.controller.clearParkRecord()
+		harness.runner.isPaused = true
 		harness.awaitParked(timeoutMillis)
 	}
 

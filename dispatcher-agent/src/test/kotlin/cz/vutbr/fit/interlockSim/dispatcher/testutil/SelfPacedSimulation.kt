@@ -9,8 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
-import assertk.assertThat
-import assertk.assertions.isLessThanOrEqualTo
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
@@ -112,12 +110,11 @@ class SleepingPacingRecorder(
 
 /**
  * A [SimulationController] that starts at [initialSpeedMultiplier] and drops to
- * [droppedSpeedMultiplier] as soon as the first PACE step has throttled — the operator's
- * down-shift landing between the first pace and the later ones — calling [onSpeedDropped] at
- * that instant so the test's sim clock drops with it (the sim thread paces itself on the same
- * shared controller). Records every [throttle] argument without sleeping, so the pinned
- * per-cycle bound is what fails first on the pre-fix code instead of the run stalling inside
- * the minutes-long sleep the defect is about.
+ * [droppedSpeedMultiplier] as soon as the first PACE step has run ([awaitIfPaused]; the driver
+ * throttles nothing since Issue #1618) — the operator's down-shift landing between the first pace
+ * and the later ones — calling [onSpeedDropped] at that instant so the test's sim clock drops with
+ * it (the sim thread paces itself on the same shared controller). Records every [throttle]
+ * argument without sleeping.
  *
  * The speed profile is carried by a real [ThrottlingSimulationController], of which the recorder
  * holds one at [initialSpeedMultiplier] and swaps in a fresh one at [droppedSpeedMultiplier] when
@@ -137,18 +134,19 @@ class SpeedDroppingPacingRecorder(
 	/** Every [throttle] argument, in call order. */
 	val throttleDeltas: MutableList<Double> = mutableListOf()
 
-	/** Whether the drop has landed (the first [throttle] call has happened). */
+	/** Whether the drop has landed (the first PACE step has run). */
 	var speedDropped = false
 		private set
 
-	override suspend fun awaitIfPaused() = Unit
-
-	override fun throttle(simDeltaSeconds: Double) {
+	override suspend fun awaitIfPaused() {
 		if (!speedDropped) {
 			speedDropped = true
 			onSpeedDropped()
 			pacing = ThrottlingSimulationController(droppedSpeedMultiplier)
 		}
+	}
+
+	override fun throttle(simDeltaSeconds: Double) {
 		throttleDeltas += simDeltaSeconds
 	}
 
@@ -187,25 +185,4 @@ fun runProcessedCycles(
 			if (driver.runCycle()) processed++
 		}
 	}
-}
-
-/**
- * The Issue #1340 throttle-argument pin kit: every throttle argument after [firstCycleIndex] stays
- * within [bound], and their sum stays within [bound] per asserted cycle — sim-time bounds no
- * machine load can move, so a broken pacing cannot hide behind wall-clock jitter (the ruling in
- * [cz.vutbr.fit.interlockSim.dispatcher.planner.OllamaTimeoutAbortTest]: counts, never wall clock).
- */
-fun assertThrottleArgsWithinBound(
-	throttleDeltas: List<Double>,
-	bound: Double,
-	firstCycleIndex: Int
-) {
-	val afterFirst = throttleDeltas.drop(firstCycleIndex)
-	afterFirst.forEachIndexed { i, delta ->
-		assertThat(delta, "throttle argument of cycle ${i + firstCycleIndex + 1}").isLessThanOrEqualTo(bound)
-	}
-	assertThat(
-		afterFirst.sum(),
-		"throttle arguments of cycles ${firstCycleIndex + 1}..${throttleDeltas.size}, summed"
-	).isLessThanOrEqualTo((throttleDeltas.size - firstCycleIndex) * bound)
 }

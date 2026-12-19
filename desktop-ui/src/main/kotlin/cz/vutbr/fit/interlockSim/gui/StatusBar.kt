@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.PROGRAM_NAME
 import cz.vutbr.fit.interlockSim.context.ContextChangeListener
+import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.exceptions.requireValidState
 import cz.vutbr.fit.interlockSim.gui.GuiConstants.WARNING_BADGE_COLOR
 import cz.vutbr.fit.interlockSim.gui.StatusBarColors.PAUSED_BADGE_COLOR
@@ -40,8 +41,10 @@ import kotlin.math.abs
  * - [starvedLabel] (EAST, third): shows "⚠ RAILWAY STARVED" in red when the run that just ended
  *   achieved nothing on the railway; hidden otherwise. Written only from EDT via
  *   [setStarvedIndicator].
- * - [speedLabel] (EAST, rightmost): shows the current simulation speed multiplier when it
+ * - [speedLabel] (EAST, fourth): shows the current simulation speed multiplier when it
  *   differs from 1.0x; hidden at default speed. Written only from EDT via [updateSpeedIndicator].
+ * - [pacingLabel] (EAST, rightmost, beside the speed): the rate the dispatcher paces an LLM run at while it is below
+ *   the user's speed (Issue #1618); hidden otherwise. Written only from EDT via [updatePacingIndicator].
  *
  * Separating the labels avoids the conflict where simulation-thread property-change callbacks
  * (via [ContextChangeListener]) would otherwise overwrite the speed/pause indicator text.
@@ -54,6 +57,7 @@ class StatusBar :
 	private val warningLabel = JLabel().apply { isVisible = false }
 	private val starvedLabel = JLabel().apply { isVisible = false }
 	private val speedLabel = JLabel().apply { isVisible = false }
+	private val pacingLabel = JLabel().apply { isVisible = false }
 
 	private val mouseListener =
 		object : MouseMotionListener {
@@ -86,6 +90,7 @@ class StatusBar :
 		eastPanel.add(warningLabel)
 		eastPanel.add(starvedLabel)
 		eastPanel.add(speedLabel)
+		eastPanel.add(pacingLabel)
 		add(eastPanel, BorderLayout.EAST)
 		preferredSize = Dimension(100, 25)
 		text = "Welcome to " + PROGRAM_NAME
@@ -169,6 +174,43 @@ class StatusBar :
 			speedLabel.isVisible = false
 		}
 	}
+
+	/**
+	 * Shows the R10 pacing of an LLM run (Issue #1618) beside the user's speed: "paced 0.4x by dispatcher", or "paced at
+	 * minimum 0.1x by dispatcher" at the minimum, with a tooltip naming the p95 cycle latency it follows. Hidden when
+	 * [pacing] is `null` (no LLM run, or the run ended), when no latency was published yet, and when the paced rate is
+	 * not below the user's speed. Never touches the user's speed or its indicator. EDT only.
+	 */
+	fun updatePacingIndicator(pacing: PacingSimulationController?) {
+		val paced = pacing?.pacing?.pacedRate
+		if (pacing == null || paced == null || paced >= pacing.currentSpeedMultiplier() - SPEED_EPSILON) {
+			pacingLabel.text = ""
+			pacingLabel.toolTipText = null
+			pacingLabel.isVisible = false
+			return
+		}
+		val minimum = pacing.pacing.minimumSpeed
+		pacingLabel.text =
+			if (paced <= minimum + SPEED_EPSILON) {
+				"paced at minimum ${rateText(minimum)}x by dispatcher"
+			} else {
+				"paced ${rateText(paced)}x by dispatcher"
+			}
+		pacingLabel.toolTipText =
+			pacing.pacing.followedP95Seconds?.let {
+				"Follows the dispatcher's p95 cycle latency of ${String.format(Locale.ROOT, "%.1f", it)} s"
+			}
+		pacingLabel.isVisible = true
+	}
+
+	/** Returns `true` when the pacing indicator label is currently visible (Issue #1618). */
+	internal fun isPacingIndicatorVisible(): Boolean = pacingLabel.isVisible
+
+	/** Returns the pacing indicator text, or an empty string when hidden (Issue #1618). */
+	internal fun pacingIndicatorText(): String = pacingLabel.text ?: ""
+
+	/** Returns the pacing indicator tooltip, or an empty string (Issue #1618). */
+	internal fun pacingIndicatorToolTip(): String = pacingLabel.toolTipText ?: ""
 
 	/** Returns `true` when the speed indicator label is currently visible. */
 	internal fun isSpeedIndicatorVisible(): Boolean = speedLabel.isVisible
@@ -281,6 +323,9 @@ class StatusBar :
 	internal fun starvedIndicatorText(): String = starvedLabel.text ?: ""
 
 	companion object {
+		/** A rate with at most two decimals and no trailing zeros: 0.4, 0.12, 2 (Issue #1618). */
+		private fun rateText(rate: Double): String = String.format(Locale.ROOT, "%.2f", rate).trimEnd('0').trimEnd('.')
+
 		/** Text of the starved-run badge (Issue #930). */
 		internal const val STARVED_BADGE_TEXT = "⚠ RAILWAY STARVED"
 
