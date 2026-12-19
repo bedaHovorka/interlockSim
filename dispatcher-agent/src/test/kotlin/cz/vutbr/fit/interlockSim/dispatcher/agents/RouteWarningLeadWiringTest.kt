@@ -12,7 +12,6 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
@@ -78,7 +77,6 @@ class RouteWarningLeadWiringTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig(ollamaEndpoint = "http://127.0.0.1:1"),
 					agentService = agentService,
 					perceptionPort = mockk<NetworkPerceptionPort> { every { snapshot() } returns SimulationSnapshot.EMPTY },
-					commandQueue = ActuatorCommandQueue(),
 					dispatchLoopSensorPort =
 						mockk<DispatchLoopSensorPort> { every { getQueuedTrains() } returns emptyList() },
 					sinkHolder = SinkHolder(maxActionsPerTick = profile.maxActionsPerTick),

@@ -80,11 +80,11 @@ class AppliedOutcomeChannelSp2c17Test {
 
 	/**
 	 * Creates a fully-wired [DispatchDecisionApplier] with the test [correlationMap]
-	 * and [outcomeSink] connected, paired with a [ActuatorCommandQueue] that is also
+	 * and [outcomeSink] connected, paired with a [DirectDecisionHandOff] that is also
 	 * wired to [correlationMap].
 	 */
-	private fun makeWiredApplier(): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+	private fun makeWiredApplier(): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff(correlationMap)
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -206,7 +206,7 @@ class AppliedOutcomeChannelSp2c17Test {
 		@DisplayName("approve_train outcome renders as ADMITTED")
 		fun approveTrain_renderedAsAdmitted() {
 			val admittedTrains = mutableListOf<String>()
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -285,7 +285,7 @@ class AppliedOutcomeChannelSp2c17Test {
 
 			// Applier with a FRESH correlationMap that has NO registered decisions
 			val emptyCorrelationMap = CommandCorrelationMap()
-			val queue = ActuatorCommandQueue() // NOT wired to correlationMap, so nothing is registered
+			val queue = DirectDecisionHandOff() // NOT wired to correlationMap, so nothing is registered
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
@@ -750,7 +750,7 @@ class AppliedOutcomeChannelSp2c17Test {
 			} returns RouteRequestResult.Reserved("T-087", blocksCount = 1)
 
 			val manualState = DispatcherModeState(defaultMode = DispatcherMode.MANUAL)
-			val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+			val queue = DirectDecisionHandOff(correlationMap)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,

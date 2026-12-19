@@ -45,24 +45,18 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * ## Threading
  *
- * Not thread-safe. Intended to be called only from the single agent-driver thread that owns
- * the [DispatchTickLoop], matching the ownership model of [TerminalFallbackGuard].
+ * Not thread-safe. Intended to be called only from a single thread; its one owner was the agent-driver
+ * thread of the Goal 10 reference loop (`DispatchTickLoop`, a non-production reference implementation,
+ * Issue #990), which Issue #1620 removed.
  *
  * ## Wiring
  *
- * Pass an instance to [DispatchTickLoop] at construction time ([DispatchTickLoop] is a
- * non-production reference implementation — see its own KDoc, Issue #990):
- * ```kotlin
- * val store = DispatcherPreferenceStore()
- * val loop  = DispatchTickLoop(..., preferenceStore = store)
- * // At simulation end:
- * store.logFinalSummary()
- * ```
+ * Nothing constructs it any more: the reference loop took an instance at construction time and called
+ * [observe] after each tick and [logFinalSummary] at simulation end. Issue #1617 decides its fate.
  *
  * **Production wiring status:** this store has no production wiring at all. It is exercised
  * only by its own tests (`DispatcherPreferenceStoreTest`, `ActionAttributionTest`,
- * `Sp2c20ActionAttributionTest`) and by [DispatchTickLoop], which is itself a non-production
- * reference implementation (Issue #990) with no planned promotion — see that class's KDoc.
+ * `Sp2c20ActionAttributionTest`).
  * Production LLM runs go through `AgentLoopDriver` (wired in
  * `desktop-ui/.../ExampleRegistry.kt` `wireDispatcherAgent`), which neither constructs nor
  * reads this store.
@@ -119,8 +113,8 @@ class DispatcherPreferenceStore {
 	 * [ActionAuthor.SAFETY_NET] action, emits a one-time WARN with the literal token
 	 * `C7_VIOLATION` so the violation is unmissable in the log.
 	 *
-	 * Intended to be called from [DispatchTickLoop] after each completed tick (same position
-	 * as [TerminalFallbackGuard.observe]).
+	 * Intended to be called after each completed tick; the removed reference loop called it there
+	 * (Issue #1620), and only tests call it now.
 	 *
 	 * @param record The completed tick's action/verdict/outcome bundle.
 	 */

@@ -49,7 +49,7 @@ import java.util.concurrent.TimeUnit
  *   and the hold port: no table is built there.
  *
  * The examples are built, never run, so no model is needed. The private fields are read by reflection, as
- * `LlmExamplesLeaveActuatorCommandQueueTest` reads them.
+ * `LlmExamplesRouteThroughRoutingThreadTest` reads them.
  */
 class ArmRouteTableWiringTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull

@@ -70,10 +70,9 @@ EXCLUDED_FILES = {
     "ThreeTrainLoopRaceHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
     "ShuntingLoopHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
     "TrainFrontIdentityConcurrentReadHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
-    "DispatchTickLoopStabilityHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
+    "RoutedScriptedDeterminismHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
     "Issue1025CommittedTrainReleaseHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
     "Issue1025StaleTailReleaseHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
-    "RuleBasedDispatcherDeterminismHeavyTest.kt": "heavy-test: never runs in the gate, nothing to measure",
     "ShuntingLoopRegressionTest.kt": "owner decision D17: the 120 s timeout is the regression assertion itself",
 }
 

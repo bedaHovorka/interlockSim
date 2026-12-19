@@ -33,8 +33,9 @@ import java.util.concurrent.TimeUnit
  *
  * The sweeper is only useful if it actually runs each simulation tick. A class that exists, is
  * unit-tested, and is never constructed in production is precisely the failure mode PR #891 already
- * found twice on this code path — `ActionValidator` and `DispatchTickLoop` are both fully tested and
- * never built outside tests, and round 1's whole defect was a `ThrottlingSimulationController` that
+ * found twice on this code path — `ActionValidator` and `DispatchTickLoop` (removed by Issue #1620) were
+ * both fully tested and never built outside tests, and round 1's whole defect was a
+ * `ThrottlingSimulationController` that
  * was constructed but never reached the kernel.
  *
  * So this asserts both halves: the sweeper is reachable from the context scope (so the run can read

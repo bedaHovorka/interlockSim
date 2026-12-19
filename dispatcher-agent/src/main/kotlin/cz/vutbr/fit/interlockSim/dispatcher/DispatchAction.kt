@@ -12,7 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 /**
  * Sealed four-action vocabulary for dispatcher decisions that flow from an LLM agent (or any
  * non-rule-based decision-maker) through [ActionValidator] before reaching the
- * [ActuatorCommandQueue] (SP2c.3, Issue #826).
+ * decision hand-off ([DecisionPoster]; the `ActuatorCommandQueue` until Issue #1620) (SP2c.3, Issue #826).
  *
  * ## Purpose
  *
@@ -111,7 +111,8 @@ sealed interface DispatchAction {
  *
  * [ActionValidator] originally modeled every `RequestRoute` as targeting the train's declared
  * destination ([TrainView.destinationInOutName][cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView.destinationInOutName]).
- * That is correct for the LLM's `request_route` tool, but [RuleBasedEmissionStrategy] maps the
+ * That is correct for the LLM's `request_route` tool, but `RuleBasedEmissionStrategy` (removed by
+ * Issue #1620) mapped the
  * rule-based dispatcher's **hop-level** `DispatchDecision.ReservePath` (one block-boundary
  * separator at a time — see [cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher.checkInput]) onto
  * the same verb. Validating every hop's target against the *final* destination rejected nearly
@@ -120,7 +121,7 @@ sealed interface DispatchAction {
  *
  * A payload field (not a sub-payload / nested type) keeps the four-tool actuator surface (C1/C8)
  * and the `request_route` tool schema the model sees completely unchanged — only production code
- * that already knows it is emitting a hop (`RuleBasedEmissionStrategy`) sets [Section].
+ * that already knows it is emitting a hop sets [Section] (`RuleBasedEmissionStrategy` until Issue #1620).
  *
  * @since Issue #829 (SP2c.6 — Goal 10); Issue #848 (traffic-simulation-expert ruling)
  */

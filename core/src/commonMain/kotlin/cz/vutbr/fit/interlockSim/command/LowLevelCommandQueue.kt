@@ -51,8 +51,9 @@ data class LowLevelBatch(
  * commonMain purity gate on JVM and linuxX64 (ADR part 1 §1, atomicfu purity result), so the queue is
  * not expect/actual. The emergency queue of #1484 uses the same idiom.
  *
- * Nothing is wired into a run yet: until #1483 removes `ActuatorCommandQueue`, an arm drains exactly one
- * of the two queues (#1480 wires this one).
+ * Every arm drains its own queue of this type: the routed pipeline's (#1480) or the inline pipeline's (#1483).
+ * Issue #1620 removed the old cross-thread `ActuatorCommandQueue`, so this queue is the one commit point of a
+ * run (ADR part 1 §1).
  *
  * - **Published depth** (Issue #1624, ruling D5): [published] is one immutable [QueueDepth] (the waiting commands
  *   and O of the oldest waiting batch together), written through one atomic reference inside the lock after each

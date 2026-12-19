@@ -13,7 +13,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 
 /**
- * Where a dispatcher puts the decisions it makes (Issue #1481): the old cross-thread [ActuatorCommandQueue],
+ * Where a dispatcher puts the decisions it makes (Issue #1481): a rule-based arm's [DirectDecisionHandOff],
  * or the high-level hand-off of the LLM arm ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff]),
  * which collects one cycle's decisions and hands them to the routing thread as one batch.
  *

@@ -59,7 +59,7 @@ class ReservePathApplyFailureCodeTest {
 	)
 	fun reservePathRefusalIsAppliedThenFailedAndCounted() {
 		val correlationMap = CommandCorrelationMap()
-		val queue = ActuatorCommandQueue(correlationMap = correlationMap)
+		val queue = DirectDecisionHandOff(correlationMap)
 		val outcomes = mutableListOf<ActionOutcome>()
 		var decisionAppliedCount = 0
 		val recorder =

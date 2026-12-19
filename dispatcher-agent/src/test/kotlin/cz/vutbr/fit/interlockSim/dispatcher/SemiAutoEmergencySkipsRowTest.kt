@@ -60,7 +60,7 @@ class SemiAutoEmergencySkipsRowTest : DispatcherKoinTestBase() {
 		val commits = mutableListOf<CommandCommit>()
 		val applier =
 			DispatchDecisionApplier(
-				queue = ActuatorCommandQueue(),
+				queue = DirectDecisionHandOff(),
 				networkActuator = DefaultNetworkActuatorPort(env = context),
 				onApproveTrain = loop::approveQueuedTrain,
 				commandExecution = execution,

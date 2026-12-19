@@ -72,7 +72,7 @@ class AgentLoopDriverTickRecordingTest {
 			AgentLoopDriver(
 				perceptionPort = perceptionPort,
 				planner = koogAdapter,
-				commandQueue = ActuatorCommandQueue(),
+				commandQueue = DirectDecisionHandOff(),
 				controller = mockk<SimulationController>(relaxed = true),
 				plannerTickSource = koogAdapter,
 				onTickRecord = { recorded += it }
@@ -107,7 +107,7 @@ class AgentLoopDriverTickRecordingTest {
 			AgentLoopDriver(
 				perceptionPort = perceptionPort,
 				planner = koogAdapter,
-				commandQueue = ActuatorCommandQueue(correlationMap = correlationMap),
+				commandQueue = DirectDecisionHandOff(correlationMap),
 				controller = mockk<SimulationController>(relaxed = true),
 				plannerTickSource = koogAdapter,
 				onTickRecord = { }
@@ -137,7 +137,7 @@ class AgentLoopDriverTickRecordingTest {
 			AgentLoopDriver(
 				perceptionPort = perceptionPort,
 				planner = planner,
-				commandQueue = ActuatorCommandQueue(),
+				commandQueue = DirectDecisionHandOff(),
 				controller = mockk<SimulationController>(relaxed = true),
 				onTickRecord = { recorded += it }
 			)

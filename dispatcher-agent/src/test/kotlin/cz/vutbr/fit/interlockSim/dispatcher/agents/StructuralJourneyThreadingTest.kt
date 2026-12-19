@@ -19,8 +19,8 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetCandidate
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.RoutingServices
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
@@ -109,7 +109,7 @@ class StructuralJourneyThreadingTest : DispatcherKoinTestBase() {
 		ollamaConfig = OllamaExecutorConfig(ollamaEndpoint = "http://127.0.0.1:1"),
 		agentService = agentService,
 		perceptionPort = mockk<NetworkPerceptionPort> { every { snapshot() } returns SimulationSnapshot.EMPTY },
-		commandQueue = ActuatorCommandQueue(),
+		emissionPoster = DirectDecisionHandOff(),
 		dispatchLoopSensorPort = mockk<DispatchLoopSensorPort> { every { getQueuedTrains() } returns emptyList() },
 		sinkHolder = sinkHolder,
 		promptVariant = variant,

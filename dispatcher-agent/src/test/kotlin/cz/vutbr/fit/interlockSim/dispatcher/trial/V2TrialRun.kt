@@ -15,7 +15,6 @@ import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
@@ -23,6 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
@@ -204,7 +204,7 @@ class V2TrialRun(
 		val config =
 			OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/')).forProfile(profile)
 		executor = OllamaSimpleExecutor(config)
-		val oldQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
+		val oldQueue = DirectDecisionHandOff(CommandCorrelationMap())
 		val channel = AppliedOutcomeChannel()
 		val factory =
 			KoogAgentFactory(
@@ -212,7 +212,6 @@ class V2TrialRun(
 				ollamaConfig = config,
 				agentService = DefaultAgentService(executor, config),
 				perceptionPort = perception,
-				commandQueue = oldQueue,
 				dispatchLoopSensorPort = sensor,
 				sinkHolder = holder,
 				emissionPoster = pipeline.handOff,

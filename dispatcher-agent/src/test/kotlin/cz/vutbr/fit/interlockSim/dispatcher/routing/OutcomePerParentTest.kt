@@ -20,8 +20,8 @@ import assertk.assertions.single
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
@@ -62,7 +62,7 @@ class OutcomePerParentTest {
 		activeTrainCountProvider: (() -> Int)? = null,
 		maxConcurrentTrains: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
 	) = DispatchDecisionApplier(
-		queue = ActuatorCommandQueue(),
+		queue = DirectDecisionHandOff(),
 		networkActuator = actuator,
 		onApproveTrain = { admitted += it },
 		activeTrainCountProvider = activeTrainCountProvider,

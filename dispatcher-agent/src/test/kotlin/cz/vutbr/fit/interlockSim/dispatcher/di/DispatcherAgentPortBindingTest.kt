@@ -17,8 +17,8 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -135,7 +135,7 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 			val perceptionPort = context.scope.get<NetworkPerceptionPort>()
 			val actuatorPort = context.scope.get<NetworkActuatorPort>()
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val dispatcher = RuleBasedDispatcher()
 			val planner = RuleBasedPlanAdapter(dispatcher)
 			val applier =
@@ -224,7 +224,7 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 			val actuatorPort = context.scope.get<NetworkActuatorPort>()
 			val sensorPort = context.scope.get<DispatchLoopSensorPort>()
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val dispatcher = RuleBasedDispatcher()
 			val planner = RuleBasedPlanAdapter(dispatcher)
 			val applier =

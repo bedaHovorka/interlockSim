@@ -39,12 +39,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.RequestRoute] to the
  * active [sinkHolder] (fire-and-forget). In production the agent factory installs a sink that
  * converts every emitted action to a [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posts
- * it straight to [cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue] for the kDisco
+ * it to the arm's hand-off ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]) for the kDisco
  * thread — [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]'s
- * [cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode] checks are the gates there. No
- * [cz.vutbr.fit.interlockSim.dispatcher.DispatchTickLoop] collects this emission (it is never
- * constructed in production), so [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator] never
- * sees a live tool emission; this tool's own in-turn checks below are the pre-emission gate.
+ * [cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode] checks are the gates there. Nothing validates
+ * the emission through [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator] on the way (the reference
+ * loop that did was removed by Issue #1620); this tool's own in-turn checks below are the pre-emission gate.
  *
  * ## Endpoint-name validation
  *
@@ -94,8 +93,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * completed a journey in 333 s.
  *
  * [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator] already encodes this rule as
- * [RejectionCode.TARGET_NOT_TRAIN_DESTINATION], but it is reached only from
- * `DispatchTickLoop`, which is never constructed in production. [execute] therefore applies the
+ * [RejectionCode.TARGET_NOT_TRAIN_DESTINATION], but no live tool emission reaches it (its only caller, the
+ * reference loop, never ran in production and was removed by Issue #1620). [execute] therefore applies the
  * check here, on the live path: a [toEndpointName] that names an **InOut** other than the train's
  * declared destination is rejected.
  *
@@ -297,7 +296,7 @@ class RequestRouteTool(
 		nextSectionError(resolvedTrainName, fromEndpointName, toEndpointName)?.let { return it }
 
 		// A Signal target (not an InOut) is a section hop toward the destination, not the
-		// end-to-end route -- mirror RuleBasedEmissionStrategy's scope so ActionValidator, if ever
+		// end-to-end route -- the hop scope the removed `RuleBasedEmissionStrategy` used, so ActionValidator, if ever
 		// wired onto the live path, does not reject these as TARGET_NOT_TRAIN_DESTINATION.
 		val scope = if (toEndpointName in inOutNames) RouteScope.EndToEnd else RouteScope.Section
 		val action = DispatchAction.RequestRoute(resolvedTrainName, fromEndpointName, toEndpointName, scope)

@@ -26,11 +26,11 @@ import cz.vutbr.fit.interlockSim.command.replay.RailwayEventKind
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DefaultSnapshotSignal
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
@@ -83,7 +83,7 @@ class RoutedShuntingLoopRestartTest : DispatcherKoinTestBase() {
 					},
 				routeTable = RouteTable.EMPTY
 			)
-		private val oldQueue = ActuatorCommandQueue(correlationMap = CommandCorrelationMap())
+		private val oldQueue = DirectDecisionHandOff(CommandCorrelationMap())
 
 		/** The drain's commit observer: the capture's, in the capture test (Issue #1482, fix round 1). */
 		var commitObserver: (CommandCommit) -> Unit = {}

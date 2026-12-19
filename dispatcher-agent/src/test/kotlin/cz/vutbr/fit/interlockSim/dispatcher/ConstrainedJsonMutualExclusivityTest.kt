@@ -49,8 +49,8 @@ import org.junit.jupiter.api.Test
  *    `DefaultAgentService.createDispatchAgent`.
  * 4. **[DefaultAgentService]/[KoogDispatchAgentImpl]** is **not** a [EmissionStrategy] — it
  *    does not implement the [cz.vutbr.fit.interlockSim.dispatcher.agents.EmissionStrategy]
- *    interface and therefore cannot be installed in [DispatchTickLoop] alongside a
- *    [ConstrainedJsonEmissionStrategy].
+ *    interface and therefore could not be installed in the reference loop (`DispatchTickLoop`, removed by
+ *    Issue #1620) alongside a [ConstrainedJsonEmissionStrategy].
  *
  * @since Issue #836 (SP2c.13 — Goal 10 constrained-JSON A/B arm)
  */
@@ -93,7 +93,7 @@ class ConstrainedJsonMutualExclusivityTest {
 	// ── Type-system separation ────────────────────────────────────────────────
 
 	@Test
-	@DisplayName("ConstrainedJsonEmissionStrategy implements EmissionStrategy (can go into DispatchTickLoop)")
+	@DisplayName("ConstrainedJsonEmissionStrategy implements EmissionStrategy")
 	fun constrainedJsonStrategyImplementsEmissionStrategy() {
 		val strategy =
 			ConstrainedJsonEmissionStrategy(
@@ -107,7 +107,7 @@ class ConstrainedJsonMutualExclusivityTest {
 	}
 
 	@Test
-	@DisplayName("KoogDispatchAgentImpl does NOT implement EmissionStrategy (cannot go into DispatchTickLoop)")
+	@DisplayName("KoogDispatchAgentImpl does NOT implement EmissionStrategy")
 	fun koogDispatchAgentIsNotEmissionStrategy() {
 		val config = OllamaExecutorConfig.forLocalTesting()
 		val service = DefaultAgentService(OllamaSimpleExecutor(config), config)
@@ -118,7 +118,7 @@ class ConstrainedJsonMutualExclusivityTest {
 
 		// KoogDispatchAgentImpl must NOT implement EmissionStrategy — that is the type-system
 		// enforcement of mutual exclusivity: you cannot accidentally install a KoogDispatchAgent
-		// in a DispatchTickLoop slot (which takes an EmissionStrategy), so format + tools can
+		// in an EmissionStrategy slot (the removed reference loop had one), so format + tools can
 		// never co-exist in the same request by construction.
 		// Checked via reflection (rather than a Kotlin `is` check) so this stays a genuine
 		// regression guard: the Kotlin compiler already proves the `is` form statically false

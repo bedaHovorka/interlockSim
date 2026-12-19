@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test
  * Verifies two properties stated in the acceptance criteria:
  *
  * 1. **Constructor-shape purity**: [ActionValidator] holds no reference to
- *    [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort] or [ActuatorCommandQueue] —
+ *    [cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort] or a decision hand-off (`DecisionPoster`) —
  *    both live simulation objects. A reference to either would couple the validator to
  *    mutable sim state and violate the "never mutates" contract.
  *
@@ -51,14 +51,15 @@ class ActionValidatorPurityTest {
 	// ── Constructor-shape tests ────────────────────────────────────────────────
 
 	@Test
-	@DisplayName("ActionValidator holds no reference to ActuatorCommandQueue (purity shape)")
-	fun validatorHoldsNoActuatorCommandQueueReference() {
-		val forbidden = "ActuatorCommandQueue"
-		val fields = ActionValidator::class.java.declaredFields.map { it.type.name }
-		val violating = fields.filter { it.contains(forbidden) }
+	@DisplayName("ActionValidator holds no decision channel (purity shape)")
+	fun validatorHoldsNoDecisionChannel() {
+		// Issue #1620: the old ActuatorCommandQueue is gone; no poster or source of decisions may take its place.
+		val forbidden = listOf(DecisionPoster::class.java, DecisionSource::class.java)
+		val fields = ActionValidator::class.java.declaredFields.map { it.type }
+		val violating = fields.filter { type -> forbidden.any { it.isAssignableFrom(type) } }.map { it.name }
 
 		assert(violating.isEmpty()) {
-			"ActionValidator must not reference $forbidden; found fields: $violating"
+			"ActionValidator must not hold a decision channel; found fields: $violating"
 		}
 	}
 

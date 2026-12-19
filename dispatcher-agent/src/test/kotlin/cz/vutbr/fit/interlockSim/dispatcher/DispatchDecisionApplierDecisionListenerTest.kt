@@ -59,8 +59,8 @@ class DispatchDecisionApplierDecisionListenerTest {
 	private fun makeApplier(
 		listener: DispatchDecisionListenerHub? = null,
 		modeState: DispatcherModeState? = null
-	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue()
+	): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,

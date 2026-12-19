@@ -13,7 +13,8 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 
 /**
- * Pluggable "decide" seam for [DispatchTickLoop] (SP2c.5, Issue #828).
+ * Pluggable "decide" seam of the Goal 10 reference loop `DispatchTickLoop` (SP2c.5, Issue #828), which Issue #1620
+ * removed. The seam stays with its one remaining implementation until #1632.
  *
  * **Non-production reference implementation (Issue #990).** No implementation of this interface
  * has a production construction site; the production LLM loop is
@@ -21,19 +22,14 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
  * `desktop-ui/.../ExampleRegistry.kt` `wireDispatcherAgent`, which does not use this interface at
  * all — its DECIDE step calls
  * [DispatcherPlanner.plan][cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner.plan]
- * instead. This seam is kept because [DispatchTickLoop] — driven by the P10 determinism gate
- * (`RuleBasedDispatcherDeterminismRunner`) and the `PausedClockSpikeHarness` /
- * `HeadlessPacingFeasibilityTest` timing harnesses — needs a pluggable "decide" step, and one of
- * its two reference implementations,
- * [RuleBasedEmissionStrategy][cz.vutbr.fit.interlockSim.dispatcher.RuleBasedEmissionStrategy],
- * is driven through [DispatchTickLoop] by that determinism runner. The other,
+ * instead. Its other reference implementation, the rule-based emission strategy, went with the loop in #1620
+ * (the P10 determinism gate moved to the routed pipeline). The one left,
  * [ConstrainedJsonEmissionStrategy][cz.vutbr.fit.interlockSim.dispatcher.ConstrainedJsonEmissionStrategy],
- * is retired unmeasured (Issue #991) and is exercised only by its own unit tests, never through
- * [DispatchTickLoop].
+ * is retired unmeasured (Issue #991) and is exercised only by its own unit tests; #1632 decides its fate.
  *
  * An [EmissionStrategy] converts a rendered prompt string and the current
  * [DispatcherObservation] into a list of [AttributedAction]s to execute this tick.
- * Returning `null` is equivalent to "no decision" — the caller ([DispatchTickLoop]) will
+ * Returning `null` is equivalent to "no decision" — the caller (the removed loop) would
  * substitute a single [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp] with author
  * [ActionAuthor.TIMEOUT_NOOP]. Returning an **empty list** is "the strategy ran and decided there
  * is nothing to do this tick" — the loop substitutes a single [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp]
@@ -45,14 +41,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
  *
  * | Implementation | Description |
  * |---|---|
- * | [cz.vutbr.fit.interlockSim.dispatcher.RuleBasedEmissionStrategy] | Ignores `prompt`; delegates to [cz.vutbr.fit.interlockSim.sim.Dispatcher]. Author is [ActionAuthor.RULE_BASED]. |
  * | [cz.vutbr.fit.interlockSim.dispatcher.ConstrainedJsonEmissionStrategy] | Sends `prompt` to the model as constrained JSON; maps the response to [AttributedAction]s. Author is [ActionAuthor.LLM] or [ActionAuthor.RULE_FALLBACK]. Retired unmeasured (Issue #991); reference only. |
  *
  * ## Return contract
  *
  * - `null` — deadline / timeout (no inference completed); the loop substitutes [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp] authored [ActionAuthor.TIMEOUT_NOOP].
  * - Empty list — the strategy ran and decided there is nothing to do this tick; the loop substitutes [cz.vutbr.fit.interlockSim.dispatcher.DispatchAction.NoOp] authored by [author].
- * - Non-empty list — actions to validate and execute (at most [DispatchTickLoop.maxActionsPerTick] will be applied).
+ * - Non-empty list — actions to validate and execute (the removed loop applied at most its `maxActionsPerTick`).
  *
  * ## Threading
  *
@@ -60,7 +55,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
  * `suspend` while waiting for a remote LLM response. Rule-based implementations return
  * immediately without suspending.
  *
- * @since Issue #828 (SP2c.5 — Goal 10 DispatchTickLoop)
+ * @since Issue #828 (SP2c.5 — Goal 10 `DispatchTickLoop`)
  */
 fun interface EmissionStrategy {
 	/**

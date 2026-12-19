@@ -14,8 +14,8 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * Where an applier takes the decisions it carries out at the control step: the old [ActuatorCommandQueue] (the
- * `DispatchTickLoop` family until #1440) or the [DirectDecisionHandOff] of a rule-based arm.
+ * Where an applier takes the decisions it carries out at the control step: the [DirectDecisionHandOff] of a
+ * rule-based arm, or [NoDecisionChannel] on a routed arm, whose decisions take the routing thread instead.
  *
  * @since Issue #1483 (Goal 9B SP5.10)
  */
@@ -25,8 +25,8 @@ fun interface DecisionSource {
 }
 
 /**
- * Both ends of a decision hand-over: what a driver posts to and an applier drains. The [ActuatorCommandQueue] and
- * the [DirectDecisionHandOff] are both.
+ * Both ends of a decision hand-over: what a driver posts to and an applier drains. The [DirectDecisionHandOff] and
+ * [NoDecisionChannel] are both.
  *
  * @since Issue #1483 (Goal 9B SP5.10)
  */
@@ -38,12 +38,11 @@ interface DecisionChannel :
  * The direct hand-off of a rule-based arm of the agent stack (Issue #1483; ADR part 1 §1, "Inline arms"): the
  * driver thread hands each cycle's decisions over, and the applier takes them on the simulation thread at the
  * control step — for the lock-stepped console arm right after the `barrierSemaphore` acquire — and translates them
- * inline. It replaces the `ActuatorCommandQueue` on these arms, so the queue's only producer left in a run is the
- * `DispatchTickLoop` family (#1440).
+ * inline. It replaced the old cross-thread queue on these arms; Issue #1620 removed that queue.
  *
- * Each decision is registered in [correlationMap] before it is published, the same register-before-publish rule
- * the queue has, so the applier correlates it to its author, reason and cycle exactly as before. It has no
- * capacity limit: the barrier hands over one cycle per control step, and the queue's limit was never reached.
+ * Each decision is registered in [correlationMap] before it is published (register before publish), so the applier
+ * correlates it to its author, reason and cycle. It has no capacity limit: the barrier hands over one cycle per
+ * control step.
  *
  * **One run** (Issue #1585 PR 2, closing #1571 path 4): the wiring builds one per context and one context runs once,
  * so decisions handed over and never drained cannot reach a later run. When the context's [DispatcherRuntime] stops,
@@ -91,6 +90,12 @@ class DirectDecisionHandOff(
 		return true
 	}
 
+	/**
+	 * The number of decisions handed over and not drained yet: a best-effort figure for monitoring and tests (Issue
+	 * #1620 kept the one figure of the removed queue that its tests read). It may lag a concurrent post or drain.
+	 */
+	fun approximateSize(): Int = pending.size
+
 	override fun drain(): List<DispatchDecision> {
 		val taken = mutableListOf<DispatchDecision>()
 		var next = pending.poll()
@@ -100,4 +105,29 @@ class DirectDecisionHandOff(
 		}
 		return taken
 	}
+}
+
+/**
+ * The decision channel of an arm with a routed pipeline (Issue #1620): its driver hands every cycle to the routing
+ * hand-off (`AgentLoopDriver`'s `cycleHandOff`) and its applier drains the routed low-level queue, so nothing is ever
+ * posted here and a drain is always empty. A non-empty post is a wiring defect and throws.
+ *
+ * It takes the place of the never-posted `ActuatorCommandQueue` the wiring gave such an arm before #1620.
+ *
+ * @since Issue #1620 (Goal 9B SP6.6)
+ */
+object NoDecisionChannel : DecisionChannel {
+	override fun postAll(
+		decisions: List<DispatchDecision>,
+		author: ActionAuthor,
+		reason: String
+	): Boolean {
+		check(decisions.isEmpty()) {
+			"A routed arm hands its cycles to the routing hand-off; ${decisions.size} decision(s) by $author " +
+				"were posted to its decision channel"
+		}
+		return true
+	}
+
+	override fun drain(): List<DispatchDecision> = emptyList()
 }

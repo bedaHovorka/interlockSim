@@ -16,7 +16,6 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeChannel
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
@@ -113,7 +112,6 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 					ollamaConfig = OllamaExecutorConfig(ollamaEndpoint = "http://127.0.0.1:1"),
 					agentService = agentService,
 					perceptionPort = mockk<NetworkPerceptionPort> { every { snapshot() } returns SimulationSnapshot.EMPTY },
-					commandQueue = ActuatorCommandQueue(),
 					dispatchLoopSensorPort =
 						mockk<DispatchLoopSensorPort> { every { getQueuedTrains() } returns emptyList() },
 					sinkHolder = SinkHolder(maxActionsPerTick = profile.maxActionsPerTick),
