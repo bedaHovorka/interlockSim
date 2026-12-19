@@ -43,8 +43,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * What the LLM reads in its next cycle message after a SEMI_AUTO row of the routed arm (Issue #1630; #1619 rulings
- * F3, F4): a rejected V2 call gives one "rejected by operator" line, a V2 row past K the `STALE_SNAPSHOT` outcome
- * line, and a rejected V1 decision still publishes no outcome (the V1 text stays byte-equal).
+ * F3, F4): a rejected V2 call (`approve_train` included) gives one "rejected by operator" line, a V2 row past K the
+ * `STALE_SNAPSHOT` outcome line, and a rejected V1 decision still publishes no outcome (the V1 text stays byte-equal).
  */
 @DisplayName("A V2 SEMI_AUTO row reads as rejected by operator or STALE_SNAPSHOT in the next cycle (Issue #1630)")
 @Timeout(20, unit = TimeUnit.SECONDS)
@@ -117,6 +117,22 @@ class SemiAutoV2OutcomeLineTest {
 
 		assertThat(published, name = "V1 byte-equal: nothing published").isEmpty()
 		assertThat(rejections.map { it.trainId }).containsExactly("T1")
+	}
+
+	@Test
+	fun `a rejected V2 approve_train publishes one rejected-by-operator line headed by the call`() {
+		// approve_train reuses the V1 tool, so its parent carries a V1 decision and the V2 call beside it.
+		val parent =
+			RoutedDecision(HighLevelCommand.ApproveTrain("T1"), correlation(), v2Call = "approve_train(T1)")
+		val command = LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L)
+		pipeline.ledger.register(command, parent)
+		rows.reject(rows.hold(LowLevelBatch(1L, tick, tick, listOf(command)), "row").id)
+
+		step()
+
+		val outcome = published.single() as AppliedOutcome.OperatorRejected
+		assertThat(CommandOutcomeText.lineOf(outcome)).isEqualTo("approve_train(T1): rejected by operator.")
+		assertThat(rejections.map { it.call }).containsExactly("approve_train(T1)")
 	}
 
 	@Test

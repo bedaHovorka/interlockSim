@@ -255,7 +255,8 @@ internal class SemiAutoRowDrain(
 				OperatorRejection(
 					parent.commandTypeName(),
 					parent.trainIdOf(),
-					call = parent.command?.takeIf { parent.decision == null }?.let(CommandOutcomeText::callOf),
+					call =
+						parent.v2Call ?: parent.command?.takeIf { parent.decision == null }?.let(CommandOutcomeText::callOf),
 					author = parent.correlation.author,
 					id = parent.correlation.id,
 					tickIndex = parent.correlation.tickIndex
