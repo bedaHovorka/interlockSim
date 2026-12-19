@@ -29,7 +29,7 @@ import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
  *
  * | Role            | Seam interface       | Input observation              | Output          |
  * |-----------------|----------------------|-------------------------------|-----------------|
- * | Dispatcher      | [Dispatcher]         | [DispatchObservation]         | [DispatchDecision]s |
+ * | Dispatcher      | [Dispatcher]         | [DispatchObservation]         | `HighLevelCommand`s |
  * | Train agent     | [TrainDecisionPolicy] | [TrainPerceptionReading]      | [TrainAccelerationDecision] |
  *
  * ## Implementations shipped with SP2a

@@ -9,11 +9,11 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageParts
-import cz.vutbr.fit.interlockSim.dispatcher.agents.DispatchDecision
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DispatchObservation
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
@@ -60,7 +60,7 @@ class TickSwitchingAgentService(
 				messageParts
 			)
 		return object : KoogDispatchAgent {
-			override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> =
+			override suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand> =
 				(if (tick() >= fromTick) late else early).decideAsync(observation)
 
 			override suspend fun close() {

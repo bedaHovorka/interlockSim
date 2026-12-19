@@ -32,7 +32,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -86,7 +85,7 @@ class SemiAutoRoutedRowTest {
 		)
 	private var ids = 0L
 
-	private fun parent(decision: DispatchDecision) =
+	private fun parent(decision: HighLevelCommand) =
 		RoutedDecision(decision, CommandCorrelationMap.CommandAndTick(CommandId(++ids), 0L, ActionAuthor.LLM))
 
 	/** What the routing thread does under SEMI_AUTO: registers the parent's commands and holds them as one row. */
@@ -111,7 +110,7 @@ class SemiAutoRoutedRowTest {
 
 	@Test
 	fun `an approved V1 row commits at the next drain with author OPERATOR`() {
-		val id = hold(parent(DispatchDecision.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
+		val id = hold(parent(HighLevelCommand.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
 		step()
 		assertThat(admitted, name = "nothing before approval").isEmpty()
 		rows.approve(id)
@@ -142,7 +141,7 @@ class SemiAutoRoutedRowTest {
 
 	@Test
 	fun `a row past K is refused STALE_SNAPSHOT with author OPERATOR and never committed`() {
-		hold(parent(DispatchDecision.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
+		hold(parent(HighLevelCommand.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
 
 		repeat(4) { step() }
 
@@ -155,7 +154,7 @@ class SemiAutoRoutedRowTest {
 
 	@Test
 	fun `a rejected parent of two parts leaves the ledger, reaches the sink once and publishes nothing else`() {
-		val parent = parent(DispatchDecision.ApproveTrain("T1"))
+		val parent = parent(HighLevelCommand.ApproveTrain("T1"))
 		val id =
 			hold(
 				parent,
@@ -178,7 +177,7 @@ class SemiAutoRoutedRowTest {
 	fun `the routing thread holds a SEMI_AUTO parent as a row instead of posting it`() {
 		val run = pipeline.start()
 		try {
-			pipeline.handOff.handOverCycle(tick, listOf(DispatchDecision.ApproveTrain("T1")), ActionAuthor.LLM, "")
+			pipeline.handOff.handOverCycle(tick, listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM, "")
 			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
 			while (rows.views().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
 
@@ -191,7 +190,7 @@ class SemiAutoRoutedRowTest {
 
 	@Test
 	fun `a row still held when the run ends counts as an undrained cycle`() {
-		hold(parent(DispatchDecision.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
+		hold(parent(HighLevelCommand.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
 
 		pipeline.endRun()
 
@@ -201,7 +200,7 @@ class SemiAutoRoutedRowTest {
 
 	@Test
 	fun `an approved row taken after its run closed is settled run ended, never left posted`() {
-		val id = hold(parent(DispatchDecision.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
+		val id = hold(parent(HighLevelCommand.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
 		rows.approve(id)
 		pipeline.current.markClosed()
 
@@ -216,10 +215,10 @@ class SemiAutoRoutedRowTest {
 	@Test
 	fun `a cycle with both a queued batch and a held row is one undrained cycle, another cycle is a second`() {
 		pipeline.queue.post(LowLevelBatch(1L, tick, tick, listOf(LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))))
-		holdInCycle(1L, parent(DispatchDecision.ApproveTrain("T2")), LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L))
+		holdInCycle(1L, parent(HighLevelCommand.ApproveTrain("T2")), LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L))
 		assertThat(pipeline.current.undrainedCycles(), name = "one cycle").isEqualTo(1L)
 
-		holdInCycle(2L, parent(DispatchDecision.ApproveTrain("T3")), LowLevelCommand.AdmitTrain("T3", ActionAuthor.LLM, 0L))
+		holdInCycle(2L, parent(HighLevelCommand.ApproveTrain("T3")), LowLevelCommand.AdmitTrain("T3", ActionAuthor.LLM, 0L))
 		assertThat(pipeline.current.undrainedCycles(), name = "two cycles").isEqualTo(2L)
 	}
 
@@ -235,7 +234,7 @@ class SemiAutoRoutedRowTest {
 		val drain = SemiAutoRowDrain(rows, rejectionSink = null)
 		val id =
 			hold(
-				parent(DispatchDecision.ApproveTrain("T1")),
+				parent(HighLevelCommand.ApproveTrain("T1")),
 				LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L),
 				LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L)
 			)

@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
@@ -35,7 +36,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
@@ -187,20 +187,20 @@ class ThinkingTruncatedCycleTest {
 			if (toolEmissionsReachQueue) {
 				sinkHolder.current =
 					EmittedActionSink { action ->
-						val decisions: List<DispatchDecision> =
+						val decisions: List<HighLevelCommand> =
 							when (action) {
 								is DispatchAction.ApproveTrain ->
-									listOf(DispatchDecision.ApproveTrain(trainId = action.trainId))
+									listOf(HighLevelCommand.ApproveTrain(train = action.trainId))
 								is DispatchAction.RequestRoute ->
 									listOf(
-										DispatchDecision.RequestRoute(
+										HighLevelCommand.RequestRoute(
 											action.trainId,
 											action.fromEndpointName,
 											action.toEndpointName
 										)
 									)
 								is DispatchAction.CancelRoute ->
-									listOf(DispatchDecision.ReleaseRoute(trainName = action.trainId))
+									listOf(HighLevelCommand.CancelTrainRoutes(train = action.trainId))
 								is DispatchAction.NoOp -> emptyList()
 							}
 						queue.postAll(decisions, ActionAuthor.LLM)

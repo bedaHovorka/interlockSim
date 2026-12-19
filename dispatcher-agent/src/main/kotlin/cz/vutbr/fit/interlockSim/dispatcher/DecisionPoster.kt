@@ -10,7 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 
 /**
  * Where a dispatcher puts the decisions it makes (Issue #1481): a rule-based arm's [DirectDecisionHandOff],
@@ -28,7 +28,7 @@ interface DecisionPoster {
 	 * @return `true` when all of them were accepted; `false` when backpressure refused them all
 	 */
 	fun postAll(
-		decisions: List<DispatchDecision>,
+		decisions: List<HighLevelCommand>,
 		author: ActionAuthor,
 		reason: String = ""
 	): Boolean

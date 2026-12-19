@@ -9,11 +9,11 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
@@ -361,7 +361,7 @@ class CycleMessageRenderer(
 	 * Renders one [AppliedOutcome] as a single line (no trailing newline), exhaustively over the
 	 * sealed [AppliedOutcome] type — the compiler enforces coverage here the same way
 	 * [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier.applyDecision] does over
-	 * [DispatchDecision], so a future outcome subtype fails to compile instead of silently
+	 * [HighLevelCommand], so a future outcome subtype fails to compile instead of silently
 	 * rendering nothing.
 	 */
 	private fun renderAppliedOutcome(outcome: AppliedOutcome): String =

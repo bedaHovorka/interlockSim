@@ -14,13 +14,13 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isSameInstanceAs
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.testutil.commonCoreTestModule
 import org.junit.jupiter.api.Test
 import org.koin.core.module.Module
@@ -52,7 +52,7 @@ class CorrelationCycleCounterWiringTest : DispatcherKoinTestBase() {
 			val counter = context.scope.get<CorrelationCycleCounter>()
 			val map = context.scope.get<CommandCorrelationMap>()
 			val handOff = context.scope.get<RoutingHandOff>()
-			val decision = DispatchDecision.ApproveTrain("T1")
+			val decision = HighLevelCommand.ApproveTrain("T1")
 
 			counter.advance()
 			counter.advance()

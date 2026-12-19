@@ -15,6 +15,7 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -23,7 +24,6 @@ import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -70,7 +70,7 @@ class SemiAutoRowStaleAfterKTest {
 			)
 
 		/** Posts [decision] (author LLM) and runs the control step at N, which holds it as a row. */
-		fun holdAtN(decision: DispatchDecision): Long {
+		fun holdAtN(decision: HighLevelCommand): Long {
 			queue.postAll(listOf(decision), ActionAuthor.LLM)
 			applier.onControlStep()
 			return rows.views().single().id
@@ -88,7 +88,7 @@ class SemiAutoRowStaleAfterKTest {
 	@Test
 	fun `an approval at D = N + 3 is refused STALE_SNAPSHOT with author OPERATOR`() {
 		val f = Fixture()
-		val id = f.holdAtN(DispatchDecision.ReservePath("T1", "zA", "doA1"))
+		val id = f.holdAtN(HighLevelCommand.ReservePath("T1", "zA", "doA1"))
 		f.step()
 		f.step()
 		assertThat(f.rows.approve(id), name = "still waiting at D = N + 2").isTrue()
@@ -106,7 +106,7 @@ class SemiAutoRowStaleAfterKTest {
 	@Test
 	fun `an approval before drain N + 2 commits with author OPERATOR`() {
 		val f = Fixture()
-		val id = f.holdAtN(DispatchDecision.ReservePath("T1", "zA", "doA1"))
+		val id = f.holdAtN(HighLevelCommand.ReservePath("T1", "zA", "doA1"))
 		f.step()
 		f.rows.approve(id)
 
@@ -122,7 +122,7 @@ class SemiAutoRowStaleAfterKTest {
 	@Test
 	fun `a row never approved is refused stale at D = N + 3 and never committed later`() {
 		val f = Fixture()
-		val id = f.holdAtN(DispatchDecision.ApproveTrain("T1"))
+		val id = f.holdAtN(HighLevelCommand.ApproveTrain("T1"))
 		repeat(3) { f.step() }
 
 		assertThat(f.state()).isEqualTo(SemiAutoRowState.STALE)
@@ -136,7 +136,7 @@ class SemiAutoRowStaleAfterKTest {
 	@Test
 	fun `a rejected row is recorded once, is no refusal and is never committed`() {
 		val f = Fixture()
-		val id = f.holdAtN(DispatchDecision.ApproveTrain("T1"))
+		val id = f.holdAtN(HighLevelCommand.ApproveTrain("T1"))
 		f.rows.reject(id)
 
 		repeat(4) { f.step() }

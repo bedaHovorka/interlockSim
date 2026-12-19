@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageRenderer
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CyclePromptCuts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
@@ -21,7 +22,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyObserver
 import cz.vutbr.fit.interlockSim.dispatcher.executor.SeededOllamaJsonClient
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
@@ -92,7 +92,7 @@ class JsonPlanDispatchAgent(
 	@Volatile
 	private var pendingResults: List<String> = emptyList()
 
-	override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> {
+	override suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand> {
 		val context = currentCoroutineContext()
 		// The previous answer's results stay pending until a new answer replaces them: a timeout, a transport fault, a
 		// cut or an unparseable answer shows them again in the next message.

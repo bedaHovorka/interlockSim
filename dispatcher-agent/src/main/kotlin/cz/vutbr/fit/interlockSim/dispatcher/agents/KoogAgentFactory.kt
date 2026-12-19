@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
@@ -27,7 +28,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.Station
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -41,7 +41,7 @@ import kotlinx.coroutines.coroutineScope
  * ## Tool surface
  *
  * [createAgent] builds a [SinkHolder] initialized with a queue-posting wrapper that converts
- * every [DispatchAction] emitted by the four actuator tools into a [cz.vutbr.fit.interlockSim.sim.DispatchDecision]
+ * every [DispatchAction] emitted by the four actuator tools into a [cz.vutbr.fit.interlockSim.command.HighLevelCommand]
  * and posts it to [emissionPoster] (the routing hand-off on the LLM arm, Issue #1481). The agent receives exactly
  * four tools from [ToolGroupRegistry.assembleAllTools]: `approve_train`, `request_route`, `cancel_route`, `no_op`.
  * No perception tools and no dispatch-loop sensor tools are bundled in for the LLM; they are
@@ -58,7 +58,7 @@ import kotlinx.coroutines.coroutineScope
  *   are NOT added to the LLM's tool surface.
  * @property sinkHolder Per-context shared [SinkHolder] for the four actuator tools. Holds the
  *   posting wrapper installed here so every actuator tool's `emit` posts its converted
- *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] to [emissionPoster]; the same instance is
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand] to [emissionPoster]; the same instance is
  *   read by [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] to detect via
  *   the per-cycle emission counter whether the LLM acted via tools (and therefore the
  *   rule-based fallback must not double-dispatch).
@@ -609,7 +609,7 @@ class KoogAgentFactory(
 	 *
 	 * Assembles the four-tool actuator surface using a [SinkHolder] backed by a posting
 	 * wrapper. The wrapper converts each emitted [DispatchAction] to a
-	 * [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posts it to [emissionPoster]
+	 * [cz.vutbr.fit.interlockSim.command.HighLevelCommand] and posts it to [emissionPoster]
 	 * (fire-and-forget; on the LLM arm the routing hand-off, whose batch the routing thread translates and the
 	 * applier carries out on the kDisco thread).
 	 *
@@ -654,7 +654,7 @@ class KoogAgentFactory(
 			val assembly = assemble(context)
 
 			// Install the posting wrapper on the per-context SinkHolder. Every DispatchAction
-			// emitted by an actuator tool is converted to a DispatchDecision and posted to
+			// emitted by an actuator tool is converted to a HighLevelCommand and posted to
 			// emissionPoster (fire-and-forget). The SinkHolder is shared by all four tools and with
 			// KoogAgentPlanAdapter, which reads its per-cycle emission counter.
 			// Issue #1588: a V2 tool's command goes to the hand-off as it is, with author LLM. A V2 factory has a
@@ -663,20 +663,20 @@ class KoogAgentFactory(
 			val v2CommandPoster = commandPoster?.takeIf { promptVariant.toolSurface == ToolSurface.V2 }
 			sinkHolder.current =
 				EmittedActionSink { action ->
-					val decisions: List<DispatchDecision> =
+					val decisions: List<HighLevelCommand> =
 						when (action) {
 							is DispatchAction.ApproveTrain ->
-								listOf(DispatchDecision.ApproveTrain(trainId = action.trainId))
+								listOf(HighLevelCommand.ApproveTrain(train = action.trainId))
 							is DispatchAction.RequestRoute ->
 								listOf(
-									DispatchDecision.RequestRoute(
-										trainName = action.trainId,
-										fromEndpointName = action.fromEndpointName,
-										toEndpointName = action.toEndpointName
+									HighLevelCommand.RequestRoute(
+										train = action.trainId,
+										fromName = action.fromEndpointName,
+										toName = action.toEndpointName
 									)
 								)
 							is DispatchAction.CancelRoute ->
-								listOf(DispatchDecision.ReleaseRoute(trainName = action.trainId))
+								listOf(HighLevelCommand.CancelTrainRoutes(train = action.trainId))
 							is DispatchAction.NoOp -> emptyList()
 						}
 					// Issue #1477: every command an actuator tool emits is the LLM's (a scripted

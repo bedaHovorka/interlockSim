@@ -71,11 +71,10 @@ private val logger = KotlinLogging.logger {}
  *
  * Not thread-safe.  All calls must originate from the single kDisco simulation thread
  * (SP3.1 #1456 Q9): at the control-step drain, inside a kDisco process, or in teardown. Its
- * production callers of [requestRoute] are the three appliers `DispatchDecisionApplier`
- * (`:dispatcher-agent`), `applyDecision` (`SynchronousDispatcherWiring`) and
- * `applyToolDrivenToActuator` (`ToolDrivenDecisions`), each at the drain; `TargetSelectionSingleEntryTest`
- * pins that set. The routing thread and the dispatcher thread never call this port: they post
- * commands.
+ * production caller of [requestRoute] is the low-level executor `NetworkCommandExecutor`, which every arm's
+ * applier reaches at the drain (Issue #1480; the decision-side helper retired in Issue #1634);
+ * `TargetSelectionSingleEntryTest` pins that set. The routing thread and the dispatcher thread never call
+ * this port: they post commands.
  *
  * @param env The simulation environment providing element lookups and routing services.
  * @param pathReservationService Path reservation service (defaults to
@@ -347,7 +346,7 @@ class DefaultNetworkActuatorPort(
 	 * Attributed overload of [setSignalAspect]: identical write, but the caller supplies the
 	 * [trainName] the write is made on behalf of. A successful write to a proceed aspect is
 	 * then recorded with [PathReservationService.recordExternalClearedSemaphore] -- closing the
-	 * tracking-contract hole an untracked [DispatchDecision.SetSignalAspect] write would
+	 * tracking-contract hole an untracked attributed signal write would
 	 * otherwise leave (G5, Issue #893 task A6): without this, a later
 	 * [releaseRoute] for [trainName] would have no way to know this semaphore needs resetting.
 	 *

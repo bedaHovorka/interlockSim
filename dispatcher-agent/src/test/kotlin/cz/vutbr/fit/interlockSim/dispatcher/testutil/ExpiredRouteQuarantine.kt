@@ -9,11 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationExpired
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
+import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.ConcurrentHashMap
@@ -26,7 +27,7 @@ private val logger = KotlinLogging.logger {}
  * train is forgiven (the re-grant is the recovery); a second expiry with the same [ReservationExpired.keptBlocks]
  * quarantines the train until its occupied set changes or it leaves the snapshot. An expiry on a
  * different footprint lifts the quarantine at once and counts as a first strike. Only the train's
- * [DispatchDecision.ReservePath] decisions are withheld; every other decision, `RequestRoute` included,
+ * [HighLevelCommand.ReservePath] decisions are withheld; every other decision, `RequestRoute` included,
  * passes. Test-source only in #1243; the production adoption is a Goal 9B follow-up.
  *
  * The occupied set is read from the complete `snapshot.blocks` readings -- every OCCUPIED block the
@@ -64,12 +65,12 @@ class ExpiredRouteQuarantine(
 		}
 	}
 
-	override fun decide(observed: DispatchObservation): List<DispatchDecision> {
+	override fun decide(observed: DispatchObservation): List<HighLevelCommand> {
 		forgetTrainsThatMovedOrLeft(observed)
 		return inner
 			.decide(observed)
-			.filterNot { it is DispatchDecision.ReservePath && it.trainId in quarantined }
-			.ifEmpty { listOf(DispatchDecision.NoAction) }
+			.filterNot { it is HighLevelCommand.ReservePath && it.train in quarantined }
+			.ifEmpty { listOf(RuleBasedDispatcher.NO_ACTION) }
 	}
 
 	private fun forgetTrainsThatMovedOrLeft(observed: DispatchObservation) {

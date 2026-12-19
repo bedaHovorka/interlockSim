@@ -19,6 +19,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.RailwayNetGrid
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
@@ -42,7 +43,6 @@ import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.coversEverySealedSubclassOf
 import io.mockk.coEvery
@@ -161,7 +161,7 @@ class RequestRouteApplyFailureCodeTest {
 		val outcomes = mutableListOf<ActionOutcome>()
 		val (queue, applier) = applierWithSink(networkActuator, outcomes)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -199,7 +199,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -228,7 +228,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -256,7 +256,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -284,7 +284,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -374,7 +374,7 @@ class RequestRouteApplyFailureCodeTest {
 		val outcomes = mutableListOf<ActionOutcome>()
 		val (queue, applier) = applierWithSink(networkActuator, outcomes)
 
-		queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")), ActionAuthor.RULE_BASED)
+		queue.postAll(listOf(HighLevelCommand.ReservePath("T1", "zA", "doA1")), ActionAuthor.RULE_BASED)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -412,7 +412,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -456,7 +456,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -503,7 +503,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -538,7 +538,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doB1")), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doB1")), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		assertThat(outcomes).hasSize(1)
@@ -583,7 +583,7 @@ class RequestRouteApplyFailureCodeTest {
 				routeTable = RouteTable.EMPTY
 			)
 
-		queue.postAll(listOf(DispatchDecision.RequestRoute("T1", from, to)), ActionAuthor.LLM)
+		queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", from, to)), ActionAuthor.LLM)
 		applier.onControlStep()
 
 		return outcomes to outcomeChannel.drainSince(0L)

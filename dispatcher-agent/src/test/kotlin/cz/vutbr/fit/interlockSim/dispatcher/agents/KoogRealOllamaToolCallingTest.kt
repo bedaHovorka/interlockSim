@@ -363,7 +363,7 @@ class KoogRealOllamaToolCallingTest {
 	 * is never reached here. A tolerant alternative (accept the token in the model's final
 	 * plain-text reply as proof of transport, in case a future model chooses not to retry after a
 	 * single rejection) was considered but is not implementable without touching production code:
-	 * [KoogDispatchAgent.decideAsync] returns only `List<DispatchDecision>` (always empty by
+	 * [KoogDispatchAgent.decideAsync] returns only `List<HighLevelCommand>` (always empty by
 	 * design, see its KDoc) — the final reply text is logged at DEBUG by [KoogDispatchAgentImpl]
 	 * but never returned to a caller.
 	 */

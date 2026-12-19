@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 
@@ -23,7 +24,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
  *
  * The dispatcher control loop emits `DispatchAction` values toward the actuator. Between emission
  * and confirmation there is an asynchronous gap: the action is translated into a
- * [cz.vutbr.fit.interlockSim.sim.DispatchDecision], posted to the arm's hand-off
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand], posted to the arm's hand-off
  * ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]), drained on the sim thread, and only
  * then does an `AppliedOutcome` arrive in the next (or a later) tick's
  * [cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation]. [AttributedAction] is

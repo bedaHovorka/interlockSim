@@ -16,7 +16,6 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
@@ -96,9 +95,7 @@ object ScriptedPlannerScripts {
 		val rule = RuleBasedDispatcher(CERVENY_UJEZD_CAPACITY)
 		val guard = NotEnforcedCrossingGuard(routeTable, conflicts)
 		return ScriptedPlanner.ruleDriven(CERVENY_UJEZD_PERFECT) { observation, _ ->
-			guard.filter(observation, rule.decide(observation.toDispatchObservation())).mapNotNull {
-				it.toHighLevelCommand()
-			}
+			guard.filter(observation, rule.decide(observation.toDispatchObservation())).scripted()
 		}
 	}
 
@@ -110,7 +107,7 @@ object ScriptedPlannerScripts {
 	fun cervenyUjezdControlRule(): ScriptedPlanner {
 		val rule = RuleBasedDispatcher(CERVENY_UJEZD_CAPACITY)
 		return ScriptedPlanner.ruleDriven(CERVENY_UJEZD_CONTROL_RULE) { observation, _ ->
-			rule.decide(observation.toDispatchObservation()).mapNotNull { it.toHighLevelCommand() }
+			rule.decide(observation.toDispatchObservation()).scripted()
 		}
 	}
 
@@ -133,23 +130,23 @@ object ScriptedPlannerScripts {
 
 		fun filter(
 			observation: DispatchLoopSnapshot,
-			decisions: List<DispatchDecision>
-		): List<DispatchDecision> {
+			decisions: List<HighLevelCommand>
+		): List<HighLevelCommand> {
 			val owners =
 				observation.snapshot.blocks
 					.mapNotNull { block -> block.trainId?.let { block.sectionId to it } }
 					.toMap()
 					.toMutableMap()
 			return decisions.filter { decision ->
-				if (decision !is DispatchDecision.ReservePath) return@filter true
+				if (decision !is HighLevelCommand.ReservePath) return@filter true
 				val sections = sectionsOf(decision.fromSemaphoreName, decision.toTargetName)
 				val crosses =
 					sections.any { section ->
 						partners[section].orEmpty().any { partner ->
-							owners[partner]?.let { it != decision.trainId } == true
+							owners[partner]?.let { it != decision.train } == true
 						}
 					}
-				if (!crosses) sections.forEach { owners.getOrPut(it) { decision.trainId } }
+				if (!crosses) sections.forEach { owners.getOrPut(it) { decision.train } }
 				!crosses
 			}
 		}
@@ -173,13 +170,15 @@ object ScriptedPlannerScripts {
 			outerBlockInputs = outerBlockInputs
 		)
 
-	private fun DispatchDecision.toHighLevelCommand(): HighLevelCommand? =
-		when (this) {
-			is DispatchDecision.ApproveTrain -> HighLevelCommand.ApproveTrain(trainId)
-			is DispatchDecision.ReservePath -> HighLevelCommand.ReservePath(trainId, fromSemaphoreName, toTargetName)
-			DispatchDecision.NoAction -> null
-			else -> error("The perfect script writes only admissions and reservations; got $this")
+	private fun List<HighLevelCommand>.scripted(): List<HighLevelCommand> =
+		filter { command ->
+			when (command) {
+				is HighLevelCommand.ApproveTrain, is HighLevelCommand.ReservePath -> true
+				is HighLevelCommand.NoOp -> false
+				else -> error("The perfect script writes only admissions and reservations; got $command")
+			}
 		}
+
 }
 
 /**

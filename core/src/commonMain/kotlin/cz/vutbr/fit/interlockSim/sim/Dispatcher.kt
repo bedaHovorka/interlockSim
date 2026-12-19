@@ -9,6 +9,8 @@
  */
 package cz.vutbr.fit.interlockSim.sim
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+
 /**
  * Control seam between the kDisco simulation kernel and dispatch policy.
  *
@@ -17,11 +19,12 @@ package cz.vutbr.fit.interlockSim.sim
  * candidates the shell reports — [BlockInputObservation.candidateTargets], Issue #970)
  * independently of **how the simulation steps** (kDisco process scheduling and
  * `hold()`/`passivate()` mechanics), as a pure decision function: given an observed
- * snapshot, return the list of decisions to apply.
+ * snapshot, return the list of high-level commands to apply.
  *
  * [decide] must not mutate simulation state or retain [observed] beyond the call.
- * All effects are expressed as the returned [DispatchDecision]s; the caller
- * (currently [ShuntingLoop]) applies them. This keeps the contract free of mutable
+ * All effects are expressed as the returned [HighLevelCommand]s; the caller
+ * (the synchronous wiring, or the agent stack's applier) carries them out through the command
+ * translator, the single path of every arm (command-model ADR part 2 §2.4). This keeps the contract free of mutable
  * simulation internals so that alternative dispatcher implementations (LLM-backed,
  * search-based, …) can be plugged in behind this seam without touching `:core`
  * simulation code.
@@ -47,9 +50,9 @@ package cz.vutbr.fit.interlockSim.sim
  *
  * @see RuleBasedDispatcher
  * @see DispatchObservation
- * @see DispatchDecision
+ * @see HighLevelCommand
  * @since Issue #540 (SP0.1 — Goal 10); reshaped to a pure seam in Issue #729
- *   (SP0.7 — Goal 10)
+ *   (SP0.7 — Goal 10); returns [HighLevelCommand] since Issue #1634 (SP11.13)
  */
 fun interface Dispatcher {
 	/**
@@ -57,9 +60,9 @@ fun interface Dispatcher {
 	 *
 	 * @param observed Read-only view of the current dispatch-relevant state for
 	 *   this tick.
-	 * @return The decisions to apply this tick, in the order they should be
-	 *   applied. Never empty — implementations return `listOf(DispatchDecision.NoAction)`
+	 * @return The commands to apply this tick, in the order they should be
+	 *   applied. Never empty — implementations return a single [HighLevelCommand.NoOp]
 	 *   when there is nothing to dispatch.
 	 */
-	fun decide(observed: DispatchObservation): List<DispatchDecision>
+	fun decide(observed: DispatchObservation): List<HighLevelCommand>
 }

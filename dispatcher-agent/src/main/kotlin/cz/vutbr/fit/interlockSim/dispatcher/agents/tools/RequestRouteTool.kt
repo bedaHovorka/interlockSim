@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents.tools
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.NextSectionTargets
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
@@ -38,7 +39,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * `execute()` runs on the agent driver thread. It emits [DispatchAction.RequestRoute] to the
  * active [sinkHolder] (fire-and-forget). In production the agent factory installs a sink that
- * converts every emitted action to a [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posts
+ * converts every emitted action to a [cz.vutbr.fit.interlockSim.command.HighLevelCommand] and posts
  * it to the arm's hand-off ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]) for the kDisco
  * thread — [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]'s
  * [cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode] checks are the gates there. Nothing validates

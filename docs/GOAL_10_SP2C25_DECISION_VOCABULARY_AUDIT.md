@@ -115,7 +115,7 @@ So `ApproveTrain`, `ReservePath`, `NoAction` are all real, frequently-hit ticks 
 `toSeparatorName`) and increments the sim-thread block-transition test counter
 (`ShuntingLoop.incrementBlockTransition`). The tool-driven `RequestRoute` reserves an
 **end-to-end path** via the interlocking's own route-finding and, by design, does **not**
-increment that counter (`DispatchDecision.kt:269-283`). Collapsing both into a single
+increment that counter (the KDoc of `HighLevelCommand.RequestRoute`; the decision type it cited retired in #1634). Collapsing both into a single
 `DispatchAction.RequestRoute` is a many-to-one semantic merge, not a rename.
 
 ## 7. `HoldTrain` — the flagged open question, resolved

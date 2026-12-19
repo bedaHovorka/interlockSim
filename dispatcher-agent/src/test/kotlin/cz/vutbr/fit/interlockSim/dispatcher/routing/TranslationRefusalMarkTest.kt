@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
@@ -24,7 +25,6 @@ import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 
@@ -50,12 +50,12 @@ class TranslationRefusalMarkTest {
 				routeTable = RouteTable.EMPTY
 			)
 		fixture.pipeline.ledger.refuse(
-			fixture.parent(DispatchDecision.ApproveTrain("T1")),
+			fixture.parent(HighLevelCommand.ApproveTrain("T1")),
 			Denial.Plain(DenialCode.DROPPED_INVALID, "ApproveTrain has no command form"),
 			cycleId = 7L
 		)
 		val admit = LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L)
-		fixture.post(admit to fixture.parent(DispatchDecision.ApproveTrain("T2")))
+		fixture.post(admit to fixture.parent(HighLevelCommand.ApproveTrain("T2")))
 
 		fixture.drain(applier, steps = 3)
 

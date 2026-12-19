@@ -16,9 +16,9 @@ import cz.vutbr.fit.interlockSim.command.replay.CommandStreamReplayer
 import cz.vutbr.fit.interlockSim.command.replay.ReplayFailure
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
+import cz.vutbr.fit.interlockSim.dispatcher.isDecisionFamily
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 
 /**
  * The replay of a recorded LLM-arm run on the routed path (Issue #1482; command-model ADR part 1 §6), with no
@@ -79,33 +79,14 @@ class RoutedReplayFeeder(
 }
 
 /**
- * The [DispatchDecision] a routed decision of today's vocabulary was before `toHighLevelCommand` (Issue #1482):
- * the inverse of that mapping, `null` for a command no decision maps to (the V2 commands).
- */
-fun HighLevelCommand.toDispatchDecision(): DispatchDecision? =
-	when (this) {
-		is HighLevelCommand.ApproveTrain -> DispatchDecision.ApproveTrain(train)
-		is HighLevelCommand.ReservePath -> DispatchDecision.ReservePath(train, fromSemaphoreName, toTargetName)
-		is HighLevelCommand.RequestRoute -> DispatchDecision.RequestRoute(train, fromName, toName)
-		is HighLevelCommand.CancelTrainRoutes -> DispatchDecision.ReleaseRoute(train)
-		is HighLevelCommand.NoOp -> DispatchDecision.NoAction
-		is HighLevelCommand.SetRoute,
-		is HighLevelCommand.Reroute,
-		is HighLevelCommand.CancelRoute,
-		is HighLevelCommand.RenewRoute,
-		is HighLevelCommand.HoldTrain,
-		is HighLevelCommand.ReleaseHold -> null
-	}
-
-/**
- * Whether the routed drain can carry this recorded parent out (Issue #1588): a V1 command (it has a
- * [toDispatchDecision]) or one of the V2 commands built so far, `set_route`, `cancel_route` by id and
+ * Whether the routed drain can carry this recorded parent out (Issue #1588): a command of the V1 decision family
+ * ([isDecisionFamily]) or one of the V2 commands built so far, `set_route`, `cancel_route` by id and
  * `renew_route`. `reroute`, `hold_train` and `release_hold` have no live producer on the LLM arm yet; a recording
  * that holds one stops the replay with [ReplayFailure.NoRoutedForm]. Public so the `replay` CLI refuses a recording
  * by the same predicate before any replay starts.
  */
 fun HighLevelCommand.hasRoutedForm(): Boolean =
-	toDispatchDecision() != null ||
+	isDecisionFamily() ||
 		this is HighLevelCommand.SetRoute ||
 		(this is HighLevelCommand.CancelRoute && !emergency) ||
 		this is HighLevelCommand.RenewRoute

@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.observation.BlockView
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.ReservationView
@@ -38,7 +39,7 @@ import org.junit.jupiter.api.Test
  * rejected it (guard added in commit `e1e4b660`), but the LLM never received a machine-readable
  * rejection reason and kept retrying. [ActionValidator] is the **outer** gate that fires first,
  * produces a machine-readable [RejectionCode.ROUTE_ALREADY_HELD_TO_SAME_TARGET] reason, and
- * prevents the [DispatchDecision][cz.vutbr.fit.interlockSim.sim.DispatchDecision] from ever
+ * prevents the [HighLevelCommand][cz.vutbr.fit.interlockSim.sim.HighLevelCommand] from ever
  * being posted to the queue.
  *
  * ## What this test asserts
@@ -48,7 +49,7 @@ import org.junit.jupiter.api.Test
  *    whose `targetName == "B"`.
  * 2. After the validation runs, **zero calls** to `DecisionPoster.postAll` were made —
  *    the rejected action never reached the hand-off, never became a
- *    [cz.vutbr.fit.interlockSim.sim.DispatchDecision], and never reached
+ *    [cz.vutbr.fit.interlockSim.command.HighLevelCommand], and never reached
  *    [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService].
  *
  * @see ActionValidatorTableTest for the full table of all rejection codes

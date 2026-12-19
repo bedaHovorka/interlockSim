@@ -50,8 +50,8 @@ import java.util.concurrent.TimeUnit
  * 4. **Who calls `NetworkActuatorPort.requestRoute`** (SP3.1 #1456 Q9, Issue #1459).
  *    [ALLOWED_REQUEST_ROUTE_CALLERS] — since Issue #1480 the one executor of the low-level drain,
  *    `NetworkCommandExecutor`, which every arm's commands reach (`DispatchDecisionApplier`, the
- *    synchronous wiring and the CI twins), plus `applyToolDrivenToActuator` (`ToolDrivenDecisions`), the
- *    shared helper of the decision subtypes with no command form. Both run at the control-step drain
+ *    synchronous wiring and the CI twins). Since Issue #1634 it is the only one: the shared helper of the
+ *    decision subtypes with no command form retired with the decision type. It runs at the control-step drain
  *    on the simulation thread; the routing and dispatcher threads post commands and never call it.
  *
  * The point is not that any list is short but that none of them can grow silently: every new
@@ -149,8 +149,7 @@ class TargetSelectionSingleEntryTest {
 		 */
 		val ALLOWED_REQUEST_ROUTE_CALLERS =
 			setOf(
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/command/NetworkCommandExecutor.kt",
-				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/ToolDrivenDecisions.kt"
+				"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/command/NetworkCommandExecutor.kt"
 			)
 
 		val ALLOWED_CANDIDATE_TARGET_FILES =

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 
 /**
@@ -17,7 +18,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  * Exactly two subtypes exist:
  *
  * - [Valid] — the action passed all pre-execution checks and may be converted to a
- *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] and posted to a decision hand-off
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand] and posted to a decision hand-off
  *   ([DecisionPoster]).
  * - [Rejected] — the action was rejected before any mutation occurred; [Rejected.denial]
  *   is the machine-readable reason the dispatcher can read on the next tick.

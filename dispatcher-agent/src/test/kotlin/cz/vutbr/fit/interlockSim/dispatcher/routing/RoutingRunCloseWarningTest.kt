@@ -19,10 +19,10 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -56,9 +56,9 @@ class RoutingRunCloseWarningTest {
 	fun `a run closed with a posted command and a refusal not drained logs one warning with both counts`() {
 		val fixture = RoutedDrainFixture()
 		val admit = LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L)
-		fixture.post(admit to fixture.parent(DispatchDecision.ApproveTrain("T1")))
+		fixture.post(admit to fixture.parent(HighLevelCommand.ApproveTrain("T1")))
 		fixture.pipeline.ledger.refuse(
-			fixture.parent(DispatchDecision.ApproveTrain("T2")),
+			fixture.parent(HighLevelCommand.ApproveTrain("T2")),
 			Denial.Plain(DenialCode.DROPPED_INVALID, "refused at N"),
 			cycleId = 1L
 		)
@@ -72,7 +72,7 @@ class RoutingRunCloseWarningTest {
 	fun `a run closed twice counts and warns once`() {
 		val fixture = RoutedDrainFixture()
 		val admit = LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L)
-		fixture.post(admit to fixture.parent(DispatchDecision.ApproveTrain("T1")))
+		fixture.post(admit to fixture.parent(HighLevelCommand.ApproveTrain("T1")))
 		val run = fixture.pipeline.current
 
 		// Replaced by the next start, then closed again by its own driver's bracket.

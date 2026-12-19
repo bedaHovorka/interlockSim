@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 
@@ -28,7 +29,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  *   which read mutable state and are kDisco-thread-only.
  * - **Actuator tools** - Commands posted (fire-and-forget) to the arm's hand-off
  *   ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]) as
- *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision]s (e.g. set signal, request route), applied
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand]s (e.g. set signal, request route), applied
  *   on the kDisco thread by [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier].
  */
 interface DomainTool {
@@ -76,7 +77,7 @@ interface DomainTool {
 	 *   snapshot they read may be one kDisco tick stale.
 	 *
 	 * - **Actuator tools** do **not** touch a [NetworkActuatorPort] directly. They build a
-	 *   [cz.vutbr.fit.interlockSim.sim.DispatchDecision] subtype and post it (fire-and-forget) to
+	 *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand] subtype and post it (fire-and-forget) to
 	 *   the arm's hand-off via [cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster.postAll].
 	 *   [cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier] drains it on the
 	 *   kDisco thread (registered as a

@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
@@ -31,7 +32,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.SleepingPacingRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.runProcessedCycles
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
@@ -344,7 +344,7 @@ class ForcedRunawayCostTest {
 		var closeCalls: Int = 0
 			private set
 
-		override suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision> = emptyList()
+		override suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand> = emptyList()
 
 		override suspend fun close() {
 			closeCalls++

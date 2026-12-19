@@ -11,9 +11,7 @@ package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
 import assertk.assertions.contains
-import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
-import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -27,18 +25,14 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Unit tests for SP2b.5 (Issue #560 — Goal 10):
- * - [DispatchDecision.rationale] as `List<String>` with rule-evaluation content.
- * - [CandidatePathRuleEngine.selectWithRationale] returning `Pair<PathCandidate?, List<String>>`.
- *
- * These tests focus on the NEW functionality introduced in SP2b.5; backward-
- * compatibility tests for the existing subtypes live in [DispatchDecisionSp2b1Test].
- * Tests for the shared `toRationaleLogSuffix` formatter and for the
- * `DispatchDecisionApplier` log-line integration live in `:dispatcher-agent`
- * (`DispatchDecisionApplierSp2b5Test`).
+ * [CandidatePathRuleEngine.selectWithRationale] returning `Pair<PathCandidate?, List<String>>` with rule-evaluation
+ * content. The decision-side rationale list retired with the decision type (Issue #1634: no production dispatcher
+ * filled it), and with it the tests that put a rationale on a decision. Tests for the shared `toRationaleLogSuffix`
+ * formatter live in `:dispatcher-agent` (`DispatchDecisionApplierSp2b5Test`).
  *
  * @since Issue #560 (SP2b.5 — Goal 10)
  */
-@DisplayName("DispatchDecision — SP2b.5 rationale as List<String> (Issue #560)")
+@DisplayName("SP2b.5 rule-engine rationale as List<String> (Issue #560)")
 @Timeout(10, unit = TimeUnit.SECONDS)
 class DispatchDecisionSp2b5Test {
 	// ── Helpers ──────────────────────────────────────────────────────────────
@@ -155,66 +149,6 @@ class DispatchDecisionSp2b5Test {
 			val rulesEntry = rationale.first { it.contains("Rules") || it.contains("priority") }
 			assertThat(rulesEntry).contains("SHORTEST_PATH")
 			assertThat(rulesEntry).contains("FEWEST_SWITCH_MOVEMENTS")
-		}
-	}
-
-	// ── DispatchDecision.rationale as List<String> ────────────────────────────
-
-	@Nested
-	@DisplayName("DispatchDecision.rationale is a List<String>")
-	inner class RationaleAsList {
-		@Test
-		@DisplayName("rationale can carry multiple rule-evaluation strings")
-		fun rationaleCanCarryMultipleEntries() {
-			val decision =
-				DispatchDecision.ApproveTrain(
-					trainId = "T1",
-					rationale =
-						listOf(
-							"Rule 1: capacity not reached",
-							"Rule 2: FIFO — T1 is first in queue"
-						)
-				)
-
-			assertThat(decision.rationale).containsExactly(
-				"Rule 1: capacity not reached",
-				"Rule 2: FIFO — T1 is first in queue"
-			)
-		}
-
-		@Test
-		@DisplayName("rationale from CandidatePathRuleEngine is assignable to DispatchDecision.rationale")
-		fun ruleEngineRationaleAssignableToDecision() {
-			val engine = CandidatePathRuleEngine()
-			val (_, rationale) = engine.selectWithRationale(listOf(testCandidate()))
-
-			// Simulate what a future dispatcher would do: assign rule-engine rationale to a decision
-			val decision = DispatchDecision.ApproveTrain("T1", rationale = rationale)
-
-			assertThat(decision.rationale).isNotEmpty()
-			assertThat(decision.rationale).isEqualTo(rationale)
-		}
-
-		@Test
-		@DisplayName("A request decision's rationale accepts a multi-entry list (was HoldTrain, Issue #1483)")
-		fun holdTrainAcceptsMultiEntryRationale() {
-			// Issue #1483: the hold is no longer a decision (it is the low-level hold, which has no rationale),
-			// so the other train-lifecycle-free subtype with a free-text rationale carries this case.
-			val decision =
-				DispatchDecision.RequestRoute(
-					trainName = "T2",
-					fromEndpointName = "zA",
-					toEndpointName = "doA1",
-					rationale =
-						listOf(
-							"Conflict detected on block 'k1'",
-							"Holding T2 for 60s to create spacing"
-						)
-				)
-
-			assertThat(decision.rationale).hasSize(2)
-			assertThat(decision.rationale[0]).contains("k1")
-			assertThat(decision.rationale[1]).contains("60s")
 		}
 	}
 }

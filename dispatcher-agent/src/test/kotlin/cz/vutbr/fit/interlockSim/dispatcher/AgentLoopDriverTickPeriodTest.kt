@@ -12,10 +12,10 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThan
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
 import io.mockk.every
@@ -52,7 +52,7 @@ class AgentLoopDriverTickPeriodTest {
 			}
 		}
 	private val planner: DispatcherPlanner =
-		mockk(relaxed = true) { coEvery { plan(any()) } returns listOf(DispatchDecision.NoAction) }
+		mockk(relaxed = true) { coEvery { plan(any()) } returns listOf(HighLevelCommand.NoOp()) }
 
 	// #926: pin currentSpeedMultiplier() to 1.0 — a relaxed mock defaults Double to 0.0, which
 	// would zero out the wall-time subtraction in the throttle delta and mask the fix.

@@ -15,6 +15,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
@@ -36,7 +37,6 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -201,7 +201,7 @@ class DispatcherRuntimeLockStepRunsTest : DispatcherKoinTestBase() {
 					maxSpeedMultiplier = PlannerCapabilities.UNRESTRICTED
 				)
 
-			override suspend fun plan(observation: DispatchObservation): List<DispatchDecision> {
+			override suspend fun plan(observation: DispatchObservation): List<HighLevelCommand> {
 				scripted.commandsAt(loop.latestDispatchLoopSnapshot())
 				return emptyList()
 			}

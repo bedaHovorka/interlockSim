@@ -26,8 +26,8 @@ import java.io.File
 class RetiredHoldDecisionArchitectureTest {
 	private val forbidden =
 		listOf(
-			Regex("\\bDispatchDecision" + "\\.HoldTrain\\b"),
-			Regex("\\bDispatchDecisionKind" + "\\.HOLD_TRAIN\\b"),
+			Regex("\\bDispatch" + "Decision\\.HoldTrain\\b"),
+			Regex("\\bDispatch" + "DecisionKind\\.HOLD_TRAIN\\b"),
 			Regex("\\bHOLD_" + "TRAIN\\("),
 			Regex("\\bapplyHold" + "Train\\b")
 		)

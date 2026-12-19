@@ -15,6 +15,7 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
@@ -22,7 +23,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.mockk
@@ -66,7 +66,7 @@ class ManualMultiPartParentTest {
 
 	/** Posts one parent of [author] with two parts, the second ending the hold of T1, and drains it. */
 	private fun drainTwoPartParent(author: ActionAuthor) {
-		val parent = fixture.parent(DispatchDecision.ApproveTrain("T2"), author = author)
+		val parent = fixture.parent(HighLevelCommand.ApproveTrain("T2"), author = author)
 		fixture.post(
 			LowLevelCommand.AdmitTrain("T2", author, 0L) to parent,
 			LowLevelCommand.ReleaseHold("T1", author, 0L) to parent

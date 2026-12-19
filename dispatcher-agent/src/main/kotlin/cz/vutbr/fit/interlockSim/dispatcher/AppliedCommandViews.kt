@@ -14,7 +14,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionSubject
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
-import cz.vutbr.fit.interlockSim.sim.DispatchDecisionKind
 
 /**
  * The [ActionSubject.command] of a renewal (`renew_route`, Issue #1589), which `IdleWorkWatchdogStep.commandSink`
@@ -24,28 +23,27 @@ internal const val RENEW_ROUTE_COMMAND: String = "renew_route"
 
 /**
  * How [DispatchDecisionApplier] names a [HighLevelCommand] it carries out in the run record: the decision
- * kind (the simple name of the `DispatchDecision` it stands for, as `AuthoredAction.decisionKind` has
- * always recorded) and the [ActionSubject]. A command that arrives as a decision and one that a CI twin
- * hands in directly are recorded alike (Issue #1480). `null` for a `no_op`, which is never an action.
+ * kind and the [ActionSubject]. The V1 family keeps the wire names the retired decision type recorded
+ * (`AuthoredAction.decisionKind` and the command type the model reads): a by-train release is `ReleaseRoute` /
+ * `cancel_route` (Issue #1634: types are renamed, wire names are not). `null` for a `no_op`, which is never an
+ * action. A V2 command is recorded under its own simple name and the train it names.
  *
- * Only the commands the agent stack carries out today have a name of their own; a V2 command is recorded
- * under its own simple name and the train it names (SP11 gives the V2 tools their record rows). Its subject spells
- * the call's arguments as `RejectionRecordingTool` does for a pre-check refusal of the same call: `via` as `from`,
- * the target as `to`, and the route id of `cancel_route` and `renew_route` (which name no train) as `to`, so the
- * refusals of two different routes never chain as one in `RepeatCounter`.
+ * A V2 command's subject spells the call's arguments as `RejectionRecordingTool` does for a pre-check refusal of
+ * the same call: `via` as `from`, the target as `to`, and the route id of `cancel_route` and `renew_route` (which
+ * name no train) as `to`, so the refusals of two different routes never chain as one in `RepeatCounter`.
  */
 internal fun HighLevelCommand.recordedAs(): Pair<String, ActionSubject>? =
 	when (this) {
 		is HighLevelCommand.NoOp -> null
 		is HighLevelCommand.ApproveTrain ->
-			"ApproveTrain" to ActionSubject(DispatchDecisionKind.APPROVE_TRAIN.commandType, train)
+			"ApproveTrain" to ActionSubject("approve_train", train)
 		is HighLevelCommand.ReservePath ->
 			"ReservePath" to
-				ActionSubject(DispatchDecisionKind.RESERVE_PATH.commandType, train, fromSemaphoreName, toTargetName)
+				ActionSubject("reserve_path", train, fromSemaphoreName, toTargetName)
 		is HighLevelCommand.RequestRoute ->
-			"RequestRoute" to ActionSubject(DispatchDecisionKind.REQUEST_ROUTE.commandType, train, fromName, toName)
+			"RequestRoute" to ActionSubject("request_route", train, fromName, toName)
 		is HighLevelCommand.CancelTrainRoutes ->
-			"ReleaseRoute" to ActionSubject(DispatchDecisionKind.RELEASE_ROUTE.commandType, train)
+			"ReleaseRoute" to ActionSubject("cancel_route", train)
 		is HighLevelCommand.SetRoute -> "SetRoute" to ActionSubject("set_route", train, via.orEmpty(), target)
 		is HighLevelCommand.Reroute -> "Reroute" to ActionSubject("reroute", train, via.orEmpty(), target)
 		is HighLevelCommand.CancelRoute -> "CancelRoute" to ActionSubject("cancel_route", "", to = routeId)
@@ -88,7 +86,7 @@ internal fun requestRouteOutcome(
 		// Issue #1459: the command is one the validator should have refused; the message names the train.
 		is RouteRequestResult.UnknownTrain ->
 			AppliedOutcome.DroppedInvalid(
-				commandType = DispatchDecisionKind.REQUEST_ROUTE.commandType,
+				commandType = "request_route",
 				trainId = train,
 				message = "Unknown train '${result.trainName}': it is neither queued nor active, so no route was set",
 				id = id,
@@ -106,3 +104,47 @@ internal fun requestRouteOutcome(
 			)
 	}
 }
+
+/** The command type of a `no_op`, as the model has always read it (the retired `NoAction`'s wire name). */
+internal const val NO_ACTION_COMMAND_TYPE: String = "no_action"
+
+/** The decision kind a `no_op` is named by where one is named at all (the retired `NoAction`'s simple name). */
+internal const val NO_ACTION_KIND: String = "NoAction"
+
+/**
+ * The command type the model reads for this command, emitted verbatim in [AppliedOutcome.DroppedInvalid.commandType]
+ * and its siblings: the tool name of [recordedAs], [NO_ACTION_COMMAND_TYPE] for a `no_op` (Issue #1634; the
+ * retired decision kind's `commandType`, value for value).
+ */
+internal fun HighLevelCommand.commandTypeName(): String = recordedAs()?.second?.command ?: NO_ACTION_COMMAND_TYPE
+
+/** The train this command names, or an empty string when it names none (a `no_op`, a route-id command). */
+internal fun HighLevelCommand.extractTrainId(): String = recordedAs()?.second?.trainId.orEmpty()
+
+/** The decision kind an [ActionOutcome] records for this command ([recordedAs]; [NO_ACTION_KIND] for a `no_op`). */
+internal fun HighLevelCommand.recordedKind(): String = recordedAs()?.first ?: NO_ACTION_KIND
+
+/** The command, train and endpoints of this command, as an [ActionOutcome] names them (Issue #1464). */
+internal fun HighLevelCommand.subject(): ActionSubject =
+	recordedAs()?.second ?: ActionSubject(NO_ACTION_COMMAND_TYPE, "")
+
+/**
+ * Whether this command belongs to the V1 decision family (the commands the retired decision type mapped to:
+ * `approve_train`, the rule-based hop, the V1 route request and by-train release, `no_op`). The applier carries
+ * such a command out through its per-command path with today's bookkeeping; a V2 command through the command path.
+ * The routed replay feeds only parents of this family (`ReplayCommand`).
+ */
+fun HighLevelCommand.isDecisionFamily(): Boolean =
+	when (this) {
+		is HighLevelCommand.ApproveTrain,
+		is HighLevelCommand.ReservePath,
+		is HighLevelCommand.RequestRoute,
+		is HighLevelCommand.CancelTrainRoutes,
+		is HighLevelCommand.NoOp -> true
+		is HighLevelCommand.SetRoute,
+		is HighLevelCommand.Reroute,
+		is HighLevelCommand.CancelRoute,
+		is HighLevelCommand.RenewRoute,
+		is HighLevelCommand.HoldTrain,
+		is HighLevelCommand.ReleaseHold -> false
+	}

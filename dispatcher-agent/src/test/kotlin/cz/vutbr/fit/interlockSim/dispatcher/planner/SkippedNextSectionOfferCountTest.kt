@@ -17,6 +17,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
@@ -24,7 +25,6 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
 import io.mockk.coEvery
@@ -102,7 +102,7 @@ class SkippedNextSectionOfferCountTest {
 	private fun planOnce(
 		planAdapter: KoogAgentPlanAdapter,
 		observation: DispatchObservation = offeringObservation
-	): Pair<List<DispatchDecision>, TickRecord> {
+	): Pair<List<HighLevelCommand>, TickRecord> {
 		val recorded = mutableListOf<TickRecord>()
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
 		val decisions = runBlocking { planAdapter.plan(observation) }
@@ -422,7 +422,7 @@ class SkippedNextSectionOfferCountTest {
 	}
 
 	private data class TwoCycleRun(
-		val decisions: List<List<DispatchDecision>>,
+		val decisions: List<List<HighLevelCommand>>,
 		val emissions: List<List<DispatchAction>>,
 		val outcomes: List<TickOutcome>,
 		val counts: List<NextSectionOfferCount?>,
@@ -452,7 +452,7 @@ class SkippedNextSectionOfferCountTest {
 		val planAdapter = adapter(koogAgent, sinkHolder = sinkHolder, cycleHistory = history, counter = counter)
 		val recorded = mutableListOf<TickRecord>()
 		planAdapter.addTickListener(PlannerTickListener { recorded.add(it) })
-		val decisions = mutableListOf<List<DispatchDecision>>()
+		val decisions = mutableListOf<List<HighLevelCommand>>()
 		val emissions = mutableListOf<List<DispatchAction>>()
 		repeat(2) {
 			decisions += runBlocking { planAdapter.plan(offeringObservation) }

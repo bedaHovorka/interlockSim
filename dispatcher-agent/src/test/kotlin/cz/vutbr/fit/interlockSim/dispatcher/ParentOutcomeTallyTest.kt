@@ -23,6 +23,7 @@ import assertk.assertions.prop
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
@@ -31,7 +32,6 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -46,7 +46,7 @@ class ParentOutcomeTallyTest {
 
 	private fun parent(train: String = "T1"): RoutedDecision =
 		RoutedDecision(
-			DispatchDecision.ApproveTrain(train),
+			HighLevelCommand.ApproveTrain(train),
 			CommandCorrelationMap.CommandAndTick(CommandId(1L), 0L, author, "")
 		)
 
