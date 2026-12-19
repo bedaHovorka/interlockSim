@@ -109,13 +109,31 @@ object V2TrialCorpus {
 	fun sha256(text: String): String =
 		MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
-	/** One cycle of the scripted run: its tick, simulated time, canonical message and the tools legal in it. */
+	/**
+	 * One cycle of the scripted run: its tick, simulated time, canonical message, the tools legal in it, and whether
+	 * an active train holds a route it has not entered (the state in which `reroute` is the tool in question).
+	 */
 	class Cycle(
 		val tick: Long,
 		val simTime: Double,
 		val canonicalMessage: String,
-		val legalTools: Set<String>
-	)
+		val legalTools: Set<String>,
+		val holdsUnenteredRoute: Boolean = false
+	) {
+		/**
+		 * Whether this cycle is a target message of [tool]: a legal call of the tool exists in it; for `reroute`, an
+		 * active train holds an unentered route.
+		 *
+		 * `reroute` is the exception (traffic-simulation-expert ruling, 2026-12-19): since 4a5f63bb9 a reroute passes
+		 * every `set_route` guard (ADR part 2 §2.3), and on `cervenyUjezd` no reroute is legal under them: the train of
+		 * an unentered route has one useful target, the one it already holds. Its target messages are the states
+		 * where reroute is the tool in question, and 0/20 legal calls is expected there, not a defect by itself.
+		 * Reroute legality is measured on the Praha corpus.
+		 */
+		fun selects(tool: String): Boolean = if (tool == REROUTE) holdsUnenteredRoute else tool in legalTools
+	}
+
+	private const val REROUTE = "reroute"
 
 	/**
 	 * Runs the script for [horizon] seconds and returns every cycle in order (the rebuild): the canonical message
@@ -149,23 +167,31 @@ object V2TrialCorpus {
 			)
 		run.onCycle = { tick, message ->
 			val snapshot = run.snapshot()
+			val active =
+				snapshot.snapshot.trainPerceptions
+					.map { it.trainId }
+					.toSet()
 			cycles +=
 				Cycle(
 					tick,
 					snapshot.snapshot.simTime,
 					names.canonical(message),
-					TrialJudge.legalToolsAt(snapshot, run.routeTable, run.heldTrains())
+					TrialJudge.legalToolsAt(snapshot, run.routeTable, run.heldTrains()),
+					snapshot.snapshot.routes.any { !it.entered && it.trainId in active }
 				)
 		}
 		run.start()?.let { throw IllegalStateException("The scripted run failed", it) }
 		return cycles
 	}
 
-	/** Draws [PER_TOOL] entries per tool from [cycles], evenly spread over the cycles where the tool is legal. */
+	/**
+	 * Draws [PER_TOOL] entries per tool from [cycles], evenly spread over the cycles that are the tool's target
+	 * messages ([Cycle.selects]: where the tool is legal; for `reroute`, where a train holds an unentered route).
+	 */
 	fun select(cycles: List<Cycle>): List<CorpusEntry> =
 		TOOLS.flatMap { tool ->
-			val eligible = cycles.filter { tool in it.legalTools }
-			check(eligible.size >= PER_TOOL) { "Only ${eligible.size} cycles where $tool is legal; need $PER_TOOL" }
+			val eligible = cycles.filter { it.selects(tool) }
+			check(eligible.size >= PER_TOOL) { "Only ${eligible.size} target cycles of $tool; need $PER_TOOL" }
 			(0 until PER_TOOL).map { i ->
 				val cycle = eligible[i * eligible.size / PER_TOOL]
 				CorpusEntry(

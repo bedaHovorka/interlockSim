@@ -51,7 +51,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			val cycle = cycles[entry.step]
 			assertThat(cycle, name = "cycle of $entry").isNotNull()
 			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
-			assertThat(entry.targetTool in cycle.legalTools, name = "${entry.targetTool} legal at ${entry.step}").isTrue()
+			assertThat(cycle.selects(entry.targetTool), name = "${entry.targetTool} target at ${entry.step}").isTrue()
 		}
 	}
 
