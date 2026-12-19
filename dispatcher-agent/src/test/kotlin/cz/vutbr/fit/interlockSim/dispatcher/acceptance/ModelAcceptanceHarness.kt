@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
@@ -18,7 +19,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.trial.ChatTurn
 import cz.vutbr.fit.interlockSim.dispatcher.trial.CorpusEntry
 import cz.vutbr.fit.interlockSim.dispatcher.trial.ModelBackend
+import cz.vutbr.fit.interlockSim.dispatcher.trial.OllamaForwarding
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
+import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialRecord
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialCorpus
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRun
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRunner
@@ -39,10 +42,22 @@ data class Provenance(
 	val jarSha256: String
 )
 
-/** A model for one attempt of a trial or a run: its [ModelBackend] and the infrastructure failure it saw, if any. */
+/**
+ * A model for one attempt of a trial or a run: its [ModelBackend] and the infrastructure failures it saw, split at the
+ * model's first output as [OllamaForwarding] splits them (R50).
+ */
 interface AttemptModel : ModelBackend {
-	/** The transport error or HTTP failure of the attempt (R50), or `null`. */
-	val infraFailure: String?
+	/** Whether the model has answered a `/api/chat` turn of the attempt. */
+	val answered: Boolean
+
+	/** The first transport error or HTTP failure before the model's first output, or `null`: the attempt is rerun. */
+	val failureBeforeOutput: String?
+
+	/** The first transport error or HTTP failure after the model's first output, or `null`: the attempt is kept. */
+	val failureAfterOutput: String?
+
+	/** Why the trial [record] is rerun (R50), or `null` when it is kept ([OllamaForwarding.rerunReasonOf]). */
+	fun rerunReason(record: TrialRecord): String? = OllamaForwarding.rerunReasonOf(record, failureBeforeOutput, answered)
 }
 
 /**
@@ -69,7 +84,9 @@ class ModelAcceptanceHarness(
 	private val wiredRunner: WiredRunner,
 	private val commands: CommandRunner = ProcessCommandRunner,
 	private val source: ModelfileHashSource = OllamaModelfileHashSource(endpoint),
-	private val model: () -> AttemptModel = { ForwardingAttempt(endpoint) },
+	private val model: (DispatcherModelProfile) -> AttemptModel = {
+		ForwardingAttempt(endpoint, it.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS)
+	},
 	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it },
 	private val profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped,
 	private val log: (String) -> Unit = ::println
@@ -161,7 +178,7 @@ class ModelAcceptanceHarness(
 					log("Acceptance: set $prefix is void (more than ${AcceptanceRules.MAX_RERUNS} reruns)")
 					return
 				}
-				val attempt = model()
+				val attempt = model(profile)
 				val record =
 					try {
 						runner.trial(entry, attempt, expected, injectDenial = item == TrialItem.L2, samplingSeed = seed)
@@ -169,18 +186,19 @@ class ModelAcceptanceHarness(
 						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, e.message ?: e.toString()))
 						continue
 					}
-				val failure = attempt.infraFailure
+				val reason = attempt.rerunReason(record)
 				when {
-					failure != null -> ledger.append(InfraEvent(id, InfraCause.TRANSPORT, failure))
+					reason == null -> {
+						ledger.append(TrialOutcome.of(id, cell.id, item, record, expected, attempt.failureAfterOutput))
+						return@forEachIndexed
+					}
 					!record.messageMatches -> {
 						val actual = record.stepMessage?.let(V2TrialCorpus::sha256)
 						ledger.append(InfraEvent(id, InfraCause.MESSAGE_MISMATCH, "expected $expected, rebuilt $actual"))
 						record.stepMessage?.let { folderOf(cell.profile).resolve("mismatch-${id.replace('/', '_')}.txt").writeText(it) }
 					}
-					else -> {
-						ledger.append(TrialOutcome.of(id, cell.id, item, record, expected))
-						return@forEachIndexed
-					}
+					attempt.failureBeforeOutput != null -> ledger.append(InfraEvent(id, InfraCause.TRANSPORT, reason))
+					else -> ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, reason))
 				}
 			}
 		}
@@ -195,7 +213,7 @@ class ModelAcceptanceHarness(
 			val ledger = TrialLedger(folderOf(cell.profile))
 			val id = "${cell.id}/perf/"
 			while (ledger.reruns(id) <= AcceptanceRules.MAX_RERUNS) {
-				val attempt = model()
+				val attempt = model(cell.profile(profiles))
 				val cycles =
 					try {
 						perfRun(cell, attempt)
@@ -203,7 +221,7 @@ class ModelAcceptanceHarness(
 						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, e.message ?: e.toString()))
 						continue
 					}
-				val failure = attempt.infraFailure
+				val failure = attempt.failureBeforeOutput
 				if (failure != null) {
 					ledger.append(InfraEvent(id, InfraCause.TRANSPORT, failure))
 				} else {
@@ -324,12 +342,15 @@ class ModelAcceptanceHarness(
 			mkdirs()
 		}
 
-	/** A [ForwardingModel] as one attempt. */
+	/** One attempt on the live Ollama: [OllamaForwarding], the one forwarder of the trials, with its R50 split. */
 	private class ForwardingAttempt(
-		endpoint: String
+		endpoint: String,
+		responseTimeoutSeconds: Long
 	) : AttemptModel {
-		private val forwarding = ForwardingModel(endpoint)
-		override val infraFailure: String? get() = forwarding.infraFailure
+		private val forwarding = OllamaForwarding(endpoint, responseTimeoutSeconds)
+		override val answered: Boolean get() = forwarding.answered
+		override val failureBeforeOutput: String? get() = forwarding.failureBeforeOutput
+		override val failureAfterOutput: String? get() = forwarding.failureAfterOutput
 
 		override fun chat(turn: ChatTurn): String = forwarding.chat(turn)
 

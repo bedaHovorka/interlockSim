@@ -62,7 +62,11 @@ data class TrialOutcome(
 	val endedWithText: Boolean,
 	/** In the JSON-plan mode, whether the answer parsed as the plan object; `null` in the tool-calling modes. */
 	val answerParsed: Boolean? = null,
-	val facts: List<OllamaCallFacts>
+	val facts: List<OllamaCallFacts>,
+	/** An infrastructure failure after the model's first output: noted, the trial is kept (R50). */
+	val failureAfterOutput: String? = null,
+	/** The failure that ended the trial's run after the model answered, `null` when it ran to its end. */
+	val runFailure: String? = null
 ) {
 	val modelCalls: List<JudgedCall> get() = if (injected) calls.drop(1) else calls
 	val anyLegal: Boolean get() = modelCalls.any { it.legal }
@@ -78,7 +82,8 @@ data class TrialOutcome(
 			cell: String,
 			item: TrialItem,
 			record: TrialRecord,
-			messageSha256: String
+			messageSha256: String,
+			failureAfterOutput: String? = null
 		): TrialOutcome {
 			val jsonPlan = record.answerParsed != null
 			return TrialOutcome(
@@ -97,7 +102,9 @@ data class TrialOutcome(
 				turns = record.exchanges.size,
 				endedWithText = record.endedWithText,
 				answerParsed = record.answerParsed,
-				facts = record.exchanges.map { OllamaCallFacts.of(it, ToolSurface.V2.toolNames, contentLeaks = !jsonPlan) }
+				facts = record.exchanges.map { OllamaCallFacts.of(it, ToolSurface.V2.toolNames, contentLeaks = !jsonPlan) },
+				failureAfterOutput = failureAfterOutput,
+				runFailure = record.runFailure
 			)
 		}
 

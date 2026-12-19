@@ -20,6 +20,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
@@ -68,7 +69,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	private fun harness(
 		run: AcceptanceRunFile,
-		model: () -> AttemptModel,
+		model: (DispatcherModelProfile) -> AttemptModel,
 		commands: CommandRunner = ScriptedAcceptance.Commands(),
 		sweep: WiredRunner = ScriptedAcceptance.Sweep()
 	) = ModelAcceptanceHarness(
@@ -205,6 +206,24 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.toSet()
 		).isEqualTo(setOf(Verdict.VOID))
 		assertThat(result.voidSets.map { it.reruns }.toSet()).isEqualTo(setOf(AcceptanceRules.MAX_RERUNS + 1))
+	}
+
+	@Test
+	fun `an HTTP 500 after a model answer keeps the trial and counts no rerun`() {
+		val run =
+			runFile(
+				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+				items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE)
+			)
+
+		val result = harness(run, { ScriptedAcceptance.FailsAfterOutputModel() }).runAll().single()
+
+		val ledger = TrialLedger(out.resolve(PROFILE))
+		assertThat(ledger.infra(), name = "reruns").isEmpty()
+		assertThat(result.voidSets).isEmpty()
+		val outcomes = ledger.outcomes()
+		assertThat(outcomes.size, name = "kept trials").isEqualTo(run.tools.size)
+		assertThat(outcomes.map { it.failureAfterOutput }.toSet(), name = "noted").isEqualTo(setOf("HTTP 500 on /api/chat"))
 	}
 
 	@Test

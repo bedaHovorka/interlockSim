@@ -61,7 +61,11 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 			for (entry in entries) {
 				var record: TrialRecord? = null
 				while (record == null && reruns <= MAX_RERUNS) {
-					val backend = OllamaForwarding(ollama)
+					val backend =
+						OllamaForwarding(
+							ollama,
+							V2TrialRun.defaultProfileOnV2().inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS
+						)
 					val trial = runner.trial(entry, backend)
 					val rerun = backend.rerunReason(trial)
 					if (rerun != null) {

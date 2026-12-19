@@ -10,6 +10,8 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
@@ -18,6 +20,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.util.concurrent.TimeUnit
 
 /**
  * The R50 rerun rule of the live V2 trial sets (Issue #1630 review): a trial is rerun for an infrastructure failure
@@ -40,7 +43,7 @@ class OllamaForwardingTest {
 	fun `an HTTP failure after the model answered keeps the trial and notes the failure`() {
 		ollama.enqueue(MockResponse().setResponseCode(200).setBody(CorpusScript.DONE_REPLY))
 		ollama.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
-		val forwarding = OllamaForwarding(ollama.url("/").toString())
+		val forwarding = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
 
 		forwarding.chat(turn(0))
 		forwarding.chat(turn(1))
@@ -53,7 +56,7 @@ class OllamaForwardingTest {
 	@Test
 	fun `an HTTP failure before any model output reruns the trial`() {
 		ollama.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
-		val forwarding = OllamaForwarding(ollama.url("/").toString())
+		val forwarding = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
 
 		forwarding.chat(turn(0))
 
@@ -61,13 +64,32 @@ class OllamaForwardingTest {
 	}
 
 	@Test
+	fun `a reply that misses the response deadline is a transport failure before output - the trial is rerun`() {
+		ollama.enqueue(
+			MockResponse().setResponseCode(200).setBody(CorpusScript.DONE_REPLY).setHeadersDelay(STALL_SECONDS, TimeUnit.SECONDS)
+		)
+		val forwarding = OllamaForwarding(ollama.url("/").toString(), 1L)
+
+		forwarding.chat(turn(0))
+
+		assertThat(forwarding.answered, name = "answered").isFalse()
+		assertThat(forwarding.failureBeforeOutput.orEmpty(), name = "failure").contains("transport")
+		assertThat(forwarding.rerunReason(trial()), name = "rerun reason").isNotNull()
+	}
+
+	@Test
 	fun `a run failure reruns the trial only before model output`() {
-		val silent = OllamaForwarding(ollama.url("/").toString())
+		val silent = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
 		assertThat(silent.rerunReason(trial("lock-step bound")), name = "before output").isNotNull()
 
 		ollama.enqueue(MockResponse().setResponseCode(200).setBody(CorpusScript.DONE_REPLY))
-		val answered = OllamaForwarding(ollama.url("/").toString())
+		val answered = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
 		answered.chat(turn(0))
 		assertThat(answered.rerunReason(trial("lock-step bound")), name = "after output").isNull()
+	}
+
+	private companion object {
+		const val TIMEOUT_SECONDS = 30L
+		const val STALL_SECONDS = 5L
 	}
 }

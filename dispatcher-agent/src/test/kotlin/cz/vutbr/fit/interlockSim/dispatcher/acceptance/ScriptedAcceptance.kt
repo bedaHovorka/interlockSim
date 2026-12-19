@@ -33,13 +33,26 @@ import okhttp3.mockwebserver.Dispatcher as MockDispatcher
  * Ollama for the preflight's `/api/show` read and prewarm, and an `aiSweep` that writes run JSONs. No model runs.
  */
 object ScriptedAcceptance {
+	/** A scripted model with no infrastructure failure: it has answered once its first `/api/chat` turn returned. */
+	abstract class ScriptedModel : AttemptModel {
+		@Volatile
+		final override var answered: Boolean = false
+			private set
+		override val failureBeforeOutput: String? = null
+		override val failureAfterOutput: String? = null
+
+		/** The reply body to [turn]. */
+		protected abstract fun answer(turn: ChatTurn): String
+
+		final override fun chat(turn: ChatTurn): String = answer(turn).also { answered = true }
+	}
+
 	/** A model that answers like a good dispatcher: a legal call (or a correction after a denial), then `no_op`s, then text. */
-	class GoodModel : AttemptModel {
-		override val infraFailure: String? = null
+	class GoodModel : ScriptedModel() {
 		val requests: MutableList<String> = CopyOnWriteArrayList()
 		private val ids = AtomicInteger()
 
-		override fun chat(turn: ChatTurn): String {
+		override fun answer(turn: ChatTurn): String {
 			requests += turn.requestBody
 			if (FORMAT in turn.requestBody) {
 				val actions = listOfNotNull(bestCall(turn.lastContent)).ifEmpty { listOf(NO_OP) }
@@ -62,11 +75,10 @@ object ScriptedAcceptance {
 	 * A model that fails every item: it calls a tool outside the surface and writes a call into its content, never
 	 * ends a cycle with text, answers no plan in the JSON-plan mode, overruns `num_ctx` and is cut by `num_predict`.
 	 */
-	class BadModel : AttemptModel {
-		override val infraFailure: String? = null
+	class BadModel : ScriptedModel() {
 		private val ids = AtomicInteger()
 
-		override fun chat(turn: ChatTurn): String =
+		override fun answer(turn: ChatTurn): String =
 			if (FORMAT in turn.requestBody) {
 				reply(content = "not a plan", promptEvalCount = OVER_CONTEXT, doneReason = "length")
 			} else {
@@ -84,10 +96,9 @@ object ScriptedAcceptance {
 	 * A JSON-plan model whose plan the production parser refuses: three `no_op` actions, each with `reason: {}` (an
 	 * object where the schema asks for a string). Stringified, the reason would read as the text `"{}"`.
 	 */
-	class ObjectReasonPlanModel : AttemptModel {
-		override val infraFailure: String? = null
+	class ObjectReasonPlanModel : ScriptedModel() {
 
-		override fun chat(turn: ChatTurn): String {
+		override fun answer(turn: ChatTurn): String {
 			val plan =
 				buildJsonObject {
 					put("reason", "scripted")
@@ -112,11 +123,39 @@ object ScriptedAcceptance {
 	/** A model whose every attempt fails in the transport before any output (an infrastructure failure, R50). */
 	class TransportFailingModel : AttemptModel {
 		val attempts = AtomicInteger()
-		override val infraFailure: String = "transport: java.net.ConnectException: Connection refused"
+		override val answered: Boolean = false
+		override val failureBeforeOutput: String = "transport: java.net.ConnectException: Connection refused"
+		override val failureAfterOutput: String? = null
 
 		override fun chat(turn: ChatTurn): String {
 			attempts.incrementAndGet()
 			return "{}"
+		}
+	}
+
+	/**
+	 * A model whose first `/api/chat` turn the good model answers, and whose every later turn fails with HTTP 500, as
+	 * [cz.vutbr.fit.interlockSim.dispatcher.trial.OllamaForwarding] notes it: a failure after model output (R50 keeps
+	 * the trial).
+	 */
+	class FailsAfterOutputModel : AttemptModel {
+		private val good = GoodModel()
+
+		@Volatile
+		override var answered: Boolean = false
+			private set
+		override val failureBeforeOutput: String? = null
+
+		@Volatile
+		override var failureAfterOutput: String? = null
+			private set
+
+		override fun chat(turn: ChatTurn): String {
+			if (answered) {
+				if (failureAfterOutput == null) failureAfterOutput = "HTTP 500 on /api/chat"
+				return "{}"
+			}
+			return good.chat(turn).also { answered = true }
 		}
 	}
 
