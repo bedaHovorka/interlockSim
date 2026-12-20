@@ -12,6 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.doesNotContain
+import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
@@ -21,11 +23,14 @@ import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageRenderer
+import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
+import cz.vutbr.fit.interlockSim.sim.DispatcherMode
+import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.Test
@@ -40,16 +45,18 @@ class EmergencyOutcomeLineTest : DispatcherKoinTestBase() {
 	private val channel = AppliedOutcomeChannel()
 	private lateinit var context: DefaultSimulationContext
 	private lateinit var execution: ArmCommandExecution
+	private lateinit var pipeline: RoutedPipeline
 	private lateinit var applier: DispatchDecisionApplier
 
-	private fun wire() {
+	private fun wire(mode: DispatcherMode? = null) {
 		context = TestFixtures.newShuntingSimulationContext().tracked()
 		val loop = ShuntingLoop(context, END_TIME)
+		val actuator = DefaultNetworkActuatorPort(env = context)
 		execution =
 			armCommandExecution(
 				env = context,
 				routeTable = RouteTable.EMPTY,
-				actuator = DefaultNetworkActuatorPort(env = context),
+				actuator = actuator,
 				loop =
 					ArmLoopHooks(
 						admitTrain = loop::approveQueuedTrain,
@@ -59,17 +66,19 @@ class EmergencyOutcomeLineTest : DispatcherKoinTestBase() {
 					),
 				idleWatchdogStepArmed = true
 			)
+		pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = RouteTable.EMPTY)
 		applier =
 			DispatchDecisionApplier(
 				queue = DirectDecisionHandOff(),
-				networkActuator = DefaultNetworkActuatorPort(env = context),
+				networkActuator = actuator,
 				onApproveTrain = loop::approveQueuedTrain,
 				commandExecution = execution,
 				outcomeSink = channel,
 				snapshotSource = loop::latestDispatchLoopSnapshot,
-				routed = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = RouteTable.EMPTY),
+				routed = pipeline,
 				correlationMap = CommandCorrelationMap(),
-				routeTable = RouteTable.EMPTY
+				routeTable = RouteTable.EMPTY,
+				modeState = mode?.let { override -> DispatcherModeState().also { it.setOverride(override) } }
 			)
 	}
 
@@ -122,6 +131,32 @@ class EmergencyOutcomeLineTest : DispatcherKoinTestBase() {
 		// The planted route is not entered, but its blocks are approach-locked: the signal is at STOP, the blocks stay.
 		assertThat(message).contains("signal at STOP; route deferred (blocks kept).")
 		assertThat(message).doesNotContain("REFUSED")
+	}
+
+	@Test
+	fun `the emergency outcome's id numbers from the run's hand-off counter`() {
+		wire()
+		val before = pipeline.handOff.nextId().value
+		val routeId = liveRouteId()
+		execution.emergencyQueue.post(LowLevelCommand.EmergencyCancel(routeId, ActionAuthor.LLM, 0L))
+
+		applier.onControlStep()
+
+		val outcomes = channel.drainSince(0L).filterIsInstance<AppliedOutcome.CommandOutcome>()
+		val emergency = outcomes.single()
+		assertThat(emergency.id.value, name = "the minted id of the line").isEqualTo(before + 1)
+		assertThat(pipeline.handOff.nextId().value, name = "the counter after the mint").isEqualTo(before + 2)
+	}
+
+	@Test
+	fun `an emergency cancel the dispatcher mode gate drops publishes no outcome line`() {
+		wire(DispatcherMode.MANUAL)
+		execution.emergencyQueue.post(LowLevelCommand.EmergencyCancel(FREED_ROUTE, ActionAuthor.LLM, 0L))
+
+		applier.onControlStep()
+
+		assertThat(nextCycleMessage(), name = "no line for a dropped cancel").doesNotContain("cancel_route(")
+		assertThat(channel.drainSince(0L), name = "the channel holds nothing published").isEmpty()
 	}
 
 	private companion object {

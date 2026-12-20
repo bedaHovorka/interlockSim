@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -65,6 +66,14 @@ object CommandOutcomeText {
 			is HighLevelCommand.ReleaseHold -> call("release_hold", command.train)
 			else -> null
 		}
+
+	/**
+	 * The V2 call header of the emergency cancel the low-level [command] carries (Issue #1728): the same heading the
+	 * tool's own result used. A low-level emergency cancel is always the emergency form, so the `, emergency` word is
+	 * always here and there is no null arm to guard.
+	 */
+	fun emergencyCancelCall(command: LowLevelCommand.EmergencyCancel): String =
+		call("cancel_route", command.routeId, EMERGENCY_ARG)
 
 	/**
 	 * The V2 tool call a V2 tool posted as the V1 [decision] (Issue #1630): `approve_train`, which V2 reuses from V1;
@@ -132,7 +141,8 @@ object CommandOutcomeText {
 			AppliedOutcome.EmergencyEnd.DEFERRED -> "signal at STOP; route deferred (blocks kept)."
 			AppliedOutcome.EmergencyEnd.RELEASE_REFUSED -> "signal at STOP; release $EMERGENCY_RELEASE_REFUSED."
 			AppliedOutcome.EmergencyEnd.KEPT_ENTERED ->
-				"signal ${stopSignal?.let(::echo) ?: "ahead"} at STOP; route kept: train inside, " +
+				// checkNotNull: the producer stamps KEPT_ENTERED only from a commit that always names its signal.
+				"signal ${echo(checkNotNull(stopSignal))} at STOP; route kept: train inside, " +
 					"release $EMERGENCY_RELEASE_REFUSED."
 		}
 
