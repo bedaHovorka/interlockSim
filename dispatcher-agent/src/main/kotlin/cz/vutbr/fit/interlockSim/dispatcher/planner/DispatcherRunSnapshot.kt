@@ -299,7 +299,8 @@ import kotlinx.serialization.Serializable
  *   drained; `null` alike.
  * @property cyclesTimedOut Cycles whose deadline hit before they completed: `timeoutNoOpByCause[DEADLINE_MISS]` plus
  *   the deadline misses after a partial emission (`cyclesFailedAfterEmissionByCause[TIMEOUT]`, Issue #1714, from
- *   schema 54); `null` alike.
+ *   schema 54); `null` alike. A cut cycle whose attempt then timed out counts under THINKING_TRUNCATED, so its
+ *   deadline miss is not here.
  * @property emergencyLatencyBreaches The R9 latency breaches (Issue #1484; ADR part 1 §4): commands of the emergency
  *   channel with D − N > 1, N being the tick of their cycle; a pacing finding, like `staleRefusals`, not an engine
  *   defect. `null` exactly when [drainLagDnDistribution] is, and in files before schema 24.

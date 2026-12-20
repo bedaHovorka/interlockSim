@@ -42,7 +42,6 @@ import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -437,13 +436,6 @@ class ThinkingTruncatedAdapterRulesTest {
 	private fun offeredCount(): NextSectionOfferCount =
 		NextSectionOfferCount(offered = 1, skippedTrainIds = setOf(OFFERED_TRAIN), skippedStandingAtSignal = 0)
 
-	/** Marks the cycle's replies cut, as the observer would; returns whether the adapter installed them. */
-	private suspend fun markCut(): Boolean {
-		val replies = currentCoroutineContext()[OllamaCycleReplies] ?: return false
-		replies.record(doneReason = "length", evalCount = 2048)
-		return true
-	}
-
 	@Test
 	fun `a cut cycle that already emitted keeps its emissions and their classification`() {
 		val sinkHolder = SinkHolder()
@@ -451,7 +443,7 @@ class ThinkingTruncatedAdapterRulesTest {
 		var sinkInstalled = false
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
 			sinkHolder.emit(DispatchAction.ApproveTrain("Train #1"))
-			sinkInstalled = markCut()
+			sinkInstalled = markCycleCut()
 			emptyList()
 		}
 		val breaker = LlmCircuitBreaker()
@@ -470,7 +462,7 @@ class ThinkingTruncatedAdapterRulesTest {
 	fun `a cut cycle whose attempt failed is not retried`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
-			markCut()
+			markCycleCut()
 			error("Koog could not use the cut reply")
 		}
 		val ticks = mutableListOf<TickRecord>()
@@ -495,7 +487,7 @@ class ThinkingTruncatedAdapterRulesTest {
 	fun `consecutive cut cycles count and extend the skipped-offer streak of an offered hop`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
-			markCut()
+			markCycleCut()
 			emptyList()
 		}
 		val adapter = adapter(koogAgent)
@@ -542,7 +534,7 @@ class ThinkingTruncatedAdapterRulesTest {
 		val koogAgent = mockk<KoogDispatchAgent>()
 		coEvery { koogAgent.decideAsync(any()) } coAnswers {
 			cycle++
-			if (cycle == 1) markCut()
+			if (cycle == 1) markCycleCut()
 			emptyList()
 		}
 		val ticks = mutableListOf<TickRecord>()

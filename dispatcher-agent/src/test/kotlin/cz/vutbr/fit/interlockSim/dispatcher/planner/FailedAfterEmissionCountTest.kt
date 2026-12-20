@@ -10,28 +10,19 @@
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import ai.koog.agents.core.agent.exception.AIAgentMaxNumberOfIterationsReachedException
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
-import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
-import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
-import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
-import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
-import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
-import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
-import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
-import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
-import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
-import io.mockk.coEvery
+import assertk.assertions.isGreaterThan
+import assertk.assertions.isInstanceOf
+import assertk.assertions.isNull
+import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import io.mockk.mockk
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import java.time.Duration
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 
 /**
  * A cycle that posted an action and then failed keeps its LLM_ACTIONS (or LLM_NO_OP) classification (#1058), but the
@@ -41,76 +32,9 @@ import java.time.Duration
  */
 @DisplayName("Cycles that fail after a partial emission are counted by cause (Issue #1714)")
 class FailedAfterEmissionCountTest {
-	private val params =
-		RunParameters(tickPeriodMs = 0L, historyN = 0, temperature = 0.0, maxActionsPerTick = 3, model = "", seed = null)
-
-	private val observation =
-		DispatchObservation(
-			snapshot = SimulationSnapshot.EMPTY.copy(simTime = 10.0),
-			unapprovedTrains = emptyList(),
-			innerBlockInputs = emptyList(),
-			outerBlockInputs = emptyList()
-		)
-
-	private val emptyStream =
-		CommandStreamRecording(
-			header =
-				ReplayHeader(
-					RunRecordJsonWriter.SCHEMA_VERSION,
-					"0.7.0",
-					1L,
-					0.1,
-					"hash",
-					1.0,
-					2,
-					"development",
-					"jvm",
-					IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
-				),
-			requestedEndTime = 60.0,
-			trains = emptyList(),
-			commands = emptyList(),
-			outcome = ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap())
-		)
-
-	/** The cycles the scripted agent runs, in order; each one emits an approval and then does what it says. */
-	private class Run(
-		val adapter: KoogAgentPlanAdapter,
-		val recorder: DefaultDispatcherRunRecorder
-	)
-
-	private fun run(
-		cycles: List<suspend () -> Unit>,
-		inferenceTimeout: Duration = Duration.ofMillis(100)
-	): Run {
-		val sinkHolder = SinkHolder()
-		val script = ArrayDeque(cycles)
-		val agent = mockk<KoogDispatchAgent>()
-		coEvery { agent.decideAsync(any()) } coAnswers {
-			sinkHolder.emit(DispatchAction.ApproveTrain("T-1"))
-			script.removeFirst().invoke()
-			emptyList()
-		}
-		val factory = mockk<KoogAgentFactory>()
-		coEvery { factory.createAgent(any()) } returns agent
-		val adapter =
-			KoogAgentPlanAdapter(
-				factory,
-				mockk<DefaultSimulationContext>(),
-				inferenceTimeout,
-				CorrelationCycleCounter(),
-				sinkHolder
-			)
-		val recorder = DefaultDispatcherRunRecorder("failed-after-emission", DispatcherArm.LLM_TOOL_CALLING, params)
-		adapter.addTickListener(PlannerTickListener { recorder.onTick(it) })
-		recorder.recordCommandStream(emptyStream, undrainedCycles = 0L, refusedAtTranslation = emptySet())
-		repeat(cycles.size) { runBlocking { adapter.plan(observation) } }
-		return Run(adapter, recorder)
-	}
-
 	@Test
 	fun `one partial emission followed by a timeout counts one timed-out cycle and one cause`() {
-		val snapshot = run(listOf({ delay(2_000) })).recorder.finish(RunEndCause.NATURAL_COMPLETION)
+		val snapshot = scriptedAgentRun(listOf({ delay(2_000) })).recorder.finish(RunEndCause.NATURAL_COMPLETION)
 
 		assertThat(snapshot.ticksByOutcome[TickOutcome.LLM_ACTIONS.name], name = "still LLM_ACTIONS").isEqualTo(1L)
 		assertThat(snapshot.cyclesTimedOut).isEqualTo(1L)
@@ -124,7 +48,7 @@ class FailedAfterEmissionCountTest {
 	@Test
 	fun `a failed cycle after an emission leaves the silent-cycle sums unchanged and the success rate counts the rest`() {
 		val snapshot =
-			run(
+			scriptedAgentRun(
 				listOf(
 					{ delay(2_000) },
 					{ throw AIAgentMaxNumberOfIterationsReachedException(3) },
@@ -146,18 +70,143 @@ class FailedAfterEmissionCountTest {
 
 	@Test
 	fun `an exhausted loop after an emission records a breaker success and a timeout a failure`() {
-		val exhausted = run(listOf({ throw AIAgentMaxNumberOfIterationsReachedException(3) }))
+		val exhausted = scriptedAgentRun(listOf({ throw AIAgentMaxNumberOfIterationsReachedException(3) }))
 		assertThat(exhausted.adapter.circuitBreaker.consecutiveFailures, name = "exhausted").isEqualTo(0)
 
-		val timedOut = run(listOf({ delay(2_000) }))
+		val timedOut = scriptedAgentRun(listOf({ delay(2_000) }))
 		assertThat(timedOut.adapter.circuitBreaker.consecutiveFailures, name = "timed out").isEqualTo(1)
 	}
 
 	@Test
 	fun `a rule-based run carries no failed-after-emission figure`() {
 		val snapshot =
-			DefaultDispatcherRunRecorder("rule", DispatcherArm.RULE_BASED, params).finish(RunEndCause.NATURAL_COMPLETION)
+			DefaultDispatcherRunRecorder(
+				"rule",
+				DispatcherArm.RULE_BASED,
+				SCRIPTED_RUN_PARAMS
+			).finish(RunEndCause.NATURAL_COMPLETION)
 
 		assertThat(snapshot.cyclesFailedAfterEmissionByCause).isEqualTo(null)
+	}
+
+	@Test
+	fun `the live metrics leave a failed cycle after an emission out of the success count, as the run JSON does`() {
+		val run = scriptedAgentRun(listOf({ delay(2_000) }, {}))
+		val snapshot = run.recorder.finish(RunEndCause.NATURAL_COMPLETION)
+		val live = run.measuring.getMetricsSnapshot()
+
+		assertThat(live.fallbackCount, name = "the failed cycle is a fallback").isEqualTo(1L)
+		assertThat(live.failedAfterEmissionSuccessCount).isEqualTo(1L)
+		assertThat(live.ollamaSuccessRate, name = "live rate equals the run JSON rate").isEqualTo(snapshot.llmSuccessRate)
+		assertThat(snapshot.llmSuccessRate).isEqualTo(0.5)
+	}
+
+	@Test
+	fun `the SP2c21 recorder does not count a failed cycle after an emission as valid`() {
+		val inner = mockk<DispatcherPlanner>()
+		val recorder = Sp2c21MetricsRecorder(inner = inner, oracle = mockk<Dispatcher>())
+		recorder.onTick(
+			TickRecord(TickOutcome.LLM_ACTIONS, SCRIPTED_SIM_TIME, failedAfterEmissionCause = SilentCycleCause.TIMEOUT),
+			tickIdx = 0L
+		)
+		recorder.onTick(TickRecord(TickOutcome.LLM_ACTIONS, SCRIPTED_SIM_TIME + 1.0), tickIdx = 1L)
+
+		assertThat(recorder.getMetricsSnapshot().validAt1).isEqualTo(0.5)
+	}
+
+	@Test
+	fun `a cut after an emission counts under THINKING_TRUNCATED and is no success`() {
+		val run = scriptedAgentRun(listOf({ check(markCycleCut()) { "the adapter installed no replies sink" } }))
+		val snapshot = run.recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.ticksByOutcome[TickOutcome.LLM_ACTIONS.name], name = "still LLM_ACTIONS").isEqualTo(1L)
+		assertThat(snapshot.generationCutCycles).isEqualTo(1L)
+		assertThat(checkNotNull(snapshot.cyclesFailedAfterEmissionByCause).filterValues { it > 0L })
+			.isEqualTo(mapOf(SilentCycleCause.THINKING_TRUNCATED.name to 1L))
+		assertThat(snapshot.cyclesTimedOut, name = "a cut is no deadline miss").isEqualTo(0L)
+		assertThat(snapshot.llmSuccessRate).isEqualTo(0.0)
+		assertThat(run.adapter.circuitBreaker.consecutiveFailures, name = "a cut stays a breaker failure").isEqualTo(1)
+	}
+
+	@Test
+	fun `a tick refuses a failed-after-emission cause outside the list or on a silent cycle`() {
+		assertFailure {
+			TickRecord(TickOutcome.LLM_ACTIONS, SCRIPTED_SIM_TIME, failedAfterEmissionCause = SilentCycleCause.BREAKER_OPEN)
+		}.isInstanceOf(IllegalArgumentException::class)
+		assertFailure {
+			TickRecord(
+				TickOutcome.TIMEOUT_NOOP,
+				SCRIPTED_SIM_TIME,
+				timeoutNoOpCause = TimeoutNoOpCause.DEADLINE_MISS,
+				failedAfterEmissionCause = SilentCycleCause.TIMEOUT
+			)
+		}.isInstanceOf(IllegalArgumentException::class)
+	}
+
+	/**
+	 * Copilot finding of the #1721 review: a snapshot copied the outcome buckets first and read the
+	 * failed-after-emission correction later, so a tick landing between the two reads was subtracted without
+	 * being in the copied buckets, and the success count went negative. Every tick here is such a tick, so a
+	 * torn read shows as a negative rate.
+	 */
+	@Test
+	@Timeout(60, unit = TimeUnit.SECONDS)
+	fun `concurrent snapshots never see a negative success rate`() {
+		val recorder = DefaultDispatcherRunRecorder("race", DispatcherArm.LLM_TOOL_CALLING, SCRIPTED_RUN_PARAMS)
+		val script = failedAfterEmissionScript()
+
+		val observation =
+			observeWhile(
+				snapshot = recorder::snapshot,
+				isTorn = { it.llmSuccessRate < 0.0 || it.actionableTickRate < 0.0 }
+			) {
+				script.forEach { recorder.onTick(it) }
+				recorder.finish(RunEndCause.MANUAL_STOP)
+			}
+
+		val tornRates = observation.firstTorn?.let { it.llmSuccessRate to it.actionableTickRate }
+		assertThat(tornRates, name = "rates of the first negative snapshot").isNull()
+		assertThat(observation.observations).isGreaterThan(0L)
+		val frozen = observation.result
+		assertThat(frozen.totalTicks).isEqualTo(STRESS_TICKS.toLong())
+		assertThat(frozen.llmSuccessRate).isEqualTo(0.0)
+		assertThat(checkNotNull(frozen.cyclesFailedAfterEmissionByCause)[SilentCycleCause.TIMEOUT.name])
+			.isEqualTo(STRESS_TICKS.toLong())
+	}
+
+	/** The live-metric twin of the stress above: a torn read would trip the snapshot's own `init` check. */
+	@Test
+	@Timeout(60, unit = TimeUnit.SECONDS)
+	fun `concurrent live-metric snapshots never break their invariant`() {
+		val measuring = MeasuringPlanAdapter(mockk<KoogAgentPlanAdapter>(relaxed = true))
+		val script = failedAfterEmissionScript()
+
+		val observation =
+			observeWhile(
+				snapshot = { runCatching { measuring.getMetricsSnapshot() } },
+				isTorn = { it.isFailure || it.getOrThrow().ollamaSuccessCount < 0L }
+			) {
+				script.forEach { measuring.onTick(it) }
+				measuring.getMetricsSnapshot()
+			}
+
+		assertThat(observation.firstTorn?.exceptionOrNull()?.message, name = "first broken snapshot").isNull()
+		assertThat(observation.observations).isGreaterThan(0L)
+		assertThat(observation.result.failedAfterEmissionSuccessCount).isEqualTo(STRESS_TICKS.toLong())
+		assertThat(observation.result.ollamaSuccessCount).isEqualTo(0L)
+	}
+
+	private companion object {
+		const val STRESS_TICKS = 20_000
+
+		/** LLM_ACTIONS ticks that each failed after their emission: every one is subtracted from the success count. */
+		fun failedAfterEmissionScript(): List<TickRecord> =
+			List(STRESS_TICKS) { i ->
+				TickRecord(
+					TickOutcome.LLM_ACTIONS,
+					simTime = (i + 1).toDouble(),
+					failedAfterEmissionCause = SilentCycleCause.TIMEOUT
+				)
+			}
 	}
 }

@@ -108,5 +108,28 @@ data class TickRecord(
 			"timeoutNoOpCause must be set if and only if outcome is TIMEOUT_NOOP, " +
 				"but outcome=$outcome timeoutNoOpCause=$timeoutNoOpCause"
 		}
+		// Issue #1714 (#1721 review): a bad cause fails here, not half-way through a listener's onTick.
+		require(
+			failedAfterEmissionCause == null ||
+				(failedAfterEmissionCause in SilentCycleCause.FAILED_AFTER_EMISSION && outcome != TickOutcome.TIMEOUT_NOOP)
+		) {
+			"failedAfterEmissionCause must be one of ${SilentCycleCause.FAILED_AFTER_EMISSION} on a tick that is not " +
+				"TIMEOUT_NOOP, but outcome=$outcome failedAfterEmissionCause=$failedAfterEmissionCause"
+		}
 	}
 }
+
+/**
+ * Whether this tick counts as an LLM success: its [TickRecord.outcome] does ([TickOutcome.countsAsLlmSuccess]) and the
+ * cycle did not fail after a partial emission (Issue #1714). The one predicate the run JSON's
+ * [DispatcherRunSnapshot.llmSuccessRate] and the live metrics ([MeasuringPlanAdapter], [Sp2c21MetricsRecorder]) share.
+ */
+val TickRecord.countsAsLlmSuccess: Boolean
+	get() = outcome.countsAsLlmSuccess && failedAfterEmissionCause == null
+
+/**
+ * Whether this tick has a success outcome but failed after a partial emission (Issue #1714): the ticks an
+ * outcome-bucket success count subtracts so it agrees with [countsAsLlmSuccess].
+ */
+val TickRecord.successOutcomeFailedAfterEmission: Boolean
+	get() = outcome.countsAsLlmSuccess && failedAfterEmissionCause != null

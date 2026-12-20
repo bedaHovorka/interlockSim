@@ -536,7 +536,7 @@ class KoogAgentPlanAdapter(
 					latencyMs = result.latencyMs,
 					observation = observation,
 					exception = null,
-					timedOut = true
+					cause = SilentCycleCause.TIMEOUT
 				) {
 					"KoogAgentPlanAdapter: LLM timed out after ${inferenceTimeout.toSeconds()}s — " +
 						"the cycle is silent, nothing acts (simTime=${observation.snapshot.simTime})"
@@ -546,7 +546,9 @@ class KoogAgentPlanAdapter(
 				recordFailureAndEndCycle(
 					latencyMs = result.latencyMs,
 					observation = observation,
-					exception = result.exception
+					exception = result.exception,
+					// Issue #1635: the exception names the cause; LLM_EXCEPTION stays the catch-all.
+					cause = InferenceFailureClassifier.classify(result.exception, cycleReplies)
 				) {
 					"KoogAgentPlanAdapter: LLM call failed — the cycle is silent, nothing acts " +
 						"(simTime=${observation.snapshot.simTime})"
@@ -708,6 +710,8 @@ class KoogAgentPlanAdapter(
 	 * @param observation The cycle's own observation.
 	 * @param exception The failure's exception, or `null` for a timeout — attached to the warn line
 	 *   this cycle logs, so a real failure's stack trace is never lost.
+	 * @param cause The failure's cause: [SilentCycleCause.TIMEOUT] for a timeout, else the cause
+	 *   [InferenceFailureClassifier] names for [exception] (it never names TIMEOUT).
 	 * @param silentWarnMessage Branch-specific warn message, logged on the silent path. The
 	 *   partial-emission path logs its own message instead.
 	 */
@@ -715,16 +719,10 @@ class KoogAgentPlanAdapter(
 		latencyMs: Long,
 		observation: DispatchObservation,
 		exception: Throwable?,
-		timedOut: Boolean = false,
+		cause: SilentCycleCause,
 		silentWarnMessage: () -> String
 	): List<HighLevelCommand> {
-		// Issue #1635: the exception names the cause; LLM_EXCEPTION stays the catch-all.
-		val cause =
-			if (timedOut) {
-				SilentCycleCause.TIMEOUT
-			} else {
-				InferenceFailureClassifier.classify(checkNotNull(exception), cycleReplies)
-			}
+		val timedOut = cause == SilentCycleCause.TIMEOUT
 		// Issue #1714 (F1): only a server failure feeds the breaker; a cycle the server answered is a success.
 		if (cause in SilentCycleCause.SERVER_FAILURES) {
 			circuitBreaker.recordFailure(observation.snapshot.simTime)
