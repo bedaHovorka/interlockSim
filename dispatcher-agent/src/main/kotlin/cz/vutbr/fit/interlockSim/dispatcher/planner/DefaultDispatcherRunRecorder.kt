@@ -203,6 +203,14 @@ class DefaultDispatcherRunRecorder(
 	// the THINKING_TRUNCATED cause of timeoutNoOpByCause does not reach (see generationCutCycles).
 	private val generationCutCycles = AtomicLong(0L)
 
+	// Issue #1714 (F2): the cycles that failed after a partial emission, by cause, and those of them whose outcome
+	// counts as an LLM success (left out of the success count). onTick increments both after the outcome bucket, and
+	// buildSnapshot reads them BEFORE it copies the buckets (the reverse order), so every tick a snapshot subtracts is
+	// already in its bucket sum and the success count never goes negative (#1721 review).
+	private val failedAfterEmissionByCause: ConcurrentHashMap<SilentCycleCause, AtomicLong> =
+		concurrentEnumCounters(SilentCycleCause.FAILED_AFTER_EMISSION)
+	private val failedAfterEmissionSuccessTicks = AtomicLong(0L)
+
 	// Issue #1639: the most LLM renewals of one cycle, and the cycles whose cap refused a call while a renewal was
 	// emitted; the two per-cycle figures the action cap is sized from at the acceptance test.
 	private val maxRenewalsPerCycle = AtomicLong(0L)
@@ -351,6 +359,10 @@ class DefaultDispatcherRunRecorder(
 		ticksByOutcome.getValue(record.outcome.name).incrementAndGet()
 		record.timeoutNoOpCause?.let { cause -> timeoutNoOpByCause.getValue(cause.name).incrementAndGet() }
 		if (record.generationCut) generationCutCycles.incrementAndGet()
+		record.failedAfterEmissionCause?.let { cause ->
+			failedAfterEmissionByCause.getValue(cause).incrementAndGet()
+			if (record.successOutcomeFailedAfterEmission) failedAfterEmissionSuccessTicks.incrementAndGet()
+		}
 		maxRenewalsPerCycle.accumulateAndGet(record.llmRenewals.toLong(), ::maxOf)
 		if (record.actionLimitRefused && record.llmRenewals > 0) cappedCyclesWithRenewal.incrementAndGet()
 		replyStatsAccumulator.record(record.ollamaReplies, SilentCycleCause.of(record.outcome, record.timeoutNoOpCause))
@@ -565,7 +577,23 @@ class DefaultDispatcherRunRecorder(
 
 	// ── Internal helpers ──────────────────────────────────────────────────────
 
+	/**
+	 * The LLM successes of a snapshot: the [TickOutcome.countsAsLlmSuccess] buckets of [byOutcome] minus
+	 * [failedAfterEmissionSuccess], the cycles that failed after a partial emission and keep their success outcome but
+	 * are no success (Issue #1714; the same rule as [TickRecord.countsAsLlmSuccess]).
+	 */
+	private fun successCountOf(
+		byOutcome: Map<String, Long>,
+		failedAfterEmissionSuccess: Long
+	): Long =
+		byOutcome.entries
+			.filter { (k, _) -> TickOutcome.valueOf(k).countsAsLlmSuccess }
+			.sumOf { it.value } - failedAfterEmissionSuccess
+
 	private fun buildSnapshot(endCause: RunEndCause?): DispatcherRunSnapshot {
+		// Read before the bucket copy below; see the failedAfterEmissionByCause field comment for why the order matters.
+		val failedAfterEmissionSuccess = failedAfterEmissionSuccessTicks.get()
+		val failedAfterEmission = failedAfterEmissionByCause.mapValues { it.value.get() }
 		val byOutcome: Map<String, Long> = ticksByOutcome.mapValues { it.value.get() }
 		val byCause: Map<String, Long> = timeoutNoOpByCause.mapValues { it.value.get() }
 		// Derive total from the outcome-bucket sum so the snapshot is self-consistent under
@@ -577,10 +605,7 @@ class DefaultDispatcherRunRecorder(
 		// bucket has not yet been incremented is not counted, which matches that caveat.
 		val total = byOutcome.values.sum()
 
-		val successCount =
-			byOutcome.entries
-				.filter { (k, _) -> TickOutcome.valueOf(k).countsAsLlmSuccess }
-				.sumOf { it.value }
+		val successCount = successCountOf(byOutcome, failedAfterEmissionSuccess)
 		// Issue #927: the actionable-rate denominator excludes LLM_SILENT_NONACTIONABLE ticks (a
 		// silent-but-correct tick that was never actionable in the first place). The numerator is
 		// deliberately the same successCount as llmSuccessRate's — countsAsLlmSuccess is already
@@ -701,17 +726,21 @@ class DefaultDispatcherRunRecorder(
 			countedAutomatics = counted,
 			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause)
 		).withDenialFigures()
-			.withStreamAndArmFigures()
+			.withStreamAndArmFigures(failedAfterEmission)
 	}
 
 	/**
 	 * [this] with the command stream and the figures of the LLM arm: tool surface, renewal cycles, reply stats and
-	 * pacing (Issue #1618).
+	 * pacing (Issue #1618). [failedAfterEmission] is the one copy of the failed-after-emission counters both
+	 * `cyclesTimedOut` and `cyclesFailedAfterEmissionByCause` read, so a mid-run snapshot cannot disagree between them.
 	 */
-	private fun DispatcherRunSnapshot.withStreamAndArmFigures(): DispatcherRunSnapshot =
-		withCommandStream()
+	private fun DispatcherRunSnapshot.withStreamAndArmFigures(
+		failedAfterEmission: Map<SilentCycleCause, Long>
+	): DispatcherRunSnapshot =
+		withCommandStream(failedAfterEmission.getValue(SilentCycleCause.TIMEOUT))
 			.withToolSurface()
 			.withRenewalCycles()
+			.withFailedAfterEmission(failedAfterEmission)
 			.withOllamaReplyStats()
 			.withPacing()
 
@@ -725,6 +754,20 @@ class DefaultDispatcherRunRecorder(
 		return copy(
 			ollamaReplyStats = replyStatsAccumulator.snapshot(modelProfile?.numCtx),
 			promptPartCuts = promptPartCutCounter.snapshot()
+		)
+	}
+
+	/**
+	 * [this] with the cycles that failed after a partial emission, by cause (Issue #1714): present for an LLM arm
+	 * (every key of [SilentCycleCause.FAILED_AFTER_EMISSION], a measured zero included), absent for the others.
+	 */
+	private fun DispatcherRunSnapshot.withFailedAfterEmission(
+		failedAfterEmission: Map<SilentCycleCause, Long>
+	): DispatcherRunSnapshot {
+		if (arm !in LLM_ARMS) return this
+		return copy(
+			cyclesFailedAfterEmissionByCause =
+				SilentCycleCause.FAILED_AFTER_EMISSION.associate { it.name to failedAfterEmission.getValue(it) }
 		)
 	}
 
@@ -775,9 +818,10 @@ class DefaultDispatcherRunRecorder(
 
 	/**
 	 * [this] with the recorded command stream (Issue #1482) and its figures: the D − N and D − O distributions and
-	 * the cycle counters. Unchanged (every key `null`) for a run that recorded no stream.
+	 * the cycle counters. Unchanged (every key `null`) for a run that recorded no stream. [timedOutAfterEmission] is
+	 * the deadline misses after a partial emission (Issue #1714), added to `cyclesTimedOut`.
 	 */
-	private fun DispatcherRunSnapshot.withCommandStream(): DispatcherRunSnapshot {
+	private fun DispatcherRunSnapshot.withCommandStream(timedOutAfterEmission: Long): DispatcherRunSnapshot {
 		val (recording, undrained, refusedAtTranslation) = recordedCommandStream.get() ?: return this
 		val figures = CommandStreamFigures.of(recording.commands, refusedAtTranslation)
 		return copy(
@@ -787,7 +831,8 @@ class DefaultDispatcherRunRecorder(
 			cyclesRefused = figures.cyclesRefused,
 			cyclesStale = figures.cyclesStale,
 			cyclesUndrained = undrained,
-			cyclesTimedOut = timeoutNoOpByCause[TimeoutNoOpCause.DEADLINE_MISS.name] ?: 0L,
+			// Issue #1714: every TIMEOUT-caused deadline miss, the ones after a partial emission included.
+			cyclesTimedOut = timeoutNoOpByCause.getValue(TimeoutNoOpCause.DEADLINE_MISS.name) + timedOutAfterEmission,
 			emergencyLatencyBreaches = figures.emergencyLatencyBreaches,
 			commandStream = CommandStreamRecord.of(recording)
 		)

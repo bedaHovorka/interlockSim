@@ -99,6 +99,14 @@ class MeasuringPlanAdapter(
 	 */
 	private val cycleCount = AtomicLong(0L)
 
+	/**
+	 * The ticks whose outcome counts as an LLM success but that failed after a partial emission (Issue #1714): the
+	 * snapshot leaves them out of the success count ([TickRecord.countsAsLlmSuccess]). [onTick] increments it after
+	 * the outcome bucket and [getMetricsSnapshot] reads it before it copies the buckets, so every tick it subtracts
+	 * is already in the copied buckets.
+	 */
+	private val failedAfterEmissionSuccessTicks = AtomicLong(0L)
+
 	// ── Wire listener into inner adapter ─────────────────────────────────────
 
 	init {
@@ -126,8 +134,9 @@ class MeasuringPlanAdapter(
 		// construction (see getMetricsSnapshot), and the logging lambdas are lazy. Pinned by
 		// MeasuringPlanAdapterTest."onTick never throws ...".
 		outcomeCounters.getValue(record.outcome).incrementAndGet()
+		if (record.successOutcomeFailedAfterEmission) failedAfterEmissionSuccessTicks.incrementAndGet()
 		val cycles = cycleCount.incrementAndGet()
-		val isFallback = !record.outcome.countsAsLlmSuccess
+		val isFallback = !record.countsAsLlmSuccess
 		val isCheckpoint = cycles % REPORT_EVERY_N_CYCLES == 0L
 		if (!isFallback && !isCheckpoint) {
 			return
@@ -155,13 +164,19 @@ class MeasuringPlanAdapter(
 	 * @return Current planner reliability KPI snapshot.
 	 */
 	fun getMetricsSnapshot(): PlannerMetricsSnapshot {
+		// Read before the bucket copy (see failedAfterEmissionSuccessTicks).
+		val failedAfterEmissionSuccess = failedAfterEmissionSuccessTicks.get()
 		val counts: Map<TickOutcome, Long> = outcomeCounters.mapValues { it.value.get() }
 		// Derived from the same point-in-time copy the snapshot stores, never from a separate
 		// counter: a tick landing mid-read would otherwise make the two disagree and trip
 		// PlannerMetricsSnapshot's init invariant (the hazard DefaultDispatcherRunRecorder
 		// documents for its own totalTicks).
 		val successCount = counts.entries.sumOf { (outcome, count) -> if (outcome.countsAsLlmSuccess) count else 0L }
-		return PlannerMetricsSnapshot(ollamaSuccessCount = successCount, outcomeCounts = counts)
+		return PlannerMetricsSnapshot(
+			ollamaSuccessCount = successCount - failedAfterEmissionSuccess,
+			outcomeCounts = counts,
+			failedAfterEmissionSuccessCount = failedAfterEmissionSuccess
+		)
 	}
 
 	/**

@@ -80,7 +80,7 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 
 	/**
 	 * Issue #1572 (schema 23): a schema-22 recording, whose skipped duplicates carry the old `NotCarried` word, is
-	 * refused before any command is compared; it must be recorded again under the running schema (53 since #1616).
+	 * refused before any command is compared; it must be recorded again under the running schema (54 since #1714).
 	 */
 	@Test
 	fun `a schema-22 recording is refused naming the schema version`() {
@@ -93,7 +93,7 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 		assertThat(verdict).isInstanceOf(ReplayVerdict.Refused::class)
 		val mismatch = (verdict as ReplayVerdict.Refused).mismatch
 		assertThat(mismatch.field).isEqualTo(ReplayHeader.FIELD_SCHEMA_VERSION)
-		assertThat(mismatch.recorded to mismatch.running, name = "versions").isEqualTo("22" to "53")
+		assertThat(mismatch.recorded to mismatch.running, name = "versions").isEqualTo("22" to "54")
 		assertThat(contextsCreated, name = "contexts created by the refused replay").isEqualTo(created)
 	}
 
@@ -117,6 +117,16 @@ class ReplayHeaderMismatchTest : CommonKoinTestBase() {
 				.intersect(ReplayOutcome.CONFLICT_OVERLAP_FIGURES),
 			name = "R40 figures"
 		).isEmpty()
+		assertThat(runs.replay(older), name = "verdict").isInstanceOf(ReplayVerdict.Equal::class)
+	}
+
+	/** Issue #1714: schema 54 only added counters the replay does not compare, so a schema-53 recording is replayed. */
+	@Test
+	fun `a recording of the schema before the running one is replayed and compares equal`() {
+		val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+		val older = recording.copy(header = recording.header.copy(schemaVersion = RunRecordJsonWriter.SCHEMA_VERSION - 1))
+
+		assertThat(older.header.schemaVersion, name = "older schema").isEqualTo(53)
 		assertThat(runs.replay(older), name = "verdict").isInstanceOf(ReplayVerdict.Equal::class)
 	}
 

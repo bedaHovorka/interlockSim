@@ -297,8 +297,10 @@ import kotlinx.serialization.Serializable
  * @property cyclesStale Cycles refused whole as `STALE_SNAPSHOT`; `null` alike.
  * @property cyclesUndrained Cycles the run ended with still handed over, queued or held as a SEMI_AUTO row, never
  *   drained; `null` alike.
- * @property cyclesTimedOut Cycles whose deadline hit before they completed (`timeoutNoOpByCause[DEADLINE_MISS]`);
- *   `null` alike.
+ * @property cyclesTimedOut Cycles whose deadline hit before they completed: `timeoutNoOpByCause[DEADLINE_MISS]` plus
+ *   the deadline misses after a partial emission (`cyclesFailedAfterEmissionByCause[TIMEOUT]`, Issue #1714, from
+ *   schema 54); `null` alike. A cut cycle whose attempt then timed out counts under THINKING_TRUNCATED, so its
+ *   deadline miss is not here.
  * @property emergencyLatencyBreaches The R9 latency breaches (Issue #1484; ADR part 1 §4): commands of the emergency
  *   channel with D − N > 1, N being the tick of their cycle; a pacing finding, like `staleRefusals`, not an engine
  *   defect. `null` exactly when [drainLagDnDistribution] is, and in files before schema 24.
@@ -474,7 +476,16 @@ data class DispatcherRunSnapshot(
 	 * ever waited at a sample. Not replay-comparable, because its high part is not. `null` for a run without the
 	 * routing thread.
 	 */
-	val queueOldestAgeMax: Long? = null
+	val queueOldestAgeMax: Long? = null,
+	/**
+	 * The LLM cycles that failed after a partial emission, by the [SilentCycleCause] of the failure (Issue #1714,
+	 * schema 54; F2 of the #1630 findings ruling): every key of [SilentCycleCause.FAILED_AFTER_EMISSION], a measured zero
+	 * included. Such a cycle keeps the outcome its emissions classify ([TickOutcome.LLM_ACTIONS],
+	 * [TickOutcome.LLM_NO_OP] or [TickOutcome.TIMEOUT_WITH_EMERGENCY], the #1058 ruling), so it is in no
+	 * [silentCyclesByCause] key; [cyclesTimedOut] counts its deadline miss and [llmSuccessRate] does not count it as a
+	 * success. `null` for an arm without an LLM and in files before schema 54.
+	 */
+	val cyclesFailedAfterEmissionByCause: Map<String, Long>? = null
 ) {
 	companion object {
 		/**
@@ -735,13 +746,25 @@ data class DispatcherRunSnapshot(
 		 * - Version 53 (Issue #1616; provisional, the join renumbers), the R40 count: [RailwayOutcome] gained
 		 *   [RailwayOutcome.conflictOverlaps], written by every run that wired the count (every arm that writes a run
 		 *   JSON, the native `fast-sim` run included) and `null` otherwise. A nullable field with a default, so every
-		 *   version 1-52 file still decodes. A replay accepts a version 52 recording, the one older schema it accepts
-		 *   (`RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION`, `ReplayHeader`), because this bump only adds the
+		 *   version 1-52 file still decodes. A replay accepts a version 52 recording (from
+		 *   `RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION` on, `ReplayHeader`), because this bump only adds the
 		 *   figure, and the replay comparison takes a recording without the figure as not recorded.
+		 *
+		 * - Version 54 (Issue #1714; provisional, the join renumbers), failures after a partial emission: added
+		 *   [cyclesFailedAfterEmissionByCause], filled for an LLM arm and `null` otherwise; [cyclesTimedOut] now counts
+		 *   the deadline misses after a partial emission too, and [llmSuccessRate] and [actionableTickRate] no longer
+		 *   count those cycles as successes. A nullable field with a default, so every version 1-53 file still decodes;
+		 *   a replay accepts a version 53 (and 52) recording, since none of these is a figure the replay compares.
 		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 53
+		const val CURRENT_SCHEMA_VERSION: Int = 54
+
+		/**
+		 * Schema version that introduced [cyclesFailedAfterEmissionByCause] (Issue #1714; provisional). Pinned: the
+		 * renumbering recipe of the #1485 ruling.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_FAILED_AFTER_EMISSION: Int = 54
 
 		/**
 		 * Schema version that introduced [RailwayOutcome.conflictOverlaps], the R40 count (Issue #1616; provisional).

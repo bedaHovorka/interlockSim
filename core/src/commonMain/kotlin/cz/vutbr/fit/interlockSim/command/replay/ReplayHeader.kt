@@ -41,9 +41,10 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * Schema 40 (Issue #1627, renumbered from the provisional 28 by the chain-Y join) added the refused-entry waits; a
  * schema-39 recording is refused the same way.
  * Schema 53 (Issue #1616, provisional) added the R40 count and nothing else, so a schema-52 recording is NOT refused:
- * [RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION] names it, and the replay comparison takes its missing count as
- * not recorded (`ReplayComparator`). Every other older schema is refused, and every later bump
- * (`RunRecordJsonWriter.SCHEMA_VERSION` is the running schema) is refused the same way unless it moves that constant.
+ * the replay comparison takes its missing count as not recorded (`ReplayComparator`). Schema 54 (Issue #1714) added
+ * only run-JSON counters the replay does not compare, so a schema-53 (or 52) recording is not refused either.
+ * [RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION] is the oldest schema accepted; every older schema is
+ * refused, and a later bump that changes what a recording means moves that constant up to the running schema.
  *
  * @property schemaVersion the run JSON schema the recording was written with
  * @property kdiscoVersion the kDisco engine version ([KDISCO_VERSION])
@@ -99,12 +100,13 @@ data class ReplayHeader(
 			?.let { (field, recorded, current) -> HeaderMismatch(field, recorded.toString(), current.toString()) }
 
 	/**
-	 * Whether this recording's schema is the one older schema a replay under [running]'s schema accepts (Issue #1616):
-	 * [RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION] when [running] is [RunRecordJsonWriter.SCHEMA_VERSION].
+	 * Whether this recording's schema is an older schema a replay under [running]'s schema accepts (Issues #1616,
+	 * #1714): from [RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION] up to, not including, the running
+	 * [RunRecordJsonWriter.SCHEMA_VERSION].
 	 */
 	private fun acceptsOlderSchema(running: ReplayHeader): Boolean =
 		running.schemaVersion == RunRecordJsonWriter.SCHEMA_VERSION &&
-			schemaVersion == RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION
+			schemaVersion in RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION until RunRecordJsonWriter.SCHEMA_VERSION
 
 	/**
 	 * The recorded idle bound as text, [UNRECORDED] when the recording did not store one. The text comparison
