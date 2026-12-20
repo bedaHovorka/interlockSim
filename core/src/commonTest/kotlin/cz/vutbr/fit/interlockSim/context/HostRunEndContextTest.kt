@@ -183,6 +183,29 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 		assertThat(context.runEnd.value).isNull()
 	}
 
+	@Test
+	fun `an errorStop before a run writes nothing`() {
+		val context = contextWith()
+
+		runCatching { context.errorStop(IllegalStateException("error stop injected by the test")) }
+
+		assertThat(context.runEnd.value).isNull()
+	}
+
+	@Test
+	fun `an errorStop after the user stop was written is not recorded - the run is a user stop`() {
+		val context =
+			buildMinimalSimulation().tracked().also {
+				it.setMainProcess(Scenario(it, listOf(ErrorStopAt(it, ERROR_STOP_AT))))
+			}
+		// The user stop writes the end cause before the stop interrupts the run.
+		context.runEnd.record(HostRunEnd.USER_STOP)
+
+		context.run()
+
+		assertThat(context.runEnd.value).isSameInstanceAs(HostRunEnd.USER_STOP)
+	}
+
 	private companion object {
 		const val FAIL_AT = 4.0
 		const val ERROR_STOP_AT = 3.0

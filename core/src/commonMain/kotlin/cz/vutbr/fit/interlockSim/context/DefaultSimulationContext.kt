@@ -293,8 +293,8 @@ open class DefaultSimulationContext(
 	 * starts on a fresh value, and a run owner that needs the value before the run starts takes it from
 	 * [prepareRunEnd]. Its writers: the user stop of a run owner (before it interrupts the run), the process
 	 * failure ([stopOnProcessFailure]) and the run watchdog ([endRunByWatchdog]), whose guards decide by it -- kDisco's
-	 * own stop flag is set by a user stop and a process failure alike --, the graceful [stop] during a run, and the
-	 * return of [run] itself.
+	 * own stop flag is set by a user stop and a process failure alike --, the graceful [stop] during a run and the
+	 * context's own [errorStop] (an error is the run's one end cause, Issue #1724), and the return of [run] itself.
 	 */
 	val runEnd: FirstRunEnd get() = runEnds.current
 
@@ -1880,8 +1880,9 @@ open class DefaultSimulationContext(
 	 *
 	 * ## Behavior
 	 *
-	 * 1. **End cause**: records the error as the run's one end cause (Issue #1724), then calls [stop] to terminate all
-	 *    simulation processes; the first cause wins, so the stop's own graceful end is not recorded
+	 * 1. **End cause** (Issue #1724): the error is the run's one end cause, recorded before [stop]; the stop's own
+	 *    graceful end is not the cause (the first cause wins). A lost write (an earlier cause stays) is deliberately
+	 *    silent here, as [stop]'s own skip is -- the FATAL log of [logErrorStop] already names the error
 	 * 2. **Error reporting**: [logErrorStop] logs it (the FATAL capture counts it); native prints it to stderr too
 	 * 3. **No JVM exit**: Does not call `System.exit()` - allows JVM to continue running
 	 *
@@ -1922,9 +1923,6 @@ open class DefaultSimulationContext(
 	 * @see InOutWorker Path setup error handling at InOutWorker.kt:71, 99
 	 */
 	override fun errorStop(error: Throwable) {
-		// Issue #1724: the error is the run's one end cause, recorded before stop() writes the graceful end (the first
-		// cause wins), so a stop near the horizon is not read as a natural completion. A user stop or an earlier
-		// failure already recorded stays the cause.
 		if (simulation != null) runEnd.record(HostRunEnd.ended(SimulationException(error.message.orEmpty(), error, null)))
 		stop()
 		logErrorStop(error)

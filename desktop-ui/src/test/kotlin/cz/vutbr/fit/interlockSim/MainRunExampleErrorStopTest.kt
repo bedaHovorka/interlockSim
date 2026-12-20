@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.createExampleContextFromMap
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -92,6 +93,7 @@ class MainRunExampleErrorStopTest : KoinTestBase() {
 			.contains(CleanRunRule.Violation.NOT_NATURAL_COMPLETION)
 		assertThat(snapshot.railwayOutcome.endClassification, name = "end classification")
 			.isEqualTo(RunEndClassification.TERMINATED_EARLY)
+		assertThat(context.runEnd.value?.failure, name = "recorded end failure").isNotNull()
 	}
 
 	@Test
@@ -113,33 +115,20 @@ class MainRunExampleErrorStopTest : KoinTestBase() {
 		assertThat(snapshot.endCause, name = "end cause").isNotEqualTo(RunEndCause.TERMINATED_EARLY)
 	}
 
-	/** The error stop is the run's one end cause: the context's recorded end names it (first writer wins). */
-	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-	fun `errorStop is recorded as the run's end cause, not as a graceful end`(
-		@TempDir root: Path
-	) {
-		val name = ExampleNames.MULTI_TRAIN_LOOP
-		val context = registeredRun(name, root)
-		context.setMainProcess(StoppingMainProcess(context, ERROR_STOP_AT, withError = true))
-
-		get<Main>().runExampleContext(context, END_TIME.toDouble(), name)
-
-		assertThat(context.runEnd.value?.failure, name = "recorded end failure").isNotNull()
-	}
-
 	/** A headless run of [name] whose run JSON persists under [root]. */
 	private fun registeredRun(
 		name: String,
 		root: Path
-	): DefaultSimulationContext {
-		val factory = checkNotNull(get<ExampleRegistry>().examples[name])
-		return (factory(get<SimulationContextFactory>(), arrayOf("example", name, END_TIME)) as DefaultSimulationContext)
-			.also {
-				it.scope.declare(DispatcherRunConfig(runId = RUN_ID, runsRoot = root.toString()))
-				it.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
-			}
-	}
+	): DefaultSimulationContext =
+		createExampleContextFromMap(
+			get<ExampleRegistry>().examples,
+			get<SimulationContextFactory>(),
+			name,
+			END_TIME
+		).also {
+			it.scope.declare(DispatcherRunConfig(runId = RUN_ID, runsRoot = root.toString()))
+			it.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
+		}
 
 	private companion object {
 		const val END_TIME = "600"

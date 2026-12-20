@@ -64,7 +64,8 @@ class HostRunEnd private constructor(
  * Writers: the user stop (written before the stop interrupts the run, so a failure that interrupt surfaces is never
  * the first writer), the simulation thread's process failure and run-watchdog stop (on that thread the first of them
  * stops the kernel and keeps today's precedence: a process failure is recorded only while no other cause was), the
- * context's own graceful stop, and the run owner's record of how `run()` returned. The engine-liveness watchdog's
+ * context's own graceful stop and error stop ([DefaultSimulationContext.errorStop]: an error is the run's one end
+ * cause, Issue #1724), and the run owner's record of how `run()` returned. The engine-liveness watchdog's
  * abandon ([recordAbandon]) is the one later writer that changes a cause: it replaces the simulation thread's own,
  * and it attaches its time to a user stop, which stays the cause.
  */
