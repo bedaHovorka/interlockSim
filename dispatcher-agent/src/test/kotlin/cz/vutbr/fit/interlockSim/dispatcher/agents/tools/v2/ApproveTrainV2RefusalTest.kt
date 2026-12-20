@@ -12,12 +12,12 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2
 import assertk.assertThat
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
-import assertk.assertions.isInstanceOf
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EmittedActionSink
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
@@ -32,6 +32,7 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
+import cz.vutbr.fit.interlockSim.util.Util
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -66,10 +67,7 @@ class ApproveTrainV2RefusalTest {
 		perception: NetworkPerceptionPort
 	) = ApproveTrainTool(sinkHolder, sensor, perception, typedRefusals = true)
 
-	private fun error(result: ToolResult): ToolResult.Error {
-		assertThat(result).isInstanceOf<ToolResult.Error>()
-		return result as ToolResult.Error
-	}
+	private fun error(result: ToolResult): ToolResult.Error = Util.assertInstanceOf(result)
 
 	@Test
 	fun `an already active train is refused with a typed line within the refusal cap`() {
@@ -77,13 +75,12 @@ class ApproveTrainV2RefusalTest {
 
 		val refusal = error(runBlocking { tool.execute(mapOf("trainId" to "Train #10")) })
 
-		assertThat(refusal.message).startsWith("REFUSED (TRAIN_ALREADY_ACTIVE, NEVER)")
 		assertThat(refusal.message).isEqualTo(
 			"REFUSED (TRAIN_ALREADY_ACTIVE, NEVER) — it is already running; approve only queued trains; " +
 				"try: Train #11, Train #12"
 		)
 		assertThat(PromptTokenEstimate.of(refusal.message), name = "tokens of ${refusal.message}")
-			.isLessThanOrEqualTo(REFUSAL_TOKENS)
+			.isLessThanOrEqualTo(CommandOutcomeText.MAX_REFUSAL_TOKENS)
 		assertThat(refusal.rejection).isEqualTo(RejectionCode.TRAIN_ALREADY_ACTIVE)
 		assertThat(refusal.denial).isNotNull().transform { it.code }.isEqualTo(DenialCode.TRAIN_ALREADY_ACTIVE)
 		assertThat(emitted).hasSize(0)
@@ -98,7 +95,7 @@ class ApproveTrainV2RefusalTest {
 		assertThat(refusal.message).isEqualTo(
 			"REFUSED (UNKNOWN_TRAIN, NEVER) — it is not in the queue; try: Train #11"
 		)
-		assertThat(PromptTokenEstimate.of(refusal.message)).isLessThanOrEqualTo(REFUSAL_TOKENS)
+		assertThat(PromptTokenEstimate.of(refusal.message)).isLessThanOrEqualTo(CommandOutcomeText.MAX_REFUSAL_TOKENS)
 		assertThat(refusal.rejection).isEqualTo(RejectionCode.UNKNOWN_TRAIN)
 		assertThat(emitted).hasSize(0)
 	}
@@ -110,13 +107,14 @@ class ApproveTrainV2RefusalTest {
 
 		val refusal = error(runBlocking { tool.execute(mapOf("trainId" to "Train #9980")) })
 
-		assertThat(PromptTokenEstimate.of(refusal.message), name = refusal.message).isLessThanOrEqualTo(REFUSAL_TOKENS)
+		assertThat(PromptTokenEstimate.of(refusal.message), name = refusal.message)
+			.isLessThanOrEqualTo(CommandOutcomeText.MAX_REFUSAL_TOKENS)
 		assertThat(
 			refusal.message
 				.substringAfter("try: ")
 				.split(", ")
 				.size
-		).isLessThanOrEqualTo(3)
+		).isLessThanOrEqualTo(CommandOutcomeText.MAX_ALTERNATIVES)
 	}
 
 	@Test
@@ -167,10 +165,5 @@ class ApproveTrainV2RefusalTest {
 
 		assertThat(error(runBlocking { v2Tool.execute(args) }).message).startsWith("REFUSED (TRAIN_ALREADY_ACTIVE")
 		assertThat(error(runBlocking { v1Tool.execute(args) }).message).startsWith("Train 'Train #1' is already active")
-	}
-
-	private companion object {
-		/** ADR part 2 §2.3 (amendment of 2026-12-14): a refusal body is at most 35 tokens. */
-		const val REFUSAL_TOKENS = 35
 	}
 }

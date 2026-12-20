@@ -192,16 +192,12 @@ class ApproveTrainTool(
 		activeTrainIds: Set<String>
 	): ToolResult.Error {
 		val active = resolveTrainId(trainId, activeTrainIds) != null
-		val denial =
-			Denial.Plain(
-				if (active) DenialCode.TRAIN_ALREADY_ACTIVE else DenialCode.UNKNOWN_TRAIN,
-				if (active) ALREADY_ACTIVE_DETAIL else NOT_QUEUED_DETAIL,
-				alternatives = queuedTrainIds.sorted()
-			)
-		return ToolResult.Error(
-			CommandOutcomeText.refusal(denial),
-			rejection = RejectionCode.of(denial.code),
-			denial = denial
-		)
+		val (code, detail) =
+			if (active) {
+				DenialCode.TRAIN_ALREADY_ACTIVE to ALREADY_ACTIVE_DETAIL
+			} else {
+				DenialCode.UNKNOWN_TRAIN to NOT_QUEUED_DETAIL
+			}
+		return refused(Denial.Plain(code, detail, alternatives = queuedTrainIds.sorted()))
 	}
 }

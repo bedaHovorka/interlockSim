@@ -58,7 +58,6 @@ import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.PreconditionChangedText
-import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import io.mockk.every
@@ -527,17 +526,10 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 	@Test
 	fun `the approve_train refusals stay within the refusal cap`() {
 		val queued = (9_970..9_979).map { "Train #$it" }
+		val observations = queued.map { QueuedTrainObservation(it, "B", "A") }
 		val sensor =
-			object : DispatchLoopSensorPort {
-				private val observations = queued.map { QueuedTrainObservation(it, "B", "A") }
-
-				override fun snapshot() = DispatchLoopSnapshot(observations, emptyList(), emptyList())
-
-				override fun getQueuedTrains() = observations
-
-				override fun getInnerBlockInputs() = emptyList<BlockInputObservation>()
-
-				override fun getOuterBlockInputs() = emptyList<BlockInputObservation>()
+			mockk<DispatchLoopSensorPort> {
+				every { getQueuedTrains() } returns observations
 			}
 		val perception =
 			mockk<NetworkPerceptionPort> {
