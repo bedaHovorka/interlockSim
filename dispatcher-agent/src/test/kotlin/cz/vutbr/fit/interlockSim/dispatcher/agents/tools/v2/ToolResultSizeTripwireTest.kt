@@ -14,6 +14,7 @@ import assertk.assertions.contains
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
+import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.CommitResult
@@ -29,14 +30,19 @@ import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.ParentOutcomeTally
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptTokenEstimate
+import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ApproveTrainTool
 import cz.vutbr.fit.interlockSim.dispatcher.changedBy
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadNetworkContext
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
+import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NO_HOLD_TO_RELEASE
+import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
@@ -46,13 +52,18 @@ import cz.vutbr.fit.interlockSim.ports.RouteTableEntry
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
+import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.ports.denial.PreconditionChangedText
+import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
 /**
@@ -505,6 +516,44 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 		}
 		grantedLines.forEach {
 			assertThat(PromptTokenEstimate.of(it), name = "line $it").isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
+		}
+	}
+
+	/**
+	 * The V2 `approve_train` refusals (Issue #1723), through the real tool on worst-case train names (a long queue of
+	 * five-token ids, the id of an active train): the typed line stays within the refusal cap, so the tool no longer
+	 * answers a refusal with the V1 prose of 76 tokens (the one interface defect of the Order 8 R47 run).
+	 */
+	@Test
+	fun `the approve_train refusals stay within the refusal cap`() {
+		val queued = (9_970..9_979).map { "Train #$it" }
+		val sensor =
+			object : DispatchLoopSensorPort {
+				private val observations = queued.map { QueuedTrainObservation(it, "B", "A") }
+
+				override fun snapshot() = DispatchLoopSnapshot(observations, emptyList(), emptyList())
+
+				override fun getQueuedTrains() = observations
+
+				override fun getInnerBlockInputs() = emptyList<BlockInputObservation>()
+
+				override fun getOuterBlockInputs() = emptyList<BlockInputObservation>()
+			}
+		val perception =
+			mockk<NetworkPerceptionPort> {
+				every { snapshot() } returns
+					SimulationSnapshot.EMPTY.copy(trainPositions = listOf(TrainPositionReading(TRAIN, 0.0, 0.0, 0.0, null)))
+			}
+		val tool = ApproveTrainTool(SinkHolder(), sensor, perception, typedRefusals = true)
+		val lines =
+			listOf(TRAIN, "Train #9980").map { id ->
+				(runBlocking { tool.execute(mapOf("trainId" to id)) } as ToolResult.Error).message
+			}
+		println("ToolResultSizeTripwireTest (approve_train): ${lines.map { PromptTokenEstimate.of(it) to it }}")
+
+		lines.forEach {
+			assertThat(it).startsWith("REFUSED (")
+			assertThat(PromptTokenEstimate.of(it), name = "approve_train refusal $it").isLessThanOrEqualTo(MAX_REFUSAL_TOKENS)
 		}
 	}
 

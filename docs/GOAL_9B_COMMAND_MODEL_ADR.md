@@ -1756,8 +1756,9 @@ field.
 > - **Comparability.** V1 runs before and after #1461 stay comparable code by code: the new code counts
 >   calls that were granted before, and no existing refusal moves to it. They are not comparable on granted
 >   routes, blind class A or trains leaving by their timetable exit.
-> - **Pending measurement (SP11, #1445).** One V1 round, protocol and findings as recorded in #1445. Until
->   it has run, the V1 guard is provisional.
+> - **Measured (SP11, #1630, Order 8).** The V1 round on `prahaHlavniNadraziAI` (20 runs, head against the
+>   guard-off base arm) recorded `TARGET_NOT_TOWARD_OWN_EXIT` = 0 in all 10 head runs, with the same
+>   per-seed outcomes in both arms. The V1 guard is kept; V1 is frozen and no further round runs.
 > - **#1415 does not change V1.** `RequestRouteTool.ambiguousEntryError` stays V1's answer for a queued
 >   train at a station with more than two InOuts, with the same text and code. The entry InOut
 >   (`QueuedTrainObservation.entryInOutName`) reaches the admission rule (`RouteRequestAdmission.legalOriginsOf`)

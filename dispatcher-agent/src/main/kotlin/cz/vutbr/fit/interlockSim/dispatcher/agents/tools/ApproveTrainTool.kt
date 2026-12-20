@@ -11,12 +11,15 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
@@ -82,10 +85,19 @@ class ApproveTrainTool(
 	 * [RejectionCode.UNKNOWN_TRAIN], which conflates two very different failures — see [execute].
 	 * `null` keeps the previous, coarser behaviour.
 	 */
-	private val perceptionPort: NetworkPerceptionPort? = null
+	private val perceptionPort: NetworkPerceptionPort? = null,
+	/**
+	 * Whether a non-queued id is refused as a typed V2 line (Issue #1723): `REFUSED (code, class) — detail; try: ...`
+	 * within the 35-token refusal cap of ADR part 2 §2.3, with the queued trains as the alternatives. `false` (the
+	 * default, the V1 surface) keeps the V1 prose of [rejectNonQueued] byte for byte.
+	 */
+	private val typedRefusals: Boolean = false
 ) : DomainTool {
 	companion object {
 		private val logger = KotlinLogging.logger {}
+
+		private const val ALREADY_ACTIVE_DETAIL = "it is already running; approve only queued trains"
+		private const val NOT_QUEUED_DETAIL = "it is not in the queue"
 	}
 
 	override val name: String = "approve_train"
@@ -150,6 +162,7 @@ class ApproveTrainTool(
 				?.map { it.trainId }
 				?.toSet()
 				.orEmpty()
+		if (typedRefusals) return typedRefusal(trainId, queuedTrainIds, activeTrainIds)
 		val queuedList = queuedTrainIds.sorted().joinToString(", ").ifEmpty { "(none queued)" }
 		if (resolveTrainId(trainId, activeTrainIds) != null) {
 			return ToolResult.Error(
@@ -165,6 +178,30 @@ class ApproveTrainTool(
 			"Unknown trainId '$trainId' — approve_train only accepts a train currently queued " +
 				"for admission. Queued trains are: " + queuedList,
 			rejection = RejectionCode.UNKNOWN_TRAIN
+		)
+	}
+
+	/**
+	 * The V2 refusal of a non-queued id (Issue #1723): the ADR Q5 line of [CommandOutcomeText.refusal], the same
+	 * code split as the V1 text, the queued trains (the first three, sorted) as the alternatives. The detail never
+	 * repeats the call's argument.
+	 */
+	private fun typedRefusal(
+		trainId: String,
+		queuedTrainIds: Set<String>,
+		activeTrainIds: Set<String>
+	): ToolResult.Error {
+		val active = resolveTrainId(trainId, activeTrainIds) != null
+		val denial =
+			Denial.Plain(
+				if (active) DenialCode.TRAIN_ALREADY_ACTIVE else DenialCode.UNKNOWN_TRAIN,
+				if (active) ALREADY_ACTIVE_DETAIL else NOT_QUEUED_DETAIL,
+				alternatives = queuedTrainIds.sorted()
+			)
+		return ToolResult.Error(
+			CommandOutcomeText.refusal(denial),
+			rejection = RejectionCode.of(denial.code),
+			denial = denial
 		)
 	}
 }
