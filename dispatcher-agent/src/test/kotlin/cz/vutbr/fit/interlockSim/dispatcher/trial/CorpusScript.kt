@@ -155,6 +155,10 @@ class CorpusScript(
 		private val QUEUED = Regex("""- (Train #\d+) \(queued\)""")
 		private val HOP = Regex("""- (Train #\d+) \(active\)[^\n]*?set_route target "([^"]+)"""")
 
+		/** The first active train of the cycle [message] and the target of its next `set_route`, or `null`. */
+		fun nextHop(message: String): Pair<String, String>? =
+			HOP.find(message)?.destructured?.let { (train, target) -> train to target }
+
 		/** One tool call as the JSON of its arguments. */
 		fun call(
 			name: String,
