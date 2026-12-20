@@ -134,6 +134,14 @@ class CommandCorrelationMap(
 	}
 
 	/**
+	 * Issues a fresh [CommandId] stamped with the current cycle for a command that has no registered decision: an
+	 * emergency cancel posted straight to the emergency channel, whose outcome line the next cycle message shows
+	 * (Issue #1728). Called on the simulation thread at the drain.
+	 */
+	fun issue(author: ActionAuthor): CommandAndTick =
+		CommandAndTick(CommandId(idCounter.incrementAndGet()), cycles.current(), author)
+
+	/**
 	 * Looks up [decision] by reference identity, evicts the entry, and returns the
 	 * [CommandAndTick] that was registered at post time.
 	 *

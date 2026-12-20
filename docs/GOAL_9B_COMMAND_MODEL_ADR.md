@@ -1719,6 +1719,12 @@ committed train, so the channel latches the start signal after the cancel. A STO
 
 The channel also skips the SEMI_AUTO row.
 
+**The outcome line of an emergency cancel (#1728).** An LLM `EmergencyCancel` committed or refused at D publishes one
+outcome line to the next cycle message, headed by the call (`cancel_route(R12, emergency)`), within the §2.3 caps: the
+kernel's refusal with its code (E0, E1, E4, E5), or `signal at STOP; route released.` / `route deferred (blocks kept).` /
+`release refused (RELEASE_REFUSED, WAIT).` (E2), or `signal <name> at STOP; route kept: train inside, release refused
+(RELEASE_REFUSED, WAIT).` (E3). A cancel the mode gate dropped publishes none. No run-JSON key changes.
+
 ### 2.7 `DispatchAction`, `KoogAgentPlanAdapter` and the modes
 
 **`DispatchAction` is replaced by `HighLevelCommand`**, a sealed type in `:core` `commonMain`. Its subtypes mirror

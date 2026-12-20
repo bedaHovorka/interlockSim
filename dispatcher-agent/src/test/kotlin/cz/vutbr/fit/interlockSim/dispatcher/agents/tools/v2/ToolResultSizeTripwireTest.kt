@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ApproveTrainTool
 import cz.vutbr.fit.interlockSim.dispatcher.changedBy
+import cz.vutbr.fit.interlockSim.dispatcher.emergencyOutcomeOf
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
@@ -519,6 +520,48 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 	}
 
 	/**
+	 * The outcome lines of an emergency `cancel_route` at its drain (Issue #1728; ADR part 2 §2.6), on Praha's longest
+	 * names: the four ends of rows E2 and E3 (the entered route names the longest signal) and the kernel's refusals of
+	 * rows E1 and E4, each through the real [emergencyOutcomeOf], within the granted or refused line cap.
+	 */
+	@Test
+	fun `the emergency cancel outcome lines stay within their caps`() {
+		buildPraha()
+		val longestSignal = signals.maxBy { PromptTokenEstimate.of(it) }
+		val call = checkNotNull(CommandOutcomeText.callOf(HighLevelCommand.CancelRoute(LONG_ROUTE, emergency = true)))
+		val refusedHalf = Denial.Plain(DenialCode.RELEASE_REFUSED, "refused")
+
+		fun line(result: CommitResult) =
+			"$call: " + CommandOutcomeText.of(emergencyOutcomeOf(call, result, CommandId(1L), 1L))
+
+		fun refused(detail: String) = CommitResult.Refused(Denial.Plain(DenialCode.DROPPED_INVALID, detail))
+
+		val grantedLines =
+			listOf(
+				line(CommitResult.RouteReleased(RouteRelease(true, emptyList()))),
+				line(CommitResult.RouteReleased(RouteRelease(true, listOf("k1")))),
+				line(CommitResult.RouteReleased(RouteRelease(false, emptyList(), refused = refusedHalf))),
+				line(CommitResult.EmergencyStopped(longestSignal, refusedHalf))
+			)
+		val refusedLines =
+			listOf(
+				line(refused("Route $LONG_ROUTE is not live; nothing changed")),
+				line(refused("No signal left ahead of train $TRAIN; nothing changed"))
+			)
+		val measured = (grantedLines + refusedLines).map { PromptTokenEstimate.of(it) to it }
+		println("ToolResultSizeTripwireTest (#1728): $measured")
+
+		assertThat(grantedLines.last()).contains(CommandOutcomeText.echo(longestSignal))
+		assertThat(refusedLines.first()).contains("REFUSED (DROPPED_INVALID, NEVER)")
+		grantedLines.forEach {
+			assertThat(PromptTokenEstimate.of(it), name = "line $it").isLessThanOrEqualTo(MAX_GRANTED_LINE_TOKENS)
+		}
+		refusedLines.forEach {
+			assertThat(PromptTokenEstimate.of(it), name = "refused line $it").isLessThanOrEqualTo(MAX_REFUSED_LINE_TOKENS)
+		}
+	}
+
+	/**
 	 * The V2 `approve_train` refusals (Issue #1723), through the real tool on worst-case train names (a long queue of
 	 * six-token ids, the id of an active train): the typed line stays within the refusal cap, so the tool no longer
 	 * answers a refusal with the V1 prose of 76 tokens (the one interface defect of the Order 8 R47 run).
@@ -606,6 +649,9 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 
 		const val TRAIN = "Train #9999"
 		const val ROUTE = "R9999"
+
+		/** The longest route id of a long Praha run (Issue #1728). */
+		const val LONG_ROUTE = "R99999"
 		const val EXITED_ROUTE = "R9998"
 		const val ENTERED_ROUTE = "R9997"
 		const val OTHER_TRAIN = "Train #9994"
