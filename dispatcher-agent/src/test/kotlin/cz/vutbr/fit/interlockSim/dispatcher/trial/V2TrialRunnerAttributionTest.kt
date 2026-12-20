@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -33,10 +34,10 @@ class V2TrialRunnerAttributionTest : DispatcherKoinTestBase() {
 
 	/** Answers the target cycle's first turn with [calls] in one reply, then ends the cycle. */
 	private class OneReply(
-		private val calls: List<String>
+		private val calls: (ChatTurn) -> List<String>
 	) : ModelBackend {
 		override fun chat(turn: ChatTurn): String =
-			if (turn.turnInCycle == 0) CorpusScript.toolCallsReply(calls, 1) else CorpusScript.DONE_REPLY
+			if (turn.turnInCycle == 0) CorpusScript.toolCallsReply(calls(turn), 1) else CorpusScript.DONE_REPLY
 	}
 
 	private fun runnerOf(mode: ToolMode) = V2TrialRunner(toolMode = mode, track = { it.tracked() })
@@ -45,12 +46,12 @@ class V2TrialRunnerAttributionTest : DispatcherKoinTestBase() {
 	@EnumSource(value = ToolMode::class, names = ["INLINED_TOOL_CALLS", "NATIVE_TOOL_RESULTS"])
 	fun `a refused set_route and a no_op give one result line each and no defect`(mode: ToolMode) {
 		val reply =
-			OneReply(
+			OneReply {
 				listOf(
 					CorpusScript.call("set_route", "train" to "Train #999999", "target" to "nowhere"),
 					CorpusScript.call("no_op", "reason" to "wait")
 				)
-			)
+			}
 
 		val record = runnerOf(mode).trial(entry, reply)
 
@@ -69,21 +70,22 @@ class V2TrialRunnerAttributionTest : DispatcherKoinTestBase() {
 	@EnumSource(value = ToolMode::class, names = ["INLINED_TOOL_CALLS", "NATIVE_TOOL_RESULTS"])
 	fun `the k-th call of one tool gets the k-th result line`(mode: ToolMode) {
 		val reply =
-			OneReply(
+			OneReply { turn ->
+				val next = checkNotNull(NEXT_STEP.find(turn.cycleMessage)) { "no active train with a next section" }
 				listOf(
-					CorpusScript.call("set_route", "train" to "Train #999999", "target" to "nowhere"),
+					CorpusScript.call("set_route", "train" to next.groupValues[1], "target" to next.groupValues[2]),
 					CorpusScript.call("no_op", "reason" to "wait"),
 					CorpusScript.call("set_route", "train" to "Train #999998", "target" to "elsewhere")
 				)
-			)
+			}
 
 		val record = runnerOf(mode).trial(entry, reply)
 
 		assertThat(record.calls.map { it.tool }).containsExactly("set_route", "no_op", "set_route")
 		val (first, noOp, second) = record.calls
-		assertThat(first.result.orEmpty(), name = "first set_route").startsWith("Tool set_route returned")
+		assertThat(first.result.orEmpty(), name = "first set_route").startsWith("Tool set_route returned: accepted")
 		assertThat(noOp.result.orEmpty(), name = "no_op").startsWith("Tool no_op returned")
-		assertThat(second.result.orEmpty(), name = "second set_route").startsWith("Tool set_route returned")
+		assertThat(second.result.orEmpty(), name = "second set_route").contains("REFUSED (UNKNOWN_TRAIN")
 		record.calls.forEach {
 			assertThat(RESULT_LINE.findAll(it.result.orEmpty()).count(), name = "${it.tool} result lines").isEqualTo(1)
 		}
@@ -92,5 +94,6 @@ class V2TrialRunnerAttributionTest : DispatcherKoinTestBase() {
 
 	private companion object {
 		val RESULT_LINE = Regex("""Tool \w+ returned""")
+		val NEXT_STEP = Regex("""- (Train #\d+) \(active\).*NEXT SECTION: set_route target "(\w+)"""")
 	}
 }
