@@ -145,6 +145,23 @@ enum class SilentCycleCause(
 		sinceSchema <= schemaVersion && (lastSchema == null || schemaVersion <= lastSchema)
 
 	companion object {
+		/**
+		 * The causes by which an inference can fail after a partial emission (Issue #1714), in declaration order: the
+		 * keys of [DispatcherRunSnapshot.cyclesFailedAfterEmissionByCause]. A no-op, an answer without a failure and
+		 * a breaker skip end no such cycle.
+		 */
+		val FAILED_AFTER_EMISSION: List<SilentCycleCause> =
+			listOf(TIMEOUT, THINKING_TRUNCATED, EXCEPTION, NO_TOOL_CALL, PARSE_ERROR, TRANSPORT, ITERATIONS_EXHAUSTED)
+
+		/**
+		 * The failures that say the server is overloaded or unreachable, the only ones that feed [LlmCircuitBreaker]
+		 * from an inference (Issue #1714, F1 of the #1630 findings ruling, after #1635 decision 5): a missed deadline
+		 * with or without a partial emission, a transport failure and the catch-all exception. A cycle that ended by
+		 * [ITERATIONS_EXHAUSTED], [PARSE_ERROR] or [NO_TOOL_CALL] got its answers from the server and records a
+		 * success; [THINKING_TRUNCATED] keeps its own rule of #1342 (a failure).
+		 */
+		val SERVER_FAILURES: Set<SilentCycleCause> = setOf(TIMEOUT, TRANSPORT, EXCEPTION)
+
 		/** The causes a file of [schemaVersion] carries, in declaration order. */
 		fun carriedAt(schemaVersion: Int): List<SilentCycleCause> = entries.filter { it.isCarriedAt(schemaVersion) }
 

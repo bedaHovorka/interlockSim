@@ -22,7 +22,11 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *   other figure here is derived from. Populated for every [TickOutcome] entry, so an outcome
  *   that never occurred reads `0` rather than `null`.
  * - **[ollamaSuccessCount]** — ticks the LLM is credited with, i.e. the sum of [outcomeCounts]
- *   over the outcomes marked "success" in the partition below.
+ *   over the outcomes marked "success" in the partition below, minus
+ *   [failedAfterEmissionSuccessCount] (Issue #1714).
+ * - **[failedAfterEmissionSuccessCount]** — ticks with a success outcome that failed after a partial
+ *   emission ([TickRecord.successOutcomeFailedAfterEmission]); the LLM is not credited with them, the
+ *   same rule as the run JSON's [DispatcherRunSnapshot.llmSuccessRate].
  * - **[fallbackCount]** — every other tick: `totalCycles - ollamaSuccessCount`.
  * - **[totalCycles]** — `outcomeCounts.values.sum()`.
  * - **[ollamaSuccessRate]** — `ollamaSuccessCount / totalCycles`; `0.0` when [totalCycles] is
@@ -63,13 +67,16 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  * Only [ollamaSuccessCount] and [outcomeCounts] are stored; the remaining figures are derived
  * from the stored breakdown ([totalCycles] once, at construction), so no writer can publish a
  * snapshot whose total disagrees with its breakdown. The
- * one remaining degree of freedom — [ollamaSuccessCount] versus the partition — is closed by an
- * `init` invariant, mirroring [DispatcherRunSnapshot]'s
+ * one remaining degree of freedom — [ollamaSuccessCount] versus the partition and
+ * [failedAfterEmissionSuccessCount] — is closed by an `init` invariant, mirroring [DispatcherRunSnapshot]'s
  * `ticksByOutcome.values.sum() == totalTicks` check.
  *
  * @param ollamaSuccessCount Ticks credited to the LLM; must equal the [outcomeCounts] sum over
- *   the outcomes for which [TickOutcome.countsAsLlmSuccess] is `true`.
+ *   the outcomes for which [TickOutcome.countsAsLlmSuccess] is `true`, minus
+ *   [failedAfterEmissionSuccessCount].
  * @param outcomeCounts Per-[TickOutcome] tick counts.
+ * @param failedAfterEmissionSuccessCount Success-outcome ticks that failed after a partial emission
+ *   (Issue #1714); between `0` and that success-outcome sum.
  *
  * @see MeasuringPlanAdapter
  * @see TickOutcome
@@ -78,13 +85,19 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  */
 data class PlannerMetricsSnapshot(
 	val ollamaSuccessCount: Long,
-	val outcomeCounts: Map<TickOutcome, Long>
+	val outcomeCounts: Map<TickOutcome, Long>,
+	val failedAfterEmissionSuccessCount: Long = 0L
 ) {
 	init {
 		val derived = outcomeCounts.entries.sumOf { (outcome, count) -> if (outcome.countsAsLlmSuccess) count else 0L }
-		require(ollamaSuccessCount == derived) {
+		require(failedAfterEmissionSuccessCount in 0L..derived) {
+			"failedAfterEmissionSuccessCount=$failedAfterEmissionSuccessCount must be between 0 and the " +
+				"outcomeCounts sum over LLM-success outcomes ($derived)"
+		}
+		require(ollamaSuccessCount == derived - failedAfterEmissionSuccessCount) {
 			"ollamaSuccessCount=$ollamaSuccessCount must equal the outcomeCounts sum over " +
-				"LLM-success outcomes ($derived); see the success/fallback partition on " +
+				"LLM-success outcomes ($derived) minus failedAfterEmissionSuccessCount " +
+				"($failedAfterEmissionSuccessCount); see the success/fallback partition on " +
 				"PlannerMetricsSnapshot"
 		}
 	}
