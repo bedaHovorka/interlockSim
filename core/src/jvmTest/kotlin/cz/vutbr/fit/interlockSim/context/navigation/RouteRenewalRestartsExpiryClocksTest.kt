@@ -129,11 +129,10 @@ class RouteRenewalRestartsExpiryClocksTest : ReservationExpiryTestBase() {
 	}
 
 	/**
-	 * Also the pin of the occupying-tail clock (phase 2, [TailStallTracker]) for C3 (Issue #1707, design 2): the tail
-	 * is judged in the timeline that triggers it in production, `expireStaleReservations()` at the top of every loop
-	 * iteration, which [ticks] reproduces. A per-request trigger of another train is not a production trigger of the
-	 * tail clock; the tracker applies the renewal floor lazily, at its next evaluation, and the C3 test below uses an
-	 * un-entered holding on purpose, so it pins phase 1 only.
+	 * Also the pin of the occupying-tail clock (phase 2, [TailStallTracker]) for C3: [ticks] evaluates the tail
+	 * clock on its production trigger, the per-tick expiry of the loops, and the C3 test below uses an un-entered
+	 * holding on purpose, so it pins phase 1 only. Ruling: ADR part 1b §1b.2, "C3 and the occupying-tail clock"
+	 * (Issue #1707).
 	 */
 	@Test
 	fun `C2 a renewed standing train keeps its tail until a TTL after the renewal, and loses it after`() {
