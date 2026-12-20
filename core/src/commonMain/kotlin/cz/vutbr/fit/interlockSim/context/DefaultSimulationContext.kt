@@ -1880,7 +1880,8 @@ open class DefaultSimulationContext(
 	 *
 	 * ## Behavior
 	 *
-	 * 1. **Graceful shutdown**: Calls [stop] to terminate all simulation processes
+	 * 1. **End cause**: records the error as the run's one end cause (Issue #1724), then calls [stop] to terminate all
+	 *    simulation processes; the first cause wins, so the stop's own graceful end is not recorded
 	 * 2. **Error reporting**: [logErrorStop] logs it (the FATAL capture counts it); native prints it to stderr too
 	 * 3. **No JVM exit**: Does not call `System.exit()` - allows JVM to continue running
 	 *
@@ -1921,6 +1922,10 @@ open class DefaultSimulationContext(
 	 * @see InOutWorker Path setup error handling at InOutWorker.kt:71, 99
 	 */
 	override fun errorStop(error: Throwable) {
+		// Issue #1724: the error is the run's one end cause, recorded before stop() writes the graceful end (the first
+		// cause wins), so a stop near the horizon is not read as a natural completion. A user stop or an earlier
+		// failure already recorded stays the cause.
+		if (simulation != null) runEnd.record(HostRunEnd.ended(SimulationException(error.message.orEmpty(), error, null)))
 		stop()
 		logErrorStop(error)
 	}

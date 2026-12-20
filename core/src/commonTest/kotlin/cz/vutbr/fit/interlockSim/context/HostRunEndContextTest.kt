@@ -19,6 +19,7 @@ import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import cz.ksimulantenbande.kdisco.Process
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
@@ -43,6 +44,17 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 			hold(at)
 			context.endRunByWatchdog(WatchdogStopCause.DISPATCHER_IDLE)
 			throw IllegalStateException("failure after the watchdog stop, injected by the test")
+		}
+	}
+
+	/** A non-main process that stops the run with an error at [at] (Issue #1724). */
+	private class ErrorStopAt(
+		private val context: DefaultSimulationContext,
+		private val at: Double
+	) : Process() {
+		override suspend fun actions() {
+			hold(at)
+			context.errorStop(IllegalStateException("error stop injected by the test"))
 		}
 	}
 
@@ -147,6 +159,22 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 	}
 
 	@Test
+	fun `an errorStop is the run end cause and not a graceful end`() {
+		val context =
+			buildMinimalSimulation().tracked().also {
+				it.setMainProcess(Scenario(it, listOf(ErrorStopAt(it, ERROR_STOP_AT))))
+			}
+
+		context.run()
+
+		val failure = context.runEnd.value?.failure
+		assertThat(failure).isNotNull().isInstanceOf(SimulationException::class)
+		assertThat(failure?.message).isEqualTo("error stop injected by the test")
+		assertThat(failure?.cause).isNotNull().isInstanceOf(IllegalStateException::class)
+		assertThat(context.runEnd.value?.stoppedByUser).isEqualTo(false)
+	}
+
+	@Test
 	fun `a graceful stop before a run writes nothing`() {
 		val context = contextWith()
 
@@ -157,6 +185,7 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 
 	private companion object {
 		const val FAIL_AT = 4.0
+		const val ERROR_STOP_AT = 3.0
 		const val END_TIME = 10.0
 	}
 }

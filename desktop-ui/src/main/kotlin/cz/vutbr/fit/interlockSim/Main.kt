@@ -412,7 +412,8 @@ class Main {
 				RunFailureEnd.of(runFailure)
 			}
 		// Issue #1586: the run's one end cause decides; the classification above only builds the failure it holds.
-		val earlyEnd = thrownEnd?.let { recordedEndOf(context) ?: it }
+		// Issue #1724: a run that threw nothing can still have recorded a failure (an errorStop), also near the horizon.
+		val earlyEnd = thrownEnd?.let { recordedEndOf(context) ?: it } ?: recordedEndOf(context)
 		reporter.printSummary()
 		// Issue #676 / #1306 (Goal 6 SP5, SP8): the run record and its performance row, the same two
 		// lines the native CLI prints after its summary.
