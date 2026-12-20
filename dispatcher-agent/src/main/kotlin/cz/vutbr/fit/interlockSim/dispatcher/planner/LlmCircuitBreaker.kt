@@ -18,6 +18,13 @@ import kotlinx.serialization.Serializable
  * [KoogAgentPlanAdapter.inferenceTimeout] stall, before probing once to see if the LLM has
  * recovered.
  *
+ * ## Which failures feed it (Issue #1714)
+ *
+ * Only server failures: a missed deadline (with or without a partial emission), a transport failure and the
+ * catch-all exception (`SilentCycleCause.SERVER_FAILURES`) call [recordFailure]. A cycle that failed although the
+ * server answered — iterations exhausted, a parse error, an answer with no tool call — calls [recordSuccess]
+ * (F1 of the #1630 findings ruling); a generation cut by `num_predict` stays a failure (#1342).
+ *
  * ## Why simulation time, not wall-clock
  *
  * [shouldAttempt] and [recordFailure] take `simTime` from the same [cz.vutbr.fit.interlockSim.sim.DispatchObservation]

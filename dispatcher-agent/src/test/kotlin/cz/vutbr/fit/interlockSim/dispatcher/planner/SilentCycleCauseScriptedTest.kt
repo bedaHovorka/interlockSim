@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
+import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
@@ -278,6 +279,48 @@ class SilentCycleCauseScriptedTest {
 			assertThat(stack.ticks.map { it.timeoutNoOpCause })
 				.containsExactly(TimeoutNoOpCause.ITERATIONS_EXHAUSTED)
 			assertThat(stack.causes()).containsExactly(SilentCycleCause.ITERATIONS_EXHAUSTED)
+		}
+	}
+
+	@Test
+	fun `three exhausted tool loops in a row keep the breaker closed and the fourth cycle is attempted`() {
+		// Issue #1714 (F1 of the #1630 ruling): the server answered every call, so the breaker records a success.
+		serve(TOOL_CALL)
+		withStack(maxAgentIterations = 3) { stack ->
+			repeat(LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD) { stack.cycle(observation) }
+			val requestsAfterThree = chatRequests.get()
+
+			stack.cycle(observation)
+
+			val breaker = stack.adapter.circuitBreaker
+			assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.CLOSED)
+			assertThat(breaker.openCount).isEqualTo(0L)
+			assertThat(chatRequests.get(), name = "the fourth cycle called the model").isGreaterThan(requestsAfterThree)
+			assertThat(stack.causes()).containsExactly(
+				SilentCycleCause.ITERATIONS_EXHAUSTED,
+				SilentCycleCause.ITERATIONS_EXHAUSTED,
+				SilentCycleCause.ITERATIONS_EXHAUSTED,
+				SilentCycleCause.ITERATIONS_EXHAUSTED
+			)
+		}
+	}
+
+	@Test
+	fun `three missed deadlines in a row still open the breaker`() {
+		// The twin of the exhausted-loop test (Issue #1714): a timeout is a server failure and feeds the breaker.
+		script.add(json(TEXT_ANSWER).setBodyDelay(5, TimeUnit.SECONDS))
+		withStack(inferenceTimeout = Duration.ofMillis(200)) { stack ->
+			repeat(LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD + 1) { stack.cycle(observation) }
+
+			val breaker = stack.adapter.circuitBreaker
+			assertThat(breaker.state).isEqualTo(LlmCircuitBreaker.State.OPEN)
+			assertThat(breaker.openCount).isEqualTo(1L)
+			assertThat(stack.causes()).containsExactly(
+				SilentCycleCause.TIMEOUT,
+				SilentCycleCause.TIMEOUT,
+				SilentCycleCause.TIMEOUT,
+				SilentCycleCause.BREAKER_OPEN
+			)
 		}
 	}
 

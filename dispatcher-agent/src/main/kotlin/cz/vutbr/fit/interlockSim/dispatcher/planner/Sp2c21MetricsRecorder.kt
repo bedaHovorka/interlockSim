@@ -53,8 +53,8 @@ import java.util.concurrent.atomic.AtomicReference
  * ## Metrics
  *
  * - **`valid@1`** — fraction of ticks where the first LLM output was valid (passed validator).
- *   A tick is counted valid when its [TickOutcome] is a success outcome
- *   ([TickOutcome.countsAsLlmSuccess]).
+ *   A tick is counted valid when it counts as an LLM success ([TickRecord.countsAsLlmSuccess]): a success
+ *   outcome, and no failure after a partial emission (Issue #1714).
  * - **`correct@1`** — fraction of *valid* ticks where no applied action failed with a
  *   code other than `ALL_PATHS_BLOCKED` and a refused release (`RELEASE_REFUSED`, Issue #1258) AND the run
  *   reached natural completion.
@@ -270,7 +270,7 @@ class Sp2c21MetricsRecorder(
 		tickIdx: Long
 	) {
 		totalTicks.incrementAndGet()
-		if (record.outcome.countsAsLlmSuccess) {
+		if (record.countsAsLlmSuccess) {
 			validTicks.incrementAndGet()
 			validTickIndices.add(tickIdx)
 		}
