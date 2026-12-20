@@ -19,8 +19,14 @@ import assertk.assertions.isTrue
 import ch.qos.logback.classic.Level
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.CommitResult
+import cz.vutbr.fit.interlockSim.command.EmergencyChannel
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.HoldRelease
+import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
+import cz.vutbr.fit.interlockSim.command.LowLevelDrain
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -132,12 +138,60 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 
 		executor.execute(
 			LowLevelCommand.SetRoute(TRAIN, "zA", "B", null, null, author = ActionAuthor.LLM, parentSeq = 0L),
-			snapshotTick = 1L,
-			drainTick = 1L
+			snapshotTick = 2L,
+			drainTick = 2L
 		)
 
 		assertThat(marks.isEmergencyStopped(signal("zA"))).isFalse()
 		assertThat(signal("zA").signal.isAllowing(), name = "zA cleared by the route").isTrue()
+	}
+
+	/**
+	 * Issue #1615 (the E7 window): the emergency queue is drained first, so a regular route command of the SAME drain
+	 * meets the latch the emergency cancel has just set. It did not set it, so it cannot lift it: the latch stays and
+	 * the signal stays at STOP. Run through the real [LowLevelDrain] with both queues.
+	 */
+	@Test
+	fun `a regular route command of the drain that set the latch does not lift it`() {
+		val (routeId, blocks) = route("A", "B")
+		stand(blocks.first())
+		val emergencyQueue = EmergencyCommandQueue { 1L }
+		val queue = LowLevelCommandQueue()
+		val drain = LowLevelDrain(queue, executor, emergency = EmergencyChannel(emergencyQueue, executor))
+		emergencyQueue.post(LowLevelCommand.EmergencyCancel(routeId, ActionAuthor.LLM, 0L), EmergencyCycle(1L, 1L, 1L))
+		queue.post(
+			LowLevelBatch(
+				1L,
+				1L,
+				1L,
+				listOf(LowLevelCommand.SetRoute(TRAIN, "zA", "B", null, null, author = ActionAuthor.LLM, parentSeq = 0L))
+			)
+		)
+
+		drain.drainAt(1L)
+
+		assertThat(marks.isEmergencyStopped(signal("zA")), name = "latch of the emergency cancel").isTrue()
+		assertThat(signal("zA").signal, name = "aspect of zA").isEqualTo(Signal.STOP)
+	}
+
+	/** The mirror: the same regular command one drain later lifts the latch (ruling E7), the stamp is not permanent. */
+	@Test
+	fun `the same regular route command one drain later lifts the latch`() {
+		stoppedAtZa()
+		val queue = LowLevelCommandQueue()
+		val drain = LowLevelDrain(queue, executor)
+		queue.post(
+			LowLevelBatch(
+				2L,
+				2L,
+				2L,
+				listOf(LowLevelCommand.SetRoute(TRAIN, "zA", "B", null, null, author = ActionAuthor.LLM, parentSeq = 0L))
+			)
+		)
+
+		drain.drainAt(2L)
+
+		assertThat(marks.isEmergencyStopped(signal("zA")), name = "latch").isFalse()
 	}
 
 	@Test

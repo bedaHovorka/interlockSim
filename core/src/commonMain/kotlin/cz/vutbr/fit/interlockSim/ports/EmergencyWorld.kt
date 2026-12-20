@@ -43,19 +43,26 @@ interface EmergencyWorld {
 	/**
 	 * Puts [signal] to STOP on behalf of [train] and latches it (the emergency-stop mark of `ClearedSignalLedger`):
 	 * no proceed writer clears it until a dispatcher route set from it lifts the latch ([liftEmergencyStop]) or the
-	 * run ends. `false` when no such signal can show STOP.
+	 * run ends. The latch is stamped with the drain [drainTick] of this act (Issue #1615). `false` when no such
+	 * signal can show STOP.
 	 */
 	fun emergencyStop(
 		signal: String,
-		train: String
+		train: String,
+		drainTick: Long
 	): Boolean
 
 	/**
-	 * Lifts the emergency-stop latch of the signal [startName] stands for; nothing when it is not latched.
+	 * Lifts the emergency-stop latch of the signal [startName] stands for, for a regular route command of drain
+	 * [drainTick]; nothing when it is not latched, and nothing when the latch was set by an act of this same drain
+	 * (Issue #1615: a command that did not set the latch cannot lift it).
 	 *
 	 * @return whether a latch was lifted, so the caller can [relatchEmergencyStop] when its route is not granted
 	 */
-	fun liftEmergencyStop(startName: String): Boolean
+	fun liftEmergencyStop(
+		startName: String,
+		drainTick: Long
+	): Boolean
 
 	/**
 	 * Latches the signal [startName] stands for at STOP again, after [liftEmergencyStop] for a dispatcher route set
