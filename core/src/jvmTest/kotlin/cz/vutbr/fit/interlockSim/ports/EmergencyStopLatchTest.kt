@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
+import cz.vutbr.fit.interlockSim.context.navigation.HeldSignalMarks
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -89,8 +90,8 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 		val result =
 			executor.execute(
 				LowLevelCommand.SetRoute(OTHER, "zA", "B", null, null, author = ActionAuthor.LLM, parentSeq = 0L),
-				snapshotTick = 1L,
-				drainTick = 1L
+				snapshotTick = 2L,
+				drainTick = 2L
 			)
 
 		assertThat((result as CommitResult.RouteRequested).result is RouteRequestResult.Reserved, name = "granted")
@@ -106,8 +107,8 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 		val result =
 			executor.execute(
 				LowLevelCommand.RequestTrainRoute(OTHER, "zA", "B", author = ActionAuthor.LLM, parentSeq = 0L),
-				snapshotTick = 1L,
-				drainTick = 1L
+				snapshotTick = 2L,
+				drainTick = 2L
 			)
 
 		assertThat((result as CommitResult.RouteRequested).result is RouteRequestResult.Reserved, name = "granted")
@@ -123,8 +124,8 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 		assertFailure {
 			executor.execute(
 				LowLevelCommand.RequestTrainRoute(" ", "zA", "B", author = ActionAuthor.LLM, parentSeq = 0L),
-				snapshotTick = 1L,
-				drainTick = 1L
+				snapshotTick = 2L,
+				drainTick = 2L
 			)
 		}.isInstanceOf<IllegalArgumentException>()
 
@@ -168,13 +169,21 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 			)
 		)
 
-		drain.drainAt(1L)
+		val commits = drain.drainAt(1L)
 
 		assertThat(marks.isEmergencyStopped(signal("zA")), name = "latch of the emergency cancel").isTrue()
 		assertThat(signal("zA").signal, name = "aspect of zA").isEqualTo(Signal.STOP)
+		assertThat(
+			commits.filter { it.command is LowLevelCommand.SetRoute }.single().result,
+			name = "the SetRoute commit after the refused lift"
+		).isInstanceOf<CommitResult.RouteRequested>()
 	}
 
-	/** The mirror: the same regular command one drain later lifts the latch (ruling E7), the stamp is not permanent. */
+	/**
+	 * The mirror: the same regular command one drain later lifts the latch (ruling E7), the stamp is not permanent.
+	 * The direct-executor twin above covers the same lift; this one only pins it through the drain wiring, a
+	 * deliberate symmetry (Issue #1615 review).
+	 */
 	@Test
 	fun `the same regular route command one drain later lifts the latch`() {
 		stoppedAtZa()
@@ -199,7 +208,7 @@ class EmergencyStopLatchTest : EmergencyChannelFixture() {
 		val loop = ShuntingLoop(simulationContext, END_TIME)
 		loop.armCommandExecution(simulationContext, RouteTable.EMPTY, actuator)
 		loop.controlStepListener = ControlStepListener {}
-		marks.markEmergencyStopped(signal("zB"))
+		marks.markEmergencyStopped(signal("zB"), HeldSignalMarks.UNSTAMPED)
 		simulationContext.setMainProcess(loop)
 
 		simulationContext.run()

@@ -66,7 +66,9 @@ interface EmergencyWorld {
 
 	/**
 	 * Latches the signal [startName] stands for at STOP again, after [liftEmergencyStop] for a dispatcher route set
-	 * from it that was not granted (ruling E7: only the commit of such a route lifts the latch).
+	 * from it that was not granted (ruling E7: only the commit of such a route lifts the latch). The relatched latch
+	 * carries no stamp (no drain owns it; Issue #1615): even a regular command of the drain that relatched may lift
+	 * it through the normal rule, because a stamp it could still own is always older than any later drain.
 	 */
 	fun relatchEmergencyStop(startName: String)
 

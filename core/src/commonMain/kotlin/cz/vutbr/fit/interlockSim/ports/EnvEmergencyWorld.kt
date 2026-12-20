@@ -88,7 +88,7 @@ internal class EnvEmergencyWorld(
 
 	override fun relatchEmergencyStop(startName: String) {
 		val semaphore = signalsByName[startName] ?: return
-		marks.markEmergencyStopped(semaphore)
+		marks.markEmergencyStopped(semaphore, HeldSignalMarks.UNSTAMPED)
 		semaphore.signal = Signal.STOP
 		logger.warn {
 			"The emergency STOP at signal $startName stays latched: the dispatcher route set from it was not granted"

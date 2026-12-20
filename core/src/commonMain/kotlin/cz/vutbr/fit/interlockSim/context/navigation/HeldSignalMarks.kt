@@ -41,12 +41,13 @@ interface HeldSignalMarks {
 	/**
 	 * Latches [semaphore] at STOP for the emergency channel (Issue #1484 row (b)): no proceed writer clears it until
 	 * [liftEmergencyStop] or [clearEmergencyStops]. [drainTick] stamps the latch with the drain of the act that set it
-	 * (Issue #1615): a regular command of that same drain cannot lift it ([isEmergencyStopSetAt]); [UNSTAMPED] when no
-	 * drain owns the latch (a relatch).
+	 * (Issue #1615): a regular command of that same drain cannot lift it ([isEmergencyStopSetAt]). Callers without an
+	 * act name the neutral [UNSTAMPED] explicitly — its one intended user is the relatch of
+	 * [cz.vutbr.fit.interlockSim.ports.EmergencyWorld.relatchEmergencyStop].
 	 */
 	fun markEmergencyStopped(
 		semaphore: DynamicRailSemaphore,
-		drainTick: Long = UNSTAMPED
+		drainTick: Long
 	)
 
 	/** Whether the emergency latch of [semaphore] was set by an act of drain [drainTick] (Issue #1615). */
