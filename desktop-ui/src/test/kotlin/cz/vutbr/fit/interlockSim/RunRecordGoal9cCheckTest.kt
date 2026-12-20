@@ -45,6 +45,7 @@ import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
 import cz.vutbr.fit.interlockSim.timetable.TrafficIdentity
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -89,6 +90,9 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 
 		/** A short horizon for the model-identity case: only the identity is asserted. */
 		const val MODEL_HORIZON = "60"
+
+		/** The repetitions of the traffic-seed-0 proof of #1713 (the cap of a non-heavy repeat). */
+		const val SEED_0_REPEATS = 50
 
 		const val SCRIPT_NAME = "goal9c-record-check"
 
@@ -201,6 +205,22 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 	fun `a scripted run of the peak LLM example records what Goal 9C needs`(
 		seed: Long,
 		@TempDir runsRoot: Path
+	) = assertScriptedRunRecord(seed, runsRoot)
+
+	/**
+	 * Issue #1713: traffic seed 0 repeated to the repeat cap, one run each, to prove the unknown-endpoint refusal
+	 * records `conflictKind` and `conflictAt` every time, also with the machine loaded. Manual-only (`heavy-test`).
+	 */
+	@Tag("heavy-test")
+	@RepeatedTest(SEED_0_REPEATS)
+	@Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	fun `a scripted run of traffic seed 0 records the unknown-endpoint conflict on every repetition`(
+		@TempDir runsRoot: Path
+	) = assertScriptedRunRecord(0L, runsRoot)
+
+	private fun assertScriptedRunRecord(
+		seed: Long,
+		runsRoot: Path
 	) {
 		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI
 		val args = arrayOf("example", example, SCRIPTED_HORIZON, seed.toString())
