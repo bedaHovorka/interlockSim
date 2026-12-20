@@ -521,7 +521,7 @@ class ToolResultSizeTripwireTest : DispatcherKoinTestBase() {
 
 	/**
 	 * The V2 `approve_train` refusals (Issue #1723), through the real tool on worst-case train names (a long queue of
-	 * five-token ids, the id of an active train): the typed line stays within the refusal cap, so the tool no longer
+	 * six-token ids, the id of an active train): the typed line stays within the refusal cap, so the tool no longer
 	 * answers a refusal with the V1 prose of 76 tokens (the one interface defect of the Order 8 R47 run).
 	 */
 	@Test
