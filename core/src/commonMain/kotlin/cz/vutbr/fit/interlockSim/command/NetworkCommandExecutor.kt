@@ -150,7 +150,7 @@ class NetworkCommandExecutor(
 	 * then leaving as it came (Issue #1484 review). Only the commit of a granted dispatcher route lifts a latch, and not
 	 * one that an emergency act of the same drain [drainTick] set (Issue #1615): such a latch stays, and the signal with it.
 	 */
-	private inline fun routeFrom(
+	private fun routeFrom(
 		fromName: String,
 		drainTick: Long,
 		request: () -> RouteRequestResult
