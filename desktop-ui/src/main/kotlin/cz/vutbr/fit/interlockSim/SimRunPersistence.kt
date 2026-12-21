@@ -144,8 +144,8 @@ internal object SimRunPersistence {
 	 * The recorded run of [context] and its runs root; `null` when the run has no run record.
 	 *
 	 * A run ended by a failure none of the specific causes names, or one that stopped before its main loop reached
-	 * its end time (an `errorStop` records no failure, Issue #1586), is [RecordedRun.endedEarly]: without a horizon the
-	 * writer could not tell it from a natural end.
+	 * its end time (since #1724, an `errorStop` records its own error, which no specific cause names), is
+	 * [RecordedRun.endedEarly]: without a horizon the writer could not tell it from a natural end.
 	 */
 	private fun recordedRun(
 		context: SimulationContext,
