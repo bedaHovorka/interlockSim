@@ -85,6 +85,19 @@ sealed interface ReplayFailure {
 				"Replay failed: cycle $cycleId drained at D=$drainTick holds $command, which has no decision form on " +
 					"the routed path; a routed run cannot have recorded it"
 	}
+
+	/**
+	 * The recording drained a command of the emergency channel at [drainTick], but the replay arm has no emergency
+	 * queue to put it back on (Issue #1735).
+	 */
+	data class NoEmergencyChannel(
+		val drainTick: Long
+	) : ReplayFailure {
+		override val message: String
+			get() =
+				"Replay failed: the recording drained a command of the emergency channel at D=$drainTick, " +
+					"but the replay arm has no emergency queue to put it back on"
+	}
 }
 
 /**
@@ -148,21 +161,44 @@ class CommandStreamReplayer(
 	}
 
 	/**
-	 * The commands of the emergency channel the recording drained at [tick] (Issue #1484; ADR part 1 §6): put back on
-	 * the emergency channel at their D with no snapshot, renamed, in seq order, each with its cycle (`null` for a command
-	 * of `EMERGENCY_SYSTEM`). Call it at the same drain as [dueAt], after it.
+	 * Puts the commands of the emergency channel the recording drained at [tick] back on [queue] (Issue #1484; ADR part
+	 * 1 §6): at their D with no snapshot, renamed, in seq order, each with its cycle (`null` for a command of
+	 * `EMERGENCY_SYSTEM`) and its recorded post tick P, so that the replayed stream equals the recorded one. Call it at
+	 * the same drain as [dueAt], after the routed batches are posted.
 	 */
-	fun emergencyDueAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> = emergencyRecordsAt(tick)
-
-	/** Puts the emergency commands the recording drained at [tick] back on [queue] ([emergencyDueAt]). */
 	fun repostEmergency(
 		tick: Long,
 		queue: EmergencyCommandQueue
 	) {
-		emergencyRecordsAt(tick).forEach { (command, cycle) -> queue.replayPost(command, cycle) }
+		repostEmergency(tick) { queue }
 	}
 
-	private fun emergencyRecordsAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> {
+	/**
+	 * [repostEmergency] for a replay arm whose emergency queue may be absent ([queue] gives `null`): a recording that
+	 * holds an emergency command at [tick] then stops the replay with [ReplayFailure.NoEmergencyChannel] (Issue #1735).
+	 */
+	fun repostEmergency(
+		tick: Long,
+		queue: () -> EmergencyCommandQueue?
+	) {
+		val due = emergencyPostsAt(tick)
+		if (due.isEmpty()) return
+		val target = queue()
+		if (target == null) {
+			failure = ReplayFailure.NoEmergencyChannel(tick)
+			return
+		}
+		due.forEach { target.replayPost(it.command, it.cycle, it.postedTick) }
+	}
+
+	/** One recorded emergency command to put back: the command, its cycle and its recorded post tick P. */
+	private class EmergencyReplayPost(
+		val command: LowLevelCommand,
+		val cycle: EmergencyCycle?,
+		val postedTick: Long
+	)
+
+	private fun emergencyPostsAt(tick: Long): List<EmergencyReplayPost> {
 		if (failure != null) return emptyList()
 		return byDrain[tick]
 			.orEmpty()
@@ -172,7 +208,7 @@ class CommandStreamReplayer(
 				val cycle =
 					EmergencyCycle(recorded.cycleId, recorded.observedTick, recorded.snapshotTick)
 						.takeIf { recorded.cycleId != EmergencyCycle.SYSTEM_CYCLE_ID }
-				recorded.command.renamed(::rename) to cycle
+				EmergencyReplayPost(recorded.command.renamed(::rename), cycle, checkNotNull(recorded.emergencyPostedTick))
 			}
 	}
 

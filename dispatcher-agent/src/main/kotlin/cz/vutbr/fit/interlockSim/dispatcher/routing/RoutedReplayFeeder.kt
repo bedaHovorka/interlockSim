@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamReplayer
@@ -27,19 +28,25 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
  * tick ([CommandStreamReplayer]: translated again against the kept snapshot N, or the recorded commands of a stale
  * batch) to [pipeline]'s low-level queue, each command registered with a parent decision rebuilt from its
  * recorded high-level command (Issue #1588: the command itself). The applier's routed drain then carries them out
- * exactly as in the live run.
+ * exactly as in the live run. A recorded command of the emergency channel is put back on the arm's emergency queue at
+ * its recorded drain tick, with no snapshot and no routed parent ([emergencyQueue], Issue #1735), so the replayed
+ * railway outcome equals the recorded one.
  *
  * @param recording the recorded stream
  * @param pipeline the replay run's routed pipeline, whose queue the applier drains
  * @param routeTable the route table the translator reads
  * @param replayTrainName the replay's name of the train generated as number n (1-based)
+ * @param emergencyQueue the arm's emergency queue, read at each [feed] (the applier that owns it is built after this
+ *   feeder); `null` (or a source that gives `null`) when the arm has none, and then a recorded emergency command stops
+ *   the replay with [ReplayFailure.NoEmergencyChannel]
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 class RoutedReplayFeeder(
 	recording: CommandStreamRecording,
 	private val pipeline: RoutedPipeline,
 	routeTable: RouteTable,
-	replayTrainName: (Int) -> String?
+	replayTrainName: (Int) -> String?,
+	private val emergencyQueue: () -> EmergencyCommandQueue? = { null }
 ) {
 	private val replayer = CommandStreamReplayer(recording, routeTable, replayTrainName)
 	private var commandIds = 0L
@@ -71,6 +78,8 @@ class RoutedReplayFeeder(
 			}
 			pipeline.queue.post(due.batch)
 		}
+		// Issue #1735: after the batches; the drain takes the emergency queue first either way.
+		replayer.repostEmergency(snapshot.tick, emergencyQueue)
 	}
 
 	private companion object {

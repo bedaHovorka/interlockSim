@@ -100,19 +100,23 @@ class EmergencyCommandQueue(
 
 	/**
 	 * A recorded command put back by a replay at its drain (command-model ADR part 1 §6): any command, so that the
-	 * channel refuses one that is not restricting, as it would at the run.
+	 * channel refuses one that is not restricting, as it would at the run. [postedTick] is the recorded P, kept as it
+	 * was so the replayed stream equals the recorded one (a live P is D - 1 or D, which the re-stamped D would
+	 * change); `null` stamps the published tick as [post] does.
 	 */
 	internal fun replayPost(
 		command: LowLevelCommand,
-		cycle: EmergencyCycle?
-	): Long = synchronized(lock) { enqueueLocked(command, cycle) }
+		cycle: EmergencyCycle?,
+		postedTick: Long? = null
+	): Long = synchronized(lock) { enqueueLocked(command, cycle, postedTick) }
 
 	/** Stamps P and enqueues; the caller holds the lock. */
 	private fun enqueueLocked(
 		command: LowLevelCommand,
-		cycle: EmergencyCycle?
+		cycle: EmergencyCycle?,
+		recordedTick: Long? = null
 	): Long {
-		val postedTick = tickSource()
+		val postedTick = recordedTick ?: tickSource()
 		pending.addLast(EmergencyPost(command, cycle, postedTick))
 		publishedPending.value = pending.size
 		return postedTick

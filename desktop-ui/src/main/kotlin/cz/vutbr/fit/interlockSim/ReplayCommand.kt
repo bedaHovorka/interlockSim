@@ -190,16 +190,20 @@ internal class ReplayCommand(
 			} catch (e: IllegalArgumentException) {
 				return Read.Refused(refused("the command stream of $runJson is corrupt: ${e.message}"))
 			}
-		// Issue #1484: a command of the emergency channel has no decision to feed; the routed replay does not put it
-		// back yet (no routed producer posts one before SP11), so such a recording is refused, never replayed without it.
-		recording.commands.firstOrNull { it.emergencyPostedTick != null }?.let {
+		// Issue #1735: a command of the emergency channel is put back on the replay arm's emergency queue at its recorded
+		// drain tick (RoutedReplayFeeder); one drained after the run's last control step cannot be fed, so it is refused.
+		recording.emergencyCommandBeyondRunEnd()?.let {
 			return Read.Refused(
-				refused("the recorded command ${it.seq} came through the emergency channel, which this replay does not feed")
+				refused(
+					"the recorded emergency command ${it.seq} (${it.command}) was drained at tick ${it.drainTick}, after " +
+						"the last control step of the run (end time ${recording.requestedEndTime}), so this replay cannot feed it"
+				)
 			)
 		}
 		// Fix round 2 (M4): a parent the routed replay cannot feed is refused here. Issue #1588: the feeder's own
 		// predicate, so a V2 parent it carries out (set_route, cancel_route by id, renew_route) is replayed too.
-		recording.commands.firstOrNull { it.parent?.hasRoutedForm() != true }?.let {
+		// An emergency command is no routed parent (it is not translated again), so it is not judged here.
+		recording.commands.firstOrNull { it.emergencyPostedTick == null && it.parent?.hasRoutedForm() != true }?.let {
 			return Read.Refused(
 				refused("the recorded command ${it.seq} has the parent ${it.parent}, which has no decision form")
 			)
@@ -300,6 +304,17 @@ internal class ReplayCommand(
 			build: String
 		): String =
 			if (ReplayHeader.isPinnedBuild(build)) verdictMessage else "$verdictMessage\n${ReplayHeader.UNPINNED_BUILD_CAVEAT}"
+
+		/**
+		 * The first recorded emergency command whose drain tick lies after the run's last control step, or `null`. Tick k
+		 * fires at t = (k - 1) * step (the first control step is at t = 0, and one fires at t == endTime: endTime 20 gives
+		 * 11 steps, pinned by `ShuntingLoopControlPeriodTest`), so a tick is late when (k - 1) * step > endTime.
+		 */
+		private fun CommandStreamRecording.emergencyCommandBeyondRunEnd() =
+			commands.firstOrNull {
+				it.emergencyPostedTick != null &&
+					(it.drainTick - 1) * header.controlStepSimSeconds > requestedEndTime
+			}
 
 		private fun refused(reason: String): Result = Result("Replay refused: $reason", EXIT_REFUSED)
 

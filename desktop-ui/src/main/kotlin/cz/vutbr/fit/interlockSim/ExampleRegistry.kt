@@ -1480,7 +1480,9 @@ class ExampleRegistry {
 	): RoutedReplayFeeder? {
 		if (replay == null || routed == null || capture == null) return null
 		// Issue #1588: the one table of the arm, the one the routed pipeline translates with.
-		return RoutedReplayFeeder(replay, routed, routeTable, capture.log::nameOf).also { context.scope.publish(it) }
+		// Issue #1735: the emergency queue is built with the applier, after this feeder, so it is read at each feed.
+		return RoutedReplayFeeder(replay, routed, routeTable, capture.log::nameOf) { armEmergencyQueue(context) }
+			.also { context.scope.publish(it) }
 	}
 
 	/**
