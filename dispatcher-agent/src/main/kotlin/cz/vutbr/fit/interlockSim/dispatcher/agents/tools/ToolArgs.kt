@@ -11,11 +11,13 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import kotlinx.coroutines.currentCoroutineContext
 
 // Argument-extraction helpers for DomainTool implementations (SP1.6, Issue #551).
@@ -141,7 +143,19 @@ internal suspend fun emitOrRejectForCap(
 }
 
 /**
- * Resolves a model-supplied train id against the [known] ids, tolerating the one abbreviation
+ * The V2 refusal result of [denial] (ADR part 2 §2.3): the [CommandOutcomeText.refusal] line inside
+ * its cap, the `ToolResult.Error` carrying its [RejectionCode] and the [Denial] itself. One funnel
+ * for every V2 refusal keeps the shape all V2 tools share, and keeps code, text and denial welded
+ * on one call so they cannot drift apart.
+ */
+internal fun refused(denial: Denial): ToolResult.Error =
+	ToolResult.Error(
+		CommandOutcomeText.refusal(denial),
+		rejection = RejectionCode.of(denial.code),
+		denial = denial
+	)
+
+/** Resolves a model-supplied train id against the [known] ids, tolerating the one abbreviation
  * the LLM demonstrably produces, and returns `null` when it cannot be resolved unambiguously.
  *
  * ## Why tolerate anything at all (Issue #847 round 2)

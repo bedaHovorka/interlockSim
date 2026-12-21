@@ -87,7 +87,7 @@ class ToolGroupRegistry {
 
 	/**
 	 * The eight tools of [cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface.V2] (Issues #1588, #1639):
-	 * `approve_train` (the V1 tool, unchanged), `set_route`, `reroute`, `cancel_route` by route id, `renew_route`,
+	 * `approve_train` (the V1 tool with the typed refusal of Issue #1723), `set_route`, `reroute`, `cancel_route` by route id, `renew_route`,
 	 * `hold_train`, `release_hold` and `no_op` with its V2 text ([V2NoOpTool], `reason?` of at most eight words).
 	 */
 	fun assembleV2Tools(
@@ -97,7 +97,7 @@ class ToolGroupRegistry {
 		sensorPort: DispatchLoopSensorPort? = null
 	): List<DomainTool> =
 		listOf(
-			ApproveTrainTool(sinkHolder, sensorPort, perceptionPort),
+			ApproveTrainTool(sinkHolder, sensorPort, perceptionPort, typedRefusals = true),
 			SetRouteTool(sinkHolder, inputs),
 			RerouteTool(sinkHolder, inputs),
 			CancelRouteByIdTool(sinkHolder, inputs),
