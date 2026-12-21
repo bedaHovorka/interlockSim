@@ -89,7 +89,7 @@ class NetworkCommandExecutor(
 	): CommitResult =
 		when (command) {
 			is LowLevelCommand.SetRoute ->
-				routeFrom(command.fromName) {
+				routeFrom(command.fromName, drainTick) {
 					val precondition = command.precondition
 					if (precondition == null) {
 						actuator.requestRoute(command.train, command.fromName, command.toName)
@@ -103,7 +103,7 @@ class NetworkCommandExecutor(
 					}
 				}
 			is LowLevelCommand.RequestTrainRoute ->
-				routeFrom(command.fromName) {
+				routeFrom(command.fromName, drainTick) {
 					actuator.requestRoute(command.train, command.fromName, command.toName)
 				}
 			is LowLevelCommand.ReleaseTrainRoutes -> {
@@ -132,7 +132,7 @@ class NetworkCommandExecutor(
 		drainTick: Long
 	): CommitResult =
 		when (command) {
-			is LowLevelCommand.EmergencyCancel -> emergencyCancel(command)
+			is LowLevelCommand.EmergencyCancel -> emergencyCancel(command, drainTick)
 			is LowLevelCommand.EmergencyHold -> emergencyHold(command)
 			else ->
 				refused(
@@ -147,13 +147,15 @@ class NetworkCommandExecutor(
 	 * before the route is configured, so the route can clear it; when the route is not granted (any result but
 	 * [RouteRequestResult.Reserved]: a denial, a precondition that no longer holds), the latch is set again and the
 	 * signal kept at STOP; so is it when the request throws (a blank train name, a vanished route), the failure
-	 * then leaving as it came (Issue #1484 review). Only the commit of a granted dispatcher route lifts a latch.
+	 * then leaving as it came (Issue #1484 review). Only the commit of a granted dispatcher route lifts a latch, and not
+	 * one that an emergency act of the same drain [drainTick] set (Issue #1615): such a latch stays, and the signal with it.
 	 */
-	private inline fun routeFrom(
+	private fun routeFrom(
 		fromName: String,
+		drainTick: Long,
 		request: () -> RouteRequestResult
 	): CommitResult {
-		val lifted = emergencyWorld?.liftEmergencyStop(fromName) == true
+		val lifted = emergencyWorld?.liftEmergencyStop(fromName, drainTick) == true
 		val result =
 			try {
 				request()
@@ -166,7 +168,10 @@ class NetworkCommandExecutor(
 	}
 
 	/** Cases E1 to E4 of the class KDoc. */
-	private fun emergencyCancel(command: LowLevelCommand.EmergencyCancel): CommitResult {
+	private fun emergencyCancel(
+		command: LowLevelCommand.EmergencyCancel,
+		drainTick: Long
+	): CommitResult {
 		val world =
 			emergencyWorld
 				?: return refused(DenialCode.DROPPED_INVALID, "No emergency channel is wired; nothing changed")
@@ -183,7 +188,7 @@ class NetworkCommandExecutor(
 			val release = actuator.releaseRouteById(routeId)
 			if (release.isDeferral()) actuator.registerDeferredRouteCancel(routeId, command.author)
 			val start = route.startName
-			if (start != null && world.emergencyStop(start, train)) {
+			if (start != null && world.emergencyStop(start, train, drainTick)) {
 				world.announce(train, start, command.author, "emergency cancel of route $routeId")
 			}
 			return CommitResult.RouteReleased(release)
@@ -191,7 +196,7 @@ class NetworkCommandExecutor(
 		val signal =
 			world.nextSignalOf(train)
 				?: return refused(DenialCode.DROPPED_INVALID, "No signal left ahead of train $train; nothing changed")
-		if (!world.emergencyStop(signal, train)) {
+		if (!world.emergencyStop(signal, train, drainTick)) {
 			return refused(DenialCode.DROPPED_INVALID, "Signal $signal cannot show STOP; nothing changed")
 		}
 		world.announce(train, signal, command.author, "emergency stop on entered route $routeId")

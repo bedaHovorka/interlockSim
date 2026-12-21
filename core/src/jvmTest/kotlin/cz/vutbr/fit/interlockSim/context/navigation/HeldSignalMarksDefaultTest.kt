@@ -44,4 +44,27 @@ class HeldSignalMarksDefaultTest {
 		assertThat(marks.isHeldSignal(semaphore)).isFalse()
 		assertThat(marks.proceedSuppressedDuringHold(semaphore)).isFalse()
 	}
+
+	/**
+	 * The `NONE` marks (the stub the marks-less wirings reach): every writer is a no-op, every read is false, and the
+	 * drain stamp is accepted without effect (Issue #1615 review: this stub is the one executable of
+	 * [HeldSignalMarks] the suite never touched).
+	 */
+	@Test
+	fun `NONE marks nothing and holds no emergency latch`() {
+		val semaphore = mockk<DynamicRailSemaphore>(relaxed = true)
+		val marks = HeldSignalMarks.NONE
+
+		marks.markHeldSignal(semaphore)
+		marks.unmarkHeldSignal(semaphore)
+		marks.markEmergencyStopped(semaphore, 1L)
+		marks.liftEmergencyStop(semaphore)
+		marks.clearEmergencyStops()
+
+		assertThat(marks.isHeldSignal(semaphore)).isFalse()
+		assertThat(marks.isEmergencyStopped(semaphore)).isFalse()
+		assertThat(marks.isEmergencyStopSetAt(semaphore, 1L)).isFalse()
+		assertThat(marks.proceedSuppressedDuringHold(semaphore)).isFalse()
+		assertThat(marks.isProceedWithheld(semaphore)).isFalse()
+	}
 }

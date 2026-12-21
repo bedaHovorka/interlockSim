@@ -258,10 +258,14 @@ class NetworkCommandExecutorTest {
 
 		override fun emergencyStop(
 			signal: String,
-			train: String
+			train: String,
+			drainTick: Long
 		): Boolean = true
 
-		override fun liftEmergencyStop(startName: String): Boolean = false
+		override fun liftEmergencyStop(
+			startName: String,
+			drainTick: Long
+		): Boolean = false
 
 		override fun relatchEmergencyStop(startName: String) = Unit
 
