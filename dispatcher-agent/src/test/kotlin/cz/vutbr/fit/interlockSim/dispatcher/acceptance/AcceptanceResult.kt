@@ -218,7 +218,7 @@ data class AcceptanceResult(
 			val outcomes = ledger.outcomes()
 			val infra = ledger.infra()
 			val cells = run.cells.filter { it.profile == profileId }
-			val profile = cells.first().profile(profiles)
+			val profile = run.effectiveProfileOf(profileId, profiles)
 			val voidSets = voidSetsOf(infra)
 			val voidPrefixes = voidSets.map { it.set }.toSet()
 			val preflight =
@@ -310,31 +310,29 @@ data class AcceptanceResult(
 			voidPrefixes: Set<String>
 		): List<PassLine> =
 			buildList {
-				run {
-					val example = cell.station
+				val example = cell.station
 
-					fun set(
-						item: TrialItem,
-						tool: String
-					): Pair<List<TrialOutcome>, Boolean> {
-						val prefix = ModelAcceptanceHarness.setPrefix(cell, item, example, tool)
-						return outcomes.filter { it.id.startsWith(prefix) } to (prefix in voidPrefixes)
+				fun set(
+					item: TrialItem,
+					tool: String
+				): Pair<List<TrialOutcome>, Boolean> {
+					val prefix = ModelAcceptanceHarness.setPrefix(cell, item, example, tool)
+					return outcomes.filter { it.id.startsWith(prefix) } to (prefix in voidPrefixes)
+				}
+				if (cell in run.cellsOf(run.items.l1)) {
+					val counts = V2TrialCorpus.countsOf(TrialNetwork.of(example))
+					run.tools.forEach { tool ->
+						val (s, void) = set(TrialItem.L1, tool)
+						add(AcceptanceRules.l1(cell.id, example, tool, s, void, run.trialsPerTool, counts[tool] ?: 0))
 					}
-					if (cell in run.cellsOf(run.items.l1)) {
-						run.tools.forEach { tool ->
-							val (s, void) = set(TrialItem.L1, tool)
-							val available = V2TrialCorpus.load(TrialNetwork.of(example)).count { it.targetTool == tool }
-							add(AcceptanceRules.l1(cell.id, example, tool, s, void, run.trialsPerTool, available))
-						}
-					}
-					if (cell in run.cellsOf(run.items.l2)) {
-						val (s, void) = set(TrialItem.L2, ModelAcceptanceHarness.ALL_TOOLS)
-						add(AcceptanceRules.l2(cell.id, example, s, void, run.trialsPerTool))
-					}
-					if (cell in run.cellsOf(run.items.l3)) {
-						val (s, void) = set(TrialItem.L3, ModelAcceptanceHarness.ALL_TOOLS)
-						add(AcceptanceRules.l3(cell.id, example, s, void, run.l3Cycles))
-					}
+				}
+				if (cell in run.cellsOf(run.items.l2)) {
+					val (s, void) = set(TrialItem.L2, ModelAcceptanceHarness.ALL_TOOLS)
+					add(AcceptanceRules.l2(cell.id, example, s, void, run.trialsPerTool))
+				}
+				if (cell in run.cellsOf(run.items.l3)) {
+					val (s, void) = set(TrialItem.L3, ModelAcceptanceHarness.ALL_TOOLS)
+					add(AcceptanceRules.l3(cell.id, example, s, void, run.l3Cycles))
 				}
 			}
 

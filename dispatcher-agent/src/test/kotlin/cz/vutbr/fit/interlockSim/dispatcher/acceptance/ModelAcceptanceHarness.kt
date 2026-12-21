@@ -167,23 +167,21 @@ class ModelAcceptanceHarness(
 				TrialItem.L3 -> run.items.l3
 			}
 		for (cell in run.cellsOf(scope)) {
-			run {
-				val network = TrialNetwork.of(cell.station)
-				val cycles = cellCycles(cell, network)
-				val hashes = cycles.mapValues { it.value.sha256 }
-				val corpus = V2TrialCorpus.load(network)
-				val sets =
-					when (item) {
-						// A tool with fewer target states than trials is not applicable on the station: no set runs.
-						TrialItem.L1 ->
-							run.applicableTools(cell.station).map { tool ->
-								tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool)
-							}
-						TrialItem.L2 -> listOf(ALL_TOOLS to spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, run.trialsPerTool))
-						TrialItem.L3 -> listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
-					}
-				sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
-			}
+			val network = TrialNetwork.of(cell.station)
+			val cycles = cellCycles(cell, network)
+			val hashes = cycles.mapValues { it.value.sha256 }
+			val corpus = V2TrialCorpus.load(network)
+			val sets =
+				when (item) {
+					// A tool with fewer target states than trials is not applicable on the station: no set runs.
+					TrialItem.L1 ->
+						run.applicableTools(cell.station).map { tool ->
+							tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool)
+						}
+					TrialItem.L2 -> listOf(ALL_TOOLS to spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, run.trialsPerTool))
+					TrialItem.L3 -> listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
+				}
+			sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
 		}
 	}
 
@@ -490,8 +488,7 @@ class ModelAcceptanceHarness(
 		}
 
 	/** [id]'s profile with the run file's recorded override (the prompt variant, `num_ctx`); the preflight and the identity read it. */
-	private fun effectiveProfile(id: String): DispatcherModelProfile =
-		run.cells.first { it.profile == id }.profile(profiles)
+	private fun effectiveProfile(id: String): DispatcherModelProfile = run.effectiveProfileOf(id, profiles)
 
 	/** One attempt on the live Ollama: [OllamaForwarding], the one forwarder of the trials, with its R50 split. */
 	private class ForwardingAttempt(

@@ -21,8 +21,9 @@ import cz.vutbr.fit.interlockSim.xml.XMLContextFactory
 
 /**
  * The network and traffic a [V2TrialRun] runs (Issues #1630 and #1631): the example a corpus is drawn from, its
- * context and its `ShuntingLoop`. Both are low-traffic loops with the admission cap 4 of [TrialJudge], and neither is a
- * #1489 example (the freeze rule of #1593).
+ * context and its `ShuntingLoop`. All three are low-traffic loops and none is a #1489 example (the freeze rule of
+ * #1593). The corpus script takes the station's own admitted-train cap (the `cap` of [CorpusScript]): 4 on
+ * `cervenyUjezdAI` and on the Praha traffic, 2 on the vyhybna station (see the entries' KDoc).
  */
 enum class TrialNetwork(
 	/** The example whose cycle messages the corpus holds (`CorpusEntry.example`). */

@@ -12,8 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
-import assertk.assertions.isNull
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
@@ -50,14 +50,15 @@ class AcceptanceStationAxisTest {
 
 		assertThat(run.cells.map { it.id }).isEqualTo(
 			listOf(
-				"$QWEN/INLINED_TOOL_CALLS/shuntingLoopAI",
-				"$QWEN/INLINED_TOOL_CALLS/cervenyUjezdAI",
-				"$QWEN/NATIVE_TOOL_RESULTS/shuntingLoopAI",
-				"$QWEN/NATIVE_TOOL_RESULTS/cervenyUjezdAI"
+				"$QWEN/${inlined.name}/${ExampleNames.SHUNTING_LOOP_AI}",
+				"$QWEN/${inlined.name}/${ExampleNames.CERVENY_UJEZD_AI}",
+				"$QWEN/${ToolMode.NATIVE_TOOL_RESULTS.name}/${ExampleNames.SHUNTING_LOOP_AI}",
+				"$QWEN/${ToolMode.NATIVE_TOOL_RESULTS.name}/${ExampleNames.CERVENY_UJEZD_AI}"
 			)
 		)
-		assertThat(run.cellsOf(CellScope.BASE).map { it.station }).isEqualTo(listOf("shuntingLoopAI", "cervenyUjezdAI"))
-		assertThat(run.cells.first().relativeFolder).isEqualTo("INLINED_TOOL_CALLS/shuntingLoopAI")
+		assertThat(run.cellsOf(CellScope.BASE).map { it.station })
+			.isEqualTo(listOf(ExampleNames.SHUNTING_LOOP_AI, ExampleNames.CERVENY_UJEZD_AI))
+		assertThat(run.cells.first().relativeFolder).isEqualTo("${inlined.name}/${ExampleNames.SHUNTING_LOOP_AI}")
 	}
 
 	@Test
@@ -92,8 +93,9 @@ class AcceptanceStationAxisTest {
 
 	@Test
 	fun `a profile whose cell leaves less than the reserve is refused and the override that gives it is accepted`() {
-		thinkingCapRun().check()
-		val cell = thinkingCapRun().cells.single()
+		val run = thinkingCapRun()
+		run.check()
+		val cell = run.cells.single()
 		assertThat(cell.profile().numCtx).isEqualTo(20_480L)
 		assertThat(cell.profileOverrides).isEqualTo(listOf("numCtx"))
 
@@ -162,8 +164,7 @@ class AcceptanceStationAxisTest {
 				.first()
 				.profile()
 				.overrides
-				.firstOrNull { it == "numCtx" }
-		).isNull()
+		).doesNotContain("numCtx")
 	}
 
 	private companion object {

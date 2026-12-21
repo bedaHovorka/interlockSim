@@ -114,6 +114,13 @@ object V2TrialCorpus {
 	const val VYHYBNA_HORIZON_SECONDS: Long = 600L
 
 	/**
+	 * The target-state count per tool in the committed corpus of [network]: the one owner of "which V2 tool does a
+	 * station give enough target states for" (Issue #1737) — [notApplicableTools], the acceptance run file's
+	 * applicability check and the result's available count are all read off this map.
+	 */
+	fun countsOf(network: TrialNetwork): Map<String, Int> = load(network).groupingBy { it.targetTool }.eachCount()
+
+	/**
 	 * The tools with fewer than [trials] target entries in the committed corpus of [network]: "not applicable on this
 	 * station" in the acceptance result (Issue #1737).
 	 */
@@ -121,7 +128,7 @@ object V2TrialCorpus {
 		network: TrialNetwork,
 		trials: Int
 	): List<String> {
-		val counts = load(network).groupingBy { it.targetTool }.eachCount()
+		val counts = countsOf(network)
 		return TOOLS.filter { (counts[it] ?: 0) < trials }
 	}
 

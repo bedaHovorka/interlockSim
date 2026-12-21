@@ -76,12 +76,16 @@ data class AcceptanceCell(
 	/** The profile keys the cell overrides (`profileOverrides` of the result). */
 	val profileOverrides: List<String> get() = override.keys
 
-	/** The cell's profile, run in [toolMode] as the `-D` tool-mode axis runs it, with the cell's recorded override. */
+	/**
+	 * The cell's profile, run in [toolMode] as the `-D` tool-mode axis runs it, with the cell's recorded override.
+	 * The override applies before the mode, like the production resolver ([DispatcherModelProfiles]): a copy that
+	 * carries the mode first would still run the shipped variant and refuse to load (`JSON_PLAN` on a V1 variant
+	 * that the override selects away, Issue #1737).
+	 */
 	fun profile(profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped): DispatcherModelProfile =
-		override.applyTo(
-			checkNotNull(profiles.byId(profile)) { "Cell $id: '$profile' names no shipped model profile" }
-				.copy(toolMode = toolMode)
-		)
+		override
+			.applyTo(checkNotNull(profiles.byId(profile)) { "Cell $id: '$profile' names no shipped model profile" })
+			.copy(toolMode = toolMode)
 }
 
 /** The item plan of the run file: which cells each item runs in. */
@@ -162,9 +166,24 @@ data class AcceptanceRunFile(
 
 	/** The V2 tools of this run that [station]'s corpus gives at least [trialsPerTool] target states. */
 	fun applicableTools(station: String): List<String> {
-		val counts = V2TrialCorpus.load(TrialNetwork.of(station)).groupingBy { it.targetTool }.eachCount()
+		val counts = V2TrialCorpus.countsOf(TrialNetwork.of(station))
 		return tools.filter { (counts[it] ?: 0) >= trialsPerTool }
 	}
+
+	/**
+	 * The shipped profile of [id] with its recorded override, without a tool mode (the mode is a per-cell run axis).
+	 * One spelling of the profile-level derivation; [check], the harness preflight, the identity and the result all
+	 * read [numCtx] and the prompt variant off it, which no mode or station changes.
+	 */
+	fun effectiveProfileOf(
+		id: String,
+		profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped
+	): DispatcherModelProfile =
+		(overrides[id] ?: ProfileOverride()).applyTo(
+			checkNotNull(profiles.byId(id)) {
+				"Profile '$id' names no shipped model profile"
+			}
+		)
 
 	/**
 	 * Checks the file against the shipped [profiles] before anything runs; each refusal names its reason.
@@ -173,6 +192,12 @@ data class AcceptanceRunFile(
 	 */
 	fun check(profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped) {
 		require(this.profiles.isNotEmpty() && toolModes.isNotEmpty()) { "The run file names no profile or no tool mode" }
+		// Colliding entries would make colliding cell and trial ids (aiSweep resumes by id): refused, not deduped.
+		require(this.profiles.toSet().size == this.profiles.size) { "The profiles name some profile twice" }
+		require(toolModes.toSet().size == toolModes.size) { "The tool modes name some mode twice" }
+		stations.forEach { (id, named) ->
+			require(named.toSet().size == named.size) { "Profile '$id' names some station twice" }
+		}
 		this.profiles.forEach { id ->
 			require(profiles.byId(id) != null) {
 				"Profile '$id' names no shipped model profile (shipped: ${profiles.profiles.keys})"
@@ -205,17 +230,16 @@ data class AcceptanceRunFile(
 		}
 		require(baseToolMode in toolModes) { "The base tool mode $baseToolMode is not a tool mode of the grid" }
 		this.profiles.forEach { id ->
-			val effective = cells.first { it.profile == id }.profile(profiles)
+			val effective = effectiveProfileOf(id, profiles)
 			require(PromptReserve.freeRoom(effective) >= PromptReserve.REQUIRED_TOKENS) {
 				"Profile '$id' leaves ${PromptReserve.freeRoom(effective)} tokens of prompt reserve at num_ctx " +
 					"${effective.numCtx}; the prompt reserve is ${PromptReserve.REQUIRED_TOKENS}: override num_ctx to " +
 					"${PromptReserve.numCtxFor(effective)}"
 			}
-			(tools - tools.filter { tool -> stations.getValue(id).any { tool in applicableTools(it) } }).let { lost ->
-				require(lost.isEmpty()) {
-					"The tools $lost have fewer than $trialsPerTool target states on every station of '$id'; each V2 " +
-						"tool is judged on at least one station of each model"
-				}
+			val lost = tools - stations.getValue(id).flatMap { applicableTools(it) }
+			require(lost.isEmpty()) {
+				"The tools $lost have fewer than $trialsPerTool target states on every station of '$id'; each V2 " +
+					"tool is judged on at least one station of each model"
 			}
 		}
 		require(
@@ -229,7 +253,28 @@ data class AcceptanceRunFile(
 			"perfCycles must be at least ${AcceptanceRules.MIN_PERF_CYCLES} (item 7), was $perfCycles"
 		}
 		require(samplingSeeds.isNotEmpty() && trafficSeeds.isNotEmpty()) { "The seed lists must not be empty" }
+		// An explicitly empty per-station list overrides the fallback (an elvis cannot recover it) but no run can
+		// start on it: it is refused here, not thrown at the first run. A misspelled station name must not
+		// silently fall back to the global seeds and drop the recorded ones (#1725).
+		val namedStations = stations.values.flatten().toSet()
+		trafficSeedsByStation.forEach { (station, seeds) ->
+			require(station in namedStations) {
+				"trafficSeedsByStation names the station '$station', which no profile of the run file runs " +
+					"(the run file's stations: ${namedStations.sorted()})"
+			}
+			require(seeds.isNotEmpty()) { "The station '$station' has an empty list of traffic seeds" }
+		}
 		require(wiredRepeat >= 1) { "wiredRepeat must be at least 1" }
+		// Item 8 holds exactly WIRED_RUNS runs per wired cell (AcceptanceRules, at record time): a grid that expands
+		// past it burns hours of runs that all fail, so check refuses an oversized grid (a smaller one is legal in
+		// the CI self-check and fails the cell honestly at item 8).
+		cellsOf(items.wired).forEach { cell ->
+			val expanded = WiredRuns.gridOf(this, cell).expand().size
+			require(expanded <= AcceptanceRules.WIRED_RUNS) {
+				"Cell ${cell.id}: the wired grid expands to $expanded runs and item 8 holds at most " +
+					"${AcceptanceRules.WIRED_RUNS} (the traffic seeds, the sampling seeds or wiredRepeat are too many)"
+			}
+		}
 	}
 
 	companion object {

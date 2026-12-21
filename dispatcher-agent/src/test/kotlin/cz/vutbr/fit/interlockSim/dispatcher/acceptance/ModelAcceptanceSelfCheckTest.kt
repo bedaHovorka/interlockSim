@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
@@ -113,13 +114,15 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.map { it.cell to it.tool }
 				.toSet()
 		).isEqualTo(
-			setOf("$PROFILE/INLINED_TOOL_CALLS/$CERVENY", "$PROFILE/JSON_PLAN/$CERVENY")
-				.flatMap { c ->
-					listOf(
-						c to "set_route",
-						c to "approve_train"
-					)
-				}.toSet()
+			setOf(
+				"$PROFILE/INLINED_TOOL_CALLS/${TrialNetwork.CERVENY_UJEZD.example}",
+				"$PROFILE/JSON_PLAN/${TrialNetwork.CERVENY_UJEZD.example}"
+			).flatMap { c ->
+				listOf(
+					c to "set_route",
+					c to "approve_train"
+				)
+			}.toSet()
 		)
 		assertThat(result.provenance.jarSha256).isEqualTo("jar-sha256-under-test")
 		assertThat(result.profile.id).isEqualTo(PROFILE)
@@ -127,7 +130,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		assertThat(result.runFile.samplingSeeds).isEqualTo(listOf(SAMPLING_SEED))
 		assertThat(
 			result.transport
-				.single { it.cell == "$PROFILE/JSON_PLAN/$CERVENY" }
+				.single { it.cell == "$PROFILE/JSON_PLAN/${TrialNetwork.CERVENY_UJEZD.example}" }
 				.thinkKeptWithFormat
 				.orEmpty()
 		).contains("kept")
@@ -269,7 +272,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				PerfRun.serializer(),
 				out
 					.resolve(PROFILE)
-					.resolve("${ToolMode.INLINED_TOOL_CALLS.name}/$CERVENY")
+					.resolve("${ToolMode.INLINED_TOOL_CALLS.name}/${TrialNetwork.CERVENY_UJEZD.example}")
 					.resolve(ModelAcceptanceHarness.PERF_FILE)
 					.readText()
 			)
@@ -408,7 +411,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.single()
 				.map { it.endCause }
 				.toSet()
-		).isEqualTo(setOf("NATURAL_COMPLETION"))
+		).isEqualTo(setOf(RunEndCause.NATURAL_COMPLETION.name))
 	}
 
 	@Test
@@ -531,7 +534,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 					.flatten()
 					.map { it.endCause }
 					.toSet()
-			).isEqualTo(setOf("NATURAL_COMPLETION"))
+			).isEqualTo(setOf(RunEndCause.NATURAL_COMPLETION.name))
 		}
 		assertThat(qwen.corpusSha256.keys).isEqualTo(
 			setOf(TrialNetwork.SHUNTING_LOOP_AI.example, TrialNetwork.CERVENY_UJEZD.example)
@@ -551,12 +554,12 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 			ScriptedAcceptance.GoodModel()
 		}, ScriptedAcceptance.Commands(withQwen = true), sweep).runAll()
 
-		assertThat(grids.map { it.axes.example.single() }.sorted()).isEqualTo(
-			listOf(
+		assertThat(grids.map { it.axes.example.single() }.toSet()).isEqualTo(
+			setOf(
 				TrialNetwork.CERVENY_UJEZD.example,
 				TrialNetwork.PRAHA_LOW_TRAFFIC.example,
 				TrialNetwork.SHUNTING_LOOP_AI.example
-			).sorted()
+			)
 		)
 		assertThat(grids.filter { it.axes.profile == listOf(QWEN) }.map { it.axes.promptVariant }.toSet())
 			.isEqualTo(setOf(listOf("V2")))
@@ -591,7 +594,6 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	private companion object {
 		const val PROFILE = "thinkingcap-qwen-dispatcher"
 		const val QWEN = "qwen25-7b-instruct"
-		const val CERVENY = "cervenyUjezdAI"
 		const val RESERVE_NUM_CTX = 20_480L
 		const val SAMPLING_SEED = 11L
 		const val STALL_AFTER = 10

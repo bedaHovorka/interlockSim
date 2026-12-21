@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import kotlinx.serialization.Serializable
 import kotlin.math.ceil
 
@@ -296,13 +297,13 @@ object AcceptanceRules {
 		return PassLine(
 			"8",
 			cell,
-			verdict = if (runs.size >= WIRED_RUNS && natural == runs.size) Verdict.PASS else Verdict.FAIL,
+			verdict = if (runs.size == WIRED_RUNS && natural == runs.size) Verdict.PASS else Verdict.FAIL,
 			figure = "$natural/${runs.size} runs ended $NATURAL_COMPLETION: ${runs.map { it.endCause ?: "none" }}",
 			rule = "$WIRED_RUNS wired runs of the cell's station, each ending $NATURAL_COMPLETION at its end time"
 		)
 	}
 
-	private const val NATURAL_COMPLETION: String = "NATURAL_COMPLETION"
+	private val NATURAL_COMPLETION: String = RunEndCause.NATURAL_COMPLETION.name
 
 	private fun verdictOf(
 		void: Boolean,
