@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.executor
 
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptCapture
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.api.ClientPlugin
@@ -176,8 +177,14 @@ object OllamaReplyObserver {
 				) {
 					return@onResponse
 				}
-				val replies = currentCoroutineContext()[OllamaCycleReplies] ?: return@onResponse
-				observe(response.bodyAsText(), replies)
+				val context = currentCoroutineContext()
+				val replies = context[OllamaCycleReplies]
+				val capture = context[PromptCapture.CycleCapture]
+				if (replies == null && capture == null) return@onResponse
+				val body = response.bodyAsText()
+				// Issue #1727: the diagnostic capture keeps the model's own reply (content, thinking, tool calls).
+				capture?.recordReplyBody(body)
+				if (replies != null) observe(body, replies)
 			}
 		}
 

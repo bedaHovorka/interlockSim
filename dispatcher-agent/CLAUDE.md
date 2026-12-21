@@ -179,6 +179,28 @@ unparseable answer is `PARSE_ERROR`, an empty one `NO_TOOL_CALL`, a cut one
 `THINKING_TRUNCATED`; nothing acts and there is no repair call. The run JSON
 records `modelProfile.toolMode = JSON_PLAN` and the seed as `params.seed`
 (`null` in the tool-calling mode).
+
+**Cycle capture (Issue #1727), diagnostic runs only.** `-Dinterlocksim.dispatcher.promptCaptureDir=<dir>` makes
+`PromptCapture` write, in the dispatcher itself (no layer between it and Ollama), one subdirectory per run,
+`<dir>/run-<UTC start>-p<pid>-<n>` (so runs of one JVM, such as a GUI session, and runs of separate JVMs, such as an
+`aiSweep` grid, never mix or overwrite). Each run directory holds `system.txt` and per inferring cycle
+`message-NNNN.txt` (the cycle message), `reply-NNNN.json` (the model's `content`, `thinking` and `tool_calls` of
+each `/api/chat` reply), `tool-results-NNNN.txt` (each tool call and its result) and `silent-NNNN.txt` (the
+`SilentCycleCause` name, or `none`). It is off by default and changes no run JSON key. A run with it on is a
+diagnostic run: the campaigns of Orders 13 and 14 run with it off.
+
+To record the input of `JsonPlanSeedReproducibilityOllamaTest` (it needs `system.txt` and 3 `cervenyUjezdAI`
+messages of a JSON-plan run, V2 prompt variant), run the example in JSON-plan mode with the capture on, then point
+the test at ONE run directory (the env var names that directory, not `<dir>`):
+
+```bash
+java -ea -Dinterlocksim.dispatcher.promptCaptureDir=/tmp/capture \
+  -Dinterlocksim.dispatcher.toolMode=JSON_PLAN -Dinterlocksim.dispatcher.promptVariant=V2 \
+  -Dinterlocksim.dispatcher.samplingSeed=42 -Dinterlocksim.dispatcher.model=qwen2.5:7b-instruct \
+  -jar interlockSim.jar example cervenyUjezdAI 333
+INTERLOCKSIM_JSONPLAN_MESSAGES=/tmp/capture/run-<...> ./gradlew :dispatcher-agent:test --tests '*JsonPlanSeedReproducibilityOllamaTest*'
+```
+
 **Never hard-coded (Issue #1633).** No model-dependent value is a code constant of this module: no model tag
 in code (the default model is the file's `defaultProfile` id, a missing or unknown id fails loading), no
 model-name list (tool capability is the #1626 preflight's), the V1 route block is the part budget
