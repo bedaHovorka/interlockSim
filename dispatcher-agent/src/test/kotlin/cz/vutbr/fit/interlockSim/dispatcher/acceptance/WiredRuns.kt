@@ -9,7 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
-import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepAxes
@@ -55,9 +54,11 @@ class JarWiredRunner(
 }
 
 /**
- * The wired runs of item 8 (Issue #1631): one `aiSweep` campaign grid per cell on `cervenyUjezdAI` (never a #1489
- * example: the freeze rule of #1593), with the cell's profile and tool mode as axes, the run file's traffic seeds and,
- * in the JSON-plan mode, its sampling seeds. `aiSweep` resumes by run id, so a restarted harness continues the grid.
+ * The wired runs of item 8 (Issue #1631): one `aiSweep` campaign grid per cell on the cell's station (never a #1489
+ * example: the freeze rule of #1593), with the cell's profile and tool mode as axes, the station's traffic seeds, the
+ * cell's prompt-variant override (the one a campaign grid allows, R47) and, in the JSON-plan mode, the sampling
+ * seeds. A `num_ctx` override of the cell is not an `aiSweep` axis: the wired runs of that profile run at its shipped
+ * `num_ctx` (PR 2 of #1737 ships the accepted value). `aiSweep` resumes by run id, so a restarted harness continues the grid.
  */
 object WiredRuns {
 	private val json = Json { encodeDefaults = true }
@@ -73,11 +74,17 @@ object WiredRuns {
 			perRunTimeoutSeconds = run.wiredPerRunTimeoutSeconds,
 			axes =
 				SweepAxes(
-					example = listOf(ExampleNames.CERVENY_UJEZD_AI),
+					example = listOf(cell.station),
+					promptVariant =
+						listOf(
+							cell.override.promptVariant
+								?.name
+								.orEmpty()
+						),
 					profile = listOf(cell.profile),
 					toolMode = listOf(cell.toolMode.name),
 					llmSeed = if (cell.toolMode == ToolMode.JSON_PLAN) run.samplingSeeds else listOf(null),
-					trafficSeed = run.trafficSeeds
+					trafficSeed = run.trafficSeedsOf(cell.station)
 				),
 			campaign = true
 		)

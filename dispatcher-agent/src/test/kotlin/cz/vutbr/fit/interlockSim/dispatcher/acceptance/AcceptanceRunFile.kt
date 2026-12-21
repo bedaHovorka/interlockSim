@@ -12,8 +12,11 @@ package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
+import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialCorpus
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -29,19 +32,56 @@ enum class CellScope {
 	NONE
 }
 
-/** One cell of the acceptance grid: a recorded profile id of #1587 and a tool mode (Issue #1631 item 5). */
+/**
+ * The recorded override of a profile in a run file (Issue #1737): the prompt variant (the one override the campaign
+ * rule R47 of `SweepGridCheck` allows, on the default profile only) and `num_ctx` (the prompt reserve). A cell that
+ * carries one records its keys as `profileOverrides`.
+ */
+@Serializable
+data class ProfileOverride(
+	val promptVariant: PromptVariant? = null,
+	val numCtx: Long? = null
+) {
+	/** The overridden profile keys, sorted, as `DispatcherModelProfile.overrides` lists them. */
+	val keys: List<String>
+		get() = listOfNotNull("promptVariant".takeIf { promptVariant != null }, "numCtx".takeIf { numCtx != null }).sorted()
+
+	/** [profile] with the overridden values and their keys recorded. */
+	fun applyTo(profile: DispatcherModelProfile): DispatcherModelProfile =
+		profile.copy(
+			promptVariant = promptVariant ?: profile.promptVariant,
+			numCtx = numCtx ?: profile.numCtx,
+			overrides = (profile.overrides + keys).distinct().sorted()
+		)
+}
+
+/**
+ * One cell of the acceptance grid: a recorded profile id of #1587, a tool mode (Issue #1631 item 5) and a station
+ * (Issue #1737). The [station] is the example whose corpus L1 to L3 read, whose network items 6 and 7 run on and whose
+ * `aiSweep` example the wired grid uses.
+ */
 @Serializable
 data class AcceptanceCell(
 	val profile: String,
-	val toolMode: ToolMode
+	val toolMode: ToolMode,
+	val station: String,
+	val override: ProfileOverride = ProfileOverride()
 ) {
-	/** The cell's folder name under `build/acceptance/<profile>/` and its id in the result file. */
-	val id: String get() = "$profile/${toolMode.name}"
+	/** The cell's id in the result file and in the trial ids. */
+	val id: String get() = "$profile/${toolMode.name}/$station"
 
-	/** The cell's profile, run in [toolMode] as the `-D` tool-mode axis runs it (no override). */
+	/** The cell's folder under `build/acceptance/<profile>/`. */
+	val relativeFolder: String get() = "${toolMode.name}/$station"
+
+	/** The profile keys the cell overrides (`profileOverrides` of the result). */
+	val profileOverrides: List<String> get() = override.keys
+
+	/** The cell's profile, run in [toolMode] as the `-D` tool-mode axis runs it, with the cell's recorded override. */
 	fun profile(profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped): DispatcherModelProfile =
-		checkNotNull(profiles.byId(profile)) { "Cell $id: '$profile' names no shipped model profile" }
-			.copy(toolMode = toolMode)
+		override.applyTo(
+			checkNotNull(profiles.byId(profile)) { "Cell $id: '$profile' names no shipped model profile" }
+				.copy(toolMode = toolMode)
+		)
 }
 
 /** The item plan of the run file: which cells each item runs in. */
@@ -65,13 +105,18 @@ data class ItemPlan(
  * @property toolModes the tool modes (the transport axis; `JSON_PLAN` optional, so a run without it is valid)
  * @property baseToolMode the tool mode of the base cells: the [CellScope.BASE] items run on it in each profile, so
  *   each model's result file has its own base cell (the Order 10 replan names the mode)
- * @property corpora the examples whose corpus L1 to L3 read (`cervenyUjezdAI`, `prahaHlavniNadraziAI`)
+ * @property stations the stations of each profile, by example (`shuntingLoopAI`, `cervenyUjezdAI`,
+ *   `prahaHlavniNadraziAI`): a cell is profile × tool mode × station (Issue #1737)
+ * @property overrides the recorded override of a profile ([ProfileOverride]): the prompt variant of the default profile
+ *   (R47) and the `num_ctx` that gives the prompt reserve ([PromptReserve])
  * @property tools the V2 tools whose sets run (all eight by default; a subset only for the CI self-check)
  * @property trialsPerTool trials per tool set ([AcceptanceRules.TRIALS_PER_TOOL]; fewer only for the CI self-check)
  * @property l3Cycles cycles of the L3 set
  * @property perfCycles cycles of the item 6/7 run of each cell (at least [AcceptanceRules.MIN_PERF_CYCLES])
  * @property samplingSeeds the sampling seeds of the JSON-plan trials and wired runs, used in turn
- * @property trafficSeeds the traffic seeds of the wired runs
+ * @property trafficSeeds the traffic seeds of the runs of every station that [trafficSeedsByStation] does not name
+ * @property trafficSeedsByStation the traffic seeds of a station: seeds on which the rule-based twin of that station
+ *   completes (the Praha seeds come from #1725)
  * @property wiredRepeat wired runs per cell and traffic seed
  * @property wiredEndTimeSeconds the simulated length of a wired run
  * @property wiredPerRunTimeoutSeconds the wall bound of a wired run
@@ -81,7 +126,8 @@ data class AcceptanceRunFile(
 	val profiles: List<String>,
 	val toolModes: List<ToolMode>,
 	val baseToolMode: ToolMode,
-	val corpora: List<String> = TrialNetwork.entries.map { it.example },
+	val stations: Map<String, List<String>>,
+	val overrides: Map<String, ProfileOverride> = emptyMap(),
 	val tools: List<String> = ToolSurface.V2.toolNames,
 	val items: ItemPlan = ItemPlan(),
 	val trialsPerTool: Int = AcceptanceRules.TRIALS_PER_TOOL,
@@ -89,20 +135,36 @@ data class AcceptanceRunFile(
 	val perfCycles: Int = AcceptanceRules.MIN_PERF_CYCLES,
 	val samplingSeeds: List<Long> = listOf(DEFAULT_SAMPLING_SEED),
 	val trafficSeeds: List<Long> = listOf(0L),
+	val trafficSeedsByStation: Map<String, List<Long>> = emptyMap(),
 	val wiredRepeat: Int = AcceptanceRules.WIRED_RUNS,
 	val wiredEndTimeSeconds: Long = DEFAULT_WIRED_END_TIME_SECONDS,
 	val wiredPerRunTimeoutSeconds: Long = DEFAULT_WIRED_TIMEOUT_SECONDS
 ) {
-	/** Every cell of the grid: profile × tool mode. */
-	val cells: List<AcceptanceCell> get() = profiles.flatMap { p -> toolModes.map { AcceptanceCell(p, it) } }
+	/** Every cell of the grid: profile × tool mode × station. */
+	val cells: List<AcceptanceCell>
+		get() =
+			profiles.flatMap { p ->
+				toolModes.flatMap { mode ->
+					stations[p].orEmpty().map { AcceptanceCell(p, mode, it, overrides[p] ?: ProfileOverride()) }
+				}
+			}
 
 	/** The cells [scope] runs. */
 	fun cellsOf(scope: CellScope): List<AcceptanceCell> =
 		when (scope) {
-			CellScope.BASE -> profiles.map { AcceptanceCell(it, baseToolMode) }
+			CellScope.BASE -> cells.filter { it.toolMode == baseToolMode }
 			CellScope.ALL -> cells
 			CellScope.NONE -> emptyList()
 		}
+
+	/** The traffic seeds of the runs on [station]. */
+	fun trafficSeedsOf(station: String): List<Long> = trafficSeedsByStation[station] ?: trafficSeeds
+
+	/** The V2 tools of this run that [station]'s corpus gives at least [trialsPerTool] target states. */
+	fun applicableTools(station: String): List<String> {
+		val counts = V2TrialCorpus.load(TrialNetwork.of(station)).groupingBy { it.targetTool }.eachCount()
+		return tools.filter { (counts[it] ?: 0) >= trialsPerTool }
+	}
 
 	/**
 	 * Checks the file against the shipped [profiles] before anything runs; each refusal names its reason.
@@ -116,6 +178,22 @@ data class AcceptanceRunFile(
 				"Profile '$id' names no shipped model profile (shipped: ${profiles.profiles.keys})"
 			}
 		}
+		this.profiles.forEach { id ->
+			require(stations[id].orEmpty().isNotEmpty()) { "Profile '$id' names no station" }
+			stations.getValue(id).forEach { station ->
+				require(TrialNetwork.entries.any { it.example == station }) { "No corpus for '$station'" }
+			}
+		}
+		require(stations.keys.all { it in this.profiles } && overrides.keys.all { it in this.profiles }) {
+			"The stations and overrides name a profile outside the run file's profiles"
+		}
+		val defaultProfile = profiles.byTag(OllamaExecutorConfig.default().modelName)?.id
+		overrides.forEach { (id, override) ->
+			require(override.promptVariant == null || id == defaultProfile) {
+				"Profile '$id' overrides the prompt variant, which only the default profile may (R47; campaign rule of " +
+					"SweepGridCheck); the default profile is '$defaultProfile'"
+			}
+		}
 		cells.forEach { cell ->
 			val loaded = runCatching { cell.profile(profiles) }
 			require(loaded.isSuccess) { "Cell ${cell.id} does not load: ${loaded.exceptionOrNull()?.message}" }
@@ -126,8 +204,19 @@ data class AcceptanceRunFile(
 			}
 		}
 		require(baseToolMode in toolModes) { "The base tool mode $baseToolMode is not a tool mode of the grid" }
-		corpora.forEach { example ->
-			require(TrialNetwork.entries.any { it.example == example }) { "No corpus for '$example'" }
+		this.profiles.forEach { id ->
+			val effective = cells.first { it.profile == id }.profile(profiles)
+			require(PromptReserve.freeRoom(effective) >= PromptReserve.REQUIRED_TOKENS) {
+				"Profile '$id' leaves ${PromptReserve.freeRoom(effective)} tokens of prompt reserve at num_ctx " +
+					"${effective.numCtx}; the prompt reserve is ${PromptReserve.REQUIRED_TOKENS}: override num_ctx to " +
+					"${PromptReserve.numCtxFor(effective)}"
+			}
+			(tools - tools.filter { tool -> stations.getValue(id).any { tool in applicableTools(it) } }).let { lost ->
+				require(lost.isEmpty()) {
+					"The tools $lost have fewer than $trialsPerTool target states on every station of '$id'; each V2 " +
+						"tool is judged on at least one station of each model"
+				}
+			}
 		}
 		require(
 			tools.all {
@@ -227,11 +316,10 @@ data class RunPlan(
 				lines += Line(cell.id, item, cycles, cycles * perCycle)
 				profile.expectedP95CycleLatencySeconds?.let { wall += it * cycles } ?: run { unknownWall = true }
 			}
-			val trials = run.corpora.size * run.tools.size * run.trialsPerTool
-			run.cellsOf(run.items.l1).forEach { add(it, "L1", trials) }
+			run.cellsOf(run.items.l1).forEach { add(it, "L1", run.applicableTools(it.station).size * run.trialsPerTool) }
 			// An L2 trial in the JSON-plan mode answers the next cycle: one model cycle per trial in both modes.
-			run.cellsOf(run.items.l2).forEach { add(it, "L2", run.corpora.size * run.trialsPerTool) }
-			run.cellsOf(run.items.l3).forEach { add(it, "L3", run.corpora.size * run.l3Cycles) }
+			run.cellsOf(run.items.l2).forEach { add(it, "L2", run.trialsPerTool) }
+			run.cellsOf(run.items.l3).forEach { add(it, "L3", run.l3Cycles) }
 			run.cellsOf(run.items.perf).forEach { add(it, "6-7", ModelAcceptanceHarness.perfCyclesOf(run, it)) }
 			// The wired grid of each cell as aiSweep expands it: traffic seeds, sampling seeds (JSON_PLAN) and repeats.
 			val wiredRuns = run.cellsOf(run.items.wired).sumOf { WiredRuns.gridOf(run, it).expand().size }

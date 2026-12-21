@@ -182,16 +182,20 @@ object ScriptedAcceptance {
 	/** Machine-state commands of a machine that passes; [ps] may be replaced to fail one check. */
 	class Commands(
 		private val ps: String = PS_ONE_MODEL,
-		private val digest: String = DIGEST
+		private val digest: String = DIGEST,
+		/** Whether the machine also has qwen2.5 loaded and pulled: the run file of two models (Issue #1737). */
+		private val withQwen: Boolean = false
 	) : CommandRunner {
 		override fun run(command: List<String>): CommandResult =
 			when (command.joinToString(" ")) {
-				"ollama ps" -> CommandResult(0, ps)
+				"ollama ps" -> CommandResult(0, if (withQwen) PS_TWO_MODELS else ps)
 				"ollama --version" -> CommandResult(0, "ollama version is 0.40.9")
 				"ollama list" ->
 					CommandResult(
 						0,
-						"NAME                                  ID              SIZE      MODIFIED\n$TAG    $digest    17 GB     2 days ago\n"
+						"NAME                                  ID              SIZE      MODIFIED\n" +
+							"$TAG    $digest    17 GB     2 days ago\n" +
+							(if (withQwen) "$QWEN_TAG    $digest    5 GB      2 days ago\n" else "")
 					)
 				else ->
 					if (command.firstOrNull() ==
@@ -267,7 +271,10 @@ object ScriptedAcceptance {
 						when (request.path) {
 							"/api/show" ->
 								json(
-									"""{"modelfile":"FROM x\n","parameters":"num_predict $numPredict","capabilities":["completion","tools","thinking"]}"""
+									"""{"modelfile":"FROM x\n","parameters":"${
+										// qwen2.5 has no num_predict cap (its profile sets none); ThinkingCap has one.
+										if (QWEN_TAG in request.body.peek().readUtf8()) "" else "num_predict $numPredict"
+									}","capabilities":["completion","tools","thinking"]}"""
 								)
 							"/api/generate" -> json("""{"model":"$TAG","response":"","done":true,"load_duration":2500000000}""")
 							else -> MockResponse().setResponseCode(404)
@@ -277,6 +284,7 @@ object ScriptedAcceptance {
 		}
 
 	const val TAG: String = "thinkingcap-qwen-dispatcher:latest"
+	const val QWEN_TAG: String = "qwen2.5:7b-instruct"
 	const val DIGEST: String = "0123456789ab"
 
 	/** The `num_predict` the ThinkingCap profile expects of its Modelfile. */
@@ -292,7 +300,7 @@ object ScriptedAcceptance {
 	private const val FORMAT = "\"format\""
 	private const val TOOL_TURNS = 3
 	private const val PLAN_ACTIONS = 3
-	private const val OVER_CONTEXT = 20_000
+	private const val OVER_CONTEXT = 25_000
 	private const val THINKING = "I check the trains and the offered routes."
 	private val NO_OP: Pair<String, Map<String, String>> = "no_op" to emptyMap()
 	private val HOP = Regex("""- (Train #\d+) \(active\)[^\n]*?set_route target "([^"]+)"""")

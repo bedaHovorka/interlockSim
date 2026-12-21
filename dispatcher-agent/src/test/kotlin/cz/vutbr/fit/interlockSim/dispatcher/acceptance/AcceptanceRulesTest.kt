@@ -17,6 +17,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRun
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -157,7 +158,7 @@ class AcceptanceRulesTest {
 	}
 
 	@Test
-	fun `item 8 needs 3 runs each with a recorded end cause that is no abort`() {
+	fun `item 8 needs 3 runs and each must end NATURAL_COMPLETION - a stall, an idle stop or an abort fails the cell`() {
 		val ok = List(3) { AcceptanceRules.WiredRun("r$it", "NATURAL_COMPLETION") }
 
 		assertThat(AcceptanceRules.wired("c", ok).verdict).isEqualTo(Verdict.PASS)
@@ -167,6 +168,11 @@ class AcceptanceRulesTest {
 		assertThat(
 			AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", null)).verdict
 		).isEqualTo(Verdict.FAIL)
+		listOf("DISPATCHER_IDLE", "TERMINATED_EARLY", "STARVED", "MANUAL_STOP").forEach { early ->
+			val line = AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", early))
+			assertThat(line.verdict, name = early).isEqualTo(Verdict.FAIL)
+			assertThat(line.figure, name = early).contains("2/3 runs ended NATURAL_COMPLETION")
+		}
 	}
 
 	@Test
@@ -181,16 +187,42 @@ class AcceptanceRulesTest {
 	@Test
 	fun `a run without JSON_PLAN is valid and a cell that does not load is refused`() {
 		val profile = "thinkingcap-qwen-dispatcher"
+		val qwen = "qwen25-7b-instruct"
 		val inlined = ToolMode.INLINED_TOOL_CALLS
-		AcceptanceRunFile(listOf(profile), listOf(inlined, ToolMode.NATIVE_TOOL_RESULTS), inlined).check()
+		val praha = mapOf(profile to listOf(TrialNetwork.PRAHA_LOW_TRAFFIC.example))
+		val reserve = mapOf(profile to ProfileOverride(numCtx = 20_480L))
+
+		fun run(
+			modes: List<ToolMode>,
+			base: ToolMode,
+			perfCycles: Int = 100
+		) = AcceptanceRunFile(
+			listOf(profile),
+			modes,
+			base,
+			praha,
+			reserve,
+			perfCycles = perfCycles
+		)
+		run(listOf(inlined, ToolMode.NATIVE_TOOL_RESULTS), inlined).check()
 
 		assertFailure {
-			AcceptanceRunFile(listOf("qwen25-7b-instruct"), listOf(ToolMode.JSON_PLAN), ToolMode.JSON_PLAN).check()
+			AcceptanceRunFile(
+				listOf(qwen),
+				listOf(ToolMode.JSON_PLAN),
+				ToolMode.JSON_PLAN,
+				mapOf(qwen to listOf(TrialNetwork.CERVENY_UJEZD.example))
+			).check()
 		}.messageContains("does not load")
-		assertFailure { AcceptanceRunFile(listOf(profile), listOf(inlined), inlined, perfCycles = 50).check() }
-			.messageContains("perfCycles")
-		assertFailure { AcceptanceRunFile(listOf("qwen25-7b-instruct"), listOf(inlined), inlined).check() }
-			.messageContains("V2 only")
+		assertFailure { run(listOf(inlined), inlined, perfCycles = 50).check() }.messageContains("perfCycles")
+		assertFailure {
+			AcceptanceRunFile(
+				listOf(qwen),
+				listOf(inlined),
+				inlined,
+				mapOf(qwen to listOf(TrialNetwork.CERVENY_UJEZD.example))
+			).check()
+		}.messageContains("V2 only")
 	}
 
 	@Test
@@ -199,11 +231,18 @@ class AcceptanceRulesTest {
 			AcceptanceRunFile(
 				listOf("thinkingcap-qwen-dispatcher", "thinkingcap-qwen-dispatcher-b"),
 				listOf(ToolMode.INLINED_TOOL_CALLS),
-				ToolMode.INLINED_TOOL_CALLS
+				ToolMode.INLINED_TOOL_CALLS,
+				mapOf(
+					"thinkingcap-qwen-dispatcher" to listOf("cervenyUjezdAI"),
+					"thinkingcap-qwen-dispatcher-b" to listOf("cervenyUjezdAI")
+				)
 			)
 
 		assertThat(run.cellsOf(CellScope.BASE).map { it.id }).isEqualTo(
-			listOf("thinkingcap-qwen-dispatcher/INLINED_TOOL_CALLS", "thinkingcap-qwen-dispatcher-b/INLINED_TOOL_CALLS")
+			listOf(
+				"thinkingcap-qwen-dispatcher/INLINED_TOOL_CALLS/cervenyUjezdAI",
+				"thinkingcap-qwen-dispatcher-b/INLINED_TOOL_CALLS/cervenyUjezdAI"
+			)
 		)
 	}
 }

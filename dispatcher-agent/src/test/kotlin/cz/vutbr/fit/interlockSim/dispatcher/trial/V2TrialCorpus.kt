@@ -107,10 +107,29 @@ object V2TrialCorpus {
 	/** The run horizon the Praha corpus is drawn from, in simulated seconds (its 8 trains need longer than 600 s). */
 	const val PRAHA_HORIZON_SECONDS: Long = 1800L
 
+	/** The committed vyhybna corpus of Issue #1737 ([TrialNetwork.SHUNTING_LOOP_AI]). */
+	const val VYHYBNA_RESOURCE: String = "/cz/vutbr/fit/interlockSim/dispatcher/trial/v2-trial-corpus-vyhybna.tsv"
+
+	/** The run horizon the vyhybna corpus is drawn from, in simulated seconds. */
+	const val VYHYBNA_HORIZON_SECONDS: Long = 600L
+
+	/**
+	 * The tools with fewer than [trials] target entries in the committed corpus of [network]: "not applicable on this
+	 * station" in the acceptance result (Issue #1737).
+	 */
+	fun notApplicableTools(
+		network: TrialNetwork,
+		trials: Int
+	): List<String> {
+		val counts = load(network).groupingBy { it.targetTool }.eachCount()
+		return TOOLS.filter { (counts[it] ?: 0) < trials }
+	}
+
 	/** The corpus resource of [network]. */
 	fun resourceOf(network: TrialNetwork): String =
 		when (network) {
 			TrialNetwork.CERVENY_UJEZD -> RESOURCE
+			TrialNetwork.SHUNTING_LOOP_AI -> VYHYBNA_RESOURCE
 			TrialNetwork.PRAHA_LOW_TRAFFIC -> PRAHA_RESOURCE
 		}
 
@@ -118,6 +137,7 @@ object V2TrialCorpus {
 	fun horizonOf(network: TrialNetwork): Long =
 		when (network) {
 			TrialNetwork.CERVENY_UJEZD -> HORIZON_SECONDS
+			TrialNetwork.SHUNTING_LOOP_AI -> VYHYBNA_HORIZON_SECONDS
 			TrialNetwork.PRAHA_LOW_TRAFFIC -> PRAHA_HORIZON_SECONDS
 		}
 
@@ -262,9 +282,12 @@ object V2TrialCorpus {
 	): List<CorpusEntry> =
 		TOOLS.flatMap { tool ->
 			val eligible = cycles.filter { it.selects(tool, network) }
-			check(eligible.size >= PER_TOOL) { "Only ${eligible.size} target cycles of $tool; need $PER_TOOL" }
-			(0 until PER_TOOL).map { i ->
-				val cycle = eligible[i * eligible.size / PER_TOOL]
+			check(!network.fullCorpus || eligible.size >= PER_TOOL) {
+				"Only ${eligible.size} target cycles of $tool; need $PER_TOOL"
+			}
+			val n = minOf(PER_TOOL, eligible.size)
+			(0 until n).map { i ->
+				val cycle = eligible[i * eligible.size / n]
 				CorpusEntry(
 					network.example,
 					network.scriptId,

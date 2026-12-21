@@ -56,7 +56,9 @@ data class ProfileIdentity(
 	val think: Boolean? = null,
 	val numCtx: Long,
 	val temperature: Float,
-	val provisional: Boolean
+	val provisional: Boolean,
+	/** The profile keys the run file overrides (`promptVariant`, `numCtx`; Issue #1737), empty for the shipped values. */
+	val profileOverrides: List<String> = emptyList()
 ) {
 	companion object {
 		/** The identity of [profile]. */
@@ -70,7 +72,8 @@ data class ProfileIdentity(
 				profile.think,
 				profile.numCtx,
 				profile.temperature,
-				profile.provisional
+				profile.provisional,
+				profile.overrides
 			)
 	}
 }
@@ -211,11 +214,11 @@ data class AcceptanceResult(
 			provenance: Provenance,
 			profiles: DispatcherModelProfiles
 		): AcceptanceResult {
-			val profile = checkNotNull(profiles.byId(profileId))
 			val ledger = TrialLedger(folder)
 			val outcomes = ledger.outcomes()
 			val infra = ledger.infra()
 			val cells = run.cells.filter { it.profile == profileId }
+			val profile = cells.first().profile(profiles)
 			val voidSets = voidSetsOf(infra)
 			val voidPrefixes = voidSets.map { it.set }.toSet()
 			val preflight =
@@ -258,7 +261,7 @@ data class AcceptanceResult(
 				if (cell in run.cellsOf(run.items.wired)) {
 					val runs = WiredRuns.read(WiredRuns.gridOf(run, cell), folder.resolve(ModelAcceptanceHarness.WIRED_DIR))
 					wired[cell.id] = runs
-					wiredExits[cell.id] = WiredRuns.exitsOf(folder.resolve(cell.toolMode.name))
+					wiredExits[cell.id] = WiredRuns.exitsOf(folder.resolve(cell.relativeFolder))
 					lines +=
 						if (ModelAcceptanceHarness.wiredSetOf(cell) in voidPrefixes) {
 							PassLine("8", cell.id, verdict = Verdict.VOID, figure = "void", rule = "R50")
@@ -275,13 +278,15 @@ data class AcceptanceResult(
 				profile = ProfileIdentity.of(profile),
 				provenance = provenance,
 				corpusSha256 =
-					run.corpora.associateWith { example ->
-						V2TrialCorpus.sha256(
-							checkNotNull(
-								V2TrialCorpus::class.java.getResource(V2TrialCorpus.resourceOf(TrialNetwork.of(example)))
-							).readText()
-						)
-					},
+					run.stations
+						.getValue(profileId)
+						.associateWith { example ->
+							V2TrialCorpus.sha256(
+								checkNotNull(
+									V2TrialCorpus::class.java.getResource(V2TrialCorpus.resourceOf(TrialNetwork.of(example)))
+								).readText()
+							)
+						},
 				runFile = run,
 				plan = plan,
 				preflight = preflight,
@@ -305,7 +310,9 @@ data class AcceptanceResult(
 			voidPrefixes: Set<String>
 		): List<PassLine> =
 			buildList {
-				for (example in run.corpora) {
+				run {
+					val example = cell.station
+
 					fun set(
 						item: TrialItem,
 						tool: String
@@ -316,7 +323,8 @@ data class AcceptanceResult(
 					if (cell in run.cellsOf(run.items.l1)) {
 						run.tools.forEach { tool ->
 							val (s, void) = set(TrialItem.L1, tool)
-							add(AcceptanceRules.l1(cell.id, example, tool, s, void, run.trialsPerTool))
+							val available = V2TrialCorpus.load(TrialNetwork.of(example)).count { it.targetTool == tool }
+							add(AcceptanceRules.l1(cell.id, example, tool, s, void, run.trialsPerTool, available))
 						}
 					}
 					if (cell in run.cellsOf(run.items.l2)) {
@@ -345,7 +353,7 @@ data class AcceptanceResult(
 			cell: AcceptanceCell
 		): PerfRun? =
 			folder
-				.resolve(cell.toolMode.name)
+				.resolve(cell.relativeFolder)
 				.resolve(ModelAcceptanceHarness.PERF_FILE)
 				.takeIf { it.exists() }
 				?.let { json.decodeFromString(PerfRun.serializer(), it.readText()) }
@@ -356,7 +364,7 @@ data class AcceptanceResult(
 			cell: AcceptanceCell
 		): List<String> =
 			(listOf(TrialItem.L1.name, TrialItem.L2.name, TrialItem.L3.name, ModelAcceptanceHarness.PERF_ITEM))
-				.map { "${cell.toolMode.name}/${ModelAcceptanceHarness.firstRequestFile(it)}" }
+				.map { "${cell.relativeFolder}/${ModelAcceptanceHarness.firstRequestFile(it)}" }
 				.filter { folder.resolve(it).exists() }
 
 		private fun transportOf(
