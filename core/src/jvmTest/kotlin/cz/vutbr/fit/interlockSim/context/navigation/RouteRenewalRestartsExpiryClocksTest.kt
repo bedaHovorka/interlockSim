@@ -49,7 +49,9 @@ import org.junit.jupiter.api.Test
  *
  * - **C1**, the registration age of an un-entered holding (phase 1, `ReservationExpired.Kind.WHOLE_HOLDING`);
  * - **C2**, the stall clock of a standing train's tail ([TailStallTracker], phase 2);
- * - **C3**, the same clocks when another train's request triggers the expiry.
+ * - **C3**, the whole-holding clock of C1 when another train's request triggers the expiry (phase 1 only: the
+ *   occupying-tail clock of phase 2 is pinned by the C2 test, in the loop-tick timeline that triggers it in production;
+ *   ADR part 1b §1b.2, "C3 and the occupying-tail clock", Issue #1707).
  *
  * After a renewal at time t the automatic does not act before t + TTL and acts after it when nothing else happens.
  * A renewal changes no section, id, signal or switch; the route keeps the second it was set and counts one more
@@ -126,6 +128,12 @@ class RouteRenewalRestartsExpiryClocksTest : ReservationExpiryTestBase() {
 		assertThat(heldAt.getValue(RENEW_AT + TTL + 2 * TICK), name = "expired after it").isFalse()
 	}
 
+	/**
+	 * Also the pin of the occupying-tail clock (phase 2, [TailStallTracker]) for C3: [ticks] evaluates the tail
+	 * clock on its production trigger, the per-tick expiry of the loops, and the C3 test below uses an un-entered
+	 * holding on purpose, so it pins phase 1 only. Ruling: ADR part 1b §1b.2, "C3 and the occupying-tail clock"
+	 * (Issue #1707).
+	 */
 	@Test
 	fun `C2 a renewed standing train keeps its tail until a TTL after the renewal, and loses it after`() {
 		val heldAt =

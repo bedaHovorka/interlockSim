@@ -948,6 +948,8 @@ hold ends (#1486 §2.5).
 | C14 | Watchdog stop (§1b.5). | `WATCHDOG` | It ends the run; the run is never clean. | Any command carried out within the trigger-2 bound. |
 | C15 | Rule-based control arm (`RuleBasedDispatcher`, `RuleBasedEmissionStrategy`). | `RULE_BASED` | Not an LLM run. It is judged by `ExitPassBars` and #895, not by the clean rule. | — |
 
+**C3 and the occupying-tail clock (#1707, ruling of the traffic-simulation-expert, 2026-12-20).** The sentence "another train's request triggers the expiry" names phase 1 only, the whole-holding clock of C1, and `RouteRenewalRestartsExpiryClocksTest` pins it there with an un-entered holding. The occupying-tail clock of phase 2 (`TailStallTracker`, C2) is evaluated in the production timeline of C2: `ReservationExpiry.expireStaleReservations` at the top of every loop iteration (`ShuntingLoop`, `MultiTrainLoop`), so the C2 test pins it under the loop's per-tick evaluations. There is no per-request C3 pin of the tail, by design: the tracker applies a renewal floor lazily, at its next evaluation, and a per-request evaluation is not the trigger the renewed tail is freed by (recorded on #1707). No tracker change.
+
 Today C10 has no producer on the LLM path. `RequestRouteTool` requires `toEndpointName`. `NextHopResolver.resolveAll`
 and `NextSectionTargets` use `chosenTargetName` only for the NEXT SECTION **offer**, which is part of the observation,
 and a command the LLM writes from that offer is an `LLM` command. C10 becomes live as soon as a #1486 command lets
