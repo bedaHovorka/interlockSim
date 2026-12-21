@@ -83,6 +83,41 @@ internal fun commandOutcomeOf(
 }
 
 /**
+ * The one outcome line of an emergency `cancel_route` that reached its drain (Issue #1728; ADR part 2 §2.6): the
+ * kernel's refusal (rows E0, E1, E4, E5), or what was done (rows E2 and E3).
+ */
+internal fun emergencyOutcomeOf(
+	call: String,
+	result: CommitResult,
+	id: CommandId,
+	tickIndex: Long
+): AppliedOutcome.CommandOutcome {
+	val denial = denialOf(result)
+	val stopped = result as? CommitResult.EmergencyStopped
+	val end =
+		when {
+			stopped != null -> AppliedOutcome.EmergencyEnd.KEPT_ENTERED
+			result is CommitResult.RouteReleased ->
+				when (checkNotNull(releaseEndOf(result))) {
+					AppliedOutcome.ReleaseEnd.REFUSED -> AppliedOutcome.EmergencyEnd.RELEASE_REFUSED
+					AppliedOutcome.ReleaseEnd.DEFERRED -> AppliedOutcome.EmergencyEnd.DEFERRED
+					AppliedOutcome.ReleaseEnd.RELEASED -> AppliedOutcome.EmergencyEnd.RELEASED
+				}
+			// checkNotNull: for a RouteReleased the release half is always one of the three release ends.
+			else -> null
+		}
+	return AppliedOutcome.CommandOutcome(
+		call,
+		denial == null,
+		denial,
+		id = id,
+		tickIndex = tickIndex,
+		emergencyEnd = end,
+		stopSignal = stopped?.signal
+	)
+}
+
+/**
  * What a route release came to (Issue #1630, the `refused` flag of #1258): refused when the port refused it, deferred
  * when it kept blocks, released otherwise; `null` for a commit that released no route.
  */

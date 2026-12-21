@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -67,6 +68,14 @@ object CommandOutcomeText {
 		}
 
 	/**
+	 * The V2 call header of the emergency cancel the low-level [command] carries (Issue #1728): the same heading the
+	 * tool's own result used. A low-level emergency cancel is always the emergency form, so the `, emergency` word is
+	 * always here and there is no null arm to guard.
+	 */
+	fun emergencyCancelCall(command: LowLevelCommand.EmergencyCancel): String =
+		call("cancel_route", command.routeId, EMERGENCY_ARG)
+
+	/**
 	 * The V2 tool call a V2 tool posted as the V1 [decision] (Issue #1630): `approve_train`, which V2 reuses from V1;
 	 * `null` for any other decision.
 	 */
@@ -108,6 +117,7 @@ object CommandOutcomeText {
 	fun of(outcome: AppliedOutcome.CommandOutcome): String {
 		val denial = outcome.denial
 		return when {
+			outcome.emergencyEnd != null -> emergencyLine(outcome.emergencyEnd, outcome.stopSignal)
 			outcome.releaseEnd == AppliedOutcome.ReleaseEnd.REFUSED && denial != null -> refusedRelease(denial)
 			denial != null -> refusal(denial)
 			outcome.deferred || outcome.releaseEnd == AppliedOutcome.ReleaseEnd.DEFERRED -> DEFERRED
@@ -116,6 +126,27 @@ object CommandOutcomeText {
 			else -> "applied."
 		}
 	}
+
+	/**
+	 * What an emergency cancel did (Issue #1728; ADR part 2 §2.6): the signal is at STOP; then what became of the
+	 * release half. The refused half names its code and class, which are always `RELEASE_REFUSED` and `WAIT` here
+	 * (rows E2 and E3), and that the STOP stands.
+	 */
+	private fun emergencyLine(
+		end: AppliedOutcome.EmergencyEnd,
+		stopSignal: String?
+	): String =
+		when (end) {
+			AppliedOutcome.EmergencyEnd.RELEASED -> "signal at STOP; route released."
+			AppliedOutcome.EmergencyEnd.DEFERRED -> "signal at STOP; route deferred (blocks kept)."
+			AppliedOutcome.EmergencyEnd.RELEASE_REFUSED -> "signal at STOP; release $EMERGENCY_RELEASE_REFUSED."
+			AppliedOutcome.EmergencyEnd.KEPT_ENTERED ->
+				// checkNotNull: the producer stamps KEPT_ENTERED only from a commit that always names its signal.
+				"signal ${echo(checkNotNull(stopSignal))} at STOP; route kept: train inside, " +
+					"release $EMERGENCY_RELEASE_REFUSED."
+		}
+
+	private const val EMERGENCY_RELEASE_REFUSED = "refused (RELEASE_REFUSED, WAIT)"
 
 	/** The outcome line of a call the operator rejected in its SEMI_AUTO row (Issue #1630): not a denial. */
 	fun lineOf(outcome: AppliedOutcome.OperatorRejected): String = "${outcome.call}: $REJECTED_BY_OPERATOR"

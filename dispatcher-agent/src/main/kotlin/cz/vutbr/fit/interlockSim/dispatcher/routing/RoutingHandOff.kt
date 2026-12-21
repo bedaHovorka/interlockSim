@@ -208,6 +208,13 @@ class RoutingHandOff(
 	}
 
 	/**
+	 * The run's one command-id counter: the ids of every routed command (a driver-thread mint) and of the outcome
+	 * line an emergency cancel mints at the drain ([RoutingRun.nextId] to here) number from one source, so no id
+	 * repeats inside the outcome channel (Issue #1728 review). The [AtomicLong] makes the cross-thread mints safe.
+	 */
+	fun nextId(): CommandId = CommandId(commandIds.incrementAndGet())
+
+	/**
 	 * Dispatcher thread, before the planner runs (Issue #1639 review): the cycle in progress observed tick
 	 * [observedTick] (O), the tick it later hands over with ([handOverCycle]).
 	 */

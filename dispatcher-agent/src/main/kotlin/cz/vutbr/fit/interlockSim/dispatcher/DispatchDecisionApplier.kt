@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.commandExecutorWithoutContext
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
@@ -700,6 +701,7 @@ class DispatchDecisionApplier(
 				// Issue #1484: posted straight to the emergency queue, with no routed parent decision.
 				run.stamps.record(commit)
 				commitObserver(commit)
+				reportEmergency(commit, run)
 				return@drainAt
 			}
 			val unexecuted = run.ledger.take(commit.command)
@@ -850,6 +852,25 @@ class DispatchDecisionApplier(
 			DispatcherMode.MANUAL -> !manualDrops(author, command::class.simpleName, command.isRestricting())
 			DispatcherMode.SEMI_AUTO -> true
 		}
+
+	/**
+	 * Publishes the one outcome line of an LLM emergency cancel at its drain (Issue #1728), headed by the call like
+	 * every other V2 parent: it posted straight to the emergency queue with no parent, so the line is issued its id
+	 * from the run's hand-off counter ([cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff.nextId]; the
+	 * routed ids number from the same source, so no id repeats in the channel) and stamped with the drain's cycle.
+	 * A cancel the mode gate dropped publishes none, as a dropped routed parent.
+	 */
+	private fun reportEmergency(
+		commit: CommandCommit,
+		run: RoutingRun
+	) {
+		val command = commit.command as? LowLevelCommand.EmergencyCancel ?: return
+		val author = command.author
+		if (author != ActionAuthor.LLM || commit.result is CommitResult.NotCarried) return
+		val correlation = correlationMap?.issue(author, run.nextId()) ?: return
+		val call = CommandOutcomeText.emergencyCancelCall(command)
+		publishOutcome(correlation) { emergencyOutcomeOf(call, commit.result, it.id, it.tickIndex) }
+	}
 
 	/** Publishes the one outcome line of a routed V2 [parent] that came to [result] (Issue #1588). */
 	private fun publishCommandOutcome(
