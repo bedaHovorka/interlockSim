@@ -10,7 +10,9 @@ freezes a row's age.
 
 - Model: `qwen2.5:7b-instruct` (R35). Example: `exampleGui shuntingLoopAI`.
 - Jar: `./gradlew :desktop-ui:shadowJar`, then
-  `java -ea -Dinterlocksim.dispatcher.runsRoot=build/qa-1619 -jar desktop-ui/build/libs/interlockSim.jar exampleGui shuntingLoopAI 600`.
+  `java -ea -Dinterlocksim.gui.startPaused=true -Dinterlocksim.dispatcher.runsRoot=build/qa-1619 -jar desktop-ui/build/libs/interlockSim.jar exampleGui shuntingLoopAI 600`.
+  `-Dinterlocksim.gui.startPaused=true` (Issue #1729) begins the run paused: the toolbar reads "Status: Paused" and
+  nothing is simulated until Resume (`Space`) or a step. Without it the run starts at once in AUTO.
 - Driver: xdotool, one screenshot per step.
 - Record: the commit (`git rev-parse HEAD`), the jar's sha256 (`sha256sum desktop-ui/build/libs/interlockSim.jar`)
   and the run JSON of each run.
@@ -20,9 +22,16 @@ freezes a row's age.
 1. Ollama answers and the model is pulled: `ollama ps` shows the model on the GPU (PROCESSOR is not CPU).
 2. GPU power cap: `nvidia-smi --query-gpu=enforced.power.limit --format=csv` reads at least 95 W.
 3. No other `interlockSim.jar` runs: `pgrep -f interlockSim.jar` prints nothing.
-4. The GUI window has the focus. No drop-down terminal (Guake or similar) may take it: close or hide it first.
-5. In the dispatcher dock, set the mode to `SEMI_AUTO` **before** Start.
-6. The row header reads "Pause to judge a row".
+4. The GUI window has the focus. No drop-down terminal (Guake or similar) may take it: close or hide it first
+   (check that none runs: `pgrep -fl guake` prints nothing).
+5. The screensaver is inactive: `mate-screensaver-command -q` prints "The screensaver is inactive" (it would take
+   the focus and the clicks of the driver; Issue #1729 F2).
+6. With the run started paused (the `-Dinterlocksim.gui.startPaused=true` flag above), set the mode to `SEMI_AUTO` in
+   the dispatcher dock while the toolbar reads "Paused", check that the combo box still reads `SEMI_AUTO`, then
+   Resume. Check that the mode set during the pause stays after the Resume. The Order 8 symptom (the first setting read
+   `AUTO` again after Resume) was not reproduced offline and is still open (Issue #1729 F1). Starting paused probably
+   avoids it, because the dock is bound before the operator can act. That is a hypothesis, not a proof: report what you see.
+7. The row header reads "Pause to judge a row".
 
 ## Steps and pass bar (each read from the run JSON)
 
@@ -33,6 +42,12 @@ freezes a row's age.
 | 3 | 50x preset | Approve with no pause | Expected: refused `STALE_SNAPSHOT`, author `OPERATOR` (`staleRefusalsByAuthor.OPERATOR` grows; one Warnings entry "SEMI_AUTO row stale, replanned"). Record what happened: the wall window is 0.04–0.08 s |
 | 4 | 50x preset | Pause (`Space`), approve, resume | It commits with author `OPERATOR` |
 | 5 | any | Reject a row | `operatorRejected` grows by exactly 1; no refusal count changes (`denialsByCode`, `staleRefusals`) |
+
+Known limits of this script (Issue #1729): the OPERATOR counts of the run JSON are totals for the run (F6, open: a
+per-step split needs a run-JSON change), so judge step 5 from the dashboard's counts before and after the click. At 1x
+a row goes stale after K = 2 control steps, which is about 2 s of wall time, so do step 2 with the speed slider at
+0.5x or less (F7). A Stop took about 10 s in the Order 8 check (F8, not measured again); wait for the toolbar to
+read "Stopped" before the next step.
 
 Also check in every step: no modal dialog opens, and a new row never takes the keyboard focus (the focused control
 before the row appears keeps it). Approve, Reject and Clear can be reached with `Tab` and pressed with `Space`.

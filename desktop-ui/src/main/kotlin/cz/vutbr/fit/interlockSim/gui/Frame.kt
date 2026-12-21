@@ -927,11 +927,14 @@ class Frame internal constructor(
 					PropertyChangeListener { evt ->
 						val paused = evt.newValue as? Boolean ?: return@PropertyChangeListener
 						statusBar.setPaused(paused)
+						// Issue #1729 F5: the run bar's Status label follows the pause, from any thread.
+						runOnEdt { controlPanel.showPaused(paused) }
 					}
 				pausedListener = listener
 				activeRunner.addPropertyChangeListener(SimulationRunner.PROP_IS_PAUSED, listener)
 				// Sync immediately with the current paused state.
 				statusBar.setPaused(activeRunner.isPaused)
+				controlPanel.showPaused(activeRunner.isPaused)
 			}
 		} catch (e: Exception) {
 			logger.error(e) { "Failed to start simulation" }

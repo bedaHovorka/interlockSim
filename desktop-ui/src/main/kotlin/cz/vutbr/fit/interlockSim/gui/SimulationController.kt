@@ -139,6 +139,13 @@ internal class SimulationController(
 	private var desiredSpeed: Double = SimulationRunner.DEFAULT_SPEED
 
 	/**
+	 * Whether the next [start] begins paused (Issue #1729 F1): the new runner is paused before its thread starts, so the
+	 * run holds at its first before-event hook until Resume or a step, and an operator can set SEMI_AUTO before the
+	 * first row. Consumed by that start: a Start again runs at once.
+	 */
+	var startPaused: Boolean = false
+
+	/**
 	 * Current effective speed: the live runner's speed when a simulation is running,
 	 * otherwise the stored [desiredSpeed] that will be applied on the next [start].
 	 */
@@ -179,6 +186,10 @@ internal class SimulationController(
 		val newRunner = SimulationRunner(context)
 		newRunner.joinBoundOverride = joinBoundOverride
 		newRunner.speedMultiplier = desiredSpeed
+		if (startPaused) {
+			newRunner.isPaused = true
+			startPaused = false
+		}
 		runner = newRunner
 		val mainProcess = (context as? DefaultSimulationContext)?.mainProcess
 		val controllable = mainProcess as? SpeedControllable
