@@ -488,8 +488,33 @@ sealed interface AppliedOutcome {
 		 * What a route release came to (Issue #1630, the `refused` flag of #1258): `null` for a call that released
 		 * no route (a `set_route`, a `renew_route`, an emergency cancel).
 		 */
-		val releaseEnd: ReleaseEnd? = null
+		val releaseEnd: ReleaseEnd? = null,
+		/**
+		 * What an emergency cancel came to at the drain (Issue #1728, ADR part 2 §2.6); `null` for any other call, and
+		 * for an emergency cancel the kernel refused outright, whose line is its refusal.
+		 */
+		val emergencyEnd: EmergencyEnd? = null,
+		/** The signal an emergency cancel of an entered route put to STOP ([EmergencyEnd.KEPT_ENTERED]). */
+		val stopSignal: String? = null
 	) : AppliedOutcome
+
+	/**
+	 * What an emergency `cancel_route` came to when the kernel did not refuse it outright (Issue #1728; ADR part 2
+	 * §2.6, rows E2 and E3): the signal is at STOP in every case.
+	 */
+	enum class EmergencyEnd {
+		/** The route was not entered and every block was freed. */
+		RELEASED,
+
+		/** The route was not entered; the blocks the train may still enter were kept. */
+		DEFERRED,
+
+		/** The route was not entered; the release half was refused (an untrimmable chain), the STOP stands. */
+		RELEASE_REFUSED,
+
+		/** The route was entered: the next signal ahead is at STOP and the release half was refused. */
+		KEPT_ENTERED
+	}
 
 	/**
 	 * What a V2 route release came to (Issue #1630): the three end words of its outcome line, `released`,

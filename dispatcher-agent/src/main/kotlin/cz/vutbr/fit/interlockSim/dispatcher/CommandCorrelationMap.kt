@@ -17,7 +17,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Monotonic, opaque identifier issued at queue-post time for every [HighLevelCommand]
- * that is registered here ([register]; a rule-based arm's [DirectDecisionHandOff] posts register them).
+ * that is registered here ([register]; a rule-based arm's [DirectDecisionHandOff] posts register them), and at the
+ * drain for the outcome line of an emergency cancel that posted with no parent ([issue]; the id arrives minted by
+ * the run's hand-off counter, [RoutingHandOff.nextId]; Issue #1728).
  *
  * The value is an ever-increasing [Long] per [CommandCorrelationMap] instance (one per
  * simulation context). Inline so it carries no heap allocation overhead on the
@@ -48,6 +50,9 @@ value class CommandId(
  * - [register] is called on the **driver thread** from [DirectDecisionHandOff.postAll].
  * - [correlate] is called on the **kDisco simulation thread** from
  *   [DispatchDecisionApplier.onControlStep] before applying each drained decision.
+ * - [issue] is called on the **kDisco simulation thread** at the routed drain's emergency commit
+ *   ([DispatchDecisionApplier.reportEmergency]); the id arrives minted by the run's hand-off counter
+ *   ([RoutingHandOff.nextId]), and no entry is registered for it.
  * - The cycle a registration is stamped with is read from [cycles], the context's correlation-cycle clock, which
  *   the **driver thread** advances ([CorrelationCycleCounter.advance], called by
  *   [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter]; Issue #1620).
@@ -132,6 +137,18 @@ class CommandCorrelationMap(
 			map[decision] = CommandAndTick(CommandId(idCounter.incrementAndGet()), tick, author, reason)
 		}
 	}
+
+	/**
+	 * Stamps the given [id] with the current cycle for a command that has no registered decision: an emergency
+	 * cancel posted straight to the emergency channel, whose outcome line the next cycle message shows (Issue
+	 * #1728). The id is minted by the run's hand-off counter ([RoutingHandOff.nextId]), never here: the map's own
+	 * counter stays the inline arm's [register] path, so one source numbers each family. The stamp is never
+	 * registered in the map and never looked up. Called on the simulation thread at the drain.
+	 */
+	fun issue(
+		author: ActionAuthor,
+		id: CommandId
+	): CommandAndTick = CommandAndTick(id, cycles.current(), author)
 
 	/**
 	 * Looks up [decision] by reference identity, evicts the entry, and returns the

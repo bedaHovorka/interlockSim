@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
+import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
@@ -79,6 +80,9 @@ class RoutingRun internal constructor(
 	 * of the compared railway outcome.
 	 */
 	fun undrainedCycles(): Long = routingThread.undrainedCycles().toLong()
+
+	/** The next [CommandId] of the run, from its hand-off's counter ([RoutingHandOff.nextId]). */
+	fun nextId(): CommandId = handOff.nextId()
 
 	/**
 	 * Marks the run closed and ends its hand-off's run (Issue #1585: a later post is refused, counted and logged);
