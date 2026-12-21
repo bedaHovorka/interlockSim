@@ -57,19 +57,30 @@ internal class EnvEmergencyWorld(
 
 	override fun emergencyStop(
 		signal: String,
-		train: String
+		train: String,
+		drainTick: Long
 	): Boolean {
 		val semaphore = signalsByName[signal] ?: return false
-		marks.markEmergencyStopped(semaphore)
+		marks.markEmergencyStopped(semaphore, drainTick)
 		semaphore.signal = Signal.STOP
 		val stopped = !semaphore.signal.isAllowing()
 		logger.warn { "Emergency STOP at signal $signal for train $train" }
 		return stopped
 	}
 
-	override fun liftEmergencyStop(startName: String): Boolean {
+	override fun liftEmergencyStop(
+		startName: String,
+		drainTick: Long
+	): Boolean {
 		val semaphore = signalsByName[startName] ?: return false
 		if (!marks.isEmergencyStopped(semaphore)) return false
+		if (marks.isEmergencyStopSetAt(semaphore, drainTick)) {
+			logger.info {
+				"The emergency STOP at signal $startName stays latched: it was set in drain $drainTick, so a route " +
+					"command of the same drain cannot lift it"
+			}
+			return false
+		}
 		marks.liftEmergencyStop(semaphore)
 		logger.info { "The emergency STOP at signal $startName is lifted: a dispatcher route is set from it" }
 		return true
@@ -77,7 +88,7 @@ internal class EnvEmergencyWorld(
 
 	override fun relatchEmergencyStop(startName: String) {
 		val semaphore = signalsByName[startName] ?: return
-		marks.markEmergencyStopped(semaphore)
+		marks.markEmergencyStopped(semaphore, HeldSignalMarks.UNSTAMPED)
 		semaphore.signal = Signal.STOP
 		logger.warn {
 			"The emergency STOP at signal $startName stays latched: the dispatcher route set from it was not granted"

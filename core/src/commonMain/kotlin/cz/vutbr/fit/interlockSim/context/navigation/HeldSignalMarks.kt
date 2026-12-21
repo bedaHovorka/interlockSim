@@ -40,9 +40,21 @@ interface HeldSignalMarks {
 
 	/**
 	 * Latches [semaphore] at STOP for the emergency channel (Issue #1484 row (b)): no proceed writer clears it until
-	 * [liftEmergencyStop] or [clearEmergencyStops].
+	 * [liftEmergencyStop] or [clearEmergencyStops]. [drainTick] stamps the latch with the drain of the act that set it
+	 * (Issue #1615): a regular command of that same drain cannot lift it ([isEmergencyStopSetAt]). Callers without an
+	 * act name the neutral [UNSTAMPED] explicitly — its one intended user is the relatch of
+	 * [cz.vutbr.fit.interlockSim.ports.EmergencyWorld.relatchEmergencyStop].
 	 */
-	fun markEmergencyStopped(semaphore: DynamicRailSemaphore)
+	fun markEmergencyStopped(
+		semaphore: DynamicRailSemaphore,
+		drainTick: Long
+	)
+
+	/** Whether the emergency latch of [semaphore] was set by an act of drain [drainTick] (Issue #1615). */
+	fun isEmergencyStopSetAt(
+		semaphore: DynamicRailSemaphore,
+		drainTick: Long
+	): Boolean
 
 	/** Lifts the emergency latch of [semaphore]: a dispatcher route set from it commits. */
 	fun liftEmergencyStop(semaphore: DynamicRailSemaphore)
@@ -57,6 +69,9 @@ interface HeldSignalMarks {
 	fun isProceedWithheld(semaphore: DynamicRailSemaphore): Boolean
 
 	companion object {
+		/** The stamp of a latch no drain owns: a regular command of any drain may lift it. */
+		const val UNSTAMPED: Long = Long.MIN_VALUE
+
 		/** No marks: marking does nothing and no signal reads as held, so nothing is gated. */
 		val NONE: HeldSignalMarks =
 			object : HeldSignalMarks {
@@ -68,7 +83,15 @@ interface HeldSignalMarks {
 
 				override fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean = false
 
-				override fun markEmergencyStopped(semaphore: DynamicRailSemaphore) = Unit
+				override fun markEmergencyStopped(
+					semaphore: DynamicRailSemaphore,
+					drainTick: Long
+				) = Unit
+
+				override fun isEmergencyStopSetAt(
+					semaphore: DynamicRailSemaphore,
+					drainTick: Long
+				): Boolean = false
 
 				override fun liftEmergencyStop(semaphore: DynamicRailSemaphore) = Unit
 

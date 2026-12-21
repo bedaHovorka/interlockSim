@@ -959,7 +959,15 @@ class DefaultPathReservationService(
 	override fun proceedSuppressedDuringHold(semaphore: DynamicRailSemaphore): Boolean =
 		signalLedger.proceedSuppressedDuringHold(semaphore)
 
-	override fun markEmergencyStopped(semaphore: DynamicRailSemaphore) = signalLedger.markEmergencyStopped(semaphore)
+	override fun markEmergencyStopped(
+		semaphore: DynamicRailSemaphore,
+		drainTick: Long
+	) = signalLedger.markEmergencyStopped(semaphore, drainTick)
+
+	override fun isEmergencyStopSetAt(
+		semaphore: DynamicRailSemaphore,
+		drainTick: Long
+	): Boolean = signalLedger.isEmergencyStopSetAt(semaphore, drainTick)
 
 	override fun liftEmergencyStop(semaphore: DynamicRailSemaphore) = signalLedger.liftEmergencyStop(semaphore)
 

@@ -108,16 +108,26 @@ internal class ClearedSignalLedger {
 	// A STOP the emergency channel set is restricting only if the system does not lift it by itself: route setting,
 	// a train's own re-reservation and the end of a hold all leave it at STOP. Only the commit of a dispatcher route
 	// set from the signal lifts it ([liftEmergencyStop]); the run end clears every latch ([clearEmergencyStops]).
-	private val emergencyStoppedSemaphores: MutableSet<DynamicRailSemaphore> = mutableSetOf()
+	// Each latch carries the drain tick of the act that set it; the same-drain lift rule: [HeldSignalMarks], Issue #1615.
+	private val emergencyStoppedSemaphores: MutableMap<DynamicRailSemaphore, Long> = mutableMapOf()
 
-	/** Latches [semaphore] at STOP for the emergency channel. */
-	fun markEmergencyStopped(semaphore: DynamicRailSemaphore) {
-		emergencyStoppedSemaphores += semaphore
+	/** Latches [semaphore] at STOP for the emergency channel, stamped with the drain [drainTick] that set it. */
+	fun markEmergencyStopped(
+		semaphore: DynamicRailSemaphore,
+		drainTick: Long
+	) {
+		emergencyStoppedSemaphores[semaphore] = drainTick
 	}
+
+	/** Whether the latch of [semaphore] was set by an act of drain [drainTick]. */
+	fun isEmergencyStopSetAt(
+		semaphore: DynamicRailSemaphore,
+		drainTick: Long
+	): Boolean = emergencyStoppedSemaphores[semaphore] == drainTick
 
 	/** Lifts the emergency latch of [semaphore]; nothing when it is not latched. */
 	fun liftEmergencyStop(semaphore: DynamicRailSemaphore) {
-		emergencyStoppedSemaphores -= semaphore
+		emergencyStoppedSemaphores.remove(semaphore)
 	}
 
 	/** Lifts every emergency latch: the run is over. */
