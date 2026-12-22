@@ -35,9 +35,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *
  * @property toolNames [DispatcherRunSnapshot.toolNames] (Issue #1588): part of the key since Issue #1636, so runs
  *   with different tool surfaces never pool; `null` for a run without an LLM tool surface.
- * @property trafficSeed The run's traffic seed where the run JSON records one (Issue #1636):
- *   [DispatcherRunSnapshot.recordedTrafficSeed]. Part of the key, so runs of different traffic seeds never pool, and
- *   shown after the example.
+ * @property trafficSeed The run's recorded traffic seed ([DispatcherRunSnapshot.recordedTrafficSeed]; Issue #1636).
+ *   Part of the key, so runs of different traffic seeds never pool, and shown after the example.
  * @property toolMode The run's recorded tool mode (`modelProfile.toolMode`), `null` for the inlined default; part of the key,
  *   so a grid's tool-mode axis (Issue #1631) gives a row per mode, and named in the Profile cell when it is not the default.
  * @property pooledSeedSets For a pooled line of a grid that pools over seeds (Issue #1636): the number of distinct

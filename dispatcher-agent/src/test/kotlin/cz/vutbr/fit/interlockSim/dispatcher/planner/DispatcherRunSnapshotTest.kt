@@ -567,7 +567,7 @@ class DispatcherRunSnapshotTest {
 				capturedFatalSimExceptionCount capturedFatalSimExceptionFirstMessage queueDepthHighDistribution
 				queueDepthLowDistribution queueOldestAgeMax cyclesFailedAfterEmissionByCause
 			""".trim().split(Regex("\\s+"))
-		val snapshot = snapshotWith().copy(trafficSeed = null, commandStream = streamWithSeed(0L))
+		val snapshot = snapshotWith()
 
 		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshot)
 
