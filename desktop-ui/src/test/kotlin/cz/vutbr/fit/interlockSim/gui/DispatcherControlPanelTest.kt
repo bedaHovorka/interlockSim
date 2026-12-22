@@ -152,6 +152,24 @@ class DispatcherControlPanelTest {
 	}
 
 	@Test
+	fun `a mode chosen in the dock reads back after a re-sync (Issue 1729 F1 symptom not reproduced)`() {
+		SwingUtilities.invokeAndWait {
+			panel.modeState = modeState
+			panel.onModeChanged = { mode -> modeState.setOverride(mode) }
+
+			findComboBox().selectedItem = DispatcherMode.SEMI_AUTO
+			assertThat(modeState.getEffectiveMode()).isEqualTo(DispatcherMode.SEMI_AUTO)
+
+			// Pins the re-sync path only. It does not run Pause, Resume or a real run, so it does not reproduce the Order 8
+			// symptom (the first setting read AUTO after Resume). That symptom is still open.
+			panel.modeState = modeState
+
+			assertThat(findComboBox().selectedItem).isEqualTo(DispatcherMode.SEMI_AUTO)
+			assertThat(modeState.getEffectiveMode()).isEqualTo(DispatcherMode.SEMI_AUTO)
+		}
+	}
+
+	@Test
 	fun `re-assigning modeState after an external override syncs combo box without triggering callback`() {
 		val capturedModes = mutableListOf<DispatcherMode>()
 
