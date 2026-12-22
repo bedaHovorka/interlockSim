@@ -42,7 +42,7 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * schema-39 recording is refused the same way.
  * Schema 53 (Issue #1616, provisional) added the R40 count and nothing else, so a schema-52 recording is NOT refused:
  * the replay comparison takes its missing count as not recorded (`ReplayComparator`). Schema 54 (Issue #1714) added
- * only run-JSON counters the replay does not compare, so a schema-53 (or 52) recording is not refused either.
+ * only run-JSON counters the replay does not compare, so a schema-53 (or 52) recording is not refused either. Schema 55 (Issue #1729) added only the operator row counts, so a schema-54 recording is accepted too.
  * [RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION] is the oldest schema accepted; every older schema is
  * refused, and a later bump that changes what a recording means moves that constant up to the running schema.
  *

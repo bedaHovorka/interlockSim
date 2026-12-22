@@ -125,6 +125,22 @@ interface DispatcherRunRecorder {
 	}
 
 	/**
+	 * Counts one SEMI_AUTO row a drain took (Issue #1729, F6): [DispatcherRunSnapshot.operatorApproved] when [approved],
+	 * else [DispatcherRunSnapshot.operatorExpired]. Simulation thread; a no-op by default.
+	 */
+	fun onOperatorRowTaken(approved: Boolean) {
+		// No count by default: a recorder without the fields keeps them null.
+	}
+
+	/**
+	 * Counts one taken row refused `STALE_SNAPSHOT` (Issue #1729, F6): [DispatcherRunSnapshot.operatorApprovedStale]
+	 * when [approved], else [DispatcherRunSnapshot.operatorExpiredStale]. Simulation thread; a no-op by default.
+	 */
+	fun onOperatorRowStale(approved: Boolean) {
+		// No count by default.
+	}
+
+	/**
 	 * Records the run's command stream (Issue #1482): [recording] of the routing thread's drained commands and the
 	 * [undrainedCycles] the run ended with. The snapshot then carries it with its D − N and D − O distributions and
 	 * cycle counters, which count the cycles with a decision refused at translation, [refusedAtTranslation], too
