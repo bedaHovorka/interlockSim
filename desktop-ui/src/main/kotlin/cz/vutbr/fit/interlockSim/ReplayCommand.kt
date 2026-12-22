@@ -165,8 +165,9 @@ internal class ReplayCommand(
 	/**
 	 * The recording of the run JSON at [runJson], or the refusal of an unreadable file, of one with no command
 	 * stream or no example, and of a stream whose stored values do not convert (Issue #1482, fix round 1, Copilot
-	 * thread Asm31): an unknown command token, author or event kind, a truncated or overlong token list, a number
-	 * that does not parse. Each is refused input, exit code 2, never an uncaught exception.
+	 * thread Asm31): see [CommandStreamRecord.toRecording] for what that covers - ticks a live run cannot stamp
+	 * included (D < 1, or P outside {D-1, D}; Issue #1788). Each is refused input, exit code 2, never an uncaught
+	 * exception.
 	 */
 	private fun read(runJson: Path): Read {
 		val snapshot =

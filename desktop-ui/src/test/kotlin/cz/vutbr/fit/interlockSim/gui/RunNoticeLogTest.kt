@@ -65,7 +65,10 @@ class RunNoticeLogTest {
 			HighLevelCommand.CancelRoute("R$seq", emergency = true)
 		)
 
-	/** A system hold: never a breach. */
+	/**
+	 * A system hold: never a breach. O=N=9 with P=19 is not what a live run can stamp (a live system hold stamps
+	 * O=N=P under the drain lock), but the observed tick is kept, so the case still pins the system-cycle exclusion.
+	 */
 	private val systemHold: RecordedCommand =
 		RecordedCommand.of(
 			99L,

@@ -20,7 +20,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import kotlin.test.Test
 
 /**
- * [RecordedCommand] takes only ticks a live run can stamp (D >= 1; P in {D-1 and D}), and
+ * [RecordedCommand] takes only ticks a live run can stamp (D >= 1; P in {D-1, D}), and
  * [CommandStreamRecording.commandsOutsideDrainWindow] names the records a replay cannot feed (Issue #1788).
  */
 class RecordedDrainWindowTest {
