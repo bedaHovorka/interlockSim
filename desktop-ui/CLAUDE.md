@@ -54,6 +54,9 @@ stalled replay exits 3 like every stalled run - also once the cancelled kernel n
 the guard's exit action (`PROCESS_EXIT`, which only `main` installs) ends the process. Example:
 `java -jar desktop-ui/build/libs/interlockSim.jar replay build/reports/dispatcher-runs/llm_tool_calling/<file>.json`.
 
+`-Dinterlocksim.gui.startPaused=true` starts the run of `exampleGui` and `simgui` (every `showContextInGui` launch)
+paused, so the operator can set `SEMI_AUTO` before the first row (Issue #1729 F1).
+
 **Run JSON of an `example` run (Issue #1327):** with
 `-Dinterlocksim.dispatcher.runsRoot=<dir>` (`DispatcherRunConfig.PROP_RUNS_ROOT`) an
 `example` run writes its run JSON to `<dir>/<arm>/`, whatever its wiring, for example

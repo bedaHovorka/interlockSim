@@ -23,7 +23,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.isSuspendedInPause
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import cz.vutbr.fit.interlockSim.testutil.waitUntil
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -114,23 +116,4 @@ class PacedGuiRunTest : KoinTestBase() {
 			assertThat(figures.pacingRateDistribution.keys.all { it.toDouble() <= USER_SPEED }).isTrue()
 		}
 	}
-
-	/**
-	 * Whether [thread] is suspended in the runner's pause wait: an untimed wait ([Thread.State.WAITING]) in the pause
-	 * check before an event ([SimulationRunner.awaitIfPaused]). A throttle's timed wait is
-	 * [Thread.State.TIMED_WAITING].
-	 */
-	private fun isSuspendedInPause(thread: Thread): Boolean =
-		thread.state == Thread.State.WAITING &&
-			thread.stackTrace.any { it.className == SimulationRunner::class.java.name && it.methodName == PAUSE_WAIT }
-
-	/** Polls [condition] until it holds; the class `@Timeout` is the deadlock guard. */
-	private fun waitUntil(condition: () -> Boolean) {
-		while (!condition()) Thread.sleep(POLL_MS)
-	}
 }
-
-private const val POLL_MS = 10L
-
-/** The [SimulationRunner] method that holds a pause. */
-private const val PAUSE_WAIT = "awaitIfPaused"

@@ -923,15 +923,32 @@ class Frame internal constructor(
 				simulationController.runner?.removePropertyChangeListener(SimulationRunner.PROP_IS_PAUSED, old)
 			}
 			if (activeRunner != null) {
-				val listener =
-					PropertyChangeListener { evt ->
-						val paused = evt.newValue as? Boolean ?: return@PropertyChangeListener
-						statusBar.setPaused(paused)
+				var listener: PropertyChangeListener? = null
+				listener =
+					PropertyChangeListener {
+						// Issue #1729 F5: the run bar's Status label and the status bar follow the pause, from any
+						// thread. The runner's CURRENT state is read inside the callback, once, and a callback of a
+						// detached listener applies nothing: stop detaches [pausedListener] and a newer start
+						// attaches a new one, so a queued event of a stopped or replaced run is dropped instead of
+						// overwriting an already-applied transition (an off-EDT pause can queue while an EDT resume
+						// applies).
+						if (pausedListener === listener) {
+							val attached = listener
+							runOnEdt {
+								if (pausedListener === attached) {
+									val paused = activeRunner.isPaused
+									statusBar.setPaused(paused)
+									controlPanel.showPaused(paused)
+								}
+							}
+						}
 					}
 				pausedListener = listener
 				activeRunner.addPropertyChangeListener(SimulationRunner.PROP_IS_PAUSED, listener)
-				// Sync immediately with the current paused state.
-				statusBar.setPaused(activeRunner.isPaused)
+				// Sync immediately with the current paused state, from one read.
+				val startedPaused = activeRunner.isPaused
+				statusBar.setPaused(startedPaused)
+				controlPanel.showPaused(startedPaused)
 			}
 		} catch (e: Exception) {
 			logger.error(e) { "Failed to start simulation" }

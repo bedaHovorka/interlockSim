@@ -870,6 +870,8 @@ class Main {
 			// File->Save uses that state to enter editing-only save flow.
 			sourceFile?.let { frame.title = it.name }
 			frame.isVisible = true
+			// Issue #1729 F1: -Dinterlocksim.gui.startPaused=true begins the run paused, to set SEMI_AUTO before row 1.
+			frame.simulationController.startPaused = java.lang.Boolean.getBoolean(PROP_GUI_START_PAUSED)
 			frame.startSimulation(runName, recipe)
 		}
 	}
@@ -879,6 +881,9 @@ class Main {
 // PROGRAM_NAME, PROGRAM_VERSION, and PROGRAM_FULL_NAME are now defined in AppMetadata.kt
 
 private const val MSG_CONTEXT_CREATION_FAILED = "Context creation failed"
+
+/** The JVM property that makes `exampleGui` and `simgui` begin the run paused (Issue #1729 F1). */
+internal const val PROP_GUI_START_PAUSED: String = "interlocksim.gui.startPaused"
 
 /**
  * Main class the sweep driver launches each child run with (Issue #847).
