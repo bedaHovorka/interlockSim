@@ -87,6 +87,14 @@ internal data class ParameterSweepCellKey(
 		/** The tool mode a Profile cell does not name (the default of every shipped profile). */
 		private const val INLINED_TOOL_MODE = "INLINED_TOOL_CALLS"
 
+		/**
+		 * The traffic seed [snapshot] ran with: the run-JSON key of #1641, or - for a file before schema 37 - the
+		 * replay header's seed (a dispatcher run recorded it there before the key existed; a rule-based arm records
+		 * neither).
+		 */
+		fun recordedTrafficSeed(snapshot: DispatcherRunSnapshot): Long? =
+			snapshot.trafficSeed ?: snapshot.commandStream?.header?.seed
+
 		/** The key of the cell [snapshot] belongs to; a blank example counts as none, so it reads as [UNNAMED]. */
 		fun of(snapshot: DispatcherRunSnapshot): ParameterSweepCellKey =
 			ParameterSweepCellKey(
@@ -95,7 +103,7 @@ internal data class ParameterSweepCellKey(
 				snapshot.modelProfile?.profileId,
 				snapshot.modelProfile?.profileOverrides.orEmpty(),
 				snapshot.toolNames,
-				snapshot.trafficSeed ?: snapshot.commandStream?.header?.seed,
+				recordedTrafficSeed(snapshot),
 				// The inlined default and an unrecorded mode are one mode, as the Profile cell shows them (an aborted run records it).
 				toolMode = snapshot.modelProfile?.toolMode?.takeUnless { it == INLINED_TOOL_MODE }
 			)

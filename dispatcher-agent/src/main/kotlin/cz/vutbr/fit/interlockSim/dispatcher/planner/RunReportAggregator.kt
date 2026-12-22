@@ -96,6 +96,13 @@ class RunReportAggregator(
 	private val store: RunSnapshotStore
 ) {
 	companion object {
+		/** The gate cell of an arm or cell of a single run: the gate judges at least 10 runs, so one run has no verdict. */
+		const val GATE_SINGLE_RUN: String = "n/a (1 run)"
+
+		/** The exits of [outcome] by the timetabled InOut: wrong exits subtract, they never veto. Unmeasured when absent. */
+		internal fun ownInOutExits(outcome: RailwayOutcome): Long? =
+			outcome.trainsExited?.let { it - (outcome.wrongExits ?: 0L) }
+
 		/** The heading of the R40 section (Issue #1616), [appendConflictOverlaps]. */
 		const val CONFLICT_OVERLAPS_HEADING: String = "## Conflict Overlaps (R40)"
 
@@ -203,6 +210,7 @@ class RunReportAggregator(
 			listOf(
 				"Arm",
 				"RunId",
+				"Traffic seed",
 				"Ticks",
 				"LLM_ACTIONS",
 				"LLM_NO_OP",
@@ -215,6 +223,7 @@ class RunReportAggregator(
 				"End cause",
 				"C7 clean",
 				"Fallback tick",
+				"Failed run terms",
 				"logged FATAL sim exceptions"
 			)
 
@@ -456,12 +465,10 @@ class RunReportAggregator(
 	 *   measured", never "zero", the same rule [RailwayProgress] follows. That counter is absent for
 	 *   any example whose main process is not a `ShuntingLoop`.
 	 */
-	fun runPassed(snapshot: DispatcherRunSnapshot): Boolean =
-		snapshot.completedNaturally &&
-			!snapshot.terminalFallbackEngaged &&
-			cleanTermPassed(snapshot) &&
-			actionableRateAcceptable(snapshot) &&
-			railwayOutcomeAcceptable(snapshot)
+	fun runPassed(snapshot: DispatcherRunSnapshot): Boolean = failedRunTerms(snapshot).isEmpty()
+
+	/** The terms of [runPassed] that [snapshot] fails, by their report names ([RunPassTerms]); empty when it passes. */
+	fun failedRunTerms(snapshot: DispatcherRunSnapshot): List<String> = RunPassTerms.failed(snapshot, ::cleanTermPassed)
 
 	/**
 	 * The clean term of [runPassed] and of the arm gate (Issue #1619): [CleanRunRule] for a run whose recorded
@@ -480,33 +487,13 @@ class RunReportAggregator(
 		(snapshot.commandSource?.kind in CleanRunRule.SCOPE && !snapshot.completedNaturally) ||
 			cleanTermPassed(snapshot)
 
-	/** See [runPassed] for why the rule-based arm and the no-dispatcher arm are exempt. */
-	private fun actionableRateAcceptable(snapshot: DispatcherRunSnapshot): Boolean =
-		snapshot.arm == DispatcherArm.RULE_BASED ||
-			!snapshot.arm.hasDispatcher ||
-			snapshot.actionableTickRate >= MIN_ACTIONABLE_RATE
-
-	/**
-	 * The exit term: see [runPassed] for why an example without a bar and an absent exit count
-	 * cannot fail a run, and why wrong exits are subtracted.
-	 */
-	private fun railwayOutcomeAcceptable(snapshot: DispatcherRunSnapshot): Boolean {
-		val bar = ExitPassBars.barFor(snapshot.example) ?: return true
-		val exited = snapshot.railwayOutcome.trainsExited ?: return true
-		return exited - (snapshot.railwayOutcome.wrongExits ?: 0L) >= bar
-	}
-
-	/** Exits by the timetabled InOut: `null` when the exit count was not measured. */
-	private fun ownInOutExits(outcome: RailwayOutcome): Long? =
-		outcome.trainsExited?.let { it - (outcome.wrongExits ?: 0L) }
-
 	/**
 	 * Exits by the timetabled InOut, summed over the runs that measured an exit count: `null` when none
 	 * did. Per run, not over the composite outcome -- a run whose exits were absent must contribute
 	 * neither exits nor a subtraction to the measured runs' total (Issue #1315 thread of 2026-11-23).
 	 */
 	private fun ownInOutExits(snapshots: List<DispatcherRunSnapshot>): Long? =
-		snapshots.mapNotNull { ownInOutExits(it.railwayOutcome) }.reduceOrNull(Long::plus)
+		snapshots.mapNotNull { RunReportAggregator.ownInOutExits(it.railwayOutcome) }.reduceOrNull(Long::plus)
 
 	// ── Table renderers ───────────────────────────────────────────────────────
 
@@ -574,6 +561,7 @@ class RunReportAggregator(
 				sb.appendLine(
 					"| ${snap.arm} " +
 						"| ${snap.runId} " +
+						"| ${fmtNullableLong(ParameterSweepCellKey.recordedTrafficSeed(snap))} " +
 						"| ${snap.totalTicks} " +
 						"| ${byOutcome[TickOutcome.LLM_ACTIONS.name] ?: 0L} " +
 						"| ${byOutcome[TickOutcome.LLM_NO_OP.name] ?: 0L} " +
@@ -586,6 +574,7 @@ class RunReportAggregator(
 						"| ${snap.endCause ?: "in-progress"} " +
 						"| ${boolSymbol(snap.c7Clean)} " +
 						"| ${snap.terminalFallbackTickIndex ?: "-"} " +
+						"| ${failedTermsText(snap)} " +
 						"| ${fmtNullableLong(snap.loggedFatalSimExceptionCount)} |"
 				)
 			}
@@ -1147,6 +1136,14 @@ class RunReportAggregator(
 				"the arm's pooled row in Arm Comparison, which still pools the examples, shows enough runs."
 		)
 		sb.appendLine(
+			"- **Gate of one run (issue #1726)** — a row or arm of a single run shows " +
+				"`${GATE_SINGLE_RUN}`: the gate judges at least $MIN_RUN_COUNT runs, so one run has no " +
+				"verdict of its own here. Per-Run Detail names the traffic seed of every run and, for a run that does " +
+				"not pass, the terms of the run pass rule it failed: `${RunPassTerms.TERM_COMPLETED_NATURALLY}`, " +
+				"`${RunPassTerms.TERM_TERMINAL_FALLBACK}`, `${RunPassTerms.TERM_CLEAN}`, " +
+				"`${RunPassTerms.TERM_ACTIONABLE_RATE}`, `${RunPassTerms.TERM_EXIT}`."
+		)
+		sb.appendLine(
 			"- **NO_DISPATCHER arm (issue #676)** — runs with no dispatcher at all (for example " +
 				"`multiTrainLoop`), persisted because a sweep configured a store for them. Their railway " +
 				"figures are shown; the gate is `n/a`, because they measure no dispatcher."
@@ -1350,9 +1347,20 @@ class RunReportAggregator(
 
 	private fun gateSymbol(passed: Boolean): String = if (passed) "✅ PASS" else "❌ FAIL"
 
-	/** The gate cell: `n/a` for an arm without a dispatcher, which the gate does not judge (Issue #676). */
+	/**
+	 * The gate cell: `n/a` for an arm without a dispatcher, which the gate does not judge (Issue #676), and for a
+	 * cell of one run, which the gate (at least [MIN_RUN_COUNT] runs) cannot judge either (Issue #1726).
+	 */
 	private fun gateText(r: ArmReport): String =
-		if (r.arm.hasDispatcher) gateSymbol(r.gatePassed) else "n/a (no dispatcher)"
+		when {
+			!r.arm.hasDispatcher -> "n/a (no dispatcher)"
+			r.runCount == 1 -> GATE_SINGLE_RUN
+			else -> gateSymbol(r.gatePassed)
+		}
+
+	/** The failed terms of [snap]'s [runPassed], comma separated; `-` for a run that passes (Issue #1726). */
+	private fun failedTermsText(snap: DispatcherRunSnapshot): String =
+		failedRunTerms(snap).joinToString(", ").ifEmpty { "-" }
 
 	/**
 	 * The gate cell plus, when some of [r]'s runs have no measured exit bar, [EXIT_BAR_NOT_MEASURED]
