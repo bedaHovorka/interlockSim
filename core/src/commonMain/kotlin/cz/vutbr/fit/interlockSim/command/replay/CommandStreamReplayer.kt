@@ -161,10 +161,20 @@ class CommandStreamReplayer(
 	}
 
 	/**
-	 * Puts the commands of the emergency channel the recording drained at [tick] back on [queue] (Issue #1484; ADR part
-	 * 1 §6): at their D with no snapshot, renamed, in seq order, each with its cycle (`null` for a command of
-	 * `EMERGENCY_SYSTEM`) and its recorded post tick P, so that the replayed stream equals the recorded one. Call it at
-	 * the same drain as [dueAt], after the routed batches are posted.
+	 * The commands of the emergency channel the recording drained at [tick] (Issue #1484; ADR part 1 §6): in seq
+	 * order, renamed, each with its cycle (`null` for a command of `EMERGENCY_SYSTEM`). Kept as the #1484 accessor's
+	 * public shape (the #1735 review round). This shape carries no post tick P: reposting from it re-stamps P, and the
+	 * stream no longer equals the recording - [repostEmergency] is the accessor a repost goes through, and it feeds
+	 * each record its recorded P too.
+	 */
+	fun emergencyDueAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> =
+		emergencyPostsAt(tick).map { it.command to it.cycle }
+
+	/**
+	 * Puts the commands of the emergency channel the recording drained at [tick] back on [queue] ([emergencyDueAt];
+	 * Issue #1484; ADR part 1 §6): at their D with no snapshot, renamed, in seq order, each with its cycle (`null` for
+	 * a command of `EMERGENCY_SYSTEM`) and its recorded post tick P, so that the replayed stream equals the recorded
+	 * one. Call it at the same drain as [dueAt], after the routed batches are posted.
 	 */
 	fun repostEmergency(
 		tick: Long,
@@ -202,7 +212,7 @@ class CommandStreamReplayer(
 		if (failure != null) return emptyList()
 		return byDrain[tick]
 			.orEmpty()
-			.filter { it.emergencyPostedTick != null }
+			.filter { it.isEmergency }
 			.sortedBy { it.seq }
 			.map { recorded ->
 				val cycle =

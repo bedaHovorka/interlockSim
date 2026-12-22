@@ -48,6 +48,14 @@ class RoutedReplayFeeder(
 	replayTrainName: (Int) -> String?,
 	private val emergencyQueue: () -> EmergencyCommandQueue? = { null }
 ) {
+	/** Kept for the call-site shapes of Issue #1482 (the #1735 review round); the default already means no queue. */
+	constructor(
+		recording: CommandStreamRecording,
+		pipeline: RoutedPipeline,
+		routeTable: RouteTable,
+		replayTrainName: (Int) -> String?
+	) : this(recording, pipeline, routeTable, replayTrainName, { null })
+
 	private val replayer = CommandStreamReplayer(recording, routeTable, replayTrainName)
 	private var commandIds = 0L
 	private var noRoutedForm: ReplayFailure? = null

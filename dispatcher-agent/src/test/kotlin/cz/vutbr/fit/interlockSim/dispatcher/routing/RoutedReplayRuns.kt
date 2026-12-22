@@ -219,7 +219,7 @@ class RoutedReplayRuns(
 		applier: DispatchDecisionApplier,
 		signal: DefaultSnapshotSignal,
 		queueGauge: DispatcherQueueGauge?,
-		afterDrain: () -> Unit = {}
+		afterDrain: () -> Unit
 	) {
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =

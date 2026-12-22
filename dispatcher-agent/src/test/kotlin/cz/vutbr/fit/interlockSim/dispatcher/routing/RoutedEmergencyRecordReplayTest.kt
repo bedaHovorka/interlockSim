@@ -14,6 +14,7 @@ import assertk.assertions.contains
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotEqualTo
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
@@ -21,6 +22,7 @@ import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
+import cz.vutbr.fit.interlockSim.command.replay.ReplayComparator
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -37,16 +39,22 @@ import org.junit.jupiter.api.Test
 class RoutedEmergencyRecordReplayTest : DispatcherKoinTestBase() {
 	private val runs = RoutedReplayRuns()
 
-	/** Posts [count] emergency cancels of the first live route, once, right after a drain (so D = P + 1). */
-	private fun emergencyHook(count: Int): (ShuntingLoop, EmergencyCommandQueue) -> Unit {
+	/**
+	 * Posts one emergency cancel of each of the first [routes] live routes at one drain, once, right after it (so
+	 * D = P + 1), the way the V2 tool posts it (to the emergency queue, at the published tick P). Distinct commands
+	 * of one tick come from distinct live routes: the live tool always posts parentSeq 0 (Issue #1735).
+	 */
+	private fun emergencyHook(routes: Int = 1): (ShuntingLoop, EmergencyCommandQueue) -> Unit {
 		var posted = false
 		return { loop, queue ->
 			val snapshot = loop.latestDispatchLoopSnapshot()
-			val route = snapshot.snapshot.routes.firstOrNull()
-			if (!posted && route != null) {
+			val live = snapshot.snapshot.routes
+			if (!posted && live.size >= routes) {
 				posted = true
 				val cycle = EmergencyCycle(cycleId = EMERGENCY_CYCLE_ID, observedTick = snapshot.tick, snapshotTick = snapshot.tick)
-				repeat(count) { queue.post(LowLevelCommand.EmergencyCancel(route.routeId, ActionAuthor.LLM, 0L), cycle) }
+				live.take(routes).forEach { route ->
+					queue.post(LowLevelCommand.EmergencyCancel(route.routeId, ActionAuthor.LLM, 0L), cycle)
+				}
 			}
 		}
 	}
@@ -63,7 +71,7 @@ class RoutedEmergencyRecordReplayTest : DispatcherKoinTestBase() {
 		}
 
 	private fun emergencyOf(recording: CommandStreamRecording): List<RecordedCommand> =
-		recording.commands.filter { it.emergencyPostedTick != null }
+		recording.commands.filter { it.isEmergency }
 
 	@Test
 	fun `a recorded emergency cancel replays to the recorded stream with its post tick and the same railway outcome`() {
@@ -88,7 +96,12 @@ class RoutedEmergencyRecordReplayTest : DispatcherKoinTestBase() {
 		val verdict = runs.replay(withoutEmergency)
 
 		assertThat(emergencyOf(recording), name = "recorded emergency commands").hasSize(1)
-		assertThat(verdict is ReplayVerdict.Equal, name = "the emergency cancel changes the railway").isEqualTo(false)
+		assertThat(verdict, name = "the emergency cancel changes the railway").isInstanceOf(ReplayVerdict.Different::class)
+		// The comparison loses the omitted command's author counter on its own, so a verdict carried only by that
+		// bookkeeping proves no railway difference; the physical sections must carry it.
+		val difference = (verdict as? ReplayVerdict.Different)?.difference
+		assertThat(difference?.section, name = "physical difference, not only the author counter")
+			.isNotEqualTo(ReplayComparator.AUTHORS)
 	}
 
 	@Test
@@ -100,7 +113,9 @@ class RoutedEmergencyRecordReplayTest : DispatcherKoinTestBase() {
 
 		assertThat(emergency, name = "recorded emergency commands").hasSize(2)
 		assertThat(emergency.map { it.emergencyPostedTick }.distinct(), name = "one post tick").hasSize(1)
-		assertThat(emergency.map { it.seq } == emergency.map { it.seq }.sorted(), name = "recorded in seq order").isTrue()
+		// Distinct routeIds make the two posts tell apart, so the stream comparison really detects reordered delivery.
+		assertThat(emergency.map { it.command }.distinct(), name = "the two commands differ")
+			.hasSize(2)
 		assertThat(verdict, name = verdict.message).isInstanceOf(ReplayVerdict.Equal::class)
 		assertThat(checkNotNull(replayed).stream(emergencyOf(replayed)), name = "replayed emergency commands")
 			.isEqualTo(recording.stream(emergency))

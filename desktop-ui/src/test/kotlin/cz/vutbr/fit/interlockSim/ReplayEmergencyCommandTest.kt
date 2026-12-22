@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
+import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
@@ -140,7 +141,7 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 	fun `the last control step of the run still takes an emergency command and the next one does not`(
 		@TempDir dir: Path
 	) {
-		val lastTick = (END_TIME / CONTROL_STEP).toLong() + 1L
+		val lastTick = (END_TIME / ReplayHeader.CONTROL_STEP_SIM_SECONDS).toLong() + 1L
 
 		val accepted = command().run(runJson(dir.resolve("last"), recordingWith(emergencyRecord(drainTick = lastTick))))
 		val refused = command().run(runJson(dir.resolve("late"), recordingWith(emergencyRecord(drainTick = lastTick + 1L))))
@@ -161,11 +162,20 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 		assertThat(result.verdict).isEqualTo(null)
 	}
 
+	@Test
+	fun `a recording whose emergency command was drained before the first control step is refused too`(
+		@TempDir dir: Path
+	) {
+		val result = command().run(runJson(dir, recordingWith(emergencyRecord(drainTick = 0L))))
+
+		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message).startsWith("Replay refused: the recorded emergency command 0")
+		assertThat(result.message).contains("before the first control step")
+		assertThat(result.verdict).isEqualTo(null)
+	}
+
 	private companion object {
 		const val END_TIME = 60.0
-
-		/** The control step of the loop, in simulated seconds. */
-		const val CONTROL_STEP = 2.0
 
 		/** Far past the last control step of a 60 s run at the 2 s control step. */
 		const val LATE_TICK = 500L
