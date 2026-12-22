@@ -150,9 +150,9 @@ internal sealed interface Outcome {
 	) : Outcome
 
 	/**
-	 * A restricting command for the emergency channel, outside the routing batch. Kept for #1484: until the
-	 * emergency channel exists, nothing produces it — the translation of `cancel_route` with `emergency`
-	 * refuses `DROPPED_INVALID` instead ([RouteIdTranslation]).
+	 * A restricting command for the emergency channel, outside the routing batch: the translation of
+	 * `cancel_route` with `emergency` ([RouteIdTranslation]). The routed arm never translates one (the V2 tool posts
+	 * it to the emergency queue directly, Issue #1735); the inline pipeline posts it.
 	 */
 	data class Emergency(
 		val command: LowLevelCommand.Restricting

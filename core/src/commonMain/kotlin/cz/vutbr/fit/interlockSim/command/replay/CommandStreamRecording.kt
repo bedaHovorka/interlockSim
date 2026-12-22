@@ -63,6 +63,9 @@ data class RecordedCommand(
 	/** D − O, in control steps. */
 	val drainLagFromObservation: Long get() = drainTick - observedTick
 
+	/** The record went through the emergency channel: posted by `EMERGENCY_SYSTEM`, or replayed from the queue. */
+	val isEmergency: Boolean get() = emergencyPostedTick != null
+
 	/** The train [command] names, or `null` for one that names a route or a switch (Issue #1622). */
 	val trainName: String? get() = command.trainName()
 

@@ -125,6 +125,13 @@ class RoutingThread(
 		/** The name of the routing thread, which a test waits on to see it end. */
 		const val THREAD_NAME = "dispatcher-routing"
 
+		/**
+		 * The denial text of an emergency command that reaches the routing thread (Issue #1735): by design none does,
+		 * as the dispatcher's tool posts it to the emergency queue directly (command-model ADR part 1, the emergency path).
+		 */
+		const val EMERGENCY_NEVER_ROUTED =
+			"An emergency command goes to the emergency queue directly and is never routed; it was not carried out"
+
 		/** How long [close] waits for the thread to end after interrupting it. */
 		const val CLOSE_WAIT_MILLIS: Long = 5_000L
 	}
@@ -340,8 +347,11 @@ class RoutingThread(
 
 	/**
 	 * The low-level commands of [entry], each registered with its parent before the batch is posted. A translator
-	 * refusal or a restricting command (whose emergency channel is #1484's) is recorded as a refusal for the next
-	 * drain and translates to nothing. Every parent has a command form since the decision type retired (Issue #1634).
+	 * refusal or an emergency command is recorded as a refusal for the next drain and translates to nothing. The
+	 * rule (Issue #1735, command-model ADR part 1, the emergency path): an emergency command goes from the
+	 * dispatcher's tool straight to the emergency queue and is never part of a routing batch, so one that reaches
+	 * this thread is refused by design ([EMERGENCY_NEVER_ROUTED]). Every parent has a command form since the decision
+	 * type retired (Issue #1634).
 	 */
 	private fun translateOne(
 		snapshot: DispatchLoopSnapshot,
@@ -362,7 +372,7 @@ class RoutingThread(
 			)
 		translation.refusals.forEach { ledger.refuse(entry, it.denial, batch.cycleId) }
 		if (translation.emergency.isNotEmpty()) {
-			ledger.refuse(entry, refusal("The emergency channel is not wired yet"), batch.cycleId)
+			ledger.refuse(entry, refusal(EMERGENCY_NEVER_ROUTED), batch.cycleId)
 		}
 		translation.batch.commands.forEach { ledger.register(it, entry) }
 		val refused = translation.refusals.isNotEmpty() || translation.emergency.isNotEmpty()
