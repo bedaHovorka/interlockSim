@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
 
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejection
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejectionSink
 import cz.vutbr.fit.interlockSim.dispatcher.PacingFigures
 
 /**
@@ -38,7 +39,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.PacingFigures
  * @see RunSnapshotStore
  * @since Issue #845 (SP2c.22 — run identity and per-run JSON persistence)
  */
-interface DispatcherRunRecorder {
+@JvmDefaultWithoutCompatibility // every caller is compiled with this build: no `DefaultImpls` bridges
+interface DispatcherRunRecorder : OperatorRejectionSink {
 	/**
 	 * Opaque unique identifier for this run (UUID or timestamp-based string).
 	 * Set at construction; never changes.
@@ -119,25 +121,14 @@ interface DispatcherRunRecorder {
 	/**
 	 * Counts one parent the operator rejected in its SEMI_AUTO row (Issue #1619): [DispatcherRunSnapshot.operatorRejected].
 	 * Not a denial and not an action. Called on the simulation thread; a no-op by default.
+	 *
+	 * The other [OperatorRejectionSink] events count the taken SEMI_AUTO rows (Issue #1729, F6), with the sink's no-op
+	 * defaults: [onOperatorRowTaken] is [DispatcherRunSnapshot.operatorApproved] or
+	 * [DispatcherRunSnapshot.operatorExpired], [onOperatorRowStale] is [DispatcherRunSnapshot.operatorApprovedStale] or
+	 * [DispatcherRunSnapshot.operatorExpiredStale]. A recorder without the fields keeps them `null`.
 	 */
-	fun onOperatorRejected(rejection: OperatorRejection) {
+	override fun onOperatorRejected(rejection: OperatorRejection) {
 		// No count by default: a recorder without the field keeps `operatorRejected` null.
-	}
-
-	/**
-	 * Counts one SEMI_AUTO row a drain took (Issue #1729, F6): [DispatcherRunSnapshot.operatorApproved] when [approved],
-	 * else [DispatcherRunSnapshot.operatorExpired]. Simulation thread; a no-op by default.
-	 */
-	fun onOperatorRowTaken(approved: Boolean) {
-		// No count by default: a recorder without the fields keeps them null.
-	}
-
-	/**
-	 * Counts one taken row refused `STALE_SNAPSHOT` (Issue #1729, F6): [DispatcherRunSnapshot.operatorApprovedStale]
-	 * when [approved], else [DispatcherRunSnapshot.operatorExpiredStale]. Simulation thread; a no-op by default.
-	 */
-	fun onOperatorRowStale(approved: Boolean) {
-		// No count by default.
 	}
 
 	/**
