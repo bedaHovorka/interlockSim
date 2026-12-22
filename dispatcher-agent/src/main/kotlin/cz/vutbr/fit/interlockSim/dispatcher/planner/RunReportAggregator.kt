@@ -96,6 +96,13 @@ class RunReportAggregator(
 	private val store: RunSnapshotStore
 ) {
 	companion object {
+		/** The gate cell of an arm or cell of a single run: the gate judges at least 10 runs, so one run has no verdict. */
+		const val GATE_SINGLE_RUN: String = "n/a (1 run)"
+
+		/** The exits of [outcome] by the timetabled InOut: wrong exits subtract, they never veto. Unmeasured when absent. */
+		internal fun ownInOutExits(outcome: RailwayOutcome): Long? =
+			outcome.trainsExited?.let { it - (outcome.wrongExits ?: 0L) }
+
 		/** The heading of the R40 section (Issue #1616), [appendConflictOverlaps]. */
 		const val CONFLICT_OVERLAPS_HEADING: String = "## Conflict Overlaps (R40)"
 
@@ -480,17 +487,13 @@ class RunReportAggregator(
 		(snapshot.commandSource?.kind in CleanRunRule.SCOPE && !snapshot.completedNaturally) ||
 			cleanTermPassed(snapshot)
 
-	/** Exits by the timetabled InOut: `null` when the exit count was not measured. */
-	private fun ownInOutExits(outcome: RailwayOutcome): Long? =
-		outcome.trainsExited?.let { it - (outcome.wrongExits ?: 0L) }
-
 	/**
 	 * Exits by the timetabled InOut, summed over the runs that measured an exit count: `null` when none
 	 * did. Per run, not over the composite outcome -- a run whose exits were absent must contribute
 	 * neither exits nor a subtraction to the measured runs' total (Issue #1315 thread of 2026-11-23).
 	 */
 	private fun ownInOutExits(snapshots: List<DispatcherRunSnapshot>): Long? =
-		snapshots.mapNotNull { ownInOutExits(it.railwayOutcome) }.reduceOrNull(Long::plus)
+		snapshots.mapNotNull { RunReportAggregator.ownInOutExits(it.railwayOutcome) }.reduceOrNull(Long::plus)
 
 	// ── Table renderers ───────────────────────────────────────────────────────
 
@@ -558,7 +561,7 @@ class RunReportAggregator(
 				sb.appendLine(
 					"| ${snap.arm} " +
 						"| ${snap.runId} " +
-						"| ${fmtNullableLong(snap.trafficSeed)} " +
+						"| ${fmtNullableLong(ParameterSweepCellKey.recordedTrafficSeed(snap))} " +
 						"| ${snap.totalTicks} " +
 						"| ${byOutcome[TickOutcome.LLM_ACTIONS.name] ?: 0L} " +
 						"| ${byOutcome[TickOutcome.LLM_NO_OP.name] ?: 0L} " +
@@ -1134,7 +1137,7 @@ class RunReportAggregator(
 		)
 		sb.appendLine(
 			"- **Gate of one run (issue #1726)** — a row or arm of a single run shows " +
-				"`${RunPassTerms.GATE_SINGLE_RUN}`: the gate judges at least $MIN_RUN_COUNT runs, so one run has no " +
+				"`${GATE_SINGLE_RUN}`: the gate judges at least $MIN_RUN_COUNT runs, so one run has no " +
 				"verdict of its own here. Per-Run Detail names the traffic seed of every run and, for a run that does " +
 				"not pass, the terms of the run pass rule it failed: `${RunPassTerms.TERM_COMPLETED_NATURALLY}`, " +
 				"`${RunPassTerms.TERM_TERMINAL_FALLBACK}`, `${RunPassTerms.TERM_CLEAN}`, " +
@@ -1351,7 +1354,7 @@ class RunReportAggregator(
 	private fun gateText(r: ArmReport): String =
 		when {
 			!r.arm.hasDispatcher -> "n/a (no dispatcher)"
-			r.runCount == 1 -> RunPassTerms.GATE_SINGLE_RUN
+			r.runCount == 1 -> GATE_SINGLE_RUN
 			else -> gateSymbol(r.gatePassed)
 		}
 

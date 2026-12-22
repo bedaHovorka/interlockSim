@@ -34,9 +34,6 @@ internal object RunPassTerms {
 	/** The exit term. */
 	const val TERM_EXIT = "exitTerm"
 
-	/** The gate cell of an arm or cell of a single run: the gate judges at least 10 runs, so one run has no verdict. */
-	const val GATE_SINGLE_RUN = "n/a (1 run)"
-
 	/** The terms of [snapshot] that fail, in the order of the pass rule; empty exactly when the run passes. */
 	fun failed(
 		snapshot: DispatcherRunSnapshot,
@@ -57,7 +54,7 @@ internal object RunPassTerms {
 
 	private fun railwayOutcomeAcceptable(snapshot: DispatcherRunSnapshot): Boolean {
 		val bar = ExitPassBars.barFor(snapshot.example) ?: return true
-		val exited = snapshot.railwayOutcome.trainsExited ?: return true
-		return exited - (snapshot.railwayOutcome.wrongExits ?: 0L) >= bar
+		val exited = RunReportAggregator.ownInOutExits(snapshot.railwayOutcome) ?: return true
+		return exited >= bar
 	}
 }

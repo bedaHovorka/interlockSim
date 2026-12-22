@@ -58,24 +58,6 @@ class ParameterSweepSeedPoolingTest {
 				commandStream = trafficSeed?.let(::streamWithSeed)
 			)
 
-	private fun streamWithSeed(seed: Long) =
-		CommandStreamRecord(
-			header =
-				ReplayHeaderRecord(
-					schemaVersion = 1,
-					kdiscoVersion = "0.7.0",
-					seed = seed,
-					dtMax = 1.0,
-					networkFileHash = "hash",
-					controlStepSimSeconds = 1.0,
-					stalenessBound = 1
-				),
-			requestedEndTime = 60.0,
-			trains = emptyList(),
-			commands = emptyList(),
-			outcome = ReplayOutcomeRecord(emptyList(), emptyMap(), emptyList(), emptyMap())
-		)
-
 	/** A rule-based run whose run JSON carries #1641's top-level traffic seed and no command stream. */
 	private fun ruleRun(
 		runId: String,

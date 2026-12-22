@@ -115,3 +115,22 @@ internal fun runSnapshot(
 		processWallSeconds = processWallSeconds
 	)
 }
+
+/** A minimal command-stream record whose replay header names [seed] as the traffic seed (like the sweep does). */
+internal fun streamWithSeed(seed: Long) =
+	CommandStreamRecord(
+		header =
+			ReplayHeaderRecord(
+				schemaVersion = 1,
+				kdiscoVersion = "0.7.0",
+				seed = seed,
+				dtMax = 1.0,
+				networkFileHash = "hash",
+				controlStepSimSeconds = 1.0,
+				stalenessBound = 1
+			),
+		requestedEndTime = 60.0,
+		trains = emptyList(),
+		commands = emptyList(),
+		outcome = ReplayOutcomeRecord(emptyList(), emptyMap(), emptyList(), emptyMap())
+	)

@@ -420,7 +420,7 @@ class RunReportAggregatorTest {
 		val md = aggregator.renderMarkdown(listOf(report))
 
 		val armRow = md.lines().first { it.startsWith("| LLM_TOOL_CALLING") }
-		assertThat(armRow).contains(RunPassTerms.GATE_SINGLE_RUN)
+		assertThat(armRow).contains(RunReportAggregator.GATE_SINGLE_RUN)
 		assertThat(armRow).doesNotContain("FAIL")
 		assertThat(armRow).doesNotContain("PASS")
 	}
@@ -444,15 +444,31 @@ class RunReportAggregatorTest {
 
 		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(snapshots)))
 
-		val header = md.lines().first { it.startsWith("| Arm | RunId | Traffic seed |") }
-		val columns = header.split("|").map { it.trim() }
-		val seedColumn = columns.indexOf("Traffic seed")
-		val rows = md.lines().filter { it.startsWith("| RULE_BASED | ") && it.split("|").size == columns.size }
+		assertThat(seedOf(md, "seeded")).isEqualTo("41")
+		assertThat(seedOf(md, "unseeded")).isEqualTo("n/a")
+	}
 
-		fun seedOf(runId: String) = rows.first { it.contains("| $runId |") }.split("|")[seedColumn].trim()
+	@Test
+	fun `Per-Run Detail names the seed of a pre-schema-37 dispatcher run from its replay header`() {
+		// A LLM run JSON of schema 22-36 has no top-level trafficSeed key but its replay header names the seed
+		// (seed 0 is a real seed, never unset); a rule-based arm records neither and stays n slash a.
+		val dispatcherRun = runSnapshot(runId = "pre37").copy(trafficSeed = null, commandStream = streamWithSeed(0L))
+		val ruleRun = runSnapshot(runId = "pre37rb").copy(trafficSeed = null)
 
-		assertThat(seedOf("seeded")).isEqualTo("41")
-		assertThat(seedOf("unseeded")).isEqualTo("n/a")
+		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(dispatcherRun, ruleRun))))
+
+		assertThat(seedOf(md, "pre37")).isEqualTo("0")
+		assertThat(seedOf(md, "pre37rb")).isEqualTo("n/a")
+	}
+
+	private fun seedOf(
+		md: String,
+		runId: String
+	): String {
+		val headerCells = rowCells(md.lines().first { it.startsWith("| Arm | RunId | Traffic seed |") })
+		val seedColumn = headerCells.indexOf("Traffic seed")
+		val rows = md.lines().filter { it.startsWith("| RULE_BASED | ") && rowCells(it).size == headerCells.size }
+		return rowCells(rows.first { it.contains("| $runId |") })[seedColumn]
 	}
 
 	@Test
@@ -460,6 +476,8 @@ class RunReportAggregatorTest {
 		val failing = runSnapshot(runId = "failing", fallback = true)
 		val passing = runSnapshot(runId = "passing")
 
+		// The literal wording is pinned once: a reader greps the report for these terms.
+		assertThat(RunPassTerms.TERM_TERMINAL_FALLBACK).isEqualTo("terminalFallbackEngaged")
 		assertThat(aggregator.failedRunTerms(failing)).isEqualTo(listOf(RunPassTerms.TERM_TERMINAL_FALLBACK))
 		assertThat(aggregator.failedRunTerms(passing)).isEqualTo(emptyList())
 		assertThat(aggregator.runPassed(failing)).isFalse()
@@ -484,6 +502,20 @@ class RunReportAggregatorTest {
 					RunPassTerms.TERM_CLEAN
 				)
 			)
+	}
+
+	@Test
+	fun `a dispatcher run failing the actionable-rate and the exit terms names both`() {
+		val failing =
+			runSnapshot(
+				runId = "slow",
+				arm = DispatcherArm.LLM_TOOL_CALLING,
+				actionableTickRate = RunReportAggregator.MIN_ACTIONABLE_RATE - 0.01,
+				example = ExampleNames.SHUNTING_LOOP
+			).copy(railwayOutcome = RailwayOutcome(journeysCompleted = 0L, trainsExited = 0L))
+
+		assertThat(aggregator.failedRunTerms(failing))
+			.isEqualTo(listOf(RunPassTerms.TERM_ACTIONABLE_RATE, RunPassTerms.TERM_EXIT))
 	}
 
 	@Test
