@@ -267,7 +267,7 @@ overridden (`profileOverrides` is empty; the keys of #1587).
 
 The values of the shipped ThinkingCap profile were provisional until the Order 10 acceptance test (ruling F2 of #1587;
 `dispatcher-agent/CLAUDE.md` lists what that test measures). Its accepted values (the accepted
-`expectedP95CycleLatencySeconds` and `numCtx`, R55; **to be measured**, nothing here fixes them) are the ones each
+`expectedP95CycleLatencySeconds` and `numCtx`, R56; **to be measured**, nothing here fixes them) are the ones each
 campaign binds: the binding names them in its comment on #1448. The shipped values today, used below only as the
 arithmetic's example, are `expectedP95CycleLatencySeconds` 36, `minimumPacedSpeed` 0.1 and `numCtx` 16384.
 
@@ -357,8 +357,8 @@ seed (the shakedown: the one named seed, `repeat` 1):
 java -ea -jar interlockSim.jar aiSweep --grid <campaign>/llm-grid.json --out <campaign>/llm
 ```
 
-`"campaign": true` refuses a profile override before the first run (`profileOverrides` stays empty). The sweep is
-resumable. A supervisor script, written before the run, samples the run log at least every 10 min of wall time (wall
+`"campaign": true` refuses a profile override before the first run (`profileOverrides` stays empty), except the
+prompt variant of the default profile (R47). The sweep is resumable. A supervisor script, written before the run, samples the run log at least every 10 min of wall time (wall
 time, last simulated time).
 
 - **End time:** 5400 simulated seconds, the horizon of the bar ([section 3](#3-the-levels)).
@@ -382,7 +382,8 @@ expected p95. The formula holds the staleness bound only down to a p95 of 30 s (
 With the shipped ThinkingCap value `expectedP95CycleLatencySeconds` 36: 3 / 36 = 0.083, below the minimum, so the run
 sits at 0.1. The own-code pacing has no baseline and no catch-up: the run's own computation and every sleep overshoot
 add wall time, so **the real rate can only be at or below the applied rate. The rate is measured by the shakedown run,
-not derived from 3 / p95**; the figures below are lower bounds of the wall time at the shipped values. At the minimum
+not derived from 3 / p95**; the figures below are lower bounds of the wall time at the shipped values, while the applied
+rate stays at the 0.1 minimum (a faster measured p95 raises the applied rate under its own rule and shortens the run). At the minimum
 rate the staleness bound of 2 control steps (4 simulated seconds) is 40 s of wall time, so slow cycles can be refused as
 stale; the shakedown run reads the stale counters for that ([section 14](#14-non-campaign-runs)).
 
@@ -394,8 +395,10 @@ stale; the shakedown run reads the stale counters for that ([section 14](#14-non
     since #1618. The cycle count of (b) is computed from the **measured** cycle count of the shakedown run.
 
   With the shipped values (a) is 5400 / 0.1 = 54 000 s, and twice that is **108 000 s** (30 h), a whole multiple of
-  1800 s. That holds as long as (b) is not larger than 54 000 s (below 1500 cycles at a p95 of 36 s); the accepted
-  values and the measured cycle count replace the shipped ones in the binding, which records the computed value.
+  1800 s. That holds as long as (b) is not larger than 54 000 s (at most 1500 cycles at a p95 of 36 s); the accepted
+  values and the measured cycle count replace the shipped ones in the binding, which records the computed value. The
+  shakedown runs 108 000 s as prescribed - its own (b) is not measured yet; the measured cycle count feeds the
+  campaigns' bindings.
 
   A run that the timeout kills leaves a `TIMEOUT_ABORT` record in the `aiSweep` output, a failed run of the pass rule,
   never infrastructure. A killed direct `java -jar` line leaves none; the report then writes it from the supervisor's
@@ -468,8 +471,8 @@ The single shakedown run of R57 is not run yet. A row is appended after the run 
 2. **The model-free peak check** (`PromptPeakCheck`, left open by PR #1681): the cycle messages rendered from the
    control runs of #1591 (peak) and of the 16-train level, on the V2 surface with the accepted profile. Its result
    (system, tools, largest message, output reserve, `num_ctx`, fits or not) goes into the result comment. A message
-   that does not fit stops the sequence and goes to gate G1. This step is done before the run; this document records
-   no result.
+   that does not fit stops the sequence and goes to gate G1. This step is done before the run, and before this
+   amendment merges: it precedes the docs PR in the binding sequence of #1738. This document records no result.
 3. **The seed.** The first seed from 100 upward on which the control arm (`prahaHlavniNadraziLevel16`, 5400 s) ends
    `NATURAL_COMPLETION` (ruling of the arbiter, 2026-12-20). It is named in the PR before the run; it is not named here.
 4. **The run:** one run, manual, never in CI, on the jar of [section 9](#9-the-identity-part-bound-per-campaign) built
@@ -477,8 +480,9 @@ The single shakedown run of R57 is not run yet. A row is appended after the run 
    [section 12](#12-the-harness) (`perRunTimeoutSeconds` 108 000 s with the shipped values).
 
 **Read and reported** (interface facts only; a script prints only these keys): `wallSeconds` and the **measured rate**
-(end time divided by `wallSeconds`, and the rate of each sampled stretch), every change of the applied rate
-(`pacingRateDistribution`), `secondsAtMinimumSpeed`, every stretch in which simulated time did not move; the cycle
+(end time divided by `wallSeconds`, and the rate of each sampled stretch), the applied-rate distribution
+(`pacingRateDistribution`, the recomputations summed per two-decimal rate; no timestamps), `secondsAtMinimumSpeed`,
+every stretch in which simulated time did not move; the cycle
 latency `latencyP50Ms`, `latencyP95Ms`, `latencyMaxMs` and the number of cycles; `ollamaReplyStats.promptEvalCount`
 p50, p95 and max against `num_ctx`, `contextShiftCalls`, `maxPromptPlusEvalCount`; the cut flags (`promptPartCuts`, by
 part); the end cause (`endCause` with `railwayOutcome.endClassification`). Also read, as queue facts and not railway
