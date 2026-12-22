@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.executor
 
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptCapture
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.api.ClientPlugin
@@ -176,8 +177,16 @@ object OllamaReplyObserver {
 				) {
 					return@onResponse
 				}
-				val replies = currentCoroutineContext()[OllamaCycleReplies] ?: return@onResponse
-				observe(response.bodyAsText(), replies)
+				val context = currentCoroutineContext()
+				val replies = context[OllamaCycleReplies]
+				val capture = context[PromptCapture.CycleCapture]
+				if (replies == null && capture == null) return@onResponse
+				val body = response.bodyAsText()
+				val envelope = envelopeOf(body)
+				if (replies != null) observe(envelope, replies)
+				// Issue #1727: the diagnostic capture keeps the model's own reply (content, thinking, tool calls),
+				// off the envelope this hook parsed once for both consumers.
+				if (capture != null) capture.recordParsedReply(envelope?.get("message"), body)
 			}
 		}
 
@@ -185,13 +194,21 @@ object OllamaReplyObserver {
 	internal fun observe(
 		body: String,
 		replies: OllamaCycleReplies
+	) = observe(envelopeOf(body), replies)
+
+	/** One reply body parsed as its JSON object, `null` when it is not one. */
+	private fun envelopeOf(body: String): JsonObject? =
+		try {
+			json.parseToJsonElement(body) as? JsonObject
+		} catch (e: SerializationException) {
+			null
+		}
+
+	/** Records one already-parsed reply envelope on [replies]; `null` is the unparseable body's mark. */
+	internal fun observe(
+		reply: JsonObject?,
+		replies: OllamaCycleReplies
 	) {
-		val reply =
-			try {
-				json.parseToJsonElement(body) as? JsonObject
-			} catch (e: SerializationException) {
-				null
-			}
 		if (reply == null) {
 			logger.warn { "OllamaReplyObserver: could not parse an Ollama /api/chat reply; the cycle is not marked" }
 			replies.recordMalformed()

@@ -179,6 +179,27 @@ unparseable answer is `PARSE_ERROR`, an empty one `NO_TOOL_CALL`, a cut one
 `THINKING_TRUNCATED`; nothing acts and there is no repair call. The run JSON
 records `modelProfile.toolMode = JSON_PLAN` and the seed as `params.seed`
 (`null` in the tool-calling mode).
+
+**Cycle capture (Issue #1727), diagnostic runs only.** `-Dinterlocksim.dispatcher.promptCaptureDir=<dir>` makes
+`PromptCapture` record every cycle in the dispatcher itself (no new proxy layer between it and Ollama): one
+subdirectory per run under the named directory, allocated exclusively so runs never mix or overwrite;
+`PromptCapture` owns the file layout (`system.txt`, per cycle `message-NNNN.txt`, `reply-NNNN.json`,
+`tool-results-NNNN.txt` and `silent-NNNN.txt`, the last naming the `SilentCycleCause`, `none` or `interrupted` for a
+stop mid-inference). The capture is off by default and changes no run JSON key. A run with it on is a diagnostic
+run: the campaigns of Orders 13 and 14 run with it off.
+
+To record the input of `JsonPlanSeedReproducibilityOllamaTest` (it needs `system.txt` and 3 `cervenyUjezdAI`
+messages of a JSON-plan run, V2 prompt variant), run the example in JSON-plan mode with the capture on, then point
+the test at ONE run directory (the env var names that directory, not `<dir>`):
+
+```bash
+java -ea -Dinterlocksim.dispatcher.promptCaptureDir=/tmp/capture \
+  -Dinterlocksim.dispatcher.toolMode=JSON_PLAN -Dinterlocksim.dispatcher.promptVariant=V2 \
+  -Dinterlocksim.dispatcher.samplingSeed=42 -Dinterlocksim.dispatcher.model=qwen2.5:7b-instruct \
+  -jar interlockSim.jar example cervenyUjezdAI 333
+INTERLOCKSIM_JSONPLAN_MESSAGES=/tmp/capture/run-<...> ./gradlew :dispatcher-agent:test --tests '*JsonPlanSeedReproducibilityOllamaTest*'
+```
+
 **Never hard-coded (Issue #1633).** No model-dependent value is a code constant of this module: no model tag
 in code (the default model is the file's `defaultProfile` id, a missing or unknown id fails loading), no
 model-name list (tool capability is the #1626 preflight's), the V1 route block is the part budget
