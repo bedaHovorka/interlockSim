@@ -616,7 +616,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(54)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(55)
 	}
 
 	@Test
@@ -828,6 +828,10 @@ class RunRecordJsonWriterTest {
 			name = "staleRefusalsByAuthor"
 		).isEqualTo(setOf(0L))
 		assertThat(json.getValue("denials").jsonArray.size, name = "denials").isEqualTo(0)
+		// Schema 55 (Issue #1729): the operator row counts, apart from the OPERATOR author totals, zero here.
+		listOf("operatorApproved", "operatorExpired", "operatorApprovedStale", "operatorExpiredStale").forEach {
+			assertThat(json.getValue(it).jsonPrimitive.long, name = it).isEqualTo(0L)
+		}
 	}
 
 	@Test

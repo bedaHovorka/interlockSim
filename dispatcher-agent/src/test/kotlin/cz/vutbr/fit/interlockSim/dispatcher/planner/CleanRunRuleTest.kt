@@ -438,7 +438,7 @@ class CleanRunRuleTest {
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING).isEqualTo(SCHEMA_OF_1618)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE).isEqualTo(SCHEMA_OF_1625)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS).isEqualTo(SCHEMA_OF_1616)
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1714)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1729)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -594,6 +594,35 @@ class CleanRunRuleTest {
 			.containsExactly(CleanRunRule.Violation.INCOMPLETE_COUNTERS)
 	}
 
+	@Test
+	fun `operator rows are counted by approval, expiry and stale refusal, apart from the OPERATOR author totals`() {
+		val recorder = llmRun()
+		recorder.onOperatorRowTaken(approved = true)
+		recorder.onOperatorRowTaken(approved = true)
+		recorder.onOperatorRowTaken(approved = false)
+		recorder.onOperatorRowStale(approved = true)
+		recorder.onOperatorRowStale(approved = false)
+		recorder.onOperatorRowStale(approved = false)
+
+		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.schemaVersion).isEqualTo(SCHEMA_OF_1729)
+		assertThat(snapshot.operatorApproved).isEqualTo(2L)
+		assertThat(snapshot.operatorExpired).isEqualTo(1L)
+		assertThat(snapshot.operatorApprovedStale).isEqualTo(1L)
+		assertThat(snapshot.operatorExpiredStale).isEqualTo(2L)
+	}
+
+	@Test
+	fun `a run with no SEMI_AUTO row writes the four operator row counts as zero`() {
+		val snapshot = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.operatorApproved).isEqualTo(0L)
+		assertThat(snapshot.operatorExpired).isEqualTo(0L)
+		assertThat(snapshot.operatorApprovedStale).isEqualTo(0L)
+		assertThat(snapshot.operatorExpiredStale).isEqualTo(0L)
+	}
+
 	/**
 	 * [current] as a schema-16 writer wrote it: schema 16, none of the #1476 keys, and the six authors that
 	 * vocabulary had.
@@ -643,6 +672,9 @@ class CleanRunRuleTest {
 
 		/** Issue #1714: the failed-after-emission counts (provisional; the join renumbers). */
 		const val SCHEMA_OF_1714 = 54
+
+		/** Issue #1729: the operator row counts (provisional; the join renumbers). */
+		const val SCHEMA_OF_1729 = 55
 
 		/** Every cause of the current schema at zero, with [counts] laid over it. */
 		fun causes(vararg counts: Pair<SilentCycleCause, Long>): Map<String, Long> =
