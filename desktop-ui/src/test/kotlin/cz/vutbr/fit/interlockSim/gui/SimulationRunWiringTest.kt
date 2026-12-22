@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
 import assertk.assertions.containsExactly
+import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
@@ -52,6 +53,7 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import io.mockk.verifyOrder
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -122,6 +124,21 @@ class SimulationRunWiringTest : KoinTestBase() {
 			mockk(relaxed = true) { every { scope } returns emptyScope }
 		}
 		mockk(relaxed = true) { every { simulationContext } returns emptyCastable }
+	}
+
+	/**
+	 * Builds the mocks before a test starts its `@Timeout` clock, and off the EDT (Issue #1790).
+	 * The assertion only forces the lazy values.
+	 *
+	 * MockK changes each real class the first time a test JVM mocks it. In the unfiltered
+	 * `:desktop-ui:test` plan on a 24-core machine, the first test of this class took about 22 s,
+	 * and a thread dump showed that work on the EDT, inside its first `invokeAndWait`. Alone, the
+	 * test took 2.7 s. Why it is that much slower in the full plan is not established: the issue
+	 * also reports the timeout with one test fork, which was not reproduced.
+	 */
+	@BeforeEach
+	fun buildMocks() {
+		assertThat(listOf<Any>(context, runner, recorder, measuringAdapter, metrics, metricsConfig)).hasSize(6)
 	}
 
 	@AfterEach
