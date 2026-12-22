@@ -108,7 +108,7 @@ class ArmLoopHooks(
  * @param loop the loop callbacks: admission, the active trains, the published snapshot and the hold-evaluator hook
  * @param idleWatchdogStepArmed whether the arm wraps its control step in the idle-work step
  *   (`IdleWorkWatchdogStep`: the LLM arm, its replay and the scripted twin); `false` (the default, so an arm
- *   that says nothing is bounded) gives the hold port its hold clock. Every arm wiring passes it explicitly.
+ *   that says nothing is bounded) gives the hold port its hold clock.
  */
 fun armCommandExecution(
 	env: SimulationContext,

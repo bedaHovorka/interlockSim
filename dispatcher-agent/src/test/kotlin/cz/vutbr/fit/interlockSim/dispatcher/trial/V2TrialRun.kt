@@ -10,8 +10,6 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
@@ -54,6 +52,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.Train
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -202,16 +201,10 @@ class V2TrialRun(
 		pipeline.closeRunsAtRunEnd(context)
 		val actuator = DefaultNetworkActuatorPort(env = context)
 		execution =
-			armCommandExecution(
-				context,
-				routeTable,
-				actuator,
-				ArmLoopHooks(
-					admitTrain = loop::approveQueuedTrain,
-					approvedTrains = loop::getApprovedTrains,
-					snapshotSource = loop::latestDispatchLoopSnapshot,
-					installHoldEvaluator = { loop.holdEvaluator = it }
-				),
+			loop.armCommandExecution(
+				env = context,
+				routeTable = routeTable,
+				actuator = actuator,
 				idleWatchdogStepArmed = false
 			)
 		val poster = EmergencyPoster(execution.emergencyQueue)
