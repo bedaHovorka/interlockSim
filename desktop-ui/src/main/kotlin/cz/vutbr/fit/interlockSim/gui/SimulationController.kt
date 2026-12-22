@@ -141,7 +141,8 @@ internal class SimulationController(
 	/**
 	 * Whether the next [start] begins paused (Issue #1729 F1): the new runner is paused before its thread starts, so the
 	 * run holds at its first before-event hook until Resume or a step, and an operator can set SEMI_AUTO before the
-	 * first row. Consumed by that start: a Start again runs at once.
+	 * first row. Consumed by that start: a Start again runs at once. The flag belongs to the thread that calls
+	 * [start]: it is read and cleared there, before the runner's thread starts.
 	 */
 	var startPaused: Boolean = false
 

@@ -41,10 +41,13 @@ freezes a row's age.
 | 2 | 1x | Approve a row without a pause, after reading it | Record whether it commits or is refused `STALE_SNAPSHOT` (no bar) |
 | 3 | 50x preset | Approve with no pause | Expected: refused `STALE_SNAPSHOT`, author `OPERATOR` (`staleRefusalsByAuthor.OPERATOR` grows; one Warnings entry "SEMI_AUTO row stale, replanned"). Record what happened: the wall window is 0.04–0.08 s |
 | 4 | 50x preset | Pause (`Space`), approve, resume | It commits with author `OPERATOR` |
-| 5 | any | Reject a row | `operatorRejected` grows by exactly 1; no refusal count changes (`denialsByCode`, `staleRefusals`) |
+| 5 | any | Reject a row | `operatorRejected` grows by exactly 1; no refusal count changes (`denialsByCode`, `staleRefusals`). Judge from the run JSON after the Stop, as the known limits below say (unverified pending F6) |
 
 Known limits of this script (Issue #1729): the OPERATOR counts of the run JSON are totals for the run (F6, open: a
-per-step split needs a run-JSON change), so judge step 5 from the dashboard's counts before and after the click. At 1x
+per-step split needs a run-JSON change), so the step-5 click cannot be judged live from the dashboard - the
+dashboard has no `operatorRejected` counter and fills its refusal figures (`dashboardStaleRefusals`,
+`dashboardCommitRefusals`) only at STOPPED (`MetricsDashboardPanel.showRunEnd`); read the run JSON after the Stop
+instead, and mind that the step window holds only when no other rejection happened in the run. At 1x
 a row goes stale after K = 2 control steps, which is about 2 s of wall time, so do step 2 with the speed slider at
 0.5x or less (F7). A Stop took about 10 s in the Order 8 check (F8, not measured again); wait for the toolbar to
 read "Stopped" before the next step.

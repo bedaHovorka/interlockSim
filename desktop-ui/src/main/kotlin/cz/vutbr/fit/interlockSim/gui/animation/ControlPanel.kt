@@ -47,7 +47,7 @@ class ControlPanel : JPanel() {
 	private val timeLabel: JLabel
 
 	/**
-	 * Label displaying current simulation status (Ready/Running/Stopped).
+	 * Label displaying current simulation status (Ready/Running/Paused/Stopped).
 	 */
 	private val statusLabel: JLabel
 

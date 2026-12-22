@@ -11,7 +11,6 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
-import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
@@ -38,7 +37,8 @@ class SimulationControllerStartPausedTest {
 		val context: SimulationContext = mockk(relaxed = true)
 		every { context.run(ofType<CoreSimulationController>()) } answers {
 			started.countDown()
-			CountDownLatch(1).await(5, TimeUnit.SECONDS)
+			// Untimed on purpose: the test stops the runner, which ends the thread that waits here.
+			CountDownLatch(1).await()
 		}
 		return context
 	}
@@ -49,18 +49,21 @@ class SimulationControllerStartPausedTest {
 	fun startPausedHoldsOnlyTheNextRun() {
 		val controller = controller()
 		controller.startPaused = true
-		controller.start(blockingContext(CountDownLatch(1)))
+		val firstStarted = CountDownLatch(1)
+		controller.start(blockingContext(firstStarted))
 
+		assertThat(firstStarted.await(20, TimeUnit.SECONDS), name = "the first run entered run()").isTrue()
 		val first = controller.runner
 		assertThat(first, name = "runner").isNotNull()
 		assertThat(first!!.isPaused, name = "paused at start").isTrue()
 		assertThat(controller.startPaused, name = "flag consumed").isFalse()
 
 		first.isPaused = false
-		assertThat(first.isPaused, name = "resumed").isEqualTo(false)
 		controller.stopAndAwaitStopped()
 
-		controller.start(blockingContext(CountDownLatch(1)))
+		val secondStarted = CountDownLatch(1)
+		controller.start(blockingContext(secondStarted))
+		assertThat(secondStarted.await(20, TimeUnit.SECONDS), name = "the second run entered run()").isTrue()
 		assertThat(controller.runner!!.isPaused, name = "second run starts running").isFalse()
 		controller.stopAndAwaitStopped()
 	}
