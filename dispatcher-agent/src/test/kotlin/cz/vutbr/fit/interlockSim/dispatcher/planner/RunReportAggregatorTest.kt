@@ -411,6 +411,113 @@ class RunReportAggregatorTest {
 		assertThat(md).transform("contains FAIL") { md.contains("FAIL") }.isTrue()
 	}
 
+	// ── Seed, failed term and the 1-run gate (Issue #1726) ────────────────────
+
+	@Test
+	fun `a cell of one run shows n slash a for its gate, never PASS or FAIL`() {
+		val report = aggregator.aggregate(listOf(runSnapshot(runId = "solo", arm = DispatcherArm.LLM_TOOL_CALLING)))
+
+		val md = aggregator.renderMarkdown(listOf(report))
+
+		val armRow = md.lines().first { it.startsWith("| LLM_TOOL_CALLING") }
+		assertThat(armRow).contains(RunReportAggregator.GATE_SINGLE_RUN)
+		assertThat(armRow).doesNotContain("FAIL")
+		assertThat(armRow).doesNotContain("PASS")
+	}
+
+	@Test
+	fun `a cell of two runs still shows the gate verdict`() {
+		val snapshots = (1..2).map { runSnapshot(runId = "pair$it", arm = DispatcherArm.LLM_TOOL_CALLING) }
+
+		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(snapshots)))
+
+		assertThat(md.lines().first { it.startsWith("| LLM_TOOL_CALLING") }).contains("❌ FAIL")
+	}
+
+	@Test
+	fun `Per-Run Detail names the traffic seed of every run and n slash a when it is unknown`() {
+		val snapshots =
+			listOf(
+				runSnapshot(runId = "seeded").copy(trafficSeed = 41L),
+				runSnapshot(runId = "unseeded").copy(trafficSeed = null)
+			)
+
+		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(snapshots)))
+
+		assertThat(seedOf(md, "seeded")).isEqualTo("41")
+		assertThat(seedOf(md, "unseeded")).isEqualTo("n/a")
+	}
+
+	@Test
+	fun `Per-Run Detail names the seed of a pre-schema-37 dispatcher run from its replay header`() {
+		// A LLM run JSON of schema 22-36 has no top-level trafficSeed key but its replay header names the seed
+		// (seed 0 is a real seed, never unset); a rule-based arm records neither and stays n slash a.
+		val dispatcherRun = runSnapshot(runId = "pre37").copy(trafficSeed = null, commandStream = streamWithSeed(0L))
+		val ruleRun = runSnapshot(runId = "pre37rb").copy(trafficSeed = null)
+
+		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(dispatcherRun, ruleRun))))
+
+		assertThat(seedOf(md, "pre37")).isEqualTo("0")
+		assertThat(seedOf(md, "pre37rb")).isEqualTo("n/a")
+	}
+
+	private fun seedOf(
+		md: String,
+		runId: String
+	): String {
+		val headerCells = rowCells(md.lines().first { it.startsWith("| Arm | RunId | Traffic seed |") })
+		val seedColumn = headerCells.indexOf("Traffic seed")
+		val rows = md.lines().filter { it.startsWith("| RULE_BASED | ") && rowCells(it).size == headerCells.size }
+		return rowCells(rows.first { it.contains("| $runId |") })[seedColumn]
+	}
+
+	@Test
+	fun `a run that fails one term names exactly that term and a passing run names none`() {
+		val failing = runSnapshot(runId = "failing", fallback = true)
+		val passing = runSnapshot(runId = "passing")
+
+		// The literal wording is pinned once: a reader greps the report for these terms.
+		assertThat(RunPassTerms.TERM_TERMINAL_FALLBACK).isEqualTo("terminalFallbackEngaged")
+		assertThat(aggregator.failedRunTerms(failing)).isEqualTo(listOf(RunPassTerms.TERM_TERMINAL_FALLBACK))
+		assertThat(aggregator.failedRunTerms(passing)).isEqualTo(emptyList())
+		assertThat(aggregator.runPassed(failing)).isFalse()
+		assertThat(aggregator.runPassed(passing)).isTrue()
+		val md = aggregator.renderMarkdown(listOf(aggregator.aggregate(listOf(failing, passing))))
+		val failingRow = md.lines().first { it.startsWith("| RULE_BASED | failing |") }
+		val passingRow = md.lines().first { it.startsWith("| RULE_BASED | passing |") }
+		val termColumn = rowCells(md.lines().first { it.startsWith("| Arm | RunId |") }).indexOf("Failed run terms")
+		assertThat(rowCells(failingRow)[termColumn]).isEqualTo(RunPassTerms.TERM_TERMINAL_FALLBACK)
+		assertThat(rowCells(passingRow)[termColumn]).isEqualTo("-")
+	}
+
+	@Test
+	fun `a run failing several terms lists each of them in the predicate order`() {
+		val failing = runSnapshot(runId = "many", completedNaturally = false, fallback = true, c7Clean = false)
+
+		assertThat(aggregator.failedRunTerms(failing))
+			.isEqualTo(
+				listOf(
+					RunPassTerms.TERM_COMPLETED_NATURALLY,
+					RunPassTerms.TERM_TERMINAL_FALLBACK,
+					RunPassTerms.TERM_CLEAN
+				)
+			)
+	}
+
+	@Test
+	fun `a dispatcher run failing the actionable-rate and the exit terms names both`() {
+		val failing =
+			runSnapshot(
+				runId = "slow",
+				arm = DispatcherArm.LLM_TOOL_CALLING,
+				actionableTickRate = RunReportAggregator.MIN_ACTIONABLE_RATE - 0.01,
+				example = ExampleNames.SHUNTING_LOOP
+			).copy(railwayOutcome = RailwayOutcome(journeysCompleted = 0L, trainsExited = 0L))
+
+		assertThat(aggregator.failedRunTerms(failing))
+			.isEqualTo(listOf(RunPassTerms.TERM_ACTIONABLE_RATE, RunPassTerms.TERM_EXIT))
+	}
+
 	@Test
 	fun `renderMarkdown handles multiple arms without mixing rows`() {
 		val ruleReport = aggregator.aggregate(listOf(runSnapshot(runId = "rb1", arm = DispatcherArm.RULE_BASED)))
