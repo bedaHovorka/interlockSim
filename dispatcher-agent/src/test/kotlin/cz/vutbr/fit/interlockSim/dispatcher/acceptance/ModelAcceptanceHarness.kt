@@ -92,10 +92,11 @@ interface AttemptModel : ModelBackend {
  * to [outRoot] (`build/acceptance/`), one folder per profile, and every stage resumes from what is there:
  *
  * 1. [preflight] (item 1) for every profile before the first trial; a failed line stops the run.
- * 2. [trials] for L1, L2 and L3 (items 2 to 4) in the cells of the run plan, through the #1630 trial runner on the
- *    committed corpora (`cervenyUjezdAI` and the Praha low-traffic corpus), judged by [AcceptanceRules].
- * 3. [perf] (items 6 and 7): one lock-stepped `cervenyUjezdAI` run per cell whose every cycle the model answers.
- * 4. [wired] (item 8): an `aiSweep` campaign grid per cell.
+ * 2. [trials] for L1, L2 and L3 (items 2 to 4) in the cells of the run plan (a cell is profile × tool mode × station,
+ *    Issue #1737), through the #1630 trial runner on the committed corpus of the cell's station (`shuntingLoopAI`,
+ *    `cervenyUjezdAI`, the Praha low-traffic corpus), judged by [AcceptanceRules].
+ * 3. [perf] (items 6 and 7): one lock-stepped run per cell, on its station, whose every cycle the model answers.
+ * 4. [wired] (item 8): an `aiSweep` campaign grid per cell, on its station.
  * 5. [writeResults]: one result file per model (`result.json` and `result.md`).
  *
  * R50 is applied mechanically ([InfraCause]): only an infrastructure failure is rerun, a model answer never is, and a
@@ -141,7 +142,7 @@ class ModelAcceptanceHarness(
 		val runTags = run.profiles.mapNotNull { profiles.byId(it)?.derivedTag }.toSet()
 		val reports =
 			run.profiles.map { id ->
-				val profile = checkNotNull(profiles.byId(id))
+				val profile = effectiveProfile(id)
 				MachineStatePreflight(endpoint, source, commands).check(profile, runTags).also {
 					folderOf(id).resolve(PREFLIGHT_FILE).writeText(json.encodeToString(PreflightReport.serializer(), it))
 				}
@@ -166,19 +167,21 @@ class ModelAcceptanceHarness(
 				TrialItem.L3 -> run.items.l3
 			}
 		for (cell in run.cellsOf(scope)) {
-			for (example in run.corpora) {
-				val network = TrialNetwork.of(example)
-				val cycles = cellCycles(cell, network)
-				val hashes = cycles.mapValues { it.value.sha256 }
-				val corpus = V2TrialCorpus.load(network)
-				val sets =
-					when (item) {
-						TrialItem.L1 -> run.tools.map { tool -> tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool) }
-						TrialItem.L2 -> listOf(ALL_TOOLS to spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, run.trialsPerTool))
-						TrialItem.L3 -> listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
-					}
-				sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
-			}
+			val network = TrialNetwork.of(cell.station)
+			val cycles = cellCycles(cell, network)
+			val hashes = cycles.mapValues { it.value.sha256 }
+			val corpus = V2TrialCorpus.load(network)
+			val sets =
+				when (item) {
+					// A tool with fewer target states than trials is not applicable on the station: no set runs.
+					TrialItem.L1 ->
+						run.applicableTools(cell.station).map { tool ->
+							tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool)
+						}
+					TrialItem.L2 -> listOf(ALL_TOOLS to spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, run.trialsPerTool))
+					TrialItem.L3 -> listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
+				}
+			sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
 		}
 	}
 
@@ -239,7 +242,7 @@ class ModelAcceptanceHarness(
 	}
 
 	/**
-	 * Items 6 and 7: one lock-stepped `cervenyUjezdAI` run per cell whose every cycle the model answers. R50 applies to
+	 * Items 6 and 7: one lock-stepped run on the cell's station per cell whose every cycle the model answers. R50 applies to
 	 * the run as to a trial: a failure before any model output (transport, or the run's own failure) reruns it; a
 	 * failure after output keeps the run, and `perf.json` records the failure and the planned and reached cycles.
 	 */
@@ -287,9 +290,9 @@ class ModelAcceptanceHarness(
 				cell.toolMode,
 				track,
 				profile = profile,
-				network = TrialNetwork.CERVENY_UJEZD,
+				network = TrialNetwork.of(cell.station),
 				samplingSeed = run.samplingSeeds.first(),
-				trafficSeed = run.trafficSeeds.first()
+				trafficSeed = run.trafficSeedsOf(cell.station).first()
 			)
 		val failure = trialRun.start()
 		trialRun.exchanges.firstOrNull()?.let { writeFirstRequest(cell, PERF_ITEM, it) }
@@ -423,7 +426,7 @@ class ModelAcceptanceHarness(
 	 */
 	private fun pinIdentity() {
 		val identity =
-			RunIdentity(provenance, run.profiles.associateWith { ProfileIdentity.of(checkNotNull(profiles.byId(it))) })
+			RunIdentity(provenance, run.profiles.associateWith { ProfileIdentity.of(effectiveProfile(it)) })
 		val file = outRoot.resolve(IDENTITY_FILE)
 		if (!file.exists()) {
 			file.writeText(json.encodeToString(RunIdentity.serializer(), identity))
@@ -480,9 +483,12 @@ class ModelAcceptanceHarness(
 	private fun folderOf(profile: String): File = outRoot.resolve(profile).apply { mkdirs() }
 
 	private fun cellFolder(cell: AcceptanceCell): File =
-		folderOf(cell.profile).resolve(cell.toolMode.name).apply {
+		folderOf(cell.profile).resolve(cell.relativeFolder).apply {
 			mkdirs()
 		}
+
+	/** [id]'s profile with the run file's recorded override (the prompt variant, `num_ctx`); the preflight and the identity read it. */
+	private fun effectiveProfile(id: String): DispatcherModelProfile = run.effectiveProfileOf(id, profiles)
 
 	/** One attempt on the live Ollama: [OllamaForwarding], the one forwarder of the trials, with its R50 split. */
 	private class ForwardingAttempt(

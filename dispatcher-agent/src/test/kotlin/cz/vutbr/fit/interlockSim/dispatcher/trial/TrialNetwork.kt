@@ -21,8 +21,9 @@ import cz.vutbr.fit.interlockSim.xml.XMLContextFactory
 
 /**
  * The network and traffic a [V2TrialRun] runs (Issues #1630 and #1631): the example a corpus is drawn from, its
- * context and its `ShuntingLoop`. Both are low-traffic loops with the admission cap 4 of [TrialJudge], and neither is a
- * #1489 example (the freeze rule of #1593).
+ * context and its `ShuntingLoop`. All three are low-traffic loops and none is a #1489 example (the freeze rule of
+ * #1593). The corpus script takes the station's own admitted-train cap (the `cap` of [CorpusScript]): 4 on
+ * `cervenyUjezdAI` and on the Praha traffic, 2 on the vyhybna station (see the entries' KDoc).
  */
 enum class TrialNetwork(
 	/** The example whose cycle messages the corpus holds (`CorpusEntry.example`). */
@@ -38,11 +39,32 @@ enum class TrialNetwork(
 	/** Whether the corpus script also sets the held train's NEXT SECTION, so its route waits unentered. */
 	val routeHeldTrain: Boolean = false,
 	/** The traffic seeds the corpus is drawn from, in order. */
-	val corpusSeeds: List<Long> = listOf(0L)
+	val corpusSeeds: List<Long> = listOf(0L),
+	/**
+	 * Whether every V2 tool has [V2TrialCorpus.PER_TOOL] target states here. `false` on a small station: the corpus
+	 * then holds the states it has, and a tool with fewer than the trial count is "not applicable on this station" in
+	 * the acceptance result (Issue #1737), never dropped silently.
+	 */
+	val fullCorpus: Boolean = true
 ) {
 	/** `cerveny_ujezd.xml` with generator seed 0, the corpus of #1630. */
 	CERVENY_UJEZD(ExampleNames.CERVENY_UJEZD_AI, CorpusScript.SCRIPT_ID) {
 		override fun newContext(): DefaultSimulationContext = TestFixtures.newCervenyUjezdSimulationContext()
+
+		override fun loop(
+			context: DefaultSimulationContext,
+			endTime: Long,
+			seed: Long
+		): ShuntingLoop = ShuntingLoop(context, endTime, seed = seed)
+	},
+
+	/**
+	 * `vyhybna.xml` of `shuntingLoopAI` with generator seed 0 (Issue #1737): the small station of the qwen2.5 cell. Its
+	 * traffic is the example's own (`LoopTraffic.DEFAULT`, the station's cap of 2); a tool with fewer than 20 states
+	 * is not applicable here.
+	 */
+	SHUNTING_LOOP_AI(ExampleNames.SHUNTING_LOOP_AI, "vyhybna-v2-corpus-1", fullCorpus = false) {
+		override fun newContext(): DefaultSimulationContext = TestFixtures.newShuntingSimulationContext()
 
 		override fun loop(
 			context: DefaultSimulationContext,

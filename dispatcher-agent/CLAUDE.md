@@ -335,12 +335,24 @@ The run file (strict JSON; an unknown key such as `temperature`, `top_p`, `top_k
 does not load: a sampling point or a `num_ctx` is a profile of #1587) names `profiles` (ids),
 `toolModes` (with or without `JSON_PLAN`), the `baseToolMode` (each profile's base cell), the item
 plan `items` (`l1`/`l2`/`l3`/`perf`/`wired`: `BASE`, `ALL` or `NONE`; default L1-L3 and wired on
-the base cells, items 6-7 in every cell), `samplingSeeds` and `trafficSeeds`. The task runs the
+the base cells, items 6-7 in every cell), `samplingSeeds` and `trafficSeeds` (`trafficSeedsByStation`
+gives a station its own). A cell is profile × tool mode × **station** (#1737): `stations` maps each
+profile to its examples (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`), and the
+station selects the corpus of L1-L3, the network of items 6-7 and the example of the wired grid. A
+V2 tool with fewer target states than `trialsPerTool` on a station (`release_hold`: 6 on vyhybna)
+is `NOT_APPLICABLE` there, never dropped silently, and `check` refuses a run file in which a tool
+is applicable on no station of a profile. `overrides` records, per profile, the prompt variant of the
+default profile (the R47 override: `qwen25-7b-instruct` runs V2 as `profileOverrides=[promptVariant]`)
+and a `num_ctx` that gives the prompt reserve of 1,600 tokens (`PromptReserve`: `num_ctx` - `num_predict`
+- the sum of the V2 part budgets; ThinkingCap has 92 at 16,384 and needs 20,480). Item 8 passes only
+when each of the 3 wired runs of a station cell ends `NATURAL_COMPLETION`; the wired grid cannot carry
+a `num_ctx` override (no `aiSweep` axis), so wired runs use the shipped `num_ctx`. The task runs the
 `ollama-test` classes `Acceptance*LiveCheck` of the `acceptance` test package in order: the
 preflight (the #1626 `/api/show` verdict plus `ollama ps` 100 % GPU and one model, the Ollama
 version, the digest, the enforced power limit and VRAM; a failed line stops every later stage),
-L1-L3 on the committed corpora (`cervenyUjezdAI` of #1630 and the Praha low-traffic corpus
-`v2-trial-corpus-praha.tsv`), one lock-stepped `cervenyUjezdAI` run per cell for items 6-7,
+L1-L3 on the committed corpora (`cervenyUjezdAI` of #1630, the Praha low-traffic corpus
+`v2-trial-corpus-praha.tsv` and the vyhybna corpus `v2-trial-corpus-vyhybna.tsv`, written with
+`INTERLOCKSIM_V2_CORPUS_NETWORK=SHUNTING_LOOP_AI`), one lock-stepped run per cell for items 6-7,
 and an `aiSweep` campaign grid per cell for item 8, then writes `build/acceptance/<profile>/`
 `result.json` and `result.md` (each cell folder also keeps the first `/api/chat` request body of
 each item, `first-request-<item>.json`, which the transport line names). Pass rules: `AcceptanceRules`; R50 reruns only infrastructure
@@ -348,7 +360,7 @@ failures and voids a set after 2 reruns (a wired run that `aiSweep` records as `
 output, is moved aside and run again). Re-invoking the task resumes by trial id; a changed run file,
 commit (`-dirty` on an unclean tree), jar, profile or measured model (`identity.json`) is refused
 (`-PacceptanceOut=<folder>` starts a new run elsewhere). **Two models:** list
-both profile ids in `profiles` (each gets its base cell and its own result file), or run the task
+both profile ids in `profiles` (each gets its base cells and its own result file), or run the task
 once per model with its own run file and `-PacceptanceOut`; no code changes. The CI
 self-check (`ModelAcceptanceSelfCheckTest`) runs the whole harness on scripted models.
 

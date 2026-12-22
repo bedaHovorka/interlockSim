@@ -17,6 +17,8 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRun
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -157,16 +159,26 @@ class AcceptanceRulesTest {
 	}
 
 	@Test
-	fun `item 8 needs 3 runs each with a recorded end cause that is no abort`() {
+	fun `item 8 needs 3 runs and each must end NATURAL_COMPLETION - a stall, an idle stop or an abort fails the cell`() {
 		val ok = List(3) { AcceptanceRules.WiredRun("r$it", "NATURAL_COMPLETION") }
 
 		assertThat(AcceptanceRules.wired("c", ok).verdict).isEqualTo(Verdict.PASS)
 		assertThat(AcceptanceRules.wired("c", ok.take(2)).verdict).isEqualTo(Verdict.FAIL)
+		// The ruled bar is exactly 3 wired runs: a larger grid is a run-file error, never more evidence.
+		assertThat(
+			AcceptanceRules.wired("c", ok + AcceptanceRules.WiredRun("r3", "NATURAL_COMPLETION")).verdict
+		).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.wired("c", ok + ok + ok).verdict).isEqualTo(Verdict.FAIL)
 		assertThat(AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", "TIMEOUT_ABORT")).verdict)
 			.isEqualTo(Verdict.FAIL)
 		assertThat(
 			AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", null)).verdict
 		).isEqualTo(Verdict.FAIL)
+		listOf("DISPATCHER_IDLE", "TERMINATED_EARLY", "STARVED", "MANUAL_STOP").forEach { early ->
+			val line = AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", early))
+			assertThat(line.verdict, name = early).isEqualTo(Verdict.FAIL)
+			assertThat(line.figure, name = early).contains("2/3 runs ended NATURAL_COMPLETION")
+		}
 	}
 
 	@Test
@@ -181,29 +193,118 @@ class AcceptanceRulesTest {
 	@Test
 	fun `a run without JSON_PLAN is valid and a cell that does not load is refused`() {
 		val profile = "thinkingcap-qwen-dispatcher"
+		val qwen = "qwen25-7b-instruct"
 		val inlined = ToolMode.INLINED_TOOL_CALLS
-		AcceptanceRunFile(listOf(profile), listOf(inlined, ToolMode.NATIVE_TOOL_RESULTS), inlined).check()
+		val praha = mapOf(profile to listOf(TrialNetwork.PRAHA_LOW_TRAFFIC.example))
+		val reserve = mapOf(profile to ProfileOverride(numCtx = 20_480L))
+
+		fun run(
+			modes: List<ToolMode>,
+			base: ToolMode,
+			perfCycles: Int = 100
+		) = AcceptanceRunFile(
+			listOf(profile),
+			modes,
+			base,
+			praha,
+			reserve,
+			perfCycles = perfCycles
+		)
+		run(listOf(inlined, ToolMode.NATIVE_TOOL_RESULTS), inlined).check()
 
 		assertFailure {
-			AcceptanceRunFile(listOf("qwen25-7b-instruct"), listOf(ToolMode.JSON_PLAN), ToolMode.JSON_PLAN).check()
+			AcceptanceRunFile(
+				listOf(qwen),
+				listOf(ToolMode.JSON_PLAN),
+				ToolMode.JSON_PLAN,
+				mapOf(qwen to listOf(TrialNetwork.CERVENY_UJEZD.example))
+			).check()
 		}.messageContains("does not load")
-		assertFailure { AcceptanceRunFile(listOf(profile), listOf(inlined), inlined, perfCycles = 50).check() }
-			.messageContains("perfCycles")
-		assertFailure { AcceptanceRunFile(listOf("qwen25-7b-instruct"), listOf(inlined), inlined).check() }
-			.messageContains("V2 only")
+		assertFailure { run(listOf(inlined), inlined, perfCycles = 50).check() }.messageContains("perfCycles")
+		assertFailure {
+			AcceptanceRunFile(
+				listOf(qwen),
+				listOf(inlined),
+				inlined,
+				mapOf(qwen to listOf(TrialNetwork.CERVENY_UJEZD.example))
+			).check()
+		}.messageContains("V2 only")
+	}
+
+	@Test
+	fun `a JSON_PLAN cell on a V1-shipped profile loads when the R47 variant override selects V2`() {
+		val qwen = "qwen25-7b-instruct"
+		val run =
+			AcceptanceRunFile(
+				listOf(qwen),
+				listOf(ToolMode.INLINED_TOOL_CALLS, ToolMode.JSON_PLAN),
+				ToolMode.INLINED_TOOL_CALLS,
+				mapOf(qwen to listOf(TrialNetwork.CERVENY_UJEZD.example)),
+				mapOf(qwen to ProfileOverride(promptVariant = PromptVariant.V2))
+			)
+
+		// The variant applies before the tool mode, like the production resolver: a copy that carries the mode
+		// first would still run the V1 variant and refuse to load (Issue #1737).
+		run.check()
+		val json = run.cells.single { it.toolMode == ToolMode.JSON_PLAN }
+		assertThat(json.profileOverrides).isEqualTo(listOf("promptVariant"))
+		assertThat(json.profile().promptVariant).isEqualTo(PromptVariant.V2)
+		assertThat(json.profile().toolMode).isEqualTo(ToolMode.JSON_PLAN)
+	}
+
+	@Test
+	fun `the station seed map is checked and the grid lists are unique`() {
+		val profile = "thinkingcap-qwen-dispatcher"
+		val station = TrialNetwork.CERVENY_UJEZD.example
+		val seed =
+			AcceptanceRunFile(
+				listOf(profile),
+				listOf(ToolMode.INLINED_TOOL_CALLS),
+				ToolMode.INLINED_TOOL_CALLS,
+				mapOf(profile to listOf(station)),
+				mapOf(profile to ProfileOverride(numCtx = 20_480L))
+			)
+
+		// An explicitly empty per-station list overrides the fallback (an elvis cannot recover it) but no run
+		// can start on it: it is refused here, not thrown at the first run (Issue #1737).
+		assertFailure { seed.copy(trafficSeedsByStation = mapOf(station to emptyList())).check() }
+			.messageContains("empty list of traffic seeds")
+		// A misspelled station name must not silently fall back to the global seeds and drop #1725's seeds.
+		assertFailure {
+			seed
+				.copy(
+					trafficSeedsByStation = mapOf(TrialNetwork.SHUNTING_LOOP_AI.example to listOf(0L))
+				).check()
+		}.messageContains("which no profile of the run file runs")
+		// Duplicate entries make colliding cell and trial ids (aiSweep resumes by id): refused, not deduped.
+		assertFailure { seed.copy(profiles = listOf(profile, profile)).check() }.messageContains("twice")
+		assertFailure { seed.copy(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS, ToolMode.INLINED_TOOL_CALLS)).check() }
+			.messageContains("twice")
+		assertFailure { seed.copy(stations = mapOf(profile to listOf(station, station))).check() }
+			.messageContains("twice")
+		// Item 8 holds exactly 3 wired runs per cell at record time, and check refuses a grid that expands past 3.
+		assertFailure { seed.copy(trafficSeeds = listOf(0L, 1L)).check() }.messageContains("expands to 6 runs")
 	}
 
 	@Test
 	fun `two models get a base cell each`() {
+		val cervenyUjezd = TrialNetwork.CERVENY_UJEZD.example
 		val run =
 			AcceptanceRunFile(
 				listOf("thinkingcap-qwen-dispatcher", "thinkingcap-qwen-dispatcher-b"),
 				listOf(ToolMode.INLINED_TOOL_CALLS),
-				ToolMode.INLINED_TOOL_CALLS
+				ToolMode.INLINED_TOOL_CALLS,
+				mapOf(
+					"thinkingcap-qwen-dispatcher" to listOf(cervenyUjezd),
+					"thinkingcap-qwen-dispatcher-b" to listOf(cervenyUjezd)
+				)
 			)
 
 		assertThat(run.cellsOf(CellScope.BASE).map { it.id }).isEqualTo(
-			listOf("thinkingcap-qwen-dispatcher/INLINED_TOOL_CALLS", "thinkingcap-qwen-dispatcher-b/INLINED_TOOL_CALLS")
+			listOf(
+				"thinkingcap-qwen-dispatcher/${ToolMode.INLINED_TOOL_CALLS.name}/$cervenyUjezd",
+				"thinkingcap-qwen-dispatcher-b/${ToolMode.INLINED_TOOL_CALLS.name}/$cervenyUjezd"
+			)
 		)
 	}
 }

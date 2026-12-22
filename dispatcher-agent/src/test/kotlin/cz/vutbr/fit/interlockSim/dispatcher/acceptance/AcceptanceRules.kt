@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import kotlinx.serialization.Serializable
 import kotlin.math.ceil
 
@@ -24,7 +25,10 @@ enum class Verdict {
 	NOT_MEASURED,
 
 	/** The run plan does not run this item in this cell. */
-	NOT_RUN
+	NOT_RUN,
+
+	/** The station's corpus has fewer target states of the tool than the trials ask for (Issue #1737). */
+	NOT_APPLICABLE
 }
 
 /** One pass line of the result file: the item, the grid cell, the corpus (where the item has one), the figure. */
@@ -86,7 +90,9 @@ object AcceptanceRules {
 
 	/**
 	 * Item 2 (L1) on one tool's set of [planned] trials: at least the scaled 19/20 of [planned] with a legal call, and no
-	 * leaked call. A set with fewer finished trials than [planned] (not void) is not measured.
+	 * leaked call. A set with fewer finished trials than [planned] (not void) is not measured. A tool with fewer than
+	 * [planned] target states on the station ([available]; arbiter ruling of 2026-12-20, Issue #1737) is "not
+	 * applicable" there: listed in the result, never dropped silently.
 	 */
 	fun l1(
 		cell: String,
@@ -94,8 +100,20 @@ object AcceptanceRules {
 		tool: String,
 		set: List<TrialOutcome>,
 		void: Boolean,
-		planned: Int
+		planned: Int,
+		available: Int = planned
 	): PassLine {
+		if (available < planned) {
+			return PassLine(
+				"L1",
+				cell,
+				corpus,
+				tool,
+				Verdict.NOT_APPLICABLE,
+				"$available target states of $tool on $corpus, fewer than $planned",
+				"a tool with fewer than $planned target states on the station is not applicable there"
+			)
+		}
 		val n = set.size
 		val legal = set.count { it.anyLegal }
 		val leaks = set.sumOf { it.leaks }
@@ -265,23 +283,27 @@ object AcceptanceRules {
 		val contextShiftCalls: Long? = null
 	)
 
-	/** Item 8: at least [WIRED_RUNS] wired `cervenyUjezdAI` runs, each ending with a recorded cause that is no abort. */
+	/**
+	 * Item 8 by station (arbiter ruling of 2026-12-20, Issue #1737): [WIRED_RUNS] wired runs of the cell's station, and
+	 * each ends `NATURAL_COMPLETION` at its end time. A run that ends on the #943 stall bound, on the idle-work stop
+	 * (`DISPATCHER_IDLE`), on an abort or on any other early end fails the cell (R7: a watchdog stop is a failed run).
+	 * The quality of the dispatching is recorded, not judged.
+	 */
 	fun wired(
 		cell: String,
 		runs: List<WiredRun>
 	): PassLine {
-		val recorded = runs.count { it.endCause != null && it.endCause !in ABORT_CAUSES }
+		val natural = runs.count { it.endCause == NATURAL_COMPLETION }
 		return PassLine(
 			"8",
 			cell,
-			verdict = if (runs.size >= WIRED_RUNS && recorded == runs.size) Verdict.PASS else Verdict.FAIL,
-			figure = "$recorded/${runs.size} runs with a recorded end cause: ${runs.map { it.endCause ?: "none" }}",
-			rule = "$WIRED_RUNS wired cervenyUjezdAI runs, each with a recorded end cause (no abort)"
+			verdict = if (runs.size == WIRED_RUNS && natural == runs.size) Verdict.PASS else Verdict.FAIL,
+			figure = "$natural/${runs.size} runs ended $NATURAL_COMPLETION: ${runs.map { it.endCause ?: "none" }}",
+			rule = "$WIRED_RUNS wired runs of the cell's station, each ending $NATURAL_COMPLETION at its end time"
 		)
 	}
 
-	/** The end causes of a run the sweep killed or that crashed: no recorded end of the run itself. */
-	val ABORT_CAUSES: Set<String> = setOf("TIMEOUT_ABORT", "CRASH")
+	private val NATURAL_COMPLETION: String = RunEndCause.NATURAL_COMPLETION.name
 
 	private fun verdictOf(
 		void: Boolean,

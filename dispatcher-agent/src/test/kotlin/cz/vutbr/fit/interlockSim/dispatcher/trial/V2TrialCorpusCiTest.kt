@@ -14,6 +14,7 @@ import assertk.assertions.contains
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
@@ -82,6 +83,32 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		}
 		assertThat(l3Eligible(praha) { cycles[it.seed to it.step] }, name = "L3-eligible corpus cycles")
 			.isEqualTo(PRAHA_L3_ELIGIBLE)
+	}
+
+	@Test
+	fun `the vyhybna corpus has up to 20 entries per V2 tool and every message is rebuilt with its hash`() {
+		val network = TrialNetwork.SHUNTING_LOOP_AI
+		val vyhybna = V2TrialCorpus.load(network)
+		val cycles = V2TrialCorpus.rebuildAll(network) { it.tracked() }.associateBy { it.seed to it.tick }
+
+		val counts = vyhybna.groupingBy { it.targetTool }.eachCount()
+		assertThat(counts.values.max(), name = "entries of a tool").isLessThanOrEqualTo(V2TrialCorpus.PER_TOOL)
+		assertThat(counts.keys, name = "tools with an entry").isEqualTo(V2TrialCorpus.TOOLS.toSet())
+		vyhybna.forEach { entry ->
+			assertThat(entry.example).isEqualTo(network.example)
+			assertThat(entry.scriptId).isEqualTo(network.scriptId)
+			val cycle = cycles[entry.seed to entry.step]
+			assertThat(cycle, name = "cycle of $entry").isNotNull()
+			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
+			assertThat(cycle.selects(entry.targetTool, network), name = "${entry.targetTool} target at ${entry.step}").isTrue()
+		}
+		assertThat(
+			V2TrialCorpus.notApplicableTools(network, V2TrialCorpus.PER_TOOL),
+			name = "tools with fewer than 20 states on vyhybna"
+		).isEqualTo(VYHYBNA_NOT_APPLICABLE)
+		assertThat(
+			V2TrialCorpus.sha256(V2TrialCorpus::class.java.getResource(V2TrialCorpus.resourceOf(network))!!.readText())
+		).isEqualTo(VYHYBNA_CORPUS_SHA256)
 	}
 
 	/**
@@ -227,5 +254,9 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): 70 of 93 and 106 of 136. */
 		const val CU_L3_ELIGIBLE = 70
 		const val PRAHA_L3_ELIGIBLE = 106
+
+		/** The tools with fewer than 20 states on vyhybna (6 `release_hold` states in the seed-0 run). */
+		val VYHYBNA_NOT_APPLICABLE: List<String> = listOf("release_hold")
+		const val VYHYBNA_CORPUS_SHA256 = "183dcddf773ce19c72ceb589423a78db51e5cd9b80901554d71dd2e338cf927d"
 	}
 }
