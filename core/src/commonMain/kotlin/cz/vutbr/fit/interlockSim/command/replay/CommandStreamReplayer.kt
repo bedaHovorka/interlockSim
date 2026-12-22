@@ -85,6 +85,19 @@ sealed interface ReplayFailure {
 				"Replay failed: cycle $cycleId drained at D=$drainTick holds $command, which has no decision form on " +
 					"the routed path; a routed run cannot have recorded it"
 	}
+
+	/**
+	 * The recording drained a command of the emergency channel at [drainTick], but the replay arm has no emergency
+	 * queue to put it back on (Issue #1735).
+	 */
+	data class NoEmergencyChannel(
+		val drainTick: Long
+	) : ReplayFailure {
+		override val message: String
+			get() =
+				"Replay failed: the recording drained a command of the emergency channel at D=$drainTick, " +
+					"but the replay arm has no emergency queue to put it back on"
+	}
 }
 
 /**
@@ -148,31 +161,64 @@ class CommandStreamReplayer(
 	}
 
 	/**
-	 * The commands of the emergency channel the recording drained at [tick] (Issue #1484; ADR part 1 §6): put back on
-	 * the emergency channel at their D with no snapshot, renamed, in seq order, each with its cycle (`null` for a command
-	 * of `EMERGENCY_SYSTEM`). Call it at the same drain as [dueAt], after it.
+	 * The commands of the emergency channel the recording drained at [tick] (Issue #1484; ADR part 1 §6): in seq
+	 * order, renamed, each with its cycle (`null` for a command of `EMERGENCY_SYSTEM`). Kept as the #1484 accessor's
+	 * public shape (the #1735 review round). This shape carries no post tick P: reposting from it re-stamps P, and the
+	 * stream no longer equals the recording - [repostEmergency] is the accessor a repost goes through, and it feeds
+	 * each record its recorded P too.
 	 */
-	fun emergencyDueAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> = emergencyRecordsAt(tick)
+	fun emergencyDueAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> =
+		emergencyPostsAt(tick).map { it.command to it.cycle }
 
-	/** Puts the emergency commands the recording drained at [tick] back on [queue] ([emergencyDueAt]). */
+	/**
+	 * Puts the commands of the emergency channel the recording drained at [tick] back on [queue] ([emergencyDueAt];
+	 * Issue #1484; ADR part 1 §6): at their D with no snapshot, renamed, in seq order, each with its cycle (`null` for
+	 * a command of `EMERGENCY_SYSTEM`) and its recorded post tick P, so that the replayed stream equals the recorded
+	 * one. Call it at the same drain as [dueAt], after the routed batches are posted.
+	 */
 	fun repostEmergency(
 		tick: Long,
 		queue: EmergencyCommandQueue
 	) {
-		emergencyRecordsAt(tick).forEach { (command, cycle) -> queue.replayPost(command, cycle) }
+		repostEmergency(tick) { queue }
 	}
 
-	private fun emergencyRecordsAt(tick: Long): List<Pair<LowLevelCommand, EmergencyCycle?>> {
+	/**
+	 * [repostEmergency] for a replay arm whose emergency queue may be absent ([queue] gives `null`): a recording that
+	 * holds an emergency command at [tick] then stops the replay with [ReplayFailure.NoEmergencyChannel] (Issue #1735).
+	 */
+	fun repostEmergency(
+		tick: Long,
+		queue: () -> EmergencyCommandQueue?
+	) {
+		val due = emergencyPostsAt(tick)
+		if (due.isEmpty()) return
+		val target = queue()
+		if (target == null) {
+			failure = ReplayFailure.NoEmergencyChannel(tick)
+			return
+		}
+		due.forEach { target.replayPost(it.command, it.cycle, it.postedTick) }
+	}
+
+	/** One recorded emergency command to put back: the command, its cycle and its recorded post tick P. */
+	private class EmergencyReplayPost(
+		val command: LowLevelCommand,
+		val cycle: EmergencyCycle?,
+		val postedTick: Long
+	)
+
+	private fun emergencyPostsAt(tick: Long): List<EmergencyReplayPost> {
 		if (failure != null) return emptyList()
 		return byDrain[tick]
 			.orEmpty()
-			.filter { it.emergencyPostedTick != null }
+			.filter { it.isEmergency }
 			.sortedBy { it.seq }
 			.map { recorded ->
 				val cycle =
 					EmergencyCycle(recorded.cycleId, recorded.observedTick, recorded.snapshotTick)
 						.takeIf { recorded.cycleId != EmergencyCycle.SYSTEM_CYCLE_ID }
-				recorded.command.renamed(::rename) to cycle
+				EmergencyReplayPost(recorded.command.renamed(::rename), cycle, checkNotNull(recorded.emergencyPostedTick))
 			}
 	}
 

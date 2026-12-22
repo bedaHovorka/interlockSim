@@ -28,7 +28,7 @@ package cz.vutbr.fit.interlockSim.command
  * | [OPERATOR] | Human operator override (SEMI_AUTO approval, MANUAL commands). |
  * | [EXPIRY] | The kernel's reservation expiry released a route by its clock (rows C1-C3 of #1475). |
  * | [ORPHAN_SWEEP] | The orphan reservation sweeper cancelled a route (rows C4-C6). |
- * | [EMERGENCY_SYSTEM] | The R9 emergency path restricted by itself (row C13; no producer yet). |
+ * | [EMERGENCY_SYSTEM] | The R9 emergency path restricted by itself (row C13). No code posts one today: an LLM emergency `cancel_route` carries [LLM]. |
  * | [WATCHDOG] | The #1485 watchdog stopped the run (row C14; producer: #1485). |
  *
  * **The full set (Issue #1476).** Every author other than [LLM] and [TIMEOUT_NOOP] breaks a clean run
@@ -86,7 +86,12 @@ enum class ActionAuthor {
 	/** The orphan reservation sweeper's stale, partial or phantom release (rows C4-C6, Issue #1476). */
 	ORPHAN_SWEEP,
 
-	/** A restricting command the R9 emergency path issued by itself (row C13; no producer yet, Issue #1476). */
+	/**
+	 * A restricting command the R9 emergency path issued by itself (row C13, Issue #1476). The author exists and the
+	 * emergency channel, the MANUAL author table, the recording and the replay all handle it, but no code posts one
+	 * today: the V2 `cancel_route(route, emergency = true)` of the LLM posts an `EmergencyCancel` that carries
+	 * [LLM] (Issue #1639), and it is replayed with that author (Issue #1735).
+	 */
 	EMERGENCY_SYSTEM,
 
 	/**

@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.HeaderMismatch
+import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
@@ -190,16 +191,22 @@ internal class ReplayCommand(
 			} catch (e: IllegalArgumentException) {
 				return Read.Refused(refused("the command stream of $runJson is corrupt: ${e.message}"))
 			}
-		// Issue #1484: a command of the emergency channel has no decision to feed; the routed replay does not put it
-		// back yet (no routed producer posts one before SP11), so such a recording is refused, never replayed without it.
-		recording.commands.firstOrNull { it.emergencyPostedTick != null }?.let {
+		// Issue #1735: a command of the emergency channel is put back on the replay arm's emergency queue at its recorded
+		// drain tick (RoutedReplayFeeder). A record the replay can never feed - beyond the run's last control step, or,
+		// as a corrupt recording, before the first - is refused here instead of silently dropping and ending in a vague
+		// "Replay differs".
+		recording.unfeedableEmergencyCommand()?.let { (record, where) ->
 			return Read.Refused(
-				refused("the recorded command ${it.seq} came through the emergency channel, which this replay does not feed")
+				refused(
+					"the recorded emergency command ${record.seq} (${record.command}) was drained at tick " +
+						"${record.drainTick}, $where, so this replay cannot feed it"
+				)
 			)
 		}
 		// Fix round 2 (M4): a parent the routed replay cannot feed is refused here. Issue #1588: the feeder's own
 		// predicate, so a V2 parent it carries out (set_route, cancel_route by id, renew_route) is replayed too.
-		recording.commands.firstOrNull { it.parent?.hasRoutedForm() != true }?.let {
+		// An emergency command is no routed parent (it is not translated again), so it is not judged here.
+		recording.commands.firstOrNull { it.emergencyPostedTick == null && it.parent?.hasRoutedForm() != true }?.let {
 			return Read.Refused(
 				refused("the recorded command ${it.seq} has the parent ${it.parent}, which has no decision form")
 			)
@@ -219,7 +226,8 @@ internal class ReplayCommand(
 		/**
 		 * Nothing was replayed: bad arguments, an unreadable file, no stream, a corrupt stream, a header mismatch
 		 * (build, platform, schema, kDisco, seed, `DT_MAX`, network file, control step, K, idle bound), a run that
-		 * ended early, a run whose dispatcher mode left AUTO, or a replay that delivered no run end.
+		 * ended early, a recorded emergency command this replay cannot feed (drained beyond the run's last control step
+		 * or before the first one), a run whose dispatcher mode left AUTO, or a replay that delivered no run end.
 		 */
 		const val EXIT_REFUSED: Int = 2
 
@@ -300,6 +308,26 @@ internal class ReplayCommand(
 			build: String
 		): String =
 			if (ReplayHeader.isPinnedBuild(build)) verdictMessage else "$verdictMessage\n${ReplayHeader.UNPINNED_BUILD_CAVEAT}"
+
+		/**
+		 * The first emergency record this replay cannot feed, with the window clause: a drain tick after the run's last
+		 * control step, or - a corrupt recording - before the first one. Tick k fires at t = (k - 1) * step (the first
+		 * control step is at t = 0, and one fires at t == endTime: endTime 20 gives 11 steps, pinned by
+		 * `ShuntingLoopControlPeriodTest`), so a tick is late when (k - 1) * step > endTime.
+		 */
+		private fun CommandStreamRecording.unfeedableEmergencyCommand(): Pair<RecordedCommand, String>? =
+			commands.firstNotNullOfOrNull { record ->
+				if (!record.isEmergency) {
+					null
+				} else {
+					when {
+						(record.drainTick - 1) * header.controlStepSimSeconds > requestedEndTime ->
+							record to "after the last control step of the run (end time $requestedEndTime)"
+						record.drainTick < 1 -> record to "before the first control step"
+						else -> null
+					}
+				}
+			}
 
 		private fun refused(reason: String): Result = Result("Replay refused: $reason", EXIT_REFUSED)
 
