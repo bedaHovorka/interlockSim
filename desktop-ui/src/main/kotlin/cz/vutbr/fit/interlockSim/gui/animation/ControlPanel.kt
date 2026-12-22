@@ -33,7 +33,8 @@ import javax.swing.JPanel
  *   step controls sit beside it in [cz.vutbr.fit.interlockSim.gui.SimulationControlPanel] since
  *   Goal 8 (the short doc note that denied a pause button went stale then).
  * - Time formatting: HH:MM:SS.mmm (hours:minutes:seconds.milliseconds)
- * - Status values: [SimulationStatus.READY], [SimulationStatus.RUNNING], [SimulationStatus.STOPPED]
+ * - Status values: [SimulationStatus.READY], [SimulationStatus.RUNNING], [SimulationStatus.PAUSED],
+ *   [SimulationStatus.STOPPED]
  *
  * @since 2026-01-22
  * @see cz.vutbr.fit.interlockSim.gui.Frame
@@ -46,7 +47,7 @@ class ControlPanel : JPanel() {
 	private val timeLabel: JLabel
 
 	/**
-	 * Label displaying current simulation status (Ready/Running/Stopped).
+	 * Label displaying current simulation status (Ready/Running/Paused/Stopped).
 	 */
 	private val statusLabel: JLabel
 
@@ -142,7 +143,22 @@ class ControlPanel : JPanel() {
 	 * @param status The new status to display
 	 */
 	fun updateStatus(status: SimulationStatus) {
+		shownStatus = status
 		statusLabel.text = "Status: ${status.displayName}"
+	}
+
+	/** The status the label shows; [showPaused] moves it only between [SimulationStatus.RUNNING] and [SimulationStatus.PAUSED]. */
+	private var shownStatus: SimulationStatus = SimulationStatus.READY
+
+	/**
+	 * Shows a paused run as "Paused" and a resumed one as "Running" (Issue #1729 F5: the label read "Running" while the
+	 * run was paused). Ignored unless a run is on: a pause event after the run stopped must not undo "Stopped".
+	 *
+	 * Must be called from the Event Dispatch Thread (EDT).
+	 */
+	fun showPaused(paused: Boolean) {
+		if (shownStatus != SimulationStatus.RUNNING && shownStatus != SimulationStatus.PAUSED) return
+		updateStatus(if (paused) SimulationStatus.PAUSED else SimulationStatus.RUNNING)
 	}
 
 	/**
@@ -189,6 +205,9 @@ class ControlPanel : JPanel() {
 
 		/** Simulation is actively executing. */
 		RUNNING("Running"),
+
+		/** The run is on and held by the Pause button or a step control (Issue #1729). */
+		PAUSED("Paused"),
 
 		/** Simulation has finished or was stopped. */
 		STOPPED("Stopped")
