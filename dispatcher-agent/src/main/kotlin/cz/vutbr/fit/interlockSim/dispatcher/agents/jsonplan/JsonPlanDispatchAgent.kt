@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.CyclePromptCuts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptCapture
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SingleAttemptDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.EMERGENCY_PARAM
@@ -98,6 +99,9 @@ class JsonPlanDispatchAgent(
 		// cut or an unparseable answer shows them again in the next message.
 		val message = resultsBlock() + renderer.render(observation, context[CyclePromptCuts])
 		val replies = context[OllamaCycleReplies]
+		val capture = context[PromptCapture.CycleCapture]
+		capture?.recordSystem(systemPrompt)
+		capture?.recordMessage(message)
 		val reply =
 			try {
 				SeededOllamaJsonClient.chat(config, systemPrompt, message, schema, seed)
@@ -106,6 +110,7 @@ class JsonPlanDispatchAgent(
 				replies?.recordMalformed()
 				throw e
 			}
+		capture?.recordReply(reply.content, reply.thinking)
 		replies?.record(reply.doneReason, reply.evalCount, reply.thinking.length, reply.content.length, reply.promptEvalCount)
 		if (reply.doneReason == OllamaReplyObserver.DONE_REASON_LENGTH) {
 			logger.debug {
@@ -116,7 +121,13 @@ class JsonPlanDispatchAgent(
 		}
 		val answer = JsonPlanAnswer.parse(reply.content, tools)
 		val emergencyFirst = answer.actions.sortedBy { if (isEmergency(it)) 0 else 1 }
-		val results = emergencyFirst.associateWith { action -> textOf(action.tool.execute(action.args)) }
+		val results =
+			emergencyFirst.associateWith { action ->
+				val result = action.tool.execute(action.args)
+				val text = textOf(result)
+				capture?.recordToolResult(action.tool.name, action.args, text, result is ToolResult.Success)
+				text
+			}
 		pendingResults = answer.actions.map { "- ${callOf(it)}: ${results.getValue(it)}" }
 		logger.debug {
 			"JsonPlanDispatchAgent: ${answer.actions.size} action(s) carried out (simTime=${observation.snapshot.simTime})"

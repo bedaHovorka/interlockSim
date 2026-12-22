@@ -22,6 +22,7 @@ import ai.koog.serialization.JSONPrimitive
 import ai.koog.serialization.JSONSerializer
 import ai.koog.serialization.typeToken
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
 
 /**
  * Bridges one [DomainTool] to Koog's native tool-calling runtime (SP2b.9, Issue #566).
@@ -56,9 +57,14 @@ class KoogToolAdapter(
 
 	override suspend fun execute(args: Map<String, Any?>): String {
 		logger.debug { "KoogToolAdapter(${domainTool.name}).execute: args=$args" }
+		val capture = currentCoroutineContext()[PromptCapture.CycleCapture]
 		return when (val result = domainTool.execute(args)) {
-			is ToolResult.Success -> formatSuccessData(result.data)
-			is ToolResult.Error -> throw ToolException.ValidationFailure(result.message)
+			is ToolResult.Success ->
+				formatSuccessData(result.data).also { capture?.recordToolResult(domainTool.name, args, it, ok = true) }
+			is ToolResult.Error -> {
+				capture?.recordToolResult(domainTool.name, args, result.message, ok = false)
+				throw ToolException.ValidationFailure(result.message)
+			}
 		}
 	}
 

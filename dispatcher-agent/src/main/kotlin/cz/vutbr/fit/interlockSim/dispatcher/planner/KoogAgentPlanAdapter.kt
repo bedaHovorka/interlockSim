@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CyclePromptCuts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptCapture
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SingleAttemptDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SkippedTrainsNote
@@ -38,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.time.Duration
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.TimeSource
 
 /**
@@ -242,8 +244,17 @@ class KoogAgentPlanAdapter(
 	val circuitBreaker: LlmCircuitBreaker = LlmCircuitBreaker(),
 	private val nextSectionOfferCounter: NextSectionOfferCounter = NextSectionOfferCounter.LIVE,
 	private val emergencyQueue: EmergencyCommandQueue? = null,
-	private val emergencyQueueSource: () -> EmergencyCommandQueue? = { null }
+	private val emergencyQueueSource: () -> EmergencyCommandQueue? = { null },
+	/**
+	 * The diagnostic capture (Issue #1727): `null`, the default of a run without `-D`, records nothing. The adapter is
+	 * one run's planner, so it takes one run directory of the capture ([PromptCapture.beginRun]).
+	 */
+	promptCapture: PromptCapture? = PromptCapture.active
 ) : DispatcherPlanner {
+	// The capture never fails a run: a directory that cannot start switches this run's capture off (logged).
+	private val runCapture: PromptCapture.RunCapture? =
+		promptCapture?.let { capture -> runCatching { capture.beginRun() }.getOrNull() }
+
 	companion object {
 		private val logger = KotlinLogging.logger {}
 
@@ -361,13 +372,17 @@ class KoogAgentPlanAdapter(
 			// The cycle's replies ride in the coroutine context, where OllamaReplyObserver's hook
 			// finds them (Issue #1342).
 			val decisions =
-				withContext(replies + (cyclePromptCuts ?: CyclePromptCuts())) {
+				withContext(replies + (cyclePromptCuts ?: CyclePromptCuts()) + (cycleCapture ?: EmptyCoroutineContext)) {
 					withTimeout(inferenceTimeout.toMillis()) { agent.decideAsync(observation) }
 				}
 			InferenceAttempt.Success(decisions, mark.elapsedNow().inWholeMilliseconds)
 		} catch (e: TimeoutCancellationException) {
 			InferenceAttempt.TimedOut(mark.elapsedNow().inWholeMilliseconds)
 		} catch (e: CancellationException) {
+			// Issue #1727: a stop cancels the inference in flight; the cycle's capture is written out marked
+			// interrupted before the cancellation propagates, so a stopped diagnostic run keeps its last cycle.
+			cycleCapture?.finishInterrupted()
+			cycleCapture = null
 			throw e
 		} catch (e: Exception) {
 			InferenceAttempt.Failed(e, mark.elapsedNow().inWholeMilliseconds)
@@ -503,6 +518,10 @@ class KoogAgentPlanAdapter(
 		cycleReplies = replies
 		// Issue #1637: the cycle message records its cut parts here.
 		cyclePromptCuts = CyclePromptCuts()
+		// Issue #1727: the diagnostic capture of this cycle, written at its end ([reportTick]).
+		// No suspension may sit between here and the capture's finish in reportTick (the stopped-run flush lives
+		// in the inference's cancellation catch), or a stopped run loses its window (Issue #1727).
+		cycleCapture = runCapture?.beginCycle()
 		var attempt = attemptInference(a, observation, cycleStart, replies)
 		if (replies.generationCut) {
 			return reportCutCycle(attempt, observation)
@@ -858,6 +877,10 @@ class KoogAgentPlanAdapter(
 	@Volatile
 	private var cyclePromptCuts: CyclePromptCuts? = null
 
+	/** The diagnostic capture of the cycle in progress (Issue #1727); `null` when the capture is off. */
+	@Volatile
+	private var cycleCapture: PromptCapture.CycleCapture? = null
+
 	/** The emergency-queue mark of the cycle in progress ([acceptedLlmEmergencyPosts] at its start; Issue #1484). */
 	@Volatile
 	private var emergencyPostMark: Long = 0L
@@ -1074,6 +1097,8 @@ class KoogAgentPlanAdapter(
 		cycleHistory.skippedTrainsNote.recordCycle(skippedTrainIds, silent = SilentCycleCause.isSilent(outcome))
 		// Issue #1624: the dock's last silent cycle, with k = the trains the note names after this cycle.
 		val silentCause = SilentCycleCause.of(outcome, timeoutNoOpCause)
+		cycleCapture?.finish(silentCause)
+		cycleCapture = null
 		silentCause?.let { cause ->
 			cycleHistory.silentCycleBoard.publish(
 				LastSilentCycle(cause, simTime, cycleHistory.skippedTrainsNote.trainCount)

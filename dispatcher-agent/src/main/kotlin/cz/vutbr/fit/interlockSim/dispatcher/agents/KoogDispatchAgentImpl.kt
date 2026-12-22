@@ -75,7 +75,9 @@ class KoogDispatchAgentImpl(
 	 * What the V2 tools pre-check against (ruling D2 on #1639): on [ToolSurface.V2] a NEXT SECTION whose target more
 	 * than one route reaches names the resolver's route as `via` ([V2NextHopVia]); `null` offers no `via`.
 	 */
-	private val v2Inputs: V2ToolInputs? = null
+	private val v2Inputs: V2ToolInputs? = null,
+	/** The system prompt the [aiAgent] was built with, for the diagnostic capture (Issue #1727). */
+	private val systemPrompt: String? = null
 ) : KoogDispatchAgent {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -111,7 +113,12 @@ class KoogDispatchAgentImpl(
 	internal val builtAgent: AIAgent<String, String> get() = aiAgent
 
 	override suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand> {
-		val userPrompt = renderer.render(observation, currentCoroutineContext()[CyclePromptCuts])
+		val context = currentCoroutineContext()
+		val userPrompt = renderer.render(observation, context[CyclePromptCuts])
+		context[PromptCapture.CycleCapture]?.let { capture ->
+			systemPrompt?.let(capture::recordSystem)
+			capture.recordMessage(userPrompt)
+		}
 		val finalText = aiAgent.run(userPrompt)
 		logger.debug {
 			"KoogDispatchAgentImpl.decideAsync: simTime=${observation.snapshot.simTime}, " +
