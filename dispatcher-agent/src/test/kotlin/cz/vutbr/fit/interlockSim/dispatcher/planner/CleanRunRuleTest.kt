@@ -617,10 +617,10 @@ class CleanRunRuleTest {
 	fun `a run with no SEMI_AUTO row writes the four operator row counts as zero`() {
 		val snapshot = llmRun().finish(RunEndCause.NATURAL_COMPLETION)
 
-		assertThat(listOf(snapshot.operatorApproved, snapshot.operatorExpired))
-			.containsExactly(0L, 0L)
-		assertThat(listOf(snapshot.operatorApprovedStale, snapshot.operatorExpiredStale))
-			.containsExactly(0L, 0L)
+		assertThat(snapshot.operatorApproved).isEqualTo(0L)
+		assertThat(snapshot.operatorExpired).isEqualTo(0L)
+		assertThat(snapshot.operatorApprovedStale).isEqualTo(0L)
+		assertThat(snapshot.operatorExpiredStale).isEqualTo(0L)
 	}
 
 	/**

@@ -553,6 +553,23 @@ class DispatcherRunSnapshotTest {
 		assertThat(decoded.modelProfile).isNull()
 	}
 
+	/** The schema-54 files (#1729 F6 came later): the four operator-row counts decode absent, not zero. */
+	@Test
+	fun `a snapshot without the operator row counts decodes with them absent`() {
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith())
+		val withoutKeys =
+			json.parseToJsonElement(encoded).jsonObject.filterKeys {
+				it !in setOf("operatorApproved", "operatorExpired", "operatorApprovedStale", "operatorExpiredStale")
+			}
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKeys).toString())
+
+		assertThat(decoded.operatorApproved).isNull()
+		assertThat(decoded.operatorExpired).isNull()
+		assertThat(decoded.operatorApprovedStale).isNull()
+		assertThat(decoded.operatorExpiredStale).isNull()
+	}
+
 	/**
 	 * The owner ruling of 2026-11-27 on the review round (Issue #1342): a run records how many of
 	 * its cycles a cut generation hit — the structured trace a run JSON needs once the emission seal

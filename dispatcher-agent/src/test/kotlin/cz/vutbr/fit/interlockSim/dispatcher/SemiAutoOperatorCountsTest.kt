@@ -12,10 +12,10 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
-import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.OperatorRowEvents
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
@@ -37,22 +37,7 @@ import java.util.concurrent.TimeUnit
 @DisplayName("SEMI_AUTO row approvals and expiries are reported apart (Issue #1729 F6)")
 @Timeout(10, unit = TimeUnit.SECONDS)
 class SemiAutoOperatorCountsTest {
-	private class Events : OperatorRejectionSink {
-		val taken = mutableListOf<Boolean>()
-		val stale = mutableListOf<Boolean>()
-
-		override fun onOperatorRejected(rejection: OperatorRejection) = Unit
-
-		override fun onOperatorRowTaken(approved: Boolean) {
-			taken += approved
-		}
-
-		override fun onOperatorRowStale(approved: Boolean) {
-			stale += approved
-		}
-	}
-
-	private val events = Events()
+	private val events = OperatorRowEvents()
 	private val rows = SemiAutoRowHolder()
 	private val queue = DirectDecisionHandOff()
 	private var tick = 10L
@@ -116,6 +101,5 @@ class SemiAutoOperatorCountsTest {
 
 		assertThat(events.taken).containsExactly(false)
 		assertThat(events.stale).containsExactly(false)
-		assertThat(events.taken.size).isEqualTo(1)
 	}
 }

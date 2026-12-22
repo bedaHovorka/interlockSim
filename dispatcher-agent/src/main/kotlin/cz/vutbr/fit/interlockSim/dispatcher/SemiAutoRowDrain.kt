@@ -140,7 +140,10 @@ internal class SemiAutoRowDrain(
 			when {
 				inlineRow != null -> commitInline(row, inlineRow, tick, inline)
 				run != null -> postRouted(row, run)
-				else -> holder.settle(row.id, SemiAutoRowState.RUN_ENDED, SemiAutoRowHolder.OUTCOME_RUN_ENDED)
+				else -> {
+					holder.settle(row.id, SemiAutoRowState.RUN_ENDED, SemiAutoRowHolder.OUTCOME_RUN_ENDED)
+					noteSettled(row.id, stale = false)
+				}
 			}
 		}
 	}
@@ -154,9 +157,9 @@ internal class SemiAutoRowDrain(
 		val correlation = inlineRow.operatorCorrelation(tick)
 		val n = row.batch.snapshotTick
 		if (tick - n > LowLevelDrain.STALENESS_BOUND_STEPS) {
-			inline.reportStale(inlineRow, correlation, LowLevelDrain.staleDenial(n, tick))
-			holder.settle(row.id, SemiAutoRowState.STALE, SemiAutoRowHolder.OUTCOME_STALE)
-			noteSettled(row.id, stale = true)
+			val denial = LowLevelDrain.staleDenial(n, tick)
+			inline.reportStale(inlineRow, correlation, denial)
+			settle(row.id, denial)
 			return
 		}
 		settle(row.id, inline.commitHeld(inlineRow, row.batch, correlation))
@@ -199,8 +202,10 @@ internal class SemiAutoRowDrain(
 			val denial = posted.results.firstNotNullOfOrNull(::denialOf)
 			when {
 				denial != null -> settle(id, denial)
-				posted.results.size < posted.commands ->
+				posted.results.size < posted.commands -> {
 					holder.settle(id, SemiAutoRowState.REFUSED, SemiAutoRowHolder.OUTCOME_NOT_CARRIED)
+					noteSettled(id, stale = false)
+				}
 				else -> settle(id, null)
 			}
 		}

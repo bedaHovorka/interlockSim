@@ -37,20 +37,21 @@ freezes a row's age.
 
 | # | Speed | Action | Pass bar |
 |---|---|---|---|
-| 1 | 1x | Approve a row within 1 s wall time of its appearance | It commits with author `OPERATOR` (`actionsByAuthor.OPERATOR` grows; the row shows "committed") |
+| 1 | 1x | Approve a row within 1 s wall time of its appearance | `operatorApproved` == 1 and `operatorApprovedStale` == 0; the row shows "committed" (F6 counts; the author totals are never used) |
 | 2 | 1x | Approve a row without a pause, after reading it | Record whether it commits or is refused `STALE_SNAPSHOT` (no bar) |
-| 3 | 50x preset | Approve with no pause | Expected: refused `STALE_SNAPSHOT`, author `OPERATOR` (`staleRefusalsByAuthor.OPERATOR` grows; one Warnings entry "SEMI_AUTO row stale, replanned"). Record what happened: the wall window is 0.04–0.08 s |
-| 4 | 50x preset | Pause (`Space`), approve, resume | It commits with author `OPERATOR` |
-| 5 | any | Reject a row | `operatorRejected` grows by exactly 1; no refusal count changes (`denialsByCode`, `staleRefusals`); judged from the run JSON like every step (the known limits below) |
+| 3 | 50x preset | Approve with no pause | Expected: refused `STALE_SNAPSHOT`, author `OPERATOR` (`operatorApproved` == 1 and `operatorApprovedStale` == 1; one Warnings entry "SEMI_AUTO row stale, replanned"). Record what happened: the wall window is 0.04–0.08 s |
+| 4 | 50x preset | Pause (`Space`), approve, resume | `operatorApproved` == 1 and `operatorApprovedStale` == 0; the row shows "committed" |
+| 5 | any | Reject a row | `operatorRejected` == 1, the four row counts stay 0: a reject publishes no denial (the routed row unit test pins it) and the row panel shows "rejected". Judged from the run JSON like every step |
 
-Known limits of this script (Issue #1729): the counts of the run JSON are totals for the run, so judge a step by the
-difference between two runs or two reads. Since schema 55 (F6) the OPERATOR rows are split: `operatorApproved` (rows the
-operator approved), `operatorExpired` (rows taken past K without an approval, which also commit or go stale as author
-`OPERATOR`), `operatorApprovedStale` and `operatorExpiredStale` (their `STALE_SNAPSHOT` refusals) and `operatorRejected`.
-Judge steps 1 to 5 by these split counts, not by the author totals, which also hold the expired rows; the step window
-holds only when no other rejection happened in the run. During the run the dashboard cannot help: it has no
+Known limits of this script (Issue #1729): the run JSON is written once, at the Stop, so every step is judged from
+its own run's JSON. Since schema 55 (F6) the OPERATOR rows are split: `operatorApproved` (rows the operator approved
+that a drain took), `operatorExpired` (rows taken past K without an approval, which go stale as author `OPERATOR`),
+`operatorApprovedStale` and `operatorExpiredStale` (their `STALE_SNAPSHOT` refusals) and `operatorRejected`. Judge
+steps 1 to 5 by these split counts, not by the author totals, which also hold the expired rows; the step window holds
+only when no other rejection or expiry happened in the run. During the run the dashboard cannot help: it has no
 `operatorRejected` counter and fills its refusal figures only at STOPPED (`MetricsDashboardPanel.showRunEnd`), so a
-step is judged from the run JSON after the Stop. At 1x
+step is judged from the run JSON after the Stop. An approved row the run carried nowhere (the run ended or settled
+NOT_CARRIED) still shows in `operatorApproved` without a commit or a refusal. At 1x
 a row goes stale after K = 2 control steps, which is about 2 s of wall time, so do step 2 with the speed slider at
 0.5x or less (F7). A Stop took about 10 s in the Order 8 check (F8, not measured again); wait for the toolbar to
 read "Stopped" before the next step.
