@@ -181,13 +181,12 @@ records `modelProfile.toolMode = JSON_PLAN` and the seed as `params.seed`
 (`null` in the tool-calling mode).
 
 **Cycle capture (Issue #1727), diagnostic runs only.** `-Dinterlocksim.dispatcher.promptCaptureDir=<dir>` makes
-`PromptCapture` write, in the dispatcher itself (no layer between it and Ollama), one subdirectory per run,
-`<dir>/run-<UTC start>-p<pid>-<n>` (so runs of one JVM, such as a GUI session, and runs of separate JVMs, such as an
-`aiSweep` grid, never mix or overwrite). Each run directory holds `system.txt` and per inferring cycle
-`message-NNNN.txt` (the cycle message), `reply-NNNN.json` (the model's `content`, `thinking` and `tool_calls` of
-each `/api/chat` reply), `tool-results-NNNN.txt` (each tool call and its result) and `silent-NNNN.txt` (the
-`SilentCycleCause` name, or `none`). It is off by default and changes no run JSON key. A run with it on is a
-diagnostic run: the campaigns of Orders 13 and 14 run with it off.
+`PromptCapture` record every cycle in the dispatcher itself (no new proxy layer between it and Ollama): one
+subdirectory per run under the named directory, allocated exclusively so runs never mix or overwrite;
+`PromptCapture` owns the file layout (`system.txt`, per cycle `message-NNNN.txt`, `reply-NNNN.json`,
+`tool-results-NNNN.txt` and `silent-NNNN.txt`, the last naming the `SilentCycleCause`, `none` or `interrupted` for a
+stop mid-inference). The capture is off by default and changes no run JSON key. A run with it on is a diagnostic
+run: the campaigns of Orders 13 and 14 run with it off.
 
 To record the input of `JsonPlanSeedReproducibilityOllamaTest` (it needs `system.txt` and 3 `cervenyUjezdAI`
 messages of a JSON-plan run, V2 prompt variant), run the example in JSON-plan mode with the capture on, then point

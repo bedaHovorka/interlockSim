@@ -11,13 +11,11 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -36,22 +34,25 @@ import kotlin.coroutines.CoroutineContext
  *
  * A run with the capture on is a **diagnostic run**, not a campaign run: the campaigns run with it off.
  *
- * **One subdirectory per run.** Every run takes its own directory `run-<UTC start>-p<pid>-<n>` under [dir]
- * ([beginRun]): the start time and the process id keep two JVMs on one directory apart, `n` counts the runs of one JVM
- * (an `aiSweep` child is one run per JVM, a GUI session may run several). Nothing is overwritten and every file is
- * attributable to its run. Each run directory holds, with the cycle number `NNNN` counting the cycles that ran an
- * inference, from 1:
+ * **One subdirectory per run.** Every run allocates its own directory `run-<UTC start>-p<pid>-<n>` under [dir]
+ * ([beginRun]) exclusively (`Files.createDirectory`, so a name another process holds is never reused; the per-JVM
+ * counter `n` moves on): the start time and the process id keep two JVMs on one directory apart, and `n` numbers the
+ * directories one JVM allocates (an `aiSweep` child is one run per JVM, a GUI session may run several). Nothing is
+ * overwritten and every file is attributable to its run. Each run directory holds, with the cycle number `NNNN`
+ * counting the cycles that ran an inference, from 1:
  * - `system.txt`: the system prompt, written with the run's first cycle;
  * - `message-NNNN.txt`: the cycle message the model was shown;
  * - `reply-NNNN.json`: a JSON array, one object per `/api/chat` reply of the cycle, with the model's `content`,
  *   `thinking` and `tool_calls` as Ollama returned them;
  * - `tool-results-NNNN.txt`: one line per tool call of the cycle, the call and its result (or its error);
- * - `silent-NNNN.txt`: the silent cause of the cycle ([SilentCycleCause] name), or `none` when it was not silent.
+ * - `silent-NNNN.txt`: the silent cause of the cycle ([SilentCycleCause] name), `none` when it was not silent, or
+ *   `interrupted` when the run stopped this cycle mid-inference.
  *
  * `system.txt` and `message-*.txt` in one run directory are the input `JsonPlanSeedReproducibilityOllamaTest` reads:
  * its `INTERLOCKSIM_JSONPLAN_MESSAGES` names ONE run directory.
  *
- * A write that fails is logged and never fails the cycle.
+ * A write that fails is logged and never fails the cycle; a run whose directory cannot start is caught at its
+ * single calling seam (the plan adapter) and that run goes on uncaptured.
  *
  * @param dir the directory the run directories go to; created on first write
  * @since Issue #1727 (Goal 9B SP11.18)
@@ -91,18 +92,39 @@ class PromptCapture(
 			try {
 				Files.createDirectories(file.parent)
 				Files.writeString(file, text)
-			} catch (e: IOException) {
-				logger.warn(e) { "PromptCapture: could not write $file; the cycle goes on" }
-			} catch (e: RuntimeException) {
+			} catch (e: Exception) {
+				// A diagnostic capture never fails a cycle; a programming error degrades to the warning as well.
 				logger.warn(e) { "PromptCapture: could not write $file; the cycle goes on" }
 			}
 		}
 	}
 
 	/** Starts the capture of one run, in its own subdirectory of [dir]; no file is written before its first cycle. */
-	fun beginRun(): RunCapture {
-		val name = "run-${STAMP.format(Instant.now())}-p${ProcessHandle.current().pid()}-${runsInThisJvm.incrementAndGet()}"
-		return RunCapture(dir.resolve(name))
+	fun beginRun(): RunCapture = beginRun(STAMP.format(Instant.now()), ProcessHandle.current().pid())
+
+	/**
+	 * [beginRun] with the stamp and the process id named, so a test can pin the no-overwrite guarantee. Two processes
+	 * of one container grid can stamp the same second with the same pid and start at the same `n`, so the directory is
+	 * allocated exclusively: the first name no other process holds wins, and the next attempt takes the next per-JVM
+	 * counter.
+	 */
+	internal fun beginRun(
+		stamp: String,
+		pid: Long
+	): RunCapture {
+		Files.createDirectories(dir)
+		// Each attempt takes the next per-JVM counter, so the loop always makes progress; a name another process
+		// holds is never reused and the counter is never rewound.
+		while (true) {
+			val n = runsInThisJvm.incrementAndGet()
+			val candidate = dir.resolve("run-$stamp-p$pid-$n")
+			try {
+				Files.createDirectory(candidate)
+				return RunCapture(candidate)
+			} catch (e: FileAlreadyExistsException) {
+				logger.debug(e) { "PromptCapture: the run directory $candidate exists (another process holds it)" }
+			}
+		}
 	}
 
 	/** The capture of ONE run: its directory, its system prompt (once) and its cycle numbers. */
@@ -132,7 +154,9 @@ class PromptCapture(
 		/** The context key of [CycleCapture]. */
 		companion object Key : CoroutineContext.Key<CycleCapture>
 
-		private val messages = CopyOnWriteArrayList<String>()
+		/** The cycle message the model was shown (a retried cycle shows it again; the last one is kept). */
+		@Volatile
+		private var message: String? = null
 		private val replies = CopyOnWriteArrayList<JsonElement>()
 		private val toolResults = CopyOnWriteArrayList<String>()
 
@@ -141,20 +165,19 @@ class PromptCapture(
 			run.recordSystem(text)
 		}
 
-		/** The cycle message the model was shown (a retried cycle shows it again; the last one is kept). */
 		fun recordMessage(text: String) {
-			messages += text
+			message = text
 		}
 
-		/** One `/api/chat` reply, given as its raw body: the `message` object is kept, else the body as text. */
-		fun recordReplyBody(body: String) {
-			val message =
-				try {
-					(Json.parseToJsonElement(body) as? JsonObject)?.get("message")
-				} catch (e: SerializationException) {
-					null
-				}
-			replies += message ?: JsonPrimitive(body)
+		/**
+		 * One `/api/chat` reply of the cycle, its `message` element already parsed by the observer's hook: one parse
+		 * per reply serves both the capture and the reply stats. An unparseable body is kept as text.
+		 */
+		fun recordParsedReply(
+			message: JsonElement?,
+			rawBody: String
+		) {
+			replies += message ?: JsonPrimitive(rawBody)
 		}
 
 		/** One reply of the JSON-plan mode, which reads `content` and `thinking` itself. */
@@ -177,13 +200,27 @@ class PromptCapture(
 		}
 
 		/** Writes the cycle's files; [silentCause] is `null` for a cycle that was not silent. */
-		fun finish(silentCause: SilentCycleCause?) {
+		fun finish(silentCause: SilentCycleCause?) = writeFiles(silentCause?.name ?: "none")
+
+		/**
+		 * Writes the cycle's files when the run stopped this cycle mid-inference: the message and the replies and tool
+		 * results already collected are kept, and the silent line reads `interrupted` (a run stopped by its operator
+		 * reports no [SilentCycleCause], and the run JSON stays untouched).
+		 */
+		fun finishInterrupted() = writeFiles("interrupted")
+
+		private fun writeFiles(silentCauseText: String) {
 			val dir = run.dir
 			val tag = "%04d".format(number)
-			messages.lastOrNull()?.let { write(dir.resolve("message-$tag.txt"), it) }
+			message?.let { write(dir.resolve("message-$tag.txt"), it) }
 			write(dir.resolve("reply-$tag.json"), json.encodeToString(JsonElement.serializer(), JsonArray(replies.toList())))
-			write(dir.resolve("tool-results-$tag.txt"), toolResults.joinToString("\n", postfix = "\n").trimStart('\n'))
-			write(dir.resolve("silent-$tag.txt"), (silentCause?.name ?: "none") + "\n")
+			write(
+				dir.resolve("tool-results-$tag.txt"),
+				// postfix: the file ends with a newline like the other files do; trimStart: a cycle without tool
+				// results writes no stray blank line, so every file keeps its documented shape.
+				toolResults.joinToString("\n", postfix = "\n").trimStart('\n')
+			)
+			write(dir.resolve("silent-$tag.txt"), "$silentCauseText\n")
 		}
 	}
 }

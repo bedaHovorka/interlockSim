@@ -251,7 +251,9 @@ class KoogAgentPlanAdapter(
 	 */
 	promptCapture: PromptCapture? = PromptCapture.active
 ) : DispatcherPlanner {
-	private val runCapture: PromptCapture.RunCapture? = promptCapture?.beginRun()
+	// The capture never fails a run: a directory that cannot start switches this run's capture off (logged).
+	private val runCapture: PromptCapture.RunCapture? =
+		promptCapture?.let { capture -> runCatching { capture.beginRun() }.getOrNull() }
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -377,6 +379,10 @@ class KoogAgentPlanAdapter(
 		} catch (e: TimeoutCancellationException) {
 			InferenceAttempt.TimedOut(mark.elapsedNow().inWholeMilliseconds)
 		} catch (e: CancellationException) {
+			// Issue #1727: a stop cancels the inference in flight; the cycle's capture is written out marked
+			// interrupted before the cancellation propagates, so a stopped diagnostic run keeps its last cycle.
+			cycleCapture?.finishInterrupted()
+			cycleCapture = null
 			throw e
 		} catch (e: Exception) {
 			InferenceAttempt.Failed(e, mark.elapsedNow().inWholeMilliseconds)
@@ -513,6 +519,8 @@ class KoogAgentPlanAdapter(
 		// Issue #1637: the cycle message records its cut parts here.
 		cyclePromptCuts = CyclePromptCuts()
 		// Issue #1727: the diagnostic capture of this cycle, written at its end ([reportTick]).
+		// No suspension may sit between here and the capture's finish in reportTick (the stopped-run flush lives
+		// in the inference's cancellation catch), or a stopped run loses its window (Issue #1727).
 		cycleCapture = runCapture?.beginCycle()
 		var attempt = attemptInference(a, observation, cycleStart, replies)
 		if (replies.generationCut) {
