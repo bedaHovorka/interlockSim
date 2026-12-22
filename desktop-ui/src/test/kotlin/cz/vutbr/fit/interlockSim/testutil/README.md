@@ -56,6 +56,10 @@ The `testutil` package provides:
   `invokeAndWait` flushes; the default two cover a pending `invokeLater` task and the
   nested EDT work it queues. Must not be called on the EDT itself. One shared copy
   replacing the seven private helpers of the GUI tests (Issue #1124)
+- **ReplayRunFixtures** - the shared fixtures of the `replay <run.json>` tests: the run
+  parameters, `replayCommand()`, the running `shuntingLoopAI` header, a hand-built recording
+  and the two run JSON writers (from a recording, or from a stored stream as it is); one copy
+  replacing the three of the Replay* test classes (Issue #1787)
 
 Shared fixture-library helpers from `:core-test` (same package, KMP `commonMain`) are also
 visible here: `ContextTracker` (the registry behind `tracked()`), `runSampled` (listener-wiring

@@ -21,19 +21,14 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
-import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
-import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
-import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.replayCommand
+import cz.vutbr.fit.interlockSim.testutil.shuntingLoopAiRecording
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import cz.vutbr.fit.interlockSim.testutil.writeReplayRunJson
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -56,12 +51,6 @@ import java.util.concurrent.TimeUnit
 class ReplayEmergencyCommandTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
-	private val params =
-		RunParameters(tickPeriodMs = 0L, historyN = 0, temperature = 0.0, maxActionsPerTick = 3, model = "", seed = null)
-
-	private fun command(): ReplayCommand =
-		ReplayCommand(get<ExampleRegistry>(), get<SimulationContextFactory>(), get<DispatcherRunConfig>())
-
 	private fun emergencyRecord(drainTick: Long) =
 		RecordedCommand(
 			seq = 0L,
@@ -78,30 +67,12 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 		)
 
 	private fun recordingWith(record: RecordedCommand): CommandStreamRecording =
-		CommandStreamRecording(
-			header =
-				checkNotNull(
-					get<ExampleRegistry>().runningReplayHeaderOf(
-						ExampleNames.SHUNTING_LOOP_AI,
-						0L,
-						effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
-					)
-				),
-			requestedEndTime = END_TIME,
-			trains = emptyList(),
-			commands = listOf(record),
-			outcome = ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap())
-		)
+		shuntingLoopAiRecording(END_TIME, commands = listOf(record))
 
 	private fun runJson(
 		dir: Path,
 		recording: CommandStreamRecording
-	): Path {
-		val recorder = DefaultDispatcherRunRecorder("replay-emergency-test", DispatcherArm.LLM_TOOL_CALLING, params)
-		recorder.recordCommandStream(recording, undrainedCycles = 0L)
-		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION).copy(example = ExampleNames.SHUNTING_LOOP_AI)
-		return DefaultRunSnapshotStore(dir).write(snapshot)
-	}
+	): Path = writeReplayRunJson(dir, "replay-emergency-test", recording)
 
 	/** Replays [recording] on the registry's replay context and returns the command stream the replay recorded. */
 	private fun replayedStream(recording: CommandStreamRecording): CommandStreamRecording =
@@ -131,7 +102,7 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 	) {
 		val firstReplay = replayedStream(recordingWith(emergencyRecord(drainTick = 3L)))
 
-		val result = command().run(runJson(dir, firstReplay))
+		val result = replayCommand().run(runJson(dir, firstReplay))
 
 		assertThat(result.message).startsWith("Replay byte-equal")
 		assertThat(result.exitCode, name = result.message).isEqualTo(ReplayCommand.EXIT_EQUAL)
@@ -143,8 +114,11 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 	) {
 		val lastTick = (END_TIME / ReplayHeader.CONTROL_STEP_SIM_SECONDS).toLong() + 1L
 
-		val accepted = command().run(runJson(dir.resolve("last"), recordingWith(emergencyRecord(drainTick = lastTick))))
-		val refused = command().run(runJson(dir.resolve("late"), recordingWith(emergencyRecord(drainTick = lastTick + 1L))))
+		val accepted = replayCommand().run(runJson(dir.resolve("last"), recordingWith(emergencyRecord(drainTick = lastTick))))
+		val refused =
+			replayCommand().run(
+				runJson(dir.resolve("late"), recordingWith(emergencyRecord(drainTick = lastTick + 1L)))
+			)
 
 		assertThat(accepted.message).doesNotContain("cannot feed it")
 		assertThat(refused.message).contains("cannot feed it")
@@ -154,7 +128,7 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 	fun `a recording whose emergency command lies after the last control step is refused naming the command`(
 		@TempDir dir: Path
 	) {
-		val result = command().run(runJson(dir, recordingWith(emergencyRecord(drainTick = LATE_TICK))))
+		val result = replayCommand().run(runJson(dir, recordingWith(emergencyRecord(drainTick = LATE_TICK))))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).startsWith("Replay refused: the recorded emergency command 0")
@@ -166,7 +140,7 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 	fun `a recording whose emergency command was drained before the first control step is refused too`(
 		@TempDir dir: Path
 	) {
-		val result = command().run(runJson(dir, recordingWith(emergencyRecord(drainTick = 0L))))
+		val result = replayCommand().run(runJson(dir, recordingWith(emergencyRecord(drainTick = 0L))))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).startsWith("Replay refused: the recorded emergency command 0")
