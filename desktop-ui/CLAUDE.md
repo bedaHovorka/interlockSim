@@ -20,7 +20,7 @@ and never runs in CI.
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
 `prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`) recorded in its
-run JSON (the stream since schema 22; the running schema is 54 (provisional since #1714; the join renumbers); a schema-52 or schema-53 recording is still replayed, since those bumps only added the R40 count, which then compares as not recorded, and counters the replay does not compare (`RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION` is the oldest accepted), and a recording of any older schema is refused), with no
+run JSON (the stream since schema 22; the running schema is 55 (provisional since #1729; the join renumbers); a schema-52, 53 or 54 recording is still replayed, since those bumps only added the R40 count, which then compares as not recorded, and counters the replay does not compare (`RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION` is the oldest accepted), and a recording of any older schema is refused), with no
 dispatcher thread and no routing thread, and compares the railway outcome
 byte for byte (`ReplayCommand`). It checks the replay header against the running build first:
 the build (the jar's `Implementation-Version` and `Build-Commit`) and the platform. The effective

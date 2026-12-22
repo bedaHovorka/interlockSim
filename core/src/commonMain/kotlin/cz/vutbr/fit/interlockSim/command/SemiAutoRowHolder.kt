@@ -50,13 +50,16 @@ enum class SemiAutoRowState {
  *   finds each command's parent decision by it
  * @property routed whether the routing thread held it, so its [LowLevelBatch.cycleId] is a routing cycle; an inline
  *   row (O = N = D) has none
+ * @property approvedByOperator whether the operator approved the row; `false` for a row still held and for one a
+ *   drain took past K without an approval (Issue #1729, F6: both commit or go stale under author `OPERATOR`)
  */
 class SemiAutoRow internal constructor(
 	val id: Long,
 	val batch: LowLevelBatch,
 	val summary: String,
 	val heldBatch: LowLevelBatch = batch,
-	val routed: Boolean = false
+	val routed: Boolean = false,
+	val approvedByOperator: Boolean = false
 )
 
 /**
@@ -205,7 +208,7 @@ class SemiAutoRowHolder(
 			when {
 				entry.state == SemiAutoRowState.APPROVED ||
 					(entry.state == SemiAutoRowState.WAITING && expired) -> {
-					entry.row = entry.row.restampedByOperator()
+					entry.row = entry.row.restampedByOperator(entry.state == SemiAutoRowState.APPROVED)
 					entry.state = SemiAutoRowState.POSTED
 					toPost += entry.row
 				}
@@ -365,13 +368,14 @@ class SemiAutoRowHolder(
 }
 
 /** This row with every command re-stamped with author `OPERATOR` (Issue #1619, ruling F3: approval re-stamps). */
-private fun SemiAutoRow.restampedByOperator(): SemiAutoRow =
+private fun SemiAutoRow.restampedByOperator(approved: Boolean): SemiAutoRow =
 	SemiAutoRow(
 		id,
 		batch.copy(commands = batch.commands.map { it.withAuthor(ActionAuthor.OPERATOR) }),
 		summary,
 		heldBatch = batch,
-		routed = routed
+		routed = routed,
+		approvedByOperator = approved
 	)
 
 /** This command with [author]; every other field kept. */

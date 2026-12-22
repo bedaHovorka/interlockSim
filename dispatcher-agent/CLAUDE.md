@@ -88,7 +88,7 @@ from `ticksByOutcome`/`timeoutNoOpByCause` keys is the table in the `SilentCycle
 never breaks a clean run (`CleanRunRule`). Only a server failure (`TIMEOUT`, `TRANSPORT`, `EXCEPTION`) feeds the
 circuit breaker; `ITERATIONS_EXHAUSTED`, `PARSE_ERROR` and `NO_TOOL_CALL` record a breaker success (#1714). A cycle that
 fails after a partial emission keeps its LLM_ACTIONS/LLM_NO_OP (or `TIMEOUT_WITH_EMERGENCY`) outcome and counts
-under its cause in `cyclesFailedAfterEmissionByCause` (schema 54); `cyclesTimedOut` includes its deadline miss and
+under its cause in `cyclesFailedAfterEmissionByCause` (schema 54); the SEMI_AUTO rows are counted apart by approval in `operatorApproved`, `operatorExpired`, `operatorApprovedStale` and `operatorExpiredStale` (schema 55; author `OPERATOR` holds both kinds); `cyclesTimedOut` includes its deadline miss and
 `llmSuccessRate` does not count it as a success. The live metrics (`MeasuringPlanAdapter`, `Sp2c21MetricsRecorder`)
 use the same predicate, `TickRecord.countsAsLlmSuccess`. `ollamaReplyStats` holds `eval_count` and the thinking and
 content lengths of the run's `/api/chat` replies (p50, p95, max per run; sums per cause).

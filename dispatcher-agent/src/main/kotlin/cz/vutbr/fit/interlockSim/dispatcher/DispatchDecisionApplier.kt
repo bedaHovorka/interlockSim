@@ -369,7 +369,25 @@ class DispatchDecisionApplier(
 		)
 
 	/** The simulation thread's side of the SEMI_AUTO rows (Issue #1619); `null` without a holder. */
-	private val rowDrain: SemiAutoRowDrain? = semiAutoRows?.let { SemiAutoRowDrain(it, ::onOperatorRejected) }
+	private val rowDrain: SemiAutoRowDrain? =
+		semiAutoRows?.let {
+			SemiAutoRowDrain(
+				it,
+				object : OperatorRejectionSink {
+					override fun onOperatorRejected(rejection: OperatorRejection) {
+						this@DispatchDecisionApplier.onOperatorRejected(rejection)
+					}
+
+					override fun onOperatorRowTaken(approved: Boolean) {
+						operatorRejectionSink?.onOperatorRowTaken(approved)
+					}
+
+					override fun onOperatorRowStale(approved: Boolean) {
+						operatorRejectionSink?.onOperatorRowStale(approved)
+					}
+				}
+			)
+		}
 
 	/**
 	 * A parent the operator rejected (Issue #1619, ruling F4): it goes to [operatorRejectionSink], and a V2 call also

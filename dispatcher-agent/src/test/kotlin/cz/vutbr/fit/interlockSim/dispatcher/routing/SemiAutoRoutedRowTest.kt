@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejection
 import cz.vutbr.fit.interlockSim.dispatcher.SemiAutoRowDrain
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.testutil.OperatorRowEvents
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
@@ -65,7 +66,8 @@ class SemiAutoRoutedRowTest {
 		)
 	private val admitted = mutableListOf<String>()
 	private val outcomes = mutableListOf<ActionOutcome>()
-	private val rejections = mutableListOf<OperatorRejection>()
+	private val events = OperatorRowEvents()
+
 	private val actuator =
 		mockk<NetworkActuatorPort>(relaxed = true) {
 			every { releaseRouteById(any()) } returns RouteRelease(anyReleased = true, deferredBlockIds = emptyList())
@@ -77,7 +79,7 @@ class SemiAutoRoutedRowTest {
 			onApproveTrain = { admitted += it },
 			modeState = mode,
 			semiAutoRows = rows,
-			operatorRejectionSink = { rejections += it },
+			operatorRejectionSink = events,
 			actionOutcomeSink = { outcomes += it },
 			snapshotSource = { DispatchLoopSnapshot.EMPTY.copy(tick = tick) },
 			routed = pipeline,
@@ -121,6 +123,8 @@ class SemiAutoRoutedRowTest {
 		assertThat(outcomes.single().authored.author).isEqualTo(ActionAuthor.OPERATOR)
 		assertThat(pipeline.stamps.stamps().map { it.result }).containsExactly(CommitResult.Admitted)
 		assertThat(rows.views().single().state).isEqualTo(SemiAutoRowState.COMMITTED)
+		assertThat(events.taken, name = "one taken event for the committed row").containsExactly(true)
+		assertThat(events.stale, name = "a committed-in-time row has no stale refusal").isEmpty()
 	}
 
 	@Test
@@ -165,12 +169,46 @@ class SemiAutoRoutedRowTest {
 
 		step()
 
-		assertThat(rejections.map { it.trainId }).containsExactly("T1")
+		assertThat(events.rejected.map { it.trainId }).containsExactly("T1")
 		assertThat(pipeline.ledger.partsOf(parent)).isEqualTo(0)
 		assertThat(pipeline.ledger.pendingCommands()).isEqualTo(0)
 		assertThat(outcomes, name = "no action outcome").isEmpty()
 		assertThat(pipeline.stamps.stamps(), name = "no stamp").isEmpty()
 		assertThat(admitted).isEmpty()
+		// A rejected row produces neither row event: it leaves the holder without being taken or settled.
+		assertThat(events.taken, name = "no taken event").isEmpty()
+		assertThat(events.stale, name = "no stale event").isEmpty()
+	}
+
+	@Test
+	fun `the routed drain counts an approved row taken past K once, with its approved stale refusal`() {
+		val id =
+			hold(
+				parent(HighLevelCommand.ApproveTrain("T1")),
+				LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L),
+				LowLevelCommand.AdmitTrain("T2", ActionAuthor.LLM, 0L)
+			)
+		step()
+		step()
+		rows.approve(id)
+
+		step()
+
+		// Two commands, one row: the taken event counts the row, not the commands.
+		assertThat(events.taken, name = "one taken event for the row").containsExactly(true)
+		assertThat(events.stale, name = "the stale refusal of the approved row").containsExactly(true)
+		assertThat(rows.views().single().state).isEqualTo(SemiAutoRowState.STALE)
+	}
+
+	@Test
+	fun `the routed drain counts a row taken past K without an approval as an expiry`() {
+		hold(parent(HighLevelCommand.ApproveTrain("T1")), LowLevelCommand.AdmitTrain("T1", ActionAuthor.LLM, 0L))
+
+		repeat(4) { step() }
+
+		assertThat(events.taken, name = "expired row taken").containsExactly(false)
+		assertThat(events.stale, name = "expired stale refusal").containsExactly(false)
+		assertThat(rows.views().single().state).isEqualTo(SemiAutoRowState.STALE)
 	}
 
 	@Test

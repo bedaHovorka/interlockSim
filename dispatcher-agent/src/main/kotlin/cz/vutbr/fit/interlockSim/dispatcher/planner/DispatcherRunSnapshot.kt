@@ -416,6 +416,10 @@ data class DispatcherRunSnapshot(
 	val translationRefusalsByCode: Map<String, Long>? = null,
 	val translationRefusalsByAuthor: Map<String, Long>? = null,
 	val operatorRejected: Long? = null,
+	val operatorApproved: Long? = null,
+	val operatorExpired: Long? = null,
+	val operatorApprovedStale: Long? = null,
+	val operatorExpiredStale: Long? = null,
 	val denials: List<DenialEvent>? = null,
 	val drainLagDnDistribution: Map<String, Long>? = null,
 	val drainLagDoDistribution: Map<String, Long>? = null,
@@ -756,9 +760,23 @@ data class DispatcherRunSnapshot(
 		 *   count those cycles as successes. A nullable field with a default, so every version 1-53 file still decodes;
 		 *   a replay accepts a version 53 (and 52) recording, since none of these is a figure the replay compares.
 		 *
+		 * - Version 55 (Issue #1729, F6; provisional, the join renumbers), the operator row counts: added
+		 *   [operatorApproved], [operatorExpired], [operatorApprovedStale] and [operatorExpiredStale], written for every
+		 *   run (0 without a SEMI_AUTO row). Author `OPERATOR` covers a row the operator approved and one a drain took
+		 *   past K unapproved, so `actionsByAuthor` and `staleRefusalsByAuthor` cannot judge one step of the QA script;
+		 *   these four split them (with [operatorRejected] the three fates of a row). Nullable fields with defaults, so
+		 *   every version 1-54 file still decodes; a replay accepts a version 54 (and 53, 52) recording, since none of
+		 *   these is a figure the replay compares.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 54
+		const val CURRENT_SCHEMA_VERSION: Int = 55
+
+		/**
+		 * Schema version that introduced [operatorApproved] and its three companions (Issue #1729; provisional).
+		 * Pinned: the renumbering recipe of the #1485 ruling.
+		 */
+		const val SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS: Int = 55
 
 		/**
 		 * Schema version that introduced [cyclesFailedAfterEmissionByCause] (Issue #1714; provisional). Pinned: the

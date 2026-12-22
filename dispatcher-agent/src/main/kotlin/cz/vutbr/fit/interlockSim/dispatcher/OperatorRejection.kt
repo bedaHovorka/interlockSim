@@ -42,4 +42,18 @@ data class OperatorRejection(
 fun interface OperatorRejectionSink {
 	/** The operator rejected [rejection]. */
 	fun onOperatorRejected(rejection: OperatorRejection)
+
+	/**
+	 * A drain took one row for posting (Issue #1729, F6): [approved] when the operator approved it, `false` when it
+	 * went past K unapproved. A rejected row is no taken row. Both commit as author `OPERATOR`, so the author totals
+	 * cannot tell them apart.
+	 */
+	fun onOperatorRowTaken(approved: Boolean) {
+		// No count by default.
+	}
+
+	/** A taken row was refused `STALE_SNAPSHOT` (Issue #1729, F6); [approved] as in [onOperatorRowTaken]. */
+	fun onOperatorRowStale(approved: Boolean) {
+		// No count by default.
+	}
 }
