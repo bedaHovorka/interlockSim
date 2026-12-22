@@ -268,6 +268,20 @@ class DefaultDispatcherRunRecorder(
 		operatorRejectedCount.incrementAndGet()
 	}
 
+	// Issue #1729 (F6): the taken SEMI_AUTO rows and their stale refusals, by whether the operator approved the row.
+	private val operatorApprovedCount = AtomicLong(0L)
+	private val operatorExpiredCount = AtomicLong(0L)
+	private val operatorApprovedStaleCount = AtomicLong(0L)
+	private val operatorExpiredStaleCount = AtomicLong(0L)
+
+	override fun onOperatorRowTaken(approved: Boolean) {
+		(if (approved) operatorApprovedCount else operatorExpiredCount).incrementAndGet()
+	}
+
+	override fun onOperatorRowStale(approved: Boolean) {
+		(if (approved) operatorApprovedStaleCount else operatorExpiredStaleCount).incrementAndGet()
+	}
+
 	// Issue #1476: the counted automatics without an action path, every row present.
 	private val countedAutomatics: ConcurrentHashMap<String, AtomicLong> =
 		concurrentEnumCounters(CountedAutomatic.entries) { it.name }
@@ -886,6 +900,10 @@ class DefaultDispatcherRunRecorder(
 					author.name to atTranslation.count { it.outcome.authored.author == author }.toLong()
 				},
 			operatorRejected = operatorRejectedCount.get(),
+			operatorApproved = operatorApprovedCount.get(),
+			operatorExpired = operatorExpiredCount.get(),
+			operatorApprovedStale = operatorApprovedStaleCount.get(),
+			operatorExpiredStale = operatorExpiredStaleCount.get(),
 			denials = events
 		)
 	}

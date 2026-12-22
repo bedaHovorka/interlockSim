@@ -38,6 +38,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.NoDecisionChannel
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejection
 import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejectionSink
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
@@ -1401,7 +1402,15 @@ class ExampleRegistry {
 			// Issue #1619: the scoped SEMI_AUTO row holder; a reject is counted by the run recorder (operatorRejected).
 			semiAutoRows = semiAutoRows,
 			operatorRejectionSink =
-				context.scope.getOrNull<DispatcherRunRecorder>()?.let { OperatorRejectionSink(it::onOperatorRejected) },
+				context.scope.getOrNull<DispatcherRunRecorder>()?.let { recorder ->
+					object : OperatorRejectionSink {
+						override fun onOperatorRejected(rejection: OperatorRejection) = recorder.onOperatorRejected(rejection)
+
+						override fun onOperatorRowTaken(approved: Boolean) = recorder.onOperatorRowTaken(approved)
+
+						override fun onOperatorRowStale(approved: Boolean) = recorder.onOperatorRowStale(approved)
+					}
+				},
 			correlationMap = context.scope.getOrNull<CommandCorrelationMap>(),
 			outcomeSink = context.scope.getOrNull<AppliedOutcomeChannel>(),
 			// Issue #1485: an armed idle-work trigger notes each command carried out on its way to the recorder.

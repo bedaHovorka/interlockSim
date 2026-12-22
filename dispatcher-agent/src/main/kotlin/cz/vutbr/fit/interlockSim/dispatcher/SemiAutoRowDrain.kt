@@ -80,6 +80,9 @@ internal class SemiAutoRowDrain(
 	private val rowOfCommand = IdentityHashMap<LowLevelCommand, Long>()
 	private val routedResults = LinkedHashMap<Long, PostedRow>()
 
+	/** Whether the operator approved each taken row not yet settled (Issue #1729, F6). */
+	private val takenApproved = HashMap<Long, Boolean>()
+
 	/** A posted routed row: how many commands it posted and what came of each one noted so far. */
 	private class PostedRow(
 		val commands: Int
@@ -131,11 +134,16 @@ internal class SemiAutoRowDrain(
 		val due = holder.takeDue(tick)
 		due.rejected.forEach { reject(it, run) }
 		for (row in due.toPost) {
+			takenApproved[row.id] = row.approvedByOperator
+			rejectionSink?.onOperatorRowTaken(row.approvedByOperator)
 			val inlineRow = inlineRows.remove(row.id)
 			when {
 				inlineRow != null -> commitInline(row, inlineRow, tick, inline)
 				run != null -> postRouted(row, run)
-				else -> holder.settle(row.id, SemiAutoRowState.RUN_ENDED, SemiAutoRowHolder.OUTCOME_RUN_ENDED)
+				else -> {
+					holder.settle(row.id, SemiAutoRowState.RUN_ENDED, SemiAutoRowHolder.OUTCOME_RUN_ENDED)
+					noteSettled(row.id, stale = false)
+				}
 			}
 		}
 	}
@@ -149,8 +157,9 @@ internal class SemiAutoRowDrain(
 		val correlation = inlineRow.operatorCorrelation(tick)
 		val n = row.batch.snapshotTick
 		if (tick - n > LowLevelDrain.STALENESS_BOUND_STEPS) {
-			inline.reportStale(inlineRow, correlation, LowLevelDrain.staleDenial(n, tick))
-			holder.settle(row.id, SemiAutoRowState.STALE, SemiAutoRowHolder.OUTCOME_STALE)
+			val denial = LowLevelDrain.staleDenial(n, tick)
+			inline.reportStale(inlineRow, correlation, denial)
+			settle(row.id, denial)
 			return
 		}
 		settle(row.id, inline.commitHeld(inlineRow, row.batch, correlation))
@@ -193,8 +202,10 @@ internal class SemiAutoRowDrain(
 			val denial = posted.results.firstNotNullOfOrNull(::denialOf)
 			when {
 				denial != null -> settle(id, denial)
-				posted.results.size < posted.commands ->
+				posted.results.size < posted.commands -> {
 					holder.settle(id, SemiAutoRowState.REFUSED, SemiAutoRowHolder.OUTCOME_NOT_CARRIED)
+					noteSettled(id, stale = false)
+				}
 				else -> settle(id, null)
 			}
 		}
@@ -206,12 +217,22 @@ internal class SemiAutoRowDrain(
 		id: Long,
 		denial: Denial?
 	) {
+		noteSettled(id, stale = denial is Denial.Stale)
 		when {
 			denial == null -> holder.settle(id, SemiAutoRowState.COMMITTED, SemiAutoRowHolder.OUTCOME_COMMITTED)
 			denial is Denial.Stale -> holder.settle(id, SemiAutoRowState.STALE, SemiAutoRowHolder.OUTCOME_STALE)
 			else ->
 				holder.settle(id, SemiAutoRowState.REFUSED, SemiAutoRowHolder.refusedOutcome(denial.code.name))
 		}
+	}
+
+	/** Forgets the approval of row [id]; a stale refusal goes to the sink with it (Issue #1729, F6). */
+	private fun noteSettled(
+		id: Long,
+		stale: Boolean
+	) {
+		val approved = takenApproved.remove(id) ?: return
+		if (stale) rejectionSink?.onOperatorRowStale(approved)
 	}
 
 	/** A rejected row (ruling F4): its parents leave the ledger and each goes to [rejectionSink] once. */

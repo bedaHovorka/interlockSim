@@ -176,12 +176,12 @@ object RunRecordJsonWriter {
 		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 54
+	const val SCHEMA_VERSION: Int = 55
 
 	/**
 	 * The oldest run JSON schema whose recordings a replay under [SCHEMA_VERSION] accepts (`ReplayHeader`, Issues
 	 * #1616, #1714): every bump since only added figures the replay comparison takes as not recorded (53: the R40
-	 * count) or does not compare (54: the counters of cycles that failed after an emission). Next to [SCHEMA_VERSION]
+	 * count) or does not compare (54: the counters of cycles that failed after an emission; 55: the operator row counts). Next to [SCHEMA_VERSION]
 	 * so a join renumbers both; a later bump that changes what a recording means sets it to [SCHEMA_VERSION].
 	 */
 	const val REPLAYABLE_OLDER_SCHEMA_VERSION: Int = 52
@@ -696,6 +696,12 @@ object RunRecordJsonWriter {
 		putZeros("translationRefusalsByAuthor", AUTHOR_KEYS)
 		// Schema 52 (Issue #1619): the SEMI_AUTO rows the operator rejected; none without a dispatcher agent.
 		put("operatorRejected", 0L)
+		// Schema 55 (Issue #1729, F6): the SEMI_AUTO rows by approval, apart from the OPERATOR author totals; none
+		// without a dispatcher agent.
+		put("operatorApproved", 0L)
+		put("operatorExpired", 0L)
+		put("operatorApprovedStale", 0L)
+		put("operatorExpiredStale", 0L)
 		putJsonArray("denials") {}
 		// Schema 22 (Issue #1482): a run without the routing thread records no command stream, so its D - N and D - O
 		// distributions, cycle counters and stream are absent, as the JVM recorder writes them.

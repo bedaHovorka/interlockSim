@@ -205,9 +205,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the failed-after-emission counts`() {
+	fun `the current schema version is the one introducing the operator row counts`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILED_AFTER_EMISSION)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS)
+		// Issue #1729 (provisional 55): the operator row counts follow #1714's failed-after-emission counts.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILED_AFTER_EMISSION + 1)
 		// Issue #1714 (provisional 54): the failed-after-emission counts follow #1616's R40 count.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILED_AFTER_EMISSION)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS + 1)
@@ -423,13 +426,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1714 made the last bump (the failed-after-emission
+	 * stored shape, with its KDoc history entry. Issue #1729 made the last bump (the operator row
 	 * counts); its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the failed-after-emission counts`() {
+	fun `the run JSON schema stays at the version of the operator row counts`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILED_AFTER_EMISSION)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */
@@ -548,6 +551,23 @@ class DispatcherRunSnapshotTest {
 		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKey).toString())
 
 		assertThat(decoded.modelProfile).isNull()
+	}
+
+	/** The schema-54 files (#1729 F6 came later): the four operator-row counts decode absent, not zero. */
+	@Test
+	fun `a snapshot without the operator row counts decodes with them absent`() {
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith())
+		val withoutKeys =
+			json.parseToJsonElement(encoded).jsonObject.filterKeys {
+				it !in setOf("operatorApproved", "operatorExpired", "operatorApprovedStale", "operatorExpiredStale")
+			}
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKeys).toString())
+
+		assertThat(decoded.operatorApproved).isNull()
+		assertThat(decoded.operatorExpired).isNull()
+		assertThat(decoded.operatorApprovedStale).isNull()
+		assertThat(decoded.operatorExpiredStale).isNull()
 	}
 
 	/**
