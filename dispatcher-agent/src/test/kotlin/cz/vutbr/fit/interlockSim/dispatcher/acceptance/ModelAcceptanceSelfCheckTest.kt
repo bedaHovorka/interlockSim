@@ -18,12 +18,16 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
 import kotlinx.serialization.json.Json
@@ -55,13 +59,15 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	private fun runFile(
 		toolModes: List<ToolMode> = listOf(ToolMode.INLINED_TOOL_CALLS, ToolMode.JSON_PLAN),
-		corpora: List<String> = listOf(TrialNetwork.CERVENY_UJEZD.example),
+		stations: List<String> = listOf(TrialNetwork.CERVENY_UJEZD.example),
 		items: ItemPlan = ItemPlan(CellScope.ALL, CellScope.ALL, CellScope.ALL, CellScope.ALL, CellScope.ALL)
 	) = AcceptanceRunFile(
 		profiles = listOf(PROFILE),
 		toolModes = toolModes,
 		baseToolMode = ToolMode.INLINED_TOOL_CALLS,
-		corpora = corpora,
+		stations = mapOf(PROFILE to stations),
+		// ThinkingCap leaves 92 tokens at its shipped num_ctx; the run file gives it the reserve (Issue #1737).
+		overrides = mapOf(PROFILE to ProfileOverride(numCtx = RESERVE_NUM_CTX)),
 		tools = listOf("set_route", "approve_train"),
 		items = items,
 		trialsPerTool = 1,
@@ -108,13 +114,15 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.map { it.cell to it.tool }
 				.toSet()
 		).isEqualTo(
-			setOf("$PROFILE/INLINED_TOOL_CALLS", "$PROFILE/JSON_PLAN")
-				.flatMap { c ->
-					listOf(
-						c to "set_route",
-						c to "approve_train"
-					)
-				}.toSet()
+			setOf(
+				"$PROFILE/INLINED_TOOL_CALLS/${TrialNetwork.CERVENY_UJEZD.example}",
+				"$PROFILE/JSON_PLAN/${TrialNetwork.CERVENY_UJEZD.example}"
+			).flatMap { c ->
+				listOf(
+					c to "set_route",
+					c to "approve_train"
+				)
+			}.toSet()
 		)
 		assertThat(result.provenance.jarSha256).isEqualTo("jar-sha256-under-test")
 		assertThat(result.profile.id).isEqualTo(PROFILE)
@@ -122,7 +130,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		assertThat(result.runFile.samplingSeeds).isEqualTo(listOf(SAMPLING_SEED))
 		assertThat(
 			result.transport
-				.single { it.cell == "$PROFILE/JSON_PLAN" }
+				.single { it.cell == "$PROFILE/JSON_PLAN/${TrialNetwork.CERVENY_UJEZD.example}" }
 				.thinkKeptWithFormat
 				.orEmpty()
 		).contains("kept")
@@ -171,7 +179,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		listOf("L1", "L2", "L3", "6", "7", "8").forEach {
 			assertThat(v.getValue(it), name = "item $it").isEqualTo(setOf(Verdict.FAIL))
 		}
-		val leaked = result.passLines.filter { it.item == "L1" && it.cell.endsWith("INLINED_TOOL_CALLS") }
+		val leaked = result.passLines.filter { it.item == "L1" && it.cell.contains("INLINED_TOOL_CALLS") }
 		assertThat(leaked.all { "0 leaked" !in it.figure }, name = "leaks counted: $leaked").isTrue()
 	}
 
@@ -264,7 +272,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				PerfRun.serializer(),
 				out
 					.resolve(PROFILE)
-					.resolve(ToolMode.INLINED_TOOL_CALLS.name)
+					.resolve("${ToolMode.INLINED_TOOL_CALLS.name}/${TrialNetwork.CERVENY_UJEZD.example}")
 					.resolve(ModelAcceptanceHarness.PERF_FILE)
 					.readText()
 			)
@@ -320,7 +328,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				ollama.takeRequest()
 			}.filter { it.path == "/api/generate" }.map { it.body.readUtf8() }
 		val profile = checkNotNull(DispatcherModelProfiles.shipped.byId(PROFILE))
-		assertThat(bodies.single()).contains("\"num_ctx\":${profile.numCtx}")
+		assertThat(profile.numCtx, name = "shipped num_ctx").isEqualTo(16_384L)
+		assertThat(bodies.single()).contains("\"num_ctx\":$RESERVE_NUM_CTX")
 	}
 
 	@Test
@@ -368,7 +377,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		}
 		val jsonPlan =
 			result.transport
-				.single { it.cell.endsWith("JSON_PLAN") }
+				.single { it.cell.contains("JSON_PLAN") }
 				.firstRequestFiles
 				.first()
 		assertThat(out.resolve(PROFILE).resolve(jsonPlan).readText()).contains("\"format\"")
@@ -402,7 +411,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.single()
 				.map { it.endCause }
 				.toSet()
-		).isEqualTo(setOf("NATURAL_COMPLETION"))
+		).isEqualTo(setOf(RunEndCause.NATURAL_COMPLETION.name))
 	}
 
 	@Test
@@ -429,7 +438,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		val run =
 			runFile(
 				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
-				corpora = listOf(TrialNetwork.PRAHA_LOW_TRAFFIC.example),
+				stations = listOf(TrialNetwork.PRAHA_LOW_TRAFFIC.example),
 				items = ItemPlan(CellScope.BASE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE)
 			)
 
@@ -449,18 +458,143 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		val profile = checkNotNull(DispatcherModelProfiles.shipped.byId(PROFILE))
 		assertThat(plan.estimatedWallSeconds).isEqualTo(36L * plan.plannedCycles)
 		assertThat(plan.render()).contains("${plan.plannedCalls} calls")
-		val tool = plan.lines.first { it.cell.endsWith("INLINED_TOOL_CALLS") }
-		val jsonPlan = plan.lines.first { it.cell.endsWith("JSON_PLAN") }
+		val tool = plan.lines.first { it.cell.contains("INLINED_TOOL_CALLS") }
+		val jsonPlan = plan.lines.first { it.cell.contains("JSON_PLAN") }
 		assertThat(tool.calls).isEqualTo(tool.cycles * 2 * profile.maxAgentIterations)
 		assertThat(jsonPlan.calls).isEqualTo(jsonPlan.cycles * 2)
 		assertThat(plan.wiredRuns).isEqualTo(2 * AcceptanceRules.WIRED_RUNS)
 		assertThat(out.resolve(ModelAcceptanceHarness.PLAN_FILE).exists()).isFalse()
 	}
 
+	/** The three station cells of Issue #1737 on scripted models: qwen2.5 on vyhybna and Červený Újezd (V2 by override), ThinkingCap on Praha. */
+	private fun threeStationRun(trialsPerTool: Int = 1) =
+		AcceptanceRunFile(
+			profiles = listOf(QWEN, PROFILE),
+			toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
+			baseToolMode = ToolMode.INLINED_TOOL_CALLS,
+			stations =
+				mapOf(
+					QWEN to listOf(TrialNetwork.SHUNTING_LOOP_AI.example, TrialNetwork.CERVENY_UJEZD.example),
+					PROFILE to listOf(TrialNetwork.PRAHA_LOW_TRAFFIC.example)
+				),
+			overrides =
+				mapOf(
+					QWEN to ProfileOverride(promptVariant = PromptVariant.V2),
+					PROFILE to ProfileOverride(numCtx = RESERVE_NUM_CTX)
+				),
+			tools = listOf("set_route", "approve_train"),
+			items = ItemPlan(CellScope.ALL, CellScope.ALL, CellScope.ALL, CellScope.ALL, CellScope.ALL),
+			trialsPerTool = trialsPerTool,
+			l3Cycles = 1,
+			samplingSeeds = listOf(SAMPLING_SEED)
+		)
+
+	@Test
+	fun `the three station cells run on scripted models and each passes every item on its own station`() {
+		val results =
+			harness(threeStationRun(), {
+				ScriptedAcceptance.GoodModel()
+			}, commands = ScriptedAcceptance.Commands(withQwen = true)).runAll()
+
+		assertThat(results.map { it.profile.id }).isEqualTo(listOf(QWEN, PROFILE))
+		val qwen = results.first { it.profile.id == QWEN }
+		val thinkingCap = results.first { it.profile.id == PROFILE }
+		assertThat(qwen.profile.profileOverrides, name = "qwen2.5 overrides").isEqualTo(listOf("promptVariant"))
+		assertThat(thinkingCap.profile.profileOverrides, name = "ThinkingCap overrides").isEqualTo(listOf("numCtx"))
+		assertThat(
+			qwen.passLines
+				.map { it.cell }
+				.toSet()
+				.filter { "/" in it },
+			name = "qwen2.5 cells"
+		).isEqualTo(
+			listOf(
+				"$QWEN/INLINED_TOOL_CALLS/${TrialNetwork.SHUNTING_LOOP_AI.example}",
+				"$QWEN/INLINED_TOOL_CALLS/${TrialNetwork.CERVENY_UJEZD.example}"
+			)
+		)
+		assertThat(
+			thinkingCap.passLines
+				.map { it.cell }
+				.toSet()
+				.filter { "/" in it },
+			name = "ThinkingCap cells"
+		).isEqualTo(
+			listOf("$PROFILE/INLINED_TOOL_CALLS/${TrialNetwork.PRAHA_LOW_TRAFFIC.example}")
+		)
+		results.forEach { result ->
+			val verdicts = verdicts(result)
+			listOf("1", "L1", "L2", "L3", "6", "7", "8").forEach {
+				// Item 7 reads `num_predict`: the qwen2.5 profile sets none, so the rule has nothing to read (#1737 finding).
+				val expected = if (result.profile.id == QWEN && it == "7") Verdict.NOT_MEASURED else Verdict.PASS
+				assertThat(verdicts.getValue(it), name = "${result.profile.id} item $it").isEqualTo(setOf(expected))
+			}
+			assertThat(
+				result.wired.values
+					.flatten()
+					.map { it.endCause }
+					.toSet()
+			).isEqualTo(setOf(RunEndCause.NATURAL_COMPLETION.name))
+		}
+		assertThat(qwen.corpusSha256.keys).isEqualTo(
+			setOf(TrialNetwork.SHUNTING_LOOP_AI.example, TrialNetwork.CERVENY_UJEZD.example)
+		)
+	}
+
+	@Test
+	fun `each station cell runs its own wired grid with the station's example and the qwen2_5 variant override`() {
+		val grids = mutableListOf<SweepGrid>()
+		val sweep =
+			WiredRunner { gridFile, out ->
+				grids += SweepGrid.load(gridFile.toPath())
+				ScriptedAcceptance.Sweep().run(gridFile, out)
+			}
+
+		harness(threeStationRun(), {
+			ScriptedAcceptance.GoodModel()
+		}, ScriptedAcceptance.Commands(withQwen = true), sweep).runAll()
+
+		assertThat(grids.map { it.axes.example.single() }.toSet()).isEqualTo(
+			setOf(
+				TrialNetwork.CERVENY_UJEZD.example,
+				TrialNetwork.PRAHA_LOW_TRAFFIC.example,
+				TrialNetwork.SHUNTING_LOOP_AI.example
+			)
+		)
+		assertThat(grids.filter { it.axes.profile == listOf(QWEN) }.map { it.axes.promptVariant }.toSet())
+			.isEqualTo(setOf(listOf("V2")))
+		assertThat(grids.single { it.axes.profile == listOf(PROFILE) }.axes.promptVariant).isEqualTo(listOf(""))
+	}
+
+	@Test
+	fun `a tool with fewer states than trials on vyhybna is not applicable there - no trial runs and the line says so`() {
+		val run =
+			threeStationRun(trialsPerTool = 7).copy(
+				tools = listOf("release_hold"),
+				items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE)
+			)
+
+		val harness = harness(run, { ScriptedAcceptance.GoodModel() }, ScriptedAcceptance.Commands(withQwen = true))
+		harness.preflight()
+		harness.trials(TrialItem.L1)
+		val result = harness.writeResults().first { it.profile.id == QWEN }
+
+		val vyhybna = result.passLines.single { it.item == "L1" && it.cell.endsWith(TrialNetwork.SHUNTING_LOOP_AI.example) }
+		assertThat(vyhybna.verdict).isEqualTo(Verdict.NOT_APPLICABLE)
+		assertThat(vyhybna.tool).isEqualTo("release_hold")
+		assertThat(
+			TrialLedger(out.resolve(QWEN)).outcomes().filter { it.cell.endsWith(TrialNetwork.SHUNTING_LOOP_AI.example) }
+		).isEmpty()
+		val cerveny = result.passLines.single { it.item == "L1" && it.cell.endsWith(TrialNetwork.CERVENY_UJEZD.example) }
+		assertThat(cerveny.verdict, name = cerveny.figure).isNotEqualTo(Verdict.NOT_APPLICABLE)
+	}
+
 	private val wiredOnly = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.ALL)
 
 	private companion object {
 		const val PROFILE = "thinkingcap-qwen-dispatcher"
+		const val QWEN = "qwen25-7b-instruct"
+		const val RESERVE_NUM_CTX = 20_480L
 		const val SAMPLING_SEED = 11L
 		const val STALL_AFTER = 10
 		const val WAIT_BOUND_SECONDS = 30L

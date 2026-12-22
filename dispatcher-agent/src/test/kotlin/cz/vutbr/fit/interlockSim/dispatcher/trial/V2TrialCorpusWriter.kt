@@ -25,7 +25,8 @@ import java.io.File
  * ```
  *
  * [ENV_NETWORK] names the [TrialNetwork] (default `CERVENY_UJEZD`); the Praha low-traffic corpus of Issue #1631 is
- * written with `INTERLOCKSIM_V2_CORPUS_NETWORK=PRAHA_LOW_TRAFFIC` to `v2-trial-corpus-praha.tsv`.
+ * written with `INTERLOCKSIM_V2_CORPUS_NETWORK=PRAHA_LOW_TRAFFIC` to `v2-trial-corpus-praha.tsv`; the vyhybna corpus of
+ * Issue #1737 with `INTERLOCKSIM_V2_CORPUS_NETWORK=SHUNTING_LOOP_AI` to `v2-trial-corpus-vyhybna.tsv`.
  */
 @EnabledIfEnvironmentVariable(named = V2TrialCorpusWriter.ENV, matches = ".+")
 class V2TrialCorpusWriter : DispatcherKoinTestBase() {
