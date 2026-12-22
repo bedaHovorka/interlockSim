@@ -11,6 +11,10 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import cz.vutbr.fit.interlockSim.BuiltinNetworks
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
+import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
+import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
+import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
@@ -74,6 +78,9 @@ class RoutedReplayRuns(
 	 * loop; the default is the rule-based planner (Issue #1620 adds the #1479 scripted source). [runRecordSink] gets
 	 * the run record of the run's end. [plannerAuthor] is the author the driver credits [planner]'s decisions to: the
 	 * rule-based planner's `RULE_BASED` by default, `LLM` for the scripted twin of the LLM arm (Issue #1620).
+	 * [emergencyHook], when given, gives the applier an emergency channel (Issue #1735) and runs on the simulation
+	 * thread after each drain with the loop and the emergency queue, so a test posts as the V2 tool does: at the
+	 * published tick P, drained at D = P + 1.
 	 */
 	fun record(
 		lockStep: RoutedLockStep = RoutedLockStep(),
@@ -81,7 +88,8 @@ class RoutedReplayRuns(
 		queueGauge: DispatcherQueueGauge? = null,
 		planner: (ShuntingLoop) -> DispatcherPlanner = ::ruleBasedPlanner,
 		runRecordSink: (RunRecord) -> Unit = {},
-		plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED
+		plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED,
+		emergencyHook: ((ShuntingLoop, EmergencyCommandQueue) -> Unit)? = null
 	): CommandStreamRecording =
 		withNewLoop(endTime) { context, loop ->
 			// Issue #1588: the table built at wiring, as the LLM arm builds it, before the routing thread starts.
@@ -94,13 +102,15 @@ class RoutedReplayRuns(
 				)
 			val capture = CommandStreamCapture(context, pipeline, runningHeader(), endTime.toDouble())
 			val oldQueue = DirectDecisionHandOff()
-			val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder)
+			val execution = emergencyHook?.let { commandExecutionOf(context, loop, table) }
+			val applier = applier(context, loop, oldQueue, pipeline, table, capture, recorder, execution)
 			val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 			val signal = DefaultSnapshotSignal()
 			val dispatcherPlanner = lockStep.planner(planner(loop))
 			val driver = recordingDriver(loop, pipeline, oldQueue, dispatcherPlanner, perception, signal, plannerAuthor)
 			queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
-			wireRecordingSteps(loop, perception, lockStep, applier, signal, queueGauge)
+			val afterDrain: () -> Unit = { emergencyHook?.invoke(loop, checkNotNull(execution).emergencyQueue) ?: Unit }
+			wireRecordingSteps(loop, perception, lockStep, applier, signal, queueGauge, afterDrain)
 			val runtime = DispatcherRuntime()
 			runtime.install(routed = pipeline, driverAction = recordingDriverAction(runtime, driver, lockStep))
 			finishRecording(context, loop, capture, lockStep, recorder, runtime, runRecordSink)
@@ -110,24 +120,58 @@ class RoutedReplayRuns(
 	fun replay(
 		recording: CommandStreamRecording,
 		running: ReplayHeader = runningHeader(),
-		queueGauge: DispatcherQueueGauge? = null
-	): ReplayVerdict {
-		recording.header.firstMismatch(running)?.let { return ReplayVerdict.Refused(it) }
+		queueGauge: DispatcherQueueGauge? = null,
+		withEmergencyChannel: Boolean = false
+	): ReplayVerdict = replayed(recording, running, queueGauge, withEmergencyChannel).first
+
+	/**
+	 * [replay], with the command stream the replay recorded (Issue #1735), so a test can compare it with the original
+	 * command by command, post tick P included. [withEmergencyChannel] gives the replay arm an emergency queue; without
+	 * one a recorded emergency command stops the replay.
+	 */
+	fun replayed(
+		recording: CommandStreamRecording,
+		running: ReplayHeader = runningHeader(),
+		queueGauge: DispatcherQueueGauge? = null,
+		withEmergencyChannel: Boolean = false
+	): Pair<ReplayVerdict, CommandStreamRecording?> {
+		recording.header.firstMismatch(running)?.let { return ReplayVerdict.Refused(it) to null }
 		return withNewLoop(recording.requestedEndTime.toLong()) { context, loop ->
 			// Issue #1588: one table for the replay's pipeline and its feeder, built at wiring as the LLM arm does.
 			val table = buildRouteTable(context)
 			val pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = table)
 			val capture = CommandStreamCapture(context, pipeline, recording.header, recording.requestedEndTime)
-			val applier = applier(context, loop, DirectDecisionHandOff(), pipeline, table, capture)
-			val feeder = RoutedReplayFeeder(recording, pipeline, table, capture.log::nameOf)
+			val execution = if (withEmergencyChannel) commandExecutionOf(context, loop, table) else null
+			val applier = applier(context, loop, DirectDecisionHandOff(), pipeline, table, capture, commandExecution = execution)
+			val feeder = RoutedReplayFeeder(recording, pipeline, table, capture.log::nameOf) { execution?.emergencyQueue }
 			queueGauge?.attach(pipeline.handOff, pipeline.queue, emergency = null)
 			wireReplaySteps(context, loop, feeder, applier, queueGauge)
 			context.setMainProcess(loop)
 			context.run()
 			val replayed = capture.recording(context.getMetricsServices().getMetricsCollectionService().runRecord())
-			ReplayVerdict.of(recording.outcome, replayed.outcome, feeder.failure)
+			ReplayVerdict.of(recording.outcome, replayed.outcome, feeder.failure) to replayed
 		}
 	}
+
+	/** The arm's command executor with its emergency queue, built as the LLM arm builds it (Issue #1735). */
+	private fun commandExecutionOf(
+		context: DefaultSimulationContext,
+		loop: ShuntingLoop,
+		routeTable: RouteTable
+	): ArmCommandExecution =
+		armCommandExecution(
+			env = context,
+			routeTable = routeTable,
+			actuator = DefaultNetworkActuatorPort(env = context),
+			loop =
+				ArmLoopHooks(
+					admitTrain = loop::approveQueuedTrain,
+					approvedTrains = loop::getApprovedTrains,
+					snapshotSource = loop::latestDispatchLoopSnapshot,
+					installHoldEvaluator = { loop.holdEvaluator = it }
+				),
+			idleWatchdogStepArmed = false
+		)
 
 	/**
 	 * Runs [block] on a fresh context with its InOuts read and a `shuntingLoop` on it that ends at [end], then closes
@@ -174,7 +218,8 @@ class RoutedReplayRuns(
 		lockStep: RoutedLockStep,
 		applier: DispatchDecisionApplier,
 		signal: DefaultSnapshotSignal,
-		queueGauge: DispatcherQueueGauge?
+		queueGauge: DispatcherQueueGauge?,
+		afterDrain: () -> Unit
 	) {
 		loop.snapshotCaptureHook = perception::captureSnapshot
 		loop.controlStepListener =
@@ -182,6 +227,7 @@ class RoutedReplayRuns(
 				lockStep.publish(loop.getLatestObservation().tick)
 				// Issue #1624: the production sample, around the drain.
 				sampled(queueGauge, loop) { applier.onControlStep() }
+				afterDrain()
 				lockStep.step(signal)
 			}
 	}
@@ -259,7 +305,8 @@ class RoutedReplayRuns(
 		pipeline: RoutedPipeline,
 		routeTable: RouteTable,
 		capture: CommandStreamCapture,
-		recorder: DispatcherRunRecorder? = null
+		recorder: DispatcherRunRecorder? = null,
+		commandExecution: ArmCommandExecution? = null
 	): DispatchDecisionApplier =
 		DispatchDecisionApplier(
 			queue = oldQueue,
@@ -273,7 +320,8 @@ class RoutedReplayRuns(
 			commitObserver = capture::onCommit,
 			actionOutcomeSink = recorder?.let { sink -> ActionOutcomeSink { sink.onActionOutcome(it) } },
 			routeTable = routeTable,
-			routed = pipeline
+			routed = pipeline,
+			commandExecution = commandExecution
 		)
 
 	companion object {
