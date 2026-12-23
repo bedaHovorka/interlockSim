@@ -352,7 +352,8 @@ class CycleMessageRenderer(
 	 * rejects every non-InOut origin for it, and the entry InOut itself is not exposed on
 	 * [cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation] — so printing its destination here
 	 * only invited a `request_route` call the tool would refuse. The sole legal action this cycle
-	 * is `approve_train`.
+	 * is `approve_train` — except at the active-train limit, where the row offers no call, because
+	 * no approval can succeed there (Issue #1805).
 	 */
 	private fun renderQueuedTrainLine(
 		trainId: String,
