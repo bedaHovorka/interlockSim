@@ -35,10 +35,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  *
  * @property toolNames [DispatcherRunSnapshot.toolNames] (Issue #1588): part of the key since Issue #1636, so runs
  *   with different tool surfaces never pool; `null` for a run without an LLM tool surface.
- * @property trafficSeed The run's traffic seed where the run JSON records one (Issue #1636): the top-level
- *   `trafficSeed` key of #1641 (the replay header's `seed`), which a rule-based run records too, else the replay
- *   header of an LLM example's command stream (`ReplayHeaderRecord.seed`) of a file before that key; `null`
- *   otherwise. Part of the key, so runs of different traffic seeds never pool, and shown after the example.
+ * @property trafficSeed The run's recorded traffic seed ([DispatcherRunSnapshot.recordedTrafficSeed]; Issue #1636).
+ *   Part of the key, so runs of different traffic seeds never pool, and shown after the example.
  * @property toolMode The run's recorded tool mode (`modelProfile.toolMode`), `null` for the inlined default; part of the key,
  *   so a grid's tool-mode axis (Issue #1631) gives a row per mode, and named in the Profile cell when it is not the default.
  * @property pooledSeedSets For a pooled line of a grid that pools over seeds (Issue #1636): the number of distinct
@@ -87,14 +85,6 @@ internal data class ParameterSweepCellKey(
 		/** The tool mode a Profile cell does not name (the default of every shipped profile). */
 		private const val INLINED_TOOL_MODE = "INLINED_TOOL_CALLS"
 
-		/**
-		 * The traffic seed [snapshot] ran with: the run-JSON key of #1641, or - for a file before schema 37 - the
-		 * replay header's seed (a dispatcher run recorded it there before the key existed; a rule-based arm records
-		 * neither).
-		 */
-		fun recordedTrafficSeed(snapshot: DispatcherRunSnapshot): Long? =
-			snapshot.trafficSeed ?: snapshot.commandStream?.header?.seed
-
 		/** The key of the cell [snapshot] belongs to; a blank example counts as none, so it reads as [UNNAMED]. */
 		fun of(snapshot: DispatcherRunSnapshot): ParameterSweepCellKey =
 			ParameterSweepCellKey(
@@ -103,7 +93,7 @@ internal data class ParameterSweepCellKey(
 				snapshot.modelProfile?.profileId,
 				snapshot.modelProfile?.profileOverrides.orEmpty(),
 				snapshot.toolNames,
-				recordedTrafficSeed(snapshot),
+				snapshot.recordedTrafficSeed,
 				// The inlined default and an unrecorded mode are one mode, as the Profile cell shows them (an aborted run records it).
 				toolMode = snapshot.modelProfile?.toolMode?.takeUnless { it == INLINED_TOOL_MODE }
 			)

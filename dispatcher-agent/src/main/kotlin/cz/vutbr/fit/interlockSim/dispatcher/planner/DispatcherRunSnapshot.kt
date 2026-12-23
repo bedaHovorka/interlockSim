@@ -309,7 +309,8 @@ import kotlinx.serialization.Serializable
  *   ([CommandStreamRecord]). `null` exactly when [drainLagDnDistribution] is.
  * @property trafficSeed The seed the run's traffic was built from (Issue #1641): the replay header's `seed`, the
  *   generator seed of random traffic or the disturbance seed of a timetable run; never the LLM sampling seed
- *   [RunParameters.seed]. `null` for a run with no known traffic and in files before schema 37.
+ *   [RunParameters.seed]. `null` for a run with no known traffic and in files before schema 37, so a reader of saved
+ *   files takes [DispatcherRunSnapshot.recordedTrafficSeed].
  * @property timetableRevision `PrahaPeakTimetable.REVISION` of a timetable run (Issue #1641); `null` for generator
  *   traffic and in files before schema 37.
  * @property timetableLevel The `PrahaPeakTimetable.Level` name of a timetable run (`PEAK`, `LEVEL_16`); `null` alike.
@@ -491,6 +492,14 @@ data class DispatcherRunSnapshot(
 	 */
 	val cyclesFailedAfterEmissionByCause: Map<String, Long>? = null
 ) {
+	/**
+	 * The traffic seed the run recorded, wherever its file recorded it (Issue #1792): [trafficSeed], or - for a file
+	 * before schema 37 - the replay header's seed of [commandStream] (a dispatcher run recorded it there before the key
+	 * existed; a rule-based arm recorded neither). Read this, not [trafficSeed]. Derived, so it is no run JSON key.
+	 */
+	val recordedTrafficSeed: Long?
+		get() = trafficSeed ?: commandStream?.header?.seed
+
 	companion object {
 		/**
 		 * Current JSON schema version. Increment on breaking field changes.

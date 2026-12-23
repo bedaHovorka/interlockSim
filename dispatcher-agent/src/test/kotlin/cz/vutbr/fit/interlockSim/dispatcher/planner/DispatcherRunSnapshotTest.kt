@@ -530,6 +530,50 @@ class DispatcherRunSnapshotTest {
 		assertThat(decoded.disturbanceRange).isNull()
 	}
 
+	/** Issue #1792: the recorded traffic seed is the #1641 key, or the replay header's seed of an older file. */
+	@Test
+	fun `the recorded traffic seed is read wherever the file recorded it`() {
+		val keyed = snapshotWith().copy(trafficSeed = 4L, commandStream = streamWithSeed(9L))
+		val headerOnly = snapshotWith().copy(trafficSeed = null, commandStream = streamWithSeed(0L))
+		val neither = snapshotWith().copy(trafficSeed = null, commandStream = null)
+
+		assertThat(keyed.recordedTrafficSeed).isEqualTo(4L)
+		assertThat(headerOnly.recordedTrafficSeed).isEqualTo(0L)
+		assertThat(neither.recordedTrafficSeed).isNull()
+	}
+
+	/** Issue #1792: the derived seed is no run JSON key; this pins every top-level key a run JSON has. */
+	@Test
+	fun `the run JSON has exactly these top-level keys`() {
+		val keys =
+			"""
+				schemaVersion runId arm params totalTicks ticksByOutcome timeoutNoOpByCause llmSuccessRate
+				actionableTickRate noOpRate invalidOutputRate repairSuccessRate emittedByActionType rejectionsByCode
+				applyFailuresByCode validAt1 correctAt1 oracleAgreementAt1 latencyP50Ms latencyP95Ms latencyMaxMs
+				actionsByAuthor unattributedApplies terminalFallbackEngaged terminalFallbackTickIndex c7Clean
+				completedNaturally endCause railwayOutcome loggedFatalSimExceptionCount
+				loggedFatalSimExceptionFirstMessage circuitBreakerState circuitBreakerTotalSkips
+				circuitBreakerOpenCount staleOriginRefusalsAfterSilentCycle skippedNextSectionOffers
+				offeredNextSectionHops skippedNextSectionOffersStandingAtSignal longestSkippedOfferStreakCycles
+				longestSkippedOfferStreakSimSeconds example processWallSeconds modelProfile generationCutCycles
+				commandSource countedAutomatics silentCyclesByCause processFailure denialsByCode denialsByClass
+				denialsByCodeAndDetail commitRefusalsByCode staleRefusals staleRefusalsByAuthor
+				translationRefusalsByCode translationRefusalsByAuthor operatorRejected operatorApproved
+				operatorExpired operatorApprovedStale operatorExpiredStale denials drainLagDnDistribution
+				drainLagDoDistribution cyclesPartial cyclesRefused cyclesStale cyclesUndrained cyclesTimedOut
+				emergencyLatencyBreaches commandStream trafficSeed timetableRevision timetableLevel disturbanceRange
+				ollamaReplyStats dispatcherJoinTimeoutSeconds toolSurface toolNames maxLlmRenewalsInOneCycle
+				actionLimitCyclesWithRenewal promptPartCuts pacingRateDistribution secondsAtMinimumSpeed
+				capturedFatalSimExceptionCount capturedFatalSimExceptionFirstMessage queueDepthHighDistribution
+				queueDepthLowDistribution queueOldestAgeMax cyclesFailedAfterEmissionByCause
+			""".trim().split(Regex("\\s+"))
+		val snapshot = snapshotWith()
+
+		val encoded = json.encodeToString(DispatcherRunSnapshot.serializer(), snapshot)
+
+		assertThat(json.parseToJsonElement(encoded).jsonObject.keys).isEqualTo(keys.toSet())
+	}
+
 	/** Issue #1485 (schema version 20): both watchdog end causes survive the JSON round trip. */
 	@Test
 	fun `serialization round-trips the watchdog end causes`() {
