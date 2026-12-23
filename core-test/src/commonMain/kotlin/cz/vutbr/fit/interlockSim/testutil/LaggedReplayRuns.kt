@@ -10,12 +10,10 @@
 package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecorder
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamReplayer
@@ -33,6 +31,7 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.applyInlineCommit
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 
 /**
  * Records `shuntingLoop`-style runs driven by a [HighLevelCommandSource] through the test-only
@@ -118,17 +117,10 @@ class LaggedReplayRuns(
 		// port on the same actuator (Issue #1483), so a recorded hold is carried out the same way on replay.
 		// Built by the shared factory (Issue #1582).
 		val execution =
-			armCommandExecution(
+			loop.armCommandExecution(
 				env = context,
 				routeTable = table,
 				actuator = DefaultNetworkActuatorPort(env = context),
-				loop =
-					ArmLoopHooks(
-						admitTrain = loop::approveQueuedTrain,
-						approvedTrains = loop::getApprovedTrains,
-						snapshotSource = loop::latestDispatchLoopSnapshot,
-						installHoldEvaluator = { loop.holdEvaluator = it }
-					),
 				// Issue #1580: no idle-work step here, so the hold port gets the hold clock.
 				idleWatchdogStepArmed = false
 			)
