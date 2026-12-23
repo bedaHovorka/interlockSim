@@ -561,7 +561,7 @@ class RunReportAggregator(
 				sb.appendLine(
 					"| ${snap.arm} " +
 						"| ${snap.runId} " +
-						"| ${fmtNullableLong(ParameterSweepCellKey.recordedTrafficSeed(snap))} " +
+						"| ${fmtNullableLong(snap.recordedTrafficSeed)} " +
 						"| ${snap.totalTicks} " +
 						"| ${byOutcome[TickOutcome.LLM_ACTIONS.name] ?: 0L} " +
 						"| ${byOutcome[TickOutcome.LLM_NO_OP.name] ?: 0L} " +
