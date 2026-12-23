@@ -12,18 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
-import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
-import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.OperatorRowEvents
-import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
-import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
-import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
-import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.sim.DispatcherMode
-import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
-import io.mockk.every
-import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -38,43 +28,14 @@ import java.util.concurrent.TimeUnit
 @Timeout(10, unit = TimeUnit.SECONDS)
 class SemiAutoOperatorCountsTest {
 	private val events = OperatorRowEvents()
-	private val rows = SemiAutoRowHolder()
-	private val queue = DirectDecisionHandOff()
-	private var tick = 10L
-	private val networkActuator: NetworkActuatorPort =
-		mockk(relaxed = true) {
-			every { requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
-		}
-	private val applier =
-		DispatchDecisionApplier(
-			queue = queue,
-			networkActuator = networkActuator,
-			onApproveTrain = {},
-			modeState = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) },
-			semiAutoRows = rows,
-			operatorRejectionSink = events,
-			correlationMap = CommandCorrelationMap(),
-			routeTable = RouteTable.EMPTY,
-			snapshotSource = { DispatchLoopSnapshot(emptyList(), emptyList(), emptyList(), tick = tick) }
-		)
-
-	private fun hold(decision: HighLevelCommand): Long {
-		queue.postAll(listOf(decision), ActionAuthor.LLM)
-		applier.onControlStep()
-		return rows.views().maxOf { it.id }
-	}
-
-	private fun step() {
-		tick++
-		applier.onControlStep()
-	}
+	private val fixture = SemiAutoRowStaleAfterKTest.Fixture(events)
 
 	@Test
 	fun `an approved row committed in time is one approval and no stale`() {
-		val id = hold(HighLevelCommand.ReservePath("T1", "zA", "doA1"))
-		rows.approve(id)
+		val id = fixture.holdAtN(HighLevelCommand.ReservePath("T1", "zA", "doA1"))
+		fixture.rows.approve(id)
 
-		step()
+		fixture.step()
 
 		assertThat(events.taken).containsExactly(true)
 		assertThat(events.stale).isEmpty()
@@ -82,12 +43,12 @@ class SemiAutoOperatorCountsTest {
 
 	@Test
 	fun `an approved row refused stale is an approved stale`() {
-		val id = hold(HighLevelCommand.ReservePath("T1", "zA", "doA1"))
-		step()
-		step()
-		rows.approve(id)
+		val id = fixture.holdAtN(HighLevelCommand.ReservePath("T1", "zA", "doA1"))
+		fixture.step()
+		fixture.step()
+		fixture.rows.approve(id)
 
-		step()
+		fixture.step()
 
 		assertThat(events.taken).containsExactly(true)
 		assertThat(events.stale).containsExactly(true)
@@ -95,9 +56,9 @@ class SemiAutoOperatorCountsTest {
 
 	@Test
 	fun `a row never approved is an expiry and its stale refusal is an expired stale`() {
-		hold(HighLevelCommand.ApproveTrain("T1"))
+		fixture.holdAtN(HighLevelCommand.ApproveTrain("T1"))
 
-		repeat(3) { step() }
+		repeat(3) { fixture.step() }
 
 		assertThat(events.taken).containsExactly(false)
 		assertThat(events.stale).containsExactly(false)
