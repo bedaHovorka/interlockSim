@@ -261,11 +261,12 @@ object ScriptedAcceptance {
 
 	/**
 	 * An Ollama that answers the preflight's `/api/show` (tools and thinking, the Modelfile's `num_predict` [numPredict])
-	 * and the prewarm's `/api/generate`.
+	 * and the prewarm's `/api/generate` with [generateReply].
 	 */
 	fun ollama(
 		numPredict: Int = SHIPPED_NUM_PREDICT,
-		chatReply: String? = null
+		chatReply: String? = null,
+		generateReply: String = """{"model":"$TAG","response":"","done":true,"load_duration":2500000000}"""
 	): MockWebServer =
 		MockWebServer().apply {
 			dispatcher =
@@ -280,7 +281,7 @@ object ScriptedAcceptance {
 									}","capabilities":["completion","tools","thinking"]}"""
 								)
 							"/api/chat" -> chatReply?.let(::json) ?: MockResponse().setResponseCode(404)
-							"/api/generate" -> json("""{"model":"$TAG","response":"","done":true,"load_duration":2500000000}""")
+							"/api/generate" -> json(generateReply)
 							else -> MockResponse().setResponseCode(404)
 						}
 				}

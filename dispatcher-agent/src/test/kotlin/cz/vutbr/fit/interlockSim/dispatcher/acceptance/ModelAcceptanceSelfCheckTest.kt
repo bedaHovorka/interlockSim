@@ -102,6 +102,25 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		waitBoundSeconds = { waitBoundSeconds }
 	)
 
+	/** The preflight of a run against an Ollama that answers the prewarm with [generateReply]. */
+	private fun preflightAgainst(generateReply: String): List<PreflightReport> {
+		val other = ScriptedAcceptance.ollama(generateReply = generateReply)
+		return try {
+			ModelAcceptanceHarness(
+				run = runFile(),
+				outRoot = out,
+				endpoint = other.url("/").toString().trimEnd('/'),
+				provenance = Provenance("commit-under-test", "jar-sha256-under-test"),
+				wiredRunner = ScriptedAcceptance.Sweep(),
+				commands = ScriptedAcceptance.Commands(),
+				model = { ScriptedAcceptance.GoodModel() },
+				track = { it.tracked() }
+			).preflight()
+		} finally {
+			other.shutdown()
+		}
+	}
+
 	private fun verdicts(result: AcceptanceResult): Map<String, Set<Verdict>> =
 		result.passLines.groupBy { it.item }.mapValues { (_, lines) -> lines.map { it.verdict }.toSet() }
 
@@ -375,6 +394,29 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		} finally {
 			other.shutdown()
 		}
+	}
+
+	@Test
+	fun `a load reply without load_duration passes and records the request's wall time`() {
+		val report = preflightAgainst("""{"response":"","done":true,"done_reason":"load"}""").single()
+
+		val line = report.lines.single { it.check == "prewarm load" }
+		assertThat(line.output).contains("wall time")
+		assertThat(report.loadMs).isNotNull()
+	}
+
+	@Test
+	fun `a prewarm reply with neither load_duration nor a load reason fails the preflight`() {
+		assertFailure { preflightAgainst("""{"response":"","done":true}""") }
+			.isInstanceOf(AcceptancePreflightFailedException::class)
+			.messageContains("load_duration absent")
+	}
+
+	@Test
+	fun `a prewarm reply that ends for another reason than a load fails the preflight`() {
+		assertFailure { preflightAgainst("""{"response":"","done":true,"done_reason":"stop"}""") }
+			.isInstanceOf(AcceptancePreflightFailedException::class)
+			.messageContains("load_duration absent")
 	}
 
 	@Test
