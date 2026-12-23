@@ -16,7 +16,6 @@ import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotInstanceOf
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
-import cz.vutbr.fit.interlockSim.command.replay.ReplayOutcome
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -25,18 +24,19 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.IdleWorkWatchdogStep
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
-import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
-import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.replayCommand
+import cz.vutbr.fit.interlockSim.testutil.shuntingLoopAiRecording
+import cz.vutbr.fit.interlockSim.testutil.shuntingLoopAiReplayHeader
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import cz.vutbr.fit.interlockSim.testutil.writeReplayRunJson
+import cz.vutbr.fit.interlockSim.testutil.writeReplayStreamJson
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -72,53 +72,17 @@ class ReplayIdleBoundTest : KoinTestBase() {
 			)
 		}
 
-	private val params =
-		RunParameters(
-			tickPeriodMs = 0L,
-			historyN = 0,
-			temperature = 0.0,
-			maxActionsPerTick = 3,
-			model = "",
-			seed = null
-		)
-
-	private val emptyOutcome = ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap())
-
-	private fun command(): ReplayCommand =
-		ReplayCommand(get<ExampleRegistry>(), get<SimulationContextFactory>(), get<DispatcherRunConfig>())
-
-	private fun runningHeader(): ReplayHeader =
-		checkNotNull(
-			get<ExampleRegistry>().runningReplayHeaderOf(
-				ExampleNames.SHUNTING_LOOP_AI,
-				0L,
-				effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
-			)
-		)
-
 	private fun recordingOf(header: ReplayHeader): CommandStreamRecording =
-		CommandStreamRecording(
-			header = header,
-			requestedEndTime = END_TIME,
-			trains = emptyList(),
-			commands = emptyList(),
-			outcome = emptyOutcome
-		)
+		shuntingLoopAiRecording(END_TIME, header = header)
 
 	private fun runJson(
 		dir: Path,
 		recording: CommandStreamRecording
-	): Path {
-		val recorder = DefaultDispatcherRunRecorder("idle-bound-test", DispatcherArm.LLM_TOOL_CALLING, params)
-		recorder.recordCommandStream(recording, undrainedCycles = 0L)
-		return DefaultRunSnapshotStore(dir).write(
-			recorder.finish(RunEndCause.NATURAL_COMPLETION).copy(example = ExampleNames.SHUNTING_LOOP_AI)
-		)
-	}
+	): Path = writeReplayRunJson(dir, "idle-bound-test", recording)
 
 	@Test
 	fun `the running header carries the effective idle bound`() {
-		assertThat(runningHeader().idleBoundSimSeconds)
+		assertThat(shuntingLoopAiReplayHeader().idleBoundSimSeconds)
 			.isEqualTo(IdleWorkWatchdog.boundFor(BOUND, longestPlannedDwellSeconds = 0.0))
 	}
 
@@ -148,7 +112,7 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	fun `the idle bound round-trips through the run JSON`(
 		@TempDir dir: Path
 	) {
-		val recording = recordingOf(runningHeader())
+		val recording = recordingOf(shuntingLoopAiReplayHeader())
 
 		val read = DefaultRunSnapshotStore.decode(Files.readString(runJson(dir, recording)))
 
@@ -160,7 +124,7 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `a replay of a recording made with another idle bound is armed with the recorded bound`() {
 		val other = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
-		val recording = recordingOf(runningHeader().copy(idleBoundSimSeconds = other))
+		val recording = recordingOf(shuntingLoopAiReplayHeader().copy(idleBoundSimSeconds = other))
 
 		val context =
 			get<ExampleRegistry>().replayContext(get<SimulationContextFactory>(), ExampleNames.SHUNTING_LOOP_AI, recording)
@@ -176,15 +140,11 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	fun `a recording stored without an idle bound is refused as unrecorded`(
 		@TempDir dir: Path
 	) {
-		val stream = CommandStreamRecord.of(recordingOf(runningHeader()))
+		val stream = CommandStreamRecord.of(recordingOf(shuntingLoopAiReplayHeader()))
 		val unrecorded = stream.copy(header = stream.header.copy(idleBoundSimSeconds = null))
-		val snapshot =
-			DefaultDispatcherRunRecorder("idle-bound-test", DispatcherArm.LLM_TOOL_CALLING, params)
-				.finish(RunEndCause.NATURAL_COMPLETION)
-				.copy(example = ExampleNames.SHUNTING_LOOP_AI, commandStream = unrecorded)
-		val path = DefaultRunSnapshotStore(dir).write(snapshot)
+		val path = writeReplayStreamJson(dir, "idle-bound-test", unrecorded)
 
-		val result = command().run(path)
+		val result = replayCommand().run(path)
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message)
@@ -203,15 +163,11 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	fun `a recording whose stored idle bound is not positive and finite is refused before the header comparison`(
 		@TempDir dir: Path
 	) {
-		val stream = CommandStreamRecord.of(recordingOf(runningHeader()))
+		val stream = CommandStreamRecord.of(recordingOf(shuntingLoopAiReplayHeader()))
 		val corrupt = stream.copy(header = stream.header.copy(idleBoundSimSeconds = 0.0))
-		val snapshot =
-			DefaultDispatcherRunRecorder("idle-bound-test", DispatcherArm.LLM_TOOL_CALLING, params)
-				.finish(RunEndCause.NATURAL_COMPLETION)
-				.copy(example = ExampleNames.SHUNTING_LOOP_AI, commandStream = corrupt)
-		val path = DefaultRunSnapshotStore(dir).write(snapshot)
+		val path = writeReplayStreamJson(dir, "idle-bound-test", corrupt)
 
-		val result = command().run(path)
+		val result = replayCommand().run(path)
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message)
@@ -235,13 +191,13 @@ class ReplayIdleBoundTest : KoinTestBase() {
 		@TempDir dir: Path
 	) {
 		val other = IdleWorkWatchdog.DEFAULT_BOUND_SIM_SECONDS
-		val path = runJson(dir, recordingOf(runningHeader().copy(idleBoundSimSeconds = other)))
+		val path = runJson(dir, recordingOf(shuntingLoopAiReplayHeader().copy(idleBoundSimSeconds = other)))
 
 		val exitCode = Main().runReplay(arrayOf("replay", path.toString()))
 
 		assertThat(exitCode).isNotEqualTo(ReplayCommand.EXIT_REFUSED)
 		// Ruling F3 of #1587: no header refusal on the idle bound (a -D or profile bound is ignored on replay).
-		val verdict = command().run(path).verdict
+		val verdict = replayCommand().run(path).verdict
 		assertThat(
 			(verdict as? ReplayVerdict.Refused)?.mismatch?.field,
 			name = "refused field"
@@ -259,7 +215,7 @@ class ReplayIdleBoundTest : KoinTestBase() {
 	fun `a recording made with the running idle bound replays`(
 		@TempDir dir: Path
 	) {
-		val result = command().run(runJson(dir, recordingOf(runningHeader())))
+		val result = replayCommand().run(runJson(dir, recordingOf(shuntingLoopAiReplayHeader())))
 
 		assertThat(result.exitCode, name = result.message).isNotEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(checkNotNull(result.verdict)).isInstanceOf(ReplayVerdict.Different::class)
