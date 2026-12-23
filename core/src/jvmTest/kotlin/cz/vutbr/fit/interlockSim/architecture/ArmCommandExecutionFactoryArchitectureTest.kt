@@ -26,6 +26,11 @@ import java.io.File
  * fixtures included, and the scripted queue run of the `:dispatcher-agent` tests (`ScriptedQueueRun.kt`), the
  * fifth wiring site. A unit test of the executor or the port itself may still construct it directly.
  *
+ * Issue #1798: the same guard covers the hand-rolled `ArmLoopHooks(` wiring. The factory file is exempt, and so
+ * are the two spellings in main code that the factory serves: the `ShuntingLoop` wiring member (which hand-rolls
+ * them for the factory, from `sim/`) and the desktop agent wiring until its collapse (Issue #1802). A KDoc or
+ * line-comment sample is not a construction.
+ *
  * The constructor names are spelled in pieces here, so this file does not match itself.
  *
  * It runs through its own task `:core:armCommandExecutionFactoryCheck` (excluded from `jvmTest`, which that task
@@ -36,7 +41,15 @@ class ArmCommandExecutionFactoryArchitectureTest {
 	private val constructions =
 		listOf(
 			Regex("\\bNetworkCommand" + "Executor\\("),
-			Regex("\\bDefaultTrainLifecycle" + "Port\\(")
+			Regex("\\bDefaultTrainLifecycle" + "Port\\("),
+			Regex("\\bArmLoop" + "Hooks\\(")
+		)
+
+	/** The `ArmLoopHooks(` wiring in main code that the factory serves; the desktop site goes with Issue #1802. */
+	private val hookSpellingSites =
+		listOf(
+			"core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/SynchronousDispatcherWiring.kt",
+			"desktop-ui/src/main/kotlin/cz/vutbr/fit/interlockSim/AgentArmCommandExecution.kt"
 		)
 
 	/** The class declaration `class NetworkCommandExecutor(` is not a construction. */
@@ -71,12 +84,15 @@ class ArmCommandExecutionFactoryArchitectureTest {
 		val hits =
 			files
 				.filter { it.relativeTo(root).invariantSeparatorsPath != factoryFile }
+				.filter { it.relativeTo(root).invariantSeparatorsPath !in hookSpellingSites }
 				.flatMap { file ->
 					file
 						.readLines()
 						.withIndex()
-						.filter { (_, line) -> !declaration.containsMatchIn(line) && constructions.any { it.containsMatchIn(line) } }
-						.map { "${file.relativeTo(root)}:${it.index + 1}: ${it.value.trim()}" }
+						.filter { (_, line) ->
+							val comment = line.trimStart().startsWith("*") || line.trimStart().startsWith("//")
+							!comment && !declaration.containsMatchIn(line) && constructions.any { it.containsMatchIn(line) }
+						}.map { "${file.relativeTo(root)}:${it.index + 1}: ${it.value.trim()}" }
 				}
 
 		assertThat(files.size, name = "Kotlin sources scanned").isGreaterThan(500)

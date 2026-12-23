@@ -18,12 +18,10 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.prop
 import cz.ksimulantenbande.kdisco.Process
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.RouteTableBuilder
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
@@ -99,17 +97,10 @@ class HoldClockBoundTest : CommonKoinTestBase() {
 		val context = newContext()
 		val loop = ShuntingLoop(context, END_TIME)
 		val execution =
-			armCommandExecution(
+			loop.armCommandExecution(
 				env = context,
 				routeTable = RouteTable.EMPTY,
 				actuator = DefaultNetworkActuatorPort(env = context),
-				loop =
-					ArmLoopHooks(
-						admitTrain = loop::approveQueuedTrain,
-						approvedTrains = loop::getApprovedTrains,
-						snapshotSource = loop::latestDispatchLoopSnapshot,
-						installHoldEvaluator = { loop.holdEvaluator = it }
-					),
 				idleWatchdogStepArmed = true
 			)
 

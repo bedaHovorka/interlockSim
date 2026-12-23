@@ -242,12 +242,17 @@ internal fun inlinePipeline(
 
 /**
  * [armCommandExecution] on this loop's callbacks: the loop admits, its active trains and its published snapshot
- * feed the hold port, and the hold port becomes its hold evaluator (Issue #1582).
+ * feed the hold port, and the hold port becomes its hold evaluator (Issue #1582). Public since Issue #1789, so that
+ * the arm wirings of other modules' test fixtures build on the same hooks.
+ *
+ * @param idleWatchdogStepArmed as in [armCommandExecution]; the default `false` is the synchronous and the inline
+ *   arm, which do not wrap their step in the idle-work step (Issue #1580)
  */
-internal fun ShuntingLoop.armCommandExecution(
+fun ShuntingLoop.armCommandExecution(
 	env: SimulationContext,
 	routeTable: RouteTable,
-	actuator: NetworkActuatorPort
+	actuator: NetworkActuatorPort,
+	idleWatchdogStepArmed: Boolean = false
 ): ArmCommandExecution =
 	armCommandExecution(
 		env = env,
@@ -260,8 +265,7 @@ internal fun ShuntingLoop.armCommandExecution(
 				snapshotSource = ::latestDispatchLoopSnapshot,
 				installHoldEvaluator = { holdEvaluator = it }
 			),
-		// Issue #1580: neither the synchronous nor the inline arm wraps its step in the idle-work step.
-		idleWatchdogStepArmed = false
+		idleWatchdogStepArmed = idleWatchdogStepArmed
 	)
 
 /**
