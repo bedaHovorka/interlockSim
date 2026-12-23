@@ -85,19 +85,8 @@ class ArmLoopHooks(
  *   cleared at every run end of [env].
  *
  * It takes function references, not a `ShuntingLoop`, so a wiring that holds only the loop's callbacks (the
- * agent stack's `DispatchDecisionApplier` wiring) builds it the same way. On a `ShuntingLoop`:
- * ```kotlin
- * armCommandExecution(
- *     env, routeTable, actuator,
- *     ArmLoopHooks(
- *         admitTrain = loop::approveQueuedTrain,
- *         approvedTrains = loop::getApprovedTrains,
- *         snapshotSource = loop::latestDispatchLoopSnapshot,
- *         installHoldEvaluator = { loop.holdEvaluator = it }
- *     ),
- *     idleWatchdogStepArmed = false
- * )
- * ```
+ * agent stack's `DispatchDecisionApplier` wiring) builds it the same way. A `ShuntingLoop` wiring goes through
+ * [cz.vutbr.fit.interlockSim.sim.armCommandExecution], which carries the loop's callbacks itself (Issue #1789).
  *
  * Simulation thread only, like the executor and the port it builds; call it at wiring, before the first run.
  *
@@ -108,7 +97,8 @@ class ArmLoopHooks(
  * @param loop the loop callbacks: admission, the active trains, the published snapshot and the hold-evaluator hook
  * @param idleWatchdogStepArmed whether the arm wraps its control step in the idle-work step
  *   (`IdleWorkWatchdogStep`: the LLM arm, its replay and the scripted twin); `false` (the default, so an arm
- *   that says nothing is bounded) gives the hold port its hold clock. Every arm wiring passes it explicitly.
+ *   that says nothing is bounded) gives the hold port its hold clock. The `ShuntingLoop` extension
+ *   carries this default (Issue #1789).
  */
 fun armCommandExecution(
 	env: SimulationContext,

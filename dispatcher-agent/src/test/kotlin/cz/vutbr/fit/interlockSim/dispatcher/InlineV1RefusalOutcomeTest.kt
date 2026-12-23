@@ -15,9 +15,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
@@ -29,6 +27,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -62,17 +61,10 @@ class InlineV1RefusalOutcomeTest : DispatcherKoinTestBase() {
 				networkActuator = actuator,
 				onApproveTrain = loop::approveQueuedTrain,
 				commandExecution =
-					armCommandExecution(
+					loop.armCommandExecution(
 						env = context,
 						routeTable = routeTable,
 						actuator = actuator,
-						loop =
-							ArmLoopHooks(
-								admitTrain = loop::approveQueuedTrain,
-								approvedTrains = loop::getApprovedTrains,
-								snapshotSource = loop::latestDispatchLoopSnapshot,
-								installHoldEvaluator = { loop.holdEvaluator = it }
-							),
 						idleWatchdogStepArmed = true
 					),
 				outcomeSink = outcomeChannel,

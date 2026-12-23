@@ -16,12 +16,10 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
@@ -69,6 +67,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.cellsOfType
 import io.mockk.coEvery
@@ -653,16 +652,10 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		// Issue #1639: the hold tools need the arm's hold port, built as the production LLM arm builds it.
 		val execution =
 			if (holds) {
-				armCommandExecution(
-					context,
-					routeTable,
-					actuator,
-					ArmLoopHooks(
-						admitTrain = loop::approveQueuedTrain,
-						approvedTrains = loop::getApprovedTrains,
-						snapshotSource = loop::latestDispatchLoopSnapshot,
-						installHoldEvaluator = { loop.holdEvaluator = it }
-					),
+				loop.armCommandExecution(
+					env = context,
+					routeTable = routeTable,
+					actuator = actuator,
 					idleWatchdogStepArmed = false
 				)
 			} else {

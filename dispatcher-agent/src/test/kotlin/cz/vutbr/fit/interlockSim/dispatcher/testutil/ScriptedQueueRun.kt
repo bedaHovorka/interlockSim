@@ -10,10 +10,8 @@
 package cz.vutbr.fit.interlockSim.dispatcher.testutil
 
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
@@ -51,6 +49,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedRailwayOutcome
@@ -300,17 +299,10 @@ private fun scriptedApplier(
 	commitObserver: (CommandCommit) -> Unit
 ): DispatchDecisionApplier {
 	val execution =
-		armCommandExecution(
+		loop.armCommandExecution(
 			env = context,
 			routeTable = routeTable,
 			actuator = actuator,
-			loop =
-				ArmLoopHooks(
-					admitTrain = loop::approveQueuedTrain,
-					approvedTrains = loop::getApprovedTrains,
-					snapshotSource = loop::latestDispatchLoopSnapshot,
-					installHoldEvaluator = { loop.holdEvaluator = it }
-				),
 			// Issue #1580: the twin's step is the idle-work step, which bounds a hold; no hold clock beside it.
 			idleWatchdogStepArmed = true
 		)

@@ -14,7 +14,6 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.command.EmergencyCycle
 import cz.vutbr.fit.interlockSim.command.EmergencyChannel
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.CommandCommit
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
@@ -22,7 +21,6 @@ import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandExecutor
 import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.LowLevelDrain
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.command.translate.TranslationRefusal
 import cz.vutbr.fit.interlockSim.context.SimulationContext
@@ -34,6 +32,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.applyInlineCommit
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 
 /**
  * The test-only lagged inline translator of command-model ADR part 1 §6 (Issue #1480): on the simulation
@@ -133,17 +132,10 @@ fun wireLaggedCommandSource(
 	// Issue #1483: the hold port on the same actuator, evaluated by the loop, as the inline wiring has it; built
 	// with the executor by the shared factory (Issue #1582).
 	val execution =
-		armCommandExecution(
+		loop.armCommandExecution(
 			env = env,
 			routeTable = routeTable,
 			actuator = actuator,
-			loop =
-				ArmLoopHooks(
-					admitTrain = loop::approveQueuedTrain,
-					approvedTrains = loop::getApprovedTrains,
-					snapshotSource = loop::latestDispatchLoopSnapshot,
-					installHoldEvaluator = { loop.holdEvaluator = it }
-				),
 			// Issue #1580: no idle-work step here, so the hold port gets the hold clock.
 			idleWatchdogStepArmed = false
 		)

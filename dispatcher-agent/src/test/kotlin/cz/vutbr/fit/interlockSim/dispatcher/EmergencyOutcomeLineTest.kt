@@ -17,9 +17,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageRenderer
@@ -32,6 +30,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.Test
 
@@ -53,17 +52,10 @@ class EmergencyOutcomeLineTest : DispatcherKoinTestBase() {
 		val loop = ShuntingLoop(context, END_TIME)
 		val actuator = DefaultNetworkActuatorPort(env = context)
 		execution =
-			armCommandExecution(
+			loop.armCommandExecution(
 				env = context,
 				routeTable = RouteTable.EMPTY,
 				actuator = actuator,
-				loop =
-					ArmLoopHooks(
-						admitTrain = loop::approveQueuedTrain,
-						approvedTrains = loop::getApprovedTrains,
-						snapshotSource = loop::latestDispatchLoopSnapshot,
-						installHoldEvaluator = { loop.holdEvaluator = it }
-					),
 				idleWatchdogStepArmed = true
 			)
 		pipeline = RoutedPipeline(snapshotSource = loop::latestDispatchLoopSnapshot, routeTable = RouteTable.EMPTY)

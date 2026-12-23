@@ -12,9 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.routing
 import cz.vutbr.fit.interlockSim.BuiltinNetworks
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
-import cz.vutbr.fit.interlockSim.command.ArmLoopHooks
 import cz.vutbr.fit.interlockSim.command.EmergencyCommandQueue
-import cz.vutbr.fit.interlockSim.command.armCommandExecution
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
@@ -40,6 +38,7 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 
@@ -159,17 +158,10 @@ class RoutedReplayRuns(
 		loop: ShuntingLoop,
 		routeTable: RouteTable
 	): ArmCommandExecution =
-		armCommandExecution(
+		loop.armCommandExecution(
 			env = context,
 			routeTable = routeTable,
 			actuator = DefaultNetworkActuatorPort(env = context),
-			loop =
-				ArmLoopHooks(
-					admitTrain = loop::approveQueuedTrain,
-					approvedTrains = loop::getApprovedTrains,
-					snapshotSource = loop::latestDispatchLoopSnapshot,
-					installHoldEvaluator = { loop.holdEvaluator = it }
-				),
 			idleWatchdogStepArmed = false
 		)
 
