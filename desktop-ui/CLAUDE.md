@@ -42,7 +42,8 @@ unpinned: equal identities may stand for different code, so such a replay is not
 "different" verdict adds a line saying the difference may come from different code. Exit code 0
 means byte-equal, 1 means different, 2 means refused: bad
 arguments, an unreadable file, no stream, a stream that does not convert or has a parent with no
-decision form, a header mismatch (a recording that does not record its idle bound included), a run stopped from outside before its end time (manual stop,
+decision form, a recorded command the replay cannot feed (drained after the run's last control
+step), a header mismatch (a recording that does not record its idle bound included), a run stopped from outside before its end time (manual stop,
 wall-clock kill, crash, engine stall), a run whose dispatcher mode left AUTO (the replay runs in
 AUTO with no approver; a recording that does not say is refused too), or a replay that delivered
 no run end. Exit code 4 (`ReplayCommand.EXIT_FAILED`, Issue #1576) means the replay failed and

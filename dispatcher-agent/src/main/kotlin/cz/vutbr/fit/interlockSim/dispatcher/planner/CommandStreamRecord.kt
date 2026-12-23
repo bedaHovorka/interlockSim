@@ -46,7 +46,7 @@ data class CommandStreamRecord(
 	/**
 	 * The recording this record stores. Fails with an [IllegalArgumentException] when a stored value does not
 	 * convert: an unknown command token, author or event kind, a truncated or overlong token list, a number that
-	 * does not parse.
+	 * does not parse, and ticks a live run cannot stamp (D < 1, or P outside {D-1, D}; Issue #1788).
 	 */
 	fun toRecording(): CommandStreamRecording =
 		CommandStreamRecording(

@@ -126,7 +126,12 @@ class ReplayCommandTest : KoinTestBase() {
 				valid.copy(
 					outcome =
 						valid.outcome.copy(events = listOf(RailwayEventRecord(1.0, "TELEPORT", "T1", "", "")))
-				)
+				),
+			// Issue #1788: the recorded ticks no live run can stamp.
+			"a drain tick before the first control step" to valid.withCommand { it.copy(drainedAt = 0L) },
+			"a post tick two ticks before the drain" to
+				valid.withCommand { it.copy(drainedAt = 3L, emergencyPostedTick = 1L) },
+			"a post tick after the drain" to valid.withCommand { it.copy(emergencyPostedTick = 2L) }
 		)
 	}
 
@@ -144,6 +149,21 @@ class ReplayCommandTest : KoinTestBase() {
 			assertThat(result.message, name = "message for $kind").startsWith("Replay refused: the command stream of")
 			assertThat(result.message, name = "message for $kind").contains("is corrupt")
 		}
+	}
+
+	/** Issue #1788: the drain window holds for a command of the main queue too, not for an emergency one only. */
+	@Test
+	fun `a recording with a routed command after the last control step is refused naming the command`(
+		@TempDir dir: Path
+	) {
+		val stream = validStream().withCommand { it.copy(drainedAt = 500L) }
+
+		val result = replayCommand().run(runJsonWithStream(dir, stream))
+
+		assertThat(result.exitCode, name = result.message).isEqualTo(ReplayCommand.EXIT_REFUSED)
+		assertThat(result.message).startsWith("Replay refused: the recorded command 0 (AdmitTrain")
+		assertThat(result.message).contains("after the last control step of the run")
+		assertThat(result.verdict).isNull()
 	}
 
 	@Test
