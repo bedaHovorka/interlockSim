@@ -135,20 +135,19 @@ data class CommandStreamRecording(
 	val dispatcherModeAlwaysAuto: Boolean? = true
 ) {
 	/**
-	 * The simulated time of [command]'s drain: D × the header's control step (Issue #1622). The GUI shows it as the
-	 * time of an R9 breach entry; the breach itself is defined in ticks.
+	 * The simulated time of [command]'s drain: [ReplayHeader.tickSimTime] of its D (Issues #1622, #1800). The GUI
+	 * shows it as the time of an R9 breach entry; the breach itself is defined in ticks.
 	 */
-	fun drainSimTime(command: RecordedCommand): Double = command.drainTick * header.controlStepSimSeconds
+	fun drainSimTime(command: RecordedCommand): Double = header.tickSimTime(command.drainTick)
 
 	/**
 	 * The commands drained after the run's last control step, in seq order (Issue #1788): the one owner of the drain
-	 * window a replay can feed. Tick k fires at t = (k - 1) * step (the first control step is at t = 0, and one fires
-	 * at t == [requestedEndTime]: end time 20 gives 11 steps, pinned by `ShuntingLoopControlPeriodTest`), so a
-	 * command is outside when (D - 1) * step > [requestedEndTime]. A D before the first step cannot be recorded
-	 * ([RecordedCommand]).
+	 * window a replay can feed. A command is outside when [drainSimTime] > [requestedEndTime]; a step fires at
+	 * t == [requestedEndTime] too (end time 20 gives 11 steps, pinned by `ShuntingLoopControlPeriodTest`). A D before
+	 * the first step cannot be recorded ([RecordedCommand]).
 	 */
 	fun commandsOutsideDrainWindow(): List<RecordedCommand> =
-		commands.filter { (it.drainTick - 1) * header.controlStepSimSeconds > requestedEndTime }
+		commands.filter { drainSimTime(it) > requestedEndTime }
 }
 
 /**

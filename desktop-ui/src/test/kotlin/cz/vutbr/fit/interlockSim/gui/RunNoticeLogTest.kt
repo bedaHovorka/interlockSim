@@ -191,7 +191,7 @@ class RunNoticeLogTest {
 		assertThat(end.size.toLong(), name = "entries == emergencyLatencyBreaches").isEqualTo(run.emergencyLatencyBreaches)
 		assertThat(end.single()).all {
 			prop(CollisionWarning.RunNotice::text).isEqualTo("R9 latency breach by LLM: train –, tick 6 (snapshot 3, lag 3)")
-			prop(CollisionWarning.RunNotice::time).isEqualTo(6 * ReplayHeader.CONTROL_STEP_SIM_SECONDS)
+			prop(CollisionWarning.RunNotice::time).isEqualTo(5 * ReplayHeader.CONTROL_STEP_SIM_SECONDS)
 			prop(CollisionWarning.RunNotice::trainId).isNull()
 			prop(CollisionWarning.RunNotice::author).isEqualTo("LLM")
 		}

@@ -50,6 +50,14 @@ class RecordedDrainWindowTest {
 		assertFailure { record(drainTick = 5L, postedTick = 6L) }.isInstanceOf(IllegalArgumentException::class)
 	}
 
+	@Test
+	fun `tick k fires at k minus 1 control steps`() {
+		val header = ReplayHeader.running(0L, "<network/>", 300.0)
+
+		assertThat(header.tickSimTime(1L)).isEqualTo(0.0)
+		assertThat(header.tickSimTime(11L)).isEqualTo(20.0)
+	}
+
 	/** End time 20 at the 2 s control step: the control steps are ticks 1 to 11, at t = 0 to 20. */
 	@Test
 	fun `every record drained after the last control step is outside the drain window`() {
