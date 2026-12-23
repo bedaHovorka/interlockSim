@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
@@ -38,6 +39,13 @@ class HoldAndRerouteToolsTest : DispatcherKoinTestBase() {
 	private val emitted = mutableListOf<HighLevelCommand>()
 	private val holder = SinkHolder(maxActionsPerTick = 1).also { it.commandSink = { command -> emitted.add(command) } }
 	private val inputs = V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY })
+
+	/** The two queued trains [inputs] does not know: a call naming them passes the tool's name check (#1805). */
+	private val queuedInputs =
+		V2ToolInputs(
+			RouteTable.EMPTY,
+			{ DispatchLoopSnapshot.EMPTY.copy(queuedTrains = listOf("T1", "T2").map { QueuedTrainObservation(it, "B", "A") }) }
+		)
 
 	private fun call(
 		tool: DomainTool,
@@ -56,7 +64,7 @@ class HoldAndRerouteToolsTest : DispatcherKoinTestBase() {
 	@Test
 	fun `hold_train for itself is refused BLANK_ARGUMENT at O`() {
 		val result =
-			call(HoldTrainTool(holder, inputs), "train" to "T1", "for_train" to "T1", "clear_of" to "S1")
+			call(HoldTrainTool(holder, queuedInputs), "train" to "T1", "for_train" to "T1", "clear_of" to "S1")
 
 		assertThat((result as ToolResult.Error).denial?.code).isEqualTo(DenialCode.BLANK_ARGUMENT)
 	}
@@ -80,8 +88,8 @@ class HoldAndRerouteToolsTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `release_hold emits its command, and the per-cycle cap refuses the next action`() {
-		val accepted = call(ReleaseHoldTool(holder, inputs), "train" to "T1")
-		val capped = call(ReleaseHoldTool(holder, inputs), "train" to "T2")
+		val accepted = call(ReleaseHoldTool(holder, queuedInputs), "train" to "T1")
+		val capped = call(ReleaseHoldTool(holder, queuedInputs), "train" to "T2")
 
 		assertThat(accepted).isEqualTo(ToolResult.Success(ACCEPTED))
 		assertThat(emitted).containsExactly(HighLevelCommand.ReleaseHold("T1"))

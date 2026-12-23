@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.resolveTrainId
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
@@ -518,6 +519,29 @@ object TrialJudge {
 			.assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder())
 			.associate { tool -> tool.name to tool.parameters.associate { it.name to it.type } }
 
+	/**
+	 * [arguments] with each train argument as the tool resolves it (Issue #1805): the canonical name for the bare
+	 * number of one known train; `approve_train` resolves among the queued trains only. An unresolved name stays.
+	 */
+	private fun withTrainNames(
+		tool: String,
+		arguments: Map<String, String>,
+		snapshot: DispatchLoopSnapshot
+	): Map<String, String> {
+		val queued = snapshot.queuedTrains.map { it.trainId }
+		val known =
+			if (tool == "approve_train") {
+				queued.toSet()
+			} else {
+				(snapshot.snapshot.trainPerceptions.map { it.trainId } + queued).toSet()
+			}
+		return arguments.mapValues { (name, value) ->
+			if (name in TRAIN_ARGUMENTS) resolveTrainId(value, known) ?: value else value
+		}
+	}
+
+	private val TRAIN_ARGUMENTS = setOf("train", "for_train", "trainId")
+
 	/** Judges one call of [tool] with [arguments] on [snapshot]; [held] are the trains held at that step. */
 	fun judge(
 		tool: String,
@@ -531,7 +555,8 @@ object TrialJudge {
 		val known = required + OPTIONAL[tool].orEmpty()
 		val schemaValid = required.all { !arguments[it].isNullOrBlank() } && arguments.keys.all { it in known }
 		if (!schemaValid) return Judged(tool, arguments, true, false, null, false, result)
-		val command = commandOf(tool, arguments)
+		val resolved = withTrainNames(tool, arguments, snapshot)
+		val command = commandOf(tool, resolved)
 		val code =
 			command?.let {
 				CommandTranslator
@@ -542,8 +567,8 @@ object TrialJudge {
 			}
 		val extra =
 			when (tool) {
-				"approve_train" -> snapshot.queuedTrains.any { it.trainId == arguments["trainId"] }
-				"release_hold" -> arguments["train"] in held
+				"approve_train" -> snapshot.queuedTrains.any { it.trainId == resolved["trainId"] }
+				"release_hold" -> resolved["train"] in held
 				else -> true
 			}
 		return Judged(tool, arguments, true, true, code, code == null && extra, result)

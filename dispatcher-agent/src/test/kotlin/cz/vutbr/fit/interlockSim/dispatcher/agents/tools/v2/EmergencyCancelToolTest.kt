@@ -35,6 +35,7 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
@@ -57,6 +58,8 @@ class EmergencyCancelToolTest : DispatcherKoinTestBase() {
 	private val snapshot =
 		DispatchLoopSnapshot.EMPTY.copy(
 			tick = TICK,
+			// release_hold names a train of the snapshot (#1805).
+			queuedTrains = listOf(QueuedTrainObservation("T1", "B", "A")),
 			snapshot =
 				SimulationSnapshot.EMPTY.copy(
 					routes =

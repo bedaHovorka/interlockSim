@@ -133,16 +133,20 @@ class CycleMessageRenderer(
 			// call renders nothing for it. Placed after history, before current state, per the
 			// same lost-in-the-middle ordering above. Renders the empty string when outcomeFeed
 			// is unwired or nothing was published (see renderAppliedOutcomesBlock).
-			append(renderAppliedOutcomesBlock(outcomeFeed?.drainSince(0L) ?: emptyList(), cuts))
+			val outcomes = outcomeFeed?.drainSince(0L) ?: emptyList()
+			append(renderAppliedOutcomesBlock(outcomes, cuts))
 			// Issue #1413: the trains with no accepted route request in the previous cycle although their NEXT SECTION was
 			// offered; empty when there are none. A fact and a count, never a cause.
 			append(cycleHistory.skippedTrainsNote.renderPromptBlock())
 			appendLine("Dispatch cycle at simTime=${observation.snapshot.simTime}.")
 			// State the active count/cap directly so the admission precondition can be evaluated
 			// in one shot — this stateless cycle has no memory of the same check from last time.
-			appendLine(
-				"Active (approved) trains right now: ${observation.approvedTrainCount} / $stationCapacity"
-			)
+			val approvedNow = justApproved(observation, outcomes)
+			val queued = observation.unapprovedTrains.map { it.trainId } - approvedNow.toSet()
+			val activeCount = observation.approvedTrainCount + approvedNow.size
+			// Issue #1805: at the limit no approval can succeed, so V2 asks for none. V1 is frozen.
+			val stationFull = toolSurface == ToolSurface.V2 && activeCount >= stationCapacity
+			appendLine("Active (approved) trains right now: $activeCount / $stationCapacity")
 			// Resolved once for every active train together so the same-tick same-target dedup
 			// applies across the whole cycle message — see this method's "NEXT SECTION facts" KDoc.
 			val nextHopOutcomes = NextHopResolver.offeredNextHopOutcomes(observation)
@@ -150,7 +154,8 @@ class CycleMessageRenderer(
 			// in this method's KDoc: TrainPositionReading.frontSectionName is a *block* name, and
 			// rendering it here got it copied straight back as a request_route endpoint. The NEXT
 			// SECTION clause added here uses signal/InOut names only — see renderActiveTrainLine.
-			val trainsCut = appendTrainLists(observation, nextHopOutcomes, cuts)
+			val trainsCut =
+				appendTrainLists(observation, nextHopOutcomes, approvedNow, queued, stationFull, cuts)
 			// Constrains the *data* the model may name, and keeps the switch/signal side-effect
 			// rule. It deliberately makes no claim about which tools exist: that belongs in the
 			// system prompt (KoogAgentFactory), which is built alongside the tool surface and
@@ -170,7 +175,7 @@ class CycleMessageRenderer(
 				"$nameRule Switch and signal aspects change as a side effect of requesting and canceling routes — " +
 					"there is no tool to set them directly."
 			)
-			if (observation.unapprovedTrains.isNotEmpty()) {
+			if (queued.isNotEmpty() && !stationFull) {
 				appendLine(
 					"Reminder: a granted route reservation alone does not move a train — call " +
 						"approve_train(trainId) for each queued train above once you want it to depart."
@@ -184,25 +189,61 @@ class CycleMessageRenderer(
 		}
 
 	/**
+	 * The queued trains of [observation] whose approval [outcomes] reports as applied (Issue #1806): the observation
+	 * was published before the approval was carried out, so it still lists them as queued. The whole list counts, also
+	 * lines the outcome budget cuts. Empty on V1, whose message is frozen.
+	 */
+	private fun justApproved(
+		observation: DispatchObservation,
+		outcomes: List<AppliedOutcome>
+	): List<String> {
+		if (toolSurface != ToolSurface.V2) return emptyList()
+		return observation.unapprovedTrains
+			.map { it.trainId }
+			.filter { train -> outcomes.any { isAppliedApproval(it, train) } }
+	}
+
+	private fun isAppliedApproval(
+		outcome: AppliedOutcome,
+		train: String
+	): Boolean {
+		val call = CommandOutcomeText.v2CallOf(HighLevelCommand.ApproveTrain(train))
+		return when (outcome) {
+			is AppliedOutcome.Approved -> outcome.admitted && outcome.trainId == train
+			is AppliedOutcome.CommandOutcome -> outcome.applied && outcome.call == call
+			is AppliedOutcome.ParentOutcome -> outcome.applied && outcome.call == call
+			else -> false
+		}
+	}
+
+	/**
 	 * Appends the active-train lines, the queued count and the queued-train lines, cut to the
-	 * [PromptPart.TRAINS] budget (Issue #1637): active trains first, in snapshot order, then queued ones; a cut
+	 * [PromptPart.TRAINS] budget (Issue #1637): active trains first, in snapshot order, then the [approvedNow] ones,
+	 * then the [queued] ones; a cut
 	 * keeps the longest prefix that fits and ends the list with the left-out line. The queued count line is part
 	 * of [PromptPart.CYCLE_FRAME] and stays. A cut is recorded on [cuts] with the active trains it left out.
 	 *
 	 * @return whether the lists were cut.
 	 */
+	@Suppress("LongParameterList")
 	private fun StringBuilder.appendTrainLists(
 		observation: DispatchObservation,
 		nextHopOutcomes: Map<String, NextHopOutcome>,
+		approvedNow: List<String>,
+		queued: List<String>,
+		stationFull: Boolean,
 		cuts: CyclePromptCuts?
 	): Boolean {
-		val activeIds = observation.snapshot.trainPositions.map { it.trainId }
-		val activeLines = activeIds.map { renderActiveTrainLine(it, observation, nextHopOutcomes.getValue(it)) }
-		val queuedLines = observation.unapprovedTrains.map { renderQueuedTrainLine(it.trainId) }
+		val runningIds = observation.snapshot.trainPositions.map { it.trainId }
+		val activeIds = runningIds + approvedNow
+		val activeLines =
+			runningIds.map { renderActiveTrainLine(it, observation, nextHopOutcomes.getValue(it)) } +
+				approvedNow.map { "- $it (active) -> just approved, it enters now; it needs no call this cycle." }
+		val queuedLines = queued.map { renderQueuedTrainLine(it, stationFull) }
 		val fitted = promptBudget.fitLines(PromptPart.TRAINS, activeLines + queuedLines) { "… $it more trains not shown" }
 		val shown = if (fitted.cut) fitted.lines.dropLast(1) else fitted.lines
 		shown.take(activeLines.size).forEach { appendLine(it) }
-		appendLine("Queued (unapproved) trains: ${observation.unapprovedTrains.size}")
+		appendLine("Queued (unapproved) trains: ${queued.size}")
 		shown.drop(activeLines.size).forEach { appendLine(it) }
 		if (fitted.cut) {
 			appendLine(fitted.lines.last())
@@ -313,9 +354,16 @@ class CycleMessageRenderer(
 	 * only invited a `request_route` call the tool would refuse. The sole legal action this cycle
 	 * is `approve_train`.
 	 */
-	private fun renderQueuedTrainLine(trainId: String): String =
-		"- $trainId (queued) -> needs approve_train only — its first route is offered on a later " +
-			"cycle, once it is running."
+	private fun renderQueuedTrainLine(
+		trainId: String,
+		stationFull: Boolean
+	): String =
+		if (stationFull) {
+			"- $trainId (queued) -> station full; it waits and needs no call this cycle."
+		} else {
+			"- $trainId (queued) -> needs approve_train only — its first route is offered on a later " +
+				"cycle, once it is running."
+		}
 
 	/**
 	 * Renders the "OUTCOMES OF YOUR PREVIOUS ACTIONS" block from [outcomes], or the empty string
