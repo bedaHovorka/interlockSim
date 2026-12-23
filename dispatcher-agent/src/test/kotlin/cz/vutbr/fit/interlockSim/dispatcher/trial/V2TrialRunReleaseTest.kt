@@ -13,10 +13,13 @@ import assertk.all
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.containsOnly
+import assertk.assertions.hasMessage
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isTrue
 import assertk.assertions.messageContains
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -112,9 +115,51 @@ class V2TrialRunReleaseTest : DispatcherKoinTestBase() {
 		assertThat(listOfNotNull(V2TrialRun.outOfMemoryIn(IllegalStateException("run")))).hasSize(0)
 	}
 
+	@Test
+	fun `an OutOfMemoryError suppressed by a failed teardown is found`() {
+		val outOfMemory = OutOfMemoryError("Java heap space")
+		val teardown = RuntimeException("run end failed").apply { addSuppressed(outOfMemory) }
+
+		val found = V2TrialRun.outOfMemoryIn(teardown)
+
+		assertThat(listOf(found)).containsOnly(outOfMemory)
+	}
+
+	@Test
+	fun `an OutOfMemoryError in a suppression cycle is found without looping`() {
+		val outOfMemory = OutOfMemoryError("Java heap space")
+		val teardown = RuntimeException("teardown").apply { addSuppressed(outOfMemory) }
+		outOfMemory.initCause(teardown)
+
+		val found = V2TrialRun.outOfMemoryIn(teardown)
+
+		assertThat(listOf(found)).containsOnly(outOfMemory)
+	}
+
 	/** Answers the judged cycle with a text end and no call. */
 	private object NoCalls : ModelBackend {
 		override fun chat(turn: ChatTurn): String = CorpusScript.DONE_REPLY
+	}
+
+	@Test
+	fun `a construction that fails releases the context it already made`() {
+		val opened = mutableListOf<DefaultSimulationContext>()
+
+		assertFailure {
+			V2TrialRun(
+				SHORT_HORIZON_SECONDS,
+				NoCalls,
+				track = { context ->
+					opened += context
+					throw IllegalStateException("wiring refused")
+				}
+			)
+		}.hasMessage("wiring refused")
+
+		assertThat(
+			opened.single().scope.closed,
+			name = "the context of a failed construction is closed"
+		).isTrue()
 	}
 
 	private companion object {
