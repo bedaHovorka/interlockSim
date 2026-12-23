@@ -46,21 +46,27 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			.isEqualTo(V2TrialCorpus.TOOLS.associateWith { V2TrialCorpus.PER_TOOL })
 		corpus.forEach {
 			assertThat(it.scriptId).isEqualTo(CorpusScript.SCRIPT_ID)
-			assertThat(it.seed).isEqualTo(V2TrialCorpus.SEED)
+			assertThat(TrialNetwork.CERVENY_UJEZD.corpusSeeds).contains(it.seed)
 		}
 	}
 
 	@Test
 	fun `every corpus message is rebuilt from its script step with the recorded hash`() {
-		val cycles = V2TrialCorpus.rebuild { it.tracked() }.associateBy { it.tick }
+		val cycles =
+			V2TrialCorpus.rebuildAll(TrialNetwork.CERVENY_UJEZD) { it.tracked() }.associateBy { it.seed to it.tick }
 
 		corpus.forEach { entry ->
-			val cycle = cycles[entry.step]
+			val cycle = cycles[entry.seed to entry.step]
 			assertThat(cycle, name = "cycle of $entry").isNotNull()
 			assertThat(V2TrialCorpus.sha256(cycle!!.canonicalMessage), name = "hash of $entry").isEqualTo(entry.messageSha256)
 			assertThat(cycle.selects(entry.targetTool), name = "${entry.targetTool} target at ${entry.step}").isTrue()
 		}
-		assertThat(l3Eligible(corpus) { cycles[it.step] }, name = "L3-eligible corpus cycles").isEqualTo(CU_L3_ELIGIBLE)
+		assertThat(
+			l3Eligible(corpus) {
+				cycles[it.seed to it.step]
+			},
+			name = "L3-eligible corpus cycles"
+		).isEqualTo(CU_L3_ELIGIBLE)
 	}
 
 	@Test
@@ -109,6 +115,21 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		assertThat(
 			V2TrialCorpus.sha256(V2TrialCorpus::class.java.getResource(V2TrialCorpus.resourceOf(network))!!.readText())
 		).isEqualTo(VYHYBNA_CORPUS_SHA256)
+	}
+
+	@Test
+	fun `every committed approve_train entry rebuilds to a message that asks for an approval`() {
+		val withoutRow =
+			TrialNetwork.entries.flatMap { network ->
+				val cycles = V2TrialCorpus.rebuildAll(network) { it.tracked() }.associateBy { it.seed to it.tick }
+				V2TrialCorpus
+					.load(network)
+					.filter { it.targetTool == "approve_train" }
+					.filterNot { APPROVE_ROW in cycles[it.seed to it.step]?.canonicalMessage.orEmpty() }
+					.map { "${it.example} seed ${it.seed} step ${it.step}" }
+			}
+
+		assertThat(withoutRow, name = "approve_train entries with no approvable train").isEmpty()
 	}
 
 	/**
@@ -218,7 +239,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			.flatMap { train ->
 				targets.asSequence().map { target ->
 					val arguments = mapOf("train" to train.trainId, "target" to target)
-					TrialJudge.judge("set_route", arguments, snapshot, run.routeTable, held)
+					TrialJudge.judge("set_route", arguments, snapshot, run.routeTable, held, emptySet())
 				}
 			}.firstOrNull { it.preCheckCode == "AMBIGUOUS_TARGET" }
 	}
@@ -251,12 +272,17 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	}
 
 	private companion object {
-		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): 70 of 93 and 106 of 136. */
-		const val CU_L3_ELIGIBLE = 70
-		const val PRAHA_L3_ELIGIBLE = 106
+		const val APPROVE_ROW = "(queued) -> needs approve_train only"
 
-		/** The tools with fewer than 20 states on vyhybna (6 `release_hold` states in the seed-0 run). */
-		val VYHYBNA_NOT_APPLICABLE: List<String> = listOf("release_hold")
-		const val VYHYBNA_CORPUS_SHA256 = "a5a017469c1bf0fc803c702e6f017620e854b685c50f41d3b4127cd6ca47c657"
+		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): 71 of 99 and 107 of 137 (Issue #1815). */
+		const val CU_L3_ELIGIBLE = 71
+		const val PRAHA_L3_ELIGIBLE = 107
+
+		/**
+		 * The tools with fewer than 20 states on vyhybna, in the seed-0 run: 15 `approve_train` states (Issue #1815)
+		 * and 6 `release_hold` states.
+		 */
+		val VYHYBNA_NOT_APPLICABLE: List<String> = listOf("approve_train", "release_hold")
+		const val VYHYBNA_CORPUS_SHA256 = "89fa612b97e57de0fd2a87186ce5106150b0d4d0be07e16b95f1d2fec0747f43"
 	}
 }

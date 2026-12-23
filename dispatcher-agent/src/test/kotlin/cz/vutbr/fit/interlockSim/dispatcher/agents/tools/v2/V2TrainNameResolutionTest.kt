@@ -74,7 +74,8 @@ class V2TrainNameResolutionTest : DispatcherKoinTestBase() {
 		val legal = legalStates(setOf("set_route")).getValue("set_route")
 		val bare = legal.arguments.mapValues { (name, value) -> if (name == "train") value.substringAfter('#') else value }
 
-		assertThat(TrialJudge.judge("set_route", bare, legal.snapshot, legal.table, legal.held).legal).isTrue()
+		assertThat(TrialJudge.judge("set_route", bare, legal.snapshot, legal.table, legal.held, emptySet()).legal)
+			.isTrue()
 	}
 
 	@Test
@@ -187,7 +188,7 @@ class V2TrainNameResolutionTest : DispatcherKoinTestBase() {
 				val missing = tools - found.keys
 				if (missing.isNotEmpty()) {
 					TrialJudge
-						.legalCallsAt(snapshot, run.routeTable, held)
+						.legalCallsAt(snapshot, run.routeTable, held, emptySet())
 						.filter { (tool, _) -> tool in missing }
 						.distinctBy { it.first }
 						.take(missing.size)

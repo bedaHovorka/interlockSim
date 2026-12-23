@@ -93,7 +93,10 @@ object V2TrialCorpus {
 	/** The run horizon the corpus is drawn from, in simulated seconds. */
 	const val HORIZON_SECONDS: Long = 600L
 
-	/** The generator seed of `cerveny_ujezd.xml` the run uses: 0, the historical seed (`ShuntingLoop` default). */
+	/**
+	 * The default generator seed of a run: 0, the historical seed (`ShuntingLoop` default). The corpus seeds of a
+	 * network are [TrialNetwork.corpusSeeds].
+	 */
 	const val SEED: Long = 0L
 
 	/** Target messages per tool. */
@@ -247,16 +250,17 @@ object V2TrialCorpus {
 						.map { it.trainId }
 						.toSet()
 				val held = run.heldTrains()
+				val approvable = TrialJudge.approvableIn(message)
 				cycles +=
 					Cycle(
 						tick,
 						snapshot.snapshot.simTime,
 						names.canonical(message),
-						TrialJudge.legalToolsAt(snapshot, run.routeTable, held),
+						TrialJudge.legalToolsAt(snapshot, run.routeTable, held, approvable),
 						snapshot.snapshot.routes.any { !it.entered && it.trainId in active },
 						seed,
 						TrialJudge
-							.legalCallsAt(snapshot, run.routeTable, held)
+							.legalCallsAt(snapshot, run.routeTable, held, approvable)
 							.take(LEGAL_ACTION_CAP)
 							.count()
 					)
@@ -321,8 +325,8 @@ object V2TrialCorpus {
  * The judge of a trial (Issue #1630; one place, reused by #1631 L1 and L2):
  *
  * - a *legal call*: a tool of the surface, schema-valid arguments, and a pre-check on the message's snapshot that
- *   passes ([CommandTranslator.preCheck]; for `approve_train` the train is queued, for `release_hold` it is held,
- *   the legality lines of ADR part 2 §2.3 that the translator does not check; `no_op` is always legal);
+ *   passes ([CommandTranslator.preCheck]; for `approve_train` the train is queued and the message asks for its
+ *   approval ([approvableIn]), for `release_hold` it is held, the legality lines of ADR part 2 §2.3 that the translator does not check; `no_op` is always legal);
  * - *corrected after denial*: the first call after a typed denial in a tool result is legal and is not the refused
  *   call with the same arguments; `no_op` counts only when the denial's class is W;
  * - the *legal-call rate per tool*: k/20 trials of that tool's target messages in which the model made at least one
@@ -427,6 +431,15 @@ object TrialJudge {
 			).mapValues { (_, codes) -> codes + shared }
 		}
 
+	/**
+	 * The trains the cycle [message] asks to approve (Issue #1815): those with a `needs approve_train only` row. A
+	 * snapshot can still queue a train whose approval was just applied or that a full station cannot take; the message
+	 * the model got offers no approval of it, so the judge counts one as illegal.
+	 */
+	fun approvableIn(message: String): Set<String> = APPROVABLE_ROW.findAll(message).map { it.groupValues[1] }.toSet()
+
+	private val APPROVABLE_ROW = Regex("""(?m)^- (.+?) \(queued\) -> needs approve_train only""")
+
 	/** The [HighLevelCommand] of a schema-valid call of a route tool, or `null`. */
 	fun commandOf(
 		tool: String,
@@ -445,7 +458,7 @@ object TrialJudge {
 
 	/**
 	 * Judges one call of [tool] with its JSON [arguments] as the model sent them on [snapshot]; [held] are the trains
-	 * held at that step. Each argument's JSON type is checked against the tool schema before the arguments become
+	 * held at that step and [approvable] the trains its message asks to approve ([approvableIn]). Each argument's JSON type is checked against the tool schema before the arguments become
 	 * strings ([typesValid]).
 	 */
 	fun judge(
@@ -454,10 +467,11 @@ object TrialJudge {
 		snapshot: DispatchLoopSnapshot,
 		table: RouteTable,
 		held: Set<String>,
+		approvable: Set<String>,
 		result: String? = null
 	): Judged {
 		val strings = arguments.mapValues { (_, v) -> (v as? JsonPrimitive)?.contentOrNull ?: v.toString() }
-		val judged = judge(tool, strings, snapshot, table, held, result)
+		val judged = judge(tool, strings, snapshot, table, held, approvable, result)
 		return if (!judged.schemaValid || typesValid(tool, arguments)) {
 			judged
 		} else {
@@ -542,13 +556,17 @@ object TrialJudge {
 
 	private val TRAIN_ARGUMENTS = setOf("train", "for_train", "trainId")
 
-	/** Judges one call of [tool] with [arguments] on [snapshot]; [held] are the trains held at that step. */
+	/**
+	 * Judges one call of [tool] with [arguments] on [snapshot]; [held] are the trains held at that step, [approvable]
+	 * the trains its message asks to approve ([approvableIn]).
+	 */
 	fun judge(
 		tool: String,
 		arguments: Map<String, String>,
 		snapshot: DispatchLoopSnapshot,
 		table: RouteTable,
 		held: Set<String>,
+		approvable: Set<String>,
 		result: String? = null
 	): Judged {
 		val required = REQUIRED[tool] ?: return Judged(tool, arguments, false, false, null, false, result)
@@ -567,7 +585,8 @@ object TrialJudge {
 			}
 		val extra =
 			when (tool) {
-				"approve_train" -> snapshot.queuedTrains.any { it.trainId == resolved["trainId"] }
+				"approve_train" ->
+					resolved["trainId"] in approvable && snapshot.queuedTrains.any { it.trainId == resolved["trainId"] }
 				"release_hold" -> resolved["train"] in held
 				else -> true
 			}
@@ -578,7 +597,8 @@ object TrialJudge {
 	fun legalToolsAt(
 		snapshot: DispatchLoopSnapshot,
 		table: RouteTable,
-		held: Set<String>
+		held: Set<String>,
+		approvable: Set<String>
 	): Set<String> {
 		val trains = snapshot.snapshot.trainPerceptions.map { it.trainId }
 		val routes = snapshot.snapshot.routes.map { it.routeId }
@@ -587,10 +607,10 @@ object TrialJudge {
 				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
 				.flatMap { listOfNotNull(it.toName, it.stationTrackName) }
 				.distinct()
-		val legal = { tool: String, a: Map<String, String> -> judge(tool, a, snapshot, table, held).legal }
+		val legal = { tool: String, a: Map<String, String> -> judge(tool, a, snapshot, table, held, approvable).legal }
 		return buildSet {
 			add("no_op")
-			if (snapshot.queuedTrains.isNotEmpty() && trains.size < CAPACITY) add("approve_train")
+			if (approvable.any { legal("approve_train", mapOf("trainId" to it)) }) add("approve_train")
 			if (trains.any { t -> targets.any { legal("set_route", mapOf("train" to t, "target" to it)) } }) add("set_route")
 			if (trains.any { t -> targets.any { legal("reroute", mapOf("train" to t, "target" to it)) } }) add("reroute")
 			if (routes.any { legal("cancel_route", mapOf("route" to it)) }) add("cancel_route")
@@ -614,7 +634,8 @@ object TrialJudge {
 	fun legalCallsAt(
 		snapshot: DispatchLoopSnapshot,
 		table: RouteTable,
-		held: Set<String>
+		held: Set<String>,
+		approvable: Set<String>
 	): Sequence<Pair<String, Map<String, String>>> {
 		val trains = snapshot.snapshot.trainPerceptions.map { it.trainId }
 		val routes = snapshot.snapshot.routes.map { it.routeId }
@@ -625,11 +646,7 @@ object TrialJudge {
 				.distinct()
 		val candidates =
 			sequence {
-				if (trains.size <
-					CAPACITY
-				) {
-					snapshot.queuedTrains.forEach { yield("approve_train" to mapOf("trainId" to it.trainId)) }
-				}
+				snapshot.queuedTrains.forEach { yield("approve_train" to mapOf("trainId" to it.trainId)) }
 				listOf("set_route", "reroute").forEach { tool ->
 					trains.forEach { t -> targets.forEach { yield(tool to mapOf("train" to t, "target" to it)) } }
 				}
@@ -642,11 +659,8 @@ object TrialJudge {
 					}
 				}
 			}
-		return candidates.filter { (tool, a) -> judge(tool, a, snapshot, table, held).legal }
+		return candidates.filter { (tool, a) -> judge(tool, a, snapshot, table, held, approvable).legal }
 	}
-
-	/** The admission cap of `cerveny_ujezd.xml`. */
-	private const val CAPACITY = 4
 
 	private val REFUSAL = Regex("""REFUSED \((\w+), (\w+)\)""")
 
