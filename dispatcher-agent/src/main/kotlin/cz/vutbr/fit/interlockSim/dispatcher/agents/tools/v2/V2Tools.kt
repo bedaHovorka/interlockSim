@@ -395,8 +395,9 @@ internal const val NO_OP_REASON_MAX_WORDS: Int = 8
 /**
  * `no_op(reason?)` of surface V2 (ADR part 2 §2.3, Issue #1639): the V2 text of the V1 tool, which it carries out
  * unchanged ([NoOpTool]: a silent cycle, `TickOutcome.LLM_NO_OP`). `reason` is optional and at most
- * [NO_OP_REASON_MAX_WORDS] words; longer reasons are cut to that many, never refused. The V1 `no_op` keeps its
- * schema byte for byte.
+ * [NO_OP_REASON_MAX_WORDS] words; longer reasons are cut to that many, never refused. Its success text says that
+ * the tick is finished ([TICK_FINISHED]), so the model does not call it again (Issue #1803). The V1 `no_op` keeps its
+ * schema and its result byte for byte.
  */
 class V2NoOpTool(
 	sinkHolder: SinkHolder
@@ -425,6 +426,10 @@ class V2NoOpTool(
 				?.filter { it.isNotEmpty() }
 				?.take(NO_OP_REASON_MAX_WORDS)
 				?.joinToString(" ")
-		return noOp.execute(if (reason.isNullOrEmpty()) emptyMap() else mapOf("reason" to reason))
+		val result = noOp.execute(if (reason.isNullOrEmpty()) emptyMap() else mapOf("reason" to reason))
+		return if (result is ToolResult.Success) ToolResult.Success(TICK_FINISHED) else result
 	}
 }
+
+/** The result of an accepted V2 `no_op` (Issue #1803): the tick is over, so no further call is asked for. */
+internal const val TICK_FINISHED: String = "tick finished. Reply with one short sentence; call no tool."

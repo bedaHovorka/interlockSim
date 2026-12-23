@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2
 
 import assertk.assertThat
 import assertk.assertions.containsExactly
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
@@ -19,6 +20,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.EmittedActionSink
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.NoOpTool
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyObserver
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
@@ -41,6 +44,32 @@ class V2NoOpToolTest {
 		assertThat(plain).isInstanceOf(ToolResult.Success::class)
 		assertThat(long).isInstanceOf(ToolResult.Success::class)
 		assertThat(emitted).containsExactly(DispatchAction.NoOp, DispatchAction.NoOp)
+	}
+
+	@Test
+	fun `a V2 no_op tells the model that the tick is finished, and every repeat emits no action`() {
+		val tool = V2NoOpTool(holder)
+
+		val results = List(3) { runBlocking { tool.execute(emptyMap()) } }
+
+		assertThat(results).containsExactly(
+			*Array(3) { ToolResult.Success("tick finished. Reply with one short sentence; call no tool.") }
+		)
+		assertThat(emitted.filterNot { it == DispatchAction.NoOp }).isEmpty()
+	}
+
+	@Test
+	fun `a failed no_op is passed through`() {
+		// A no_op carried by a reply that the output-token cap cut is refused by the shared gate (Issue #1342).
+		val replies = OllamaCycleReplies()
+		OllamaReplyObserver.observe("""{"done_reason":"length"}""", replies)
+
+		val v2 = runBlocking(replies) { V2NoOpTool(holder).execute(emptyMap()) }
+		val v1 = runBlocking(replies) { NoOpTool(holder).execute(emptyMap()) }
+
+		assertThat(v2).isInstanceOf(ToolResult.Error::class)
+		assertThat(v2).isEqualTo(v1)
+		assertThat(emitted).isEmpty()
 	}
 
 	@Test
