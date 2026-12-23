@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.dispatcher.routing.CommandStreamCapture
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -29,6 +30,7 @@ import cz.vutbr.fit.interlockSim.testutil.replayCommand
 import cz.vutbr.fit.interlockSim.testutil.shuntingLoopAiRecording
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.testutil.writeReplayRunJson
+import cz.vutbr.fit.interlockSim.testutil.writeReplayStreamJson
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -136,15 +138,19 @@ class ReplayEmergencyCommandTest : KoinTestBase() {
 		assertThat(result.verdict).isEqualTo(null)
 	}
 
+	/** Issue #1788: such a record cannot be built any more, so the stored stream is refused as corrupt. */
 	@Test
 	fun `a recording whose emergency command was drained before the first control step is refused too`(
 		@TempDir dir: Path
 	) {
-		val result = replayCommand().run(runJson(dir, recordingWith(emergencyRecord(drainTick = 0L))))
+		val stream = CommandStreamRecord.of(recordingWith(emergencyRecord(drainTick = 1L)))
+		val corrupt = stream.copy(commands = stream.commands.map { it.copy(drainedAt = 0L) })
+
+		val result = replayCommand().run(writeReplayStreamJson(dir, "replay-emergency-test", corrupt))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
-		assertThat(result.message).startsWith("Replay refused: the recorded emergency command 0")
-		assertThat(result.message).contains("before the first control step")
+		assertThat(result.message).startsWith("Replay refused: the command stream of")
+		assertThat(result.message).contains("is corrupt")
 		assertThat(result.verdict).isEqualTo(null)
 	}
 

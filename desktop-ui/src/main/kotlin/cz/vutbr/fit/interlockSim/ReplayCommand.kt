@@ -11,7 +11,6 @@ package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.command.replay.CommandStreamRecording
 import cz.vutbr.fit.interlockSim.command.replay.HeaderMismatch
-import cz.vutbr.fit.interlockSim.command.replay.RecordedCommand
 import cz.vutbr.fit.interlockSim.command.replay.ReplayHeader
 import cz.vutbr.fit.interlockSim.command.replay.ReplayVerdict
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
@@ -166,8 +165,9 @@ internal class ReplayCommand(
 	/**
 	 * The recording of the run JSON at [runJson], or the refusal of an unreadable file, of one with no command
 	 * stream or no example, and of a stream whose stored values do not convert (Issue #1482, fix round 1, Copilot
-	 * thread Asm31): an unknown command token, author or event kind, a truncated or overlong token list, a number
-	 * that does not parse. Each is refused input, exit code 2, never an uncaught exception.
+	 * thread Asm31): see [CommandStreamRecord.toRecording] for what that covers - ticks a live run cannot stamp
+	 * included (D < 1, or P outside {D-1, D}; Issue #1788). Each is refused input, exit code 2, never an uncaught
+	 * exception.
 	 */
 	private fun read(runJson: Path): Read {
 		val snapshot =
@@ -191,15 +191,16 @@ internal class ReplayCommand(
 			} catch (e: IllegalArgumentException) {
 				return Read.Refused(refused("the command stream of $runJson is corrupt: ${e.message}"))
 			}
-		// Issue #1735: a command of the emergency channel is put back on the replay arm's emergency queue at its recorded
-		// drain tick (RoutedReplayFeeder). A record the replay can never feed - beyond the run's last control step, or,
-		// as a corrupt recording, before the first - is refused here instead of silently dropping and ending in a vague
-		// "Replay differs".
-		recording.unfeedableEmergencyCommand()?.let { (record, where) ->
+		// Issues #1735 and #1788: a command drained after the run's last control step is fed nowhere, so it is refused
+		// here instead of silently dropping and ending in a vague "Replay differs". One before the first step is already
+		// a corrupt stream (RecordedCommand).
+		recording.commandsOutsideDrainWindow().firstOrNull()?.let { record ->
+			val channel = if (record.isEmergency) "emergency " else ""
 			return Read.Refused(
 				refused(
-					"the recorded emergency command ${record.seq} (${record.command}) was drained at tick " +
-						"${record.drainTick}, $where, so this replay cannot feed it"
+					"the recorded ${channel}command ${record.seq} (${record.command}) was drained at tick " +
+						"${record.drainTick}, after the last control step of the run (end time " +
+						"${recording.requestedEndTime}), so this replay cannot feed it"
 				)
 			)
 		}
@@ -226,8 +227,8 @@ internal class ReplayCommand(
 		/**
 		 * Nothing was replayed: bad arguments, an unreadable file, no stream, a corrupt stream, a header mismatch
 		 * (build, platform, schema, kDisco, seed, `DT_MAX`, network file, control step, K, idle bound), a run that
-		 * ended early, a recorded emergency command this replay cannot feed (drained beyond the run's last control step
-		 * or before the first one), a run whose dispatcher mode left AUTO, or a replay that delivered no run end.
+		 * ended early, a recorded command this replay cannot feed (drained after the run's last control step), a run
+		 * whose dispatcher mode left AUTO, or a replay that delivered no run end.
 		 */
 		const val EXIT_REFUSED: Int = 2
 
@@ -308,26 +309,6 @@ internal class ReplayCommand(
 			build: String
 		): String =
 			if (ReplayHeader.isPinnedBuild(build)) verdictMessage else "$verdictMessage\n${ReplayHeader.UNPINNED_BUILD_CAVEAT}"
-
-		/**
-		 * The first emergency record this replay cannot feed, with the window clause: a drain tick after the run's last
-		 * control step, or - a corrupt recording - before the first one. Tick k fires at t = (k - 1) * step (the first
-		 * control step is at t = 0, and one fires at t == endTime: endTime 20 gives 11 steps, pinned by
-		 * `ShuntingLoopControlPeriodTest`), so a tick is late when (k - 1) * step > endTime.
-		 */
-		private fun CommandStreamRecording.unfeedableEmergencyCommand(): Pair<RecordedCommand, String>? =
-			commands.firstNotNullOfOrNull { record ->
-				if (!record.isEmergency) {
-					null
-				} else {
-					when {
-						(record.drainTick - 1) * header.controlStepSimSeconds > requestedEndTime ->
-							record to "after the last control step of the run (end time $requestedEndTime)"
-						record.drainTick < 1 -> record to "before the first control step"
-						else -> null
-					}
-				}
-			}
 
 		private fun refused(reason: String): Result = Result("Replay refused: $reason", EXIT_REFUSED)
 
