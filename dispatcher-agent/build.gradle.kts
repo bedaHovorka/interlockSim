@@ -375,6 +375,8 @@ val modelAcceptance by tasks.registering(Test::class) {
     dependsOn(":desktop-ui:shadowJar")
     outputs.upToDateWhen { false }
     jvmArgs("-ea")
+    // A margin only (Issue #1807): a finished trial releases its context, so the heap does not grow with the trials.
+    maxHeapSize = "2g"
     maxParallelForks = 1
     // The stages run in their @Order: preflight, L1, L2, L3, items 6-7, item 8, result.
     systemProperty("junit.jupiter.testclass.order.default", "org.junit.jupiter.api.ClassOrderer\$OrderAnnotation")

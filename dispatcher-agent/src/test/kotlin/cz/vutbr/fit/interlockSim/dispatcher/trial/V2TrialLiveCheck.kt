@@ -48,41 +48,43 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 		val runner =
 			V2TrialRunner(
 				waitBoundSeconds = V2TrialRun.defaultProfileOnV2().inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS,
-				toolMode = toolMode,
-				track = { it.tracked() }
+				toolMode = toolMode
 			)
 		val sets = V2TrialCorpus.parse(corpusText).groupBy { it.targetTool }
 		val results = mutableMapOf<String, SetResult>()
 		val trials = StringBuilder(TRIALS_HEADER)
 		val notes = mutableListOf<String>()
-		for ((tool, entries) in sets) {
-			var reruns = 0
-			val records = mutableListOf<TrialRecord>()
-			for (entry in entries) {
-				var record: TrialRecord? = null
-				while (record == null && reruns <= MAX_RERUNS) {
-					val backend =
-						OllamaForwarding(
-							ollama,
-							V2TrialRun.defaultProfileOnV2().inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS
-						)
-					val trial = runner.trial(entry, backend)
-					val rerun = backend.rerunReason(trial)
-					if (rerun != null) {
-						reruns++
-						println("V2TrialLiveCheck: infrastructure rerun of $entry: $rerun")
-					} else {
-						// After the model answered, a later failure keeps the trial; it is noted in summary.md.
-						backend.failureAfterOutput?.let { notes += "${entry.targetTool} step ${entry.step}: $it" }
-						record = runner.replay(trial)
+		OllamaForwarding.newClient().use { client ->
+			for ((tool, entries) in sets) {
+				var reruns = 0
+				val records = mutableListOf<TrialRecord>()
+				for (entry in entries) {
+					var record: TrialRecord? = null
+					while (record == null && reruns <= MAX_RERUNS) {
+						val backend =
+							OllamaForwarding(
+								ollama,
+								V2TrialRun.defaultProfileOnV2().inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS,
+								client
+							)
+						val trial = runner.trial(entry, backend)
+						val rerun = backend.rerunReason(trial)
+						if (rerun != null) {
+							reruns++
+							println("V2TrialLiveCheck: infrastructure rerun of $entry: $rerun")
+						} else {
+							// After the model answered, a later failure keeps the trial; it is noted in summary.md.
+							backend.failureAfterOutput?.let { notes += "${entry.targetTool} step ${entry.step}: $it" }
+							record = runner.replay(trial)
+						}
 					}
+					if (record == null) break
+					records += record
+					record.calls.ifEmpty { listOf(null) }.forEach { trials.appendLine(trialLine(record, it)) }
 				}
-				if (record == null) break
-				records += record
-				record.calls.ifEmpty { listOf(null) }.forEach { trials.appendLine(trialLine(record, it)) }
+				results[tool] = SetResult(records, reruns, void = reruns > MAX_RERUNS)
+				out.resolve("trials.tsv").writeText(trials.toString())
 			}
-			results[tool] = SetResult(records, reruns, void = reruns > MAX_RERUNS)
-			out.resolve("trials.tsv").writeText(trials.toString())
 		}
 		out.resolve("summary.md").writeText(summary(V2TrialCorpus.sha256(corpusText), toolMode, results, notes))
 		println(out.resolve("summary.md").readText())

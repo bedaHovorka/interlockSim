@@ -263,7 +263,10 @@ object ScriptedAcceptance {
 	 * An Ollama that answers the preflight's `/api/show` (tools and thinking, the Modelfile's `num_predict` [numPredict])
 	 * and the prewarm's `/api/generate`.
 	 */
-	fun ollama(numPredict: Int = SHIPPED_NUM_PREDICT): MockWebServer =
+	fun ollama(
+		numPredict: Int = SHIPPED_NUM_PREDICT,
+		chatReply: String? = null
+	): MockWebServer =
 		MockWebServer().apply {
 			dispatcher =
 				object : MockDispatcher() {
@@ -276,6 +279,7 @@ object ScriptedAcceptance {
 										if (QWEN_TAG in request.body.peek().readUtf8()) "" else "num_predict $numPredict"
 									}","capabilities":["completion","tools","thinking"]}"""
 								)
+							"/api/chat" -> chatReply?.let(::json) ?: MockResponse().setResponseCode(404)
 							"/api/generate" -> json("""{"model":"$TAG","response":"","done":true,"load_duration":2500000000}""")
 							else -> MockResponse().setResponseCode(404)
 						}

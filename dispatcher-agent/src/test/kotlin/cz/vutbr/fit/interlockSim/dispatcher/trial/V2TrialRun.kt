@@ -65,6 +65,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.time.Duration
+import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -72,6 +73,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.mockwebserver.Dispatcher as MockDispatcher
 
 /**
@@ -118,6 +120,11 @@ interface ModelBackend {
  * every cycle message, deterministic; the run names its trains from `Train #1` ([restartTrainNumbering]), and a
  * message is compared in its [CanonicalTrainNames] form.
  *
+ * The creator closes the run (`use`): [close] ends what a run that never started still holds and closes the context,
+ * so a finished trial releases its context and its whole run (Issue #1807). The first `OutOfMemoryError` of a cycle,
+ * a model call or the simulation is recorded and [start] throws it as one, naming the tick and the thread; one on a
+ * thread of the JDK's HTTP client can still look like a timeout.
+ *
  * @param endTime the simulated end of the run in seconds
  * @param backend the model
  * @param waitBoundSeconds the lock-step's wait bound; a live model's cycle must fit in it
@@ -146,7 +153,7 @@ class V2TrialRun(
 	jsonPlanFrom: Long? = null,
 	samplingSeed: Long = DEFAULT_SAMPLING_SEED,
 	trafficSeed: Long = 0L
-) {
+) : AutoCloseable {
 	private val server = MockWebServer()
 
 	/**
@@ -188,6 +195,16 @@ class V2TrialRun(
 
 	@Volatile
 	private var cycleTick = 0L
+
+	private var released = false
+
+	private val firstOutOfMemory = AtomicReference<OutOfMemoryError?>()
+
+	@Volatile
+	private var outOfMemoryTick = 0L
+
+	@Volatile
+	private var outOfMemoryThread = ""
 
 	init {
 		restartTrainNumbering()
@@ -296,7 +313,7 @@ class V2TrialRun(
 		runtime.install(routed = pipeline) {
 			AgentDriverLoop(
 				isActive = runtime::isActive,
-				runCycle = { driver.runCycle().also { worked -> if (worked) lockStep.cycleDone() } }
+				runCycle = { noting { driver.runCycle().also { worked -> if (worked) lockStep.cycleDone() } } }
 			).run()
 		}
 		context.setMainProcess(loop)
@@ -329,16 +346,55 @@ class V2TrialRun(
 	/**
 	 * Runs the simulation to its end; the failure that ended it, if any, is returned, not thrown. Once the dispatcher
 	 * has stopped, the adapter's cached agent is released before the shared executor closes, so no agent leaks.
+	 *
+	 * @throws OutOfMemoryError when the run ran out of memory: it is not a result, whatever the run reached
 	 */
-	fun start(): Throwable? =
+	fun start(): Throwable? {
+		val failure =
+			try {
+				runCatching { runWithDispatcher(runtime) { context.run() } }.exceptionOrNull()
+			} finally {
+				release()
+			}
+		outOfMemoryIn(failure)?.let(::note)
+		firstOutOfMemory.get()?.let {
+			throw OutOfMemoryError(
+				"OutOfMemoryError in the V2 trial run at tick $outOfMemoryTick on thread $outOfMemoryThread: ${it.message}"
+			).initCause(it)
+		}
+		return failure
+	}
+
+	override fun close() {
+		release()
+		context.close()
+	}
+
+	/** Stops the model calls, the agent, the executor and the model server; once. */
+	private fun release() {
+		if (released) return
+		released = true
+		adapter.releaseAgent()
+		executor.close()
+		modelCalls.shutdownNow()
+		callsInFlight.forEach { it.cancel(true) }
+		server.shutdown()
+	}
+
+	/** Records the first `OutOfMemoryError`; allocates nothing. */
+	private fun note(error: OutOfMemoryError) {
+		if (firstOutOfMemory.compareAndSet(null, error)) {
+			outOfMemoryTick = cycleTick
+			outOfMemoryThread = Thread.currentThread().name
+		}
+	}
+
+	private inline fun <T> noting(block: () -> T): T =
 		try {
-			runCatching { runWithDispatcher(runtime) { context.run() } }.exceptionOrNull()
-		} finally {
-			adapter.releaseAgent()
-			executor.close()
-			modelCalls.shutdownNow()
-			callsInFlight.forEach { it.cancel(true) }
-			server.shutdown()
+			block()
+		} catch (e: OutOfMemoryError) {
+			note(e)
+			throw e
 		}
 
 	/**
@@ -348,7 +404,7 @@ class V2TrialRun(
 	private fun modelCall(call: () -> String): String? {
 		val future =
 			try {
-				modelCalls.submit(call)
+				modelCalls.submit(Callable { noting(call) })
 			} catch (_: RejectedExecutionException) {
 				return null
 			}
@@ -366,7 +422,14 @@ class V2TrialRun(
 	}
 
 	private inner class Dispatch : MockDispatcher() {
-		override fun dispatch(request: RecordedRequest): MockResponse {
+		override fun dispatch(request: RecordedRequest): MockResponse =
+			try {
+				noting { answer(request) }
+			} catch (_: OutOfMemoryError) {
+				unavailable()
+			}
+
+		private fun answer(request: RecordedRequest): MockResponse {
 			val body = request.body.readUtf8()
 			val path = request.path.orEmpty()
 			if (path != CHAT_PATH) return modelCall { backend.other(path, body) }?.let(::json) ?: unavailable()
@@ -396,6 +459,15 @@ class V2TrialRun(
 		const val SCRIPTED_WAIT_BOUND_SECONDS: Long = 30L
 
 		private const val NANOS_PER_SECOND = 1_000_000_000L
+
+		private const val MAX_CAUSE_DEPTH = 32
+
+		/** The `OutOfMemoryError` among [failure] and its causes, or `null`. */
+		fun outOfMemoryIn(failure: Throwable?): OutOfMemoryError? =
+			generateSequence(failure) { it.cause }
+				.take(MAX_CAUSE_DEPTH)
+				.filterIsInstance<OutOfMemoryError>()
+				.firstOrNull()
 
 		/** The model profile of the V2 check (R47): the default profile, only the prompt variant set to V2. */
 		const val PROFILE_ID: String = "qwen25-7b-instruct"

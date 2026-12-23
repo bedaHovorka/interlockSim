@@ -25,10 +25,13 @@ import java.time.Duration
  * @param responseTimeoutSeconds the response deadline of each forwarded request: the profile's inference timeout plus
  *   the lock-step margin, so a stalled Ollama reply cannot outlive the trial that asked for it (it runs on the trial
  *   server's worker, which a timed-out agent request does not cancel); a deadline passed is a transport failure
+ * @param client the HTTP client, shared by all attempts of a live check or a harness and closed by its creator
+ *   (Issue #1807: a client per attempt is never closed and fills the heap); [newClient] makes one
  */
 class OllamaForwarding(
 	private val ollama: String,
-	private val responseTimeoutSeconds: Long
+	private val responseTimeoutSeconds: Long,
+	private val client: HttpClient
 ) : ModelBackend {
 	/** Whether the model has answered a turn of the target cycle. */
 	@Volatile
@@ -44,8 +47,6 @@ class OllamaForwarding(
 	@Volatile
 	var failureAfterOutput: String? = null
 		private set
-
-	private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(CONNECT_SECONDS)).build()
 
 	override fun chat(turn: ChatTurn): String = forward(V2TrialRun.CHAT_PATH, turn.requestBody, chat = true)
 
@@ -96,6 +97,9 @@ class OllamaForwarding(
 	companion object {
 		private const val HTTP_OK = 200
 		private const val CONNECT_SECONDS = 10L
+
+		/** A client for forwarding; the caller closes it. */
+		fun newClient(): HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(CONNECT_SECONDS)).build()
 
 		/**
 		 * The R50 decision on [trial] in one place: rerun for a rebuilt message that differs from the corpus hash, for
