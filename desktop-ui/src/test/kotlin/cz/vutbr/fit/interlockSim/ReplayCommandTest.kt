@@ -30,17 +30,21 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayEventRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RecordedCommandRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ReplayHeaderRecord
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
-import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.sim.Generator
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.emptyReplayOutcome
+import cz.vutbr.fit.interlockSim.testutil.replayCommand
+import cz.vutbr.fit.interlockSim.testutil.replayRunParameters
+import cz.vutbr.fit.interlockSim.testutil.shuntingLoopAiRecording
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import cz.vutbr.fit.interlockSim.testutil.writeReplayRunJson
+import cz.vutbr.fit.interlockSim.testutil.writeReplayStreamJson
 import cz.vutbr.fit.interlockSim.util.BuildIdentity
 import io.mockk.Runs
 import io.mockk.every
@@ -71,58 +75,25 @@ import java.util.concurrent.TimeUnit
 class ReplayCommandTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
-	private val params =
-		RunParameters(tickPeriodMs = 0L, historyN = 0, temperature = 0.0, maxActionsPerTick = 3, model = "", seed = null)
-
-	private fun command(): ReplayCommand =
-		ReplayCommand(get<ExampleRegistry>(), get<SimulationContextFactory>(), get<DispatcherRunConfig>())
-
 	private fun recordingOf(outcome: ReplayOutcome): CommandStreamRecording =
-		CommandStreamRecording(
-			header =
-				checkNotNull(
-					get<ExampleRegistry>().runningReplayHeaderOf(
-						ExampleNames.SHUNTING_LOOP_AI,
-						0L,
-						effectiveIdleBoundSimSeconds(get<DispatcherModelProfile>())
-					)
-				),
-			requestedEndTime = END_TIME,
-			trains = emptyList(),
-			commands = emptyList(),
-			outcome = outcome
-		)
+		shuntingLoopAiRecording(END_TIME, outcome = outcome)
 
 	private fun runJson(
 		dir: Path,
 		recording: CommandStreamRecording,
 		example: String = ExampleNames.SHUNTING_LOOP_AI,
 		endCause: RunEndCause = RunEndCause.NATURAL_COMPLETION
-	): Path {
-		val recorder = DefaultDispatcherRunRecorder("replay-test", DispatcherArm.LLM_TOOL_CALLING, params)
-		recorder.recordCommandStream(recording, undrainedCycles = 0L)
-		val snapshot: DispatcherRunSnapshot = recorder.finish(endCause).copy(example = example)
-		return DefaultRunSnapshotStore(dir).write(snapshot)
-	}
+	): Path = writeReplayRunJson(dir, "replay-test", recording, example, endCause)
 
 	/** A run JSON whose command stream is [stream], stored as it is. */
 	private fun runJsonWithStream(
 		dir: Path,
 		stream: CommandStreamRecord
-	): Path {
-		val recorder = DefaultDispatcherRunRecorder("replay-test", DispatcherArm.LLM_TOOL_CALLING, params)
-		val snapshot =
-			recorder
-				.finish(RunEndCause.NATURAL_COMPLETION)
-				.copy(example = ExampleNames.SHUNTING_LOOP_AI, commandStream = stream)
-		return DefaultRunSnapshotStore(dir).write(snapshot)
-	}
-
-	private val emptyOutcome = ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap())
+	): Path = writeReplayStreamJson(dir, "replay-test", stream)
 
 	/** The run JSON form of a valid recording with one drained `approve_train`. */
 	private fun validStream(): CommandStreamRecord =
-		CommandStreamRecord.of(recordingOf(emptyOutcome)).copy(
+		CommandStreamRecord.of(recordingOf(emptyReplayOutcome)).copy(
 			commands =
 				listOf(
 					RecordedCommandRecord(
@@ -165,7 +136,7 @@ class ReplayCommandTest : KoinTestBase() {
 	) {
 		val results =
 			corruptStreams().map { (kind, stream) ->
-				kind to command().run(runJsonWithStream(dir.resolve(kind.replace(' ', '-')), stream))
+				kind to replayCommand().run(runJsonWithStream(dir.resolve(kind.replace(' ', '-')), stream))
 			}
 
 		results.forEach { (kind, result) ->
@@ -186,7 +157,7 @@ class ReplayCommandTest : KoinTestBase() {
 	) {
 		val path = dir.resolve("broken.json").also { Files.writeString(it, "this is not JSON") }
 
-		val result = command().run(path)
+		val result = replayCommand().run(path)
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).startsWith("Replay refused: cannot read the run JSON")
@@ -197,7 +168,7 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a run of an example that is not an LLM example is refused with exit code 2`(
 		@TempDir dir: Path
 	) {
-		val result = command().run(runJson(dir, recordingOf(emptyOutcome), example = ExampleNames.SHUNTING_LOOP))
+		val result = replayCommand().run(runJson(dir, recordingOf(emptyReplayOutcome), example = ExampleNames.SHUNTING_LOOP))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).isEqualTo("Replay refused: '${ExampleNames.SHUNTING_LOOP}' is not an LLM example")
@@ -215,10 +186,10 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a recording made by another build is refused naming both builds`(
 		@TempDir dir: Path
 	) {
-		val recording = recordingOf(emptyOutcome)
+		val recording = recordingOf(emptyReplayOutcome)
 		val other = recording.copy(header = recording.header.copy(build = "0.9+0000000"))
 
-		val result = command().run(runJson(dir, other))
+		val result = replayCommand().run(runJson(dir, other))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message)
@@ -229,10 +200,10 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a recording made on another platform is refused naming both platforms`(
 		@TempDir dir: Path
 	) {
-		val recording = recordingOf(emptyOutcome)
+		val recording = recordingOf(emptyReplayOutcome)
 		val other = recording.copy(header = recording.header.copy(platform = "native/linux/x64"))
 
-		val result = command().run(runJson(dir, other))
+		val result = replayCommand().run(runJson(dir, other))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message)
@@ -245,7 +216,7 @@ class ReplayCommandTest : KoinTestBase() {
 	) {
 		val stream = validStream()
 		val result =
-			command().run(runJsonWithStream(dir, stream.copy(header = stream.header.copy(build = null, platform = null))))
+			replayCommand().run(runJsonWithStream(dir, stream.copy(header = stream.header.copy(build = null, platform = null))))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).contains("the recording's build is ${ReplayHeaderRecord.UNRECORDED}")
@@ -268,7 +239,7 @@ class ReplayCommandTest : KoinTestBase() {
 		parents.forEach { (kind, parent) ->
 			val stream = validStream().withCommand { it.copy(command = parent) }
 
-			val result = command().run(runJsonWithStream(dir.resolve(kind), stream))
+			val result = replayCommand().run(runJsonWithStream(dir.resolve(kind), stream))
 
 			assertThat(result.exitCode, name = "exit code for $kind").isEqualTo(ReplayCommand.EXIT_REFUSED)
 			assertThat(result.message, name = "message for $kind").contains("has no decision form")
@@ -289,7 +260,7 @@ class ReplayCommandTest : KoinTestBase() {
 				it.copy(command = listOf("SetRoute", "T1", "B", null), observedAt = 0L, snapshotAt = 3L, drainedAt = 1L)
 			}
 
-		val result = command().run(runJsonWithStream(dir, stream))
+		val result = replayCommand().run(runJsonWithStream(dir, stream))
 
 		assertThat(result.message).doesNotContain("has no decision form")
 		assertThat(result.exitCode, name = result.message).isEqualTo(ReplayCommand.EXIT_FAILED)
@@ -314,7 +285,7 @@ class ReplayCommandTest : KoinTestBase() {
 				registry,
 				get<SimulationContextFactory>(),
 				get<DispatcherRunConfig>()
-			).run(runJson(dir, recordingOf(emptyOutcome)))
+			).run(runJson(dir, recordingOf(emptyReplayOutcome)))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message)
@@ -332,7 +303,7 @@ class ReplayCommandTest : KoinTestBase() {
 	) {
 		val stream = validStream().withCommand { it.copy(observedAt = 0L, snapshotAt = 3L, drainedAt = 1L) }
 
-		val result = command().run(runJsonWithStream(dir, stream))
+		val result = replayCommand().run(runJsonWithStream(dir, stream))
 
 		assertThat(checkNotNull(result.verdict), name = result.message).isInstanceOf(ReplayVerdict.Failed::class)
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_FAILED)
@@ -387,7 +358,7 @@ class ReplayCommandTest : KoinTestBase() {
 				registry,
 				get<SimulationContextFactory>(),
 				get<DispatcherRunConfig>()
-			).run(runJson(dir, recordingOf(emptyOutcome)))
+			).run(runJson(dir, recordingOf(emptyReplayOutcome)))
 
 		assertThat(result.exitCode).isEqualTo(ENGINE_STALLED_EXIT_CODE)
 		assertThat(ENGINE_STALLED_EXIT_CODE).isEqualTo(3)
@@ -411,7 +382,7 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a recording whose dispatcher mode left AUTO is refused with exit code 2`(
 		@TempDir dir: Path
 	) {
-		val result = command().run(runJsonWithStream(dir, validStream().copy(dispatcherModeAlwaysAuto = false)))
+		val result = replayCommand().run(runJsonWithStream(dir, validStream().copy(dispatcherModeAlwaysAuto = false)))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).startsWith("Replay refused: the dispatcher mode left AUTO during the run")
@@ -421,7 +392,7 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a recording that does not say its dispatcher mode is refused as unrecorded`(
 		@TempDir dir: Path
 	) {
-		val result = command().run(runJsonWithStream(dir, validStream().copy(dispatcherModeAlwaysAuto = null)))
+		val result = replayCommand().run(runJsonWithStream(dir, validStream().copy(dispatcherModeAlwaysAuto = null)))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).contains("stayed AUTO (unrecorded)")
@@ -429,7 +400,7 @@ class ReplayCommandTest : KoinTestBase() {
 
 	@Test
 	fun `an all AUTO recording passes the dispatcher mode check`() {
-		assertThat(ReplayCommand.dispatcherModeRefusal(recordingOf(emptyOutcome))).isNull()
+		assertThat(ReplayCommand.dispatcherModeRefusal(recordingOf(emptyReplayOutcome))).isNull()
 	}
 
 	@Test
@@ -481,7 +452,7 @@ class ReplayCommandTest : KoinTestBase() {
 
 	@Test
 	fun `a run JSON without an end cause is refused as ended early`() {
-		assertThat(ReplayCommand.earlyEndRefusal(null, recordingOf(emptyOutcome)))
+		assertThat(ReplayCommand.earlyEndRefusal(null, recordingOf(emptyReplayOutcome)))
 			.isEqualTo(
 				"the run ended early (no end cause recorded) at an unrecorded time; replay is defined only for a run " +
 					"that reached its end time or ended by the simulation's own rules"
@@ -492,7 +463,7 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a recording of a manually stopped run is refused with exit code 2`(
 		@TempDir dir: Path
 	) {
-		val result = command().run(runJson(dir, recordingOf(emptyOutcome), endCause = RunEndCause.MANUAL_STOP))
+		val result = replayCommand().run(runJson(dir, recordingOf(emptyReplayOutcome), endCause = RunEndCause.MANUAL_STOP))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).startsWith("Replay refused: the run ended early (MANUAL_STOP)")
@@ -504,11 +475,10 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a replayed shuntingLoopAI stream replays byte-equal from its run JSON`(
 		@TempDir dir: Path
 	) {
-		val empty = ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap())
-		val first = command().run(runJson(dir.resolve("first"), recordingOf(empty)))
+		val first = replayCommand().run(runJson(dir.resolve("first"), recordingOf(emptyReplayOutcome)))
 		val firstOutcome = (checkNotNull(first.verdict) as ReplayVerdict.Different).outcome
 
-		val second = command().run(runJson(dir.resolve("second"), recordingOf(firstOutcome)))
+		val second = replayCommand().run(runJson(dir.resolve("second"), recordingOf(firstOutcome)))
 
 		assertThat(checkNotNull(second.verdict), name = second.message).isInstanceOf(ReplayVerdict.Equal::class)
 		assertThat(second.exitCode).isEqualTo(ReplayCommand.EXIT_EQUAL)
@@ -521,10 +491,10 @@ class ReplayCommandTest : KoinTestBase() {
 	fun `a recording made with another DT_MAX is refused with the English message`(
 		@TempDir dir: Path
 	) {
-		val recording = recordingOf(ReplayOutcome(emptyList(), emptyMap(), emptyList(), emptyMap()))
+		val recording = recordingOf(emptyReplayOutcome)
 		val tampered = recording.copy(header = recording.header.copy(dtMax = Generator.DT_MAX * 2))
 
-		val result = command().run(runJson(dir, tampered))
+		val result = replayCommand().run(runJson(dir, tampered))
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).contains("Replay refused: the recording's Generator.DT_MAX is 0.002")
@@ -536,10 +506,14 @@ class ReplayCommandTest : KoinTestBase() {
 	) {
 		val path =
 			DefaultRunSnapshotStore(dir).write(
-				DefaultDispatcherRunRecorder("no-stream", DispatcherArm.RULE_BASED, params).finish(RunEndCause.NATURAL_COMPLETION)
+				DefaultDispatcherRunRecorder(
+					"no-stream",
+					DispatcherArm.RULE_BASED,
+					replayRunParameters
+				).finish(RunEndCause.NATURAL_COMPLETION)
 			)
 
-		val result = command().run(path)
+		val result = replayCommand().run(path)
 
 		assertThat(result.exitCode).isEqualTo(ReplayCommand.EXIT_REFUSED)
 		assertThat(result.message).contains("holds no command stream")
