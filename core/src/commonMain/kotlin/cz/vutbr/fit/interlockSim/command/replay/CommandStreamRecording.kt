@@ -25,7 +25,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * @property cycleId the cycle of the command's batch
  * @property observedTick O, the tick the cycle observed
  * @property snapshotTick N, the tick of the snapshot the translator read
- * @property drainTick D, the tick of the drain that took the command
+ * @property drainTick D, the tick of the drain that took the command; 1 (the first control step) or later
  * @property author the author of the command; `null` for an unattributed one (#1477)
  * @property parentSeq the position of [parent] in its cycle's high-level batch; `null` exactly when [parent] is
  * @property parent the high-level command the replay translates again at D against snapshot N; `null` exactly for a
@@ -34,7 +34,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * @property command the low-level command the translator gave; a stale batch is replayed from it, with no snapshot
  * @property result what came of it: the denial code of a refusal ([RailwayEventLog.refusalCode]), else the result word
  * @property emergencyPostedTick P, the post tick of a command of the emergency channel (Issue #1484); `null` for a
- *   command of the main queue. A replay puts such a command back on the emergency channel at its D, with no snapshot
+ *   command of the main queue. A replay puts such a command back on the emergency channel at its D, with no snapshot.
+ *   P is D - 1 or D, as the queue stamps it under the drain's lock (Issue #1788)
  * @since Issue #1482 (Goal 9B SP5.9)
  */
 data class RecordedCommand(
@@ -55,6 +56,11 @@ data class RecordedCommand(
 			"A recorded command has no parent exactly when EMERGENCY_SYSTEM posted it (author $author, parent $parent)"
 		}
 		require((parentSeq == null) == (parent == null)) { "parentSeq is null exactly when parent is" }
+		require(drainTick >= 1) { "A command is drained at the first control step or later; got drain tick $drainTick" }
+		require(emergencyPostedTick == null || emergencyPostedTick in drainTick - 1..drainTick) {
+			"An emergency command is posted at its drain tick or the tick before it; " +
+				"got post tick $emergencyPostedTick and drain tick $drainTick"
+		}
 	}
 
 	/** D − N, in control steps. */
@@ -133,6 +139,16 @@ data class CommandStreamRecording(
 	 * time of an R9 breach entry; the breach itself is defined in ticks.
 	 */
 	fun drainSimTime(command: RecordedCommand): Double = command.drainTick * header.controlStepSimSeconds
+
+	/**
+	 * The commands drained after the run's last control step, in seq order (Issue #1788): the one owner of the drain
+	 * window a replay can feed. Tick k fires at t = (k - 1) * step (the first control step is at t = 0, and one fires
+	 * at t == [requestedEndTime]: end time 20 gives 11 steps, pinned by `ShuntingLoopControlPeriodTest`), so a
+	 * command is outside when (D - 1) * step > [requestedEndTime]. A D before the first step cannot be recorded
+	 * ([RecordedCommand]).
+	 */
+	fun commandsOutsideDrainWindow(): List<RecordedCommand> =
+		commands.filter { (it.drainTick - 1) * header.controlStepSimSeconds > requestedEndTime }
 }
 
 /**
