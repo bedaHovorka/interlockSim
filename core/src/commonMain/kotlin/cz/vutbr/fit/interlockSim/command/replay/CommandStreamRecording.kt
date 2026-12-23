@@ -146,8 +146,7 @@ data class CommandStreamRecording(
 	 * t == [requestedEndTime] too (end time 20 gives 11 steps, pinned by `ShuntingLoopControlPeriodTest`). A D before
 	 * the first step cannot be recorded ([RecordedCommand]).
 	 */
-	fun commandsOutsideDrainWindow(): List<RecordedCommand> =
-		commands.filter { drainSimTime(it) > requestedEndTime }
+	fun commandsOutsideDrainWindow(): List<RecordedCommand> = commands.filter { drainSimTime(it) > requestedEndTime }
 }
 
 /**
