@@ -43,8 +43,13 @@ import java.util.concurrent.TimeUnit
 @DisplayName("A SEMI_AUTO row approved after K drains is refused STALE_SNAPSHOT with author OPERATOR (Issue #1619)")
 @Timeout(10, unit = TimeUnit.SECONDS)
 class SemiAutoRowStaleAfterKTest {
-	/** An inline applier in SEMI_AUTO whose control step [step]s the snapshot tick. */
-	internal class Fixture {
+	/**
+	 * An inline applier in SEMI_AUTO whose control step [step]s the snapshot tick. A [sink] takes the operator events in
+	 * place of the fixture's own, which only fills [rejections].
+	 */
+	internal class Fixture(
+		sink: OperatorRejectionSink? = null
+	) {
 		val networkActuator: NetworkActuatorPort =
 			mockk(relaxed = true) {
 				every { requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
@@ -62,7 +67,7 @@ class SemiAutoRowStaleAfterKTest {
 				onApproveTrain = { approvedTrains += it },
 				modeState = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) },
 				semiAutoRows = rows,
-				operatorRejectionSink = { rejections += it },
+				operatorRejectionSink = sink ?: OperatorRejectionSink { rejections += it },
 				correlationMap = CommandCorrelationMap(),
 				actionOutcomeSink = { outcomes += it },
 				routeTable = RouteTable.EMPTY,

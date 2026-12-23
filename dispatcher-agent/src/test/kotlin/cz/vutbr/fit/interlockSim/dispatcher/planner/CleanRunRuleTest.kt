@@ -24,6 +24,8 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejection
+import cz.vutbr.fit.interlockSim.dispatcher.OperatorRejectionSink
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -570,10 +572,7 @@ class CleanRunRuleTest {
 	@Test
 	fun `a run with one operator reject is not clean`() {
 		val recorder = llmRun()
-		recorder.onOperatorRejected(
-			cz.vutbr.fit.interlockSim.dispatcher
-				.OperatorRejection("RequestRoute", "T1", null, ActionAuthor.LLM, null, 0L)
-		)
+		recorder.onOperatorRejected(OperatorRejection("RequestRoute", "T1", null, ActionAuthor.LLM, null, 0L))
 		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
 
 		assertThat(snapshot.operatorRejected).isEqualTo(1L)
@@ -611,6 +610,22 @@ class CleanRunRuleTest {
 		assertThat(snapshot.operatorExpired).isEqualTo(1L)
 		assertThat(snapshot.operatorApprovedStale).isEqualTo(1L)
 		assertThat(snapshot.operatorExpiredStale).isEqualTo(2L)
+	}
+
+	/** Issue #1791: the recorder is the applier's sink itself, so a new sink event needs no adapter in the wiring. */
+	@Test
+	fun `the run recorder counts what reaches it as an operator sink`() {
+		val recorder: DispatcherRunRecorder = llmRun()
+		val sink: OperatorRejectionSink = recorder
+
+		sink.onOperatorRejected(OperatorRejection("RequestRoute", "T1", null, ActionAuthor.LLM, null, 0L))
+		sink.onOperatorRowTaken(approved = true)
+		sink.onOperatorRowStale(approved = true)
+		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
+
+		assertThat(snapshot.operatorRejected).isEqualTo(1L)
+		assertThat(snapshot.operatorApproved).isEqualTo(1L)
+		assertThat(snapshot.operatorApprovedStale).isEqualTo(1L)
 	}
 
 	@Test
