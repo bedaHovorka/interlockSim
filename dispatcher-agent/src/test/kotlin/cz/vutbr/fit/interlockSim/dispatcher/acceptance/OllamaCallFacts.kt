@@ -44,7 +44,13 @@ data class OllamaCallFacts(
 	/** The request's length in characters (the rendered request of item 5). */
 	val requestChars: Int = 0,
 	/** The leaked calls of the reply's content and thinking ([LeakDetector]). */
-	val leaks: List<String> = emptyList()
+	val leaks: List<String> = emptyList(),
+	/** The function-form calls written in the thinking: counted apart, no leak (Issue #1804). */
+	val thinkingCalls: List<String> = emptyList(),
+	/** The reply's `content`, kept so that a failed trial can be classified (Issue #1804). */
+	val content: String? = null,
+	/** The reply's `thinking`, kept as [content]. */
+	val thinking: String? = null
 ) {
 	/** `prompt_eval_count + eval_count`, or `null` when either is missing. */
 	val promptPlusEval: Int? get() =
@@ -91,7 +97,11 @@ data class OllamaCallFacts(
 				format = request.containsKey("format"),
 				requestChars = exchange.turn.requestBody.length,
 				leaks =
-					(if (contentLeaks) LeakDetector.leaks(content, tools) else emptyList()) + LeakDetector.leaks(thinking, tools)
+					(if (contentLeaks) LeakDetector.leaks(content, tools) else emptyList()) +
+						LeakDetector.jsonLeaks(thinking, tools),
+				thinkingCalls = LeakDetector.functionLeaks(thinking, tools),
+				content = content,
+				thinking = thinking
 			)
 		}
 

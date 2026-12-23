@@ -11,6 +11,13 @@ package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -27,7 +34,8 @@ import java.io.File
  * [ENV_TOOL_MODE] picks the tool mode of the trials (Issue #1638: the 20 trials per mode of the interface check);
  * unset, the default profile's inlined transport runs.
  *
- * Writes `trials.tsv` (one line per trial and call) and `summary.md` (per tool: legal-call rate, target-tool rate
+ * Writes `trials.tsv` (one line per trial and call), `replies.jsonl` (one line per model call with its reply text,
+ * Issue #1804) and `summary.md` (per tool: legal-call rate, target-tool rate
  * and corrected-after-denial rate as k/20, the defects, the reruns, void sets) to that folder.
  *
  * Rerun rule (R50, [OllamaForwarding.rerunReason]): a trial is rerun only for an infrastructure failure before any
@@ -53,6 +61,7 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 		val sets = V2TrialCorpus.parse(corpusText).groupBy { it.targetTool }
 		val results = mutableMapOf<String, SetResult>()
 		val trials = StringBuilder(TRIALS_HEADER)
+		val replies = StringBuilder()
 		val notes = mutableListOf<String>()
 		OllamaForwarding.newClient().use { client ->
 			for ((tool, entries) in sets) {
@@ -81,9 +90,11 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 					if (record == null) break
 					records += record
 					record.calls.ifEmpty { listOf(null) }.forEach { trials.appendLine(trialLine(record, it)) }
+					replyLines(record).forEach { replies.appendLine(it) }
 				}
 				results[tool] = SetResult(records, reruns, void = reruns > MAX_RERUNS)
 				out.resolve("trials.tsv").writeText(trials.toString())
+				out.resolve("replies.jsonl").writeText(replies.toString())
 			}
 		}
 		out.resolve("summary.md").writeText(summary(V2TrialCorpus.sha256(corpusText), toolMode, results, notes))
@@ -153,6 +164,25 @@ class V2TrialLiveCheck : DispatcherKoinTestBase() {
 		}
 
 	companion object {
+		/**
+		 * The `replies.jsonl` lines of [record] (Issue #1804): one per model call of the judged cycle, with the reply's
+		 * text and tool calls as Ollama sent them.
+		 */
+		fun replyLines(record: TrialRecord): List<String> =
+			record.exchanges.map { exchange ->
+				val message =
+					runCatching { Json.parseToJsonElement(exchange.replyBody).jsonObject["message"] as? JsonObject }
+						.getOrNull()
+				buildJsonObject {
+					put("tool", record.entry.targetTool)
+					put("step", record.entry.step)
+					put("turn", exchange.turn.turnInCycle)
+					put("content", message?.get("content") ?: JsonPrimitive(""))
+					put("thinking", message?.get("thinking") ?: JsonPrimitive(""))
+					put("tool_calls", message?.get("tool_calls") ?: JsonArray(emptyList()))
+				}.toString()
+			}
+
 		/** Names the output folder; the check runs only when it is set. */
 		const val ENV_OUT: String = "INTERLOCKSIM_V2_TRIAL_OUT"
 

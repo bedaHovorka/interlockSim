@@ -72,6 +72,9 @@ data class TrialOutcome(
 	val anyLegal: Boolean get() = modelCalls.any { it.legal }
 	val leaks: Int get() = facts.sumOf { it.leaks.size }
 
+	/** The calls written in the thinking that are no leak (Issue #1804). */
+	val thinkingCalls: Int get() = facts.sumOf { it.thinkingCalls.size }
+
 	/** The cycle's wall time: the sum of its calls' wall times. */
 	val cycleWallMs: Double get() = facts.sumOf { it.wallMs }
 

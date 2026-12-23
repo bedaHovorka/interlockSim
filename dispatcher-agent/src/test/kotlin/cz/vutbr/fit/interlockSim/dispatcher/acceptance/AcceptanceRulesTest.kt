@@ -33,7 +33,8 @@ class AcceptanceRulesTest {
 		endedWithText: Boolean = true,
 		answerParsed: Boolean? = null,
 		calls: Int = 1,
-		leaks: List<String> = emptyList()
+		leaks: List<String> = emptyList(),
+		thinkingCalls: List<String> = emptyList()
 	) = TrialOutcome(
 		id = "t",
 		cell = "c",
@@ -49,7 +50,7 @@ class AcceptanceRulesTest {
 		turns = turns,
 		endedWithText = endedWithText,
 		answerParsed = answerParsed,
-		facts = listOf(OllamaCallFacts(leaks = leaks))
+		facts = listOf(OllamaCallFacts(leaks = leaks, thinkingCalls = thinkingCalls))
 	)
 
 	@Test
@@ -57,6 +58,16 @@ class AcceptanceRulesTest {
 		assertThat(AcceptanceRules.scaledBar(AcceptanceRules.L1_LEGAL_BAR, 20)).isEqualTo(19)
 		assertThat(AcceptanceRules.scaledBar(AcceptanceRules.L2_CORRECTED_BAR, 20)).isEqualTo(18)
 		assertThat(AcceptanceRules.scaledBar(AcceptanceRules.L1_LEGAL_BAR, 1)).isEqualTo(1)
+	}
+
+	@Test
+	fun `L1 reports the calls written in the thinking and does not fail on them`() {
+		val set = List(19) { outcome() } + outcome(thinkingCalls = listOf("set_route", "approve_train"))
+
+		val line = AcceptanceRules.l1("c", "x", "set_route", set, false, 20)
+
+		assertThat(line.verdict).isEqualTo(Verdict.PASS)
+		assertThat(line.figure).contains("0 leaked, 2 written in thinking")
 	}
 
 	@Test
