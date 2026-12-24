@@ -360,7 +360,8 @@ the base cells, items 6-7 in every cell), `samplingSeeds` and `trafficSeeds` (`t
 gives a station its own). A cell is profile × tool mode × **station** (#1737): `stations` maps each
 profile to its examples (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`), and the
 station selects the corpus of L1-L3, the network of items 6-7 and the example of the wired grid. A
-V2 tool with fewer target states than `trialsPerTool` on a station (`release_hold`: 6 on vyhybna)
+V2 tool with fewer target states than `trialsPerTool` on a station (on vyhybna:
+`approve_train` 15, `release_hold` 6)
 is `NOT_APPLICABLE` there, never dropped silently, and `check` refuses a run file in which a tool
 is applicable on no station of a profile. `overrides` records, per profile, the prompt variant of the
 default profile (the R47 override: `qwen25-7b-instruct` runs V2 as `profileOverrides=[promptVariant]`)
