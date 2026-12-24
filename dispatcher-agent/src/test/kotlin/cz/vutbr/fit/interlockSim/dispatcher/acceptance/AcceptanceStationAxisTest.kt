@@ -14,6 +14,7 @@ import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
@@ -139,6 +140,19 @@ class AcceptanceStationAxisTest {
 				.l1("c", "x", "set_route", emptyList(), void = false, planned = 20, available = 20)
 				.verdict
 		).isEqualTo(Verdict.NOT_MEASURED)
+	}
+
+	@Test
+	fun `the wired grid names the run file's history length, none by default`() {
+		val shipped = qwenRun()
+		val written = AcceptanceRunFile.json.encodeToString(AcceptanceRunFile.serializer(), shipped.copy(historyN = 3))
+		val named = AcceptanceRunFile.parse(written)
+
+		assertThat(WiredRuns.gridOf(shipped, shipped.cells.first()).axes.historyN).isEqualTo(listOf(0))
+		assertThat(WiredRuns.gridOf(named, named.cells.first()).axes.historyN).isEqualTo(listOf(3))
+		assertFailure { shipped.copy(historyN = -1).check() }
+			.isInstanceOf(IllegalArgumentException::class)
+			.messageContains("historyN")
 	}
 
 	@Test
