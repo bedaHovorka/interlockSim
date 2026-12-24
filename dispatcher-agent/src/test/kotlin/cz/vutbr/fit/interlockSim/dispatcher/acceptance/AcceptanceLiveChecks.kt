@@ -91,12 +91,12 @@ class AcceptanceL2LiveCheck : AcceptanceLive() {
 	}
 }
 
-/** Item 4: L3, 3 actions then a text end. */
+/** Item 4: L3, valid calls that take the asked action, then a text end. */
 @Order(4)
 @EnabledIfSystemProperty(named = AcceptanceLive.PROP_RUN_FILE, matches = ".+")
 class AcceptanceL3LiveCheck : AcceptanceLive() {
 	@Test
-	fun `item 4 - L3 three actions then text`() {
+	fun `item 4 - L3 valid calls then text`() {
 		harness().use { it.trials(TrialItem.L3) }
 	}
 }

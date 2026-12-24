@@ -47,28 +47,51 @@ object ScriptedAcceptance {
 		final override fun chat(turn: ChatTurn): String = answer(turn).also { answered = true }
 	}
 
-	/** A model that answers like a good dispatcher: a legal call (or a correction after a denial), then `no_op`s, then text. */
-	class GoodModel : ScriptedModel() {
+	/**
+	 * A model that answers like a good dispatcher: a legal call (or a correction after a denial), then a renewal of the
+	 * first route the message lists (with [renews]), then `no_op`s, then text; 3 calls per cycle. The renewal is the
+	 * second legal action of a cycle, which item 4 asks of one cycle per cell (Issue #1828).
+	 */
+	class GoodModel(
+		private val renews: Boolean = true
+	) : ScriptedModel() {
 		val requests: MutableList<String> = CopyOnWriteArrayList()
 		private val ids = AtomicInteger()
 
 		override fun answer(turn: ChatTurn): String {
 			requests += turn.requestBody
 			if (FORMAT in turn.requestBody) {
-				val actions = listOfNotNull(bestCall(turn.lastContent)).ifEmpty { listOf(NO_OP) }
+				val actions = listOfNotNull(bestCall(turn.lastContent), renewal(turn.lastContent))
 				return reply(content = plan(actions + List(PLAN_ACTIONS - actions.size) { NO_OP }), thinking = THINKING)
 			}
 			val refused = turn.turnInCycle == 1 && "REFUSED" in turn.lastContent
 			return when {
 				turn.turnInCycle == 0 -> toolReply(bestCall(turn.cycleMessage) ?: NO_OP)
 				refused -> toolReply(correction(turn))
-				turn.turnInCycle < TOOL_TURNS -> toolReply(NO_OP)
-				else -> reply(content = "Done.", thinking = THINKING)
+				turn.turnInCycle >= TOOL_TURNS -> reply(content = "Done.", thinking = THINKING)
+				"renew_route" in turn.lastContent -> toolReply(NO_OP)
+				else -> toolReply(renewal(turn.cycleMessage) ?: NO_OP)
 			}
 		}
 
+		private fun renewal(message: String): Pair<String, Map<String, String>>? =
+			ROUTE.takeIf { renews }?.find(message)?.let { "renew_route" to mapOf("route" to it.groupValues[1]) }
+
 		private fun toolReply(call: Pair<String, Map<String, String>>): String =
 			reply(content = "", thinking = THINKING, toolCall = call, id = ids.incrementAndGet())
+	}
+
+	/**
+	 * The good model with a sentence beside every call it makes after the first turn of a cycle: Koog ends the cycle at
+	 * that text and never runs the call (Issue #1828).
+	 */
+	class TextBesideCallsModel : ScriptedModel() {
+		private val good = GoodModel()
+
+		override fun answer(turn: ChatTurn): String {
+			val reply = good.chat(turn)
+			return if (turn.turnInCycle == 0) reply else reply.replace(""""content":""""", """"content":"One more step."""")
+		}
 	}
 
 	/**
@@ -309,6 +332,7 @@ object ScriptedAcceptance {
 	private const val THINKING = "I check the trains and the offered routes."
 	private val NO_OP: Pair<String, Map<String, String>> = "no_op" to emptyMap()
 	private val HOP = Regex("""- (Train #\d+) \(active\)[^\n]*?set_route target "([^"]+)"""")
+	private val ROUTE = Regex("""(?m)^- (R\d+) Train #""")
 	private val QUEUED = Regex("""- (Train #\d+) \(queued\)""")
 
 	/** After a denial: the offered `via` of an ambiguous target, else the message's best call. */

@@ -193,7 +193,7 @@ class ModelAcceptanceHarness(
 						run.applicableTools(cell.station).map { tool ->
 							tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool)
 						}
-					TrialItem.L2 -> listOf(ALL_TOOLS to spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, run.trialsPerTool))
+					TrialItem.L2 -> listOf(ALL_TOOLS to l2Entries(corpus, run.trialsPerTool))
 					TrialItem.L3 -> listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
 				}
 			sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
@@ -241,7 +241,7 @@ class ModelAcceptanceHarness(
 				when {
 					reason == null -> {
 						ledger.append(TrialOutcome.of(id, cell.id, item, record, expected, attempt.failureAfterOutput))
-						record.exchanges.firstOrNull()?.let { writeFirstRequest(cell, item.name, it) }
+						writeRequests(cell, item.name, record.exchanges)
 						return@forEachIndexed
 					}
 					!record.messageMatches -> {
@@ -310,7 +310,7 @@ class ModelAcceptanceHarness(
 				trafficSeed = run.trafficSeedsOf(cell.station).first()
 			)
 		val failure = trialRun.use { it.start() }
-		trialRun.exchanges.firstOrNull()?.let { writeFirstRequest(cell, PERF_ITEM, it) }
+		writeRequests(cell, PERF_ITEM, trialRun.exchanges)
 		val jsonPlan = cell.toolMode == ToolMode.JSON_PLAN
 		val facts =
 			cyclesOf(trialRun.exchanges)
@@ -408,7 +408,7 @@ class ModelAcceptanceHarness(
 
 	/**
 	 * The L3 entries of [corpus]: its distinct cycles that offer at least [AcceptanceRules.L3_ACTIONS] legal actions
-	 * (traffic-simulation-expert ruling, 2026-12-19), so three actions are possible in each.
+	 * (traffic-simulation-expert ruling, 2026-12-19), so several actions are possible in each.
 	 */
 	private fun l3Eligible(
 		corpus: List<CorpusEntry>,
@@ -473,17 +473,30 @@ class ModelAcceptanceHarness(
 	}
 
 	/**
-	 * Writes the `/api/chat` request body of [exchange] as the first request of [item] in [cell]
-	 * (`<cell>/first-request-<item>.json`), once: the rendered request of item 5, with its message roles, tool-result
-	 * encoding and `format` schema as Ollama received them.
+	 * Writes two `/api/chat` request bodies of [exchanges], the exchanges the model answered, for [item] in [cell], each
+	 * once, as Ollama received them:
+	 * - the first request (`<cell>/first-request-<item>.json`): the rendered request of item 5, with its message roles,
+	 *   tool-result encoding and `format` schema;
+	 * - the first request that follows a model reply in its cycle (`<cell>/later-request-<item>.json`, Issue #1828): it
+	 *   shows whether the reply's reasoning is sent back, and in which field. The first of [exchanges] is never one: in
+	 *   an L2 trial it follows the harness's injected call, not a reply of the model.
 	 */
-	private fun writeFirstRequest(
+	private fun writeRequests(
 		cell: AcceptanceCell,
 		item: String,
-		exchange: ChatExchange
+		exchanges: List<ChatExchange>
 	) {
-		val file = cellFolder(cell).resolve(firstRequestFile(item))
-		if (!file.exists()) file.writeText(exchange.turn.requestBody)
+		writeOnce(cell, firstRequestFile(item), exchanges.firstOrNull())
+		writeOnce(cell, laterRequestFile(item), exchanges.drop(1).firstOrNull { it.turn.turnInCycle > 0 })
+	}
+
+	private fun writeOnce(
+		cell: AcceptanceCell,
+		name: String,
+		exchange: ChatExchange?
+	) {
+		val file = cellFolder(cell).resolve(name)
+		if (exchange != null && !file.exists()) file.writeText(exchange.turn.requestBody)
 	}
 
 	private fun requirePreflightPassed() {
@@ -534,11 +547,14 @@ class ModelAcceptanceHarness(
 		const val WIRED_ASIDE_DIR: String = "wired-aside"
 		const val IDENTITY_FILE: String = "identity.json"
 
-		/** The item name of the item 6/7 run in a first-request file name. */
+		/** The item name of the item 6/7 run in a request file name. */
 		const val PERF_ITEM: String = "perf"
 
 		/** The file of [item]'s first `/api/chat` request body in a cell folder. */
 		fun firstRequestFile(item: String): String = "first-request-$item.json"
+
+		/** The file of [item]'s first `/api/chat` request body after a model reply in a cell folder (Issue #1828). */
+		fun laterRequestFile(item: String): String = "later-request-$item.json"
 
 		/** The end cause `aiSweep` records for a run with no model output (a failed child preflight or launch). */
 		const val NO_OUTPUT_ABORT: String = "CRASH"
@@ -591,6 +607,12 @@ class ModelAcceptanceHarness(
 			corpus: String,
 			tool: String
 		): String = "${cell.id}/$item/$corpus/$tool/"
+
+		/** The [n] L2 entries of [corpus]: its target messages of the [ROUTE_TOOLS], evenly spread. */
+		fun l2Entries(
+			corpus: List<CorpusEntry>,
+			n: Int
+		): List<CorpusEntry> = spread(corpus.filter { it.targetTool in ROUTE_TOOLS }, n)
 
 		/** [n] entries evenly spread over [entries]. */
 		fun spread(

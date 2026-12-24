@@ -12,14 +12,17 @@ package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRun
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -32,7 +35,6 @@ class AcceptanceRulesTest {
 		turns: Int = 2,
 		endedWithText: Boolean = true,
 		answerParsed: Boolean? = null,
-		calls: Int = 1,
 		leaks: List<String> = emptyList(),
 		thinkingCalls: List<String> = emptyList()
 	) = TrialOutcome(
@@ -44,7 +46,7 @@ class AcceptanceRulesTest {
 		step = 1,
 		trafficSeed = 0,
 		messageSha256 = "h",
-		calls = List(calls) { JudgedCall("set_route", emptyMap(), legal, schemaValid = true) },
+		calls = listOf(JudgedCall("set_route", emptyMap(), legal, schemaValid = true)),
 		injected = false,
 		correctedAfterDenial = corrected,
 		turns = turns,
@@ -67,7 +69,7 @@ class AcceptanceRulesTest {
 		val line = AcceptanceRules.l1("c", "x", "set_route", set, false, 20)
 
 		assertThat(line.verdict).isEqualTo(Verdict.PASS)
-		assertThat(line.figure).contains("0 leaked, 2 written in thinking")
+		assertThat(line.figure).contains(", 0 leaked, 2 written in thinking")
 	}
 
 	@Test
@@ -104,24 +106,167 @@ class AcceptanceRulesTest {
 		assertThat(AcceptanceRules.l3("c", "x", emptyList(), true, 20).verdict).isEqualTo(Verdict.VOID)
 	}
 
+	private val accepted = "Tool set_route returned: accepted; its outcome comes in the next cycle message."
+	private val refused = "Tool set_route returned an error: REFUSED (CONFLICT, WAIT) — the route is held"
+
+	private fun action(
+		result: String? = accepted,
+		legal: Boolean = true,
+		schemaValid: Boolean = true
+	) = JudgedCall("set_route", emptyMap(), legal, schemaValid, result = result)
+
+	private val noOp =
+		JudgedCall("no_op", emptyMap(), legal = true, schemaValid = true, result = "Tool no_op returned: ok")
+
+	private fun cycle(
+		vararg calls: JudgedCall,
+		turns: Int = 3,
+		endedWithText: Boolean = true,
+		answerParsed: Boolean? = null,
+		asks: Boolean? = true
+	) = outcome(turns = turns, endedWithText = endedWithText, answerParsed = answerParsed)
+		.copy(calls = calls.toList(), asksForAction = asks)
+
+	private fun l3(
+		set: List<TrialOutcome>,
+		l1Trials: List<TrialOutcome> = emptyList()
+	) = AcceptanceRules.l3("c", "x", set, false, set.size, l1Trials)
+
 	@Test
-	fun `L3 needs exactly 3 schema-valid calls then a text end within 5 turns, or one parsed plan of exactly 3 actions`() {
-		val three = { turns: Int -> outcome(turns = turns, calls = 3) }
-		assertThat(AcceptanceRules.l3("c", "x", List(20) { three(5) }, false, 20).verdict).isEqualTo(Verdict.PASS)
-		assertThat(AcceptanceRules.l3("c", "x", List(19) { three(4) } + three(6), false, 20).verdict)
-			.isEqualTo(Verdict.FAIL)
-		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 0, turns = 1)), name = "Done with zero calls").isFalse()
-		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 2, turns = 3)), name = "two calls").isFalse()
-		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 4, turns = 5)), name = "four calls").isFalse()
-		assertThat(AcceptanceRules.l3Cycle(outcome(calls = 3, endedWithText = false)), name = "no text end").isFalse()
-		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 3, turns = 1))).isTrue()
-		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 4, turns = 1)), name = "4 actions").isFalse()
-		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 2, turns = 1))).isFalse()
-		assertThat(AcceptanceRules.l3Cycle(outcome(answerParsed = false, calls = 3, turns = 1))).isFalse()
+	fun `an L3 cycle has valid calls with a legal one, at most 3 accepted actions, 5 turns and a text end`() {
+		val passes = AcceptanceRules::l3Cycle
+
+		assertThat(passes(cycle(action())), name = "one action").isTrue()
+		assertThat(passes(cycle(action(), action(), action(), noOp, turns = 5)), name = "3 actions and a no_op").isTrue()
+		assertThat(passes(cycle(action(refused, legal = false), action())), name = "a refused call, corrected").isTrue()
+		assertThat(passes(cycle()), name = "Done with no call").isFalse()
+		assertThat(passes(cycle(action(), action(), action(), action())), name = "4 accepted actions").isFalse()
+		assertThat(passes(cycle(action(), action(schemaValid = false))), name = "a schema-invalid call").isFalse()
+		assertThat(passes(cycle(action(legal = false))), name = "no legal call").isFalse()
+		assertThat(passes(cycle(action(), turns = 6)), name = "6 turns").isFalse()
+		assertThat(passes(cycle(action(), endedWithText = false)), name = "no text end").isFalse()
+	}
+
+	@Test
+	fun `an L3 cycle needs an accepted action only when its message asks for one`() {
+		val passes = AcceptanceRules::l3Cycle
+
+		assertThat(passes(cycle(noOp, asks = false)), name = "no_op, nothing asked").isTrue()
+		assertThat(passes(cycle(noOp, asks = true)), name = "no_op, an action asked").isFalse()
+		assertThat(passes(cycle(noOp, asks = null)), name = "no_op, an old ledger line").isFalse()
+		assertThat(passes(cycle(action(refused), asks = true)), name = "only a refused action").isFalse()
+		assertThat(passes(cycle(action(null), asks = true)), name = "an action that got no result").isFalse()
+		val cut = "Tool set_route returned an error: The reply that carried this call was cut"
+		assertThat(passes(cycle(action(cut), asks = true)), name = "an action the tool did not apply").isFalse()
+	}
+
+	@Test
+	fun `a JSON_PLAN cycle needs a parsed answer, not turns and a text end, and its legal calls count as accepted`() {
+		val plan = { calls: Int, parsed: Boolean ->
+			cycle(*Array(calls) { action(result = null) }, turns = 9, endedWithText = false, answerParsed = parsed)
+		}
+
+		assertThat(AcceptanceRules.l3Cycle(plan(1, true))).isTrue()
+		assertThat(AcceptanceRules.l3Cycle(plan(3, true))).isTrue()
+		assertThat(AcceptanceRules.l3Cycle(plan(4, true)), name = "4 actions").isFalse()
+		assertThat(AcceptanceRules.l3Cycle(plan(1, false)), name = "not parsed").isFalse()
+		assertThat(AcceptanceRules.l3Cycle(cycle(noOp, answerParsed = true)), name = "no_op, an action asked").isFalse()
+	}
+
+	@Test
+	fun `L3 needs every cycle and one multi-call cycle among the cell's L1 and L3 trials`() {
+		val single = cycle(action(), noOp)
+		val multi = cycle(action(), action())
+
+		assertThat(l3(List(19) { single } + multi).verdict, name = "multi-call in L3").isEqualTo(Verdict.PASS)
+		assertThat(l3(List(20) { single }, listOf(single, multi)).verdict, name = "in L1").isEqualTo(Verdict.PASS)
+		assertThat(l3(List(20) { single }, listOf(single)).verdict, name = "none").isEqualTo(Verdict.NOT_MEASURED)
 		assertThat(
-			AcceptanceRules.l3Cycle(outcome(answerParsed = true, calls = 3, turns = 1, endedWithText = false)),
-			name = "cut plan"
-		).isFalse()
+			l3(List(20) { single }, listOf(cycle(action(), action(legal = false)))).verdict,
+			name = "one of the two is not legal"
+		).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(l3(List(19) { multi } + cycle(noOp)).verdict, name = "a failed cycle").isEqualTo(Verdict.FAIL)
+	}
+
+	@Test
+	fun `the L3 figure reports the cycles by accepted actions, the refused calls, the turns and the multi-call cycles`() {
+		val set =
+			listOf(
+				cycle(noOp, asks = false, turns = 2),
+				cycle(action(refused, legal = false), action(), turns = 4),
+				cycle(action(), action())
+			)
+
+		val line = l3(set, listOf(cycle(action(), action(), action())))
+
+		assertThat(line.figure).isEqualTo(
+			"3/3 cycles; cycles by accepted actions 0: 1, 1: 1, 2: 1; 1 refused calls; 0 lost calls; max 4 turns; " +
+				"2 multi-call cycles in L1 and L3"
+		)
+		assertThat(line.rule).contains("at most 3 accepted actions")
+	}
+
+	/** An L2 trial: the injected refused call, then [next], judged as [TrialJudge.correctedAfterDenial] judges it. */
+	private fun afterDenial(
+		next: JudgedCall?,
+		corrected: Boolean,
+		asks: Boolean?
+	) = outcome(corrected = corrected)
+		.copy(calls = listOfNotNull(action(refused, legal = false), next), injected = true, asksForAction = asks)
+
+	@Test
+	fun `a no_op after the injected denial corrects it only when the message asks for no action`() {
+		val answer = { next: JudgedCall?, asks: Boolean? -> afterDenial(next, false, asks).denialAnswer }
+
+		assertThat(answer(noOp, false), name = "does not ask").isEqualTo(DenialAnswer.NO_OP)
+		assertThat(answer(noOp, true), name = "asks").isEqualTo(DenialAnswer.MISSED_NO_OP)
+		assertThat(answer(noOp, null), name = "unknown").isEqualTo(DenialAnswer.MISSED_NO_OP)
+		assertThat(answer(noOp.copy(legal = false, lost = true, result = null), false), name = "lost no_op")
+			.isEqualTo(DenialAnswer.LOST_CALL)
+		assertThat(answer(noOp.copy(legal = false, schemaValid = false), false), name = "invalid no_op")
+			.isEqualTo(DenialAnswer.WRONG_CALL)
+		assertThat(answer(action(refused, legal = false), false), name = "the refused call again")
+			.isEqualTo(DenialAnswer.WRONG_CALL)
+		assertThat(answer(null, false), name = "no further call").isEqualTo(DenialAnswer.NO_CALL)
+		assertThat(afterDenial(noOp, true, true).denialAnswer, name = "no_op after WAIT").isEqualTo(DenialAnswer.NO_OP)
+		assertThat(afterDenial(action(), true, null).denialAnswer, name = "an action").isEqualTo(DenialAnswer.ACTION)
+	}
+
+	@Test
+	fun `L2 counts the corrected no_op and splits its figure by answer and by asking message`() {
+		val lost = action(null, legal = false).copy(lost = true)
+		val set =
+			List(15) { afterDenial(action(), true, true) } + List(3) { afterDenial(noOp, false, false) } +
+				afterDenial(noOp, false, true) + afterDenial(lost, false, false)
+
+		val line = AcceptanceRules.l2("c", "x", set, false, 20)
+
+		assertThat(line.verdict, name = line.figure).isEqualTo(Verdict.PASS)
+		assertThat(line.figure).isEqualTo(
+			"18/20 corrected (15 by an action, 3 by no_op); missed: 1 by no_op, 0 by a wrong call, 1 by a lost call, " +
+				"0 without a further call; 1 lost calls; messages that ask for an action: 15/16 corrected, others: 3/4"
+		)
+		val bar = AcceptanceRules.l2("c", "x", set.drop(1) + afterDenial(noOp, false, null), false, 20)
+		assertThat(bar.verdict, name = "17 of 20").isEqualTo(Verdict.FAIL)
+	}
+
+	@Test
+	fun `L1 reports its lost calls`() {
+		val lost = action(null, legal = false).copy(lost = true)
+
+		val line = AcceptanceRules.l1("c", "x", "set_route", List(20) { cycle(action(), lost) }, false, 20)
+
+		assertThat(line.figure).isEqualTo("20/20 legal calls, 0 leaked, 20 lost calls")
+	}
+
+	@Test
+	fun `a ledger line written before the asked-action field loads`() {
+		val json = Json { encodeDefaults = false }
+		val old = json.encodeToString(TrialOutcome.serializer(), outcome())
+
+		assertThat(old).doesNotContain("asksForAction")
+		assertThat(old).doesNotContain("lost")
+		assertThat(json.decodeFromString(TrialOutcome.serializer(), old).asksForAction).isNull()
 	}
 
 	@Test
@@ -148,8 +293,34 @@ class AcceptanceRulesTest {
 		assertThat(AcceptanceRules.contextFits("c", at, 16_384).verdict).isEqualTo(Verdict.FAIL)
 		assertThat(AcceptanceRules.contextFits("c", at + unmeasured, 16_384).verdict).isEqualTo(Verdict.FAIL)
 		assertThat(AcceptanceRules.contextFits("c", unmeasured, 16_384).verdict).isEqualTo(Verdict.NOT_MEASURED)
-		assertThat(AcceptanceRules.contextFits("c", unmeasured, 16_384).figure).contains("1 without both counters")
+		assertThat(AcceptanceRules.contextFits("c", unmeasured, 16_384).figure).contains(", 1 without both counters")
 		assertThat(AcceptanceRules.contextFits("c", emptyList(), 16_384).verdict).isEqualTo(Verdict.NOT_MEASURED)
+	}
+
+	@Test
+	fun `item 6 is not measured when the items 6-7 run failed, unless a call reached num_ctx`() {
+		val below = listOf(OllamaCallFacts(promptEvalCount = 16_000, evalCount = 383))
+		val at = below + OllamaCallFacts(promptEvalCount = 16_000, evalCount = 384)
+		val ended = PerfRun(plannedCycles = 150, reachedCycles = 150, cycles = emptyList())
+		val failed = ended.copy(reachedCycles = 8, failure = "ENGINE_STALLED")
+
+		assertThat(AcceptanceRules.contextFits("c", below, 16_384, ended).verdict).isEqualTo(Verdict.PASS)
+		val line = AcceptanceRules.contextFits("c", below, 16_384, failed)
+		assertThat(line.verdict).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(line.figure).contains("run failed at cycle 8 of 150: ENGINE_STALLED")
+		assertThat(AcceptanceRules.contextFits("c", at, 16_384, failed).verdict).isEqualTo(Verdict.FAIL)
+	}
+
+	@Test
+	fun `item 6 is not measured when the run file selected the items 6-7 run but none was kept`() {
+		val below = listOf(OllamaCallFacts(promptEvalCount = 16_000, evalCount = 383))
+		val at = below + OllamaCallFacts(promptEvalCount = 16_000, evalCount = 384)
+
+		val line = AcceptanceRules.contextFits("c", below, 16_384, null, runSelected = true)
+		assertThat(line.verdict).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(line.figure).contains("the items 6-7 run was never kept")
+		assertThat(AcceptanceRules.contextFits("c", at, 16_384, null, runSelected = true).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.contextFits("c", below, 16_384).verdict).isEqualTo(Verdict.PASS)
 	}
 
 	@Test

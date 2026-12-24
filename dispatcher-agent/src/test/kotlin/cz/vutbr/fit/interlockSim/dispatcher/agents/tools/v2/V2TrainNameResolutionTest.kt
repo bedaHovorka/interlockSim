@@ -35,8 +35,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 
 /**
- * The V2 tools that take a train name accept the bare number of a known train and emit the canonical name
- * (Issue #1805), and refuse an unknown or ambiguous name with the known names.
+ * The V2 tools that take a train name accept the number of a known train, bare (Issue #1805) or as `#N` (Issue #1828),
+ * and emit the canonical name, and refuse an unknown or ambiguous name with the known names.
  */
 class V2TrainNameResolutionTest : DispatcherKoinTestBase() {
 	/** A state of a corpus run with one legal call of each tool that takes a train. */
@@ -48,34 +48,38 @@ class V2TrainNameResolutionTest : DispatcherKoinTestBase() {
 	)
 
 	@Test
-	fun `set_route, reroute, hold_train and release_hold take the bare number for the full name`() {
+	fun `set_route, reroute, hold_train and release_hold take the bare number and #N for the full name`() {
 		val states = legalStates(setOf("set_route", "reroute", "hold_train", "release_hold"))
 		assertThat(states.keys, name = "tools with a legal state")
 			.containsOnly("set_route", "reroute", "hold_train", "release_hold")
 
 		states.forEach { (tool, legal) ->
 			val full = emitted(tool, legal, legal.arguments)
-			val bare =
-				emitted(
-					tool,
-					legal,
-					legal.arguments.mapValues { (name, value) ->
-						if (name == "train" || name == "for_train") value.substringAfter('#') else value
-					}
-				)
-
 			assertThat(full.size, name = "$tool accepted").isEqualTo(1)
-			assertThat(bare, name = "$tool command of the bare number").isEqualTo(full)
+			listOf("", "#").forEach { lead ->
+				val short =
+					legal.arguments.mapValues { (name, value) ->
+						if (name == "train" || name == "for_train") lead + value.substringAfter('#') else value
+					}
+				assertThat(emitted(tool, legal, short), name = "$tool command of $short").isEqualTo(full)
+			}
 		}
 	}
 
 	@Test
-	fun `the trial judge judges a bare number as the tools do`() {
+	fun `the trial judge judges a bare number and #N as the tools do`() {
 		val legal = legalStates(setOf("set_route")).getValue("set_route")
-		val bare = legal.arguments.mapValues { (name, value) -> if (name == "train") value.substringAfter('#') else value }
 
-		assertThat(TrialJudge.judge("set_route", bare, legal.snapshot, legal.table, legal.held, emptySet()).legal)
-			.isTrue()
+		listOf("", "#").forEach { lead ->
+			val short =
+				legal.arguments.mapValues { (name, value) ->
+					if (name == "train") lead + value.substringAfter('#') else value
+				}
+			assertThat(
+				TrialJudge.judge("set_route", short, legal.snapshot, legal.table, legal.held, emptySet()).legal,
+				name = "$short"
+			).isTrue()
+		}
 	}
 
 	@Test
@@ -85,7 +89,8 @@ class V2TrainNameResolutionTest : DispatcherKoinTestBase() {
 				call(SetRouteTool(holder, inputs), "train" to "9", "target" to "S1"),
 				call(RerouteTool(holder, inputs), "train" to "9", "target" to "S1"),
 				call(HoldTrainTool(holder, inputs), "train" to "9", "for_train" to "Train #5", "clear_of" to "S1"),
-				call(ReleaseHoldTool(holder, inputs), "train" to "9")
+				call(ReleaseHoldTool(holder, inputs), "train" to "9"),
+				call(ReleaseHoldTool(holder, inputs), "train" to "#9")
 			)
 
 		results.forEach {
@@ -102,14 +107,16 @@ class V2TrainNameResolutionTest : DispatcherKoinTestBase() {
 	fun `an ambiguous number is refused and an unknown for_train is named as for_train`() {
 		val twins = inputsWith("Train #4", "Shunter #4")
 
-		val ambiguous = call(ReleaseHoldTool(holder, twins), "train" to "4") as ToolResult.Error
+		val ambiguous = listOf("4", "#4").map { call(ReleaseHoldTool(holder, twins), "train" to it) as ToolResult.Error }
 		val forTrain =
 			call(HoldTrainTool(holder, inputs), "train" to "4", "for_train" to "Tram", "clear_of" to "S1")
 				as ToolResult.Error
 
-		assertThat(ambiguous.message).isEqualTo(
-			"REFUSED (UNKNOWN_TRAIN, NEVER) — not a train name; copy the full name; try: Train #4, Shunter #4"
-		)
+		ambiguous.forEach {
+			assertThat(it.message).isEqualTo(
+				"REFUSED (UNKNOWN_TRAIN, NEVER) — not a train name; copy the full name; try: Train #4, Shunter #4"
+			)
+		}
 		assertThat(forTrain.message).isEqualTo(
 			"REFUSED (UNKNOWN_TRAIN, NEVER) — for_train: not a train name; copy the full name; try: Train #4, Train #5"
 		)
