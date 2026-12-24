@@ -142,20 +142,43 @@ Our CI/CD pipeline includes two main workflows:
 
 **Triggers:** Push to any branch
 
-**Steps:**
+**Steps of the `build` job:**
 1. Compile Kotlin and Java sources
 2. Check code formatting (ktlintCheck on every module that applies it)
 3. Run unit tests
 4. Run integration tests
 5. Generate the JaCoCo coverage report (per module plus the cross-module aggregate)
 6. Upload the `sonar-inputs` artifact for the SonarQube workflow to reuse
-7. Run the linuxX64 native tests (`:core:linuxX64Test`)
-8. Verify Koin DI configuration
-9. Create JAR artifacts (shadowJar) and upload the JAR artifact (90-day retention)
-10. Upload test results (30-day retention) and generate the test report summary
-11. Run smoke test (shunting loop, 1024 simulated seconds)
+7. Verify Koin DI configuration
+8. Create JAR artifacts (shadowJar) and upload the JAR artifact (90-day retention)
+9. Upload test results (30-day retention) and generate the test report summary
+10. Run smoke test (shunting loop, 1024 simulated seconds)
 
-**Duration:** ~10-15 minutes
+**Other jobs:**
+- `core-native` runs the linuxX64 native tests (`:core:linuxX64Test`), in parallel with `build`
+- `fast-sim` builds, tests and smoke-tests the native CLI binary, after `build`
+- `compare-outputs` compares the JVM and the native smoke test output, after both
+
+**Duration** in minutes, for an ETA. Measured on 21 green runs of `goal-9B` (13-24 December 2026), which has more
+tests than `develop`. It varies a lot with the runner.
+
+| Job | Part | Range | Typical |
+|---|---|---|---|
+| `build` | **whole job** | **15-30** | **22** |
+| | Compile | 2-3 | 2 |
+| | ktlint | ~1 | 1 |
+| | Unit tests | 4-10 | 7 |
+| | Integration tests | 6-12 | 10 |
+| | Coverage, Koin check, JAR, uploads, smoke test | 1-2 | 1.5 |
+| `core-native` | **whole job**, in parallel with `build` | **8-15** | **13** |
+| `fast-sim` | **whole job**, after `build` | **7-12** | **10** |
+| | ktlint and detekt | 1-2 | 1 |
+| | Build the native binary | 2-3 | 2.5 |
+| | Native tests | 4-7 | 5.5 |
+| `compare-outputs` | **whole job**, after both | < 1 | < 1 |
+| **Whole workflow** | `build`, then `fast-sim`, then `compare-outputs` | **25-40** | **30** |
+
+Time in the runner queue is not included.
 
 **Artifacts Produced:**
 - `interlockSim-jar-{sha}` - Compiled JAR (90 days)
