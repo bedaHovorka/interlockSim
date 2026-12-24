@@ -118,13 +118,15 @@ object AcceptanceRules {
 		val legal = set.count { it.anyLegal }
 		val leaks = set.sumOf { it.leaks }
 		val bar = scaledBar(L1_LEGAL_BAR, planned)
+		val written = set.sumOf { it.thinkingCalls }
+		val inThinking = if (written > 0) ", $written written in thinking" else ""
 		return PassLine(
 			"L1",
 			cell,
 			corpus,
 			tool,
 			verdictOf(void, n, planned, legal >= bar && leaks == 0),
-			finished(n, planned) + "$legal/$n legal calls, $leaks leaked",
+			finished(n, planned) + "$legal/$n legal calls, $leaks leaked$inThinking",
 			"at least $bar/$planned legal calls and 0 leaked"
 		)
 	}

@@ -53,4 +53,72 @@ class LeakDetectorTest {
 
 		assertThat(LeakDetector.leaks(text, tools)).containsExactly("approve_train", "cancel_route")
 	}
+
+	@ParameterizedTest
+	@ValueSource(
+		strings = [
+			"""set_route(train="Train #2", target="west_entry_2")""",
+			"""Next: set_route ( train = "Train #2", target = "w31" ).""",
+			"""set_route(Train #9, w33)""",
+			"""set_route("Train #9", "w33")""",
+			"""set_route(9, w33)"""
+		]
+	)
+	fun `a function-form call, with or without argument names, is a written call`(text: String) {
+		assertThat(LeakDetector.leaks(text, tools)).containsExactly("set_route")
+	}
+
+	@ParameterizedTest
+	@ValueSource(
+		strings = [
+			"""approve_train("Train #6")""",
+			"""approve_train('Train #6')""",
+			"""approve_train(trainId=Train #6)"""
+		]
+	)
+	fun `a function-form approval is a written call`(text: String) {
+		assertThat(LeakDetector.leaks(text, tools)).containsExactly("approve_train")
+	}
+
+	@ParameterizedTest
+	@ValueSource(
+		strings = [
+			"cancel_route(R17)",
+			"cancel_route(route=R17, emergency=true)"
+		]
+	)
+	fun `a function-form call on a route id is a written call`(text: String) {
+		assertThat(LeakDetector.leaks(text, tools)).containsExactly("cancel_route")
+	}
+
+	@ParameterizedTest
+	@ValueSource(
+		strings = [
+			"Nothing to do: no_op",
+			"no_op()",
+			"Call approve_train(trainId) for each queued train.",
+			"set_route (for Train #9) waits.",
+			"reset_route(Train #9, w33)",
+			"set_route(train=)"
+		]
+	)
+	fun `a bare tool name or a placeholder is no written call`(text: String) {
+		assertThat(LeakDetector.leaks(text, tools)).isEmpty()
+	}
+
+	@org.junit.jupiter.api.Test
+	fun `every written form of a reply is found in order, each once`() {
+		val text =
+			"""approve_train(Train #1); set_route {"train": "Train #1", "target": "k1"}; renew_route(route="R2")"""
+
+		assertThat(LeakDetector.leaks(text, tools)).containsExactly("approve_train", "set_route", "renew_route")
+	}
+
+	@org.junit.jupiter.api.Test
+	fun `the JSON form and the function forms are told apart`() {
+		val text = """approve_train(Train #1) and cancel_route {"route": "R2"}"""
+
+		assertThat(LeakDetector.jsonLeaks(text, tools)).containsExactly("cancel_route")
+		assertThat(LeakDetector.functionLeaks(text, tools)).containsExactly("approve_train")
+	}
 }
