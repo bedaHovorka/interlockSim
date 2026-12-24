@@ -70,7 +70,10 @@ data class PreflightLine(
 data class PreflightReport(
 	val profile: String,
 	val lines: List<PreflightLine>,
-	/** The model load time of the prewarm request (`load_duration`), ms. */
+	/**
+	 * The model load time of the prewarm request, ms: its `load_duration`, or the request's wall time when a load reply
+	 * carries none (Issue #1819).
+	 */
 	val loadMs: Double? = null,
 	/** The used and total VRAM after the prewarm, MiB, as `nvidia-smi` reports them. */
 	val vram: String? = null,
@@ -93,7 +96,8 @@ data class MeasuredIdentity(
  * takes the verdict of the run-start preflight of #1626 ([LlmRunPreflight.evaluate]) on the one `/api/show` read
  * ([source]: Ollama reachable, the model pulled, `tools`, and `thinking` when the profile sets `think`); it adds no
  * second `/api/show` client, and the Modelfile hash it records comes from the same read. Then it adds only the
- * acceptance lines: a prewarm load (its `load_duration` is the recorded load time), `ollama ps` (100 % GPU, exactly
+ * acceptance lines: a prewarm load (its `load_duration`, or its wall time when a load reply carries none,
+ * is the recorded load time), `ollama ps` (100 % GPU, exactly
  * this model loaded), the Ollama version, the model digest, the enforced GPU power limit and the VRAM. A failed line
  * stops the run before the first trial.
  */
@@ -211,7 +215,11 @@ class MachineStatePreflight(
 		numCtx: Long
 	): String = """{"model":"$tag","prompt":"","stream":false,"options":{"num_predict":1,"num_ctx":$numCtx}}"""
 
-	/** Sends the prewarm [body]; the reply's `load_duration` in ms, or `null` and why not. */
+	/**
+	 * Sends the prewarm [body]; the model load time in ms, or `null` and why not. Ollama 0.40.9 sends no
+	 * `load_duration` for a load request, only `done_reason` `load` (Issue #1819): the load time is then the request's
+	 * wall time, and the text says so.
+	 */
 	private fun prewarm(body: String): Pair<Double?, String> =
 		try {
 			val request =
@@ -221,26 +229,35 @@ class MachineStatePreflight(
 					.timeout(Duration.ofSeconds(PREWARM_TIMEOUT_SECONDS))
 					.POST(HttpRequest.BodyPublishers.ofString(body))
 					.build()
+			val started = System.nanoTime()
 			val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
+			val wallMs = (System.nanoTime() - started) / NANOS_PER_MILLI
 			if (response.statusCode() != HTTP_OK) {
 				null to "HTTP ${response.statusCode()}: ${response.body().take(MAX_DETAIL)}"
 			} else {
-				val nanos =
-					runCatching {
-						Json
-							.parseToJsonElement(response.body())
-							.jsonObject["load_duration"]
-							?.jsonPrimitive
-							?.doubleOrNull
-					}.getOrNull()
-				val ms = nanos?.div(NANOS_PER_MILLI)
-				ms to "load_duration ${ms?.let { "%.0f ms".format(it) } ?: "absent"}"
+				loadTimeOf(response.body(), wallMs)
 			}
 		} catch (e: IOException) {
 			null to "transport: ${e.message}"
 		}
 
+	/** The load time that the prewarm reply [body] gives, as [prewarm] returns it. */
+	private fun loadTimeOf(
+		body: String,
+		wallMs: Double
+	): Pair<Double?, String> {
+		val reply = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+		val nanos = runCatching { reply?.get("load_duration")?.jsonPrimitive?.doubleOrNull }.getOrNull()
+		val reason = runCatching { reply?.get("done_reason")?.jsonPrimitive?.content }.getOrNull()
+		return when {
+			nanos != null -> (nanos / NANOS_PER_MILLI).let { it to "load_duration %.0f ms".format(it) }
+			reason == LOAD_REASON -> wallMs to "load_duration absent; request wall time %.0f ms".format(wallMs)
+			else -> null to "load_duration absent"
+		}
+	}
+
 	private companion object {
+		const val LOAD_REASON = "load"
 		const val FULL_GPU = "100% GPU"
 		const val GPU_FIELDS = "power.limit,enforced.power.limit,memory.used,memory.total"
 		const val GPU_FIELD_COUNT = 4
