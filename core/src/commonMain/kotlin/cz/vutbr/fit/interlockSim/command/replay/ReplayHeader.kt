@@ -78,6 +78,12 @@ data class ReplayHeader(
 	val idleBoundSimSeconds: Double?
 ) {
 	/**
+	 * The simulated time at which control step [tick] fires: (tick - 1) * [controlStepSimSeconds] (Issue #1800).
+	 * Ticks start at 1 at t = 0 (`ShuntingLoop.iteration`, pinned by `ShuntingLoopControlPeriodTest`).
+	 */
+	fun tickSimTime(tick: Long): Double = (tick - 1) * controlStepSimSeconds
+
+	/**
 	 * The first field in which this recorded header differs from [running], the header of the running build,
 	 * or `null` when every field is equal.
 	 */
