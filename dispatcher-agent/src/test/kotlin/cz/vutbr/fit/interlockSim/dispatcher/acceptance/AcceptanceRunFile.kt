@@ -121,6 +121,8 @@ data class ItemPlan(
  * @property trafficSeeds the traffic seeds of the runs of every station that [trafficSeedsByStation] does not name
  * @property trafficSeedsByStation the traffic seeds of a station: seeds on which the rule-based twin of that station
  *   completes (the Praha seeds come from #1725)
+ * @property historyN past cycles the message of a wired run lists (the `aiSweep` `historyN` axis; wired runs only). The
+ *   default is none, as ruled on #1804 from the runs of #1809; the grid always names it
  * @property wiredRepeat wired runs per cell and traffic seed
  * @property wiredEndTimeSeconds the simulated length of a wired run
  * @property wiredPerRunTimeoutSeconds the wall bound of a wired run
@@ -142,7 +144,8 @@ data class AcceptanceRunFile(
 	val trafficSeedsByStation: Map<String, List<Long>> = emptyMap(),
 	val wiredRepeat: Int = AcceptanceRules.WIRED_RUNS,
 	val wiredEndTimeSeconds: Long = DEFAULT_WIRED_END_TIME_SECONDS,
-	val wiredPerRunTimeoutSeconds: Long = DEFAULT_WIRED_TIMEOUT_SECONDS
+	val wiredPerRunTimeoutSeconds: Long = DEFAULT_WIRED_TIMEOUT_SECONDS,
+	val historyN: Int = DEFAULT_WIRED_HISTORY_N
 ) {
 	/** Every cell of the grid: profile × tool mode × station. */
 	val cells: List<AcceptanceCell>
@@ -264,6 +267,7 @@ data class AcceptanceRunFile(
 			}
 			require(seeds.isNotEmpty()) { "The station '$station' has an empty list of traffic seeds" }
 		}
+		require(historyN >= 0) { "historyN must be at least 0, was $historyN" }
 		require(wiredRepeat >= 1) { "wiredRepeat must be at least 1" }
 		// Item 8 holds exactly WIRED_RUNS runs per wired cell (AcceptanceRules, at record time): a grid that expands
 		// past it burns hours of runs that all fail, so check refuses an oversized grid (a smaller one is legal in
@@ -289,6 +293,7 @@ data class AcceptanceRunFile(
 		const val DEFAULT_SAMPLING_SEED: Long = 42L
 		const val DEFAULT_WIRED_END_TIME_SECONDS: Long = 600L
 		const val DEFAULT_WIRED_TIMEOUT_SECONDS: Long = 1800L
+		const val DEFAULT_WIRED_HISTORY_N: Int = 0
 
 		fun parse(text: String): AcceptanceRunFile = json.decodeFromString(serializer(), text)
 	}
