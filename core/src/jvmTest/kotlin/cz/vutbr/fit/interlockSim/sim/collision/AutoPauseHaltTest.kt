@@ -36,14 +36,14 @@ private fun newAutoPauseHaltContext(): DefaultSimulationContext =
  *
  * ## Coverage
  *
- * ### Heavy consistency / regression guard
+ * ### Consistency / regression guard (one run here, 50 runs in [AutoPauseHaltHeavyTest])
  * 1. **Auto-pause consistency** — [DefaultCollisionDetectionService.autoPauseOnCritical]
- *    triggers [PauseController.requestPause] exactly once per CRITICAL warning across
- *    one invocation. [AutoPauseHaltHeavyTest] repeats this check 50 times.
+ *    triggers [PauseController.requestPause] exactly once per CRITICAL warning
+ *    (races, state leakage, or re-entrancy hazards would cause non-deterministic counts
+ *    across the heavy repetitions).
  * 2. **Halt-callback consistency** — [DefaultCollisionDetectionService.autoHaltTrainOnViolation]
  *    invokes the registered halt callback exactly once per [CollisionWarning.BlockEntryViolation]
- *    using a real [DynamicTrackBlock] from a live context. [AutoPauseHaltHeavyTest] repeats this
- *    check 50 times.
+ *    using a real [DynamicTrackBlock] from a live context.
  *
  * ### Single-run integration
  * 3. **Velocity-zero after halt** — wires `Train.requestHalt` as the halt callback on a real
@@ -88,7 +88,7 @@ class AutoPauseHaltTest : KoinTestBase() {
 
 	/**
 	 * Verifies [DefaultCollisionDetectionService.autoPauseOnCritical] triggers exactly
-	 * one [PauseController.requestPause] call per CRITICAL warning in one invocation.
+	 * one [PauseController.requestPause] call per CRITICAL warning.
 	 *
 	 * The check creates a fresh [DefaultCollisionDetectionService] with a
 	 * pause-counting test double (no kDisco simulation required) and directly calls
@@ -108,8 +108,7 @@ class AutoPauseHaltTest : KoinTestBase() {
 
 	/**
 	 * Verifies [DefaultCollisionDetectionService.autoHaltTrainOnViolation] invokes the
-	 * registered halt callback exactly once per [CollisionWarning.BlockEntryViolation]
-	 * in one invocation.
+	 * registered halt callback exactly once per [CollisionWarning.BlockEntryViolation].
 	 *
 	 * The check creates a fresh [DefaultCollisionDetectionService] and a real
 	 * [DynamicTrackBlock] obtained from a live (but not yet run) [DefaultSimulationContext].

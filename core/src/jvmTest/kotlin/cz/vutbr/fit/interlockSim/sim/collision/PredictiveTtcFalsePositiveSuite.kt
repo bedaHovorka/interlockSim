@@ -25,17 +25,18 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * False-positive validation suite for Goal 3 SP4 predictive time-to-collision detection (#614, #617).
- *
- * Repetition stress runs are in [PredictiveTtcFalsePositiveHeavyTest]; these integration tests run
- * each safe scenario once.
- *
- * @since Issue #617 (Goal 3 SP7)
+ * The safe scenarios shared by [PredictiveTtcFalsePositiveSuite] (one run each) and
+ * [PredictiveTtcFalsePositiveHeavyTest] (50 runs each).
  */
 internal object PredictiveTtcScenarios {
 	private fun newContext(): DefaultSimulationContext =
 		TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
 
+	/**
+	 * Train 1 travels A→B from t=0 and train 2 starts at t=200, after train 1 has long exited. The
+	 * TTC algorithm evaluates train pairs that share a reserved block; these trains never share one,
+	 * so a warning here is a false positive.
+	 */
 	fun safeSequentialTwoTrainRunEmitsZeroPredictiveCollisionWarnings() {
 		newContext().use { ctx ->
 			val predictiveWarningCount = AtomicInteger(0)
@@ -69,6 +70,7 @@ internal object PredictiveTtcScenarios {
 		}
 	}
 
+	/** One train is never compared with itself: TTC needs a (leading, trailing) pair. The baseline case. */
 	fun safeSingleTrainRunEmitsZeroPredictiveCollisionWarnings() {
 		newContext().use { ctx ->
 			val allWarnings = mutableListOf<CollisionWarning>()
@@ -95,6 +97,38 @@ internal object PredictiveTtcScenarios {
 	}
 }
 
+/**
+ * False-positive validation suite for the Goal 3 SP4 predictive time-to-collision
+ * (TTC) detection rule (#614, #617).
+ *
+ * ## Motivation
+ *
+ * The TTC algorithm emits [CollisionWarning.PredictiveCollision] when the estimated
+ * time before a trailing train collides with the leading train falls below
+ * [DefaultCollisionDetectionService.minTimeToCollisionSeconds] (default 30 s).
+ * It is strictly an **advisory** — it must not fire on safe (non-colliding)
+ * multi-train choreography.
+ *
+ * ## Method
+ *
+ * Each test runs one [MultiTrainLoop] scenario of [PredictiveTtcScenarios] where:
+ * - Trains never share a reserved block.
+ * - The [DefaultCollisionDetectionService] snapshot provider is registered so the
+ *   TTC evaluation path is actively exercised.
+ * - The test asserts zero [CollisionWarning.PredictiveCollision] warnings.
+ *
+ * The measured false-positive rate of < 1 % in safe scenarios (the SP7 acceptance
+ * criterion) needs 50 runs with zero failures: [PredictiveTtcFalsePositiveHeavyTest].
+ *
+ * ## Note on class name
+ *
+ * The companion unit test [PredictiveTtcTest] (in `commonTest`) drives
+ * [DefaultCollisionDetectionService.handleBlockEvent] directly with synthetic
+ * [cz.vutbr.fit.interlockSim.context.navigation.BlockEvent]s. This class provides
+ * the JVM-only full-simulation counterpart.
+ *
+ * @since Issue #617 (Goal 3 SP7)
+ */
 @Tag("integration-test")
 @DisplayName("Predictive TTC false-positive suite — Goal 3 SP7 (#617)")
 class PredictiveTtcFalsePositiveSuite : KoinTestBase() {

@@ -25,6 +25,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
+/**
+ * The scenarios shared by [TwoTrainConcurrencyTest] (one run each) and [TwoTrainConcurrencyHeavyTest]
+ * (50 runs each). Every call builds a fresh linear-with-semaphore context and closes it.
+ */
 internal object TwoTrainConcurrencyScenarios {
 	private data class LogEntry(
 		val type: ReportType,
@@ -58,6 +62,12 @@ internal object TwoTrainConcurrencyScenarios {
 		assertThat(process.getOccupiedResourceCount()).isZero()
 	}
 
+	/**
+	 * Acceptance criteria:
+	 * - Both trains enter and exit.
+	 * - No occupied resources (kDisco Resource tokens) remain after the run.
+	 * - The run completes within the caller's timeout, so there is no deadlock.
+	 */
 	fun bothTrainsCompleteWithoutDeadlock() {
 		newLinearContext().use { ctx ->
 			val process = twoTrainProcess(ctx)
@@ -67,6 +77,12 @@ internal object TwoTrainConcurrencyScenarios {
 		}
 	}
 
+	/**
+	 * Acceptance criteria:
+	 * - Every TRAIN_APPROVED message (route announcement) appears in the log before the
+	 *   corresponding "ends" message for the same train.
+	 * - Two trains approved and two trains ended, in a consistent order.
+	 */
 	fun trainApprovedPrecedesEndsForEachTrain() {
 		newLinearContext().use { ctx ->
 			val log = mutableListOf<LogEntry>()
@@ -90,6 +106,13 @@ internal object TwoTrainConcurrencyScenarios {
 			assertThat(approvedEntries.size).isEqualTo(2)
 			assertThat(endsEntries.size).isEqualTo(2)
 
+			// Trains may run sequentially, so a global ordering across both trains is not required.
+			//
+			// Train names come from a process-global counter that is never reset (Train.countValue),
+			// so by the time this test runs the numbers may be multi-digit. Names must therefore be
+			// compared as extracted whole tokens: a substring test would match "Train #1" inside
+			// "Train #12". Likewise, positions must come from withIndex() rather than List.indexOf(),
+			// which returns the first *equal* LogEntry rather than this one.
 			val trainNameRegex = Regex("""Train #\d+""")
 
 			fun LogEntry.trainName(): String? = trainNameRegex.find(message)?.value
@@ -107,6 +130,14 @@ internal object TwoTrainConcurrencyScenarios {
 		}
 	}
 
+	/**
+	 * Acceptance criteria:
+	 * - Both trains are injected at inTime = 0.0 (simultaneous arrival).
+	 * - Both complete, no exception is thrown and no resources leak.
+	 *
+	 * This exercises the scheduler tie-breaking path where two activations land in the same
+	 * kDisco event slot.
+	 */
 	fun sameStepArrivalNoException() {
 		newLinearContext().use { ctx ->
 			val process = twoTrainProcess(ctx, secondTrainInTime = 0.0)

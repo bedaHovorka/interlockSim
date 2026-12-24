@@ -47,7 +47,7 @@ import kotlin.math.sqrt
  * physics, kDisco event scheduling) to detect deadlocks, race conditions, or
  * resource leaks that may appear only under many repeated runs.
  *
- * For the fast regression variant (50 runs) used in CI see [ThreeTrainLoopRaceTest].
+ * For the single-run variant used in CI see [ThreeTrainLoopRaceTest].
  */
 @Tag("heavy-test")
 @DisplayName("ThreeTrainLoop — 1000-iteration heavy race test (Goal 1 SP6 #589)")
@@ -105,6 +105,9 @@ class ThreeTrainLoopRaceHeavyTest : KoinTestBase() {
 	@DisplayName("ThreeTrainLoop run completes cleanly")
 	fun eachRunCompletesCleanly() {
 		val result = ThreeTrainLoopRaceScenario.run(factory, END_TIME)
+		// Record the result before asserting so a failing rep still contributes to
+		// the aggregate. Otherwise one per-run failure also trips the count check
+		// with a misleading "recorded run count" message instead of the real defect.
 		results.add(result)
 
 		assertThat(result.trainsEntered, name = "trains entered").isEqualTo(3)
