@@ -17,12 +17,10 @@ import assertk.assertions.isNotEqualTo
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
-import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.LaggedReplayRuns
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
-import org.koin.core.component.get
 import kotlin.test.Test
 
 /**
@@ -34,7 +32,7 @@ import kotlin.test.Test
 class ScriptedRecordReplayByteEqualTest : CommonKoinTestBase() {
 	private val runs =
 		LaggedReplayRuns(
-			newContext = { CommonTestFixtures.parseSimulationContext(NetworkResources.VYHYBNA_XML, get()).tracked() },
+			newContext = { loadVyhybnaContext().tracked() },
 			networkXml = NetworkResources.VYHYBNA_XML
 		)
 

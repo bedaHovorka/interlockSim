@@ -27,6 +27,9 @@ import cz.vutbr.fit.interlockSim.sim.TrainJourneyEvent
 import cz.vutbr.fit.interlockSim.sim.onTrainJourneyEvent
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
+import cz.vutbr.fit.interlockSim.testutil.DispatchLoopReaderThread
+import cz.vutbr.fit.interlockSim.testutil.DispatchLoopReaderThread.Companion.HANDSHAKE_EVERY
+import cz.vutbr.fit.interlockSim.testutil.DispatchLoopReaderThread.Companion.HANDSHAKE_TIMEOUT_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.PlanningSnapshotLiveComparator
@@ -36,14 +39,11 @@ import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.koin.core.component.get
 import java.lang.management.ManagementFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.locks.LockSupport
 
 /**
  * Issue #1583 (Goal 9B SP4.8, clause 1 of the SP4 wired proof): a reader on another thread reads the
@@ -81,12 +81,13 @@ import java.util.concurrent.locks.LockSupport
  * statistics: the reader's blocked count and waited count do not grow while it reads. Only the
  * simulation thread waits: on every [HANDSHAKE_EVERY]th tick it waits, bounded by
  * [HANDSHAKE_TIMEOUT_SECONDS], until the reader has seen that tick, so that the reader reads during the
- * run (the pattern of [TrainSampleNoTornTickProof]). Coverage is asserted by count, not by time.
+ * run (the pattern of [TrainSampleNoTornTickStressTest]). Coverage is asserted by count, not by time.
  *
  * Mismatches are collected and asserted after the run: a throw inside the listener would end the run
  * (`MainProcessFailureRunEndTest`).
  */
-abstract class PlanningSnapshotOffThreadPrahaProof : KoinTestBase() {
+@Tag("integration-test")
+class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 	/** A deep value copy of the SP4 facets of one published snapshot. */
 	private data class Facets(
 		val switches: List<SwitchReading>,
@@ -132,17 +133,16 @@ abstract class PlanningSnapshotOffThreadPrahaProof : KoinTestBase() {
 
 	/** Everything the reader thread touches; [reads] is safe to read only after [stopAndJoin]. */
 	private class ReaderProbe(
-		private val loop: ShuntingLoop,
+		loop: ShuntingLoop,
 		private val routeTable: RouteTable,
 		private val recorded: Map<Long, Recorded>
-	) {
-		private val lastTickSeen = AtomicLong(-1L)
-		private val done = AtomicBoolean(false)
-		private val failureRef = AtomicReference<Throwable?>(null)
+	) : DispatchLoopReaderThread(loop, "planning-snapshot-reader") {
 		private val collected = ArrayList<Read>()
 		private val pending = ArrayList<Read>()
 		private val inRun = ArrayList<String>()
-		private val thread = Thread(::pump, "planning-snapshot-reader").apply { isDaemon = true }
+		private var countsBefore = 0L to 0L
+		private var lastTick = -1L
+		private var lastSnapshot: SimulationSnapshot? = null
 
 		/** Blocked and waited counts of the reader thread, before and after its read loop. */
 		@Volatile var waitCounts: Pair<Long, Long>? = null
@@ -154,50 +154,25 @@ abstract class PlanningSnapshotOffThreadPrahaProof : KoinTestBase() {
 
 		val reads: List<Read> get() = collected
 		val mismatchesDuringRun: List<String> get() = inRun
-		val failure: Throwable? get() = failureRef.get()
-		val isAlive: Boolean get() = thread.isAlive
 
-		fun start() = thread.start()
-
-		fun stopAndJoin() {
-			done.set(true)
-			thread.join(TimeUnit.SECONDS.toMillis(READER_JOIN_TIMEOUT_SECONDS))
+		override fun onLoopStart() {
+			countsBefore = ownWaitCounts()
 		}
 
-		/**
-		 * Waits on the simulation thread until the reader has seen [tick], at most
-		 * [HANDSHAKE_TIMEOUT_SECONDS]; only this side ever waits.
-		 */
-		fun awaitTick(tick: Long) {
-			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANDSHAKE_TIMEOUT_SECONDS)
-			while (lastTickSeen.get() < tick && System.nanoTime() < deadline && thread.isAlive && failureRef.get() == null) {
-				LockSupport.parkNanos(HANDSHAKE_POLL_NANOS)
+		override fun onRead(published: DispatchLoopSnapshot) {
+			if (published.tick != lastTick || published.snapshot !== lastSnapshot) {
+				val read = readOf(published)
+				collected += read
+				pending += read
+				lastTick = published.tick
+				lastSnapshot = published.snapshot
 			}
+			pairPendingDuringRun()
 		}
 
-		private fun pump() {
-			try {
-				val before = ownWaitCounts()
-				var lastTick = -1L
-				var lastSnapshot: SimulationSnapshot? = null
-				while (!done.get()) {
-					val published = loop.latestDispatchLoopSnapshot()
-					if (published.tick != lastTick || published.snapshot !== lastSnapshot) {
-						val read = readOf(published)
-						collected += read
-						pending += read
-						lastTick = published.tick
-						lastSnapshot = published.snapshot
-					}
-					pairPendingDuringRun()
-					lastTickSeen.set(published.tick)
-					Thread.onSpinWait()
-				}
-				val after = ownWaitCounts()
-				waitCounts = (after.first - before.first) to (after.second - before.second)
-			} catch (t: Throwable) {
-				failureRef.set(t)
-			}
+		override fun onLoopEnd() {
+			val after = ownWaitCounts()
+			waitCounts = (after.first - countsBefore.first) to (after.second - countsBefore.second)
 		}
 
 		/** Builds the read of a newly published snapshot: its own deep facet copy plus its route-table read. */
@@ -247,8 +222,19 @@ abstract class PlanningSnapshotOffThreadPrahaProof : KoinTestBase() {
 		val recorder: Recorder
 	)
 
+	@Test
+	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTick() =
+		proveOffThreadReadsEqualTheReferenceOfTheirTick()
+
+	/** More thread interleavings of the same proof, for `:core:heavyTest` (Issue #1821). */
+	@Tag("heavy-test")
+	@RepeatedTest(50)
+	@Timeout(value = 120, unit = TimeUnit.SECONDS)
+	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTickRepeated() =
+		proveOffThreadReadsEqualTheReferenceOfTheirTick()
+
 	/** One whole proof run: it asserts its own coverage, so a single run is a complete proof. */
-	protected fun proveOffThreadReadsEqualTheReferenceOfTheirTick() {
+	private fun proveOffThreadReadsEqualTheReferenceOfTheirTick() {
 		val run = newPrahaRun()
 
 		run.reader.start()
@@ -503,10 +489,6 @@ abstract class PlanningSnapshotOffThreadPrahaProof : KoinTestBase() {
 		const val SEED: Long = 1583L
 		const val TRAINS = 6
 		const val MAX_CONCURRENT = 4
-		const val HANDSHAKE_EVERY = 5L
-		const val HANDSHAKE_TIMEOUT_SECONDS = 10L
-		const val HANDSHAKE_POLL_NANOS = 100_000L
-		const val READER_JOIN_TIMEOUT_SECONDS = 30L
 		const val MIN_TICKS_READ_WITH_TRAINS = 10
 
 		/** Every facet of [read] compared with [reference], field by field; the problems found. */
@@ -545,20 +527,4 @@ abstract class PlanningSnapshotOffThreadPrahaProof : KoinTestBase() {
 				}
 			}
 	}
-}
-
-/** One run of [PlanningSnapshotOffThreadPrahaProof] in the CI gate. */
-@Tag("integration-test")
-class PlanningSnapshotOffThreadPrahaTest : PlanningSnapshotOffThreadPrahaProof() {
-	@Test
-	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTick() =
-		proveOffThreadReadsEqualTheReferenceOfTheirTick()
-}
-
-/** The 50 repetitions of [PlanningSnapshotOffThreadPrahaProof]: more thread interleavings of the same proof. */
-@Tag("heavy-test")
-class PlanningSnapshotOffThreadPrahaHeavyTest : PlanningSnapshotOffThreadPrahaProof() {
-	@RepeatedTest(50)
-	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTick() =
-		proveOffThreadReadsEqualTheReferenceOfTheirTick()
 }

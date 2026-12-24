@@ -203,8 +203,8 @@ class ProcessFailureLoopRunEndTest : CommonKoinTestBase() {
 	private companion object {
 		const val LONG_END_TIME = 1_000_000L
 
-		/** Trains are on the station then (the run is deterministic): the fault hits while they hold blocks. */
-		const val SHUNTING_FAIL_AT = 600.0
+		/** A train holds its route then (the run is deterministic, and the test asserts it): the fault hits while it does. */
+		const val SHUNTING_FAIL_AT = 60.0
 		const val MULTI_END_TIME = 400L
 		const val MULTI_FAIL_AT = 5.0
 		const val TRAIN_LENGTH = 20.0

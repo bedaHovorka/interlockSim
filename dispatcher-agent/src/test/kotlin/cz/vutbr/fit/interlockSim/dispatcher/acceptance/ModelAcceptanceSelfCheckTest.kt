@@ -41,6 +41,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -111,7 +112,9 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		val grids: List<SweepGrid>,
 		val spy: ReleaseSpy,
 		val trackedContexts: Int
-	)
+	) {
+		fun profileFile(path: String): File = out.resolve(PROFILE).resolve(path)
+	}
 
 	/**
 	 * The whole run [name], made by the first case that asks for it and read by the others: a whole run takes tens
@@ -203,16 +206,14 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.orEmpty()
 		).contains("kept")
 		val md =
-			shared.out
-				.resolve(PROFILE)
-				.resolve(ModelAcceptanceHarness.RESULT_MD)
+			shared
+				.profileFile(ModelAcceptanceHarness.RESULT_MD)
 				.readText()
 		assertThat(md).contains("ollama ps")
 		assertThat(md).contains("nvidia-smi")
 		assertThat(
-			shared.out
-				.resolve(PROFILE)
-				.resolve(ModelAcceptanceHarness.RESULT_JSON)
+			shared
+				.profileFile(ModelAcceptanceHarness.RESULT_JSON)
 				.exists()
 		).isTrue()
 	}
@@ -578,9 +579,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 			assertThat(line.firstRequestFiles.size, name = "${line.cell} files ${line.firstRequestFiles}").isEqualTo(4)
 			line.firstRequestFiles.forEach {
 				assertThat(
-					shared.out
-						.resolve(PROFILE)
-						.resolve(it)
+					shared
+						.profileFile(it)
 						.readText(),
 					name = it
 				).contains("\"messages\"")
@@ -592,9 +592,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.firstRequestFiles
 				.first()
 		assertThat(
-			shared.out
-				.resolve(PROFILE)
-				.resolve(jsonPlan)
+			shared
+				.profileFile(jsonPlan)
 				.readText()
 		).contains("\"format\"")
 	}
@@ -829,6 +828,11 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		lateinit var sharedOut: File
 
 		val sharedRuns = mutableMapOf<String, SharedRun>()
+
+		/** A [ReleaseSpy] holds its last context: do not keep it for the life of the test JVM. */
+		@AfterAll
+		@JvmStatic
+		fun dropSharedRuns() = sharedRuns.clear()
 
 		const val PROFILE = "thinkingcap-qwen-dispatcher"
 		const val QWEN = "qwen25-7b-instruct"

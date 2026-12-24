@@ -22,7 +22,7 @@ import kotlin.test.assertFailsWith
 class AspectTest {
 	private val json = LangSerialization.json
 
-	// SingletonAspects
+	// ── Singleton aspects ──
 
 	@Test
 	fun stujRoundTrip() {
@@ -102,7 +102,7 @@ class AspectTest {
 		assertThat(encoded).isEqualTo("""{"type":"posun_zakazan"}""")
 	}
 
-	// ParameterisedAspects
+	// ── Parameterised aspects ──
 
 	@Test
 	fun rychlostRoundTrip() {

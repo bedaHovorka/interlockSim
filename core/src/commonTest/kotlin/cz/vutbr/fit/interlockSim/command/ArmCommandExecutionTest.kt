@@ -40,8 +40,7 @@ import kotlin.test.Test
  */
 class ArmCommandExecutionTest : CommonKoinTestBase() {
 	private fun wiredLoop(): Pair<DefaultSimulationContext, ShuntingLoop> {
-		val context = loadVyhybnaContext()
-		context.getInOuts()
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true)
 		val loop = ShuntingLoop(context, endTime = 0L)
 		context.setMainProcess(loop)
 		return context to loop

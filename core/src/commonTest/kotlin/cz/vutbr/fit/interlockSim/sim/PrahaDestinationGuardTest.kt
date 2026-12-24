@@ -142,7 +142,7 @@ class PrahaDestinationGuardTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun `S3 is refused toward a free platform to the own exit case 1`() {
+	fun `case 1 - S3 is refused toward a free platform to the own exit`() {
 		parse()
 		block("Blocker S6", "S_4_8", "S12")
 		val input = train8Input()
@@ -158,7 +158,7 @@ class PrahaDestinationGuardTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun `with every platform toward the own exit busy S3 is admitted case 2`() {
+	fun `case 2 - with every platform toward the own exit busy S3 is admitted`() {
 		parse()
 		block("Blocker S7", "S_4_8", "S13")
 		block("Blocker S6", "S_60_8", "S6")

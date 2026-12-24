@@ -27,73 +27,61 @@ import kotlin.test.Test
  * @since Issue #556 (SP2b.1 — Goal 10); rationale changed to List in Issue #560 (SP2b.5)
  */
 class DispatchDecisionSp2b1Test {
-	// ── The low-level hold (was HoldTrain; Issue #1483) ───────────────────────
-
 	// Issue #1483 (ADR part 2 §2.5): the hold decision `HoldTrain` is retired; its construction and validation
 	// cases now pin the low-level hold `Hold(train, AtSimTime(t_D + d))` that replaces it. The decision's
 	// rationale has no low-level twin: a low-level command carries its author instead.
 
-	/** Hold is constructed with the train and an AtSimTime release */
 	@Test
-	fun holdTrain_basicConstruction() {
+	fun hold_storesTrainAndAtSimTimeRelease() {
 		val hold = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 		assertThat(hold.train).isEqualTo("Train-1")
 		assertThat(hold.release).isEqualTo(HoldRelease.AtSimTime(30.0))
 	}
 
-	/** Hold without an author is unattributed */
 	@Test
-	fun holdTrain_defaultRationaleIsEmpty() {
+	fun hold_withoutAuthor_isUnattributed() {
 		val hold = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), null, 0L)
 		assertThat(hold.author).isNull()
 	}
 
-	/** Hold with an author stores the author */
 	@Test
-	fun holdTrain_withRationale_rationaleStored() {
+	fun hold_withAuthor_storesTheAuthor() {
 		val hold = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(45.0), ActionAuthor.RULE_BASED, 0L)
 		assertThat(hold.author).isEqualTo(ActionAuthor.RULE_BASED)
 	}
 
-	/** Hold validation: blank train throws IllegalArgumentException */
 	@Test
-	fun holdTrain_blankTrainId_throws() {
+	fun hold_blankTrain_throws() {
 		assertFailure {
 			LowLevelCommand.Hold("", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 		}.isInstanceOf<IllegalArgumentException>()
 	}
 
-	/** Hold validation: whitespace-only train throws IllegalArgumentException */
 	@Test
-	fun holdTrain_whitespaceTrainId_throws() {
+	fun hold_whitespaceTrain_throws() {
 		assertFailure {
 			LowLevelCommand.Hold("   ", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 		}.isInstanceOf<IllegalArgumentException>()
 	}
 
-	/** AtSimTime validation: a time that is not a number throws IllegalArgumentException */
 	@Test
-	fun holdTrain_zeroDuration_throws() {
+	fun atSimTime_notANumber_throws() {
 		assertFailure {
 			HoldRelease.AtSimTime(Double.NaN)
 		}.isInstanceOf<IllegalArgumentException>()
 	}
 
-	/** AtSimTime validation: a negative time throws IllegalArgumentException */
 	@Test
-	fun holdTrain_negativeDuration_throws() {
+	fun atSimTime_negative_throws() {
 		assertFailure {
 			HoldRelease.AtSimTime(-1.0)
 		}.isInstanceOf<IllegalArgumentException>()
 	}
 
-	/** Hold equality: two instances with same properties are equal */
 	@Test
-	fun holdTrain_dataClassEquality() {
+	fun hold_samePropertiesAreEqual() {
 		val a = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 		val b = LowLevelCommand.Hold("Train-1", HoldRelease.AtSimTime(30.0), ActionAuthor.LLM, 0L)
 		assertThat(a).isEqualTo(b)
 	}
-
-	// ── rationale property on existing subtypes ────────────────────────────────
 }

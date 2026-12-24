@@ -20,8 +20,6 @@ class VocabTypesTest {
 	// SwitchPosition
 	// -------------------------------------------------------------------------
 
-	// SwitchPositionTests
-
 	@Test
 	fun plusRoundTrip() {
 		val encoded = json.encodeToString(SwitchPosition.PLUS)
@@ -47,8 +45,6 @@ class VocabTypesTest {
 	// -------------------------------------------------------------------------
 	// Identifier value classes
 	// -------------------------------------------------------------------------
-
-	// IdentifierTests
 
 	@Test
 	fun signalIdPreservesName() {
@@ -90,8 +86,6 @@ class VocabTypesTest {
 	// SwitchSetting
 	// -------------------------------------------------------------------------
 
-	// SwitchSettingTests
-
 	@Test
 	fun switchSettingRoundTrip() {
 		val setting = SwitchSetting(SwitchId("V7"), SwitchPosition.MINUS)
@@ -103,10 +97,8 @@ class VocabTypesTest {
 	// TrainRoute
 	// -------------------------------------------------------------------------
 
-	// TrainRouteTests
-
 	@Test
-	fun roundTripMinimal() {
+	fun trainRouteRoundTripMinimal() {
 		val route =
 			TrainRoute(
 				from = SignalId("L1"),
@@ -119,7 +111,7 @@ class VocabTypesTest {
 	}
 
 	@Test
-	fun roundTripWithFlankAndTrack() {
+	fun trainRouteRoundTripWithFlankAndTrack() {
 		val route =
 			TrainRoute(
 				from = SignalId("L1"),
@@ -134,7 +126,7 @@ class VocabTypesTest {
 	}
 
 	@Test
-	fun roundTripWithEmptyRunning() {
+	fun trainRouteRoundTripWithEmptyRunning() {
 		// A straight route with no turnouts — running may be empty.
 		val route =
 			TrainRoute(
@@ -152,8 +144,6 @@ class VocabTypesTest {
 	// MovementAuthority
 	// -------------------------------------------------------------------------
 
-	// MovementAuthorityTests
-
 	@Test
 	fun movementAuthorityRoundTrip() {
 		val ma =
@@ -167,14 +157,14 @@ class VocabTypesTest {
 	}
 
 	@Test
-	fun acceptsZeroSpeed() {
+	fun movementAuthorityAcceptsZeroSpeed() {
 		// 0 means "stop at end of authority" — permitted (non-negative).
 		val ma = MovementAuthority(SignalId("L3"), 0, BlockId("U5"))
 		assertThat(ma.speedLimitKmh).isEqualTo(0)
 	}
 
 	@Test
-	fun rejectsNegativeSpeed() {
+	fun movementAuthorityRejectsNegativeSpeed() {
 		assertFailsWith<IllegalArgumentException> {
 			MovementAuthority(SignalId("L3"), -1, BlockId("U5"))
 		}

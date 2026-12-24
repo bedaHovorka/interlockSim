@@ -40,7 +40,7 @@ class GeometricFailuresTest {
 	}
 
 	@Test
-	fun `the first failure is classified with the reason as its detail also across a fold`() {
+	fun `the first failure is classified with the reason as its detail and also across a fold`() {
 		val start = recordGeometricFailureOnce(GeometricFailures(), failure("start faces away"))
 		val end = recordGeometricFailureOnce(GeometricFailures(), failure("end faces away"))
 

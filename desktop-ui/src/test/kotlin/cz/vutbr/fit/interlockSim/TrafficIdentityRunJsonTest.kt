@@ -12,12 +12,13 @@ package cz.vutbr.fit.interlockSim
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.PACED_LLM_HORIZON
 import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
+import cz.vutbr.fit.interlockSim.testutil.runExampleAndReadJson
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
@@ -49,35 +50,12 @@ import java.util.concurrent.TimeUnit
 class TrafficIdentityRunJsonTest : KoinTestBase() {
 	private companion object {
 		const val HORIZON = "30"
-
-		/** The LLM arms are paced to a multiple of real time, so their horizon is wall time: keep it short (Issue #1821). */
-		const val LLM_HORIZON = "10"
 	}
 
 	override fun getTestModule(): Module = module { includes(testModuleFull) }
 
 	/** R51: the closed Ollama port wins over whatever the included modules bind (as in [PrahaPeakArmsRunTest]). */
 	override fun getOverrideModule(): Module = closedOllamaEndpointModule
-
-	private fun runAndRead(
-		runsRoot: Path,
-		example: String,
-		horizon: String = HORIZON,
-		build: () -> DefaultSimulationContext
-	): DispatcherRunSnapshot {
-		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
-		try {
-			get<Main>().runExampleContext(build(), horizon.toDouble(), example)
-		} finally {
-			if (previous == null) {
-				System.clearProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-			} else {
-				System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, previous)
-			}
-		}
-		return DefaultRunSnapshotStore(runsRoot).readAll(runsRoot).single()
-	}
 
 	private fun registered(
 		runsRoot: Path,
@@ -87,7 +65,7 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 	): DispatcherRunSnapshot {
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
 		val args = listOfNotNull("example", example, horizon, seed?.toString()).toTypedArray()
-		return runAndRead(runsRoot, example, horizon) { factory(get(), args) as DefaultSimulationContext }
+		return runExampleAndReadJson(runsRoot, example, horizon) { factory(get(), args) as DefaultSimulationContext }
 	}
 
 	private fun assertIdentity(
@@ -116,7 +94,7 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 	fun `the peak LLM example carries its seed apart from the LLM sampling seed`(
 		@TempDir runsRoot: Path
 	) {
-		val snapshot = registered(runsRoot, ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI, seed = 1L, horizon = LLM_HORIZON)
+		val snapshot = registered(runsRoot, ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI, seed = 1L, horizon = PACED_LLM_HORIZON)
 
 		assertIdentity(snapshot, 1L, "PEAK", "NORMAL")
 		val header = checkNotNull(snapshot.commandStream) { "the LLM example records its command stream" }.header
@@ -156,7 +134,7 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 	) {
 		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK
 		val snapshot =
-			runAndRead(runsRoot, example) {
+			runExampleAndReadJson(runsRoot, example, HORIZON) {
 				get<ExampleRegistry>().ruleBasedAgentShuntingLoopExample(
 					get(),
 					arrayOf("example", example, HORIZON),
@@ -184,7 +162,7 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 		val example = ExampleNames.CERVENY_UJEZD_SYNC
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example])
 		val snapshot =
-			runAndRead(runsRoot, example) {
+			runExampleAndReadJson(runsRoot, example, HORIZON) {
 				(factory(get(), arrayOf("example", example, HORIZON)) as DefaultSimulationContext).also {
 					it.scope.declare<cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore>(
 						DefaultRunSnapshotStore(runsRoot)
@@ -207,7 +185,7 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 		@TempDir runsRoot: Path
 	) {
 		val example = ExampleNames.CERVENY_UJEZD_AI
-		val snapshot = registered(runsRoot, example, horizon = LLM_HORIZON)
+		val snapshot = registered(runsRoot, example, horizon = PACED_LLM_HORIZON)
 		assertIdentity(snapshot, 0L, null, null)
 		val stream = checkNotNull(snapshot.commandStream) { "the LLM arm records its stream" }
 		val recording = stream.toRecording()

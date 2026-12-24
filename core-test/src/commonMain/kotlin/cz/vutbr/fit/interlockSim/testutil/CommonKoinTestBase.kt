@@ -50,8 +50,8 @@ abstract class CommonKoinTestBase : KoinComponent {
 	protected fun <T : Context<*, *>> T.tracked(): T = tracker.track(this)
 
 	/**
-	 * Loads `vyhybna.xml` into a fresh [DefaultSimulationContext]: the multiplatform twin of
-	 * `KoinTestBase.loadVyhybnaContext`. The caller owns the returned context: close it directly,
+	 * Loads `vyhybna.xml` into a fresh [DefaultSimulationContext] through the common XML reader
+	 * (the JVM `KoinTestBase.loadVyhybnaContext` goes through the injected JVM factories). The caller owns the returned context: close it directly,
 	 * via `use { … }`, or register it with [tracked].
 	 *
 	 * @param warmUpDynamicWrappers when `true`, initialises the dynamic wrapper map before returning

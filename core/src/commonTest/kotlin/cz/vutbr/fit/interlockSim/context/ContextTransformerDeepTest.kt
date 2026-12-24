@@ -39,11 +39,8 @@ import kotlin.test.Test
  * - Switch position compatibility validated
  * - Multiple semaphores in series preserved
  * - Nested track blocks handled correctly
- *
- * Total tests: 15+
  */
 class ContextTransformerDeepTest : CommonKoinTestBase() {
-	private val transformer = ContextTransformer
 	private val processFactory: SimulationProcessFactory by inject()
 
 	// Complex Network Topology
@@ -79,7 +76,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		val graphSizeBefore = editingContext.getGraph().size()
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Topology preserved
 		assertThat(simulationContext.getGraph().size()).isEqualTo(graphSizeBefore)
@@ -113,7 +110,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.putCell(Point(20, 10), outExit2)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - All InOuts with correct configuration
 		val inOuts = simulationContext.getInOuts()
@@ -157,7 +154,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		val graphSizeAfterJoin = editingContext.getGraph().size()
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Network transformed preserving structure
 		assertThat(simulationContext.getGraph().size()).isEqualTo(graphSizeAfterJoin)
@@ -181,7 +178,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.joinCells(Point(5, 5), Point(10, 5), trackBlock)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Switch preserved with correct state
 		val switchCell = simulationContext.getRailWayNetGrid().getCellAt(10, 5)
@@ -208,7 +205,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.putCell(Point(15, 5), outB)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - All semaphores preserved
 		assertThat(simulationContext.getRailWayNetGrid().getCellAt(5, 5))
@@ -235,7 +232,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.joinCells(Point(1, 1), Point(40, 40), trackBlock)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Track block preserved
 		assertThat(simulationContext.getGraph().size()).isGreaterThan(0)
@@ -262,7 +259,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		val trackBlocksBefore = graphBefore.values().toList()
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Track block properties preserved
 		val graphAfter = simulationContext.getGraph()
@@ -291,7 +288,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 
 		// Act
 		val simulationContext =
-			transformer.createSimulationContext(
+			ContextTransformer.createSimulationContext(
 				editingContext,
 				processFactory
 			) as DefaultSimulationContext
@@ -319,7 +316,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 
 		// Act
 		val simulationContext =
-			transformer.createSimulationContext(
+			ContextTransformer.createSimulationContext(
 				editingContext,
 				processFactory
 			) as DefaultSimulationContext
@@ -345,7 +342,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 
 		// Act
 		val simulationContext =
-			transformer.createSimulationContext(
+			ContextTransformer.createSimulationContext(
 				editingContext,
 				processFactory
 			) as DefaultSimulationContext
@@ -375,7 +372,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.putCell(Point(5, 5), inA)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Cast to access configuration properties
 		val simContextBase = simulationContext as BaseContext<*>
@@ -393,7 +390,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.putCell(Point(5, 5), inA)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Cast to access configuration properties
 		val simContextBase = simulationContext as BaseContext<*>
@@ -411,7 +408,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.putCell(Point(5, 5), inA)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert - Cast to access configuration properties
 		val simContextBase = simulationContext as BaseContext<*>
@@ -428,7 +425,7 @@ class ContextTransformerDeepTest : CommonKoinTestBase() {
 		editingContext.putCell(Point(5, 5), inA)
 
 		// Act
-		val simulationContext = transformer.createSimulationContext(editingContext, processFactory)
+		val simulationContext = ContextTransformer.createSimulationContext(editingContext, processFactory)
 
 		// Assert
 		assertThat(simulationContext.getRailWayNetGrid().cols).isEqualTo(35)

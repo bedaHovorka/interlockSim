@@ -15,7 +15,7 @@ import kotlin.test.Test
  * shunting aspects (which have no [Signal] equivalent) map to `null`.
  */
 class AspectMappingTest {
-	// SignalToAspect
+	// ── Signal to Aspect ──
 
 	@Test
 	fun stopMapsToStuj() {
@@ -45,7 +45,7 @@ class AspectMappingTest {
 		}
 	}
 
-	// AspectToSignal
+	// ── Aspect to Signal ──
 
 	@Test
 	fun stujMapsToStop() {
@@ -80,7 +80,7 @@ class AspectMappingTest {
 		assertThat(Aspect.PosunZakazan.toSignal()).isNull()
 	}
 
-	// RoundTrip
+	// ── Round trip ──
 
 	@Test
 	fun signalToAspectAndBackForModelledValues() {

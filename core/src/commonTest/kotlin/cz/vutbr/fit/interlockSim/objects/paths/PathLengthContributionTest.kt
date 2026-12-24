@@ -116,8 +116,6 @@ class PathLengthContributionTest : CommonKoinTestBase() {
 	// PathSeparator Length Contribution Tests
 	// ============================================
 
-	// PathSeparator Length Contribution
-
 	@Test
 	fun `InOut contributes zero length`() {
 		// Arrange: InOut separator
@@ -164,8 +162,6 @@ class PathLengthContributionTest : CommonKoinTestBase() {
 	// Track Length Contribution Tests
 	// ============================================
 
-	// Track Length Contribution
-
 	@Test
 	fun `Track contributes actual length`() {
 		// Arrange: Two InOut points and a track connecting them
@@ -211,8 +207,6 @@ class PathLengthContributionTest : CommonKoinTestBase() {
 	// ============================================
 	// Path Total Length Calculation Tests
 	// ============================================
-
-	// Path Total Length Calculation
 
 	@Test
 	fun `Path with single track calculates correct total length`() {

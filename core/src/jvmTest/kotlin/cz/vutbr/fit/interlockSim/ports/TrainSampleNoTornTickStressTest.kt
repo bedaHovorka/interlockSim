@@ -18,6 +18,9 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
+import cz.vutbr.fit.interlockSim.testutil.DispatchLoopReaderThread
+import cz.vutbr.fit.interlockSim.testutil.DispatchLoopReaderThread.Companion.HANDSHAKE_EVERY
+import cz.vutbr.fit.interlockSim.testutil.DispatchLoopReaderThread.Companion.HANDSHAKE_TIMEOUT_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.PlanningSnapshotLiveComparator
@@ -26,13 +29,10 @@ import cz.vutbr.fit.interlockSim.testutil.runSampled
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.koin.core.component.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.locks.LockSupport
 
 /**
  * Issue #1472 (Goal 9B SP4.6, #1467 spec "Named tests"): a reader on another thread reads the train
@@ -62,7 +62,8 @@ import java.util.concurrent.locks.LockSupport
  * Mismatches are collected and asserted after the run: a throw inside the listener would end the run
  * (`MainProcessFailureRunEndTest`).
  */
-abstract class TrainSampleNoTornTickProof : KoinTestBase() {
+@Tag("integration-test")
+class TrainSampleNoTornTickStressTest : KoinTestBase() {
 	private class Recorded(
 		val reference: List<TrainPositionReading>,
 		val copy: List<TrainPositionReading>
@@ -75,60 +76,36 @@ abstract class TrainSampleNoTornTickProof : KoinTestBase() {
 
 	/** Everything the reader thread touches; [reads] is safe to read only after [stopAndJoin]. */
 	private class ReaderProbe(
-		private val loop: ShuntingLoop
-	) {
-		private val lastTickSeen = AtomicLong(-1L)
-		private val done = AtomicBoolean(false)
-		private val failureRef = AtomicReference<Throwable?>(null)
+		loop: ShuntingLoop
+	) : DispatchLoopReaderThread(loop, "train-sample-reader") {
 		private val collected = ArrayList<Read>()
-		private val thread = Thread(::pump, "train-sample-reader").apply { isDaemon = true }
+		private var lastTick = -1L
+		private var lastSample: List<TrainPositionReading>? = null
 
 		val reads: List<Read> get() = collected
-		val failure: Throwable? get() = failureRef.get()
-		val isAlive: Boolean get() = thread.isAlive
 
-		fun start() = thread.start()
-
-		fun stopAndJoin() {
-			done.set(true)
-			thread.join(TimeUnit.SECONDS.toMillis(READER_JOIN_TIMEOUT_SECONDS))
-		}
-
-		/**
-		 * Waits on the simulation thread until the reader has seen [tick], at most
-		 * [HANDSHAKE_TIMEOUT_SECONDS]; returns quietly on time-out or when the reader is dead
-		 * (coverage is asserted by count, a dead reader by the failure assertion).
-		 */
-		fun awaitTick(tick: Long) {
-			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANDSHAKE_TIMEOUT_SECONDS)
-			while (lastTickSeen.get() < tick && System.nanoTime() < deadline && thread.isAlive && failureRef.get() == null) {
-				LockSupport.parkNanos(HANDSHAKE_POLL_NANOS)
-			}
-		}
-
-		private fun pump() {
-			try {
-				var lastTick = -1L
-				var lastSample: List<TrainPositionReading>? = null
-				while (!done.get()) {
-					val snapshot = loop.latestDispatchLoopSnapshot()
-					val sample = snapshot.snapshot.trainPositions
-					if (snapshot.tick != lastTick || sample !== lastSample) {
-						collected += Read(snapshot.tick, sample)
-						lastTick = snapshot.tick
-						lastSample = sample
-					}
-					lastTickSeen.set(snapshot.tick)
-					Thread.onSpinWait()
-				}
-			} catch (t: Throwable) {
-				failureRef.set(t)
+		override fun onRead(published: DispatchLoopSnapshot) {
+			val sample = published.snapshot.trainPositions
+			if (published.tick != lastTick || sample !== lastSample) {
+				collected += Read(published.tick, sample)
+				lastTick = published.tick
+				lastSample = sample
 			}
 		}
 	}
 
+	@Test
+	fun offThreadReadsOfThePrahaTrainSampleAreAlwaysTheSampleOfTheirTick() = proveOffThreadReadsAreTheSampleOfTheirTick()
+
+	/** More thread interleavings of the same proof, for `:core:heavyTest` (Issue #1821). */
+	@Tag("heavy-test")
+	@RepeatedTest(5)
+	@Timeout(value = 120, unit = TimeUnit.SECONDS)
+	fun offThreadReadsOfThePrahaTrainSampleAreAlwaysTheSampleOfTheirTickRepeated() =
+		proveOffThreadReadsAreTheSampleOfTheirTick()
+
 	/** One whole proof run: it asserts its own coverage, so a single run is a complete proof. */
-	protected fun proveOffThreadReadsAreTheSampleOfTheirTick() {
+	private fun proveOffThreadReadsAreTheSampleOfTheirTick() {
 		val (ctx, loop) = newPrahaLoop()
 		val recorded = ConcurrentHashMap<Long, Recorded>()
 		val comparator = PlanningSnapshotLiveComparator(ctx, loop)
@@ -226,24 +203,6 @@ abstract class TrainSampleNoTornTickProof : KoinTestBase() {
 		const val END_TIME: Long = 600L
 		const val SEED: Long = 1472L
 		const val TRAINS = 6
-		const val HANDSHAKE_EVERY = 5L
-		const val HANDSHAKE_TIMEOUT_SECONDS = 10L
-		const val HANDSHAKE_POLL_NANOS = 100_000L
-		const val READER_JOIN_TIMEOUT_SECONDS = 30L
 		const val MIN_TICKS_READ_WITH_TRAINS = 10
 	}
-}
-
-/** One run of [TrainSampleNoTornTickProof] in the CI gate. */
-@Tag("integration-test")
-class TrainSampleNoTornTickStressTest : TrainSampleNoTornTickProof() {
-	@Test
-	fun offThreadReadsOfThePrahaTrainSampleAreAlwaysTheSampleOfTheirTick() = proveOffThreadReadsAreTheSampleOfTheirTick()
-}
-
-/** The 5 repetitions of [TrainSampleNoTornTickProof]: more thread interleavings of the same proof. */
-@Tag("heavy-test")
-class TrainSampleNoTornTickHeavyTest : TrainSampleNoTornTickProof() {
-	@RepeatedTest(5)
-	fun offThreadReadsOfThePrahaTrainSampleAreAlwaysTheSampleOfTheirTick() = proveOffThreadReadsAreTheSampleOfTheirTick()
 }

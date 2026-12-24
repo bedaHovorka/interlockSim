@@ -22,13 +22,11 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandSourceKind
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CommandStreamRecord
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
@@ -38,8 +36,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.PACED_LLM_HORIZON
 import cz.vutbr.fit.interlockSim.testutil.TEST_MODELFILE_SHA256
 import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
+import cz.vutbr.fit.interlockSim.testutil.runExampleAndReadJson
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
@@ -87,9 +87,6 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 	private companion object {
 		/** Long enough for at least two trains through entry, a station track and exit on both seeds. */
 		const val SCRIPTED_HORIZON = "1200"
-
-		/** A short horizon for the model-identity case: only the identity is asserted. */
-		const val MODEL_HORIZON = "10"
 
 		/** The 50 repetitions of the traffic-seed-0 proof of #1713 (the issue's 50/50 acceptance count). */
 		const val SEED_0_REPEATS = 50
@@ -178,27 +175,6 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		}
 	}
 
-	/** Runs [build] as `example` mode does, with [runsRoot] as the runs root; returns the one run JSON written. */
-	private fun runAndRead(
-		runsRoot: Path,
-		example: String,
-		horizon: String,
-		build: () -> DefaultSimulationContext
-	): DispatcherRunSnapshot {
-		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
-		try {
-			get<Main>().runExampleContext(build(), horizon.toDouble(), example)
-		} finally {
-			if (previous == null) {
-				System.clearProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-			} else {
-				System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, previous)
-			}
-		}
-		return DefaultRunSnapshotStore(runsRoot).readAll(runsRoot).single()
-	}
-
 	@ParameterizedTest(name = "traffic seed {0}")
 	@ValueSource(longs = [0L, 1L])
 	@Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -229,7 +205,7 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		val args = arrayOf("example", example, SCRIPTED_HORIZON, seed.toString())
 		var script: RecordCheckScript? = null
 		val snapshot =
-			runAndRead(runsRoot, example, SCRIPTED_HORIZON) {
+			runExampleAndReadJson(runsRoot, example, SCRIPTED_HORIZON) {
 				get<ExampleRegistry>().llmShuntingLoopExample(
 					get(),
 					args,
@@ -261,8 +237,8 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
 		val snapshot =
-			runAndRead(runsRoot, example, MODEL_HORIZON) {
-				factory(get(), arrayOf("example", example, MODEL_HORIZON, "1")) as DefaultSimulationContext
+			runExampleAndReadJson(runsRoot, example, PACED_LLM_HORIZON) {
+				factory(get(), arrayOf("example", example, PACED_LLM_HORIZON, "1")) as DefaultSimulationContext
 			}
 
 		val profile = checkNotNull(snapshot.modelProfile) { "modelProfile recorded" }

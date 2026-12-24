@@ -13,6 +13,8 @@ import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.RepetitionInfo
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 
 /**
  * The 50 repetitions of [ScriptedRecordReplayByteEqualTest] (test (a) of Issue #1482), which runs the same check a
@@ -29,6 +31,7 @@ class ScriptedRecordReplayByteEqualHeavyTest : CommonKoinTestBase() {
 		)
 
 	@RepeatedTest(50)
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `a scripted shuntingLoop run replays byte-equal every time`(repetition: RepetitionInfo) =
 		runs.assertScriptedRunReplaysByteEqual("repetition ${repetition.currentRepetition}")
 }

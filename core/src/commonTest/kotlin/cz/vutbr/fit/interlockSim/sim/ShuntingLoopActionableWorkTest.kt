@@ -57,7 +57,7 @@ class ShuntingLoopActionableWorkTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun `a train standing at a STOP signal with no route ahead is actionable work a running or dwelling one is not`() {
+	fun `a train standing at a STOP signal with no route ahead is actionable work but a running or dwelling one is not`() {
 		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
 		val loop = singleTrackLoop(context)
 		val reservations = context.getRoutingServices().getPathReservationService()

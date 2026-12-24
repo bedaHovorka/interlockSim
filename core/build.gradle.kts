@@ -103,6 +103,9 @@ kotlin {
             useJUnitPlatform {
                 excludeTags("integration-test", "heavy-test")
             }
+            // commonTest has no @Timeout, so a hung run there would block the whole task without a name.
+            // An explicit @Timeout still wins (Issue #1821).
+            systemProperty("junit.jupiter.execution.timeout.testable.method.default", "120 s")
             maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
             testLogging {
                 events("passed", "skipped", "failed")
@@ -384,7 +387,7 @@ val heavyTest by tasks.registering(Test::class) {
 
     // Whole-task ceiling: a healthy run takes ~15 min; a wedged run (deadlocked
     // rep, hung Gradle test worker) must self-terminate instead of blocking forever.
-    // Per-repetition deadlock detection is the @Timeout(30 s) on the test method itself.
+    // Per-repetition deadlock detection is the @Timeout on the test method itself.
     timeout.set(Duration.ofMinutes(30))
 
     useJUnitPlatform {
