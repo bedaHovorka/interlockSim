@@ -376,10 +376,11 @@ L1-L3 on the committed corpora (`cervenyUjezdAI` of #1630, the Praha low-traffic
 `v2-trial-corpus-praha.tsv` and the vyhybna corpus `v2-trial-corpus-vyhybna.tsv`, written with
 `INTERLOCKSIM_V2_CORPUS_NETWORK=SHUNTING_LOOP_AI`), one lock-stepped run per cell for items 6-7,
 and an `aiSweep` campaign grid per cell for item 8, then writes `build/acceptance/<profile>/`
-`result.json` and `result.md` (each cell folder also keeps the first `/api/chat` request body of
-each item, `first-request-<item>.json`, which the transport line names). Pass rules: `AcceptanceRules`; R50 reruns only infrastructure
-failures and voids a set after 2 reruns (a wired run that `aiSweep` records as `CRASH`, no model
-output, is moved aside and run again). Re-invoking the task resumes by trial id; a changed run file,
+`result.json` and `result.md` (each cell folder also keeps two `/api/chat` request bodies of each
+item, the first one, `first-request-<item>.json`, and the first one after a model reply,
+`later-request-<item>.json`; the transport line names both). Pass rules: `AcceptanceRules`; R50
+reruns only infrastructure failures and voids a set after 2 reruns (a wired run that `aiSweep`
+records as `CRASH`, no model output, is moved aside and run again). Re-invoking the task resumes by trial id; a changed run file,
 commit (`-dirty` on an unclean tree), jar, profile or measured model (`identity.json`) is refused
 (`-PacceptanceOut=<folder>` starts a new run elsewhere). **Two models:** list
 both profile ids in `profiles` (each gets its base cells and its own result file), or run the task

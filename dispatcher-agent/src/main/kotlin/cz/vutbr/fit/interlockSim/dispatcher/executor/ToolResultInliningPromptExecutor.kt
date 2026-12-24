@@ -50,11 +50,13 @@ import ai.koog.prompt.message.MessagePart
  * assistant turn's reasoning when `preserve_thinking` is undefined or `true`; only with `preserve_thinking=false`
  * does it keep the reasoning just after the last user query, where a user turn counts as a query unless its whole
  * content is one `<tool_response>…</tool_response>`. The request never sets `preserve_thinking`, so under the
- * template's default the earlier reasoning of a cycle stays in both tool modes. With `preserve_thinking=false` both
- * modes as built drop it: the inlined result is a user query itself, and the native mode still sends Koog's empty
- * user turn before its `role="tool"` message. The template reads the reasoning from `reasoning_content`, while Koog
- * sends it as `thinking`; whether Ollama maps one to the other is not visible without a model run (the Order 10
- * grid, #1631, measures the behaviour).
+ * template's default the earlier reasoning of a cycle would stay in both tool modes. It does not reach the template:
+ * Koog 1.1.1 (`toOllamaChatMessages`) replaces the text of every reasoning part by a line break, so `thinking` of an
+ * earlier assistant message holds no text and the model never gets its earlier reasoning back, in either mode (known
+ * limit, Goal 9C). With `preserve_thinking=false` both modes as built drop it: the inlined result is a user query
+ * itself, and the native mode still sends Koog's empty user turn before its `role="tool"` message. The template reads
+ * the reasoning from `reasoning_content`, while Koog sends it as `thinking`; whether Ollama maps one to the other is
+ * not visible without a model run (the Order 10 grid, #1631, measures the behaviour).
  *
  * Applied to every provider rather than Ollama alone: the rewrite is a lossless upgrade for any
  * transport, and gating it on provider would make the prompt the model sees depend on which client

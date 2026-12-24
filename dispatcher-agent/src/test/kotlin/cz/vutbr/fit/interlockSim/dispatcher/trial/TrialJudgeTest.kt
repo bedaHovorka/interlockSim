@@ -17,6 +17,8 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.dispatcher.agents.NextHopOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.agents.V2SystemPrompt
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
@@ -102,6 +104,31 @@ class TrialJudgeTest {
 	@Test
 	fun `approve_train at a full station is illegal`() {
 		assertNotApprovable("- Train #1 (queued) -> station full; it waits and needs no call this cycle.")
+	}
+
+	@Test
+	fun `a cycle message asks for an action with an approval row or a NEXT SECTION, in real and canonical names`() {
+		listOf("Train #1", "Train #@1").forEach { train ->
+			assertThat(
+				TrialJudge.asksForAction("- $train (queued) -> needs approve_train only — its first route is offered later."),
+				name = "$train queued"
+			).isTrue()
+			val next = V2SystemPrompt.nextHopClause(NextHopOutcome.Hop("S1", "w33"), via = null)
+			assertThat(
+				TrialJudge.asksForAction("- $train (active) -> exit via \"A\"; $next"),
+				name = "$train NEXT SECTION"
+			).isTrue()
+		}
+	}
+
+	@Test
+	fun `a cycle message whose trains need no call asks for no action`() {
+		val message =
+			"- Train #@1 (active) -> route already set — needs nothing this cycle.\n" +
+				"- Train #@2 (active) -> just approved, it enters now; it needs no call this cycle.\n" +
+				"- Train #@3 (queued) -> station full; it waits and needs no call this cycle."
+
+		assertThat(TrialJudge.asksForAction(message)).isFalse()
 	}
 
 	private fun assertNotApprovable(message: String) {

@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanDispatchAgen
 import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.JsonPlanSchema
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaReplyObserver
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import kotlinx.serialization.SerializationException
@@ -43,9 +44,13 @@ object JsonPlanReplies {
 	 * The actions of the plan in the reply body [replyBody], each its tool name and its raw argument object (the action
 	 * object without [JsonPlanSchema.ACTION_KEY]), or `null` when the production parser refuses the answer
 	 * ([JsonPlanAnswer.parse] against the V2 tools, as [JsonPlanDispatchAgent] parses it): an answer that does not act
-	 * in production is no plan here either, so no stringified argument can make it pass.
+	 * in production is no plan here either, so no stringified argument can make it pass. The production cut gate
+	 * applies too: a reply whose `done_reason` is [OllamaReplyObserver.DONE_REASON_LENGTH] acts on nothing in
+	 * [JsonPlanDispatchAgent] no matter how valid its plan is, so it is no plan here either (the trial the harness
+	 * reads from it is a finished answer that made no call).
 	 */
 	fun actionsOf(replyBody: String): List<Pair<String, JsonObject>>? {
+		if (doneReasonOf(replyBody) == OllamaReplyObserver.DONE_REASON_LENGTH) return null
 		val content = contentOf(replyBody) ?: return null
 		try {
 			JsonPlanAnswer.parse(content, V2_TOOLS)
@@ -68,6 +73,19 @@ object JsonPlanReplies {
 				.jsonObject["message"]
 				?.jsonObject
 				?.get("content")
+				?.jsonPrimitive
+				?.contentOrNull
+		}.getOrNull()
+
+	/**
+	 * The `done_reason` of the reply body [replyBody], as the production cut gate reads it ([JsonPlanDispatchAgent]), or
+	 * `null` when the body has no such string.
+	 */
+	private fun doneReasonOf(replyBody: String): String? =
+		runCatching {
+			Json
+				.parseToJsonElement(replyBody)
+				.jsonObject["done_reason"]
 				?.jsonPrimitive
 				?.contentOrNull
 		}.getOrNull()

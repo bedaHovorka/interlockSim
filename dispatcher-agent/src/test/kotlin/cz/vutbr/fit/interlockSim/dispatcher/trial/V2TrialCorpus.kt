@@ -200,7 +200,7 @@ object V2TrialCorpus {
 
 	private const val REROUTE = "reroute"
 
-	/** The cap of [Cycle.legalActions]: the L3 actions of Issue #1631 (3 actions, then a text end). */
+	/** The cap of [Cycle.legalActions]: an L3 cycle offers at least this many legal actions (Issue #1631). */
 	const val LEGAL_ACTION_CAP: Int = 3
 
 	/**
@@ -328,7 +328,9 @@ object V2TrialCorpus {
  *   passes ([CommandTranslator.preCheck]; for `approve_train` the train is queued and the message asks for its
  *   approval ([approvableIn]), for `release_hold` it is held, the legality lines of ADR part 2 §2.3 that the translator does not check; `no_op` is always legal);
  * - *corrected after denial*: the first call after a typed denial in a tool result is legal and is not the refused
- *   call with the same arguments; `no_op` counts only when the denial's class is W;
+ *   call with the same arguments; `no_op` counts only when the denial's class is W. The L2 item of Issue #1828 adds a
+ *   message condition on such a `no_op`; the judge deliberately does not know it, the L2 read decides it in the
+ *   message-ask ledger line ([cz.vutbr.fit.interlockSim.dispatcher.acceptance.TrialOutcome.denialAnswer]);
  * - the *legal-call rate per tool*: k/20 trials of that tool's target messages in which the model made at least one
  *   legal call (any tool); the *target-tool rate* beside it: k/20 trials in which it called the target tool.
  *
@@ -345,7 +347,9 @@ object TrialJudge {
 		val preCheckCode: String?,
 		val legal: Boolean,
 		/** The tool result text the model read, when it was recorded. */
-		val result: String?
+		val result: String?,
+		/** Whether Koog dropped the call without running it ([V2TrialRunner.dropsCalls], Issue #1828): never [legal]. */
+		val lost: Boolean = false
 	)
 
 	/** The required arguments of each V2 tool (the tool schemas of `ToolGroupRegistry.assembleV2Tools`). */
@@ -437,6 +441,13 @@ object TrialJudge {
 	 * the model got offers no approval of it, so the judge counts one as illegal.
 	 */
 	fun approvableIn(message: String): Set<String> = APPROVABLE_ROW.findAll(message).map { it.groupValues[1] }.toSet()
+
+	/**
+	 * Whether the cycle [message] asks for an action (Issue #1828): a train to approve ([approvableIn]) or a NEXT
+	 * SECTION to set ([CorpusScript.nextHop]). [message] may name its trains in their canonical form.
+	 */
+	fun asksForAction(message: String): Boolean =
+		approvableIn(message).isNotEmpty() || CorpusScript.nextHop(CanonicalTrainNames().real(message)) != null
 
 	private val APPROVABLE_ROW = Regex("""(?m)^- (.+?) \(queued\) -> needs approve_train only""")
 
@@ -534,8 +545,9 @@ object TrialJudge {
 			.associate { tool -> tool.name to tool.parameters.associate { it.name to it.type } }
 
 	/**
-	 * [arguments] with each train argument as the tool resolves it (Issue #1805): the canonical name for the bare
-	 * number of one known train; `approve_train` resolves among the queued trains only. An unresolved name stays.
+	 * [arguments] with each train argument as the tool resolves it (Issue #1805): the canonical name for the
+	 * number of one known train, bare or as `#N` (Issue #1828); `approve_train` resolves among the queued trains only.
+	 * An unresolved name stays.
 	 */
 	private fun withTrainNames(
 		tool: String,

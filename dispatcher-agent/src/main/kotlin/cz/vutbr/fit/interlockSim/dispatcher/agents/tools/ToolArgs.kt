@@ -155,8 +155,9 @@ internal fun refused(denial: Denial): ToolResult.Error =
 		denial = denial
 	)
 
-/** Resolves a model-supplied train id against the [known] ids, tolerating the one abbreviation
- * the LLM demonstrably produces, and returns `null` when it cannot be resolved unambiguously.
+/** Resolves a model-supplied train id against the [known] ids, tolerating the two abbreviations
+ * the LLMs demonstrably produce (`1` and `#1` for `Train #1`), and returns `null` when it cannot be
+ * resolved unambiguously.
  *
  * ## Why tolerate anything at all (Issue #847 round 2)
  *
@@ -185,25 +186,31 @@ internal fun refused(denial: Denial): ToolResult.Error =
  * prompt-compliance gamble, and every failed cycle is a dispatch opportunity lost. Resolving a
  * single unambiguous abbreviation costs nothing and cannot mis-target.
  *
+ * The second form, `#1`, is Issue #1828: ThinkingCap first wrote it in 5 of 40 probe trials, and each
+ * refusal cost a further model request.
+ *
  * So this resolves the abbreviation, conservatively:
  * - exact match always wins;
- * - otherwise, an input matches a known id only if that id ends with `"#<input>"`, and only when
- *   **exactly one** known id does — an ambiguous or unrecognized input still returns `null` and
- *   the caller still rejects it.
+ * - otherwise, an input matches a known id only if that id ends with `"#<input>"` — or with the input itself
+ *   when that is `#` and digits only — and only when **exactly one** known id does; an ambiguous or
+ *   unrecognized input still returns `null` and the caller still rejects it.
  *
- * This is deliberately narrow. It does not accept prefixes, fuzzy matches, or anything that could
- * silently retarget an action onto the wrong train — the failure this whole round exists to
- * prevent. Callers must emit the returned canonical id, never the raw input, so nothing
- * downstream ever sees the abbreviated form.
+ * This is deliberately narrow. It does not trim or fold case, and it does not accept `##1`, prefixes,
+ * fuzzy matches, or anything that could silently retarget an action onto the wrong train — the failure
+ * this whole round exists to prevent. Callers must emit the returned canonical id, never the raw input, so
+ * nothing downstream ever sees the abbreviated form.
  */
 internal fun resolveTrainId(
 	raw: String,
 	known: Set<String>
 ): String? {
 	if (raw in known) return raw
-	val suffix = "#$raw"
+	val suffix = if (HASH_NUMBER.matches(raw)) raw else "#$raw"
 	return known.singleOrNull { it.endsWith(suffix) }
 }
+
+/** A train number written with its hash sign, `#1` for `Train #1` (Issue #1828). */
+private val HASH_NUMBER = Regex("""#\d+""")
 
 /**
  * Returns the enum value of [name] in this args map parsed case-insensitively against
