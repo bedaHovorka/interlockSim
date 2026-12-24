@@ -33,14 +33,14 @@ import java.util.concurrent.TimeUnit
  *
  * ## Coverage
  *
- * ### `@RepeatedTest(50)` — consistency / regression guard
+ * ### Heavy consistency / regression guard
  * 1. **Auto-pause consistency** — [DefaultCollisionDetectionService.autoPauseOnCritical]
  *    triggers [PauseController.requestPause] exactly once per CRITICAL warning across
- *    50 independent invocations (races, state leakage, or re-entrancy hazards would
- *    cause non-deterministic counts).
+ *    one invocation. [AutoPauseHaltHeavyTest] repeats this check 50 times.
  * 2. **Halt-callback consistency** — [DefaultCollisionDetectionService.autoHaltTrainOnViolation]
  *    invokes the registered halt callback exactly once per [CollisionWarning.BlockEntryViolation]
- *    across 50 independent invocations, using a real [DynamicTrackBlock] from a live context.
+ *    using a real [DynamicTrackBlock] from a live context. [AutoPauseHaltHeavyTest] repeats this
+ *    check 50 times.
  *
  * ### Single-run integration
  * 3. **Velocity-zero after halt** — wires `Train.requestHalt` as the halt callback on a real
@@ -75,107 +75,51 @@ class AutoPauseHaltTest : KoinTestBase() {
 
 	// ── Helpers ───────────────────────────────────────────────────────────────
 
-	/** Counts [PauseController.requestPause] invocations. */
-	private class CountingPauseController : PauseController {
-		var calls: Int = 0
-			private set
-
-		override fun requestPause() {
-			calls++
-		}
-	}
-
-	/** Silently ignores pause requests. */
-	private object NoOpPauseController : PauseController {
-		override fun requestPause() {
-			// intentional no-op
-		}
-	}
-
 	private fun newContext(): DefaultSimulationContext {
 		val ctx = TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
 		context = ctx
 		return ctx
 	}
 
-	// ── @RepeatedTest(50) #1: auto-pause consistency ──────────────────────────
+	// ── Integration #1: auto-pause consistency ────────────────────────────────
 
 	/**
 	 * Verifies [DefaultCollisionDetectionService.autoPauseOnCritical] triggers exactly
-	 * one [PauseController.requestPause] call per CRITICAL warning over 50 independent
-	 * invocations.
+	 * one [PauseController.requestPause] call per CRITICAL warning in one invocation.
 	 *
-	 * Each repetition creates a fresh [DefaultCollisionDetectionService] with a
-	 * [CountingPauseController] (no kDisco simulation required) and directly calls
+	 * The check creates a fresh [DefaultCollisionDetectionService] with a
+	 * pause-counting test double (no kDisco simulation required) and directly calls
 	 * [DefaultCollisionDetectionService.emitWarning] with a CRITICAL
 	 * [CollisionWarning.ReservationConflict].
 	 *
-	 * Non-deterministic pause counts (0 or > 1) across repetitions would indicate
-	 * unintended state sharing or re-entrancy bugs in the emission machinery.
+	 * [AutoPauseHaltHeavyTest] repeats the same check 50 times.
 	 */
-	@RepeatedTest(50)
+	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("autoPauseOnCritical triggers exactly one pause per CRITICAL warning (x50)")
+	@DisplayName("autoPauseOnCritical triggers exactly one pause per CRITICAL warning")
 	fun autoPauseOnCritical_triggersExactlyOnePausePerCriticalWarning() {
-		val pauseController = CountingPauseController()
-		// autoPauseOnCritical defaults to true; env=null is valid for direct emitWarning tests.
-		val service = DefaultCollisionDetectionService(pauseController)
-
-		service.emitWarning(CollisionWarning.ReservationConflict("T1", "T2", time = 0.0))
-
-		assertThat(pauseController.calls).isEqualTo(1)
+		AutoPauseHaltConsistencyScenarios.autoPauseOnCriticalTriggersExactlyOnePause()
 	}
 
-	// ── @RepeatedTest(50) #2: halt-callback consistency ───────────────────────
+	// ── Integration #2: halt-callback consistency ─────────────────────────────
 
 	/**
 	 * Verifies [DefaultCollisionDetectionService.autoHaltTrainOnViolation] invokes the
 	 * registered halt callback exactly once per [CollisionWarning.BlockEntryViolation]
-	 * over 50 independent invocations.
+	 * in one invocation.
 	 *
-	 * Each repetition creates a fresh [DefaultCollisionDetectionService] and a real
+	 * The check creates a fresh [DefaultCollisionDetectionService] and a real
 	 * [DynamicTrackBlock] obtained from a live (but not yet run) [DefaultSimulationContext].
 	 * The halt callback is a plain lambda counter — not `Train.requestHalt` (that
 	 * integration is covered by [trainVelocityZeroAfterHaltCallbackFiresMidEnter]).
 	 *
-	 * Non-deterministic counts would indicate state leakage in the callback registry or
-	 * in the [DefaultCollisionDetectionService.autoHaltTrainOnViolation] guard.
+	 * [AutoPauseHaltHeavyTest] repeats the same check 50 times.
 	 */
-	@RepeatedTest(50)
+	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("autoHaltTrainOnViolation invokes halt callback exactly once (x50)")
+	@DisplayName("autoHaltTrainOnViolation invokes halt callback exactly once")
 	fun autoHaltTrainOnViolation_invokesHaltCallbackExactlyOnce() {
-		// Obtain a real DynamicTrackBlock; do NOT call ctx.run() — no simulation needed.
-		val ctx = newContext()
-		val block: DynamicTrackBlock = ctx.getGraph().values().first()
-
-		val service = DefaultCollisionDetectionService(NoOpPauseController)
-		service.autoHaltTrainOnViolation = true
-		// autoPauseOnCritical is deliberately left as default (true) to confirm that
-		// the pause and halt code paths are independent.
-
-		var haltCount = 0
-		service.registerHaltCallback("train-halt-test") { haltCount++ }
-
-		service.emitWarning(
-			CollisionWarning.BlockEntryViolation(
-				trainId = "train-halt-test",
-				block = block,
-				time = 0.0
-			)
-		)
-
-		assertThat(haltCount).isEqualTo(1)
-
-		// Verify a second warning for a DIFFERENT train does NOT invoke this callback.
-		service.emitWarning(
-			CollisionWarning.BlockEntryViolation(
-				trainId = "different-train",
-				block = block,
-				time = 1.0
-			)
-		)
-		assertThat(haltCount).isEqualTo(1) // still 1, not 2
+		AutoPauseHaltConsistencyScenarios.autoHaltTrainOnViolationInvokesCallbackOnce()
 	}
 
 	// ── Integration #3: velocity zero after Train.requestHalt() ───────────────
@@ -375,5 +319,75 @@ class AutoPauseHaltTest : KoinTestBase() {
 			java.lang.reflect.Modifier
 				.isVolatile(field.modifiers)
 		).isEqualTo(true)
+	}
+}
+
+internal object AutoPauseHaltConsistencyScenarios {
+	private class CountingPauseController : PauseController {
+		var calls: Int = 0
+			private set
+
+		override fun requestPause() {
+			calls++
+		}
+	}
+
+	private object NoOpPauseController : PauseController {
+		override fun requestPause() {}
+	}
+
+	fun autoPauseOnCriticalTriggersExactlyOnePause() {
+		val pauseController = CountingPauseController()
+		val service = DefaultCollisionDetectionService(pauseController)
+
+		service.emitWarning(CollisionWarning.ReservationConflict("T1", "T2", time = 0.0))
+
+		assertThat(pauseController.calls).isEqualTo(1)
+	}
+
+	fun autoHaltTrainOnViolationInvokesCallbackOnce() {
+		TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false).use { ctx ->
+			val block: DynamicTrackBlock = ctx.getGraph().values().first()
+			val service = DefaultCollisionDetectionService(NoOpPauseController)
+			service.autoHaltTrainOnViolation = true
+
+			var haltCount = 0
+			service.registerHaltCallback("train-halt-test") { haltCount++ }
+			service.emitWarning(
+				CollisionWarning.BlockEntryViolation(
+					trainId = "train-halt-test",
+					block = block,
+					time = 0.0
+				)
+			)
+			assertThat(haltCount).isEqualTo(1)
+
+			service.emitWarning(
+				CollisionWarning.BlockEntryViolation(
+					trainId = "different-train",
+					block = block,
+					time = 1.0
+				)
+			)
+			assertThat(haltCount).isEqualTo(1)
+		}
+	}
+}
+
+@Tag("heavy-test")
+@DisplayName("Auto-pause / auto-halt consistency — 50-run stress suite")
+class AutoPauseHaltHeavyTest : KoinTestBase() {
+	@RepeatedTest(50)
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("autoPauseOnCritical triggers exactly one pause per CRITICAL warning")
+	fun autoPauseOnCritical_triggersExactlyOnePausePerCriticalWarning() {
+		AutoPauseHaltConsistencyScenarios.autoPauseOnCriticalTriggersExactlyOnePause()
+	}
+
+	@RepeatedTest(50)
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("autoHaltTrainOnViolation invokes halt callback exactly once")
+	fun autoHaltTrainOnViolation_invokesHaltCallbackExactlyOnce() {
+		AutoPauseHaltConsistencyScenarios.autoHaltTrainOnViolationInvokesCallbackOnce()
 	}
 }

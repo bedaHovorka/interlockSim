@@ -16,10 +16,8 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThan
 import assertk.assertions.isZero
-import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
-import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.DisplayName
@@ -56,14 +54,6 @@ import kotlin.math.sqrt
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ThreeTrainLoopRaceHeavyTest : KoinTestBase() {
-	private data class RunResult(
-		val wallMs: Long,
-		val trainsEntered: Int,
-		val trainsExited: Int,
-		val maxConcurrentTrains: Int,
-		val occupiedResources: Int
-	)
-
 	private companion object {
 		private val logger = KotlinLogging.logger {}
 
@@ -90,7 +80,7 @@ class ThreeTrainLoopRaceHeavyTest : KoinTestBase() {
 		const val WARMUP_RUNS: Int = 10
 
 		/** Thread-safe collector for per-run results across @RepeatedTest invocations. */
-		private val results: ConcurrentLinkedQueue<RunResult> = ConcurrentLinkedQueue()
+		private val results: ConcurrentLinkedQueue<ThreeTrainLoopRaceRunResult> = ConcurrentLinkedQueue()
 	}
 
 	private val factory: SimulationContextFactory by inject()
@@ -114,34 +104,14 @@ class ThreeTrainLoopRaceHeavyTest : KoinTestBase() {
 	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("ThreeTrainLoop run completes cleanly")
 	fun eachRunCompletesCleanly() {
-		val startNs = System.nanoTime()
-		val context =
-			TestFixtures.loadShuntingXml().use { stream ->
-				factory.createContext(stream) as DefaultSimulationContext
-			}
-		context.use { ctx ->
-			ctx.getInOuts()
-			val process = ThreeTrainLoop(ctx, endTime = END_TIME)
-			ctx.setMainProcess(process)
-			ctx.run()
-			val wallMs = (System.nanoTime() - startNs) / 1_000_000
+		val result = ThreeTrainLoopRaceScenario.run(factory, END_TIME)
+		results.add(result)
 
-			results.add(
-				RunResult(
-					wallMs = wallMs,
-					trainsEntered = process.getTrainsEntered(),
-					trainsExited = process.getTrainsExited(),
-					maxConcurrentTrains = process.getMaxConcurrentTrains(),
-					occupiedResources = process.getOccupiedResourceCount()
-				)
-			)
-
-			assertThat(process.getTrainsEntered(), name = "trains entered").isEqualTo(3)
-			assertThat(process.getTrainsExited(), name = "trains exited").isEqualTo(3)
-			assertThat(process.getOccupiedResourceCount(), name = "occupied resources").isZero()
-			assertThat(process.getMaxConcurrentTrains(), name = "peak concurrent trains")
-				.isGreaterThanOrEqualTo(MIN_CONCURRENT_TRAINS)
-		}
+		assertThat(result.trainsEntered, name = "trains entered").isEqualTo(3)
+		assertThat(result.trainsExited, name = "trains exited").isEqualTo(3)
+		assertThat(result.occupiedResources, name = "occupied resources").isZero()
+		assertThat(result.maxConcurrentTrains, name = "peak concurrent trains")
+			.isGreaterThanOrEqualTo(MIN_CONCURRENT_TRAINS)
 	}
 
 	/**
