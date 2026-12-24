@@ -142,20 +142,24 @@ Our CI/CD pipeline includes two main workflows:
 
 **Triggers:** Push to any branch
 
-**Steps:**
+**Steps of the `build` job:**
 1. Compile Kotlin and Java sources
 2. Check code formatting (ktlintCheck on every module that applies it)
 3. Run unit tests
 4. Run integration tests
 5. Generate the JaCoCo coverage report (per module plus the cross-module aggregate)
 6. Upload the `sonar-inputs` artifact for the SonarQube workflow to reuse
-7. Run the linuxX64 native tests (`:core:linuxX64Test`)
-8. Verify Koin DI configuration
-9. Create JAR artifacts (shadowJar) and upload the JAR artifact (90-day retention)
-10. Upload test results (30-day retention) and generate the test report summary
-11. Run smoke test (shunting loop, 1024 simulated seconds)
+7. Verify Koin DI configuration
+8. Create JAR artifacts (shadowJar) and upload the JAR artifact (90-day retention)
+9. Upload test results (30-day retention) and generate the test report summary
+10. Run smoke test (shunting loop, 1024 simulated seconds)
 
-**Duration:** ~10-15 minutes
+**Other jobs:**
+- `core-native` runs the linuxX64 native tests (`:core:linuxX64Test`), in parallel with `build`
+- `fast-sim` builds, tests and smoke-tests the native CLI binary, after `build`
+- `compare-outputs` compares the JVM and the native smoke test output, after both
+
+**Duration:** ~10-15 minutes for `build` (it varies a lot with the runner)
 
 **Artifacts Produced:**
 - `interlockSim-jar-{sha}` - Compiled JAR (90 days)

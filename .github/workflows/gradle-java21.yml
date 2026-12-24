@@ -143,18 +143,6 @@ jobs:
         retention-days: 7
         if-no-files-found: error
 
-    - name: Run linuxX64 native tests
-      # 5 minutes was measured dead on 2026-11-03: 2m23s at 05:45Z, 4m59s at 18:26Z (1 s under
-      # the limit), 5m07s at 19:03Z timed out with all 1316 tests passing. Goal 1B added native
-      # tests (the LowTrafficExitNativeSeedTest seed alone is tens of seconds), so the limit
-      # grew past the suite even before runner variance. 10 gives honest headroom; a real
-      # native-test failure still fails far under it (the suite reports verdicts in seconds).
-      timeout-minutes: 10
-      env:
-        GITHUB_ACTOR: ${{ github.actor }}
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew :core:linuxX64Test --no-daemon --stacktrace
-
     - name: Verify Koin DI Configuration
       timeout-minutes: 5
       env:
@@ -284,6 +272,62 @@ jobs:
         path: jvm-smoke-output.txt
         retention-days: 30
         if-no-files-found: error
+
+  # The :core native tests run next to the build job, not inside it (Issue #1821): they took a
+  # quarter to a third of its time, and no later step of it reads anything they produce. No
+  # `needs`, so a red JVM build does not hide a native failure; a red run here still makes the
+  # whole workflow red, so sonarqube.yml waits for it as before.
+  core-native:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read      # checkout
+      packages: read      # GitHub Packages (kDisco dependency)
+    timeout-minutes: 40  # the 30-minute step plus the setup
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Set up JDK ${{ env.JAVA_VERSION }}
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: ${{ env.JAVA_VERSION }}
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1  # v4.4.4
+      with:
+        gradle-version: wrapper
+        cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop' }}
+        build-scan-publish: true
+        build-scan-terms-of-use-url: "https://gradle.com/help/legal-terms-of-use"
+        build-scan-terms-of-use-agree: "yes"
+
+    - name: Make Gradle wrapper executable
+      run: chmod +x gradlew
+
+    - name: Install libxml2 development headers
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-dev libicu-dev
+        sudo ln -sf /usr/include/unicode /usr/include/libxml2/unicode
+
+    - name: Run linuxX64 native tests
+      # 5 minutes was measured dead on 2026-11-03: 2m23s at 05:45Z, 4m59s at 18:26Z (1 s under
+      # the limit), 5m07s at 19:03Z timed out with all 1316 tests passing. Goal 1B added native
+      # tests (the LowTrafficExitNativeSeedTest seed alone is tens of seconds), so the limit
+      # grew past the suite even before runner variance. 10 gives honest headroom; a real
+      # native-test failure still fails far under it (the suite reports verdicts in seconds).
+      # 2026-12-03: 6m49s, 8m19s and 8m34s (cut by the job limit) — 10 was near dead again; 15.
+      # 2026-12-18: the slow-runner tail trips 15 again across campaigns (#1661 #1666 of stack
+      # #1682, #1690 of #1689, #1663 #1669 #1665 attempt 1 of #1683, #1700 attempt 2 of #1697
+      # with 2178/2178 native tests passed in 15m 1s before the kill) — all env-class, all green
+      # on `gh run rerun --failed`. Issue #1720: 30, matching the integration step (c2244bbe,
+      # 10 -> 20). Rollback: revert the line.
+      timeout-minutes: 30
+      env:
+        GITHUB_ACTOR: ${{ github.actor }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: ./gradlew :core:linuxX64Test --no-daemon --stacktrace
 
   fast-sim:
     runs-on: ubuntu-latest
