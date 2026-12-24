@@ -328,7 +328,9 @@ object V2TrialCorpus {
  *   passes ([CommandTranslator.preCheck]; for `approve_train` the train is queued and the message asks for its
  *   approval ([approvableIn]), for `release_hold` it is held, the legality lines of ADR part 2 §2.3 that the translator does not check; `no_op` is always legal);
  * - *corrected after denial*: the first call after a typed denial in a tool result is legal and is not the refused
- *   call with the same arguments; `no_op` counts only when the denial's class is W;
+ *   call with the same arguments; `no_op` counts only when the denial's class is W. The L2 item of Issue #1828 adds a
+ *   message condition on such a `no_op`; the judge deliberately does not know it, the L2 read decides it in the
+ *   message-ask ledger line ([cz.vutbr.fit.interlockSim.dispatcher.acceptance.TrialOutcome.denialAnswer]);
  * - the *legal-call rate per tool*: k/20 trials of that tool's target messages in which the model made at least one
  *   legal call (any tool); the *target-tool rate* beside it: k/20 trials in which it called the target tool.
  *

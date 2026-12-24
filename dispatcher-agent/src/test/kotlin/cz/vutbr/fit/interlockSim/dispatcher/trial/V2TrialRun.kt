@@ -621,7 +621,10 @@ class V2TrialRun(
 				calls.isEmpty() && !content.isNullOrBlank() && (reply["done_reason"] as? JsonPrimitive)?.contentOrNull == "stop"
 			}.getOrDefault(false)
 
-		/** Whether [replyBody] has a `message.content` that is not empty (a blank one counts, as it does for Koog). */
+		/**
+		 * Whether [replyBody] has a `message.content` that is not empty (a blank one counts, as it does for Koog). Ollama
+		 * sends `message.content` as a string; a reply with an array-valued content would read as empty here.
+		 */
 		fun hasContent(replyBody: String): Boolean =
 			runCatching {
 				val message = Json.parseToJsonElement(replyBody).jsonObject["message"]?.jsonObject
