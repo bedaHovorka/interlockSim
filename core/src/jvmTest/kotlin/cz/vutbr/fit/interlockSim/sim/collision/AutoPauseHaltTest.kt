@@ -28,9 +28,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
-private fun newAutoPauseHaltContext(): DefaultSimulationContext =
-	TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
-
 /**
  * Integration tests for Goal 3 SP5/SP7 auto-pause and auto-halt behaviour (#615, #617).
  *
@@ -79,7 +76,7 @@ class AutoPauseHaltTest : KoinTestBase() {
 	// ── Helpers ───────────────────────────────────────────────────────────────
 
 	private fun newContext(): DefaultSimulationContext {
-		val ctx = newAutoPauseHaltContext()
+		val ctx = AutoPauseHaltConsistencyScenarios.newContext()
 		context = ctx
 		return ctx
 	}
@@ -324,7 +321,11 @@ class AutoPauseHaltTest : KoinTestBase() {
 	}
 }
 
+/** The two consistency checks shared by [AutoPauseHaltTest] (one run each) and [AutoPauseHaltHeavyTest] (50 runs each). */
 internal object AutoPauseHaltConsistencyScenarios {
+	fun newContext(): DefaultSimulationContext =
+		TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
+
 	private class CountingPauseController : PauseController {
 		var calls: Int = 0
 			private set
@@ -340,6 +341,7 @@ internal object AutoPauseHaltConsistencyScenarios {
 
 	fun autoPauseOnCriticalTriggersExactlyOnePause() {
 		val pauseController = CountingPauseController()
+		// autoPauseOnCritical defaults to true; env=null is valid for direct emitWarning tests.
 		val service = DefaultCollisionDetectionService(pauseController)
 
 		service.emitWarning(CollisionWarning.ReservationConflict("T1", "T2", time = 0.0))
@@ -348,10 +350,12 @@ internal object AutoPauseHaltConsistencyScenarios {
 	}
 
 	fun autoHaltTrainOnViolationInvokesCallbackOnce() {
-		newAutoPauseHaltContext().use { ctx ->
+		newContext().use { ctx ->
 			val block: DynamicTrackBlock = ctx.getGraph().values().first()
 			val service = DefaultCollisionDetectionService(NoOpPauseController)
 			service.autoHaltTrainOnViolation = true
+			// autoPauseOnCritical is deliberately left as default (true) to confirm that
+			// the pause and halt code paths are independent.
 
 			var haltCount = 0
 			service.registerHaltCallback("train-halt-test") { haltCount++ }
@@ -364,6 +368,7 @@ internal object AutoPauseHaltConsistencyScenarios {
 			)
 			assertThat(haltCount).isEqualTo(1)
 
+			// A second warning, for a DIFFERENT train, does not invoke this callback.
 			service.emitWarning(
 				CollisionWarning.BlockEntryViolation(
 					trainId = "different-train",

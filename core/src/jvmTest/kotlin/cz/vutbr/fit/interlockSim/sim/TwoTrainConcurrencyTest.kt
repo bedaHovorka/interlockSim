@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
+import cz.vutbr.fit.interlockSim.testutil.multiTrainSpecs
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
@@ -41,20 +42,22 @@ internal object TwoTrainConcurrencyScenarios {
 		return context
 	}
 
-	private fun twoTrainProcess(
+	/** Injects two A→B trains, the second at [secondTrainInTime], and runs them to the end. */
+	private fun runTwoTrains(
 		ctx: DefaultSimulationContext,
 		secondTrainInTime: Double = 1.0
-	): MultiTrainLoop =
-		MultiTrainLoop(
-			ctx,
-			endTime = 600L,
-			trainSpecs =
-				listOf(
-					MultiTrainLoop.TrainSpec(inName = "A", outName = "B", inTime = 0.0, length = 20.0),
-					MultiTrainLoop.TrainSpec(inName = "A", outName = "B", inTime = secondTrainInTime, length = 20.0)
-				),
-			maxConcurrentTrains = 10
-		)
+	): MultiTrainLoop {
+		val process =
+			MultiTrainLoop(
+				ctx,
+				endTime = 600L,
+				trainSpecs = multiTrainSpecs(2, interval = secondTrainInTime, length = 20.0),
+				maxConcurrentTrains = 10
+			)
+		ctx.setMainProcess(process)
+		ctx.run()
+		return process
+	}
 
 	private fun assertBothTrainsComplete(process: MultiTrainLoop) {
 		assertThat(process.getTrainsEntered()).isEqualTo(2)
@@ -70,10 +73,7 @@ internal object TwoTrainConcurrencyScenarios {
 	 */
 	fun bothTrainsCompleteWithoutDeadlock() {
 		newLinearContext().use { ctx ->
-			val process = twoTrainProcess(ctx)
-			ctx.setMainProcess(process)
-			ctx.run()
-			assertBothTrainsComplete(process)
+			assertBothTrainsComplete(runTwoTrains(ctx))
 		}
 	}
 
@@ -97,9 +97,7 @@ internal object TwoTrainConcurrencyScenarios {
 				}
 			)
 
-			val process = twoTrainProcess(ctx)
-			ctx.setMainProcess(process)
-			ctx.run()
+			runTwoTrains(ctx)
 
 			val approvedEntries = log.filter { it.type == ReportType.TRAIN_APPROVED }
 			val endsEntries = log.filter { it.type == ReportType.TRAIN_EVENTS && it.message.contains("ends") }
@@ -140,10 +138,7 @@ internal object TwoTrainConcurrencyScenarios {
 	 */
 	fun sameStepArrivalNoException() {
 		newLinearContext().use { ctx ->
-			val process = twoTrainProcess(ctx, secondTrainInTime = 0.0)
-			ctx.setMainProcess(process)
-			ctx.run()
-			assertBothTrainsComplete(process)
+			assertBothTrainsComplete(runTwoTrains(ctx, secondTrainInTime = 0.0))
 		}
 	}
 }

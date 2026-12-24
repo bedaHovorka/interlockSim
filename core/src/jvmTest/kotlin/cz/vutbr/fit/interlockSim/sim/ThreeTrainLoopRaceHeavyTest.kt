@@ -13,9 +13,7 @@ package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThan
-import assertk.assertions.isZero
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -60,17 +58,11 @@ class ThreeTrainLoopRaceHeavyTest : KoinTestBase() {
 		/** Number of consecutive runs required to validate stability. */
 		const val EXPECTED_RUNS: Int = 1000
 
-		/** Simulation end time for each run. */
-		const val END_TIME: Long = 600L
-
 		/** Maximum acceptable wall-clock spread between fastest and slowest run (ms). */
 		const val WALL_SPREAD_MS: Long = 2000L
 
 		/** Maximum acceptable coefficient of variation for runtime stability. */
 		const val MAX_CV: Double = 0.5
-
-		/** Minimum observed peak concurrency to confirm trains actually contended. */
-		const val MIN_CONCURRENT_TRAINS: Int = 2
 
 		/**
 		 * Number of initial runs discarded as JIT warmup before computing runtime
@@ -104,17 +96,13 @@ class ThreeTrainLoopRaceHeavyTest : KoinTestBase() {
 	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("ThreeTrainLoop run completes cleanly")
 	fun eachRunCompletesCleanly() {
-		val result = ThreeTrainLoopRaceScenario.run(factory, END_TIME)
+		val result = ThreeTrainLoopRaceScenario.run(factory)
 		// Record the result before asserting so a failing rep still contributes to
 		// the aggregate. Otherwise one per-run failure also trips the count check
 		// with a misleading "recorded run count" message instead of the real defect.
 		results.add(result)
 
-		assertThat(result.trainsEntered, name = "trains entered").isEqualTo(3)
-		assertThat(result.trainsExited, name = "trains exited").isEqualTo(3)
-		assertThat(result.occupiedResources, name = "occupied resources").isZero()
-		assertThat(result.maxConcurrentTrains, name = "peak concurrent trains")
-			.isGreaterThanOrEqualTo(MIN_CONCURRENT_TRAINS)
+		ThreeTrainLoopRaceScenario.assertCompletedCleanly(result)
 	}
 
 	/**
