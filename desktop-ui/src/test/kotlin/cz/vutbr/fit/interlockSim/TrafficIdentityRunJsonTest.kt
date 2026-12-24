@@ -49,6 +49,9 @@ import java.util.concurrent.TimeUnit
 class TrafficIdentityRunJsonTest : KoinTestBase() {
 	private companion object {
 		const val HORIZON = "30"
+
+		/** The LLM arms are paced to a multiple of real time, so their horizon is wall time: keep it short (Issue #1821). */
+		const val LLM_HORIZON = "10"
 	}
 
 	override fun getTestModule(): Module = module { includes(testModuleFull) }
@@ -59,12 +62,13 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 	private fun runAndRead(
 		runsRoot: Path,
 		example: String,
+		horizon: String = HORIZON,
 		build: () -> DefaultSimulationContext
 	): DispatcherRunSnapshot {
 		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
 		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
 		try {
-			get<Main>().runExampleContext(build(), HORIZON.toDouble(), example)
+			get<Main>().runExampleContext(build(), horizon.toDouble(), example)
 		} finally {
 			if (previous == null) {
 				System.clearProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
@@ -78,11 +82,12 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 	private fun registered(
 		runsRoot: Path,
 		example: String,
-		seed: Long? = null
+		seed: Long? = null,
+		horizon: String = HORIZON
 	): DispatcherRunSnapshot {
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
-		val args = listOfNotNull("example", example, HORIZON, seed?.toString()).toTypedArray()
-		return runAndRead(runsRoot, example) { factory(get(), args) as DefaultSimulationContext }
+		val args = listOfNotNull("example", example, horizon, seed?.toString()).toTypedArray()
+		return runAndRead(runsRoot, example, horizon) { factory(get(), args) as DefaultSimulationContext }
 	}
 
 	private fun assertIdentity(
@@ -111,7 +116,7 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 	fun `the peak LLM example carries its seed apart from the LLM sampling seed`(
 		@TempDir runsRoot: Path
 	) {
-		val snapshot = registered(runsRoot, ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI, seed = 1L)
+		val snapshot = registered(runsRoot, ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI, seed = 1L, horizon = LLM_HORIZON)
 
 		assertIdentity(snapshot, 1L, "PEAK", "NORMAL")
 		val header = checkNotNull(snapshot.commandStream) { "the LLM example records its command stream" }.header
@@ -202,7 +207,7 @@ class TrafficIdentityRunJsonTest : KoinTestBase() {
 		@TempDir runsRoot: Path
 	) {
 		val example = ExampleNames.CERVENY_UJEZD_AI
-		val snapshot = registered(runsRoot, example)
+		val snapshot = registered(runsRoot, example, horizon = LLM_HORIZON)
 		assertIdentity(snapshot, 0L, null, null)
 		val stream = checkNotNull(snapshot.commandStream) { "the LLM arm records its stream" }
 		val recording = stream.toRecording()

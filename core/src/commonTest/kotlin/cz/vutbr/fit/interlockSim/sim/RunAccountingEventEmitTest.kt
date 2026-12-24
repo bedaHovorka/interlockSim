@@ -16,8 +16,8 @@ import assertk.assertions.isTrue
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Simulation
 import kotlinx.coroutines.runBlocking
-import org.junit.jupiter.api.Test
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.Test
 
 /**
  * The typed [RunAccountingEvent] subscriber behaves like the [TrainJourneyEvent] one (Issue #1304): a

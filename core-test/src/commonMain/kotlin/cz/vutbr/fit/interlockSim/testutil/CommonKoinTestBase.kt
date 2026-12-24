@@ -11,6 +11,7 @@
 package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.context.Context
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import org.koin.core.component.KoinComponent
@@ -47,6 +48,21 @@ abstract class CommonKoinTestBase : KoinComponent {
 	 * Call once per context; a context closed by hand earlier is simply closed again.
 	 */
 	protected fun <T : Context<*, *>> T.tracked(): T = tracker.track(this)
+
+	/**
+	 * Loads `vyhybna.xml` into a fresh [DefaultSimulationContext]: the multiplatform twin of
+	 * `KoinTestBase.loadVyhybnaContext`. The caller owns the returned context: close it directly,
+	 * via `use { … }`, or register it with [tracked].
+	 *
+	 * @param warmUpDynamicWrappers when `true`, initialises the dynamic wrapper map before returning
+	 */
+	protected fun loadVyhybnaContext(warmUpDynamicWrappers: Boolean = false): DefaultSimulationContext {
+		val context = CommonTestFixtures.parseSimulationContext(NetworkResources.VYHYBNA_XML, getKoin().get())
+		if (warmUpDynamicWrappers) {
+			context.getInOuts()
+		}
+		return context
+	}
 
 	/**
 	 * Override this method to use a different test module.

@@ -89,7 +89,7 @@ class RunRecordGoal9cCheckTest : KoinTestBase() {
 		const val SCRIPTED_HORIZON = "1200"
 
 		/** A short horizon for the model-identity case: only the identity is asserted. */
-		const val MODEL_HORIZON = "60"
+		const val MODEL_HORIZON = "10"
 
 		/** The 50 repetitions of the traffic-seed-0 proof of #1713 (the issue's 50/50 acceptance count). */
 		const val SEED_0_REPEATS = 50

@@ -14,7 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
-import org.junit.jupiter.api.Test
+import kotlin.test.Test
 
 /**
  * Tests for [TrackStateHolder], the guarded state shared by [DynamicTrack] and [DynamicTrackBlock]

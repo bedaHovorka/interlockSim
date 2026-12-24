@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.testutil.TrainSampleOracle
 import cz.vutbr.fit.interlockSim.testutil.runSampled
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.koin.core.component.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -61,8 +62,7 @@ import java.util.concurrent.locks.LockSupport
  * Mismatches are collected and asserted after the run: a throw inside the listener would end the run
  * (`MainProcessFailureRunEndTest`).
  */
-@Tag("integration-test")
-class TrainSampleNoTornTickStressTest : KoinTestBase() {
+abstract class TrainSampleNoTornTickProof : KoinTestBase() {
 	private class Recorded(
 		val reference: List<TrainPositionReading>,
 		val copy: List<TrainPositionReading>
@@ -127,8 +127,8 @@ class TrainSampleNoTornTickStressTest : KoinTestBase() {
 		}
 	}
 
-	@RepeatedTest(REPEATS)
-	fun offThreadReadsOfThePrahaTrainSampleAreAlwaysTheSampleOfTheirTick() {
+	/** One whole proof run: it asserts its own coverage, so a single run is a complete proof. */
+	protected fun proveOffThreadReadsAreTheSampleOfTheirTick() {
 		val (ctx, loop) = newPrahaLoop()
 		val recorded = ConcurrentHashMap<Long, Recorded>()
 		val comparator = PlanningSnapshotLiveComparator(ctx, loop)
@@ -223,7 +223,6 @@ class TrainSampleNoTornTickStressTest : KoinTestBase() {
 			.size
 
 	private companion object {
-		const val REPEATS = 5
 		const val END_TIME: Long = 600L
 		const val SEED: Long = 1472L
 		const val TRAINS = 6
@@ -233,4 +232,18 @@ class TrainSampleNoTornTickStressTest : KoinTestBase() {
 		const val READER_JOIN_TIMEOUT_SECONDS = 30L
 		const val MIN_TICKS_READ_WITH_TRAINS = 10
 	}
+}
+
+/** One run of [TrainSampleNoTornTickProof] in the CI gate. */
+@Tag("integration-test")
+class TrainSampleNoTornTickStressTest : TrainSampleNoTornTickProof() {
+	@Test
+	fun offThreadReadsOfThePrahaTrainSampleAreAlwaysTheSampleOfTheirTick() = proveOffThreadReadsAreTheSampleOfTheirTick()
+}
+
+/** The 5 repetitions of [TrainSampleNoTornTickProof]: more thread interleavings of the same proof. */
+@Tag("heavy-test")
+class TrainSampleNoTornTickHeavyTest : TrainSampleNoTornTickProof() {
+	@RepeatedTest(5)
+	fun offThreadReadsOfThePrahaTrainSampleAreAlwaysTheSampleOfTheirTick() = proveOffThreadReadsAreTheSampleOfTheirTick()
 }

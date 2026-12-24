@@ -26,10 +26,10 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.wireInlineCommandSource
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.wireLaggedCommandSource
 import cz.vutbr.fit.interlockSim.util.cellsOfType
-import org.junit.jupiter.api.Test
+import kotlin.test.Test
 
 /**
  * Issue #1582: [armCommandExecution] builds an arm's [NetworkCommandExecutor] and its hold port
@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test
  * refused). Every inline arm of `:core` and `:core-test` is built through it, so each has a hold port the loop
  * evaluates.
  */
-class ArmCommandExecutionTest : KoinTestBase() {
+class ArmCommandExecutionTest : CommonKoinTestBase() {
 	private fun wiredLoop(): Pair<DefaultSimulationContext, ShuntingLoop> {
 		val context = loadVyhybnaContext()
 		context.getInOuts()

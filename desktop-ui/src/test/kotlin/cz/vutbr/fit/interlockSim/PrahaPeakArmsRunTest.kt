@@ -58,7 +58,7 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		const val PEAK_HORIZON = "5400"
 
 		/** A short horizon for the LLM run: only its recorded end cause is asserted. */
-		const val SHORT_HORIZON = "60"
+		const val SHORT_HORIZON = "10"
 	}
 
 	override fun getTestModule(): Module = module { includes(testModuleFull) }

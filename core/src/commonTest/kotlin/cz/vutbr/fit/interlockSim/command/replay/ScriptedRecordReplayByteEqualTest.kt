@@ -27,9 +27,9 @@ import kotlin.test.Test
 
 /**
  * Test (a) of Issue #1482: the scripted source of #1479 drives `shuntingLoop` inline (O = N = D), the run is
- * recorded, and a replay with no dispatcher thread gives a byte-equal railway outcome, 50 times (the repeat cap of
- * a non-heavy test). commonTest, so linuxX64 runs it too; every record and replay runs on the test thread, one
- * after the other (kDisco F7).
+ * recorded, and a replay with no dispatcher thread gives a byte-equal railway outcome, every time. commonTest, so
+ * linuxX64 runs it too; every record and replay runs on the test thread, one after the other (kDisco F7). The 50
+ * repetitions are in the JVM-only `ScriptedRecordReplayByteEqualHeavyTest` (Issue #1821).
  */
 class ScriptedRecordReplayByteEqualTest : CommonKoinTestBase() {
 	private val runs =
@@ -39,16 +39,9 @@ class ScriptedRecordReplayByteEqualTest : CommonKoinTestBase() {
 		)
 
 	@Test
-	fun `a scripted shuntingLoop run replays byte-equal 50 times`() {
+	fun `a scripted shuntingLoop run replays byte-equal every time`() {
 		repeat(REPEATS) { attempt ->
-			val recording = runs.record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
-
-			val verdict = runs.replay(recording)
-
-			assertThat(verdict, name = "verdict of attempt $attempt").isInstanceOf(ReplayVerdict.Equal::class)
-			assertThat(recording.commands.size, name = "recorded commands").isEqualTo(SCRIPTED_COMMANDS)
-			assertThat(recording.outcome.exits.size, name = "recorded exits").isEqualTo(2)
-			assertThat(recording.outcome.events.size, name = "recorded events").isGreaterThan(SCRIPTED_COMMANDS)
+			runs.assertScriptedRunReplaysByteEqual("attempt $attempt")
 		}
 	}
 
@@ -104,10 +97,23 @@ class ScriptedRecordReplayByteEqualTest : CommonKoinTestBase() {
 	}
 
 	private companion object {
-		const val REPEATS = 50
-		const val SCRIPTED_COMMANDS = 6
+		const val REPEATS = 3
 
 		/** The ticks a route of a train is renewed at, with the train's generation ordinal. */
 		val RENEWALS_BY_TICK = mapOf(4L to 1, 5L to 1, 29L to 2, 30L to 2)
 	}
+}
+
+private const val SCRIPTED_COMMANDS = 6
+
+/** Records the scripted two-train `shuntingLoop` run inline, replays it and asserts a byte-equal railway outcome. */
+internal fun LaggedReplayRuns.assertScriptedRunReplaysByteEqual(attempt: String) {
+	val recording = record(ScriptedPlannerScripts.shuntingLoopTwoTrains(), lag = 0)
+
+	val verdict = replay(recording)
+
+	assertThat(verdict, name = "verdict of $attempt").isInstanceOf(ReplayVerdict.Equal::class)
+	assertThat(recording.commands.size, name = "recorded commands").isEqualTo(SCRIPTED_COMMANDS)
+	assertThat(recording.outcome.exits.size, name = "recorded exits").isEqualTo(2)
+	assertThat(recording.outcome.events.size, name = "recorded events").isGreaterThan(SCRIPTED_COMMANDS)
 }

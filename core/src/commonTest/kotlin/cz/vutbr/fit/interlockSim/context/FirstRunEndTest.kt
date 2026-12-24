@@ -17,25 +17,23 @@ import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.exceptions.EngineStalledException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
-import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Test
+import kotlin.test.Test
 
 /**
  * The one end cause of a run (Issue #1586, closing #1549): the first writer wins, later writers are ignored. Holder
  * level, no thread: both orders of the user stop and the simulation thread's cause.
  */
-@DisplayName("FirstRunEnd: one end cause per run, first writer wins (Issue #1586)")
 class FirstRunEndTest {
+	/** is empty until a writer records the run's end */
 	@Test
-	@DisplayName("is empty until a writer records the run's end")
 	fun emptyUntilWritten() {
 		val end = FirstRunEnd()
 		assertThat(end.value).isNull()
 		assertThat(end.isWritten).isFalse()
 	}
 
+	/** the user stop first: a failure written after it is ignored and the run is a user stop */
 	@Test
-	@DisplayName("the user stop first: a failure written after it is ignored and the run is a user stop")
 	fun userStopFirstWins() {
 		val end = FirstRunEnd()
 		assertThat(end.record(HostRunEnd.USER_STOP)).isTrue()
@@ -46,8 +44,8 @@ class FirstRunEndTest {
 		assertThat(end.value?.failure).isNull()
 	}
 
+	/** the failure first: a user stop after it is ignored and the run keeps its failure */
 	@Test
-	@DisplayName("the failure first: a user stop after it is ignored and the run keeps its failure")
 	fun failureFirstWins() {
 		val failure = SimulationException("the process failed")
 		val end = FirstRunEnd()
@@ -58,8 +56,8 @@ class FirstRunEndTest {
 		assertThat(end.value?.failure).isSameInstanceAs(failure)
 	}
 
+	/** a run that ended on its own without a failure is neither a user stop nor a failure */
 	@Test
-	@DisplayName("a run that ended on its own without a failure is neither a user stop nor a failure")
 	fun endedOnItsOwn() {
 		val end = FirstRunEnd()
 		end.record(HostRunEnd.ended(null))
@@ -68,8 +66,8 @@ class FirstRunEndTest {
 		assertThat(end.value?.abandonedAt).isNull()
 	}
 
+	/** an abandoned run replaces the simulation thread's own cause */
 	@Test
-	@DisplayName("an abandoned run replaces the simulation thread's own cause")
 	fun abandonReplacesTheRunsCause() {
 		val stalled = EngineStalledException(42.0)
 		val ranOut = FirstRunEnd()
@@ -84,7 +82,6 @@ class FirstRunEndTest {
 	 * abandon time is attached to it, so the host persists the engine-stall record of a kernel that still runs.
 	 */
 	@Test
-	@DisplayName("a user stop then an abandon keeps the user stop as the cause and carries the abandon time")
 	fun userStopThenAbandonKeepsTheUserStopAndCarriesTheAbandonTime() {
 		val stopped = FirstRunEnd()
 		stopped.record(HostRunEnd.USER_STOP)

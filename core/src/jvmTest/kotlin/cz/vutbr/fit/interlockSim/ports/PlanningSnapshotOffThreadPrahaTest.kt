@@ -35,6 +35,7 @@ import cz.vutbr.fit.interlockSim.util.Array2DMap
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.koin.core.component.get
 import java.lang.management.ManagementFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -80,13 +81,12 @@ import java.util.concurrent.locks.LockSupport
  * statistics: the reader's blocked count and waited count do not grow while it reads. Only the
  * simulation thread waits: on every [HANDSHAKE_EVERY]th tick it waits, bounded by
  * [HANDSHAKE_TIMEOUT_SECONDS], until the reader has seen that tick, so that the reader reads during the
- * run (the pattern of [TrainSampleNoTornTickStressTest]). Coverage is asserted by count, not by time.
+ * run (the pattern of [TrainSampleNoTornTickProof]). Coverage is asserted by count, not by time.
  *
  * Mismatches are collected and asserted after the run: a throw inside the listener would end the run
  * (`MainProcessFailureRunEndTest`).
  */
-@Tag("integration-test")
-class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
+abstract class PlanningSnapshotOffThreadPrahaProof : KoinTestBase() {
 	/** A deep value copy of the SP4 facets of one published snapshot. */
 	private data class Facets(
 		val switches: List<SwitchReading>,
@@ -247,8 +247,8 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 		val recorder: Recorder
 	)
 
-	@RepeatedTest(REPEATS)
-	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTick() {
+	/** One whole proof run: it asserts its own coverage, so a single run is a complete proof. */
+	protected fun proveOffThreadReadsEqualTheReferenceOfTheirTick() {
 		val run = newPrahaRun()
 
 		run.reader.start()
@@ -499,7 +499,6 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 			.sorted()
 
 	private companion object {
-		const val REPEATS = 50
 		const val END_TIME: Long = 600L
 		const val SEED: Long = 1583L
 		const val TRAINS = 6
@@ -546,4 +545,20 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 				}
 			}
 	}
+}
+
+/** One run of [PlanningSnapshotOffThreadPrahaProof] in the CI gate. */
+@Tag("integration-test")
+class PlanningSnapshotOffThreadPrahaTest : PlanningSnapshotOffThreadPrahaProof() {
+	@Test
+	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTick() =
+		proveOffThreadReadsEqualTheReferenceOfTheirTick()
+}
+
+/** The 50 repetitions of [PlanningSnapshotOffThreadPrahaProof]: more thread interleavings of the same proof. */
+@Tag("heavy-test")
+class PlanningSnapshotOffThreadPrahaHeavyTest : PlanningSnapshotOffThreadPrahaProof() {
+	@RepeatedTest(50)
+	fun offThreadReadsOfThePrahaPlanningSnapshotEqualTheSimulationThreadReferenceOfTheirTick() =
+		proveOffThreadReadsEqualTheReferenceOfTheirTick()
 }

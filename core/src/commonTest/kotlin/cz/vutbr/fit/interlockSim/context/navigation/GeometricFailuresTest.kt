@@ -13,8 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.ports.denial.GeometricReason
-import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Test
+import kotlin.test.Test
 
 /**
  * Pins [recordGeometricFailureOnce], the shared geometric-failure recorder (Issue #1210, SP12.9):
@@ -25,7 +24,6 @@ import org.junit.jupiter.api.Test
  *
  * @since Issue #1210
  */
-@DisplayName("Geometric failure recorder (Issue #1210)")
 class GeometricFailuresTest {
 	private fun failure(detail: String): PathReservationService.GeometricFailure =
 		PathReservationService.GeometricFailure(GeometricReason.REAR_FACING_END, 0, null, emptyList(), detail)
@@ -42,7 +40,7 @@ class GeometricFailuresTest {
 	}
 
 	@Test
-	fun `the first failure is classified with the reason as its detail, also across a fold`() {
+	fun `the first failure is classified with the reason as its detail also across a fold`() {
 		val start = recordGeometricFailureOnce(GeometricFailures(), failure("start faces away"))
 		val end = recordGeometricFailureOnce(GeometricFailures(), failure("end faces away"))
 

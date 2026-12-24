@@ -35,12 +35,10 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
+import kotlin.test.Test
 
 /**
  * A failure in a non-main process ends a real loop's run (Issue #1112), with the default FATAL fault of
@@ -49,8 +47,7 @@ import java.util.concurrent.TimeUnit
  * while trains still hold blocks. The kernel's integration retry bound (kDisco#85) ends a run with an
  * [EngineRetryBoundException] instead of a crash.
  */
-@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class ProcessFailureLoopRunEndTest : KoinTestBase() {
+class ProcessFailureLoopRunEndTest : CommonKoinTestBase() {
 	/** The blocks reserved and not yet released, read at the run end. */
 	private class HeldBlocks(
 		context: DefaultSimulationContext

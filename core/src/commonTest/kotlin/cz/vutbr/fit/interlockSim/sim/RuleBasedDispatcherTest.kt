@@ -20,10 +20,7 @@ import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import cz.vutbr.fit.interlockSim.testutil.inOutCandidate
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidate
 import cz.vutbr.fit.interlockSim.testutil.semaphoreCandidates
-import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
+import kotlin.test.Test
 
 /**
  * Direct unit tests for [RuleBasedDispatcher] — the branch-level coverage that the
@@ -37,8 +34,6 @@ import java.util.concurrent.TimeUnit
  * @since Issue #540 (SP0.1 — Goal 10); rewritten for the pure seam in Issue #729
  *   (SP0.7 — Goal 10)
  */
-@DisplayName("RuleBasedDispatcher — branch-level unit coverage")
-@Timeout(10, unit = TimeUnit.SECONDS)
 class RuleBasedDispatcherTest {
 	// ── Test data builders ──────────────────────────────────────────────────
 
@@ -102,8 +97,8 @@ class RuleBasedDispatcherTest {
 
 	// ── Admission ────────────────────────────────────────────────────────────
 
+	/** decide() admits queued trains in FIFO order up to maxConcurrentTrains */
 	@Test
-	@DisplayName("decide() admits queued trains in FIFO order up to maxConcurrentTrains")
 	fun admitsUpToCap() {
 		val trains = (1..5).map { queued("T$it") }
 		val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = 2)
@@ -116,8 +111,8 @@ class RuleBasedDispatcherTest {
 		)
 	}
 
+	/** decide() respects a higher maxConcurrentTrains */
 	@Test
-	@DisplayName("decide() respects a higher maxConcurrentTrains")
 	fun respectsHigherCap() {
 		val trains = (1..5).map { queued("T$it") }
 		val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = 3)
@@ -131,8 +126,8 @@ class RuleBasedDispatcherTest {
 		)
 	}
 
+	/** decide() partially admits when already-approved trains occupy some slots */
 	@Test
-	@DisplayName("decide() partially admits when already-approved trains occupy some slots")
 	fun admitsRemainingSlotsOnly() {
 		val trains = (1..3).map { queued("T$it") }
 		val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = 2)
@@ -142,8 +137,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ApproveTrain("T1"))
 	}
 
+	/** decide() admits all trains when queue size is below the cap */
 	@Test
-	@DisplayName("decide() admits all trains when queue size is below the cap")
 	fun admitsAllWhenBelowCap() {
 		val dispatcher = RuleBasedDispatcher(maxConcurrentTrains = 2)
 
@@ -152,8 +147,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ApproveTrain("only"))
 	}
 
+	/** decide() with an empty queue and no block inputs returns NoAction */
 	@Test
-	@DisplayName("decide() with an empty queue and no block inputs returns NoAction")
 	fun emptyQueueAndFreeReturnsNoAction() {
 		val dispatcher = RuleBasedDispatcher()
 
@@ -164,8 +159,8 @@ class RuleBasedDispatcherTest {
 
 	// ── Path advancement — OCCUPIED branch ──────────────────────────────────
 
+	/** FREE block input: no reservation, NoAction */
 	@Test
-	@DisplayName("FREE block input: no reservation, NoAction")
 	fun freeInputMakesNoReservation() {
 		val dispatcher = RuleBasedDispatcher()
 
@@ -174,8 +169,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
+	/** OCCUPIED input, train not approaching: no reservation */
 	@Test
-	@DisplayName("OCCUPIED input, train not approaching: no reservation")
 	fun occupiedNotApproachingMakesNoReservation() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -189,8 +184,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
+	/** OCCUPIED input, approaching, already extended: idempotent skip */
 	@Test
-	@DisplayName("OCCUPIED input, approaching, already extended: idempotent skip")
 	fun occupiedApproachingAlreadyExtendedSkips() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -211,8 +206,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
+	/** OCCUPIED input, approaching, extended but awaiting an extension: reserves (Issue #1060) */
 	@Test
-	@DisplayName("OCCUPIED input, approaching, extended but awaiting an extension: reserves (Issue #1060)")
 	fun occupiedApproachingExtendedButAwaitingExtensionReserves() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -273,8 +268,8 @@ class RuleBasedDispatcherTest {
 				)
 		)
 
+	/** awaiting input picking its held route end: no ReservePath; another input still reserves (#1244) */
 	@Test
-	@DisplayName("awaiting input picking its held route end: no ReservePath; another input still reserves (#1244)")
 	fun awaitingInputDoesNotReRequestTheRouteItHolds() {
 		val decisions = RuleBasedDispatcher().decide(awaitingT1HoldingDoA1ThenT2Picking("zb"))
 
@@ -286,15 +281,14 @@ class RuleBasedDispatcherTest {
 	 * its held end, or a later input picking that separator would be deferred for nothing.
 	 */
 	@Test
-	@DisplayName("an awaiting T1 holding doA1 plus a T2 input picking doA1: T2 still gets its ReservePath (#1244)")
 	fun skippedAwaitingInputDoesNotClaimItsHeldEnd() {
 		val decisions = RuleBasedDispatcher().decide(awaitingT1HoldingDoA1ThenT2Picking("doA1"))
 
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T2", "za", "doA1"))
 	}
 
+	/** awaiting input whose held route ends elsewhere: reserves the pick as before (#1244) */
 	@Test
-	@DisplayName("awaiting input whose held route ends elsewhere: reserves the pick as before (#1244)")
 	fun awaitingInputWithADifferentHeldEndReserves() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed = observation(innerBlockInputs = listOf(awaitingInput("T1", heldRouteEndName = "doA2")))
@@ -304,8 +298,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "zB", "doA1"))
 	}
 
+	/** a held route end on a non-awaiting OCCUPIED or RESERVED input is ignored (#1244) */
 	@Test
-	@DisplayName("a held route end on a non-awaiting OCCUPIED or RESERVED input is ignored (#1244)")
 	fun heldRouteEndOnANonAwaitingInputIsIgnored() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -341,8 +335,8 @@ class RuleBasedDispatcherTest {
 		)
 	}
 
+	/** OCCUPIED input, approaching, not extended: reserves from→to with occupant's train id */
 	@Test
-	@DisplayName("OCCUPIED input, approaching, not extended: reserves from→to with occupant's train id")
 	fun occupiedApproachingReserves() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -364,8 +358,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "za", "zb"))
 	}
 
+	/** OCCUPIED input, approaching, but no FREE next separator: NoAction (train waits) */
 	@Test
-	@DisplayName("OCCUPIED input, approaching, but no FREE next separator: NoAction (train waits)")
 	fun occupiedApproachingNoFreeSeparatorDefers() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -389,8 +383,8 @@ class RuleBasedDispatcherTest {
 
 	// ── Path advancement — the target choice (Issue #970) ───────────────────
 
+	/** the second candidate wins when the first is unavailable */
 	@Test
-	@DisplayName("the second candidate wins when the first is unavailable")
 	fun secondCandidateWinsWhenFirstUnavailable() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -412,8 +406,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "zA", "doB2"))
 	}
 
+	/** all candidates unavailable: NoAction */
 	@Test
-	@DisplayName("all candidates unavailable: NoAction")
 	fun allCandidatesUnavailableGivesNoAction() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -435,8 +429,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
+	/** an available InOut listed second wins over an available semaphore listed first */
 	@Test
-	@DisplayName("an available InOut listed second wins over an available semaphore listed first")
 	fun inOutListedSecondWins() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -458,8 +452,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "doB1", "B"))
 	}
 
+	/** a train waiting for its own blocked exit gets no reservation until the bound (Issue #1299) */
 	@Test
-	@DisplayName("a train waiting for its own blocked exit gets no reservation until the bound (Issue #1299)")
 	fun waitsForOwnExitUntilTheBound() {
 		val dispatcher = RuleBasedDispatcher()
 		val waiting =
@@ -478,8 +472,8 @@ class RuleBasedDispatcherTest {
 			.containsExactly(HighLevelCommand.ReservePath("T1", "e32", "east_exit_2"))
 	}
 
+	/** a RESERVED input set up toward this input reserves toward the chosen candidate */
 	@Test
-	@DisplayName("a RESERVED input set up toward this input reserves toward the chosen candidate")
 	fun reservedInputReservesTowardChosenCandidate() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -501,8 +495,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T2", "zA", "doB2"))
 	}
 
+	/** two inputs sharing the first available target: the second defers and does not fall through */
 	@Test
-	@DisplayName("two inputs sharing the first available target: the second defers and does not fall through")
 	fun sharedFirstAvailableTargetSecondInputDefersWithoutFallingThrough() {
 		// Pins the byte-identical claim of Issue #970: the same-tick dedup (Issue #829) still
 		// works on the pick alone. A deferred input is re-evaluated next tick against a fresh
@@ -534,8 +528,8 @@ class RuleBasedDispatcherTest {
 
 	// ── Path advancement — RESERVED branch ──────────────────────────────────
 
+	/** RESERVED input, path not set up: no reservation */
 	@Test
-	@DisplayName("RESERVED input, path not set up: no reservation")
 	fun reservedNotSetUpMakesNoReservation() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -549,8 +543,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
+	/** RESERVED input, set up, already extended: idempotent skip */
 	@Test
-	@DisplayName("RESERVED input, set up, already extended: idempotent skip")
 	fun reservedSetUpAlreadyExtendedSkips() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -571,8 +565,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
+	/** RESERVED input, set up, not extended: reserves from→to with block's train name */
 	@Test
-	@DisplayName("RESERVED input, set up, not extended: reserves from→to with block's train name")
 	fun reservedSetUpReserves() {
 		val dispatcher = RuleBasedDispatcher()
 		val observed =
@@ -596,8 +590,8 @@ class RuleBasedDispatcherTest {
 
 	// ── All inputs evaluated independently ──────────────────────────────────
 
+	/** of a block's two inputs, only the genuinely eligible one yields a decision */
 	@Test
-	@DisplayName("of a block's two inputs, only the genuinely eligible one yields a decision")
 	fun onlyEligibleInputYieldsDecision() {
 		// Real domain data: a block's occupant can only be approaching one input
 		// (TrackOccupant.nextSemaphore() is single-valued), so at most one of the
@@ -630,8 +624,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("TA", "semA", "nextA"))
 	}
 
+	/** eligible inputs of DIFFERENT blocks with DIFFERENT targets each yield a reservation */
 	@Test
-	@DisplayName("eligible inputs of DIFFERENT blocks with DIFFERENT targets each yield a reservation")
 	fun multipleBlocksEachYieldReservation() {
 		// Documents the frozen-observation + independent-evaluation contract: a
 		// reservation decision for one block does not suppress another block's
@@ -666,11 +660,11 @@ class RuleBasedDispatcherTest {
 		)
 	}
 
+	/**
+	 * Two DIFFERENT trains whose next-hop targets the SAME separator: only the first yields a
+	 * reservation this tick, the second defers.
+	 */
 	@Test
-	@DisplayName(
-		"two DIFFERENT trains whose next-hop targets the SAME separator: only the first yields a " +
-			"reservation this tick, the second defers"
-	)
 	fun sameTargetSeparatorDefersSecondTrainThisTick() {
 		// Goal 10 Stage A3 determinism gate (RuleBasedDispatcherDeterminismTest) found this
 		// exact shape non-deterministically firing a ConflictDetectedEvent on vyhybna.xml: two
@@ -709,8 +703,8 @@ class RuleBasedDispatcherTest {
 		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "doB1", "zB"))
 	}
 
+	/** two eligible inputs of the SAME block both yield a decision (unreachable for real data) */
 	@Test
-	@DisplayName("two eligible inputs of the SAME block both yield a decision (unreachable for real data)")
 	fun sameBlockTwoEligibleInputsBothYield() {
 		// This state is unreachable for real domain data: a block's occupant
 		// approaches at most one input (TrackOccupant.nextSemaphore() is
@@ -749,8 +743,8 @@ class RuleBasedDispatcherTest {
 
 	// ── Observation contract ─────────────────────────────────────────────────
 
+	/** QueuedTrainObservation.destinationInOutName is preserved into the observation */
 	@Test
-	@DisplayName("QueuedTrainObservation.destinationInOutName is preserved into the observation")
 	fun queuedDestinationInOutNameIsPreserved() {
 		val observed = observation(unapprovedTrains = listOf(queued("T1", "outB")))
 
@@ -759,8 +753,8 @@ class RuleBasedDispatcherTest {
 
 	// ── Constructor guard ───────────────────────────────────────────────────
 
+	/** maxConcurrentTrains <= 0 is rejected */
 	@Test
-	@DisplayName("maxConcurrentTrains <= 0 is rejected")
 	fun nonPositiveCapRejected() {
 		assertFailure { RuleBasedDispatcher(maxConcurrentTrains = 0) }
 			.isInstanceOf<IllegalArgumentException>()
@@ -768,8 +762,8 @@ class RuleBasedDispatcherTest {
 			.isInstanceOf<IllegalArgumentException>()
 	}
 
+	/** default cap is the vyhybna physical capacity (2) */
 	@Test
-	@DisplayName("default cap is the vyhybna physical capacity (2)")
 	fun defaultCapIsTwo() {
 		assertThat(RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS).isEqualTo(2)
 	}

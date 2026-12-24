@@ -90,10 +90,11 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		commands: CommandRunner = ScriptedAcceptance.Commands(),
 		sweep: WiredRunner = ScriptedAcceptance.Sweep(),
 		waitBoundSeconds: Long = WAIT_BOUND_SECONDS,
-		provenance: Provenance = Provenance("commit-under-test", "jar-sha256-under-test")
+		provenance: Provenance = Provenance("commit-under-test", "jar-sha256-under-test"),
+		outRoot: File = out
 	) = ModelAcceptanceHarness(
 		run = run,
-		outRoot = out,
+		outRoot = outRoot,
 		endpoint = endpoint,
 		provenance = provenance,
 		wiredRunner = sweep,
@@ -102,6 +103,43 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		track = spy,
 		waitBoundSeconds = { waitBoundSeconds }
 	)
+
+	/** A finished whole run of the harness on the good model, and what its cases read of it. */
+	private class SharedRun(
+		val out: File,
+		val results: List<AcceptanceResult>,
+		val grids: List<SweepGrid>,
+		val spy: ReleaseSpy,
+		val trackedContexts: Int
+	)
+
+	/**
+	 * The whole run [name], made by the first case that asks for it and read by the others: a whole run takes tens
+	 * of seconds, and these cases differ only in what they assert (Issue #1821). A run that throws is not kept, so
+	 * every case that reads it fails, each with the cause.
+	 */
+	private fun sharedRun(
+		name: String,
+		run: AcceptanceRunFile,
+		commands: CommandRunner = ScriptedAcceptance.Commands()
+	): SharedRun =
+		sharedRuns.getOrPut(name) {
+			val folder = sharedOut.resolve(name)
+			val grids = mutableListOf<SweepGrid>()
+			val sweep =
+				WiredRunner { gridFile, out ->
+					grids += SweepGrid.load(gridFile.toPath())
+					ScriptedAcceptance.Sweep().run(gridFile, out)
+				}
+			val good = ScriptedAcceptance.GoodModel()
+			val results = harness(run, { good }, commands, sweep, outRoot = folder).runAll()
+			SharedRun(folder, results, grids, spy, trackedContextCount)
+		}
+
+	private fun goodRun(): SharedRun = sharedRun("good", runFile())
+
+	private fun threeStationsRun(): SharedRun =
+		sharedRun("three-stations", threeStationRun(), ScriptedAcceptance.Commands(withQwen = true))
 
 	/** The preflight of a run against an Ollama that answers the prewarm with [generateReply]. */
 	private fun preflightAgainst(generateReply: String): List<PreflightReport> {
@@ -127,13 +165,12 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `a good model passes every item in both tool modes and the result file holds every line`() {
-		val good = ScriptedAcceptance.GoodModel()
-
-		val result = harness(runFile(), { good }).runAll().single()
+		val shared = goodRun()
+		val result = shared.results.single()
 
 		// Issue #1807: every context of every stage was closed by its creator before the next one opened.
-		spy.assertReleased()
-		assertThat(trackedContextCount, name = "contexts the test base tracks").isEqualTo(0)
+		shared.spy.assertReleased()
+		assertThat(shared.trackedContexts, name = "contexts the test base tracks").isEqualTo(0)
 		assertThat(verdicts(result)).isEqualTo(
 			listOf("1", "L1", "L2", "L3", "6", "7", "8").associateWith {
 				setOf(Verdict.PASS)
@@ -165,10 +202,19 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.thinkKeptWithFormat
 				.orEmpty()
 		).contains("kept")
-		val md = out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_MD).readText()
+		val md =
+			shared.out
+				.resolve(PROFILE)
+				.resolve(ModelAcceptanceHarness.RESULT_MD)
+				.readText()
 		assertThat(md).contains("ollama ps")
 		assertThat(md).contains("nvidia-smi")
-		assertThat(out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_JSON).exists()).isTrue()
+		assertThat(
+			shared.out
+				.resolve(PROFILE)
+				.resolve(ModelAcceptanceHarness.RESULT_JSON)
+				.exists()
+		).isTrue()
 	}
 
 	@Test
@@ -525,12 +571,19 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the first request of each cell and item is kept and named in the transport line`() {
-		val result = harness(runFile(), { ScriptedAcceptance.GoodModel() }).runAll().single()
+		val shared = goodRun()
+		val result = shared.results.single()
 
 		result.transport.forEach { line ->
 			assertThat(line.firstRequestFiles.size, name = "${line.cell} files ${line.firstRequestFiles}").isEqualTo(4)
 			line.firstRequestFiles.forEach {
-				assertThat(out.resolve(PROFILE).resolve(it).readText(), name = it).contains("\"messages\"")
+				assertThat(
+					shared.out
+						.resolve(PROFILE)
+						.resolve(it)
+						.readText(),
+					name = it
+				).contains("\"messages\"")
 			}
 		}
 		val jsonPlan =
@@ -538,7 +591,12 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.single { it.cell.contains("JSON_PLAN") }
 				.firstRequestFiles
 				.first()
-		assertThat(out.resolve(PROFILE).resolve(jsonPlan).readText()).contains("\"format\"")
+		assertThat(
+			shared.out
+				.resolve(PROFILE)
+				.resolve(jsonPlan)
+				.readText()
+		).contains("\"format\"")
 	}
 
 	@Test
@@ -676,10 +734,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the three station cells run on scripted models and each passes every item on its own station`() {
-		val results =
-			harness(threeStationRun(), {
-				ScriptedAcceptance.GoodModel()
-			}, commands = ScriptedAcceptance.Commands(withQwen = true)).runAll()
+		val results = threeStationsRun().results
 
 		assertThat(results.map { it.profile.id }).isEqualTo(listOf(QWEN, PROFILE))
 		val qwen = results.first { it.profile.id == QWEN }
@@ -728,16 +783,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `each station cell runs its own wired grid with the station's example and the qwen2_5 variant override`() {
-		val grids = mutableListOf<SweepGrid>()
-		val sweep =
-			WiredRunner { gridFile, out ->
-				grids += SweepGrid.load(gridFile.toPath())
-				ScriptedAcceptance.Sweep().run(gridFile, out)
-			}
-
-		harness(threeStationRun(), {
-			ScriptedAcceptance.GoodModel()
-		}, ScriptedAcceptance.Commands(withQwen = true), sweep).runAll()
+		val grids = threeStationsRun().grids
 
 		assertThat(grids.map { it.axes.example.single() }.toSet()).isEqualTo(
 			setOf(
@@ -777,6 +823,13 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	private val wiredOnly = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.ALL)
 
 	private companion object {
+		/** The folder of the shared runs: it lives as long as the class, unlike [out]. */
+		@TempDir
+		@JvmStatic
+		lateinit var sharedOut: File
+
+		val sharedRuns = mutableMapOf<String, SharedRun>()
+
 		const val PROFILE = "thinkingcap-qwen-dispatcher"
 		const val QWEN = "qwen25-7b-instruct"
 		const val RESERVE_NUM_CTX = 20_480L
