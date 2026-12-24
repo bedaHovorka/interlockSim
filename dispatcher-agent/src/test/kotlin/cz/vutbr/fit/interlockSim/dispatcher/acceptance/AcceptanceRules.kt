@@ -232,22 +232,26 @@ object AcceptanceRules {
 
 	/**
 	 * Item 6: every call's `prompt_eval_count + eval_count` stays below the profile's `num_ctx` (no context shift). A
-	 * call at or over it fails the line; otherwise a call without both counters, no call at all, or a failed items 6-7
-	 * [run] (its calls are only the first cycles, Issue #1828) leaves it not measured.
+	 * call at or over it fails the line; otherwise a call without both counters, no call at all, a failed items 6-7
+	 * [run] (its calls are only the first cycles, Issue #1828), or a [runSelected] run of this cell that this assembly
+	 * found none kept of leaves it not measured (the deep cycles of the items 6-7 run are the only evidence for the
+	 * late ones, where the context is largest; the L1-L3 calls alone prove nothing about them).
 	 */
 	fun contextFits(
 		cell: String,
 		calls: List<OllamaCallFacts>,
 		numCtx: Long,
-		run: PerfRun? = null
+		run: PerfRun? = null,
+		runSelected: Boolean = false
 	): PassLine {
 		val counted = calls.mapNotNull { it.promptPlusEval?.toLong() }
 		val unmeasured = calls.size - counted.size
 		val over = counted.count { it >= numCtx }
+		val noRunKept = runSelected && run == null
 		val verdict =
 			when {
 				over > 0 -> Verdict.FAIL
-				unmeasured > 0 || calls.isEmpty() || run?.failure != null -> Verdict.NOT_MEASURED
+				unmeasured > 0 || calls.isEmpty() || run?.failure != null || noRunKept -> Verdict.NOT_MEASURED
 				else -> Verdict.PASS
 			}
 		return PassLine(
@@ -256,9 +260,12 @@ object AcceptanceRules {
 			verdict = verdict,
 			figure =
 				failureOf(run) +
+					(if (noRunKept) "the items 6-7 run was never kept; " else "") +
 					"$over of ${calls.size} calls at or over num_ctx $numCtx, $unmeasured without both counters; " +
 					"max ${counted.maxOrNull() ?: "-"}",
-			rule = "every call: prompt_eval_count + eval_count < num_ctx, and the items 6-7 run did not fail"
+			rule =
+				"every call: prompt_eval_count + eval_count < num_ctx, and the selected items 6-7 run was kept " +
+					"and did not fail"
 		)
 	}
 

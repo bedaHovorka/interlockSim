@@ -312,6 +312,18 @@ class AcceptanceRulesTest {
 	}
 
 	@Test
+	fun `item 6 is not measured when the run file selected the items 6-7 run but none was kept`() {
+		val below = listOf(OllamaCallFacts(promptEvalCount = 16_000, evalCount = 383))
+		val at = below + OllamaCallFacts(promptEvalCount = 16_000, evalCount = 384)
+
+		val line = AcceptanceRules.contextFits("c", below, 16_384, null, runSelected = true)
+		assertThat(line.verdict).isEqualTo(Verdict.NOT_MEASURED)
+		assertThat(line.figure).contains("the items 6-7 run was never kept")
+		assertThat(AcceptanceRules.contextFits("c", at, 16_384, null, runSelected = true).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(AcceptanceRules.contextFits("c", below, 16_384).verdict).isEqualTo(Verdict.PASS)
+	}
+
+	@Test
 	fun `item 7 passes with 0 runaways in 200 calls over 100 cycles and fails on one runaway`() {
 		val cycle = { reason: String ->
 			List(2) { OllamaCallFacts(evalCount = 100, evalMs = 1000.0, wallMs = 500.0, doneReason = reason) }

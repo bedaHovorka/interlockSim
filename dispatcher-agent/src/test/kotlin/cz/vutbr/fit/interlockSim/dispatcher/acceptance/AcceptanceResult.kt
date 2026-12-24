@@ -252,7 +252,14 @@ data class AcceptanceResult(
 				val cellCalls = outcomes.filter { it.cell == cell.id }.flatMap { it.facts } + perfCycles.flatten()
 				val numCtx = cell.profile(profiles).numCtx
 				if (cell in run.cellsOf(run.items.perf) || cellCalls.isNotEmpty()) {
-					lines += AcceptanceRules.contextFits(cell.id, cellCalls, numCtx, perfRun)
+					lines +=
+						AcceptanceRules.contextFits(
+							cell.id,
+							cellCalls,
+							numCtx,
+							perfRun,
+							runSelected = cell in run.cellsOf(run.items.perf)
+						)
 				}
 				if (cell in run.cellsOf(run.items.perf)) {
 					val figures = AcceptanceRules.perfFigures(perfCycles)
