@@ -90,9 +90,9 @@ private class TrainArgument(
 
 /**
  * [raw] as the canonical name of a train of the cycle's snapshot, active trains first, then queued ones: the exact
- * name, or the bare number of exactly one known train ([resolveTrainId], Issue #1805). An unknown or ambiguous name
- * is refused `UNKNOWN_TRAIN` with up to three known names; [argument] leads the detail of another argument than
- * `train`.
+ * name, or the number of exactly one known train, bare (Issue #1805) or as `#N` (Issue #1828; [resolveTrainId]). An
+ * unknown or ambiguous name is refused `UNKNOWN_TRAIN` with up to three known names; [argument] leads the detail of
+ * another argument than `train`.
  */
 private fun V2ToolInputs.train(
 	raw: String,

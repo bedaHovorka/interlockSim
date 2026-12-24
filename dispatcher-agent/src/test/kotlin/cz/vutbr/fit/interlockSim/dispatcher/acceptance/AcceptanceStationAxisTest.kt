@@ -16,6 +16,7 @@ import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.messageContains
+import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
@@ -134,7 +135,7 @@ class AcceptanceStationAxisTest {
 			)
 
 		assertThat(line.verdict).isEqualTo(Verdict.NOT_APPLICABLE)
-		assertThat(line.figure).contains("6 target states")
+		assertThat(line.figure).startsWith("6 target states")
 		assertThat(
 			AcceptanceRules
 				.l1("c", "x", "set_route", emptyList(), void = false, planned = 20, available = 20)

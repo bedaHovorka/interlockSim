@@ -42,7 +42,13 @@ data class TransportLine(
 	 * The files that hold the first `/api/chat` request body of each item in the cell (`<profile>/<mode>/first-request-
 	 * <item>.json`): the whole rendered request, message roles, tool-result encoding and `format` schema included.
 	 */
-	val firstRequestFiles: List<String> = emptyList()
+	val firstRequestFiles: List<String> = emptyList(),
+	/**
+	 * The files that hold each item's first `/api/chat` request body that follows a model reply in the cell
+	 * (`<profile>/<mode>/later-request-<item>.json`, Issue #1828): whether and in which field the reply's reasoning is
+	 * sent back. A JSON-plan cycle has one request, so such a cell has none.
+	 */
+	val laterRequestFiles: List<String> = emptyList()
 )
 
 /** The identity of the profile the result is for (#1587). */
@@ -164,7 +170,7 @@ data class AcceptanceResult(
 			appendLine()
 			appendLine(
 				"| Cell | Calls | Request chars | think | format | prompt_eval p50/max | Legal | Corrected | " +
-					"Thinking/content chars p50 | Cycle wall p50 ms | think kept with format | First requests |"
+					"Thinking/content chars p50 | Cycle wall p50 ms | think kept with format | First and later requests |"
 			)
 			appendLine("|---|---|---|---|---|---|---|---|---|---|---|---|")
 			transport.forEach {
@@ -173,7 +179,7 @@ data class AcceptanceResult(
 						"${it.promptEvalCountP50 ?: "-"}/${it.promptEvalCountMax ?: "-"} | ${it.legalCallRate} | " +
 						"${it.correctedAfterDenialRate} | ${it.thinkingCharsP50 ?: "-"}/${it.contentCharsP50 ?: "-"} | " +
 						"${it.cycleWallP50Ms?.let { ms -> "%.0f".format(ms) } ?: "-"} | ${it.thinkKeptWithFormat ?: "-"} | " +
-						"${it.firstRequestFiles.joinToString(" ") { f -> "`$f`" }.ifEmpty { "-" }} |"
+						"${(it.firstRequestFiles + it.laterRequestFiles).joinToString(" ") { f -> "`$f`" }.ifEmpty { "-" }} |"
 				)
 			}
 			appendLine()
@@ -246,7 +252,7 @@ data class AcceptanceResult(
 				val cellCalls = outcomes.filter { it.cell == cell.id }.flatMap { it.facts } + perfCycles.flatten()
 				val numCtx = cell.profile(profiles).numCtx
 				if (cell in run.cellsOf(run.items.perf) || cellCalls.isNotEmpty()) {
-					lines += AcceptanceRules.contextFits(cell.id, cellCalls, numCtx)
+					lines += AcceptanceRules.contextFits(cell.id, cellCalls, numCtx, perfRun)
 				}
 				if (cell in run.cellsOf(run.items.perf)) {
 					val figures = AcceptanceRules.perfFigures(perfCycles)
@@ -294,7 +300,10 @@ data class AcceptanceResult(
 				transport =
 					cells.map {
 						transportOf(it, outcomes, perfOf(folder, it)?.cycles.orEmpty(), cells)
-							.copy(firstRequestFiles = firstRequestFilesOf(folder, it))
+							.copy(
+								firstRequestFiles = requestFilesOf(folder, it, ModelAcceptanceHarness::firstRequestFile),
+								laterRequestFiles = requestFilesOf(folder, it, ModelAcceptanceHarness::laterRequestFile)
+							)
 					},
 				perf = perf,
 				wired = wired,
@@ -332,7 +341,8 @@ data class AcceptanceResult(
 				}
 				if (cell in run.cellsOf(run.items.l3)) {
 					val (s, void) = set(TrialItem.L3, ModelAcceptanceHarness.ALL_TOOLS)
-					add(AcceptanceRules.l3(cell.id, example, s, void, run.l3Cycles))
+					val l1Trials = outcomes.filter { it.cell == cell.id && it.item == TrialItem.L1 }
+					add(AcceptanceRules.l3(cell.id, example, s, void, run.l3Cycles, l1Trials))
 				}
 			}
 
@@ -356,13 +366,14 @@ data class AcceptanceResult(
 				.takeIf { it.exists() }
 				?.let { json.decodeFromString(PerfRun.serializer(), it.readText()) }
 
-		/** The first-request files of [cell] under [folder], as paths relative to [folder]. */
-		private fun firstRequestFilesOf(
+		/** The request files of [cell] under [folder] that [nameOf] names per item, as paths relative to [folder]. */
+		private fun requestFilesOf(
 			folder: File,
-			cell: AcceptanceCell
+			cell: AcceptanceCell,
+			nameOf: (String) -> String
 		): List<String> =
 			(listOf(TrialItem.L1.name, TrialItem.L2.name, TrialItem.L3.name, ModelAcceptanceHarness.PERF_ITEM))
-				.map { "${cell.relativeFolder}/${ModelAcceptanceHarness.firstRequestFile(it)}" }
+				.map { "${cell.relativeFolder}/${nameOf(it)}" }
 				.filter { folder.resolve(it).exists() }
 
 		private fun transportOf(
@@ -398,7 +409,7 @@ data class AcceptanceResult(
 				promptEvalCountP50 = figures.promptEvalCountP50,
 				promptEvalCountMax = figures.promptEvalCountMax,
 				legalCallRate = "${l1.count { it.anyLegal }}/${l1.size}",
-				correctedAfterDenialRate = "${l2.count { it.correctedAfterDenial == true }}/${l2.size}",
+				correctedAfterDenialRate = "${l2.count { it.denialAnswer.corrected }}/${l2.size}",
 				thinkingCharsP50 = figures.thinkingCharsP50,
 				contentCharsP50 = figures.contentCharsP50,
 				cycleWallP50Ms = figures.cycleWallP50Ms,

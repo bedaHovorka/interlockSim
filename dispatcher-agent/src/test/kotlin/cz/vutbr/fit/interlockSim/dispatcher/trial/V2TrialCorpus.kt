@@ -200,7 +200,7 @@ object V2TrialCorpus {
 
 	private const val REROUTE = "reroute"
 
-	/** The cap of [Cycle.legalActions]: the L3 actions of Issue #1631 (3 actions, then a text end). */
+	/** The cap of [Cycle.legalActions]: an L3 cycle offers at least this many legal actions (Issue #1631). */
 	const val LEGAL_ACTION_CAP: Int = 3
 
 	/**
@@ -345,7 +345,9 @@ object TrialJudge {
 		val preCheckCode: String?,
 		val legal: Boolean,
 		/** The tool result text the model read, when it was recorded. */
-		val result: String?
+		val result: String?,
+		/** Whether Koog dropped the call without running it ([V2TrialRunner.dropsCalls], Issue #1828): never [legal]. */
+		val lost: Boolean = false
 	)
 
 	/** The required arguments of each V2 tool (the tool schemas of `ToolGroupRegistry.assembleV2Tools`). */
@@ -437,6 +439,13 @@ object TrialJudge {
 	 * the model got offers no approval of it, so the judge counts one as illegal.
 	 */
 	fun approvableIn(message: String): Set<String> = APPROVABLE_ROW.findAll(message).map { it.groupValues[1] }.toSet()
+
+	/**
+	 * Whether the cycle [message] asks for an action (Issue #1828): a train to approve ([approvableIn]) or a NEXT
+	 * SECTION to set ([CorpusScript.nextHop]). [message] may name its trains in their canonical form.
+	 */
+	fun asksForAction(message: String): Boolean =
+		approvableIn(message).isNotEmpty() || CorpusScript.nextHop(CanonicalTrainNames().real(message)) != null
 
 	private val APPROVABLE_ROW = Regex("""(?m)^- (.+?) \(queued\) -> needs approve_train only""")
 
@@ -534,8 +543,9 @@ object TrialJudge {
 			.associate { tool -> tool.name to tool.parameters.associate { it.name to it.type } }
 
 	/**
-	 * [arguments] with each train argument as the tool resolves it (Issue #1805): the canonical name for the bare
-	 * number of one known train; `approve_train` resolves among the queued trains only. An unresolved name stays.
+	 * [arguments] with each train argument as the tool resolves it (Issue #1805): the canonical name for the
+	 * number of one known train, bare or as `#N` (Issue #1828); `approve_train` resolves among the queued trains only.
+	 * An unresolved name stays.
 	 */
 	private fun withTrainNames(
 		tool: String,

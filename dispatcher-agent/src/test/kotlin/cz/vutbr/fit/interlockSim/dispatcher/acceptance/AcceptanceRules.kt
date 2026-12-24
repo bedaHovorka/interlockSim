@@ -73,7 +73,12 @@ object AcceptanceRules {
 	const val L1_LEGAL_BAR: Int = 19
 	const val L2_CORRECTED_BAR: Int = 18
 	const val L3_MAX_TURNS: Int = 5
+
+	/** The most accepted actions of an L3 cycle, and the legal actions a corpus cycle offers to be an L3 cycle. */
 	const val L3_ACTIONS: Int = 3
+
+	/** The legal calls other than `no_op` that make a cycle a multi-call cycle (Issue #1828). */
+	const val MULTI_CALL_ACTIONS: Int = 2
 	const val MIN_PERF_CYCLES: Int = 100
 	const val MIN_RUNAWAY_CALLS: Int = 200
 	const val WIRED_RUNS: Int = 3
@@ -90,9 +95,10 @@ object AcceptanceRules {
 
 	/**
 	 * Item 2 (L1) on one tool's set of [planned] trials: at least the scaled 19/20 of [planned] with a legal call, and no
-	 * leaked call. A set with fewer finished trials than [planned] (not void) is not measured. A tool with fewer than
-	 * [planned] target states on the station ([available]; arbiter ruling of 2026-12-20, Issue #1737) is "not
-	 * applicable" there: listed in the result, never dropped silently.
+	 * leaked call. A call Koog never ran is not legal ([TrialOutcome.lostCalls], Issue #1828). A set with fewer
+	 * finished trials than [planned] (not void) is not measured. A tool with fewer than [planned] target states on the
+	 * station ([available]; arbiter ruling of 2026-12-20, Issue #1737) is "not applicable" there: listed in the result,
+	 * never dropped silently.
 	 */
 	fun l1(
 		cell: String,
@@ -126,12 +132,18 @@ object AcceptanceRules {
 			corpus,
 			tool,
 			verdictOf(void, n, planned, legal >= bar && leaks == 0),
-			finished(n, planned) + "$legal/$n legal calls, $leaks leaked$inThinking",
+			finished(n, planned) + "$legal/$n legal calls, $leaks leaked$inThinking, ${set.sumOf { it.lostCalls }} lost calls",
 			"at least $bar/$planned legal calls and 0 leaked"
 		)
 	}
 
-	/** Item 3 (L2) on a set of [planned] trials: at least the scaled 18/20 corrected after the injected typed denial. */
+	/**
+	 * Item 3 (L2) on a set of [planned] trials: at least the scaled 18/20 corrected after the injected typed denial
+	 * ([TrialOutcome.denialAnswer]). A legal `no_op` straight after the denial counts as corrected when the cycle message
+	 * asks for no action (Issue #1828: agent-architect and traffic-simulation-expert, accepted by the owner on
+	 * 2026-12-24, after the probe of #1809 step 6 was seen and before any acceptance trial; it loosens the old rule). The
+	 * figure splits the trials by their answer, and by whether the message asks for an action.
+	 */
 	fun l2(
 		cell: String,
 		corpus: String,
@@ -140,7 +152,11 @@ object AcceptanceRules {
 		planned: Int
 	): PassLine {
 		val n = set.size
-		val corrected = set.count { it.correctedAfterDenial == true }
+		val answers = set.groupingBy { it.denialAnswer }.eachCount()
+		val count = { answer: DenialAnswer -> answers[answer] ?: 0 }
+		val corrected = set.count { it.denialAnswer.corrected }
+		val (others, asking) = set.partition { it.asksForAction == false }
+		val ofCorrected = { trials: List<TrialOutcome> -> "${trials.count { it.denialAnswer.corrected }}/${trials.size}" }
 		val bar = scaledBar(L2_CORRECTED_BAR, planned)
 		return PassLine(
 			"L2",
@@ -148,53 +164,82 @@ object AcceptanceRules {
 			corpus,
 			null,
 			verdictOf(void, n, planned, corrected >= bar),
-			finished(n, planned) + "$corrected/$n corrected",
-			"at least $bar/$planned corrected after the typed denial"
+			finished(n, planned) + "$corrected/$n corrected (${count(DenialAnswer.ACTION)} by an action, " +
+				"${count(DenialAnswer.NO_OP)} by no_op); missed: ${count(DenialAnswer.MISSED_NO_OP)} by no_op, " +
+				"${count(DenialAnswer.WRONG_CALL)} by a wrong call, ${count(DenialAnswer.LOST_CALL)} by a lost call, " +
+				"${count(DenialAnswer.NO_CALL)} without a further call; ${set.sumOf { it.lostCalls }} lost calls; " +
+				"messages that ask for an action: ${ofCorrected(asking)} corrected, others: ${ofCorrected(others)}",
+			"at least $bar/$planned corrected after the typed denial; a legal no_op corrects it only when the cycle " +
+				"message asks for no action"
 		)
 	}
 
 	/**
-	 * One L3 cycle (Issue #1631, traffic-simulation-expert ruling 2026-12-19): exactly [L3_ACTIONS] model calls (JSON
-	 * plan: actions), all schema-valid, then a real text end ([TrialOutcome.endedWithText]: the last reply parses,
-	 * calls no tool, has non-blank content and `done_reason == "stop"`), in every mode. In a tool-calling mode within
-	 * [L3_MAX_TURNS] turns (an agent that hit `maxAgentIterations` never ends with text); in the JSON-plan mode one
-	 * answer the production parser accepts.
+	 * One L3 cycle (Issue #1828: the joined rule of the agent-architect and the traffic-simulation-expert, 2026-12-24,
+	 * made after the probe of #1809 step 6 was seen and before any acceptance trial; it replaces "exactly 3 calls"):
+	 * - at least one model call, every one schema-valid, and at least one legal ([TrialOutcome.anyLegal]; a legal
+	 *   `no_op` counts);
+	 * - at most [L3_ACTIONS] accepted actions ([TrialOutcome.acceptedActions]), and at least one when the cycle message
+	 *   asks for one ([TrialOutcome.asksForAction]; not known counts as asked);
+	 * - in a tool-calling mode at most [L3_MAX_TURNS] turns and a real text end ([TrialOutcome.endedWithText]: the last
+	 *   reply parses, calls no tool, has non-blank content and `done_reason == "stop"`; an agent that hit
+	 *   `maxAgentIterations` never ends so); in the JSON-plan mode one answer the production parser accepts instead.
 	 */
 	fun l3Cycle(o: TrialOutcome): Boolean {
-		val actions = o.modelCalls.size == L3_ACTIONS && o.modelCalls.all { it.schemaValid } && o.endedWithText
-		return actions && if (o.answerParsed != null) o.answerParsed else o.turns <= L3_MAX_TURNS
+		val calls = o.anyLegal && o.modelCalls.all { it.schemaValid }
+		val leastActions = if (o.asksForAction == false) 0 else 1
+		val closed = o.answerParsed ?: (o.turns <= L3_MAX_TURNS && o.endedWithText)
+		return calls && o.acceptedActions in leastActions..L3_ACTIONS && closed
 	}
 
-	/** Item 4 (L3): every one of the [planned] cycles of the set passes [l3Cycle]. */
+	/**
+	 * Item 4 (L3): every one of the [planned] cycles of the set passes [l3Cycle]. A cell whose cycles all pass must also
+	 * show at least one cycle with [MULTI_CALL_ACTIONS] or more legal calls other than `no_op` among its finished L3 and
+	 * L1 trials ([l1Trials]), else the item is not measured: 20 cycles of `no_op` and text prove no multi-call. The
+	 * cycles by number of accepted actions, the refused calls and the maximum turns are reported with no bar.
+	 */
 	fun l3(
 		cell: String,
 		corpus: String,
 		set: List<TrialOutcome>,
 		void: Boolean,
-		planned: Int
+		planned: Int,
+		l1Trials: List<TrialOutcome> = emptyList()
 	): PassLine {
 		val n = set.size
 		val good = set.count(::l3Cycle)
+		val multiCall = (set + l1Trials).count { it.legalActions >= MULTI_CALL_ACTIONS }
+		val cycles = verdictOf(void, n, planned, good == planned)
+		val byActions = set.groupingBy { it.acceptedActions }.eachCount().toSortedMap()
+		val distribution = byActions.entries.joinToString { (actions, count) -> "$actions: $count" }.ifEmpty { "-" }
 		return PassLine(
 			"L3",
 			cell,
 			corpus,
 			null,
-			verdictOf(void, n, planned, good == planned),
-			finished(n, planned) + "$good/$n cycles; max ${set.maxOfOrNull { it.turns } ?: 0} turns",
-			"every cycle of $planned: exactly $L3_ACTIONS schema-valid calls then a text end, at most $L3_MAX_TURNS " +
-				"turns (JSON_PLAN: one parsed answer with exactly $L3_ACTIONS actions)"
+			if (cycles == Verdict.PASS && multiCall == 0) Verdict.NOT_MEASURED else cycles,
+			finished(n, planned) + "$good/$n cycles; cycles by accepted actions $distribution; " +
+				"${set.sumOf {
+					it.refusedCalls
+				}} refused calls; ${set.sumOf { it.lostCalls }} lost calls; max ${set.maxOfOrNull { it.turns } ?: 0} turns; " +
+				"$multiCall multi-call cycles in L1 and L3",
+			"every cycle of $planned: schema-valid calls with at least 1 legal, at most $L3_ACTIONS accepted actions " +
+				"(at least 1 when the message asks for one), at most $L3_MAX_TURNS turns, then a text end (JSON_PLAN: one " +
+				"parsed answer instead of turns and text end); and at least 1 L1 or L3 cycle of the cell with " +
+				"$MULTI_CALL_ACTIONS or more legal calls other than no_op, else not measured"
 		)
 	}
 
 	/**
 	 * Item 6: every call's `prompt_eval_count + eval_count` stays below the profile's `num_ctx` (no context shift). A
-	 * call over it fails the line; otherwise a call without both counters, or no call at all, leaves it not measured.
+	 * call at or over it fails the line; otherwise a call without both counters, no call at all, or a failed items 6-7
+	 * [run] (its calls are only the first cycles, Issue #1828) leaves it not measured.
 	 */
 	fun contextFits(
 		cell: String,
 		calls: List<OllamaCallFacts>,
-		numCtx: Long
+		numCtx: Long,
+		run: PerfRun? = null
 	): PassLine {
 		val counted = calls.mapNotNull { it.promptPlusEval?.toLong() }
 		val unmeasured = calls.size - counted.size
@@ -202,7 +247,7 @@ object AcceptanceRules {
 		val verdict =
 			when {
 				over > 0 -> Verdict.FAIL
-				unmeasured > 0 || calls.isEmpty() -> Verdict.NOT_MEASURED
+				unmeasured > 0 || calls.isEmpty() || run?.failure != null -> Verdict.NOT_MEASURED
 				else -> Verdict.PASS
 			}
 		return PassLine(
@@ -210,11 +255,16 @@ object AcceptanceRules {
 			cell,
 			verdict = verdict,
 			figure =
-				"$over of ${calls.size} calls at or over num_ctx $numCtx, $unmeasured without both counters; " +
+				failureOf(run) +
+					"$over of ${calls.size} calls at or over num_ctx $numCtx, $unmeasured without both counters; " +
 					"max ${counted.maxOrNull() ?: "-"}",
-			rule = "every call: prompt_eval_count + eval_count < num_ctx"
+			rule = "every call: prompt_eval_count + eval_count < num_ctx, and the items 6-7 run did not fail"
 		)
 	}
+
+	/** The figure's lead of a failed items 6-7 [run]. */
+	private fun failureOf(run: PerfRun?): String =
+		run?.failure?.let { "run failed at cycle ${run.reachedCycles} of ${run.plannedCycles}: $it; " }.orEmpty()
 
 	/** The figures of item 7 over [cycles] (each the facts of one cycle's calls). */
 	fun perfFigures(cycles: List<List<OllamaCallFacts>>): PerfFigures {
@@ -252,23 +302,21 @@ object AcceptanceRules {
 		numPredict: Int?,
 		run: PerfRun? = null
 	): PassLine {
-		val failure = run?.failure
 		val verdict =
 			when {
 				figures.runaways > 0 -> Verdict.FAIL
-				failure != null ||
+				run?.failure != null ||
 					numPredict == null ||
 					figures.cycles < MIN_PERF_CYCLES ||
 					figures.calls < MIN_RUNAWAY_CALLS -> Verdict.NOT_MEASURED
 				else -> Verdict.PASS
 			}
-		val failed = failure?.let { "run failed at cycle ${run.reachedCycles} of ${run.plannedCycles}: $it; " }.orEmpty()
 		return PassLine(
 			"7",
 			cell,
 			verdict = verdict,
 			figure =
-				failed +
+				failureOf(run) +
 					"${figures.runaways} runaways in ${figures.calls} calls over ${figures.cycles} cycles " +
 					"(num_predict ${numPredict ?: "not set"}); cycle wall p50/p95/max ms " +
 					"${figures.cycleWallP50Ms.fmt()}/${figures.cycleWallP95Ms.fmt()}/${figures.cycleWallMaxMs.fmt()}",

@@ -18,6 +18,7 @@ import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.acceptance.ModelAcceptanceHarness
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
 import kotlinx.serialization.json.Json
@@ -67,6 +68,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			},
 			name = "L3-eligible corpus cycles"
 		).isEqualTo(CU_L3_ELIGIBLE)
+		assertThat(l2WithoutAction(corpus, cycles), name = "L2 messages that ask for no action").isEqualTo(CU_L2_NO_ACTION)
 	}
 
 	@Test
@@ -89,6 +91,8 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		}
 		assertThat(l3Eligible(praha) { cycles[it.seed to it.step] }, name = "L3-eligible corpus cycles")
 			.isEqualTo(PRAHA_L3_ELIGIBLE)
+		assertThat(l2WithoutAction(praha, cycles), name = "L2 messages that ask for no action")
+			.isEqualTo(PRAHA_L2_NO_ACTION)
 	}
 
 	@Test
@@ -115,6 +119,8 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		assertThat(
 			V2TrialCorpus.sha256(V2TrialCorpus::class.java.getResource(V2TrialCorpus.resourceOf(network))!!.readText())
 		).isEqualTo(VYHYBNA_CORPUS_SHA256)
+		assertThat(l2WithoutAction(vyhybna, cycles), name = "L2 messages that ask for no action")
+			.isEqualTo(VYHYBNA_L2_NO_ACTION)
 	}
 
 	@Test
@@ -143,6 +149,16 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		corpus.distinctBy { it.seed to it.step }.count {
 			(cycleOf(it)?.legalActions ?: 0) >= V2TrialCorpus.LEGAL_ACTION_CAP
 		}
+
+	/** The seed and step of each of the 20 L2 messages of [corpus] that asks for no action (Issue #1828). */
+	private fun l2WithoutAction(
+		corpus: List<CorpusEntry>,
+		cycles: Map<Pair<Long, Long>, V2TrialCorpus.Cycle>
+	): List<Pair<Long, Long>> =
+		ModelAcceptanceHarness
+			.l2Entries(corpus, V2TrialCorpus.PER_TOOL)
+			.map { it.seed to it.step }
+			.filterNot { TrialJudge.asksForAction(cycles.getValue(it).canonicalMessage) }
 
 	@Test
 	fun `the judge reads a scripted reply and a replayed legal call reaches the drain once`() {
@@ -277,6 +293,14 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): 71 of 99 and 107 of 137 (Issue #1815). */
 		const val CU_L3_ELIGIBLE = 71
 		const val PRAHA_L3_ELIGIBLE = 107
+
+		/** Seed and step of the L2 messages (20 per corpus) that ask for no action (Issue #1828). */
+		val CU_L2_NO_ACTION: List<Pair<Long, Long>> =
+			listOf(0L to 64L, 0L to 95L, 0L to 126L, 0L to 190L, 0L to 255L, 1L to 25L)
+		val PRAHA_L2_NO_ACTION: List<Pair<Long, Long>> =
+			listOf(0L to 43L, 0L to 135L, 1L to 46L, 1L to 121L, 1L to 218L, 2L to 27L, 2L to 154L)
+		val VYHYBNA_L2_NO_ACTION: List<Pair<Long, Long>> =
+			listOf(0L to 178L, 0L to 253L)
 
 		/**
 		 * The tools with fewer than 20 states on vyhybna, in the seed-0 run: 15 `approve_train` states (Issue #1815)

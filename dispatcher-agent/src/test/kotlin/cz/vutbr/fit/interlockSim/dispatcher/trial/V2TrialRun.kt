@@ -120,6 +120,9 @@ interface ModelBackend {
  * every cycle message, deterministic; the run names its trains from `Train #1` ([restartTrainNumbering]), and a
  * message is compared in its [CanonicalTrainNames] form.
  *
+ * The engine-liveness watchdog is off in the run ([disarmEngineLiveness], Issue #1828): the lock-step's wait bound is
+ * what ends a cycle that does not answer.
+ *
  * The creator closes the run (`use`): [close] ends what a run that never started still holds and closes the context,
  * so a finished trial releases its context and its whole run (Issue #1807); a construction that fails releases what
  * it already made the same way. The first `OutOfMemoryError` of a cycle, a model call or the simulation — also when
@@ -221,6 +224,7 @@ class V2TrialRun(
 			server.dispatcher = Dispatch()
 			server.start()
 			context = track(created)
+			disarmEngineLiveness()
 			context.getInOuts()
 			loop = network.loop(context, endTime, trafficSeed)
 			val lockStep = RoutedLockStep(waitBoundSeconds = waitBoundSeconds)
@@ -337,6 +341,17 @@ class V2TrialRun(
 			release()
 			throw t
 		}
+	}
+
+	/**
+	 * Switches the engine-liveness watchdog off for this run (Issue #1828) and keeps every other harness setting. The
+	 * lock-step blocks simulated time while the model answers, so the watchdog's budget (120 s of wall time plus 0.05 s
+	 * per simulated second) would end a long run of a slow model as `ENGINE_STALLED`; the lock-step's wait bound
+	 * already ends a cycle that never answers.
+	 */
+	private fun disarmEngineLiveness() {
+		val settings = context.runHarnessSettings
+		context.runHarnessSettings = settings.copy(watchdog = settings.watchdog.copy(engineLiveness = false))
 	}
 
 	/**
@@ -604,6 +619,13 @@ class V2TrialRun(
 				val calls = (message["tool_calls"] as? JsonArray).orEmpty()
 				val content = (message["content"] as? JsonPrimitive)?.contentOrNull
 				calls.isEmpty() && !content.isNullOrBlank() && (reply["done_reason"] as? JsonPrimitive)?.contentOrNull == "stop"
+			}.getOrDefault(false)
+
+		/** Whether [replyBody] has a `message.content` that is not empty (a blank one counts, as it does for Koog). */
+		fun hasContent(replyBody: String): Boolean =
+			runCatching {
+				val message = Json.parseToJsonElement(replyBody).jsonObject["message"]?.jsonObject
+				!(message?.get("content") as? JsonPrimitive)?.contentOrNull.isNullOrEmpty()
 			}.getOrDefault(false)
 
 		/** The tool calls of a reply body, in order: name and arguments. */

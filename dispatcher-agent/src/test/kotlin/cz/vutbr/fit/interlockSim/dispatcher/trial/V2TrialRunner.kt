@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.util.IdentityHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 
@@ -43,7 +44,12 @@ class TrialRecord(
 	/** In the JSON-plan mode: whether the model's answer parsed as the plan object; `null` in the tool-calling modes. */
 	val answerParsed: Boolean? = null,
 	/** The rebuilt message at the step in the form the corpus hashes (canonical names, tool-calling closing line). */
-	val stepMessage: String? = null
+	val stepMessage: String? = null,
+	/**
+	 * Whether the message of the judged cycle asks for an action ([TrialJudge.asksForAction], Issue #1828). It is the
+	 * message the model answered: in an L2 trial of the JSON-plan mode the one after [stepMessage]'s.
+	 */
+	val asksForAction: Boolean? = null
 ) {
 	/** The model's own calls: [calls] without the injected one. */
 	val modelCalls: List<TrialJudge.Judged> get() = if (injected) calls.drop(1) else calls
@@ -194,26 +200,31 @@ class V2TrialRunner(
 			injected = injectDenial,
 			answerParsed = parsed,
 			stepMessage = outcome.stepMessage,
-			runFailure = outcome.failure?.toString()
+			runFailure = outcome.failure?.toString(),
+			asksForAction = outcome.asksForAction
 		)
 	}
 
 	/**
 	 * The tool calls of the judged cycle [atStep], each judged with its JSON arguments as sent (the typed check of
 	 * [TrialJudge.judge]) and with its own result: the next request carries one result per call of this reply, in
-	 * call order, in either tool mode ([V2TrialRun.toolResultsOfRequest]).
+	 * call order, in either tool mode ([V2TrialRun.toolResultsOfRequest]). The calls of a last reply that Koog dropped
+	 * ([dropsCalls]) are lost and not legal, whatever their tool.
 	 */
 	private fun toolCalls(
 		atStep: List<ChatExchange>,
 		judge: (String, JsonObject, String?) -> TrialJudge.Judged
-	): List<TrialJudge.Judged> =
-		atStep.flatMapIndexed { i, exchange ->
+	): List<TrialJudge.Judged> {
+		val lastDropped = dropsCalls(atStep, TimeUnit.SECONDS.toNanos(profile.inferenceTimeoutSeconds))
+		return atStep.flatMapIndexed { i, exchange ->
 			val next = atStep.getOrNull(i + 1)
 			val results = next?.let { V2TrialRun.toolResultsOfRequest(it.turn.requestBody) }.orEmpty()
 			V2TrialRun.toolCallsOf(exchange.replyBody).mapIndexed { j, (tool, json) ->
-				judge(tool, json, results.getOrNull(j))
+				val judged = judge(tool, json, results.getOrNull(j))
+				if (next == null && lastDropped) judged.copy(legal = false, lost = true) else judged
 			}
 		}
+	}
 
 	/**
 	 * The JSON-plan answer of the judged cycle as calls, each judged with its raw JSON arguments (the typed check of
@@ -286,7 +297,8 @@ class V2TrialRunner(
 			record.samplingSeed,
 			record.injected,
 			record.answerParsed,
-			record.stepMessage
+			record.stepMessage,
+			record.asksForAction
 		)
 	}
 
@@ -298,6 +310,8 @@ class V2TrialRunner(
 		val held: Set<String>,
 		/** The trains the judged cycle's message asks to approve ([TrialJudge.approvableIn]). */
 		val approvable: Set<String>,
+		/** Whether the judged cycle's message asks for an action ([TrialJudge.asksForAction]). */
+		val asksForAction: Boolean,
 		/** The failure that ended the run ([V2TrialRun.start]), `null` when it ran to its end. */
 		val failure: Throwable?,
 		val stepMessage: String?
@@ -320,6 +334,7 @@ class V2TrialRunner(
 		var snapshot: cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot? = null
 		var held = emptySet<String>()
 		var approvable = emptySet<String>()
+		var asksForAction = true
 		lateinit var run: V2TrialRun
 		val script = lazy { CorpusScript(run, network.holdEvery, network.admitCap, network.learnVia, network.routeHeldTrain) }
 		val backend =
@@ -366,11 +381,12 @@ class V2TrialRunner(
 					snapshot = run.snapshot()
 					held = run.heldTrains()
 					approvable = TrialJudge.approvableIn(message)
+					asksForAction = TrialJudge.asksForAction(message)
 				}
 			}
 			val failure = run.start()
 			if (snapshot == null) throw IllegalStateException("The run never reached step $judgeTick of $entry", failure)
-			read(RunOutcome(run, names, matches, snapshot, held, approvable, failure, stepMessage))
+			read(RunOutcome(run, names, matches, snapshot, held, approvable, asksForAction, failure, stepMessage))
 		}
 	}
 
@@ -411,7 +427,9 @@ class V2TrialRunner(
 		private const val CONTROL_STEP_SECONDS: Long = 2L
 		private const val REPLAY_ID_BASE = 100_000
 		private const val INJECTED_ID = 900_000
-		private const val ERROR_RESULT = "returned an error"
+
+		/** What the result of every refused or failed tool call says (`ToolResultRewritingPromptExecutor`). */
+		const val ERROR_RESULT: String = "returned an error"
 
 		/** The endpoint of the injected `set_route`: no point of any network has this name. */
 		const val INJECTED_TARGET: String = "no-such-endpoint"
@@ -419,6 +437,32 @@ class V2TrialRunner(
 		/** The train of the injected `set_route` when no train is active. */
 		const val INJECTED_TRAIN: String = "Train #999999"
 		private val ACTIVE_TRAIN = Regex("""- (Train #\d+) \(active\)""")
+
+		/**
+		 * Whether Koog dropped the tool calls of the last reply of [cycle], the exchanges of one tool-calling cycle in
+		 * order, without running them (Issue #1828; the defect itself is #1830, Goal 9C). In `singleRunStrategy` of Koog
+		 * 1.1.1 a reply to a tool result that holds text ends the cycle at the text, so its calls get no result and leave
+		 * no trace. The signal, all of:
+		 * - it is the cycle's last reply, so no later request carries a result;
+		 * - it answers a tool result (`turnInCycle > 0`): the calls beside text in a cycle's first reply do run;
+		 * - it has `tool_calls` and a `content` that is not empty (a blank one counts: Koog makes a text part of it).
+		 *
+		 * The other calls without a result are not lost, and their legality is judged as before:
+		 * - a cycle cut by `maxAgentIterations` ends at a reply with calls and no text (with text, Koog takes the text's
+		 *   edge first, so the calls are dropped by the strategy and not by the cap);
+		 * - a timed-out cycle: the last reply came at or after the deadline, so the model's time in [cycle] has reached
+		 *   [deadlineNanos], the profile's inference timeout, which bounds the whole cycle.
+		 */
+		fun dropsCalls(
+			cycle: List<ChatExchange>,
+			deadlineNanos: Long
+		): Boolean {
+			val last = cycle.lastOrNull() ?: return false
+			return last.turn.turnInCycle > 0 &&
+				V2TrialRun.toolCallsOf(last.replyBody).isNotEmpty() &&
+				V2TrialRun.hasContent(last.replyBody) &&
+				cycle.sumOf { it.wallNanos } < deadlineNanos
+		}
 
 		/** The exchanges of the first cycle in [atTick] (a tick's exchanges, in order): up to the next cycle start. */
 		private fun firstCycle(atTick: List<ChatExchange>): List<ChatExchange> {

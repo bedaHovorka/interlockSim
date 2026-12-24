@@ -37,6 +37,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.trial.OllamaForwarding
 import cz.vutbr.fit.interlockSim.dispatcher.trial.ReleaseSpy
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockWebServer
@@ -257,7 +258,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 			assertThat(v.getValue(it), name = "item $it").isEqualTo(setOf(Verdict.FAIL))
 		}
 		val leaked = result.passLines.filter { it.item == "L1" && it.cell.contains("INLINED_TOOL_CALLS") }
-		assertThat(leaked.all { "0 leaked" !in it.figure }, name = "leaks counted: $leaked").isTrue()
+		assertThat(leaked.all { ", 0 leaked" !in it.figure }, name = "leaks counted: $leaked").isTrue()
 	}
 
 	@Test
@@ -276,6 +277,61 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		val outcomes = TrialLedger(out.resolve(PROFILE)).outcomes()
 		assertThat(outcomes.map { it.answerParsed }.toSet(), name = "answer parsed").isEqualTo(setOf(false))
 		assertThat(outcomes.flatMap { it.calls }, name = "calls of an unparseable answer").isEmpty()
+	}
+
+	private val l3Only = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.ALL, CellScope.NONE, CellScope.NONE)
+
+	/** The deterministic proof of a 3-call cycle, which the live item 4 no longer demands (Issue #1828). */
+	@Test
+	fun `a scripted L3 cycle of 3 calls, 2 of them accepted actions, closes with a text end in both transports`() {
+		val modes = listOf(ToolMode.INLINED_TOOL_CALLS, ToolMode.NATIVE_TOOL_RESULTS)
+
+		val result = harness(runFile(toolModes = modes, items = l3Only), { ScriptedAcceptance.GoodModel() }).runAll().single()
+
+		val outcomes = TrialLedger(out.resolve(PROFILE)).outcomes()
+		assertThat(outcomes, name = "one L3 trial per mode").hasSize(modes.size)
+		outcomes.forEach { trial ->
+			assertThat(trial.calls.map { it.tool }, name = trial.id).isEqualTo(listOf("set_route", "renew_route", "no_op"))
+			assertThat(trial.calls.all { it.result != null }, name = "${trial.id}: every call answered").isTrue()
+			assertThat(trial.acceptedActions, name = "${trial.id}: accepted actions").isEqualTo(2)
+			assertThat(trial.asksForAction, name = "${trial.id}: the message asks for an action").isEqualTo(true)
+			assertThat(trial.turns, name = "${trial.id}: turns").isEqualTo(4)
+			assertThat(trial.endedWithText, name = "${trial.id}: text end").isTrue()
+		}
+		assertThat(verdicts(result).getValue("L3")).isEqualTo(setOf(Verdict.PASS))
+	}
+
+	@Test
+	fun `a call Koog drops because text stands beside it is lost, not legal and counted`() {
+		val modes = listOf(ToolMode.INLINED_TOOL_CALLS, ToolMode.NATIVE_TOOL_RESULTS)
+		val run = runFile(toolModes = modes, items = l3Only.copy(l1 = CellScope.ALL, l2 = CellScope.ALL))
+
+		val result = harness(run, { ScriptedAcceptance.TextBesideCallsModel() }).runAll().single()
+
+		// The first call of each L1 and L3 cycle runs and is legal, the second is lost; in L2 the correction is lost.
+		TrialLedger(out.resolve(PROFILE)).outcomes().forEach { trial ->
+			assertThat(trial.modelCalls.map { it.lost }, name = "${trial.id}: lost")
+				.isEqualTo(if (trial.item == TrialItem.L2) listOf(true) else listOf(false, true))
+			assertThat(trial.modelCalls.map { it.legal }, name = "${trial.id}: legal")
+				.isEqualTo(if (trial.item == TrialItem.L2) listOf(false) else listOf(true, false))
+		}
+		val verdicts = verdicts(result)
+		assertThat(verdicts["L1"], name = "L1").isEqualTo(setOf(Verdict.PASS))
+		assertThat(verdicts["L2"], name = "L2").isEqualTo(setOf(Verdict.FAIL))
+		assertThat(verdicts["L3"], name = "L3").isEqualTo(setOf(Verdict.FAIL))
+		result.passLines.filter { it.item in setOf("L1", "L2", "L3") }.forEach {
+			assertThat(it.figure, name = "${it.item} ${it.cell} ${it.tool}").contains(" 1 lost calls")
+		}
+	}
+
+	@Test
+	fun `L3 of a model that never makes 2 actions in a cycle is not measured`() {
+		val run = runFile(items = l3Only.copy(l1 = CellScope.ALL))
+
+		val result = harness(run, { ScriptedAcceptance.GoodModel(renews = false) }).runAll().single()
+
+		assertThat(verdicts(result).getValue("L1"), name = "L1").isEqualTo(setOf(Verdict.PASS))
+		assertThat(verdicts(result).getValue("L3"), name = "L3").isEqualTo(setOf(Verdict.NOT_MEASURED))
 	}
 
 	@Test
@@ -330,7 +386,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
-	fun `a perf run that crashes after model output is kept with its failure and item 7 is not a pass`() {
+	fun `a perf run that crashes after model output is kept with its failure and items 6 and 7 are not measured`() {
 		val run =
 			runFile(
 				toolModes = listOf(ToolMode.INLINED_TOOL_CALLS),
@@ -343,6 +399,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		val item7 = result.passLines.single { it.item == "7" }
 		assertThat(item7.verdict, name = item7.figure).isEqualTo(Verdict.NOT_MEASURED)
 		assertThat(item7.figure).contains("run failed at cycle")
+		val item6 = result.passLines.single { it.item == "6" }
+		assertThat(item6.verdict, name = item6.figure).isEqualTo(Verdict.NOT_MEASURED)
 		assertThat(TrialLedger(out.resolve(PROFILE)).infra(), name = "reruns").isEmpty()
 		val perf =
 			Json.decodeFromString(
@@ -481,6 +539,33 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.firstRequestFiles
 				.first()
 		assertThat(out.resolve(PROFILE).resolve(jsonPlan).readText()).contains("\"format\"")
+	}
+
+	@Test
+	fun `the first request that follows a model reply is kept once per item and named in the transport line`() {
+		val result = harness(runFile(), { ScriptedAcceptance.GoodModel() }).runAll().single()
+
+		val inlined = result.transport.single { it.cell.contains("INLINED_TOOL_CALLS") }
+		assertThat(inlined.laterRequestFiles.map { it.substringAfterLast('/') }).isEqualTo(
+			listOf("L1", "L2", "L3", "perf").map { "later-request-$it.json" }
+		)
+		inlined.laterRequestFiles.forEach { file ->
+			val assistant =
+				Json
+					.parseToJsonElement(out.resolve(PROFILE).resolve(file).readText())
+					.jsonObject
+					.getValue("messages")
+					.jsonArray
+					.map { it.jsonObject }
+					.filter { it["role"]?.jsonPrimitive?.content == "assistant" }
+			// An L2 cycle leads with the harness's injected call: its kept request also carries the model's own reply.
+			assertThat(assistant.size, name = "assistant messages of $file").isEqualTo(if ("L2" in file) 2 else 1)
+		}
+		assertThat(
+			out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_MD).readText()
+		).contains("later-request-L1.json")
+		// A JSON-plan cycle is one request: no request of it follows a reply.
+		assertThat(result.transport.single { it.cell.contains("JSON_PLAN") }.laterRequestFiles).isEmpty()
 	}
 
 	@Test
