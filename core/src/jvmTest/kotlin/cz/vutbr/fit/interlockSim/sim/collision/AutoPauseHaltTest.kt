@@ -28,6 +28,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
+private fun newAutoPauseHaltContext(): DefaultSimulationContext =
+	TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
+
 /**
  * Integration tests for Goal 3 SP5/SP7 auto-pause and auto-halt behaviour (#615, #617).
  *
@@ -76,7 +79,7 @@ class AutoPauseHaltTest : KoinTestBase() {
 	// ── Helpers ───────────────────────────────────────────────────────────────
 
 	private fun newContext(): DefaultSimulationContext {
-		val ctx = TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
+		val ctx = newAutoPauseHaltContext()
 		context = ctx
 		return ctx
 	}
@@ -346,7 +349,7 @@ internal object AutoPauseHaltConsistencyScenarios {
 	}
 
 	fun autoHaltTrainOnViolationInvokesCallbackOnce() {
-		TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false).use { ctx ->
+		newAutoPauseHaltContext().use { ctx ->
 			val block: DynamicTrackBlock = ctx.getGraph().values().first()
 			val service = DefaultCollisionDetectionService(NoOpPauseController)
 			service.autoHaltTrainOnViolation = true
