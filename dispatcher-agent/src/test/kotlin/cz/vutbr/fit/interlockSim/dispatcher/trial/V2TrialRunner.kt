@@ -174,7 +174,10 @@ class V2TrialRunner(
 			)
 		}
 		val judge = { tool: String, json: JsonObject, result: String? ->
-			canonical(TrialJudge.judge(tool, json, outcome.snapshot!!, outcome.run.routeTable, outcome.held, result))
+			val snapshot = outcome.snapshot!!
+			canonical(
+				TrialJudge.judge(tool, json, snapshot, outcome.run.routeTable, outcome.held, outcome.approvable, result)
+			)
 		}
 		val (calls, parsed) =
 			if (jsonPlan) {
@@ -293,6 +296,8 @@ class V2TrialRunner(
 		val messageMatches: Boolean,
 		val snapshot: cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot?,
 		val held: Set<String>,
+		/** The trains the judged cycle's message asks to approve ([TrialJudge.approvableIn]). */
+		val approvable: Set<String>,
 		/** The failure that ended the run ([V2TrialRun.start]), `null` when it ran to its end. */
 		val failure: Throwable?,
 		val stepMessage: String?
@@ -314,6 +319,7 @@ class V2TrialRunner(
 		var stepMessage: String? = null
 		var snapshot: cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot? = null
 		var held = emptySet<String>()
+		var approvable = emptySet<String>()
 		lateinit var run: V2TrialRun
 		val script = lazy { CorpusScript(run, network.holdEvery, network.admitCap, network.learnVia, network.routeHeldTrain) }
 		val backend =
@@ -359,11 +365,12 @@ class V2TrialRunner(
 				if (tick == judgeTick && snapshot == null) {
 					snapshot = run.snapshot()
 					held = run.heldTrains()
+					approvable = TrialJudge.approvableIn(message)
 				}
 			}
 			val failure = run.start()
 			if (snapshot == null) throw IllegalStateException("The run never reached step $judgeTick of $entry", failure)
-			read(RunOutcome(run, names, matches, snapshot, held, failure, stepMessage))
+			read(RunOutcome(run, names, matches, snapshot, held, approvable, failure, stepMessage))
 		}
 	}
 

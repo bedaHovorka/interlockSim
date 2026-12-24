@@ -10,11 +10,16 @@
 package cz.vutbr.fit.interlockSim.dispatcher.trial
 
 import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.containsExactly
+import assertk.assertions.doesNotContain
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.sim.QueuedTrainObservation
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.DisplayName
@@ -32,6 +37,7 @@ class TrialJudgeTest {
 			Json.parseToJsonElement(arguments).jsonObject,
 			DispatchLoopSnapshot.EMPTY,
 			RouteTable.EMPTY,
+			emptySet(),
 			emptySet()
 		)
 
@@ -77,5 +83,58 @@ class TrialJudgeTest {
 
 		assertThat(TrialJudge.correctedAfterDenial(listOf(denied, invalidNoOp)), name = "invalid no_op").isEqualTo(false)
 		assertThat(TrialJudge.correctedAfterDenial(listOf(denied, validNoOp)), name = "valid no_op").isEqualTo(true)
+	}
+
+	@Test
+	fun `approve_train of a queued train is legal when the message asks for its approval`() {
+		val message = "- Train #1 (queued) -> needs approve_train only — its first route is offered later."
+
+		assertThat(approval(message).legal, name = "legal").isTrue()
+		assertThat(approvalCalls(message), name = "legal calls").containsExactly(APPROVE)
+		assertThat(approvalTools(message), name = "legal tools").contains("approve_train")
+	}
+
+	@Test
+	fun `approve_train of a just approved train that the snapshot still queues is illegal`() {
+		assertNotApprovable("- Train #1 (active) -> just approved, it enters now; it needs no call this cycle.")
+	}
+
+	@Test
+	fun `approve_train at a full station is illegal`() {
+		assertNotApprovable("- Train #1 (queued) -> station full; it waits and needs no call this cycle.")
+	}
+
+	private fun assertNotApprovable(message: String) {
+		assertThat(approval(message).legal, name = "legal").isFalse()
+		assertThat(approvalCalls(message), name = "legal calls").isEmpty()
+		assertThat(approvalTools(message), name = "legal tools").doesNotContain("approve_train")
+	}
+
+	private fun approval(message: String): TrialJudge.Judged =
+		TrialJudge.judge(
+			APPROVE.first,
+			APPROVE.second,
+			QUEUED,
+			RouteTable.EMPTY,
+			emptySet(),
+			TrialJudge.approvableIn(message)
+		)
+
+	private fun approvalCalls(message: String): List<Pair<String, Map<String, String>>> =
+		TrialJudge
+			.legalCallsAt(QUEUED, RouteTable.EMPTY, emptySet(), TrialJudge.approvableIn(message))
+			.toList()
+
+	private fun approvalTools(message: String): Set<String> =
+		TrialJudge.legalToolsAt(QUEUED, RouteTable.EMPTY, emptySet(), TrialJudge.approvableIn(message))
+
+	private companion object {
+		val APPROVE = "approve_train" to mapOf("trainId" to "Train #1")
+		val QUEUED =
+			DispatchLoopSnapshot(
+				queuedTrains = listOf(QueuedTrainObservation("Train #1", "B", "A")),
+				innerBlockInputs = emptyList(),
+				outerBlockInputs = emptyList()
+			)
 	}
 }

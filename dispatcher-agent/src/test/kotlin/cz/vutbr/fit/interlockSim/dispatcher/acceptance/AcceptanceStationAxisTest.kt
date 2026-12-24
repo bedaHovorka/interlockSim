@@ -115,8 +115,8 @@ class AcceptanceStationAxisTest {
 	fun `a V2 tool that no station of a profile gives 20 states is refused - it is judged on at least one station`() {
 		val vyhybnaOnly = qwenRun(stations = listOf(ExampleNames.SHUNTING_LOOP_AI))
 
-		assertFailure { vyhybnaOnly.check() }.messageContains("release_hold")
-		vyhybnaOnly.copy(tools = vyhybnaOnly.tools - "release_hold").check()
+		assertFailure { vyhybnaOnly.check() }.messageContains("[approve_train, release_hold]")
+		vyhybnaOnly.copy(tools = vyhybnaOnly.tools - "approve_train" - "release_hold").check()
 		qwenRun().check()
 	}
 
