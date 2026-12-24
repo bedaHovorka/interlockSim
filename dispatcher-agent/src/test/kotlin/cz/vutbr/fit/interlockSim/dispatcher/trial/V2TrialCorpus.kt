@@ -238,28 +238,30 @@ object V2TrialCorpus {
 				jsonPlanFrom = Long.MAX_VALUE,
 				trafficSeed = seed
 			)
-		run.onCycle = { tick, message ->
-			val snapshot = run.snapshot()
-			val active =
-				snapshot.snapshot.trainPerceptions
-					.map { it.trainId }
-					.toSet()
-			val held = run.heldTrains()
-			cycles +=
-				Cycle(
-					tick,
-					snapshot.snapshot.simTime,
-					names.canonical(message),
-					TrialJudge.legalToolsAt(snapshot, run.routeTable, held),
-					snapshot.snapshot.routes.any { !it.entered && it.trainId in active },
-					seed,
-					TrialJudge
-						.legalCallsAt(snapshot, run.routeTable, held)
-						.take(LEGAL_ACTION_CAP)
-						.count()
-				)
+		run.use {
+			run.onCycle = { tick, message ->
+				val snapshot = run.snapshot()
+				val active =
+					snapshot.snapshot.trainPerceptions
+						.map { it.trainId }
+						.toSet()
+				val held = run.heldTrains()
+				cycles +=
+					Cycle(
+						tick,
+						snapshot.snapshot.simTime,
+						names.canonical(message),
+						TrialJudge.legalToolsAt(snapshot, run.routeTable, held),
+						snapshot.snapshot.routes.any { !it.entered && it.trainId in active },
+						seed,
+						TrialJudge
+							.legalCallsAt(snapshot, run.routeTable, held)
+							.take(LEGAL_ACTION_CAP)
+							.count()
+					)
+			}
+			run.start()?.let { throw IllegalStateException("The scripted run failed", it) }
 		}
-		run.start()?.let { throw IllegalStateException("The scripted run failed", it) }
 		return cycles
 	}
 

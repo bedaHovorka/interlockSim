@@ -30,10 +30,14 @@ import java.util.concurrent.TimeUnit
 @DisplayName("A live V2 trial is rerun only for an infrastructure failure before model output (Issue #1630)")
 class OllamaForwardingTest {
 	private val ollama = MockWebServer().apply { start() }
+	private val client = OllamaForwarding.newClient()
 	private val entry = CorpusEntry("cervenyUjezdAI", CorpusScript.SCRIPT_ID, 0L, 4L, 8.0, "no_op", "0")
 
 	@AfterEach
-	fun stop() = ollama.shutdown()
+	fun stop() {
+		client.close()
+		ollama.shutdown()
+	}
 
 	private fun turn(n: Int) = ChatTurn(entry.step, "cycle", n, """{"messages":[]}""", "cycle")
 
@@ -43,7 +47,7 @@ class OllamaForwardingTest {
 	fun `an HTTP failure after the model answered keeps the trial and notes the failure`() {
 		ollama.enqueue(MockResponse().setResponseCode(200).setBody(CorpusScript.DONE_REPLY))
 		ollama.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
-		val forwarding = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
+		val forwarding = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS, client)
 
 		forwarding.chat(turn(0))
 		forwarding.chat(turn(1))
@@ -56,7 +60,7 @@ class OllamaForwardingTest {
 	@Test
 	fun `an HTTP failure before any model output reruns the trial`() {
 		ollama.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
-		val forwarding = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
+		val forwarding = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS, client)
 
 		forwarding.chat(turn(0))
 
@@ -68,7 +72,7 @@ class OllamaForwardingTest {
 		ollama.enqueue(
 			MockResponse().setResponseCode(200).setBody(CorpusScript.DONE_REPLY).setHeadersDelay(STALL_SECONDS, TimeUnit.SECONDS)
 		)
-		val forwarding = OllamaForwarding(ollama.url("/").toString(), 1L)
+		val forwarding = OllamaForwarding(ollama.url("/").toString(), 1L, client)
 
 		forwarding.chat(turn(0))
 
@@ -79,11 +83,11 @@ class OllamaForwardingTest {
 
 	@Test
 	fun `a run failure reruns the trial only before model output`() {
-		val silent = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
+		val silent = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS, client)
 		assertThat(silent.rerunReason(trial("lock-step bound")), name = "before output").isNotNull()
 
 		ollama.enqueue(MockResponse().setResponseCode(200).setBody(CorpusScript.DONE_REPLY))
-		val answered = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS)
+		val answered = OllamaForwarding(ollama.url("/").toString(), TIMEOUT_SECONDS, client)
 		answered.chat(turn(0))
 		assertThat(answered.rerunReason(trial("lock-step bound")), name = "after output").isNull()
 	}

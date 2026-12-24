@@ -13,9 +13,11 @@ import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.doesNotContain
+import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotEqualTo
@@ -29,6 +31,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
+import cz.vutbr.fit.interlockSim.dispatcher.trial.ChatTurn
+import cz.vutbr.fit.interlockSim.dispatcher.trial.CorpusScript
+import cz.vutbr.fit.interlockSim.dispatcher.trial.OllamaForwarding
+import cz.vutbr.fit.interlockSim.dispatcher.trial.ReleaseSpy
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -39,6 +45,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.net.http.HttpClient
 
 /**
  * The CI self-check of the acceptance harness (Issue #1631): the whole harness runs against scripted models and a
@@ -51,6 +58,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	@TempDir
 	lateinit var out: File
 
+	private val spy = ReleaseSpy()
 	private val ollama: MockWebServer = ScriptedAcceptance.ollama()
 	private val endpoint: String = ollama.url("/").toString().trimEnd('/')
 
@@ -90,7 +98,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		wiredRunner = sweep,
 		commands = commands,
 		model = model,
-		track = { it.tracked() },
+		track = spy,
 		waitBoundSeconds = { waitBoundSeconds }
 	)
 
@@ -103,6 +111,9 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 		val result = harness(runFile(), { good }).runAll().single()
 
+		// Issue #1807: every context of every stage was closed by its creator before the next one opened.
+		spy.assertReleased()
+		assertThat(trackedContextCount, name = "contexts the test base tracks").isEqualTo(0)
 		assertThat(verdicts(result)).isEqualTo(
 			listOf("1", "L1", "L2", "L3", "6", "7", "8").associateWith {
 				setOf(Verdict.PASS)
@@ -165,6 +176,53 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				assertThat(options["seed"]?.jsonPrimitive?.content, name = "JSON-plan seed").isEqualTo(SAMPLING_SEED.toString())
 			}
 		}
+	}
+
+	@Test
+	fun `every forwarded trial of a harness goes over its one HTTP client, which close() ends`() {
+		val live = ScriptedAcceptance.ollama(chatReply = CorpusScript.DONE_REPLY)
+		try {
+			val clients = mutableListOf<HttpClient>()
+			val run = runFile(items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.NONE, CellScope.ALL, CellScope.NONE))
+			ModelAcceptanceHarness(
+				run = run,
+				outRoot = out,
+				endpoint = live.url("/").toString().trimEnd('/'),
+				provenance = Provenance("commit-under-test", "jar-sha256-under-test"),
+				wiredRunner = ScriptedAcceptance.Sweep(),
+				commands = ScriptedAcceptance.Commands(),
+				clientFactory = { OllamaForwarding.newClient().also { clients += it } },
+				track = spy,
+				waitBoundSeconds = { WAIT_BOUND_SECONDS }
+			).use {
+				it.preflight()
+				it.trials(TrialItem.L1)
+				it.perf()
+			}
+
+			assertThat(TrialLedger(out.resolve(PROFILE)).outcomes().size, name = "trials run").isGreaterThan(1)
+			assertThat(clients, name = "clients made").hasSize(1)
+			assertThat(clients.single().isTerminated, name = "the client is closed").isTrue()
+			spy.assertReleased()
+		} finally {
+			live.shutdown()
+		}
+	}
+
+	@Test
+	fun `a trial that runs out of memory ends the harness with no rerun and no kept trial`() {
+		val outOfMemory =
+			object : ScriptedAcceptance.ScriptedModel() {
+				override fun answer(turn: ChatTurn): String = throw OutOfMemoryError("Java heap space")
+			}
+		val run = runFile(items = ItemPlan(CellScope.ALL, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE))
+		val harness = harness(run, { outOfMemory })
+		harness.preflight()
+
+		assertFailure { harness.trials(TrialItem.L1) }.isInstanceOf<OutOfMemoryError>().messageContains("tick ")
+		assertThat(TrialLedger(out.resolve(PROFILE)).outcomes(), name = "kept trials").isEmpty()
+		assertThat(TrialLedger(out.resolve(PROFILE)).infra(), name = "reruns").isEmpty()
+		spy.assertReleased()
 	}
 
 	@Test

@@ -65,6 +65,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.time.Duration
+import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -72,6 +73,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.mockwebserver.Dispatcher as MockDispatcher
 
 /**
@@ -118,6 +120,12 @@ interface ModelBackend {
  * every cycle message, deterministic; the run names its trains from `Train #1` ([restartTrainNumbering]), and a
  * message is compared in its [CanonicalTrainNames] form.
  *
+ * The creator closes the run (`use`): [close] ends what a run that never started still holds and closes the context,
+ * so a finished trial releases its context and its whole run (Issue #1807); a construction that fails releases what
+ * it already made the same way. The first `OutOfMemoryError` of a cycle, a model call or the simulation — also when
+ * its cause chain carries it as a suppressed exception — is recorded and [start] throws it as one, naming the tick
+ * and the thread; one on a thread of the JDK's HTTP client can still look like a timeout.
+ *
  * @param endTime the simulated end of the run in seconds
  * @param backend the model
  * @param waitBoundSeconds the lock-step's wait bound; a live model's cycle must fit in it
@@ -146,7 +154,7 @@ class V2TrialRun(
 	jsonPlanFrom: Long? = null,
 	samplingSeed: Long = DEFAULT_SAMPLING_SEED,
 	trafficSeed: Long = 0L
-) {
+) : AutoCloseable {
 	private val server = MockWebServer()
 
 	/**
@@ -157,7 +165,6 @@ class V2TrialRun(
 	private val modelCalls =
 		Executors.newCachedThreadPool { Thread(it, "v2-trial-model-call").apply { isDaemon = true } }
 	private val callsInFlight: MutableSet<Future<String>> = ConcurrentHashMap.newKeySet()
-	private val context = track(network.newContext())
 	val loop: ShuntingLoop
 	val pipeline: RoutedPipeline
 	val routeTable: RouteTable
@@ -174,11 +181,19 @@ class V2TrialRun(
 	@Volatile
 	var onCycle: (Long, String) -> Unit = { _, _ -> }
 
+	/** The simulation context the trial runs on; assigned first in the init's guarded wiring. */
+	private val context: DefaultSimulationContext
+
 	private val runtime = DispatcherRuntime()
-	private val executor: OllamaSimpleExecutor
+
+	/**
+	 * The executor and the plan adapter, nullable until the wiring reaches them (Issue #1807): a construction that
+	 * fails releases what it already made, and `release` must not touch a part the wiring never reached.
+	 */
+	private var executor: OllamaSimpleExecutor? = null
 
 	/** The run's plan adapter: its cached agent is released at the run end ([start]), as production does. */
-	private val adapter: KoogAgentPlanAdapter
+	private var adapter: KoogAgentPlanAdapter? = null
 
 	@Volatile
 	private var cycleMessage = ""
@@ -189,117 +204,139 @@ class V2TrialRun(
 	@Volatile
 	private var cycleTick = 0L
 
+	private var released = false
+
+	/** The first `OutOfMemoryError` with the tick and thread it was seen at: one publication, complete record. */
+	private val firstOutOfMemory = AtomicReference<RunOutOfMemory?>()
+
 	init {
-		restartTrainNumbering()
-		server.dispatcher = Dispatch()
-		server.start()
-		context.getInOuts()
-		loop = network.loop(context, endTime, trafficSeed)
-		val lockStep = RoutedLockStep(waitBoundSeconds = waitBoundSeconds)
-		routeTable = buildRouteTable(context)
-		pipeline = RoutedPipeline(loop::latestDispatchLoopSnapshot, routeTable, hooks = lockStep.hooks)
-		pipeline.closeRunsAtRunEnd(context)
-		val actuator = DefaultNetworkActuatorPort(env = context)
-		execution =
-			loop.armCommandExecution(
-				env = context,
-				routeTable = routeTable,
-				actuator = actuator,
-				idleWatchdogStepArmed = false
-			)
-		val poster = EmergencyPoster(execution.emergencyQueue)
-		inputs = V2ToolInputs(routeTable, loop::latestDispatchLoopSnapshot) { poster }
-		val holder = SinkHolder(maxActionsPerTick = profile.maxActionsPerTick)
-		val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
-		loop.snapshotCaptureHook = perception::captureSnapshot
-		val sensor = DefaultDispatchLoopSensorPort(loop::getLatestObservation)
-		val config =
-			OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/')).forProfile(profile)
-		val toolCallingConfig =
-			if (profile.toolMode == ToolMode.JSON_PLAN) config.copy(toolMode = ToolMode.INLINED_TOOL_CALLS) else config
-		executor = OllamaSimpleExecutor(toolCallingConfig)
-		val toolCalling = DefaultAgentService(executor, toolCallingConfig)
-		val agentService =
-			if (profile.toolMode == ToolMode.JSON_PLAN) {
-				TickSwitchingAgentService(
-					before = toolCalling,
-					from = JsonPlanAgentService(config, samplingSeed, profile.maxActionsPerTick),
-					fromTick = jsonPlanFrom ?: Long.MIN_VALUE,
-					tick = { loop.latestDispatchLoopSnapshot().tick }
+		// A construction that fails releases what it already made (Issue #1807): the live callers no longer pass
+		// `tracked()`, so a context, a model server or an executor the wiring left behind would leak into the
+		// harness's retries with nothing to find them. [created] is the context to close; once [context] is set,
+		// it is the same object.
+		var created: DefaultSimulationContext? = null
+		try {
+			created = network.newContext()
+			restartTrainNumbering()
+			server.dispatcher = Dispatch()
+			server.start()
+			context = track(created)
+			context.getInOuts()
+			loop = network.loop(context, endTime, trafficSeed)
+			val lockStep = RoutedLockStep(waitBoundSeconds = waitBoundSeconds)
+			routeTable = buildRouteTable(context)
+			pipeline = RoutedPipeline(loop::latestDispatchLoopSnapshot, routeTable, hooks = lockStep.hooks)
+			pipeline.closeRunsAtRunEnd(context)
+			val actuator = DefaultNetworkActuatorPort(env = context)
+			execution =
+				loop.armCommandExecution(
+					env = context,
+					routeTable = routeTable,
+					actuator = actuator,
+					idleWatchdogStepArmed = false
 				)
-			} else {
-				toolCalling
+			val poster = EmergencyPoster(execution.emergencyQueue)
+			inputs = V2ToolInputs(routeTable, loop::latestDispatchLoopSnapshot) { poster }
+			val holder = SinkHolder(maxActionsPerTick = profile.maxActionsPerTick)
+			val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
+			loop.snapshotCaptureHook = perception::captureSnapshot
+			val sensor = DefaultDispatchLoopSensorPort(loop::getLatestObservation)
+			val config =
+				OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/')).forProfile(profile)
+			val toolCallingConfig =
+				if (profile.toolMode == ToolMode.JSON_PLAN) config.copy(toolMode = ToolMode.INLINED_TOOL_CALLS) else config
+			val executorValue = OllamaSimpleExecutor(toolCallingConfig)
+			executor = executorValue
+			val toolCalling = DefaultAgentService(executorValue, toolCallingConfig)
+			val agentService =
+				if (profile.toolMode == ToolMode.JSON_PLAN) {
+					TickSwitchingAgentService(
+						before = toolCalling,
+						from = JsonPlanAgentService(config, samplingSeed, profile.maxActionsPerTick),
+						fromTick = jsonPlanFrom ?: Long.MIN_VALUE,
+						tick = { loop.latestDispatchLoopSnapshot().tick }
+					)
+				} else {
+					toolCalling
+				}
+			val oldQueue = DirectDecisionHandOff(CommandCorrelationMap())
+			val channel = AppliedOutcomeChannel()
+			val factory =
+				KoogAgentFactory(
+					toolRegistry = ToolGroupRegistry(),
+					ollamaConfig = config,
+					agentService = agentService,
+					perceptionPort = perception,
+					dispatchLoopSensorPort = sensor,
+					sinkHolder = holder,
+					emissionPoster = pipeline.handOff,
+					outcomeFeed = channel,
+					promptVariant = profile.promptVariant,
+					stationCapacityProvider = { StationCapacity(loop.stationCapacity) },
+					v2InputsProvider = { inputs },
+					promptTokenFactor = profile.promptTokenFactor,
+					routeWarningLeadSimSeconds = YourRoutesSources.warningLeadOf(profile)
+				)
+			factory.checkWiring(context)
+			val adapterValue =
+				KoogAgentPlanAdapter(
+					factory,
+					context,
+					Duration.ofSeconds(profile.inferenceTimeoutSeconds),
+					CorrelationCycleCounter(),
+					holder
+				)
+			adapter = adapterValue
+			val signal = DefaultSnapshotSignal()
+			val driver =
+				AgentLoopDriver(
+					perceptionPort = perception,
+					planner = lockStep.planner(adapterValue),
+					commandQueue = oldQueue,
+					controller = NoOpSimulationController,
+					dispatchLoopSensorPort = sensor,
+					snapshotSignal = signal,
+					isSimActive = { true },
+					cycleHandOff = pipeline.handOff
+				)
+			val sink =
+				AppliedOutcomeSink {
+					channel.publish(it)
+					outcomes += loop.latestDispatchLoopSnapshot().tick to it
+				}
+			val applier =
+				DispatchDecisionApplier(
+					queue = oldQueue,
+					networkActuator = actuator,
+					onApproveTrain = { loop.approveQueuedTrain(it) },
+					activeTrainCountProvider = { loop.getApprovedTrains().size },
+					maxConcurrentTrains = loop.stationCapacity,
+					snapshotSource = loop::latestDispatchLoopSnapshot,
+					routed = pipeline,
+					routeTable = routeTable,
+					outcomeSink = sink,
+					commandExecution = execution
+				)
+			loop.controlStepListener =
+				ControlStepListener {
+					applier.onControlStep()
+					lockStep.step(signal)
+					awaitRoutingSettled(waitBoundSeconds)
+				}
+			runtime.install(routed = pipeline) {
+				AgentDriverLoop(
+					isActive = runtime::isActive,
+					runCycle = { noting { driver.runCycle().also { worked -> if (worked) lockStep.cycleDone() } } }
+				).run()
 			}
-		val oldQueue = DirectDecisionHandOff(CommandCorrelationMap())
-		val channel = AppliedOutcomeChannel()
-		val factory =
-			KoogAgentFactory(
-				toolRegistry = ToolGroupRegistry(),
-				ollamaConfig = config,
-				agentService = agentService,
-				perceptionPort = perception,
-				dispatchLoopSensorPort = sensor,
-				sinkHolder = holder,
-				emissionPoster = pipeline.handOff,
-				outcomeFeed = channel,
-				promptVariant = profile.promptVariant,
-				stationCapacityProvider = { StationCapacity(loop.stationCapacity) },
-				v2InputsProvider = { inputs },
-				promptTokenFactor = profile.promptTokenFactor,
-				routeWarningLeadSimSeconds = YourRoutesSources.warningLeadOf(profile)
-			)
-		factory.checkWiring(context)
-		adapter =
-			KoogAgentPlanAdapter(
-				factory,
-				context,
-				Duration.ofSeconds(profile.inferenceTimeoutSeconds),
-				CorrelationCycleCounter(),
-				holder
-			)
-		val signal = DefaultSnapshotSignal()
-		val driver =
-			AgentLoopDriver(
-				perceptionPort = perception,
-				planner = lockStep.planner(adapter),
-				commandQueue = oldQueue,
-				controller = NoOpSimulationController,
-				dispatchLoopSensorPort = sensor,
-				snapshotSignal = signal,
-				isSimActive = { true },
-				cycleHandOff = pipeline.handOff
-			)
-		val sink =
-			AppliedOutcomeSink {
-				channel.publish(it)
-				outcomes += loop.latestDispatchLoopSnapshot().tick to it
-			}
-		val applier =
-			DispatchDecisionApplier(
-				queue = oldQueue,
-				networkActuator = actuator,
-				onApproveTrain = { loop.approveQueuedTrain(it) },
-				activeTrainCountProvider = { loop.getApprovedTrains().size },
-				maxConcurrentTrains = loop.stationCapacity,
-				snapshotSource = loop::latestDispatchLoopSnapshot,
-				routed = pipeline,
-				routeTable = routeTable,
-				outcomeSink = sink,
-				commandExecution = execution
-			)
-		loop.controlStepListener =
-			ControlStepListener {
-				applier.onControlStep()
-				lockStep.step(signal)
-				awaitRoutingSettled(waitBoundSeconds)
-			}
-		runtime.install(routed = pipeline) {
-			AgentDriverLoop(
-				isActive = runtime::isActive,
-				runCycle = { driver.runCycle().also { worked -> if (worked) lockStep.cycleDone() } }
-			).run()
+			context.setMainProcess(loop)
+		} catch (t: Throwable) {
+			// [created] is the context to close: when the wiring threw before `track` returned, [context] is
+			// unassigned and must not be read; when the wiring threw later, it is the same object.
+			created?.close()
+			release()
+			throw t
 		}
-		context.setMainProcess(loop)
 	}
 
 	/**
@@ -329,16 +366,59 @@ class V2TrialRun(
 	/**
 	 * Runs the simulation to its end; the failure that ended it, if any, is returned, not thrown. Once the dispatcher
 	 * has stopped, the adapter's cached agent is released before the shared executor closes, so no agent leaks.
+	 *
+	 * @throws OutOfMemoryError when the run ran out of memory: it is not a result, whatever the run reached
 	 */
-	fun start(): Throwable? =
+	fun start(): Throwable? {
+		val failure =
+			try {
+				runCatching { runWithDispatcher(runtime) { context.run() } }.exceptionOrNull()
+			} finally {
+				release()
+			}
+		outOfMemoryIn(failure)?.let(::note)
+		firstOutOfMemory.get()?.let {
+			throw OutOfMemoryError(
+				"OutOfMemoryError in the V2 trial run at tick ${it.tick} on thread ${it.thread}: ${it.error.message}"
+			).initCause(it.error)
+		}
+		return failure
+	}
+
+	override fun close() {
+		release()
+		context.close()
+	}
+
+	/** Stops the model calls, the agent, the executor and the model server; once. */
+	private fun release() {
+		if (released) return
+		released = true
+		adapter?.releaseAgent()
+		executor?.close()
+		modelCalls.shutdownNow()
+		callsInFlight.forEach { it.cancel(true) }
+		server.shutdown()
+	}
+
+	/** The first `OutOfMemoryError` of a run and where it was seen; one instance, so `note` publishes it complete. */
+	private class RunOutOfMemory(
+		val error: OutOfMemoryError,
+		val tick: Long,
+		val thread: String
+	)
+
+	/** Records the first `OutOfMemoryError`; allocates nothing but its record. */
+	private fun note(error: OutOfMemoryError) {
+		firstOutOfMemory.compareAndSet(null, RunOutOfMemory(error, cycleTick, Thread.currentThread().name))
+	}
+
+	private inline fun <T> noting(block: () -> T): T =
 		try {
-			runCatching { runWithDispatcher(runtime) { context.run() } }.exceptionOrNull()
-		} finally {
-			adapter.releaseAgent()
-			executor.close()
-			modelCalls.shutdownNow()
-			callsInFlight.forEach { it.cancel(true) }
-			server.shutdown()
+			block()
+		} catch (e: OutOfMemoryError) {
+			note(e)
+			throw e
 		}
 
 	/**
@@ -348,7 +428,7 @@ class V2TrialRun(
 	private fun modelCall(call: () -> String): String? {
 		val future =
 			try {
-				modelCalls.submit(call)
+				modelCalls.submit(Callable { noting(call) })
 			} catch (_: RejectedExecutionException) {
 				return null
 			}
@@ -366,7 +446,14 @@ class V2TrialRun(
 	}
 
 	private inner class Dispatch : MockDispatcher() {
-		override fun dispatch(request: RecordedRequest): MockResponse {
+		override fun dispatch(request: RecordedRequest): MockResponse =
+			try {
+				noting { answer(request) }
+			} catch (_: OutOfMemoryError) {
+				unavailable()
+			}
+
+		private fun answer(request: RecordedRequest): MockResponse {
 			val body = request.body.readUtf8()
 			val path = request.path.orEmpty()
 			if (path != CHAT_PATH) return modelCall { backend.other(path, body) }?.let(::json) ?: unavailable()
@@ -396,6 +483,32 @@ class V2TrialRun(
 		const val SCRIPTED_WAIT_BOUND_SECONDS: Long = 30L
 
 		private const val NANOS_PER_SECOND = 1_000_000_000L
+
+		/** The most `Throwable`s [outOfMemoryIn] walks, so the search stays bounded. */
+		private const val MAX_THROWS_TO_SCAN = 64
+
+		/**
+		 * The `OutOfMemoryError` among [failure]'s causes and suppressed exceptions, or `null`. The run end can wrap
+		 * the simulation failure in a teardown failure ([DefaultSimulationContext.endRun] throws the teardown's
+		 * `Throwable` with the run failure suppressed), so the suppressed chain carries it too. The walk is depth
+		 * first along the causes, suppressed exceptions follow, and a `Throwable` is visited once, so a suppression
+		 * cycle cannot loop it.
+		 */
+		fun outOfMemoryIn(failure: Throwable?): OutOfMemoryError? {
+			val seen = HashSet<Throwable>()
+			val queue = ArrayDeque<Throwable>()
+			failure?.let(queue::addLast)
+			var scanned = 0
+			while (queue.isNotEmpty() && scanned < MAX_THROWS_TO_SCAN) {
+				val current = queue.removeFirst()
+				if (!seen.add(current)) continue
+				scanned++
+				if (current is OutOfMemoryError) return current
+				current.cause?.let(queue::addFirst)
+				current.suppressed.forEach(queue::addLast)
+			}
+			return null
+		}
 
 		/** The model profile of the V2 check (R47): the default profile, only the prompt variant set to V2. */
 		const val PROFILE_ID: String = "qwen25-7b-instruct"

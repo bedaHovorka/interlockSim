@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialRunner
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.http.HttpClient
 
 /** The preflight of a profile failed (Issue #1631 item 1): no trial was run. */
 class AcceptancePreflightFailedException(
@@ -102,6 +103,8 @@ interface AttemptModel : ModelBackend {
  * R50 is applied mechanically ([InfraCause]): only an infrastructure failure is rerun, a model answer never is, and a
  * set that needs more than [AcceptanceRules.MAX_RERUNS] reruns is void. The harness sets no sampling value: every
  * value comes from the cell's profile (`AcceptanceNoSamplingValueTest`).
+ *
+ * The creator closes the harness, which closes its HTTP client; each trial closes its own contexts (Issue #1807).
  */
 class ModelAcceptanceHarness(
 	private val run: AcceptanceRunFile,
@@ -111,9 +114,10 @@ class ModelAcceptanceHarness(
 	private val wiredRunner: WiredRunner,
 	private val commands: CommandRunner = ProcessCommandRunner,
 	private val source: ModelfileHashSource = OllamaModelfileHashSource(endpoint),
-	private val model: (DispatcherModelProfile) -> AttemptModel = {
-		ForwardingAttempt(endpoint, it.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS)
-	},
+	/** The model of each attempt; `null` forwards to the live Ollama at [endpoint] over the harness's one client. */
+	model: ((DispatcherModelProfile) -> AttemptModel)? = null,
+	/** Makes the harness's one HTTP client, at the first forwarded attempt. */
+	clientFactory: () -> HttpClient = OllamaForwarding::newClient,
 	private val track: (DefaultSimulationContext) -> DefaultSimulationContext = { it },
 	/** The lock-step wait bound of a live cycle of a profile: its inference timeout plus the live margin. */
 	private val waitBoundSeconds: (DispatcherModelProfile) -> Long = {
@@ -121,7 +125,14 @@ class ModelAcceptanceHarness(
 	},
 	private val profiles: DispatcherModelProfiles = DispatcherModelProfiles.shipped,
 	private val log: (String) -> Unit = ::println
-) {
+) : AutoCloseable {
+	private val client = lazy(clientFactory)
+
+	private val model: (DispatcherModelProfile) -> AttemptModel =
+		model ?: {
+			ForwardingAttempt(endpoint, it.inferenceTimeoutSeconds + LIVE_WAIT_MARGIN_SECONDS, client.value)
+		}
+
 	private val json =
 		Json {
 			prettyPrint = true
@@ -135,6 +146,10 @@ class ModelAcceptanceHarness(
 		val plan = RunPlan.of(run, profiles)
 		outRoot.resolve(PLAN_FILE).writeText(json.encodeToString(RunPlan.serializer(), plan))
 		log(plan.render())
+	}
+
+	override fun close() {
+		if (client.isInitialized()) client.value.close()
 	}
 
 	/** Item 1 for every profile; writes `<profile>/preflight.json`. */
@@ -294,7 +309,7 @@ class ModelAcceptanceHarness(
 				samplingSeed = run.samplingSeeds.first(),
 				trafficSeed = run.trafficSeedsOf(cell.station).first()
 			)
-		val failure = trialRun.start()
+		val failure = trialRun.use { it.start() }
 		trialRun.exchanges.firstOrNull()?.let { writeFirstRequest(cell, PERF_ITEM, it) }
 		val jsonPlan = cell.toolMode == ToolMode.JSON_PLAN
 		val facts =
@@ -493,9 +508,10 @@ class ModelAcceptanceHarness(
 	/** One attempt on the live Ollama: [OllamaForwarding], the one forwarder of the trials, with its R50 split. */
 	private class ForwardingAttempt(
 		endpoint: String,
-		responseTimeoutSeconds: Long
+		responseTimeoutSeconds: Long,
+		client: HttpClient
 	) : AttemptModel {
-		private val forwarding = OllamaForwarding(endpoint, responseTimeoutSeconds)
+		private val forwarding = OllamaForwarding(endpoint, responseTimeoutSeconds, client)
 		override val answered: Boolean get() = forwarding.answered
 		override val failureBeforeOutput: String? get() = forwarding.failureBeforeOutput
 		override val failureAfterOutput: String? get() = forwarding.failureAfterOutput
