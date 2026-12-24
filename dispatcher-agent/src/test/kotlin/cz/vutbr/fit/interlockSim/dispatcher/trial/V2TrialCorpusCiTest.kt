@@ -257,6 +257,6 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 
 		/** The tools with fewer than 20 states on vyhybna (6 `release_hold` states in the seed-0 run). */
 		val VYHYBNA_NOT_APPLICABLE: List<String> = listOf("release_hold")
-		const val VYHYBNA_CORPUS_SHA256 = "183dcddf773ce19c72ceb589423a78db51e5cd9b80901554d71dd2e338cf927d"
+		const val VYHYBNA_CORPUS_SHA256 = "a5a017469c1bf0fc803c702e6f017620e854b685c50f41d3b4127cd6ca47c657"
 	}
 }

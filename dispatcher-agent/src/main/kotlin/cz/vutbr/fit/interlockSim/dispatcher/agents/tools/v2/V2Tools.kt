@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
 import cz.vutbr.fit.interlockSim.dispatcher.EmergencyPoster
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandEmission
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
@@ -25,6 +26,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.NoOpTool
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.cutReplyToolRefusal
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.refused
+import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.resolveTrainId
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.stringParam
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteTable
@@ -80,6 +82,35 @@ internal suspend fun preCheckAndEmit(
 	return ToolResult.Success(ACCEPTED)
 }
 
+/** What one train argument of a V2 tool came to: the canonical name of a known train, or the refusal. */
+private class TrainArgument(
+	val id: String,
+	val refusal: ToolResult.Error?
+)
+
+/**
+ * [raw] as the canonical name of a train of the cycle's snapshot, active trains first, then queued ones: the exact
+ * name, or the bare number of exactly one known train ([resolveTrainId], Issue #1805). An unknown or ambiguous name
+ * is refused `UNKNOWN_TRAIN` with up to three known names; [argument] leads the detail of another argument than
+ * `train`.
+ */
+private fun V2ToolInputs.train(
+	raw: String,
+	argument: String = ""
+): TrainArgument {
+	val current = snapshot()
+	val known =
+		current.snapshot.trainPerceptions.map { it.trainId } + current.queuedTrains.map { it.trainId }
+	resolveTrainId(raw, known.toSet())?.let { return TrainArgument(it, null) }
+	val denial =
+		Denial.Plain(
+			DenialCode.UNKNOWN_TRAIN,
+			"${argument}not a train name; copy the full name",
+			alternatives = known.distinct().take(CommandOutcomeText.MAX_ALTERNATIVES)
+		)
+	return TrainArgument(raw, refused(denial))
+}
+
 /**
  * The result of a call [SinkHolder.tryEmitCommand] just refused because the hand-off's run has ended
  * ([SinkHolder.lastCommandEmission] is [CommandEmission.NOT_HANDED_OVER]), or `null` for a cap refusal. Not the
@@ -131,9 +162,11 @@ class SetRouteTool(
 		)
 
 	override suspend fun execute(args: Map<String, Any?>): ToolResult {
-		val train = args.stringParam("train") ?: return blank("train")
+		val name = args.stringParam("train") ?: return blank("train")
 		val target = args.stringParam("target") ?: return blank("target")
-		return preCheckAndEmit(HighLevelCommand.SetRoute(train, target, args.stringParam("via")), inputs, sinkHolder)
+		val train = inputs.train(name)
+		train.refusal?.let { return it }
+		return preCheckAndEmit(HighLevelCommand.SetRoute(train.id, target, args.stringParam("via")), inputs, sinkHolder)
 	}
 }
 
@@ -273,9 +306,11 @@ class RerouteTool(
 		)
 
 	override suspend fun execute(args: Map<String, Any?>): ToolResult {
-		val train = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
+		val name = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
 		val target = args.stringParam("target") ?: return blank("target")
-		return preCheckAndEmit(HighLevelCommand.Reroute(train, target, args.stringParam("via")), inputs, sinkHolder)
+		val train = inputs.train(name)
+		train.refusal?.let { return it }
+		return preCheckAndEmit(HighLevelCommand.Reroute(train.id, target, args.stringParam("via")), inputs, sinkHolder)
 	}
 }
 
@@ -305,10 +340,14 @@ class HoldTrainTool(
 		)
 
 	override suspend fun execute(args: Map<String, Any?>): ToolResult {
-		val train = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
-		val forTrain = args.stringParam("for_train") ?: return blank("for_train")
+		val name = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
+		val forName = args.stringParam("for_train") ?: return blank("for_train")
 		val clearOf = args.stringParam("clear_of") ?: return blank("clear_of")
-		return preCheckAndEmit(HighLevelCommand.HoldTrain(train, forTrain, clearOf), inputs, sinkHolder)
+		val train = inputs.train(name)
+		train.refusal?.let { return it }
+		val forTrain = inputs.train(forName, "for_train: ")
+		forTrain.refusal?.let { return it }
+		return preCheckAndEmit(HighLevelCommand.HoldTrain(train.id, forTrain.id, clearOf), inputs, sinkHolder)
 	}
 }
 
@@ -327,8 +366,10 @@ class ReleaseHoldTool(
 	override val parameters: List<DomainToolParameter> = listOf(trainParameter())
 
 	override suspend fun execute(args: Map<String, Any?>): ToolResult {
-		val train = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
-		return preCheckAndEmit(HighLevelCommand.ReleaseHold(train), inputs, sinkHolder)
+		val name = args.stringParam(TRAIN_PARAM) ?: return blank(TRAIN_PARAM)
+		val train = inputs.train(name)
+		train.refusal?.let { return it }
+		return preCheckAndEmit(HighLevelCommand.ReleaseHold(train.id), inputs, sinkHolder)
 	}
 }
 
