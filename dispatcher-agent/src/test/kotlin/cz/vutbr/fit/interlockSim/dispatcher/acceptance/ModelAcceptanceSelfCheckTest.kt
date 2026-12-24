@@ -110,7 +110,6 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		val out: File,
 		val results: List<AcceptanceResult>,
 		val grids: List<SweepGrid>,
-		val spy: ReleaseSpy,
 		val trackedContexts: Int
 	) {
 		fun profileFile(path: String): File = out.resolve(PROFILE).resolve(path)
@@ -118,8 +117,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	/**
 	 * The whole run [name], made by the first case that asks for it and read by the others: a whole run takes tens
-	 * of seconds, and these cases differ only in what they assert (Issue #1821). A run that throws is not kept, so
-	 * every case that reads it fails, each with the cause.
+	 * of seconds, and these cases differ only in what they assert (Issue #1821). A run that throws or leaves a
+	 * context open is not kept, so every case that reads it fails, each with the cause.
 	 */
 	private fun sharedRun(
 		name: String,
@@ -136,7 +135,10 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				}
 			val good = ScriptedAcceptance.GoodModel()
 			val results = harness(run, { good }, commands, sweep, outRoot = folder).runAll()
-			SharedRun(folder, results, grids, spy, trackedContextCount)
+			// Issue #1807: every context of every stage was closed by its creator before the next one opened. Checked
+			// here, not in a case: the teardown of the first case closes every scope, so a later check cannot fail.
+			spy.assertReleased()
+			SharedRun(folder, results, grids, trackedContextCount)
 		}
 
 	private fun goodRun(): SharedRun = sharedRun("good", runFile())
@@ -171,8 +173,6 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		val shared = goodRun()
 		val result = shared.results.single()
 
-		// Issue #1807: every context of every stage was closed by its creator before the next one opened.
-		shared.spy.assertReleased()
 		assertThat(shared.trackedContexts, name = "contexts the test base tracks").isEqualTo(0)
 		assertThat(verdicts(result)).isEqualTo(
 			listOf("1", "L1", "L2", "L3", "6", "7", "8").associateWith {
