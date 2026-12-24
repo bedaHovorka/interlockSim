@@ -151,7 +151,19 @@ class V2TrialRunner(
 		samplingSeed: Long = V2TrialRun.DEFAULT_SAMPLING_SEED
 	): TrialRecord {
 		val judgeTick = if (jsonPlan && injectDenial) entry.step + 1 else entry.step
-		val outcome = runTo(entry, model, expectedSha256, judgeTick, injectDenial, samplingSeed)
+		return runTo(entry, model, expectedSha256, judgeTick, injectDenial, samplingSeed) {
+			judged(entry, it, judgeTick, injectDenial, samplingSeed)
+		}
+	}
+
+	/** The record of the trial of [entry] from its run [outcome], whose judged cycle is [judgeTick]. */
+	private fun judged(
+		entry: CorpusEntry,
+		outcome: RunOutcome,
+		judgeTick: Long,
+		injectDenial: Boolean,
+		samplingSeed: Long
+	): TrialRecord {
 		val names = outcome.names
 		val atJudge = firstCycle(outcome.run.exchanges.filter { it.turn.tick == judgeTick })
 		val modelExchanges = atJudge.drop(if (injectDenial && !jsonPlan) 1 else 0)
@@ -232,7 +244,16 @@ class V2TrialRunner(
 	/** [record] with the drain reach of its legal calls replayed into the rebuilt state, offline (tool-calling modes). */
 	fun replay(record: TrialRecord): TrialRecord {
 		val legal = record.modelCalls.filter { it.legal && it.tool != "no_op" }
-		val outcome = runTo(record.entry, ReplayBackend(legal), record.entry.messageSha256, record.entry.step, false, 0L)
+		return runTo(record.entry, ReplayBackend(legal), record.entry.messageSha256, record.entry.step, false, 0L) {
+			replayed(record, it)
+		}
+	}
+
+	/** [record] with the drain reach of its replay's run [outcome]. */
+	private fun replayed(
+		record: TrialRecord,
+		outcome: RunOutcome
+	): TrialRecord {
 		val run = outcome.run
 		val stamps =
 			run.pipeline.stamps
@@ -277,15 +298,17 @@ class V2TrialRunner(
 		val stepMessage: String?
 	)
 
+	/** Runs [entry]'s state with [model] and reads the run with [read] before it is closed. */
 	@Suppress("LongParameterList")
-	private fun runTo(
+	private fun <T> runTo(
 		entry: CorpusEntry,
 		model: ModelBackend,
 		expectedSha256: String,
 		judgeTick: Long,
 		injectDenial: Boolean,
-		samplingSeed: Long
-	): RunOutcome {
+		samplingSeed: Long,
+		read: (RunOutcome) -> T
+	): T {
 		val names = CanonicalTrainNames()
 		var matches = false
 		var stepMessage: String? = null
@@ -323,23 +346,25 @@ class V2TrialRunner(
 				samplingSeed = samplingSeed,
 				trafficSeed = entry.seed
 			)
-		run.onCycle = { tick, message ->
-			val canonical = names.canonical(message)
-			// The first cycle at a tick is the judged one: a cycle that ends without success (iterations exhausted, a
-			// timeout) is followed by another at the same tick, whose message no longer carries the consumed outcomes.
-			if (tick == entry.step && stepMessage == null) {
-				val form = JsonPlanReplies.toolCallingForm(canonical)
-				stepMessage = form
-				matches = V2TrialCorpus.sha256(form) == expectedSha256
+		return run.use {
+			run.onCycle = { tick, message ->
+				val canonical = names.canonical(message)
+				// The first cycle at a tick is the judged one: a cycle that ends without success (iterations exhausted, a
+				// timeout) is followed by another at the same tick, whose message no longer carries the consumed outcomes.
+				if (tick == entry.step && stepMessage == null) {
+					val form = JsonPlanReplies.toolCallingForm(canonical)
+					stepMessage = form
+					matches = V2TrialCorpus.sha256(form) == expectedSha256
+				}
+				if (tick == judgeTick && snapshot == null) {
+					snapshot = run.snapshot()
+					held = run.heldTrains()
+				}
 			}
-			if (tick == judgeTick && snapshot == null) {
-				snapshot = run.snapshot()
-				held = run.heldTrains()
-			}
+			val failure = run.start()
+			if (snapshot == null) throw IllegalStateException("The run never reached step $judgeTick of $entry", failure)
+			read(RunOutcome(run, names, matches, snapshot, held, failure, stepMessage))
 		}
-		val failure = run.start()
-		if (snapshot == null) throw IllegalStateException("The run never reached step $judgeTick of $entry", failure)
-		return RunOutcome(run, names, matches, snapshot, held, failure, stepMessage)
 	}
 
 	/**

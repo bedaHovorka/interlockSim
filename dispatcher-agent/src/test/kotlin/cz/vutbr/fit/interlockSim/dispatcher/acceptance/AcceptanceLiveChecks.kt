@@ -41,8 +41,7 @@ abstract class AcceptanceLive : DispatcherKoinTestBase() {
 			outRoot = out,
 			endpoint = endpoint,
 			provenance = Provenance(System.getProperty(PROP_COMMIT) ?: "unknown", sha256(jar)),
-			wiredRunner = JarWiredRunner(jar, out.resolve("aiSweep.log")),
-			track = { it.tracked() }
+			wiredRunner = JarWiredRunner(jar, out.resolve("aiSweep.log"))
 		)
 	}
 
@@ -68,7 +67,7 @@ abstract class AcceptanceLive : DispatcherKoinTestBase() {
 class AcceptancePreflightLiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 1 - preflight`() {
-		harness().preflight()
+		harness().use { it.preflight() }
 	}
 }
 
@@ -78,7 +77,7 @@ class AcceptancePreflightLiveCheck : AcceptanceLive() {
 class AcceptanceL1LiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 2 - L1 legal calls`() {
-		harness().trials(TrialItem.L1)
+		harness().use { it.trials(TrialItem.L1) }
 	}
 }
 
@@ -88,7 +87,7 @@ class AcceptanceL1LiveCheck : AcceptanceLive() {
 class AcceptanceL2LiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 3 - L2 correction after a typed denial`() {
-		harness().trials(TrialItem.L2)
+		harness().use { it.trials(TrialItem.L2) }
 	}
 }
 
@@ -98,7 +97,7 @@ class AcceptanceL2LiveCheck : AcceptanceLive() {
 class AcceptanceL3LiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 4 - L3 three actions then text`() {
-		harness().trials(TrialItem.L3)
+		harness().use { it.trials(TrialItem.L3) }
 	}
 }
 
@@ -108,7 +107,7 @@ class AcceptanceL3LiveCheck : AcceptanceLive() {
 class AcceptancePerfLiveCheck : AcceptanceLive() {
 	@Test
 	fun `items 6 and 7 - context and figures`() {
-		harness().perf()
+		harness().use { it.perf() }
 	}
 }
 
@@ -118,7 +117,7 @@ class AcceptancePerfLiveCheck : AcceptanceLive() {
 class AcceptanceWiredLiveCheck : AcceptanceLive() {
 	@Test
 	fun `item 8 - wired runs`() {
-		harness().wired()
+		harness().use { it.wired() }
 	}
 }
 
@@ -128,6 +127,6 @@ class AcceptanceWiredLiveCheck : AcceptanceLive() {
 class AcceptanceResultLiveCheck : AcceptanceLive() {
 	@Test
 	fun `result file`() {
-		harness().writeResults().forEach { println(it.markdown()) }
+		harness().use { harness -> harness.writeResults().forEach { println(it.markdown()) } }
 	}
 }
