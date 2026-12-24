@@ -159,7 +159,26 @@ Our CI/CD pipeline includes two main workflows:
 - `fast-sim` builds, tests and smoke-tests the native CLI binary, after `build`
 - `compare-outputs` compares the JVM and the native smoke test output, after both
 
-**Duration:** ~10-15 minutes for `build` (it varies a lot with the runner)
+**Duration** in minutes, for an ETA. Measured on 21 green runs of `goal-9B` (13-24 December 2026), which has more
+tests than `develop`. It varies a lot with the runner.
+
+| Job | Part | Range | Typical |
+|---|---|---|---|
+| `build` | **whole job** | **15-30** | **22** |
+| | Compile | 2-3 | 2 |
+| | ktlint | ~1 | 1 |
+| | Unit tests | 4-10 | 7 |
+| | Integration tests | 6-12 | 10 |
+| | Coverage, Koin check, JAR, uploads, smoke test | 1-2 | 1.5 |
+| `core-native` | **whole job**, in parallel with `build` | **8-15** | **13** |
+| `fast-sim` | **whole job**, after `build` | **7-12** | **10** |
+| | ktlint and detekt | 1-2 | 1 |
+| | Build the native binary | 2-3 | 2.5 |
+| | Native tests | 4-7 | 5.5 |
+| `compare-outputs` | **whole job**, after both | < 1 | < 1 |
+| **Whole workflow** | `build`, then `fast-sim`, then `compare-outputs` | **25-40** | **30** |
+
+Time in the runner queue is not included.
 
 **Artifacts Produced:**
 - `interlockSim-jar-{sha}` - Compiled JAR (90 days)
