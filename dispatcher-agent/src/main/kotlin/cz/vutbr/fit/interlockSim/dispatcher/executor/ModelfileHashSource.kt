@@ -99,8 +99,9 @@ class OllamaModelfileHashSource(
 		 * The form of [modelfile] that is hashed (Issue #1835): `/api/show` lists the `PARAMETER` statements in no
 		 * fixed order, so they are sorted by their key into the places the `PARAMETER` statements take. The order
 		 * within one key (several `stop` lines) is kept, and every other byte stays. A statement with a quoted value
-		 * (`"…"` or `"""…"""`) runs to its closing quote, so a line inside `TEMPLATE`, `SYSTEM` or `LICENSE` is
-		 * never moved. A text with an unclosed quote is returned as it is.
+		 * (`"…"` or `"""…"""`) runs to the first line that ends with its closing quote, as Ollama's parser reads it
+		 * (a quote inside a line closes nothing), so a line inside `TEMPLATE`, `SYSTEM` or `LICENSE` is never moved.
+		 * A text with an unclosed quote is returned as it is.
 		 */
 		internal fun stableModelfileText(modelfile: String): String {
 			val lines = modelfile.split('\n')
@@ -127,7 +128,7 @@ class OllamaModelfileHashSource(
 			var line = start
 			var from = opening.range.last + 1
 			while (line < lines.size) {
-				if (lines[line].indexOf(quote, from) >= 0) return line
+				if (lines[line].substring(from).trimEnd().endsWith(quote)) return line
 				line++
 				from = 0
 			}
@@ -142,7 +143,7 @@ class OllamaModelfileHashSource(
 		 * role of `MESSAGE`. A comment line opens none.
 		 */
 		private val QUOTE_OPENING =
-			Regex("""^\s*(?:(?:PARAMETER|MESSAGE)\s+\S+|[A-Za-z]+)\s+(\"\"\"|\")""", RegexOption.IGNORE_CASE)
+			Regex("""^\s*(?:(?:PARAMETER|MESSAGE)\s+\S+|[a-z]+)\s+(\"\"\"|\")""", RegexOption.IGNORE_CASE)
 
 		/** SHA-256 of [text] as UTF-8 bytes, in lowercase hex. */
 		internal fun sha256Hex(text: String): String =

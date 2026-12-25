@@ -63,6 +63,14 @@ class ModelfileStableTextTest {
 	}
 
 	@Test
+	fun `a quote inside a line does not close a block`() {
+		val block = "SYSTEM \"\"\"Write \"\"\"hello\nsay \"\"\" first\nPARAMETER z 1\nPARAMETER a 2\n\"\"\"\n"
+
+		assertThat(stable(block + "PARAMETER b 3\nPARAMETER a 4\n"))
+			.isEqualTo(block + "PARAMETER a 4\nPARAMETER b 3\n")
+	}
+
+	@Test
 	fun `a quoted value over several lines moves as one statement`() {
 		val text = "PARAMETER stop \"one\ntwo\"\nPARAMETER num_ctx 1\n"
 
