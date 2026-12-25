@@ -7,6 +7,10 @@ arithmetic. Dated note of 2026-12-25 (owner rulings R104-R110 on #1434): the sha
 ThinkingCap profile ([section 2](#2-the-freeze-rule), item 7). Not frozen yet: see [section 2](#2-the-freeze-rule). Per
 R66 it is signed off after the shakedown run.
 
+**Note of 2026-12-25, at the close of Goal 9B:** this protocol is **not signed**. Goal 9B ran neither campaign. Both
+campaigns are Goal 9C (#1836 gate G1 and sign-off, #1753 the LLM arm, #1756 the exit campaign), and "Order 13" and
+"Order 14" below are not planned yet. The rule "no live model on a #1489 example before the sign-off" still binds.
+
 This document fixes how the LLM campaigns on the Praha hl.n. timetable (#1489) are run and judged. It serves two
 campaigns:
 
