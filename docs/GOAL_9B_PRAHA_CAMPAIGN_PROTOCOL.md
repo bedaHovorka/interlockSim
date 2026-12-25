@@ -3,7 +3,9 @@
 **Status:** written 2026-12-12, before any outcome is seen (Issue #1593, Goal 9B SP14.1; checklist item "Campaign
 protocol" of #1448). Amended 2026-12-21 (Issue #1738, replan of 2026-12-20 on #1434, rulings R53-R71): the Order
 numbers, the size of the LLM arm (R65), the shakedown run (R57 replaces R51), the harness and the wall-time
-arithmetic. Not frozen yet: see [section 2](#2-the-freeze-rule). Per R66 it is signed off after the shakedown run.
+arithmetic. Dated note of 2026-12-25 (owner rulings R104-R110 on #1434): the shakedown run of R57 uses the provisional
+ThinkingCap profile ([section 2](#2-the-freeze-rule), item 7). Not frozen yet: see [section 2](#2-the-freeze-rule). Per
+R66 it is signed off after the shakedown run.
 
 This document fixes how the LLM campaigns on the Praha hl.n. timetable (#1489) are run and judged. It serves two
 campaigns:
@@ -69,6 +71,17 @@ Ruling of the traffic-simulation-expert on a condition of the qa-engineer, 2026-
    delay figures) is not read and not reported; the run JSON is kept and nobody quotes those fields. The run is listed
    as a non-campaign run, is never pooled, and does not freeze the judging part. Its prompt size is measured, because
    #1637 is merged (`ollamaReplyStats.promptEvalCount`, `promptPartCuts`).
+
+   **Note of 2026-12-25 (owner rulings R104-R110 on #1434).** The ThinkingCap cell did not pass the acceptance test
+   (result comment of 2026-12-25 on #1445), so no accepted profile exists yet. The owner allows the one shakedown run
+   before that: it uses the **provisional** ThinkingCap profile as shipped, with no override, as a measurement. For this
+   run only, the conditions "on the accepted ThinkingCap profile" and "after the acceptance test of Order 10 passes" do
+   not apply, nor does the accepted-profile rule of item 6 (R56, R69). It is the shakedown run of R57, not a second one:
+   everything else of this item holds, so it is never pooled and does not freeze the judging part. The cycle capture
+   (`PromptCapture`) is on, so the run is a diagnostic run; a script reads the capture and reports counts only (R108).
+   The gate, the seed rule, the range, the levels, the bars, the reported figures and the rerun rule do not change. One
+   rerun under [section 7](#7-the-infrastructure-rerun-rule) may start without a new word of the owner; a second one
+   needs it (R109).
 
 Appending a row to [section 14](#14-non-campaign-runs) is not an amendment.
 
@@ -467,7 +480,8 @@ The single shakedown run of R57 is not run yet. A row is appended after the run 
 [section 7](#7-the-infrastructure-rerun-rule) is a second row; both stay listed). The run follows this sequence:
 
 1. **The accepted profile.** The Order 10 acceptance test has passed, and the ThinkingCap values are no longer
-   provisional.
+   provisional. (Waived for this run by the note of 2026-12-25 in [section 2](#2-the-freeze-rule), item 7: the run uses
+   the provisional profile, and step 2 is done with it.)
 2. **The model-free peak check** (`PromptPeakCheck`, left open by PR #1681): the cycle messages rendered from the
    control runs of #1591 (peak) and of the 16-train level, on the V2 surface with the accepted profile. Its result
    (system, tools, largest message, output reserve, `num_ctx`, fits or not) goes into the result comment. A message
@@ -478,6 +492,8 @@ The single shakedown run of R57 is not run yet. A row is appended after the run 
 4. **The run:** one run, manual, never in CI, on the jar of [section 9](#9-the-identity-part-bound-per-campaign) built
    from a clean checkout of the tip that holds this amended protocol, with the grid of
    [section 12](#12-the-harness) (`perRunTimeoutSeconds` 108 000 s with the shipped values).
+   The run of 2026-12-25 uses the jar of commit `c32955685`: it holds the protocol as amended on 2026-12-21, before the
+   note of 2026-12-25.
 
 **Read and reported** (interface facts only; a script prints only these keys): `wallSeconds` and the **measured rate**
 (end time divided by `wallSeconds`, and the rate of each sampled stretch), the applied-rate distribution
@@ -489,10 +505,16 @@ part); the end cause (`endCause` with `railwayOutcome.endClassification`). Also 
 outcomes: `cyclesStale`, `staleRefusals`, `drainLagDnDistribution`, and the stale share (`cyclesStale` against the
 cycles of the run). A stale share above 5 % is the trigger of the parked leaf #1739 at gate G1.
 
+For the numbers table that the replan of Orders 15+ needs, the script also prints these interface facts: the drain lag to
+the observation (`drainLagDoDistribution`), the silent and the timed-out cycles by cause, the reply and token counts of
+`ollamaReplyStats`, the calls per cycle, and the `SetRoute` commands that repeat a command of the cycle before (#1833).
+From the cycle capture a script reports counts only, for example the lost tool calls (R108).
+
 **Not read and not reported:** the exits, the waits, the clean verdict, the exit bar, the delay figures.
 
 The result comment on #1448 gives the measured rate beside the applied rates and says if they differ by more than 5 %.
-After the row is appended the owner decides at gate G1 (R67), and then both reviewers sign off ([section 2](#2-the-freeze-rule)).
+The run of 2026-12-25 alone brings no G1 decision and no sign-off (R105): the owner decides at gate G1 (R67) at a later
+time, and then both reviewers sign off ([section 2](#2-the-freeze-rule)).
 
 ## Sources
 
