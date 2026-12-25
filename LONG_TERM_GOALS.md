@@ -46,9 +46,11 @@ to be. This document therefore names a later stage only after somebody decided i
 |---|---|---|
 | 1 | ~~**Goal 1B**~~ ✅ complete 2026-11-21 | Closed Goal 1's unverified scale bar |
 | 2 | ~~**Goal 9B**~~ closed with a limited exit (replan of 2026-12-25) | Specified *during* Goal 1B, built after it, from Goal 1B's findings |
-| 3 | **Goal 12** | New goal — inter-station tracks and several dispatcher agents |
-| 4 | **Goal 3B** | Collision detection on a separate thread, feeding the dispatcher |
-| 5 | **Goal 2B** | Incremental route reservation, always after Goal 3B |
+| 3 | **Goal 5** | Save and restore the simulation state |
+| 4 | **Goal 4** | Interlocking validation; it also holds work moved from Goal 9B (#660) |
+| 5 | **Goal 3B** | Collision detection on a separate thread, feeding the dispatcher |
+| 6 | **Goal 2B** | Incremental route reservation, always after Goal 3B |
+| 7 | **Goal 12** | Inter-station tracks and several dispatcher agents |
 | open | **Goal 9C** | What Goal 9B did not deliver; its start is not decided (see Goal 9C) |
 
 ## Goals Summary Table
@@ -955,6 +957,10 @@ Users with disabilities can fully use InterlockSim through comprehensive accessi
 
 ## Implementation Strategy
 
+**Order of the next goals, owner ruling of 2026-12-25:** Goal 5, then Goal 4, Goal 3B, Goal 2B and
+Goal 12. The place of Goal 9C is open. This order wins over the older order in this document.
+Goal 5 is still blocked upstream (kdisco#42, kdisco#43, kdisco#44; see the Goal 5 section).
+
 **Re-planned 2026-08-23.** Phase 0 is **finished**: Goal 3, Goal 9, and Goal 10's first stage are all
 complete. The new highest-priority block is **Next Stages** below — Goal 1B, then Goal 9B, then
 Goal 12, then Goal 3B. Phases 1-2 hold the remaining High/Medium work and can proceed in parallel
@@ -1001,12 +1007,15 @@ away from this phase.
 |-------|------|-------|--------|-----------|----------|
 | 1 | 1B | Scale and Routing Test Scenarios | 4 | ✅ **Complete 2026-11-21.** Closed #591; produced the routing cleanup and the kDisco review everything else needs | #1147 (parent), #591 (exit condition), milestone *Goal 1B* |
 | 2 | 9B | Realistic Conflict Resolution and Command Threading | 4 | Closed with a limited exit (replan of 2026-12-25) | #1434 |
-| 3 | 12 | Inter-station Tracks and Multiple Dispatcher Agents | 5 | Needs the Goal 10 dispatcher seam and Goal 1B's routing cleanup | #821 |
-| 4 | 3B | Snapshot Collision Detection on a Separate Thread | 2 | Feeds the resolution suggestions of Goal 9C | #1497 |
-| 5 | 2B | Incremental Route Reservation | Not estimated | Always after Goal 3B | #1499 |
+| 3 | 5 | Save and Restore Simulation State | 3 | Blocked upstream (kdisco#42, kdisco#43, kdisco#44) | #666 |
+| 4 | 4 | Interlocking Validation and Generation | 4 | Also holds #1741–#1744 and #1808 from Goal 9B | #660 |
+| 5 | 3B | Snapshot Collision Detection on a Separate Thread | 2 | Feeds the resolution suggestions of Goal 9C | #1497 |
+| 6 | 2B | Incremental Route Reservation | Not estimated | Always after Goal 3B | #1499 |
+| 7 | 12 | Inter-station Tracks and Multiple Dispatcher Agents | 5 | Needs the Goal 10 dispatcher seam and Goal 1B's routing cleanup | #821 |
 | open | 9C | LLM Dispatching after Goal 9B | Not estimated | Start not decided (see Goal 9C) | #1841 |
 
-**Next Stages Total: 15 months sequential** for Goals 1B, 9B, 12 and 3B, as estimated on 2026-08-23.
+**Next Stages totals** were not recalculated after the new order of 2026-12-25. The older total of
+15 months counted Goals 1B, 9B, 12 and 3B only.
 
 ### Phase 1: High-Priority Enhancement (parallel to Phase 0, non-blocking)
 
@@ -1052,7 +1061,7 @@ away from this phase.
 
 **Resource Options:**
 - 1 developer: Next Stages alone is a ~1.3-year commitment; full remaining scope ~4 years.
-- 2 developers: 1 dedicated to Next Stages (1B → 9B → 12 → 3B, cannot be parallelized further), 1 covering Phase 1/2 in the background.
+- 2 developers: 1 dedicated to Next Stages (5 → 4 → 3B → 2B → 12, owner ruling of 2026-12-25), 1 covering Phase 1/2 in the background.
 - Phased funding: fund Next Stages to completion first (Goal 1B unblocks everything after it); revisit Phase 1/2 scope afterward.
 
 ---
@@ -1060,8 +1069,8 @@ away from this phase.
 ## Risk Assessment
 
 **Re-scoped 2026-08-23:** Goal 10's critical path is closed, so risk priority now follows
-**Next Stages**: Goal 1B → Goal 9B → Goal 12 → Goal 3B. Goal 1B inherits the highest schedule risk,
-because it owns the kDisco deadlock and race-condition review that everything after it depends on.
+**Next Stages** (on 2026-08-23): Goal 1B → Goal 9B → Goal 12 → Goal 3B. Goal 1B inherited the highest
+schedule risk, because it owns the kDisco deadlock and race-condition review that everything after it depends on.
 Goal 11 is Very Low priority and carries no schedule risk.
 
 **Re-scoped 2026-07-01 (historical):** risk priority followed Goal 10's critical path (Goal 3 → Goal 9 → Goal 10). Goal 1's risk is resolved (complete). Goal 9 is promoted out of Medium-Risk into High-Risk, since it now sits directly on the only path to the top-priority goal. Goal 4's demotion to High priority does not reduce its underlying technical risk (still formal-verification-heavy) — it stays Medium-Risk, just no longer schedule-critical.
@@ -1129,8 +1138,8 @@ Critical Path B (the ONLY schedule-critical path as of 2026-08-23): Scale -> Rea
   Risk: a delay in Goal 1B delays all three stages behind it, with no other goal absorbing the
   slack. Goal 1B also owns an unbounded piece of work — the kDisco deadlock and race-condition
   review — whose findings become its own prerequisites.
-  Update 2026-12-25: Goal 1B is complete and Goal 9B is closed with a limited exit. Goal 2B follows
-  Goal 3B; the start of Goal 9C is open.
+  Update 2026-12-25: Goal 1B is complete and Goal 9B is closed with a limited exit. The owner set a
+  new order: Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12. The place of Goal 9C is open.
 
 Critical Path 1: Safety Chain (re-scoped to High priority, no longer schedule-critical)
   Goal 1 (multi-train, done) -> Goal 3 (collision, shared with Path A) -> Goal 4 (interlocking)
