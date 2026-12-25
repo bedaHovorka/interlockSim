@@ -305,8 +305,6 @@ class DemandIndexTripwireTest {
 			.filter { it.isFile && it.extension in CITING_EXTENSIONS }
 			// The index links the old texts; this test writes paths of documents that do not exist.
 			.filter { it.name != "DemandIndexTripwireTest.kt" && it != File(root, "$FOLDER/README.md") }
-			// Removed with the goal-document PR of Issue #1764 (owner ruling R88: it is the last PR).
-			.filter { it != File(root, "LONG_TERM_GOALS.md") }
 			.sortedBy { it.path }
 			.flatMap { file ->
 				file.readLines().withIndex().flatMap { (number, line) ->
