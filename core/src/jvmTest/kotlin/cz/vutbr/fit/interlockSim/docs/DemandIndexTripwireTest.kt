@@ -266,8 +266,10 @@ class DemandIndexTripwireTest {
 	}
 
 	/**
-	 * The demands of a document: in a section whose `##` heading names demands, each labelled `###` heading (`D1`, `D2`), or each top-level
-	 * list item when there is none; anywhere else, each paragraph that starts with a bold "Demand".
+	 * The demands of a document: in a section whose `##` heading names demands, each labelled `###` heading
+	 * (`D1`, `D2`), or each top-level list item when there is none; anywhere else, each paragraph that starts
+	 * with a bold "Demand". The count is a one-sided guard: documents whose demands this does not recognize
+	 * count 0, and [missingRows] reports only a document whose recognized count exceeds its index rows.
 	 */
 	private fun countDemands(lines: List<String>): Int {
 		var total = 0
@@ -360,7 +362,7 @@ class DemandIndexTripwireTest {
 				"SP12.3-signal-configuration.md" to
 					"SP12.3-D1 SP12.3-D2 SP12.3-S",
 				"SP12.4-switch-configuration.md" to
-					"SP12.4-D1 SP12.4-S",
+					"SP12.4-D1 SP12.4-D2 SP12.4-S",
 				"SP12.5-target-discovery.md" to
 					"SP12.5-D1 SP12.5-D3 SP12.5-D4 SP12.5-S",
 				"SP12.6-registry-split.md" to

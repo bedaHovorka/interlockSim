@@ -8,6 +8,8 @@ what became of it:
 - **delivered:** a closed issue built it. A few were built by a Goal 1B issue before Goal 9B started; the note says so.
 - **moved out:** an open issue of a later goal holds it. The state of Goal 9C is in [GOAL_9C_DEMANDS.md](../GOAL_9C_DEMANDS.md).
 - **not needed:** the note names the ruling or the sentence that says so.
+- Sub-rows (`-b`) split a composite demand of the same id into the parts that went different ways; `S` rows
+record a seam rule. The heading count is the number of rows, not the number of original demand ids.
 
 The documents themselves are deleted (owner ruling of 2026-12-25). Each heading below links the old text at commit
 `4b2dcd625`, the last one that holds them. A code comment that names `SPn-....md` means that old document. The
@@ -19,8 +21,8 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 |---|---|
 | delivered | 78 |
 | moved out | 28 |
-| not needed | 11 |
-| all | 117 |
+| not needed | 12 |
+| all | 118 |
 
 ## [SP1-fail-fast-harness.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP1-fail-fast-harness.md) (5 demands)
 
@@ -194,11 +196,12 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 | SP12.3-D2 | Duplicate semaphore caches in the kernel and in DefaultNetworkPerceptionPort | not needed | Doc: "Kept for now: the kernel must not depend on a port, and the port must not reach into the kernel."; SP12 3.10 verdict kept | - |
 | SP12.3-S | Keep to the seam list: ask for routes, never for aspects; ledger and signal configurator stay private | delivered | #1469 | internal ClearedSignalLedger and RouteSignalConfigurator; snapshot exposes values only (PlanningSnapshotValueTypeArchitectureTest) |
 
-## [SP12.4-switch-configuration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.4-switch-configuration.md) (2 demands)
+## [SP12.4-switch-configuration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.4-switch-configuration.md) (3 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
 | SP12.4-D1 | Carry switch, holder, held, required of SwitchConfigOutcome.Locked through the reservation result or observation | delivered | #1464 | CandidateStep.locked, CandidateBlockerScan.scan, ports/denial/ConflictElement holder/held/required |
+| SP12.4-D2 | The switches a candidate would set, read-only behind a query, for conflict prediction | not needed | Doc: extractUniqueSwitches is read-only and "Not needed by any dispatcher today." | - |
 | SP12.4-S | Keep to the seam list: SwitchConfigurator lock, register, reclaim and release stay private | delivered | #1464 | internal SwitchConfigurator (compiler visibility); only the Locked facts leave, as typed denial values |
 
 ## [SP12.5-target-discovery.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.5-target-discovery.md) (4 demands)

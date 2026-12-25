@@ -65,7 +65,7 @@ No model and no Koog are needed for #1748, and for #1741 to #1744 and #1808 in G
 
 ## Valid and stale results
 
-**Identity of the last state:** commit `4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb` (tag `goal-9B-final` marks the last
+**Identity of the last state:** commit `4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb` (tag `goal-9B-final` will mark the last
 commit of Goal 9B), jar sha256 `af28e7c1f153b3e3ea252aab15d2cf374661c746023bb5d9cf09015b7ec1365b`, Koog 1.1.1, Ollama
 0.40.9, model id `370bb6a4da10`, Modelfile sha256 since #1835
 `8c119d17bbc18b262ef00e1624786c85090c01675dc3a13a530be651cb5b9d82`, `historyN` 0, `num_ctx` 20480 in the trials and
