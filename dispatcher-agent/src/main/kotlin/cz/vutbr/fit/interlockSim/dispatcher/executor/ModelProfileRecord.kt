@@ -26,7 +26,8 @@ import kotlinx.serialization.Serializable
  * but a rebuilt Modelfile are never pooled as one configuration.
  *
  * @property tag The Ollama model tag the run used (`OllamaExecutorConfig.modelName`).
- * @property modelfileSha256 SHA-256 of the `modelfile` string `/api/show` returned for [tag], as
+ * @property modelfileSha256 SHA-256 of the stable form of the `modelfile` string `/api/show` returned for [tag]
+ *   ([OllamaModelfileHashSource.stableModelfileText]; a file written before Issue #1835 hashes the raw string), as
  *   UTF-8 bytes, lowercase hex; `null` when the call failed — *not measured*, never "no Modelfile".
  * @property numPredict The `num_predict` value of the tag's parameters; `null` when the call failed,
  *   the Modelfile sets none, or the configured value is non-positive (Ollama's `-1` means no cap —

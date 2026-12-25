@@ -183,8 +183,11 @@ What the dispatcher does with the cap:
 
 - **Run record.** At run start the LLM run calls `POST /api/show` for its tag
   (`OllamaModelfileHashSource`) and records `modelProfile` in the run JSON (schema 15): the tag, the
-  SHA-256 of the returned `modelfile` and the `num_predict` value from its parameters. Two runs on
-  the same tag name but a rebuilt Modelfile therefore never look like one configuration. A failed
+  SHA-256 of the stable form of the returned `modelfile` and the `num_predict` value from its
+  parameters. `/api/show` lists the `PARAMETER` lines in no fixed order, so the hash reads them sorted
+  by key (`stableModelfileText`, Issue #1835). A run JSON written before #1835 hashes the raw text, so
+  do not compare its hash with a newer one. Two runs on the same tag name but a rebuilt Modelfile
+  therefore never look like one configuration. A failed
   call records both figures `null` (not measured), logs one warning, and the run continues.
   A non-positive `num_predict` (`-1` is Ollama's "no cap") records `null` too: no cap is configured.
 - **A cut generation acts on nothing.** Koog drops Ollama's `done_reason`, so `OllamaReplyObserver`

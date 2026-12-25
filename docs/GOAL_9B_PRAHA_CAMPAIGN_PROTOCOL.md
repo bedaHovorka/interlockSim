@@ -268,7 +268,7 @@ binding never changes inside the campaign.
 | `kdiscoVersion` | the value in `gradle.properties` at the bound commit | frozen at 0.7.0 today |
 | model tag | `thinkingcap-qwen-dispatcher:latest` (R25) | |
 | model digest | the `/api/tags` digest of the tag and the digest of its base weights; agent-architect, 2026-12-08: `370bb6a4da10` (tag) and `0ca43d94af99` (base weights) on that day | `curl -s http://localhost:11434/api/tags` |
-| Modelfile hash | the hash the run JSON records (the `/api/show` read of `ModelProfileHolder`). The hash of the authored Modelfile is provenance only | the run JSON |
+| Modelfile hash | the hash the run JSON records (the `/api/show` read of `ModelProfileHolder`), taken from the Modelfile text with its `PARAMETER` lines sorted by key (#1835). A run JSON of a jar from before #1835 hashes the raw text. The hash of the authored Modelfile is provenance only | the run JSON |
 | profile | the profile id and every value of the shipped `DispatcherModelProfile` (#1587: profile id `thinkingcap-qwen-dispatcher`, resolved at wiring and published as `publishedOrNull<DispatcherModelProfile>()`). For the campaigns of Orders 13 and 14 it is the profile that passed the Order 10 acceptance test (the accepted ThinkingCap profile, R56) | `dispatcher-model-profiles.properties` at the bound commit |
 | harness lines | the exact command lines of [section 12](#12-the-harness), with the paths filled in | |
 | pacing settings | the settings of the pacing controller of #1440 as the bound jar and profile give them | the profile; the pacing leaf of #1440 |
