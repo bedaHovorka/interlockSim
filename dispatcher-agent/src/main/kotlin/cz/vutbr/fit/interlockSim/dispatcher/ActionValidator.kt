@@ -29,8 +29,8 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  * [DispatchDecisionApplier][cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier]'s
  * `ApplyFailureCode` checks at apply time, not via this class. This class is exercised by its own
  * unit test suite. It was the legality table of the Goal 10 reference loop (`DispatchTickLoop`), which
- * Issue #1620 removed together with the P10 gate runner and the paused-clock harnesses that drove it; the
- * tools, the applier and `ExampleRegistry` still use it. No test executes
+ * Issue #1620 removed together with the P10 gate runner and the paused-clock harnesses that drove it. No test
+ * executes
  * this table against the production layers named above; `RejectionCodeExhaustivenessTest` locks
  * only 1:1 enum-name coverage between [RejectionCode] and this class, so parity between the
  * tool-local and apply-time checks is not guaranteed by this class's existence.
