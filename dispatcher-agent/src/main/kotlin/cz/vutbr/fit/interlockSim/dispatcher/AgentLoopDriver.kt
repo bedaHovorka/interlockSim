@@ -291,7 +291,9 @@ class AgentLoopDriver(
 	 *   a `false` result (timeout) short-circuits with `null`. A `true` result already
 	 *   guarantees the resulting snapshot is fresh and unprocessed, so neither the
 	 *   [SimulationSnapshot.EMPTY] guard nor the stale-tick guard applies — see [runCycle]'s
-	 *   KDoc for why re-deriving staleness here would be actively wrong.
+	 *   KDoc for why re-deriving staleness here would be actively wrong. A [settledPicture] gate
+	 *   can still refuse the record: it does not show the last cycle yet, so the call returns `null`
+	 *   (Issue #1833).
 	 * - Polling pacing ([snapshotSignal] `null`): no wait; the freshly read snapshot is
 	 *   checked against [SimulationSnapshot.EMPTY] and against [prevSimTime] for staleness.
 	 *
@@ -373,8 +375,8 @@ class AgentLoopDriver(
 	 * @return `true` if a full cycle actually ran (a decision batch — possibly empty —
 	 *   was computed and posted, and PACE ran);
 	 *   `false` if no decision batch was posted: either a no-op short-circuit before
-	 *   DECIDE (an [SimulationSnapshot.EMPTY] / stale-tick / signal-timeout case —
-	 *   nothing sensed, decided or posted), or the Issue #1032 discard —
+	 *   DECIDE (an [SimulationSnapshot.EMPTY] / stale-tick / signal-timeout case, or a
+	 *   [settledPicture] refusal — nothing decided or posted), or the Issue #1032 discard —
 	 *   the cycle sensed and decided, but [isSimActive] reported the simulation
 	 *   stopped while `plan()` was in flight, so the stale decision was dropped
 	 *   before ACT/PACE. Callers that need to know whether a cycle's decisions were

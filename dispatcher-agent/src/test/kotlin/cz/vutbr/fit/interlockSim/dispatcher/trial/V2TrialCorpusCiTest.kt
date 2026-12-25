@@ -330,7 +330,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 
 		/**
 		 * The tools with fewer than 20 states on vyhybna, in the seed-0 run: 15 `approve_train` states (Issue #1815)
-		 * and 6 `release_hold` states.
+		 * and 5 `release_hold` states.
 		 */
 		val VYHYBNA_NOT_APPLICABLE: List<String> = listOf("approve_train", "release_hold")
 		const val VYHYBNA_CORPUS_SHA256 = "dbab7636fc7dc8c10e6471dc92c116e7a7afa1329f6b10cc6e49e060b2b6c443"
