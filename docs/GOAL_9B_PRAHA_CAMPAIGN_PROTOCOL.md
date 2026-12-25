@@ -477,7 +477,9 @@ amendment ([section 2](#2-the-freeze-rule)).
 | 2026-12-25 | `prahaHlavniNadraziLevel16AI`, 5400 s, traffic seed 100 | `thinkingcap-qwen-dispatcher:latest`, provisional profile | the R57 shakedown (R105, R106) | interface facts only (below); result comment on #1448 |
 
 The single shakedown run of R57 ran on 2026-12-25, with no rerun (a rerun under
-[section 7](#7-the-infrastructure-rerun-rule) is a second row; both stay listed). The run follows this sequence:
+[section 7](#7-the-infrastructure-rerun-rule) is a second row; both stay listed). The row names the traffic seed after
+the run, as #1738 asks. The words "names no seed" in [section 2](#2-the-freeze-rule), item 7, and "not named here" in
+step 3 below are about the text before the run. The run follows this sequence:
 
 1. **The accepted profile.** The Order 10 acceptance test has passed, and the ThinkingCap values are no longer
    provisional. (Waived for this run by the note of 2026-12-25 in [section 2](#2-the-freeze-rule), item 7: the run uses
