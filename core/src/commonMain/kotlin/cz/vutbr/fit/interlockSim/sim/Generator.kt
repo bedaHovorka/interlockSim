@@ -55,7 +55,7 @@ open class Generator(
 		 * scenario run. [startAction] is its only production use, and every loop that starts a
 		 * generator (`MultiTrainLoop`, `ShuntingLoop`, …) runs with it; there is no per-scenario
 		 * override (Goal 1B SP13, Issue #1160; `DtMaxSingleSiteTripwireTest` pins this). The value
-		 * and its accuracy bound are recorded in `docs/goal9b-demands/SP13-dtmax.md`.
+		 * and its accuracy bound are recorded in `SP13-dtmax.md` (demand index).
 		 */
 		const val DT_MAX: Double = 1e-3
 	}

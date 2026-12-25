@@ -48,7 +48,7 @@ private val logger = KotlinLogging.logger {}
  * wait until its WARN, then freed, then held again at the next separator; its second wait must
  * reach the 180 s `errorStop` horizon before the run ends.
  *
- * ## Cause (recorded in `docs/goal9b-demands/SP13-dtmax.md`)
+ * ## Cause (recorded in `SP13-dtmax.md` (demand index))
  *
  * It was not a deadlock. The freed train leaves a stand at `zB` and crawls the 5 m to `vB`, where
  * it is held again. Before PR #1146 (Issue #1126) the velocity integration read the step-start

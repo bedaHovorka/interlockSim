@@ -27,9 +27,9 @@ examples only for now, and the first example is the paramount of all future effo
 >    2026-10-11 and the SP11 calibration: the "~2.7 s per route search" figure in
 >    this document measured the **switch-blind** `findAllTopologicalPaths` listing,
 >    not the switch-constrained search — the search is milliseconds per pair,
->    bounded and cached since SP4 (#1190; `docs/goal9b-demands/SP4-bounded-route-search.md`).
+>    bounded and cached since SP4 (#1190; [SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)).
 >    SP11 additionally recorded 20/20 completions at a 3,600 s horizon without
->    incremental reservation (`docs/goal9b-demands/SP11-exit-calibration.md`).
+>    incremental reservation ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)).
 >    Notes at the affected passages carry the same date; C3's real-time-ratio
 >    (DES mis-typing) argument is unaffected.
 >
@@ -184,7 +184,7 @@ met today.
 measured the switch-blind `findAllTopologicalPaths` listing, not `findRoutes`'s
 switch-constrained search. SP4 measured the search itself in milliseconds — all
 110 InOut pairs in 121 ms uncached — and shipped the bounded, cached search
-(`docs/goal9b-demands/SP4-bounded-route-search.md`). A conflict-aware decision
+([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)). A conflict-aware decision
 costs ~0.1 s before any cache, so the 500 ms criterion is *not* falsified by
 search cost today. Drop the "conditioned on route-cache work" conclusion. The
 next paragraph below (criterion conceptually mis-typed for a discrete-event

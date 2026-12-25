@@ -36,7 +36,7 @@ import kotlin.test.Test
  * `Entry -> ExitBranch`; its first attempt (t=2) is refused. Scripted steps then drive one path on
  * the holder; the test checks the retry activations and the instant of the waiter's grant.
  *
- * The path table is in `docs/goal9b-demands/SP7-retry-and-watchdog.md` ("Release-path audit"); the
+ * The path table is in `SP7-retry-and-watchdog.md` (demand index) ("Release-path audit"); the
  * block paths are in [BlockReleasePathWakeTest].
  */
 class SwitchReleasePathWakeTest : CommonKoinTestBase() {

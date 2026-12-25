@@ -9,6 +9,10 @@ what became of it:
 - **moved out:** an open issue of a later goal holds it. The state of Goal 9C is in [GOAL_9C_DEMANDS.md](../GOAL_9C_DEMANDS.md).
 - **not needed:** the note names the ruling or the sentence that says so.
 
+The documents themselves are deleted (owner ruling of 2026-12-25). Each heading below links the old text at commit
+`4b2dcd625`, the last one that holds them. A code comment that names `SPn-....md` means that old document. The
+"#895 re-baseline" procedure moved to [CONTROL_ARM_REBASELINE.md](../CONTROL_ARM_REBASELINE.md).
+
 `DemandIndexTripwireTest` (`:core`) keeps the index complete. The issue states are those of 2026-12-25.
 
 | Status | Rows |
@@ -18,7 +22,7 @@ what became of it:
 | not needed | 11 |
 | all | 117 |
 
-## [SP1-fail-fast-harness.md](SP1-fail-fast-harness.md) (5 demands)
+## [SP1-fail-fast-harness.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP1-fail-fast-harness.md) (5 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -28,7 +32,7 @@ what became of it:
 | SP1-4 | EntryFailure (kind, attempts, last result) is the hand-off point for a conflict resolver | delivered | #1464 | MultiTrainLoop.EntryFailure.lastDenial (typed Denial); spec in #1463 |
 | SP1-4b | The resolver side that consumes EntryFailure: show a given-up entry and a mutual wait | moved out | #1762 | #1762 cites 1B-SP1 D4 and the #1463 resolver rule |
 
-## [SP2-station-abstraction.md](SP2-station-abstraction.md) (4 demands)
+## [SP2-station-abstraction.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP2-station-abstraction.md) (4 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -37,7 +41,7 @@ what became of it:
 | SP2-D3 | Per-track reachability and usable length, so capacity can be stated per line and per train | delivered | #1640 | throughRouteCapacityOf, ThroughRouteCapacity; telling the LLM is SP8-7 (#1749) |
 | SP2-D4 | Station-track rule must respect signal direction (doc: resolved by #1192) | delivered | #1192 | Built by Goal 1B. Station.from signal direction, StationSignalDirectionTest; #1192 is Goal 1B |
 
-## [SP3-cerveny-ujezd-scenario.md](SP3-cerveny-ujezd-scenario.md) (9 demands)
+## [SP3-cerveny-ujezd-scenario.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP3-cerveny-ujezd-scenario.md) (9 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -51,7 +55,7 @@ what became of it:
 | SP3-D7 | A wait-for graph over open contentions: a cycle is a deadlock, a chain is a queue, with wait age | moved out | #1745 | Graph itself exists (WaitForGraph.findKnot, Goal 1B #1270, MultiTrainLoop only); report with wait age is #1745 |
 | SP3-D7b | Build wait-for edges from the owner recorded at contention start or rescan the registry at flush | moved out | #1745 #1743 | #1745 owner at the start; #1743 stale and superseded contention entries |
 
-## [SP4-bounded-route-search.md](SP4-bounded-route-search.md) (5 demands)
+## [SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md) (5 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -61,7 +65,7 @@ what became of it:
 | SP4-D4 | Remove the switch-blind listing as the remaining unbounded search | delivered | #1466 | SwitchBlindListingCallersTest; TopologyNavigator.findCandidatePaths removed |
 | SP4-D5 | Memoise the route expansion per start | not needed | #1471 | Doc: not needed at today's sizes. Ruling R3 in the #1471 comments: Do not memoise the expansion per start |
 
-## [SP5-target-selection-path.md](SP5-target-selection-path.md) (7 demands)
+## [SP5-target-selection-path.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP5-target-selection-path.md) (7 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -73,7 +77,7 @@ what became of it:
 | SP5-D5 | An expected-free time or blocked-by-train attribution for unavailable candidates | moved out | #1750 | #1750 expected-free time W and blocker |
 | SP5-C1 | The control-arm re-baseline must log the longest natural own-exit wait; above 96 s the bound is reopened | delivered | #1591 | Readings on #1447: ready owner 84 s max, 114 s only in a dwell; measured on Praha peak, not Cerveny Ujezd |
 
-## [SP7-retry-and-watchdog.md](SP7-retry-and-watchdog.md) (9 demands)
+## [SP7-retry-and-watchdog.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP7-retry-and-watchdog.md) (9 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -87,7 +91,7 @@ what became of it:
 | SP7-D5 | Size maxEntryAttempts for the number of releases a scenario produces, not for its duration | delivered | #1645 #1627 | RunRecord.entryAttemptsByTrain, retry caps sized from releases |
 | SP7-A4 | Known approximation: a deferred release inside reservePath can let a fresh train pass an older waiter | moved out | #1505 | #1505 cites 1B-SP7 approximation 4 (Backlog) |
 
-## [SP8-prompt-tool-generalisation.md](SP8-prompt-tool-generalisation.md) (9 demands)
+## [SP8-prompt-tool-generalisation.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP8-prompt-tool-generalisation.md) (9 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -101,7 +105,7 @@ what became of it:
 | SP8-8 | A legality gate for a cycle that acted but skipped a train | delivered | #1413 | Rule fallback removed, so the skipped-fallback premise is gone; SkippedTrainsNote names skipped trains next cycle |
 | SP8-9 | A NEXT SECTION source for stations ShuntingLoop rejects (Praha) | delivered | #1157 | Built by Goal 1B. prahaHlavniNadraziAI wiring (ExampleNames.PRAHA_HLAVNI_NADRAZI_AI); Goal 1B |
 
-## [SP9-kdisco-review.md](SP9-kdisco-review.md) (11 demands)
+## [SP9-kdisco-review.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP9-kdisco-review.md) (11 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -117,7 +121,7 @@ what became of it:
 | SP9-10 | Sec 4, #1128: an off-thread consumer that acts on switch state makes unpublished switch reads not waivable | delivered | #1128 | @Volatile fields of DynamicRailSwitch |
 | SP9-11 | Sec 7.1: document that getTrainSnapshot runs on the simulation thread; an off-thread consumer gets one immutable value | delivered | #1449 #1472 | KDoc of MultiTrainLoop.getTrainSnapshot (Threading, #1449); SimulationSnapshot |
 
-## [SP10-praha-llm-dispatcher.md](SP10-praha-llm-dispatcher.md) (9 demands)
+## [SP10-praha-llm-dispatcher.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP10-praha-llm-dispatcher.md) (9 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -131,7 +135,7 @@ what became of it:
 | SP10-8 | Later campaigns: no measurement layer between dispatcher and Ollama unless it passes the client disconnect upstream | delivered | #1593 | docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md: "No measurement layer stands between the dispatcher and Ollama" |
 | SP10-9 | Later campaigns: record prompt_eval_count in the dispatcher run JSON, so no proxy is needed | delivered | #1637 | DispatcherRunSnapshot promptEvalCount (p50, p95, max); OllamaReplyObserver |
 
-## [SP10.1-cerveny-ujezd-llm-baseline.md](SP10.1-cerveny-ujezd-llm-baseline.md) (7 demands)
+## [SP10.1-cerveny-ujezd-llm-baseline.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP10.1-cerveny-ujezd-llm-baseline.md) (7 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -143,14 +147,14 @@ what became of it:
 | SP10.1-G2 | Exit choice is a railway fact: target selection on two InOuts per side needs a topology answer, not a prompt fix | delivered | #1461 | ReservationTargetPolicy.eligibleTarget and towardOwnExit, one next-section rule (also #1278 #1299, Goal 1B) |
 | SP10.1-G3 | The measurement pipeline must see FATALs of failed runs | delivered | #1625 | DispatcherRunSnapshot.loggedFatalSimExceptionCount and the in-run FATAL count |
 
-## [SP11-exit-calibration.md](SP11-exit-calibration.md) (2 demands)
+## [SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md) (2 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
 | SP11-D1 | Capacity limit, concurrent trains versus wall time: cost is not the limit, plan with full-route reservation | not needed | - | SP11 D1: "Goal 9B can plan with full-route reservation at these levels." R12: incremental reservation is Goal 2B (#1499) |
 | SP11-D2 | Expect refused entries at every traffic level and treat them as a normal retry, not an error | delivered | #1627 | RefusedEntry, EntryRefusalKind; MultiTrainLoop starts and ends the refused-entry wait |
 
-## [SP12-routing-decomposition.md](SP12-routing-decomposition.md) (13 demands)
+## [SP12-routing-decomposition.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12-routing-decomposition.md) (13 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -168,7 +172,7 @@ what became of it:
 | SP12-12 | Open debt: #1255 acceptance item 3, Goal 10 aiSweep before/after measurement of the cancel_route prompt change | not needed | - | #1434 comment 7882363386: "Not plan items (accepted, no issue): The #1255 debt, item 3 (LLM before and after): owner decision of 2026-10-29, kept on 2026-12-12." |
 | SP12-S | Keep to the seam list: a dispatcher observes and requests through service and ports, never mutates ownership state | delivered | #1460 | TargetSelectionSingleEntryTest, FlushUnresolvedConflictsReachTest; internal units in context/navigation |
 
-## [SP12.1-contention-tracking.md](SP12.1-contention-tracking.md) (3 demands)
+## [SP12.1-contention-tracking.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.1-contention-tracking.md) (3 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -176,13 +180,13 @@ what became of it:
 | SP12.1-D2 | A contention resolved event, or the D1 snapshot | not needed | - | Doc: "either a resolution event or the snapshot of D1; one of the two, not both." and "SP7 chose the snapshot ... no resolution event exists" (#1305) |
 | SP12.1-S | Keep to the seam list: consume ConflictDetectedEvent; never flush, record or clear contention state | delivered | #1460 | FlushUnresolvedConflictsReachTest; internal ReservationContentionTracker |
 
-## [SP12.2-release-rollback.md](SP12.2-release-rollback.md) (1 demand)
+## [SP12.2-release-rollback.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.2-release-rollback.md) (1 demand)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
 | SP12.2-S | Keep to the seam list: release only via releasePathDetailed and the partial-release seams; no releasePath, unregister, rollback | delivered | #1546 | RollbackBlockReachTest, internal RouteReleaser, TargetSelectionSingleEntryTest; releasePath/unregister are still public |
 
-## [SP12.3-signal-configuration.md](SP12.3-signal-configuration.md) (3 demands)
+## [SP12.3-signal-configuration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.3-signal-configuration.md) (3 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -190,14 +194,14 @@ what became of it:
 | SP12.3-D2 | Duplicate semaphore caches in the kernel and in DefaultNetworkPerceptionPort | not needed | - | Doc: "Kept for now: the kernel must not depend on a port, and the port must not reach into the kernel."; SP12 3.10 verdict kept |
 | SP12.3-S | Keep to the seam list: ask for routes, never for aspects; ledger and signal configurator stay private | delivered | #1469 | internal ClearedSignalLedger and RouteSignalConfigurator; snapshot exposes values only (PlanningSnapshotValueTypeArchitectureTest) |
 
-## [SP12.4-switch-configuration.md](SP12.4-switch-configuration.md) (2 demands)
+## [SP12.4-switch-configuration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.4-switch-configuration.md) (2 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
 | SP12.4-D1 | Carry switch, holder, held, required of SwitchConfigOutcome.Locked through the reservation result or observation | delivered | #1464 | CandidateStep.locked, CandidateBlockerScan.scan, ports/denial/ConflictElement holder/held/required |
 | SP12.4-S | Keep to the seam list: SwitchConfigurator lock, register, reclaim and release stay private | delivered | #1464 | internal SwitchConfigurator (compiler visibility); only the Locked facts leave, as typed denial values |
 
-## [SP12.5-target-discovery.md](SP12.5-target-discovery.md) (4 demands)
+## [SP12.5-target-discovery.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.5-target-discovery.md) (4 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -206,14 +210,14 @@ what became of it:
 | SP12.5-D4 | SP5 D4: multi-hop view of candidate targets beyond one section | moved out | #1751 | #1751 names 1B-SP5 D4 |
 | SP12.5-S | Keep to the seam list: choose from findReservationTargetCandidates; raw enumeration and availability stay private | delivered | #1461 | internal ReservationTargetDiscovery; TargetSelectionSingleEntryTest |
 
-## [SP12.6-registry-split.md](SP12.6-registry-split.md) (2 demands)
+## [SP12.6-registry-split.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.6-registry-split.md) (2 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
 | SP12.6-D1 | Any missing fact (why a switch is held, when a holding went stale) is a new read-only registry query, not unit access | moved out | #1748 | #1748 holds why and since-when; "became stale" is outside its scope |
 | SP12.6-S | Keep to the seam list: read-only registry queries only; mutators and ownership tables stay private | delivered | #1469 | internal BlockOwnershipTable, SwitchOwnershipTable, PathInfoStore, PathInfoMerger, getSwitchClaim; mutators are still public |
 
-## [SP12.8-reservation-expiry.md](SP12.8-reservation-expiry.md) (4 demands)
+## [SP12.8-reservation-expiry.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.8-reservation-expiry.md) (4 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -222,7 +226,7 @@ what became of it:
 | SP12.8-D3 | Phase 2: free the stalled RESERVED tail of a train on the track and announce it as OCCUPYING_TRAIN_TAIL | delivered | #1220 #1243 | Built by Goal 1B. TailStallTracker, PathReservationRegistry.occupyingHoldings; both issues are milestone Goal 1B, not Goal 9B |
 | SP12.8-S | Keep to the seam list: expiry query, isTrainOnBlock and the TTL stay private; release only as releasePathDetailed | delivered | #1249 | internal expiredHoldings, occupyingHoldings, isTrainOnBlock; deadlines read through ExpiryDeadlineQuery |
 
-## [SP12.9-candidate-screen.md](SP12.9-candidate-screen.md) (3 demands)
+## [SP12.9-candidate-screen.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.9-candidate-screen.md) (3 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -230,7 +234,7 @@ what became of it:
 | SP12.9-D2 | Structured machine-readable denial instead of the rearFacingEndReason / GeometricFailures.reason string | delivered | #1464 | RouteCandidateScreen.rearFacingEndFailure returns GeometricFailure; GeometricFailures.first |
 | SP12.9-S | Keep to the seam list: screening guards stay private; verdicts reach a dispatcher only as typed results | delivered | #1414 | internal RouteCandidateScreen (compiler visibility); TargetSelectionSingleEntryTest |
 
-## [SP12.10-candidate-commit.md](SP12.10-candidate-commit.md) (3 demands)
+## [SP12.10-candidate-commit.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.10-candidate-commit.md) (3 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
@@ -238,7 +242,7 @@ what became of it:
 | SP12.10-D2 | Structured machine-readable rejection instead of null for a rejected candidate | delivered | #1465 #1464 | CandidateStep (outcome, failures, locked); PreconditionChangedText |
 | SP12.10-S | Keep to the seam list: commit, finalize and rollback steps stay private | delivered | #1465 | internal CandidateCommitter; RollbackBlockReachTest |
 
-## [SP13-dtmax.md](SP13-dtmax.md) (2 demands)
+## [SP13-dtmax.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP13-dtmax.md) (2 demands)
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
