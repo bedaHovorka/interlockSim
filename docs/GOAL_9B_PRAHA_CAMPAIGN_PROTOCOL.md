@@ -474,9 +474,9 @@ amendment ([section 2](#2-the-freeze-rule)).
 
 | Date | Example | Model | Why | What was read |
 |---|---|---|---|---|
-| (to be added after the run) | `prahaHlavniNadraziLevel16AI` | `thinkingcap-qwen-dispatcher:latest` | the R57 shakedown (not run yet) | interface facts only (below) |
+| 2026-12-25 | `prahaHlavniNadraziLevel16AI`, 5400 s, traffic seed 100 | `thinkingcap-qwen-dispatcher:latest`, provisional profile | the R57 shakedown (R105, R106) | interface facts only (below); result comment on #1448 |
 
-The single shakedown run of R57 is not run yet. A row is appended after the run (a rerun under
+The single shakedown run of R57 ran on 2026-12-25, with no rerun (a rerun under
 [section 7](#7-the-infrastructure-rerun-rule) is a second row; both stay listed). The run follows this sequence:
 
 1. **The accepted profile.** The Order 10 acceptance test has passed, and the ThinkingCap values are no longer
@@ -505,10 +505,13 @@ part); the end cause (`endCause` with `railwayOutcome.endClassification`). Also 
 outcomes: `cyclesStale`, `staleRefusals`, `drainLagDnDistribution`, and the stale share (`cyclesStale` against the
 cycles of the run). A stale share above 5 % is the trigger of the parked leaf #1739 at gate G1.
 
-For the numbers table that the replan of Orders 15+ needs, the script also prints these interface facts: the drain lag to
-the observation (`drainLagDoDistribution`), the silent and the timed-out cycles by cause, the reply and token counts of
-`ollamaReplyStats`, the calls per cycle, and the `SetRoute` commands that repeat a command of the cycle before (#1833).
-From the cycle capture a script reports counts only, for example the lost tool calls (R108).
+For the numbers table that the replan of Orders 15+ needs, the script also prints these interface facts: the drain lag
+to the observation (`drainLagDoDistribution`), the silent cycles by cause (`silentCyclesByCause`), the timed-out cycles
+(`cyclesTimedOut`), the cycles that failed after a command by cause (`cyclesFailedAfterEmissionByCause`), the cycles
+with a cut reply (`generationCutCycles`), the reply and token counts of `ollamaReplyStats`, the calls per cycle
+(derived: `ollamaReplyStats.replies` divided by `totalTicks`), and the `SetRoute` commands that repeat a command of the
+cycle before (#1833; derived: counted from `commandStream`). From the cycle capture a script reports counts only, for
+example the lost tool calls (R108).
 
 **Not read and not reported:** the exits, the waits, the clean verdict, the exit bar, the delay figures.
 
@@ -524,6 +527,7 @@ time, and then both reviewers sign off ([section 2](#2-the-freeze-rule)).
   campaign protocol; machine state.
 - Replan of 2026-12-20 on #1434: owner rulings R55-R57 and R65-R69, the arbiter rulings of 2026-12-20 (pass rule and
   void bound of the 6-run arm, the shakedown seed rule, the `aiSweep` harness, the stale counters); #1738.
+- Note of 2026-12-25 on #1434: owner rulings R104-R111; #1738.
 - Measurements: #1591 (peak control arm, 31 runs), the #1655 re-measure, #1643 (16-train level, 31 runs); the #992
   census comment of 2026-11-27.
 - #1587 (PR #1662): `DispatcherModelProfile`, `dispatcher-model-profiles.properties`, the Order 10 measurement list in
