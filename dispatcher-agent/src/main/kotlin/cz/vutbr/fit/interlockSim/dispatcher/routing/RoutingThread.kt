@@ -168,6 +168,9 @@ class RoutingThread(
 			(queue.pendingCycleIds() + semiAutoRows?.pendingCycleIds().orEmpty()).size
 		}
 
+	/** The highest cycle id whose routing is over ([RoutingInbox.settledCycleId], Issue #1833); 0 before the first. */
+	val settledCycleId: Long get() = inbox.settledCycleId
+
 	/** Whether the thread was started and has not ended yet. */
 	val isAlive: Boolean get() = synchronized(lock) { worker?.isAlive == true }
 
@@ -248,7 +251,12 @@ class RoutingThread(
 				"Routing thread: routing cycle ${batch.cycleId} (observed at tick ${batch.observedTick}) failed " +
 					"(${failures.get()} failed batches so far); its decisions are refused and the thread goes on"
 			}
-			if (!progress.posted) refuseGuarded(batch, progress, e)
+			try {
+				if (!progress.posted) refuseGuarded(batch, progress, e)
+			} finally {
+				// Issue #1833: settled for the driver only once the refusals the next drain reports are published.
+				inbox.publishSettled(batch.cycleId)
+			}
 			if (e is VirtualMachineError && e !is StackOverflowError) {
 				// The thread dies on it: report the failure bound first, so the run ends instead of going on with no
 				// routing (traffic-simulation-expert ruling on #1669).
@@ -334,6 +342,8 @@ class RoutingThread(
 			// Issue #1619 (ruling F1): a SEMI_AUTO parent waits translated in the row holder, not in the queue.
 			rows.forEach { (row, summary) -> checkNotNull(semiAutoRows).hold(row, summary, routed = true) }
 			if (rows.isNotEmpty()) progress.posted = true
+			// Issue #1833: settled for the driver in one step with the post, so a drain sees both or neither.
+			inbox.publishSettled(batch.cycleId)
 		}
 		progress.settled = true
 		hooks.afterPost(lowLevel)

@@ -277,6 +277,9 @@ class RoutingHandOff(
 		}
 	}
 
+	/** Whether the cycle in progress posted an emergency ([claimEmergencyCycle]); read before its hand-over. */
+	fun emergencyClaimed(): Boolean = synchronized(lock) { reservedCycleId != null }
+
 	/** Drops the collected decisions of a cycle that is discarded (the run stopped while it was in flight). */
 	fun discardCycle() {
 		synchronized(lock) {
@@ -325,6 +328,19 @@ class RoutingInbox internal constructor() {
 	 * published inside [lock] by every [put] and [take], read without it.
 	 */
 	internal val published: QueueDepth get() = publishedDepth.get()
+
+	/**
+	 * The highest cycle id whose routing is over: its batch posted (or found empty), or its refusals published
+	 * (Issue #1833). Routing thread writes, the simulation thread reads it before its drain.
+	 */
+	@Volatile
+	internal var settledCycleId: Long = 0L
+		private set
+
+	/** Routing thread: the routing of cycle [cycleId] is over. */
+	internal fun publishSettled(cycleId: Long) {
+		settledCycleId = maxOf(settledCycleId, cycleId)
+	}
 
 	/** Dispatcher thread: hands [batch] over; it is outstanding until settled. */
 	internal fun put(batch: HighLevelCycleBatch) {

@@ -708,12 +708,15 @@ class DispatchDecisionApplier(
 	 */
 	private fun drainRouted(routedDrain: RoutedDrain) {
 		val run = routedDrain.run
+		// Issue #1833: what the routing thread settled before this point is carried out or reported by this drain.
+		run.settledPicture.beforeDrain()
 		// Every ledger refusal was decided by the routing thread at N (Issue #1572: counted apart in the run JSON).
 		for (refusal in run.ledger.drainRefusals()) {
 			run.stamps.noteRefusedAtTranslation(refusal.cycleId)
 			reportRoutedRefusal(refusal.parent, refusal.denial, RefusalPoint.TRANSLATION)
 		}
-		routedDrain.drain.drainAt(snapshotSource().tick) { commit ->
+		val drainTick = snapshotSource().tick
+		routedDrain.drain.drainAt(drainTick) { commit ->
 			rowDrain?.noteCommit(commit)
 			if (commit.isEmergency) {
 				// Issue #1484: posted straight to the emergency queue, with no routed parent decision.
@@ -737,6 +740,7 @@ class DispatchDecisionApplier(
 		}
 		parentTally.unfinished().forEach { report -> reportParent(run, report) }
 		rowDrain?.settleRouted()
+		run.settledPicture.afterDrain(drainTick)
 	}
 
 	/**
