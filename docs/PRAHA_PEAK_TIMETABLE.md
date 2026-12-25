@@ -254,7 +254,9 @@ pick among the bunch candidates, then the 3 trains of the late group (one pick e
 and their lateness in train-number order, then the long-late train and its lateness; (4) the spacing above. The normal
 range and the no-disturbance setting are unchanged. Horizon of a run: 7200 s (the last planned entry is minute 55).
 Code: `LateAndBunched` and `PlannedEntries.ofLateAndBunched`; examples `prahaHlavniNadraziLevel16LateBunched` (control
-arm) and `prahaHlavniNadraziLevel16LateBunchedAI` (LLM arm, not in the GUI map, no `aiSweep` cell, R51); golden
+arm) and `prahaHlavniNadraziLevel16LateBunchedAI` (LLM arm, not in the GUI map; an `aiSweep` grid
+can name it (`TRAFFIC_SEED_EXAMPLES`), but no campaign ran it, and R51 allows no live model on it before the sign-off,
+#1836); golden
 `PrahaLevel16LateBunchedControlArmGoldenTest`. The arm is reported in its own right and is never the exit gate (R45): no
 `ExitPassBars` entry.
 

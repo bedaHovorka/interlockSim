@@ -120,6 +120,9 @@ docker compose up app                       # Editor GUI
 docker compose up text                      # Thesis PDF
 ```
 
+The `test` profile does not pass today: `:dispatcher-agent:integrationTest` needs a live Ollama (#1613), and
+`:core:navListingCallersCheck` does not find the `:fast-sim` sources in the image (#1614).
+
 AI dispatcher example (Goal 10, needs Ollama; Compose "Stage B", #924):
 
 ```bash

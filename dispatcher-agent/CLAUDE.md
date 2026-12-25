@@ -237,9 +237,9 @@ on the tool-calling path, and `format` must never be combined with `tools`
 Details and evidence:
 [../docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md](../docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md).
 
-**Timing regime:** the standing F1 paused-clock ruling (#849) — the simulation
-clock freezes only during the LLM emission window, with binding constraints on
-any implementation — is recorded in
+**Timing regime:** the simulation never waits for the LLM. The routed pipeline commits at one point (the
+low-level queue), and `DispatcherPacing` sets the pace of an LLM run (#1618). The F1 paused-clock ruling (#849)
+is history since #1620:
 [../docs/GOAL_10_SP2C26_F1_PAUSED_CLOCK_RULING.md](../docs/GOAL_10_SP2C26_F1_PAUSED_CLOCK_RULING.md).
 
 ## Manual-only dispatcher sweep (`aiSweep`) — never in CI

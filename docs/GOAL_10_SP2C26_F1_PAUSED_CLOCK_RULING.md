@@ -24,6 +24,10 @@ actual runs of those tests, not estimates.
 > deleted together with the `DispatchTickLoop` family in PR 2 of #1620; that PR lists each one. The measurements
 > below stay as the record of the 2026-08-01 spike; §8 reproduces them only on a commit before that deletion.
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764).** The ruling is history, not standing. Sections 2, 5, 5.3 and 8
+> describe the deleted `DispatchTickLoop` stack in the present tense. `HeadlessPacingFeasibilityTest` is deleted too.
+> Today the routed pipeline sets the pace of an LLM run (`DispatcherPacing`, #1618).
+
 ---
 
 ## 1. Ruling (summary)

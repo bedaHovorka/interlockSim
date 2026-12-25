@@ -9,6 +9,11 @@ sealed vocabulary + `ActionValidator`) and the SP2c.5 P10 correctness gate (byte
 determinism of `RuleBasedDispatcher`'s decision sequence under the new control loop).
 **Last Updated:** 2026-07-30
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** The types audited here have changed. The V1
+> `DispatchDecision` family and `PathCommandTranslator` are retired (#1634), the hold decision was removed (#1483)
+> and `DispatchTickLoop` was deleted (#1620). The `Dispatcher` seam returns `HighLevelCommand`, and `hold_train` is
+> a tool of the V2 surface. Section 3 is the state of 2026-07-30.
+
 **Findings also posted as comments on
 [#822](https://github.com/bedaHovorka/interlockSim/issues/822)** (so the parent’s §5.2 stays
 accurate) and the traffic-simulation-expert ruling as a comment on
