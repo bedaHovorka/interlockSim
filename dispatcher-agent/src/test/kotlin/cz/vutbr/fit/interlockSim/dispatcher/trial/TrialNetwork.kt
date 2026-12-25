@@ -49,9 +49,16 @@ enum class TrialNetwork(
 ) {
 	/**
 	 * `cerveny_ujezd.xml`, the corpus of #1630; traffic seeds 0 and 1, since seed 0 alone gives fewer than 20
-	 * `approve_train` states (Issue #1815).
+	 * `approve_train` states (Issue #1815). The script tries a hold every 8 ticks: since Issue #1833 the driver starts
+	 * a cycle later after an acting one, and the default period gives only 14 `release_hold` states (owner ruling
+	 * R119).
 	 */
-	CERVENY_UJEZD(ExampleNames.CERVENY_UJEZD_AI, CorpusScript.SCRIPT_ID, corpusSeeds = listOf(0L, 1L)) {
+	CERVENY_UJEZD(
+		ExampleNames.CERVENY_UJEZD_AI,
+		CorpusScript.SCRIPT_ID,
+		holdEvery = 8L,
+		corpusSeeds = listOf(0L, 1L)
+	) {
 		override fun newContext(): DefaultSimulationContext = TestFixtures.newCervenyUjezdSimulationContext()
 
 		override fun loop(

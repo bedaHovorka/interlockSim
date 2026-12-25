@@ -124,6 +124,26 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `no rebuilt message of any station reports an applied set_route and offers the same again`() {
+		val contradictions =
+			TrialNetwork.entries.flatMap { network ->
+				V2TrialCorpus.rebuildAll(network) { it.tracked() }.flatMap { cycle ->
+					val message = cycle.canonicalMessage
+					val applied =
+						APPLIED_SET_ROUTE.findAll(message).map { it.groupValues[1] to it.groupValues[2] }.toSet()
+					OFFER
+						.findAll(message)
+						.map { it.groupValues[1] to it.groupValues[2] }
+						.filter { it in applied }
+						.map { "${network.example} seed ${cycle.seed} tick ${cycle.tick}: ${it.first} to ${it.second}" }
+						.toList()
+				}
+			}
+
+		assertThat(contradictions, name = "routes reported applied and offered again").isEmpty()
+	}
+
+	@Test
 	fun `every committed approve_train entry rebuilds to a message that asks for an approval`() {
 		val withoutRow =
 			TrialNetwork.entries.flatMap { network ->
@@ -290,23 +310,29 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	private companion object {
 		const val APPROVE_ROW = "(queued) -> needs approve_train only"
 
-		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): 71 of 99 and 107 of 137 (Issue #1815). */
-		const val CU_L3_ELIGIBLE = 71
-		const val PRAHA_L3_ELIGIBLE = 107
+		/** An outcome line of an applied `set_route`: the train and the target of the call. */
+		val APPLIED_SET_ROUTE = Regex("""(?m)^- set_route\((Train #@\d+), ([^,)]+)[^\n]*?\): applied""")
+
+		/** A train row that offers a `set_route`: the train and the target. */
+		val OFFER = Regex("""(?m)^- (Train #@\d+) \(active\)[^\n]*?set_route target "([^"]+)\"""")
+
+		/** The L3-eligible cycles of the committed corpora (Issue #1631 ruling, 2026-12-19): re-pinned with the corpora of Issue #1833. */
+		const val CU_L3_ELIGIBLE = 73
+		const val PRAHA_L3_ELIGIBLE = 110
 
 		/** Seed and step of the L2 messages (20 per corpus) that ask for no action (Issue #1828). */
 		val CU_L2_NO_ACTION: List<Pair<Long, Long>> =
-			listOf(0L to 64L, 0L to 95L, 0L to 126L, 0L to 190L, 0L to 255L, 1L to 25L)
+			listOf(0L to 98L, 0L to 255L, 1L to 29L, 1L to 232L)
 		val PRAHA_L2_NO_ACTION: List<Pair<Long, Long>> =
-			listOf(0L to 43L, 0L to 135L, 1L to 46L, 1L to 121L, 1L to 218L, 2L to 27L, 2L to 154L)
+			listOf(0L to 49L, 0L to 143L, 1L to 53L, 1L to 128L, 1L to 223L, 2L to 34L, 2L to 103L, 2L to 157L)
 		val VYHYBNA_L2_NO_ACTION: List<Pair<Long, Long>> =
-			listOf(0L to 178L, 0L to 253L)
+			listOf(0L to 57L, 0L to 92L, 0L to 195L, 0L to 243L, 0L to 250L)
 
 		/**
 		 * The tools with fewer than 20 states on vyhybna, in the seed-0 run: 15 `approve_train` states (Issue #1815)
-		 * and 6 `release_hold` states.
+		 * and 5 `release_hold` states.
 		 */
 		val VYHYBNA_NOT_APPLICABLE: List<String> = listOf("approve_train", "release_hold")
-		const val VYHYBNA_CORPUS_SHA256 = "89fa612b97e57de0fd2a87186ce5106150b0d4d0be07e16b95f1d2fec0747f43"
+		const val VYHYBNA_CORPUS_SHA256 = "dbab7636fc7dc8c10e6471dc92c116e7a7afa1329f6b10cc6e49e060b2b6c443"
 	}
 }

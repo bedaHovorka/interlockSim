@@ -41,11 +41,13 @@ import cz.vutbr.fit.interlockSim.dispatcher.NoDecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.RegistryPartialRouteReleaser
+import cz.vutbr.fit.interlockSim.dispatcher.SettledPictureGate
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.StationCapacity
+import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolSurface
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservationProjector
@@ -1220,6 +1222,8 @@ class ExampleRegistry {
 				// instead of posting it and pacing against a controller for a dead run.
 				isSimActive = loop::isSimActive,
 				cycleHandOff = routed?.handOff,
+				// Issue #1833: the V2 LLM arm starts a cycle only on an observation that shows what the last one did.
+				settledPicture = settledPictureOf(context, routed, plannerTickSource),
 				plannerAuthor = routedPlannerAuthor ?: ActionAuthor.RULE_BASED
 			)
 		// Issue #1032: declared in scope so ExampleRegistryDriverLoopWiringTest can pin the
@@ -1585,6 +1589,20 @@ class ExampleRegistry {
 			)
 			setMainProcess(loop)
 		}
+	}
+
+	/** The settled-observation gate of a run with a V2 LLM planner (Issue #1833), `null` for every other arm. */
+	private fun settledPictureOf(
+		context: DefaultSimulationContext,
+		routed: RoutedPipeline?,
+		tickSource: KoogAgentPlanAdapter?
+	): SettledPictureGate? {
+		if (tickSource == null || routed == null) return null
+		val surface =
+			context.scope
+				.get<DispatcherModelProfile>()
+				.promptVariant.toolSurface
+		return routed.current.settledPicture.takeIf { surface == ToolSurface.V2 }
 	}
 
 	/**

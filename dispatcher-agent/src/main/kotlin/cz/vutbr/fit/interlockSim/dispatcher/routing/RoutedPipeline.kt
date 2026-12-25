@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommandQueue
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
+import cz.vutbr.fit.interlockSim.dispatcher.SettledPictureGate
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
@@ -61,6 +62,17 @@ class RoutingRun internal constructor(
 		)
 
 	/**
+	 * Which observation shows what the last cycle did (Issue #1833): the applier reports every drain of the run to it,
+	 * and the driver of a V2 LLM arm asks it before a cycle starts.
+	 */
+	val settledPicture =
+		SettledPictureGate(
+			settledCycleId = { routingThread.settledCycleId },
+			heldCycleIds = { semiAutoRows?.pendingCycleIds().orEmpty() },
+			publishedTick = { snapshotSource.latest().tick }
+		)
+
+	/**
 	 * Whether the run is over: set before its routing thread is stopped, never cleared. The simulation thread
 	 * reads it at every control step and skips a closed run's drain. A run never started is not closed.
 	 */
@@ -106,6 +118,12 @@ class RoutingRun internal constructor(
 		markClosed()
 		routingThread.close()
 		if (!counted.compareAndSet(false, true)) return
+		if (settledPicture.refusedObservations > 0 || settledPicture.forcedOpenings > 0) {
+			runLogger.info {
+				"Settled-observation gate: ${settledPicture.refusedObservations} observation(s) waited out, " +
+					"${settledPicture.forcedOpenings} forced opening(s)"
+			}
+		}
 		val commands = queue.approximateSize()
 		val refusals = ledger.pendingRefusals()
 		if (commands > 0 || refusals > 0) {
