@@ -11,9 +11,9 @@ package cz.vutbr.fit.interlockSim.docs
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
-import assertk.assertions.isGreaterThanOrEqualTo
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -46,7 +46,7 @@ class DemandIndexTripwireTest {
 		assertThat(if (index.isFile) listOf<String>() else listOf("missing $FOLDER/README.md")).isEmpty()
 
 		val sections = parseIndex(index)
-		assertThat(sections.size).isGreaterThanOrEqualTo(MIN_DOCUMENTS)
+		assertThat(unpinnedDemands(PINNED_DEMANDS, sections)).isEmpty()
 		assertThat(indexProblems(sections) + missingRows(root, sections) + deadCitations(root)).isEmpty()
 	}
 
@@ -111,13 +111,41 @@ class DemandIndexTripwireTest {
 	fun `a citation of a demand document that is not on disk is reported and a permalink is not`() {
 		write("$FOLDER/SP2-b.md", "kept")
 		write("core/src/A.kt", "// see $FOLDER/SP1-a.md and $FOLDER/SP2-b.md\n")
-		write("docs/page.md", "[old](https://github.com/o/r/blob/abc/$FOLDER/SP1-a.md) [gone](goal9b-demands/SP1-a.md)\n")
+		write("docs/page.md", "[old](https://github.com/o/r/blob/$COMMIT/$FOLDER/SP1-a.md) [gone](goal9b-demands/SP1-a.md)\n")
 
 		val problems = deadCitations(tmp)
 
 		assertThat(problems).hasSize(2)
 		assertThat(problems[0]).contains("core/src/A.kt:1", "SP1-a.md")
 		assertThat(problems[1]).contains("docs/page.md:1", "SP1-a.md")
+	}
+
+	@Test
+	fun `a not needed row with only a dash as its ruling is reported`() {
+		val section = Section("SP1-a.md", 1, listOf(Row("SP1-1", "words", "not needed", "-")))
+
+		val problems = indexProblems(listOf(section))
+
+		assertThat(problems).containsExactly("SP1-1 is not needed and names no ruling")
+	}
+
+	@Test
+	fun `a removed demand is reported when the stated count was lowered with it`() {
+		val pinned = mapOf("SP1-a.md" to listOf("SP1-1", "SP1-2"), "SP2-b.md" to listOf("SP2-1"))
+
+		val problems = unpinnedDemands(pinned, listOf(Section("SP1-a.md", 1, listOf(row("SP1-1")))))
+
+		assertThat(problems).containsExactly(
+			"SP1-a.md: the index misses SP1-2",
+			"SP2-b.md: the index misses SP2-1"
+		)
+	}
+
+	@Test
+	fun `a link to a branch is not a permalink`() {
+		write("docs/page.md", "https://github.com/o/r/blob/main/$FOLDER/SP1-a.md\n")
+
+		assertThat(deadCitations(tmp)).hasSize(1)
 	}
 
 	private fun row(id: String) = Row(id, "words", "delivered", "#1")
@@ -197,7 +225,7 @@ class DemandIndexTripwireTest {
 					}
 
 					"not needed" -> {
-						if (row.home.isEmpty()) problems += "${row.id} is not needed and names no ruling"
+						if (row.home.isEmpty() || row.home == "-") problems += "${row.id} is not needed and names no ruling"
 					}
 
 					else -> {
@@ -207,6 +235,18 @@ class DemandIndexTripwireTest {
 			}
 		}
 		return problems
+	}
+
+	private fun unpinnedDemands(
+		pinned: Map<String, List<String>>,
+		sections: List<Section>
+	): List<String> {
+		val indexed = sections.associate { section -> section.document to section.rows.map { it.id }.toSet() }
+		return pinned.flatMap { (document, ids) ->
+			ids
+				.filterNot { it in indexed[document].orEmpty() }
+				.map { "$document: the index misses $it" }
+		}
 	}
 
 	private fun missingRows(
@@ -280,8 +320,60 @@ class DemandIndexTripwireTest {
 	private companion object {
 		const val FOLDER = "docs/goal9b-demands"
 
-		/** The index must hold at least this many source documents, or it is not the index of the folder. */
-		const val MIN_DOCUMENTS = 22
+		const val COMMIT = "4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb"
+
+		/**
+		 * The demand ids of each source document, pinned apart from the index. The documents are deleted, so nothing
+		 * else can show that a row was removed.
+		 */
+		val PINNED_DEMANDS: Map<String, List<String>> =
+			mapOf(
+				"SP1-fail-fast-harness.md" to
+					"SP1-1 SP1-2 SP1-3 SP1-4 SP1-4b",
+				"SP2-station-abstraction.md" to
+					"SP2-D1 SP2-D2 SP2-D3 SP2-D4",
+				"SP3-cerveny-ujezd-scenario.md" to
+					"SP3-D1 SP3-D1b SP3-D2 SP3-D3 SP3-D4 SP3-D5 SP3-D6 SP3-D7 SP3-D7b",
+				"SP4-bounded-route-search.md" to
+					"SP4-D1 SP4-D2 SP4-D3 SP4-D4 SP4-D5",
+				"SP5-target-selection-path.md" to
+					"SP5-D1 SP5-D2 SP5-D2b SP5-D3 SP5-D4 SP5-D5 SP5-C1",
+				"SP7-retry-and-watchdog.md" to
+					"SP7-D1 SP7-D1b SP7-D2 SP7-D2b SP7-D3 SP7-D3b SP7-D4 SP7-D5 SP7-A4",
+				"SP8-prompt-tool-generalisation.md" to
+					"SP8-1 SP8-2 SP8-3 SP8-4 SP8-5 SP8-6 SP8-7 SP8-8 SP8-9",
+				"SP9-kdisco-review.md" to
+					"SP9-1 SP9-2 SP9-3 SP9-4 SP9-5 SP9-6 SP9-7 SP9-8 SP9-9 SP9-10 SP9-11",
+				"SP10-praha-llm-dispatcher.md" to
+					"SP10-1 SP10-2 SP10-3 SP10-4 SP10-5 SP10-6 SP10-7 SP10-8 SP10-9",
+				"SP10.1-cerveny-ujezd-llm-baseline.md" to
+					"SP10.1-S1 SP10.1-S2 SP10.1-S3 SP10.1-S4 SP10.1-G1 SP10.1-G2 SP10.1-G3",
+				"SP11-exit-calibration.md" to
+					"SP11-D1 SP11-D2",
+				"SP12-routing-decomposition.md" to
+					"SP12-1 SP12-2 SP12-3 SP12-4 SP12-5 SP12-6 SP12-7 SP12-8 SP12-9 SP12-10 SP12-11 " +
+					"SP12-12 SP12-S",
+				"SP12.1-contention-tracking.md" to
+					"SP12.1-D1 SP12.1-D2 SP12.1-S",
+				"SP12.2-release-rollback.md" to
+					"SP12.2-S",
+				"SP12.3-signal-configuration.md" to
+					"SP12.3-D1 SP12.3-D2 SP12.3-S",
+				"SP12.4-switch-configuration.md" to
+					"SP12.4-D1 SP12.4-S",
+				"SP12.5-target-discovery.md" to
+					"SP12.5-D1 SP12.5-D3 SP12.5-D4 SP12.5-S",
+				"SP12.6-registry-split.md" to
+					"SP12.6-D1 SP12.6-S",
+				"SP12.8-reservation-expiry.md" to
+					"SP12.8-D1 SP12.8-D2 SP12.8-D3 SP12.8-S",
+				"SP12.9-candidate-screen.md" to
+					"SP12.9-D1 SP12.9-D2 SP12.9-S",
+				"SP12.10-candidate-commit.md" to
+					"SP12.10-D1 SP12.10-D2 SP12.10-S",
+				"SP13-dtmax.md" to
+					"SP13-1 SP13-2"
+			).mapValues { it.value.split(" ") }
 
 		val SKIPPED_DIRECTORIES =
 			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
@@ -292,6 +384,6 @@ class DemandIndexTripwireTest {
 		val LIST_ITEM = Regex("""^(- |\d+\. )""")
 		val DEMAND_PARAGRAPH = Regex("""^\*\*(Goal 9B )?[Dd]emand""")
 		val CITATION = Regex("""goal9b-demands/(SP[0-9][0-9A-Za-z.\-]*\.md)""")
-		val PERMALINK = Regex("""https://\S+?/blob/\S+?goal9b-demands/SP[0-9A-Za-z.\-]*\.md""")
+		val PERMALINK = Regex("""https://\S+?/blob/[0-9a-f]{40}/\S*?goal9b-demands/SP[0-9A-Za-z.\-]*\.md""")
 	}
 }

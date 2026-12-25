@@ -129,8 +129,8 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 | SP10-2 | Destination awareness: the next-section guard refuses a candidate not toward the exit, or the prompt shows reachability | delivered | #1461 #1655 | RouteRequestAdmission refuses with DenialCode.TARGET_NOT_TOWARD_OWN_EXIT; HOLDING_FOR_OWN_EXIT |
 | SP10-3 | Recovery hints: a NO_ROUTE_EXISTS denial carries the facing-signal hint | delivered | #1402 | CandidateScreen.facingNextSignalNames fills NoPathExists.alternatives |
 | SP10-4 | Runaway generation: a layer before Ollama propagates the client cancel, or num_predict is set | delivered | #1342 | DispatcherModelProfile numPredict read from /api/show; OllamaReplyObserver detects a cut generation |
-| SP10-5 | Prompt size is not the limit on Praha (6.7-8.7 k of 16 k tokens) | not needed | - | SP10 Demands: "Prompt size is not the limit on Praha." States a finding, asks nothing (budget later built in #1637) |
-| SP10-6 | Capacity is not the limit at this traffic | not needed | - | SP10 Demands: "Capacity is not the limit at this traffic." States a finding, asks nothing |
+| SP10-5 | Prompt size is not the limit on Praha (6.7-8.7 k of 16 k tokens) | not needed | SP10 Demands: "Prompt size is not the limit on Praha." States a finding, asks nothing (budget later built in #1637) | - |
+| SP10-6 | Capacity is not the limit at this traffic | not needed | SP10 Demands: "Capacity is not the limit at this traffic." States a finding, asks nothing | - |
 | SP10-7 | Deadlock avoidance was not exercised: a denser timetable is the next measurement | moved out | #1753 | #1447: denser traffic for the LLM arm is #1753 (Goal 9C, R124). Control-arm part done in #1591 |
 | SP10-8 | Later campaigns: no measurement layer between dispatcher and Ollama unless it passes the client disconnect upstream | delivered | #1593 | docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md: "No measurement layer stands between the dispatcher and Ollama" |
 | SP10-9 | Later campaigns: record prompt_eval_count in the dispatcher run JSON, so no proxy is needed | delivered | #1637 | DispatcherRunSnapshot promptEvalCount (p50, p95, max); OllamaReplyObserver |
@@ -151,7 +151,7 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
-| SP11-D1 | Capacity limit, concurrent trains versus wall time: cost is not the limit, plan with full-route reservation | not needed | - | SP11 D1: "Goal 9B can plan with full-route reservation at these levels." R12: incremental reservation is Goal 2B (#1499) |
+| SP11-D1 | Capacity limit, concurrent trains versus wall time: cost is not the limit, plan with full-route reservation | not needed | SP11 D1: "Goal 9B can plan with full-route reservation at these levels." R12: incremental reservation is Goal 2B (#1499) | - |
 | SP11-D2 | Expect refused entries at every traffic level and treat them as a normal retry, not an error | delivered | #1627 | RefusedEntry, EntryRefusalKind; MultiTrainLoop starts and ends the refused-entry wait |
 
 ## [SP12-routing-decomposition.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12-routing-decomposition.md) (13 demands)
@@ -160,7 +160,7 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 |---|---|---|---|---|
 | SP12-1 | Read-only snapshot of open contentions (train, block, owner, since) or a resolved event, one of the two | delivered | #1470 | SimulationSnapshot.contentions / ContentionReading; kernel ContentionQuery.openContentions came from #1305 (Goal 6) |
 | SP12-2 | Show which train a lit signal belongs to (semaphore to train view) | delivered | #1469 | SimulationSnapshot.signalClearances, SignalClearanceReading, DefaultNetworkPerceptionPort.allSignalClearances |
-| SP12-3 | One semaphore cache instead of two (allSemaphores and DefaultNetworkPerceptionPort) | not needed | - | Row says "kept for layering, see 3.10"; 3.10: "Kept (SP12.3 D2): the kernel must not depend on a port and the port must not reach into the kernel." |
+| SP12-3 | One semaphore cache instead of two (allSemaphores and DefaultNetworkPerceptionPort) | not needed | Row says "kept for layering, see 3.10"; 3.10: "Kept (SP12.3 D2): the kernel must not depend on a port and the port must not reach into the kernel." | - |
 | SP12-4 | Carry switch, holder, held, required of a Locked switch outcome through the reservation result | delivered | #1464 | CandidateStep.locked, CandidateBlockerScan.scan, ports/denial/ConflictElement holder/held/required |
 | SP12-5 | Per-candidate cost, structured unavailability reason, multi-hop horizon | moved out | #1749 #1750 #1751 | cost #1749, reason #1750, horizon #1751 (all Goal 9C); CandidateTarget.available is still a Boolean |
 | SP12-6 | A new registry query for why a switch is held (flank or running) or when a holding became stale | moved out | #1748 | #1748 holds why and since-when; it says "became stale" bookkeeping is not in its scope |
@@ -169,7 +169,7 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 | SP12-9 | Machine-readable denial instead of the English reason string | delivered | #1464 | PathReservationService.GeometricFailure, GeometricFailures.first, ports/denial/Denial, DenialCode |
 | SP12-10 | Commit-time precondition re-checked before registration; structured rejection instead of null | delivered | #1465 | PreconditionRecheck.kt, PreconditionChangedText, CandidateStep in CandidateCommitter.registerAndFinalizeCandidate |
 | SP12-11 | Stricter origin policy: the origin must bound the train's front block | delivered | #1414 | RouteRequestAdmission.legalOriginsOf, StandingOriginBoundsFrontBlockTest; PR #1515: kernel guard "not added, by ruling", rejectNonContiguousStart unchanged |
-| SP12-12 | Open debt: #1255 acceptance item 3, Goal 10 aiSweep before/after measurement of the cancel_route prompt change | not needed | - | #1434 comment 7882363386: "Not plan items (accepted, no issue): The #1255 debt, item 3 (LLM before and after): owner decision of 2026-10-29, kept on 2026-12-12." |
+| SP12-12 | Open debt: #1255 acceptance item 3, Goal 10 aiSweep before/after measurement of the cancel_route prompt change | not needed | #1434 comment 7882363386: "Not plan items (accepted, no issue): The #1255 debt, item 3 (LLM before and after): owner decision of 2026-10-29, kept on 2026-12-12." | - |
 | SP12-S | Keep to the seam list: a dispatcher observes and requests through service and ports, never mutates ownership state | delivered | #1460 | TargetSelectionSingleEntryTest, FlushUnresolvedConflictsReachTest; internal units in context/navigation |
 
 ## [SP12.1-contention-tracking.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.1-contention-tracking.md) (3 demands)
@@ -177,7 +177,7 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
 | SP12.1-D1 | Read-only snapshot of open contentions (train, block, owner, since) through PathReservationService | delivered | #1470 | SimulationSnapshot.contentions; ContentionQuery.openContentions / OpenContention came from #1305 (Goal 6) |
-| SP12.1-D2 | A contention resolved event, or the D1 snapshot | not needed | - | Doc: "either a resolution event or the snapshot of D1; one of the two, not both." and "SP7 chose the snapshot ... no resolution event exists" (#1305) |
+| SP12.1-D2 | A contention resolved event, or the D1 snapshot | not needed | Doc: "either a resolution event or the snapshot of D1; one of the two, not both." and "SP7 chose the snapshot ... no resolution event exists" (#1305) | - |
 | SP12.1-S | Keep to the seam list: consume ConflictDetectedEvent; never flush, record or clear contention state | delivered | #1460 | FlushUnresolvedConflictsReachTest; internal ReservationContentionTracker |
 
 ## [SP12.2-release-rollback.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.2-release-rollback.md) (1 demand)
@@ -191,7 +191,7 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
 | SP12.3-D1 | Read-only signal ownership view (semaphore to train) through facade or perception, never the ledger | delivered | #1469 | SimulationSnapshot.signalClearances, SignalClearanceReading, PathReservationService.signalClearedFor |
-| SP12.3-D2 | Duplicate semaphore caches in the kernel and in DefaultNetworkPerceptionPort | not needed | - | Doc: "Kept for now: the kernel must not depend on a port, and the port must not reach into the kernel."; SP12 3.10 verdict kept |
+| SP12.3-D2 | Duplicate semaphore caches in the kernel and in DefaultNetworkPerceptionPort | not needed | Doc: "Kept for now: the kernel must not depend on a port, and the port must not reach into the kernel."; SP12 3.10 verdict kept | - |
 | SP12.3-S | Keep to the seam list: ask for routes, never for aspects; ledger and signal configurator stay private | delivered | #1469 | internal ClearedSignalLedger and RouteSignalConfigurator; snapshot exposes values only (PlanningSnapshotValueTypeArchitectureTest) |
 
 ## [SP12.4-switch-configuration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12.4-switch-configuration.md) (2 demands)
@@ -246,5 +246,5 @@ The documents themselves are deleted (owner ruling of 2026-12-25). Each heading 
 
 | Demand | Words | Status | Issue or ruling | Note |
 |---|---|---|---|---|
-| SP13-1 | A planner may treat event times as exact and a wait as at most one step late; speed bound 0.004 m/s per step | not needed | - | SP13: "so a plan needs no extra margin for the integration step." An assumption a planner may use, no work asked |
-| SP13-2 | A planner must not assume a coarser integration step for speed | not needed | - | SP13 Decision: "The value is unchanged" (Generator.DT_MAX = 1e-3, pinned by DtMaxSingleSiteTripwireTest, Goal 1B #1160) |
+| SP13-1 | A planner may treat event times as exact and a wait as at most one step late; speed bound 0.004 m/s per step | not needed | SP13: "so a plan needs no extra margin for the integration step." An assumption a planner may use, no work asked | - |
+| SP13-2 | A planner must not assume a coarser integration step for speed | not needed | SP13 Decision: "The value is unchanged" (Generator.DT_MAX = 1e-3, pinned by DtMaxSingleSiteTripwireTest, Goal 1B #1160) | - |
