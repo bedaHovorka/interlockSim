@@ -133,14 +133,14 @@ import kotlinx.serialization.Serializable
  * @property stationTrackDeviations Planned stops made on another station track than the planned one
  *   (`RunRecord.stationTrackDeviations`, schema version 25, Issue #1590); `null` like [stationTrackUses].
  * @property entryAttemptsByTrain The entry attempts each train used (`RunRecord.entryAttemptsByTrain`, schema version
- *   36 provisional, Issue #1645), keyed by the run ordinal `T<n>` in ordinal order; `null` in older files.
+ *   36, Issue #1645), keyed by the run ordinal `T<n>` in ordinal order; `null` in older files.
  * @property capHits The trains that reached a count bound, with the bound (`RunRecord.capHits`, Issue #1645), by train
  *   ordinal then bound; an empty list when none; `null` in older files.
  * @property throughRouteCapacityUsed The capacity per through route of each timetable pair the trains used
- *   (`RunRecord.throughRouteCapacityUsed`, schema version 38 provisional, Issue #1640), keyed `entry>exit` in key
+ *   (`RunRecord.throughRouteCapacityUsed`, schema version 38, Issue #1640), keyed `entry>exit` in key
  *   order; `null` in older files and when no value was recorded (a native run).
  *
- * The renewal figures (schema version 39, the join renumbered it, Issue #1589) are `null` in
+ * The renewal figures (schema version 39, Issue #1589) are `null` in
  * older files: *not measured*. A renewal is not a
  * counted automatic; these figures are its evidence (no cap).
  *
@@ -149,7 +149,7 @@ import kotlinx.serialization.Serializable
  * @property longestRenewedRouteUnenteredSeconds The longest time, in simulated seconds, a renewed route stayed set
  *   while its train had not entered it: seen at its renewals, when it was freed, and at the run end for a live route.
  *
- * The refused-entry waits (schema version 40, the join renumbered it, Issue #1627) are `null` in
+ * The refused-entry waits (schema version 40, Issue #1627) are `null` in
  * older files: *not measured*. A refused entry
  * is a normal retry, not an error: it is counted here and in no error count.
  *
@@ -158,7 +158,7 @@ import kotlinx.serialization.Serializable
  * @property longestRefusedEntryWaitSeconds The longest refused-entry wait, in simulated seconds from its first refusal
  *   to its end; a wait still open at the run end counts up to it.
  *
- * @property conflictOverlaps The R40 count (`RunRecord.conflictOverlaps`, schema version 53 provisional, Issue #1616):
+ * @property conflictOverlaps The R40 count (`RunRecord.conflictOverlaps`, schema version 53, Issue #1616):
  *   the episodes of not-enforced route pairs live at once and of crossing section pairs occupied at once; `null` in
  *   older files and in a run that did not wire it. A count above 0 is reported apart; it is no evidence of a
  *   collision and none of safe movement (R18).

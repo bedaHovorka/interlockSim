@@ -241,7 +241,7 @@ interface NetworkActuatorPort {
 	 *   denial here and neither changes anything: the applier, which knows the snapshot the command was made
 	 *   from, decides what they mean (#1480, #1484).
 	 *
-	 * No production caller yet. The default throws, so a port that cannot release by id says so.
+	 * `NetworkCommandExecutor` calls it. The default throws, so a port that cannot release by id says so.
 	 *
 	 * @throws IllegalArgumentException if [routeId] is blank.
 	 * @throws UnsupportedOperationException from the default implementation.

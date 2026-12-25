@@ -27,8 +27,8 @@ package cz.vutbr.fit.interlockSim.dispatcher
  * be added outside this file, so every `when` expression on a `DispatchAction` is exhaustive at
  * compile time.
  *
- * The hold is not one of them: the hold decision was retired (Issue #1483), and `hold_train` comes back as
- * an LLM tool of surface V2 (SP9 (b)), on `HighLevelCommand`, which replaces this type (ADR part 2 §2.7).
+ * The hold is not one of them: the hold decision was retired (Issue #1483). `hold_train` is a tool of surface V2,
+ * on `HighLevelCommand`, which replaces this type (ADR part 2 §2.7).
  *
  * ## The [kind] property
  *

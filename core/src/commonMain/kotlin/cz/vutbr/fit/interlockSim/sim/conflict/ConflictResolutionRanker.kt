@@ -43,8 +43,8 @@ package cz.vutbr.fit.interlockSim.sim.conflict
  *    sorts first.
  * 3. The joined [ConflictResolution.affectedTrains] IDs, as a last-resort stable key.
  *
- * This class is independent of any UI. Its ranking orders suggestions that are advisory until
- * Goal 9B SP9 (b) (Issue #1443) gives them a way to be carried out.
+ * This class is independent of any UI. Its ranking orders suggestions that are advisory. A way to carry them out
+ * is Goal 9C (Issue #1443).
  *
  * The preference-weighted overload of Goal 9 SP6 (Issue #592) was removed by Goal 9B SP2.2
  * (Issue #1454): the ranking no longer depends on the operator's choice history.

@@ -140,7 +140,7 @@ class DefaultConflictResolver(
 	 * across *all* InOut pairs.  This slice does not know where the blocked train
 	 * currently is, where it is heading, or whether it can still reach a candidate
 	 * route's start point — so not every candidate is actionable.  The suggestions are
-	 * advisory until Goal 9B SP9 (b) (Issue #1443); actionability and position-aware
+	 * advisory; carrying them out is Goal 9C (Issue #1443). Actionability and position-aware
 	 * filtering are not part of this resolver.
 	 */
 	private fun generateRerouteCandidates(conflict: ConflictDetectedEvent): List<ConflictResolution.Reroute> {

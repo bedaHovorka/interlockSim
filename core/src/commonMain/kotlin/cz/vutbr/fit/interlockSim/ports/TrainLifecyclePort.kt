@@ -15,8 +15,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 /**
  * Actuator port for the hold of a train (command-model ADR part 2 §2.5), symmetric with [NetworkActuatorPort]
  * for railway infrastructure commands. The low-level command `Hold(train, release)` calls [hold] and
- * `ReleaseHold(train)` calls [releaseHold]; the emergency hold of #1484 and the `hold_train` tool of SP9 (b)
- * become those commands too.
+ * `ReleaseHold(train)` calls [releaseHold]; the emergency hold of #1484 and the V2 `hold_train` tool become those
+ * commands too.
  *
  * **Railway meaning.** A held train does not pass its hold signal: the signal it stands at, or else the next
  * signal ahead of it. While the hold lasts that signal shows STOP for this train. [HoldRelease] says when the

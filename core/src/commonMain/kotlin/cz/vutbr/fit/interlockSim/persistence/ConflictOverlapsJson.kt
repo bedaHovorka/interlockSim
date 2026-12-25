@@ -18,11 +18,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
-/** The railway-outcome key of the R40 count (Issue #1616, schema 53 provisional). */
+/** The railway-outcome key of the R40 count (Issue #1616, schema 53). */
 internal const val CONFLICT_OVERLAPS_KEY: String = "conflictOverlaps"
 
 /**
- * The R40 count of a run as the JVM `RailwayOutcome.conflictOverlaps` writes it (Issue #1616, schema 53 provisional):
+ * The R40 count of a run as the JVM `RailwayOutcome.conflictOverlaps` writes it (Issue #1616, schema 53):
  * per kind its episodes, the longest episode in simulated seconds and the episodes per pair; [JsonNull] when the run
  * recorded none.
  */

@@ -660,7 +660,7 @@ object DispatcherRunSummaries {
 }
 
 /**
- * This snapshot with the four traffic keys of [traffic] (Issue #1641, schema 37, provisional): `trafficSeed`,
+ * This snapshot with the four traffic keys of [traffic] (Issue #1641, schema 37): `trafficSeed`,
  * `timetableRevision`, `timetableLevel` and `disturbanceRange`, the level and the range by name. A `null` [traffic]
  * (a run whose wiring published none) leaves all four `null`, as `RunRecordJsonWriter` writes them.
  */
