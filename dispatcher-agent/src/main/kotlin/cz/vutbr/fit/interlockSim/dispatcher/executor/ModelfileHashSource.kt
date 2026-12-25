@@ -56,7 +56,8 @@ fun interface ModelfileHashSource {
  * [ModelfileHashSource] over Ollama's `POST /api/show {"model": <tag>}`, called once at run start
  * before the first cycle (Issue #1342).
  *
- * The hash is the SHA-256 of the returned `modelfile` string as UTF-8 bytes, in lowercase hex;
+ * The hash is the SHA-256 of the stable form of the returned `modelfile` string
+ * ([OllamaModelfileHashSource.stableModelfileText], Issue #1835) as UTF-8 bytes, in lowercase hex;
  * `num_predict` is parsed from the returned `parameters` text (one `name value` pair per line).
  * The call runs on its own short-lived Ktor CIO client, bounded by [timeout] and closed after use —
  * it is not a Koog `OllamaClient`, so the dispatcher's client funnel (`cancellableOllamaClient`)
@@ -93,6 +94,56 @@ class OllamaModelfileHashSource(
 				?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 				?.toSet()
 				?: emptySet()
+
+		/**
+		 * The form of [modelfile] that is hashed (Issue #1835): `/api/show` lists the `PARAMETER` statements in no
+		 * fixed order, so they are sorted by their key into the places the `PARAMETER` statements take. The order
+		 * within one key (several `stop` lines) is kept, and every other byte stays. A statement with a quoted value
+		 * (`"…"` or `"""…"""`) runs to the first line that ends with its closing quote, as Ollama's parser reads it
+		 * (a quote inside a line closes nothing), so a line inside `TEMPLATE`, `SYSTEM` or `LICENSE` is never moved.
+		 * A text with an unclosed quote is returned as it is.
+		 */
+		internal fun stableModelfileText(modelfile: String): String {
+			val lines = modelfile.split('\n')
+			val statements = mutableListOf<String>()
+			var index = 0
+			while (index < lines.size) {
+				val end = statementEnd(lines, index) ?: return modelfile
+				statements += lines.subList(index, end + 1).joinToString("\n")
+				index = end + 1
+			}
+			val places = statements.indices.filter { PARAMETER_KEY.containsMatchIn(statements[it]) }
+			val sorted = places.map { statements[it] }.sortedBy { PARAMETER_KEY.find(it)!!.groupValues[1] }
+			places.zip(sorted).forEach { (place, statement) -> statements[place] = statement }
+			return statements.joinToString("\n")
+		}
+
+		/** The last line of the statement that starts at [start], or `null` when its quoted value never closes. */
+		private fun statementEnd(
+			lines: List<String>,
+			start: Int
+		): Int? {
+			val opening = QUOTE_OPENING.find(lines[start]) ?: return start
+			val quote = opening.groupValues[1]
+			var line = start
+			var from = opening.range.last + 1
+			while (line < lines.size) {
+				if (lines[line].substring(from).trimEnd().endsWith(quote)) return line
+				line++
+				from = 0
+			}
+			return null
+		}
+
+		/** A `PARAMETER` statement; group 1 is its key. */
+		private val PARAMETER_KEY = Regex("""^\s*PARAMETER\s+(\S+)""", RegexOption.IGNORE_CASE)
+
+		/**
+		 * The opening quote of a statement's value: after the command word, and after the key of `PARAMETER` or the
+		 * role of `MESSAGE`. A comment line opens none.
+		 */
+		private val QUOTE_OPENING =
+			Regex("""^\s*(?:(?:PARAMETER|MESSAGE)\s+\S+|[a-z]+)\s+(\"\"\"|\")""", RegexOption.IGNORE_CASE)
 
 		/** SHA-256 of [text] as UTF-8 bytes, in lowercase hex. */
 		internal fun sha256Hex(text: String): String =
@@ -176,7 +227,7 @@ class OllamaModelfileHashSource(
 			ModelShowReply(
 				ModelProfileRecord(
 					tag = tag,
-					modelfileSha256 = sha256Hex(modelfile),
+					modelfileSha256 = sha256Hex(stableModelfileText(modelfile)),
 					numPredict = numPredictOf((reply["parameters"] as? JsonPrimitive)?.contentOrNull)
 				),
 				ModelAvailability.Shown(capabilitiesOf(reply))

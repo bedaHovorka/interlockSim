@@ -58,7 +58,8 @@ enum class ToolMode {
  * @property id The profile id, the `<profileId>` of the properties keys.
  * @property tag The model tag the profile is chosen by (`name` and `name:latest` are one tag).
  * @property derivedTag The tag the requests name as `model`: the derived local tag whose Modelfile carries the cap.
- * @property expectedModelfileSha256 The SHA-256 the derived tag's Modelfile should have; `null` when not pinned.
+ * @property expectedModelfileSha256 The SHA-256 the derived tag's Modelfile should have, taken as
+ *   [ModelProfileRecord.modelfileSha256] takes it; `null` when not pinned.
  * @property expectedNumPredict The `num_predict` the derived tag's Modelfile should set; `null` for no cap.
  * @property think The `think` flag sent to Ollama; `null` sends no `think` key at all.
  * @property numCtx The fixed context window (`num_ctx`) of every request.
