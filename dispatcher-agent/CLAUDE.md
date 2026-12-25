@@ -136,7 +136,7 @@ The open work is Goal 9C (#1841); the state is in [GOAL_9C_DEMANDS.md](../docs/G
 - The prompt token factor of ThinkingCap ships as 1.0. Measured values go up to 1.194.
 - `expectedModelfileSha256` is not set in a shipped profile, so `profileMatch` proves no identity.
 - `DispatcherMode.MANUAL` is monitor-only, and the Goal 9A conflict-resolution classes still exist.
-- Known limit (#1808, Goal 4): in the low-traffic Praha examples (`prahaHlavniNadrazi`, `prahaHlavniNadraziAI`) a train without a planned station track can be sent to a station track that does not reach its own exit, when every track toward that exit is busy. The rule-based arm and the V2 tools then let it leave by another exit (`wrongExits`, `WRONG_OUT`). The V1 tools (the shipped `qwen2.5` default) refuse that exit and the run ends at the 180 s stop; seen on traffic seeds 5, 7 and 8, not on 0 to 4. The timetabled Praha examples are not affected.
+- Known limit (#1808, Goal 4): in the low-traffic Praha examples (`prahaHlavniNadrazi`, `prahaHlavniNadraziAI`) a train without a planned station track can be sent to a station track that does not reach its own exit, when every track toward that exit is busy. The rule-based arm and the V2 tools then let it leave by another exit (`wrongExits`, `WRONG_OUT`). The V1 tools (the shipped `qwen2.5` default) refuse that exit and the run ends at the 180 s stop; seen on traffic seeds 5, 7 and 8, not on 0 to 4. The timetabled Praha examples are not affected. It is a wrong exit or a recorded failed run, never an unsafe route.
 
 ## Configuration
 

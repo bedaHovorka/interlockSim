@@ -47,8 +47,10 @@ import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission.LegalOrigins
  *
  * ## Defence-in-depth contract
  *
- * [ActionValidator] is the **outer** gate: it runs on the agent driver thread before any
- * [DecisionPoster.postAll] call. The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
+ * [ActionValidator] is the **outer** gate, designed to run on the agent driver thread before any
+ * [DecisionPoster.postAll] call; at the close of Goal 9B no production source set constructs it (see the header
+ * note), so this contract lives at the design level and in the test wirings.
+ * The [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]
  * guard that was added in commit `e1e4b660` is the **inner** gate: it runs on the kDisco
  * simulation thread when `reservePath` is actually applied. Both gates check the same
  * reservation-conflict predicate for [DispatchAction.RequestRoute] (specifically
