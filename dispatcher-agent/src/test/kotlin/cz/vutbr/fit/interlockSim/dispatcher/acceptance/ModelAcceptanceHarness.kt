@@ -299,7 +299,7 @@ class ModelAcceptanceHarness(
 		val cycles = perfCyclesOf(run, cell)
 		val trialRun =
 			V2TrialRun(
-				cycles * CONTROL_STEP_SECONDS + V2TrialRunner.TAIL_SECONDS,
+				cycles * CONTROL_STEP_SECONDS * STEPS_PER_PERF_CYCLE + V2TrialRunner.TAIL_SECONDS,
 				attempt,
 				waitBoundSeconds(profile),
 				cell.toolMode,
@@ -574,6 +574,13 @@ class ModelAcceptanceHarness(
 		/** The lock-step's margin over the profile's inference timeout for a live cycle. */
 		const val LIVE_WAIT_MARGIN_SECONDS: Long = 120L
 		private const val CONTROL_STEP_SECONDS = 2L
+
+		/**
+		 * The control steps the item 6/7 run gives each cycle: since Issue #1833 a cycle that handed commands over is
+		 * followed by one step with no cycle, so a run of one step per cycle ends short of its cycles. Only the first
+		 * [perfCyclesOf] cycles are read.
+		 */
+		private const val STEPS_PER_PERF_CYCLE = 2L
 
 		/**
 		 * The cycles of [exchanges], in order: a cycle starts at each exchange with `turnInCycle == 0` (not at each tick:

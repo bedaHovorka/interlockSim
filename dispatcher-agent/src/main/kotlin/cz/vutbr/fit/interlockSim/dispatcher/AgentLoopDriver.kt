@@ -224,7 +224,14 @@ class AgentLoopDriver(
 	 * by default, the rule-based arms. The scripted twin of the LLM arm passes [ActionAuthor.LLM]. A planner with a
 	 * tick source takes its author from the cycle's tick outcome instead.
 	 */
-	private val plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED
+	private val plannerAuthor: ActionAuthor = ActionAuthor.RULE_BASED,
+	/**
+	 * The gate that keeps a cycle from starting on an observation older than the drain of the cycle before it (Issue
+	 * #1833), or `null` for no gate: V1, the rule-based arms and a replay. Only the V2 LLM arm passes its run's
+	 * ([RoutingRun.settledPicture][cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingRun.settledPicture]). It is
+	 * asked only in signal-based pacing.
+	 */
+	val settledPicture: SettledPictureGate? = null
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -305,6 +312,10 @@ class AgentLoopDriver(
 			}
 			val record = dispatchLoopSensorPort.snapshot()
 			logger.debug { "AgentLoopDriver: sensed tick ${record.tick} at simTime=${record.snapshot.simTime}" }
+			if (settledPicture?.admits(record.tick) == false) {
+				controller.awaitIfPaused()
+				return null
+			}
 			return record
 		}
 
@@ -443,7 +454,7 @@ class AgentLoopDriver(
 		// Issue #1481: on the LLM arm the cycle goes over to the routing thread as one batch, never to commandQueue.
 		val posted =
 			if (cycleHandOff != null) {
-				cycleHandOff.handOverCycle(record.tick, decisions, author, reason)
+				handOver(record.tick, decisions, author, reason)
 				true
 			} else {
 				commandQueue.postAll(decisions, author, reason)
@@ -481,9 +492,25 @@ class AgentLoopDriver(
 			cycleHandOff?.discardCycle()
 			throw e
 		} catch (e: Throwable) {
-			cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
+			handOver(observedTick, emptyList(), ActionAuthor.LLM, "")
 			throw e
 		}
+
+	/**
+	 * Hands the cycle over to the routing thread, when there is one, and tells [settledPicture] what the next cycle
+	 * has to wait for (Issue #1833).
+	 */
+	private fun handOver(
+		observedTick: Long,
+		decisions: List<HighLevelCommand>,
+		author: ActionAuthor,
+		reason: String
+	) {
+		val handOff = cycleHandOff ?: return
+		val emergency = handOff.emergencyClaimed()
+		val batch = handOff.handOverCycle(observedTick, decisions, author, reason)
+		settledPicture?.cycleEnded(batch?.cycleId, emergency)
+	}
 
 	/**
 	 * The loud failure of an LLM-backed cycle that reported no tick outcome (Issue #1477).
@@ -501,7 +528,7 @@ class AgentLoopDriver(
 		observedTick: Long
 	): Nothing {
 		// Issue #1481: the actuator-tool emissions of the cycle stay handed over, as they stayed posted before.
-		cycleHandOff?.handOverCycle(observedTick, emptyList(), ActionAuthor.LLM, "")
+		handOver(observedTick, emptyList(), ActionAuthor.LLM, "")
 		droppedActionSink?.let { sink ->
 			for (decision in decisions) {
 				if (decision is HighLevelCommand.NoOp) continue

@@ -14,6 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -260,5 +261,34 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 			assertThat(runtime, "published runtime").isSameInstanceAs(context.scope.get<DispatcherRuntime>())
 			assertThat(runtime.isActive, "runtime flag before the run").isFalse()
 		}
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("the V1 LLM arm's driver has no settled-observation gate (#1833)")
+	fun settledPictureGateIsNotWiredOnV1() {
+		val context = createShuntingLoopAIContext()
+
+		assertThat(context.scope.publishedOrNull<AgentLoopDriver>()?.settledPicture, "V1 gate").isNull()
+	}
+
+	@Test
+	@Timeout(value = 20, unit = TimeUnit.SECONDS)
+	@DisplayName("the V2 LLM arm's driver waits for the settled observation (#1833)")
+	fun settledPictureGateIsWiredOnV2() {
+		val previous = System.getProperty(PROFILE_PROPERTY)
+		System.setProperty(PROFILE_PROPERTY, "thinkingcap-qwen-dispatcher")
+		try {
+			// The profile is a Koin single: set the property before the first context of this Koin instance.
+			val driver = checkNotNull(createShuntingLoopAIContext().scope.publishedOrNull<AgentLoopDriver>())
+
+			assertThat(driver.settledPicture, "V2 gate").isNotNull()
+		} finally {
+			if (previous == null) System.clearProperty(PROFILE_PROPERTY) else System.setProperty(PROFILE_PROPERTY, previous)
+		}
+	}
+
+	private companion object {
+		const val PROFILE_PROPERTY = "interlocksim.dispatcher.profile"
 	}
 }

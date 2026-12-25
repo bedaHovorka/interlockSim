@@ -75,6 +75,15 @@ the same JSON for a run without an LLM dispatcher (the native `fast-sim --runs-r
 and spells every key and the schema number as strings. `RunRecordJsonReadBackTest` in
 `:desktop-ui` fails until the writer matches the JVM file again.
 
+## The settled-observation gate (Issue #1833, V2 only)
+
+The simulation publishes an observation and only then carries out the commands of that step. So after a V2 LLM cycle
+that handed a batch over, `AgentLoopDriver` starts the next cycle only on an observation later than the drain of that
+batch (`SettledPictureGate`, one per routed run). The simulation never waits. An emergency-only cycle waits for the
+second observation after it, a SEMI_AUTO row is waited for until it leaves, and after 5 control steps the cycle starts
+anyway with a WARN. A harness that releases the driver by hand (`V2TrialRun`) must ask `permits` first, or it waits
+for a cycle that never comes. V1, the rule-based arms and replay have no gate.
+
 ## Silent-cycle causes
 
 An LLM cycle that gives no command is silent (no rule fallback acts since #1413) and counts under exactly

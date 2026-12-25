@@ -301,7 +301,9 @@ class V2TrialRun(
 					dispatchLoopSensorPort = sensor,
 					snapshotSignal = signal,
 					isSimActive = { true },
-					cycleHandOff = pipeline.handOff
+					cycleHandOff = pipeline.handOff,
+					// Issue #1833: as production wires the V2 LLM arm.
+					settledPicture = pipeline.current.settledPicture
 				)
 			val sink =
 				AppliedOutcomeSink {
@@ -324,7 +326,9 @@ class V2TrialRun(
 			loop.controlStepListener =
 				ControlStepListener {
 					applier.onControlStep()
-					lockStep.step(signal)
+					// Issue #1833: the driver refuses an observation that does not show its last cycle; releasing it for
+					// one would wait for a cycle that never comes.
+					if (pipeline.current.settledPicture.permits(loop.getLatestObservation().tick)) lockStep.step(signal)
 					awaitRoutingSettled(waitBoundSeconds)
 				}
 			runtime.install(routed = pipeline) {
