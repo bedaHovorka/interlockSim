@@ -166,7 +166,12 @@ class DemandIndexTripwireTest {
 				close()
 				header = null
 			} else if (header != null && line.startsWith("|")) {
-				val cells = line.trim().removeSurrounding("|").split("|").map { it.trim() }
+				val cells =
+					line
+						.trim()
+						.removeSurrounding("|")
+						.split("|")
+						.map { it.trim() }
 				if (cells.size >= 4 && cells[0] != "Demand" && !cells[0].startsWith("---")) {
 					rows += Row(cells[0], cells[1], cells[2], cells[3])
 				}
