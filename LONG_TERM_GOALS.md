@@ -544,7 +544,7 @@ Users can model track gradients and curves that realistically affect train accel
 ### Goal 12: Inter-station Tracks and Multiple Dispatcher Agents
 
 **Category:** A: Intelligent Automation
-**Priority:** High *(new goal, defined 2026-08-23 — fourth in the next-stage order)*
+**Priority:** High *(new goal, defined 2026-08-23; seventh in the next-stage order of 2026-12-25)*
 **Development Estimate:** 5 months
 **Status:** 🆕 OPEN — absorbs #821 (milestone *AI2 Protocol*: #575, #577, #578)
 
@@ -714,7 +714,7 @@ earlier reasoning (#1831). The other limits are in
 ### Goal 3B: Snapshot Collision Detection on a Separate Thread
 
 **Category:** J: Safety & Compliance
-**Priority:** High — fourth in the next-stage order
+**Priority:** High — fifth in the next-stage order (owner ruling of 2026-12-25)
 **Development Estimate:** 2 months
 **Status:** 🆕 PLANNED
 
@@ -999,7 +999,7 @@ only critical path. That path is now closed.
 
 ### Next Stages (highest priority — strictly sequential)
 
-**Objective:** close Goal 1's unverified scale bar, then rebuild conflict resolution on realistic
+**Objective (2026-08-23 wording; the current order of 2026-12-25 stands in the table below):** close Goal 1's unverified scale bar, then rebuild conflict resolution on realistic
 demands, then connect stations to each other. Nothing in Phases 1-2 should take developer time
 away from this phase.
 
@@ -1024,8 +1024,8 @@ away from this phase.
 | Goal | Title | Months | Rationale | Tracking |
 |------|-------|--------|-----------|----------|
 | 6 | Performance Metrics | 2 | ✅ **Complete 2026-11-25.** Replanned 2026-10-31: parallel with Goal 1B (branch `goal-6` on `goal-1B`, #1180), no kDisco changes, SP2+SP4 -> SP6+SP5 -> SP7+SP8 -> SP3, critical path SP2 -> SP6 -> SP5 -> SP8; SP2, SP4, SP5, SP6, SP7, SP8 must merge before Goal 9B starts; foundation for Goals 13, 17, 18 | #659 |
-| 5 | Save/Restore State | 3 | Dependencies (Goals 7, 8) complete; **blocked upstream** on kdisco#42/#43/#44 (SP1 #677); foundation for Goals 15, 18 | #666 |
-| 4 | Interlocking Validation | 4 | Depends on Goal 2 (done) + Goal 3 (Phase 0) | #660 |
+| 5 | Save/Restore State | 3 | **Now row 3 of the Next Stages order (ruling of 2026-12-25), out of this parallel table.** Dependencies (Goals 7, 8) complete; **blocked upstream** on kdisco#42/#43/#44 (SP1 #677); foundation for Goals 15, 18 | #666 |
+| 4 | Interlocking Validation | 4 | **Now row 4 of the Next Stages order (ruling of 2026-12-25), out of this parallel table.** Depends on Goal 2 (done) + Goal 3 (Phase 0) | #660 |
 | 11 | Track Physics: Gradients and Curves | 3 | No dependencies. **Very Low priority** — kept because the differential-equation solver must stay in the application | #664, #665 |
 | 14 | Custom Train Types | 2 | No dependencies | #667 |
 | 16 | Signal Explanation | 2 | No dependencies | #669 |
@@ -1053,7 +1053,7 @@ away from this phase.
 |-------|------------|-------------------|
 | ✅ Complete (Goals 1, 2, 7, 8) | 11 months | — (done) |
 | ✅ Phase 0: Critical Path to Goal 10 (Goals 3, 9, and Goal 10's first stage) | 12 months | — (done) |
-| Next Stages (1B → 9B → 12 → 3B) | 15 months | 15 months *(no parallelization — strictly sequential)* |
+| Next Stages *(estimate of 2026-08-23: 1B → 9B → 12 → 3B; totals not recalculated after the 2026-12-25 order)* | 15 months | 15 months *(no parallelization — strictly sequential)* |
 | Phase 1: High-Priority Enhancement | 30 months | ~16-18 months |
 | Phase 2: Medium-Priority Polish | 3 months | ~2 months (absorbed) |
 | **Total (all goals and named stages)** | **71 months** | **~46 months** |
@@ -1069,7 +1069,8 @@ away from this phase.
 ## Risk Assessment
 
 **Re-scoped 2026-08-23:** Goal 10's critical path is closed, so risk priority now follows
-**Next Stages** (on 2026-08-23): Goal 1B → Goal 9B → Goal 12 → Goal 3B. Goal 1B inherited the highest
+**Next Stages** (estimate of 2026-08-23): Goal 1B → Goal 9B → Goal 12 → Goal 3B; the order of 2026-12-25
+(Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12) replaces it, and the schedule risk now lives first in Goal 5's upstream block (kdisco#42/#43/#44). Goal 1B inherited the highest
 schedule risk, because it owns the kDisco deadlock and race-condition review that everything after it depends on.
 Goal 11 is Very Low priority and carries no schedule risk.
 
@@ -1094,7 +1095,8 @@ Goal 11 is Very Low priority and carries no schedule risk.
   first and passes A4 at 10/10, the seam kept the LLM swappable, and SEMI_AUTO exists as a
   fallback. **One risk was realised:** the LLM arm's measured success rate is below the ≥ 8/10
   gate in every configuration, on a route-extension stall. That is now a Goal 12 and Goal 1B
-  concern, not a Goal 10 blocker, because the interlocking — not the LLM — carries safety.
+  concern (Goal 1B since complete; the LLM-arm continuation is Goal 9C, #1753),
+  not a Goal 10 blocker, because the interlocking — not the LLM — carries safety.
 
 **Goal 1B: Scale and Routing Test Scenarios** *(new highest schedule risk 2026-08-23)*
 - **Risk:** the 20-train Praha stress case livelocks today; the kDisco deadlock and race-condition
@@ -1255,7 +1257,7 @@ The following categories of goals were deferred for future consideration:
 
 **Document Version:** 1.2
 **Created:** 2026-01-09
-**Last Updated:** 2026-12-25 (#1764, #1734) — Goal 9B closed with a limited exit; Goal 9 named stage 9A; Goals 2B and 9C added; the A4, A6 and B2 rows and the text about removed classes brought up to date; the Goal 2 record added.
+**Last Updated:** 2026-12-25 (#1764, #1734) — Goal 9B closed with a limited exit; Goal 9 named stage 9A; Goals 2B and 9C added; the A4, A6 and B2 rows and the text about removed classes brought up to date; the Goal 2 record added; the owner's order of the next goals (Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12; Goal 9C open) set into both tables and the strategy, resource, risk and totals texts.
 **Previously Updated:** 2026-11-25 (#659) — Goal 6 marked complete.
 **Previously Updated:** 2026-10-31 (#659) — Goal 6 replanned: parallel with Goal 1B on branch `goal-6`, finishes before Goal 9B, no kDisco changes, measuring demands moved from `docs/goal9b-demands/` into Goal 6.
 **Last Revised:** 2026-08-24 (#839, SP2c.16) — restated the **Goal Stages** convention in the owner's own wording (the first stage carries no letter, so "Goal 10 stage A" is now "Goal 10, first stage" throughout); marked **Goal 10's first stage complete** and recorded the amended acceptance contract (#822 §7) together with SP2c.14's measured A4 result, including the LLM arm's failure to reach the ≥ 8/10 gate; corrected the P8 determinism claim (a sampling seed cannot reach Ollama through Koog 1.1.1 — prompt determinism only); **redefined Goal 11** to cover gradients *and* curves at Very Low priority, folding in the old Goal 12; **created a new Goal 12** for inter-station tracks and multiple dispatcher agents, absorbing #821; added brief **Goal 1B, 9B, 3B** sections and the new **Next Stages** block (1B → 9B → 12 → 3B); restructured Implementation Strategy, Total Development Effort, and Risk Assessment accordingly; renamed the "Phase 0B" block to **Next Stages** and the two live dependency chains to **Critical Path A** (closed) and **Critical Path B** (the schedule-critical one), per review on PR #954
