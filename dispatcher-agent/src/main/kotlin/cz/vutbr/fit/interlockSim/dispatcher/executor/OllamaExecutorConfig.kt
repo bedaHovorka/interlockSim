@@ -77,7 +77,7 @@ import java.time.Duration
  *   remains the real safety bound on total wall-clock time per cycle.
  *
  *   Confirmed directly against the pinned Koog 1.5.0 source
- *   (`ai.koog.agents.core.agent.entity.AIAgentSubgraph.executeWithInnerContext`): the iteration
+ *   (`ai.koog.agents.core.agent.entity.AIAgentSubgraphBase.executeWithInnerContext`): the iteration
  *   counter increments once per `while(true)` loop pass — i.e. once per node execution — and the
  *   `singleRunStrategy()` graph alternates an LLM-call node with a tool-execution node, so each
  *   tool call consumes roughly two iterations, not one. `20` is the correct production value; a
