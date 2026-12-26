@@ -57,20 +57,20 @@ class RunRecordPersistenceTest {
 		const val FAULT_AT = 5.0
 	}
 
-	private var previousLogLevel: Level = KotlinLoggingConfiguration.logLevel
+	private var previousLogLevel: Level = KotlinLoggingConfiguration.direct.logLevel
 	private val createdPaths = mutableListOf<String>()
 
 	@BeforeTest
 	fun setUp() {
-		previousLogLevel = KotlinLoggingConfiguration.logLevel
-		KotlinLoggingConfiguration.logLevel = Level.WARN
+		previousLogLevel = KotlinLoggingConfiguration.direct.logLevel
+		KotlinLoggingConfiguration.direct.logLevel = Level.WARN
 		startKoin { modules(coreModule) }
 	}
 
 	@AfterTest
 	fun tearDown() {
 		stopKoin()
-		KotlinLoggingConfiguration.logLevel = previousLogLevel
+		KotlinLoggingConfiguration.direct.logLevel = previousLogLevel
 		createdPaths.reversed().forEach { deleteFile(it) }
 		createdPaths.clear()
 	}
