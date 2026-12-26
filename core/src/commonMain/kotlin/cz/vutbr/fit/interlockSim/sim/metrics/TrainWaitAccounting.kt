@@ -146,9 +146,7 @@ internal class TrainWaitAccounting(
 			}
 
 			// Issue #1590: a planned stop is no wait for the dispatcher.
-			is TrainJourneyEvent.StoodOnStationTrack -> {
-				Unit
-			}
+			is TrainJourneyEvent.StoodOnStationTrack -> {}
 		}
 	}
 
@@ -173,9 +171,7 @@ internal class TrainWaitAccounting(
 				if (trainId != null && queuedAt != null) queueGivenUpAt[trainId to queuedAt] = event.time
 			}
 
-			else -> {
-				Unit
-			}
+			else -> {}
 		}
 		// The pressure is sampled with the contentions: the run-end flush skips the sampling, and it clears the
 		// tracker before its events arrive, so a refusal or the end-time announcement is the last chance.

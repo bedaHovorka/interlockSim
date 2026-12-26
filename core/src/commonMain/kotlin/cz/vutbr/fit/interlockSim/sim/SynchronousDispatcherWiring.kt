@@ -362,9 +362,7 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 					announceRouteRequest(command.train, result.result)
 				}
 
-				else -> {
-					Unit
-				}
+				else -> {}
 			}
 		}
 
@@ -393,9 +391,7 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 			logger.debug { "$SYNC_LOG_PREFIX: $command stopped ${result.signal}: ${result.releaseDenial.detail}" }
 		}
 
-		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> {
-			Unit
-		}
+		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> {}
 	}
 }
 

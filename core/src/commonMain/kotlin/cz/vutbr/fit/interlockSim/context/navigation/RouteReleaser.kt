@@ -733,7 +733,7 @@ internal class RouteReleaser(
 	fun unregister(trainId: String): List<DynamicTrackBlock> {
 		// Same ordering rationale as releasePath: return this train's signals to STOP before its
 		// blocks become available to anyone else.
-		resetClearedSemaphores(trainId)
+		val _ = resetClearedSemaphores(trainId)
 
 		// Cancel path setup for blocks still physically RESERVED (un-travelled route head or
 		// extension tail). registry.unregister below only removes ownership maps; it does NOT
@@ -882,7 +882,7 @@ internal class RouteReleaser(
 		// second" step.
 		// Emission stays last, so a subscriber still never observes a FREE block whose signal
 		// shows proceed.
-		resetSemaphoresForReleasedBlocks(trainId, listOf(block))
+		val _ = resetSemaphoresForReleasedBlocks(trainId, listOf(block))
 		return dropFreedBlock(trainId, block)
 	}
 

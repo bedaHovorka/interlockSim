@@ -179,7 +179,7 @@ class PathLengthCacheTest : KoinTestBase() {
 		assertThat(wrapper.length(), name = "after a mutation of the delegate").isEqualTo(freshSum(delegate))
 
 		wrapper.iterator().apply {
-			next()
+			val _ = next()
 			remove()
 		}
 		assertThat(wrapper.length(), name = "after an iterator remove through the wrapper").isEqualTo(freshSum(delegate))
@@ -258,12 +258,12 @@ class PathLengthCacheTest : KoinTestBase() {
 				Mutation("removeIf") { path, e -> path.removeIf { it === e[2] } },
 				Mutation("iterator") { path, _ ->
 					val iterator = path.iterator()
-					iterator.next()
+					val _ = iterator.next()
 					iterator.remove()
 				},
 				Mutation("descendingIterator") { path, _ ->
 					val iterator = path.descendingIterator() as MutableIterator<PathElement>
-					iterator.next()
+					val _ = iterator.next()
 					iterator.remove()
 				},
 				Mutation("addFirst") { path, e -> path.addFirst(e[3]) },

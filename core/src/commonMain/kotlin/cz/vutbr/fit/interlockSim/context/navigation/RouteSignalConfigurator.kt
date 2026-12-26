@@ -92,9 +92,7 @@ internal class RouteSignalConfigurator(
 				}
 			}
 
-			start is DynamicRailSemaphore && ledger.withholdProceed(start, trainId) -> {
-				Unit
-			}
+			start is DynamicRailSemaphore && ledger.withholdProceed(start, trainId) -> {}
 
 			start is DynamicRailSemaphore -> {
 				environment.configureSemaphoreSignal(start, blocks.first())

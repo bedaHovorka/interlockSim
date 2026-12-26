@@ -106,7 +106,7 @@ internal class RunEndAccounting(
 		when (event) {
 			is TrainJourneyEvent.Queued -> {
 				trainsEntered++
-				ordinals.getOrPut(event.trainId) { ordinals.size + 1 }
+				val _ = ordinals.getOrPut(event.trainId) { ordinals.size + 1 }
 				plannedExits[event.trainId] = event.plannedExit
 				usedTimetablePairs += RoutePair(event.entryInOut, event.plannedExit)
 			}
@@ -175,14 +175,10 @@ internal class RunEndAccounting(
 			}
 
 			// Carried to the run end by RunEnded.endTimeReached, which the context derives from it.
-			is RunAccountingEvent.EndTimeReached -> {
-				Unit
-			}
+			is RunAccountingEvent.EndTimeReached -> {}
 
 			// Performance facts (Issue #1306): counted by RunPerformanceAccounting, not run-end figures.
-			is RunAccountingEvent.ReservePathCalled, is RunAccountingEvent.RouteSearchBudgetExceeded -> {
-				Unit
-			}
+			is RunAccountingEvent.ReservePathCalled, is RunAccountingEvent.RouteSearchBudgetExceeded -> {}
 		}
 	}
 

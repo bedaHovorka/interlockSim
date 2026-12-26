@@ -147,8 +147,8 @@ class DoubletonTest {
 	@Test
 	fun iterator_afterExhaustion_throwsException() {
 		val it = setOpsDoubleton.iterator()
-		it.next()
-		it.next()
+		val _ = it.next()
+		val _ = it.next()
 
 		assertThatBlock { it.next() }
 			.isFailure()
@@ -158,7 +158,7 @@ class DoubletonTest {
 	@Test
 	fun iterator_remove_throwsException() {
 		val it = setOpsDoubleton.iterator()
-		it.next()
+		val _ = it.next()
 
 		assertThatBlock { it.remove() }
 			.isFailure()

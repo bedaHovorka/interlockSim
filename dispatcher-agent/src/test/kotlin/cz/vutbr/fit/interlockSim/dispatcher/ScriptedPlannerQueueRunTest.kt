@@ -378,9 +378,7 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 			ScriptedPlanner.ruleDriven("emergency-cancel") { observation, trains ->
 				val commands = mutableListOf<HighLevelCommand>()
 				when {
-					emergencyWritten -> {
-						Unit
-					}
+					emergencyWritten -> {}
 
 					!approved -> {
 						if (trains.count >= 1) {

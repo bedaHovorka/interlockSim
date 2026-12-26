@@ -185,9 +185,7 @@ class ProbeEarlyReturnSelectionPinTest : PathReservationServiceTestBase() {
 				reserve(otherId, zA, inOutB)
 			}
 
-			Ownership.ALL_FREE -> {
-				Unit
-			}
+			Ownership.ALL_FREE -> {}
 
 			Ownership.TRAIN_STANDS_UNREGISTERED -> {
 				occupy(blockBetween("B", "zB"), trainId)

@@ -102,9 +102,7 @@ class EngineLivenessGuard private constructor(
 				if (!closed) exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
 			}
 
-			EngineLivenessWatchdog.Verdict.RUNNING -> {
-				Unit
-			}
+			EngineLivenessWatchdog.Verdict.RUNNING -> {}
 		}
 		return verdict
 	}

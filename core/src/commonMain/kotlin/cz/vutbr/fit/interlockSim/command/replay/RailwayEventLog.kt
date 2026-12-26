@@ -218,10 +218,11 @@ class RailwayEventLog(
 	private fun onJourney(event: TrainJourneyEvent) {
 		when (event) {
 			is TrainJourneyEvent.Queued -> {
-				ordinals.getOrPut(event.trainId) {
-					namesByOrdinal += event.trainId
-					namesByOrdinal.size
-				}
+				val _ =
+					ordinals.getOrPut(event.trainId) {
+						namesByOrdinal += event.trainId
+						namesByOrdinal.size
+					}
 			}
 
 			is TrainJourneyEvent.Admitted -> {
@@ -233,9 +234,7 @@ class RailwayEventLog(
 			}
 
 			// Issue #1590: the planned stop is a state of the train, not a railway event of the canonical log.
-			is TrainJourneyEvent.StoodOnStationTrack -> {
-				Unit
-			}
+			is TrainJourneyEvent.StoodOnStationTrack -> {}
 		}
 	}
 
@@ -257,9 +256,7 @@ class RailwayEventLog(
 				add(event.time, RailwayEventKind.SECTION_CLEAR, "", section(event.block), "")
 			}
 
-			else -> {
-				Unit
-			}
+			else -> {}
 		}
 	}
 

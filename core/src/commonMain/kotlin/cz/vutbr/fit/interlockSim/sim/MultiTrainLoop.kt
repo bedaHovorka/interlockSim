@@ -981,9 +981,7 @@ open class MultiTrainLoop(
 		result: PathReservationService.ReservationResult
 	) {
 		when (result) {
-			is PathReservationService.ReservationResult.Success -> {
-				Unit
-			}
+			is PathReservationService.ReservationResult.Success -> {}
 
 			is PathReservationService.ReservationResult.NoPathExists -> {
 				logger.warn { "MultiTrainLoop: no path ${inIo.name} -> ${outIo.name} for ${train.name}" }

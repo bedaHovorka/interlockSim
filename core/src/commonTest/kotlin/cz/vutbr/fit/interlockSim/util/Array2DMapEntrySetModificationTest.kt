@@ -71,7 +71,7 @@ class Array2DMapEntrySetModificationTest {
 	fun testIteratorRemoveCalledTwice() {
 		// Given
 		val iterator = map.entries.iterator()
-		iterator.next()
+		val _ = iterator.next()
 		iterator.remove()
 
 		// When / Then
@@ -218,7 +218,7 @@ class Array2DMapEntrySetModificationTest {
 
 		// When
 		while (iterator.hasNext()) {
-			iterator.next()
+			val _ = iterator.next()
 			iterator.remove()
 		}
 
