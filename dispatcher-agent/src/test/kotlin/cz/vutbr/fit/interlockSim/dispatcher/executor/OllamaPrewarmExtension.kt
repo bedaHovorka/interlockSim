@@ -14,7 +14,7 @@ import org.junit.jupiter.api.extension.BeforeAllCallback
 import org.junit.jupiter.api.extension.ExtensionContext
 
 /**
- * JUnit 5 extension that preloads the Ollama model before any test in the annotated class runs.
+ * JUnit extension that preloads the Ollama model before any test in the annotated class runs.
  *
  * ## Rationale
  *

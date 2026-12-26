@@ -50,6 +50,7 @@ plugins {
 val kdiscoVersion: String by project
 val kotlinLoggingVersion: String by project
 val junitJupiterVersion: String by project
+val junitPlatformVersion: String by project
 val assertkVersion: String by project
 val koinVersion: String by project
 val logbackVersion: String by project
@@ -161,6 +162,7 @@ dependencies {
     // transitively; add explicitly for test code that uses runBlocking (e.g. AgentLoopDriverTest).
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:$junitJupiterVersion")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitPlatformVersion")
 }
 
 tasks.test {
