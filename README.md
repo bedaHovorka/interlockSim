@@ -284,6 +284,14 @@ java -ea -jar desktop-ui/build/libs/interlockSim.jar example shuntingLoopAI 333
 
 For the Docker route, see "Quick Start with Docker" above and the AI dispatcher notes in `CLAUDE.md`.
 
+**Known limits of the AI dispatcher** (at the close of Goal 9B, 2026-12; the open work is Goal 9C, #1841):
+
+- The default model `qwen2.5:7b-instruct` runs on the older V1 tools.
+- No model passed the acceptance test on the newer V2 tools.
+- The agent library Koog 1.1.1 drops a tool call that comes beside text after a tool result, and drops earlier
+  reasoning of the model (#1830, #1831).
+- Known limit (#1808, Goal 4): in the low-traffic Praha examples (`prahaHlavniNadrazi`, `prahaHlavniNadraziAI`) a train without a planned station track can be sent to a station track that does not reach its own exit, when every track toward that exit is busy. The rule-based arm and the V2 tools then let it leave by another exit (`wrongExits`, `WRONG_OUT`). The V1 tools (the shipped `qwen2.5` default) refuse that exit and the run ends at the 180 s stop; seen on traffic seeds 5, 7 and 8, not on 0 to 4. The timetabled Praha examples are not affected. It is a wrong exit or a recorded failed run, never an unsafe route.
+
 **Run summaries.** The `example`, `simgui` and `exampleGui` modes write one JSON summary per run when it stops, in two cases:
 
 - The run has a dispatcher (the built-in rule-based dispatcher or the LLM one). This is true for `shuntingLoop`, `cervenyUjezd`,

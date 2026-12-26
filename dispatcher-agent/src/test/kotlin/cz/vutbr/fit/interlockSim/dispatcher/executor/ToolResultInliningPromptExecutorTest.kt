@@ -13,8 +13,10 @@ import ai.koog.agents.core.tools.ToolDescriptor
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.ModerationResult
 import ai.koog.prompt.executor.model.PromptExecutor
+import ai.koog.prompt.executor.model.ResolvedModel
 import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
+import ai.koog.prompt.message.LLMChoice
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.message.RequestMetaInfo
@@ -22,11 +24,13 @@ import ai.koog.prompt.message.ResponseMetaInfo
 import ai.koog.prompt.streaming.StreamFrame
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.containsExactly
 import assertk.assertions.doesNotContain
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isTrue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
@@ -95,6 +99,81 @@ class ToolResultInliningPromptExecutorTest {
 		}
 
 		override fun close() = Unit
+	}
+
+	/**
+	 * A delegate shaped like Koog 1.1.1's `MultiLLMPromptExecutor`: the [ResolvedModel] overloads are the real calls,
+	 * and the [LLModel] overloads only forward to them. Koog's agent calls the [ResolvedModel] overloads, which are
+	 * interface defaults: `PromptExecutorAPI by delegate` would forward them straight here and skip the rewrite, so the
+	 * wrapper overrides all four explicitly, and each one captures the prompt it receives. [models] and [close] record
+	 * that the wrapper forwarded them through the delegation.
+	 */
+	private class ResolvedModelCapturingExecutor : PromptExecutor() {
+		var capturedPrompt: Prompt? = null
+			private set
+		var closed = false
+			private set
+
+		override suspend fun execute(
+			prompt: Prompt,
+			model: ResolvedModel,
+			tools: List<ToolDescriptor>
+		): Message.Assistant {
+			capturedPrompt = prompt
+			return Message.Assistant(content = "ok", metaInfo = ResponseMetaInfo(Instant.DISTANT_PAST))
+		}
+
+		override suspend fun executeMultipleChoices(
+			prompt: Prompt,
+			resolvedModel: ResolvedModel,
+			tools: List<ToolDescriptor>
+		): LLMChoice = listOf(execute(prompt, resolvedModel, tools))
+
+		override fun executeStreaming(
+			prompt: Prompt,
+			resolvedModel: ResolvedModel,
+			tools: List<ToolDescriptor>
+		): Flow<StreamFrame> {
+			capturedPrompt = prompt
+			return emptyFlow()
+		}
+
+		override suspend fun moderate(
+			prompt: Prompt,
+			model: ResolvedModel
+		): ModerationResult {
+			capturedPrompt = prompt
+			return ModerationResult(false, emptyMap())
+		}
+
+		override suspend fun execute(
+			prompt: Prompt,
+			model: LLModel,
+			tools: List<ToolDescriptor>
+		): Message.Assistant = execute(prompt, ResolvedModel(model), tools)
+
+		override suspend fun executeMultipleChoices(
+			prompt: Prompt,
+			model: LLModel,
+			tools: List<ToolDescriptor>
+		): LLMChoice = executeMultipleChoices(prompt, ResolvedModel(model), tools)
+
+		override fun executeStreaming(
+			prompt: Prompt,
+			model: LLModel,
+			tools: List<ToolDescriptor>
+		): Flow<StreamFrame> = executeStreaming(prompt, ResolvedModel(model), tools)
+
+		override suspend fun moderate(
+			prompt: Prompt,
+			model: LLModel
+		): ModerationResult = moderate(prompt, ResolvedModel(model))
+
+		override suspend fun models(): List<LLModel> = listOf(DELEGATE_MODEL)
+
+		override fun close() {
+			closed = true
+		}
 	}
 
 	private val model = LLModel(provider = LLMProvider.Ollama, id = "test-model", capabilities = emptyList())
@@ -244,5 +323,62 @@ class ToolResultInliningPromptExecutorTest {
 				.parts
 				.single()
 		).isInstanceOf(MessagePart.Text::class)
+	}
+
+	private fun forwardOnResolvedModel(call: suspend (ToolResultInliningPromptExecutor) -> Unit): Prompt {
+		val delegate = ResolvedModelCapturingExecutor()
+		runBlocking { call(ToolResultInliningPromptExecutor(delegate)) }
+		return checkNotNull(delegate.capturedPrompt) { "delegate was never called" }
+	}
+
+	private val toolResultPrompt =
+		Prompt(messages = listOf(userWith(MessagePart.Tool.Result(tool = "set_route", output = "RAW"))), id = "test")
+
+	@Test
+	@DisplayName("execute on the ResolvedModel path Koog's agent calls hands the delegate the inlined text")
+	fun resolvedModelExecuteIsRewritten() {
+		val seen = forwardOnResolvedModel { it.execute(toolResultPrompt, ResolvedModel(model), emptyList()) }
+
+		assertThat(textOf(seen.messages.single())).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	@DisplayName("executeMultipleChoices on the ResolvedModel path hands the delegate the inlined text")
+	fun resolvedModelMultipleChoicesIsRewritten() {
+		val seen =
+			forwardOnResolvedModel { it.executeMultipleChoices(toolResultPrompt, ResolvedModel(model), emptyList()) }
+
+		assertThat(textOf(seen.messages.single())).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	@DisplayName("executeStreaming on the ResolvedModel path hands the delegate the inlined text")
+	fun resolvedModelStreamingIsRewritten() {
+		val seen = forwardOnResolvedModel { it.executeStreaming(toolResultPrompt, ResolvedModel(model), emptyList()) }
+
+		assertThat(textOf(seen.messages.single())).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	@DisplayName("moderate on the ResolvedModel path hands the delegate the inlined text")
+	fun resolvedModelModerateIsRewritten() {
+		val seen = forwardOnResolvedModel { it.moderate(toolResultPrompt, ResolvedModel(model)) }
+
+		assertThat(textOf(seen.messages.single())).isEqualTo("Tool set_route returned: RAW")
+	}
+
+	@Test
+	@DisplayName("models and close reach the delegate through the delegation")
+	fun modelsAndCloseAreDelegated() {
+		val delegate = ResolvedModelCapturingExecutor()
+		val executor = ToolResultInliningPromptExecutor(delegate)
+
+		assertThat(runBlocking { executor.models() }).containsExactly(DELEGATE_MODEL)
+		executor.close()
+		assertThat(delegate.closed).isTrue()
+	}
+
+	private companion object {
+		val DELEGATE_MODEL = LLModel(provider = LLMProvider.Ollama, id = "delegate-model", capabilities = emptyList())
 	}
 }

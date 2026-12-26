@@ -17,14 +17,13 @@ package cz.vutbr.fit.interlockSim.sim
  *
  * - [AUTO] — Autonomous operation. The planner's decisions are applied to the
  *   simulation without any human involvement.  This is the default mode.
- * - [SEMI_AUTO] — Propose-approve.  The planner produces decisions but each is
- *   presented to a human operator (reusing Goal 9's `ConflictResolutionPanel`
- *   propose-approve flow) and applied only after explicit approval.  In headless
- *   contexts without an approver wired in, actuating decisions are dropped and a
- *   warning is logged.
+ * - [SEMI_AUTO] — Propose-approve.  Each decision of the planner waits as a
+ *   non-modal row for a human operator (Issue #1619) and is applied only after
+ *   explicit approval; the simulation never waits.  Where no row holder is wired,
+ *   actuating decisions are dropped and a warning is logged.
  * - [MANUAL] — Monitor only.  The planner may still run for observability (rationale
  *   recording, logging) but no actuating decisions are applied.  Only
- *   [DispatchDecision.NoAction] passes through as a legitimate no-op.
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp] passes through as a legitimate no-op.
  *
  * ## Human override (Issue #532 §B1)
  *
@@ -60,7 +59,7 @@ enum class DispatcherMode {
 
 	/**
 	 * Monitor only — the planner may still run for observability, but no actuating
-	 * decisions are applied.  Only [DispatchDecision.NoAction] flows through as a
+	 * decisions are applied.  Only [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp] flows through as a
 	 * legitimate no-op.
 	 */
 	MANUAL;

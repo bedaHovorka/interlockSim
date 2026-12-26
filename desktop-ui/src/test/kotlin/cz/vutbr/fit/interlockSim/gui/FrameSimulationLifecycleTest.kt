@@ -13,18 +13,16 @@ package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
 import assertk.assertions.contains
-import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
+import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
-import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolution
-import cz.vutbr.fit.interlockSim.sim.conflict.DispatcherPreferenceStore
-import cz.vutbr.fit.interlockSim.sim.conflict.StrategyPreferenceStore
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import io.mockk.every
 import io.mockk.mockk
@@ -34,8 +32,10 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 
 /**
  * Integration tests for the Frame simulation lifecycle (Issue #189).
@@ -78,9 +78,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		// Guard against setUp() being aborted by the headless assumption check
 		// (frame would not be initialized in that case)
 		if (this::frame.isInitialized) {
-			runOnEDT {
-				frame.stopSimulation()
-			}
+			frame.stopSimulationAndAwaitStopped()
 		}
 		super.tearDown()
 	}
@@ -122,60 +120,231 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 
 		// Key assertion: startSimulation() must not throw; simulation either running
 		// or completed naturally — both are valid for a quick mock context
-		runOnEDT {
-			frame.stopSimulation()
-		}
+		frame.stopSimulationAndAwaitStopped()
 		context.close()
 	}
 
-	// ── Goal 9 SC3 + SC4: operator-Apply wiring ─────────────────────────────
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a Start after Stop runs a fresh context built from the kept recipe (#1585 R43)")
+	fun startAfterStopRunsAFreshContextFromTheRecipe() {
+		val first = createMockShuntingContext()
+		val built = CopyOnWriteArrayList<SimulationContext>()
+		// The mock's run returns at once, so the runner may be gone before it is read: the built context's own run
+		// event says it was the one started (Issue #1585 PR 2: the read of runner.simulationContext was racy).
+		val builtRan = CountDownLatch(1)
+		val recipe =
+			RunRecipe {
+				createMockShuntingContext().also {
+					it.addPropertyChangeListener { _ -> builtRan.countDown() }
+					built += it
+				}
+			}
+
+		runOnEDT {
+			frame.setContext(first)
+			frame.startSimulation(null, recipe)
+		}
+		// Issue #1586: the Start after Stop waits for the stopped run's STOPPED.
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startSimulation() }
+
+		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
+		frame.stopSimulationAndAwaitStopped()
+		built.forEach { it.close() }
+	}
 
 	@Test
 	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("startSimulation wires onResolutionApplied to record operator choices in the scoped preference stores")
-	fun startSimulationWiresOnResolutionAppliedToScopedStores() {
+	@DisplayName("Simulation > Start again after Stop runs a fresh context built from the kept recipe (#1585 F4)")
+	fun startAgainAfterStopRunsAFreshContextFromTheRecipe() {
+		val first = createMockShuntingContext()
+		val built = CopyOnWriteArrayList<SimulationContext>()
+		val builtRan = CountDownLatch(1)
+		val recipe =
+			RunRecipe {
+				createMockShuntingContext().also {
+					it.addPropertyChangeListener { _ -> builtRan.countDown() }
+					built += it
+				}
+			}
+
+		runOnEDT {
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
+
+		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
+		frame.stopSimulationAndAwaitStopped()
+		built.forEach { it.close() }
+	}
+
+	/**
+	 * The recipe of a file run parses XML (`MenuBar.loadSimulationContext`, off-EDT by contract), so Start again builds
+	 * the fresh context in a worker and installs it on the EDT (#1585 review).
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("Simulation > Start again builds the fresh context off the EDT (#1585 review)")
+	fun startAgainBuildsTheFreshContextOffTheEdt() {
+		val first = createMockShuntingContext()
+		val builtOnEdt = CopyOnWriteArrayList<Boolean>()
+		val builtRan = CountDownLatch(1)
+		val built = CopyOnWriteArrayList<SimulationContext>()
+		val recipe =
+			RunRecipe {
+				builtOnEdt += SwingUtilities.isEventDispatchThread()
+				createMockShuntingContext().also {
+					it.addPropertyChangeListener { _ -> builtRan.countDown() }
+					built += it
+				}
+			}
+
+		runOnEDT {
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
+
+		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtOnEdt.toList(), name = "recipe calls on the EDT").isEqualTo(listOf(false))
+		runOnEDT {
+			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(built.single())
+		}
+		frame.stopSimulationAndAwaitStopped()
+		built.forEach { it.close() }
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("Simulation > Start again of a failing recipe keeps the shown context and reports the failure")
+	fun startAgainOfAFailingRecipeKeepsTheShownContext() {
+		val first = createMockShuntingContext()
+		val reported = CopyOnWriteArrayList<Throwable>()
+		val failureShown = CountDownLatch(1)
+		val recipe = RunRecipe { throw IllegalStateException("broken network file") }
+
+		runOnEDT {
+			frame.showStartFailure = { e ->
+				reported += e
+				failureShown.countDown()
+			}
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
+
+		assertThat(failureShown.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
+		assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
+		runOnEDT {
+			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(first)
+		}
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a Start after Stop whose recipe throws keeps the shown context and reports the failure")
+	fun startAfterStopOfAFailingRecipeKeepsTheShownContext() {
+		val first = createMockShuntingContext()
+		val reported = CopyOnWriteArrayList<Throwable>()
+		val recipe = RunRecipe { throw IllegalStateException("broken network file") }
+
+		runOnEDT {
+			frame.showStartFailure = { reported += it }
+			frame.setContext(first)
+			frame.startSimulation("run", recipe)
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT {
+			frame.startSimulation()
+
+			assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
+			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(first)
+		}
+	}
+
+	/**
+	 * #1673 review: the run is registered (its context and the run in flight) in the RUNNING callback, which runs on
+	 * the EDT inside the start before the monitor thread exists. A run that returns at once can no longer have its
+	 * monitor clear the runner before the registration, which left the clock and the animation running after STOPPED.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a run that returns at once is registered, and its STOPPED stops the clock and ends the run in flight")
+	fun aRunThatReturnsAtOnceIsStoppedCleanly() {
 		val context = createMockShuntingContext()
+		var inFlightAtStart = false
+
+		runOnEDT {
+			frame.setContext(context)
+			frame.startSimulation("run")
+			// Still inside this EDT event: the STOPPED handler cannot have run yet.
+			inFlightAtStart = frame.runInFlight
+		}
+		frame.awaitRunStopped()
+		awaitTrueWithin(
+			"the monitor did not clear the runner after the run's STOPPED",
+			RUNNER_CLEAR_BOUND_MILLIS
+		) { frame.simulationController.runner == null }
+		runOnEDT {
+			assertThat(frame.runInFlight, name = "run in flight after STOPPED").isFalse()
+			assertThat(frame.clockUpdating, name = "clock timer after STOPPED").isFalse()
+		}
+		assertThat(inFlightAtStart, name = "run in flight right after the start").isTrue()
+	}
+
+	// ── Goal 9 SP5 suggestions, without the SC3 + SC4 recording (Issue #1454) ──
+
+	/**
+	 * Until Issue #1454 this case pinned that startSimulation wired the operator-Apply callback to
+	 * the scoped preference stores (Goal 9 SC3 + SC4). The stores and the callback are gone: the
+	 * run still turns each [ConflictDetectedEvent] into suggestions on the panel through the
+	 * scoped resolver, and Apply stays disabled, so nothing is recorded.
+	 */
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("startSimulation shows conflict suggestions on the panel and records nothing (Apply disabled)")
+	fun startSimulationShowsConflictSuggestionsAndRecordsNothing() {
+		val mockContext = createMockShuntingContext()
+		var conflictListener: ((ConflictDetectedEvent) -> Unit)? = null
+		val context =
+			object : SimulationContext by mockContext {
+				override fun onConflictDetectedEvent(listener: (ConflictDetectedEvent) -> Unit) {
+					conflictListener = listener
+					mockContext.onConflictDetectedEvent(listener)
+				}
+			}
 
 		runOnEDT {
 			frame.setContext(context)
 			frame.startSimulation()
 		}
 
-		// startSimulation must wire the operator-Apply callback (Goal 9 SC3 + SC4).
-		val applyCallback = frame.conflictResolutionPanel.onResolutionApplied
-		assertThat(applyCallback).isNotNull()
-
-		// Build a conflict + resolution and invoke the callback exactly as the panel
-		// does when the dispatcher selects a candidate and clicks Apply.
+		// startSimulation registers the conflict listener; deliver one conflict as the run would.
+		val listener = conflictListener
+		assertThat(listener).isNotNull()
 		val block =
 			mockk<DynamicTrackBlock>(relaxed = true) {
 				every { name } returns "Block-7"
 			}
-		val conflict = ConflictDetectedEvent(block, "Train-A", "Train-B", 12.5)
-		val resolution =
-			ConflictResolution.HoldTrain(
-				trainId = "Train-A",
-				holdDurationSeconds = 30.0,
-				affectedTrains = listOf("Train-A"),
-				estimatedImpact = ConflictResolution.EstimatedImpact(30.0, "Hold Train-A")
-			)
-		runOnEDT { applyCallback!!.invoke(conflict, resolution) }
+		listener!!.invoke(ConflictDetectedEvent(block, "Train-A", "Train-B", 12.5))
 
-		// SC3: the operator's choice is recorded in the scoped DispatcherPreferenceStore.
-		val dispatcherStore = context.scope.get<DispatcherPreferenceStore>()
-		val choices = dispatcherStore.getChoices()
-		assertThat(choices).hasSize(1)
-		val choice = choices.single()
-		assertThat(choice.source).isEqualTo(DispatcherPreferenceStore.ApplicationSource.OPERATOR)
-		assertThat(choice.applied).isEqualTo(resolution)
+		runOnEDT {
+			val panel = frame.conflictResolutionPanel
+			assertThat(panel.isVisible).isTrue()
+			assertThat(panel.listModel.hasNoResolutions).isFalse()
+			assertThat(panel.applyButton.isEnabled).isFalse()
+			assertThat(panel.applyButton.toolTipText).isEqualTo(ConflictResolutionPanel.APPLY_DISABLED_TOOLTIP)
+		}
 
-		// SC4: the choice feeds the scoped StrategyPreferenceStore learning counter.
-		val strategyStore = context.scope.get<StrategyPreferenceStore>()
-		assertThat(strategyStore.selectionCount("Block-7", ConflictResolution.Strategy.HOLD_TRAIN))
-			.isEqualTo(1)
-
-		runOnEDT { frame.stopSimulation() }
-		context.close()
+		frame.stopSimulationAndAwaitStopped()
+		mockContext.close()
 	}
 
 	// ── stopSimulation ────────────────────────────────────────────────────────
@@ -198,10 +367,9 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		// Simulation may start quickly; either way proceed to stop
 		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
 
-		runOnEDT {
-			frame.stopSimulation()
-			assertThat(frame.simulationController.isRunning()).isFalse()
-		}
+		// Issue #1586: the run ends after stopSimulation() returned; its STOPPED marks it not running.
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { assertThat(frame.simulationController.isRunning()).isFalse() }
 
 		context.close()
 	}
@@ -229,11 +397,12 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		runOnEDT {
 			// setContext calls stopSimulation() internally before switching
 			frame.setContext(context2)
-			// After context switch, previous simulation must be stopped
-			assertThat(frame.simulationController.isRunning()).isFalse()
 		}
+		// After context switch, previous simulation must be stopped (Issue #1586: once its STOPPED came)
+		frame.awaitRunStopped()
+		runOnEDT { assertThat(frame.simulationController.isRunning()).isFalse() }
 
-		runOnEDT { frame.stopSimulation() }
+		frame.stopSimulationAndAwaitStopped()
 		context1.close()
 		context2.close()
 	}
@@ -266,3 +435,9 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 	}
 }
+
+/** Bound on the wait for a recipe-built context to run (Issue #1585); a guard, never a duration under test. */
+private const val RUN_WAIT_SECONDS = 5L
+
+/** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */
+private const val RUNNER_CLEAR_BOUND_MILLIS = 30_000L

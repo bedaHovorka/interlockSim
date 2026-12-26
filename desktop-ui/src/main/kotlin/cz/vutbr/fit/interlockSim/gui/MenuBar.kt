@@ -37,6 +37,17 @@ import javax.swing.SwingWorker
 class MenuBar : JMenuBar() {
 	private val saveAction = SaveAction()
 	private val saveAsAction = SaveAsAction()
+	private val startAgainAction = StartAgainAction().apply { isEnabled = false }
+
+	/**
+	 * Whether Simulation → "Start again" is enabled (Issue #1585, ruling F4): [Frame] sets it, true only after a
+	 * stopped run that kept a recipe. EDT only.
+	 */
+	var startAgainEnabled: Boolean
+		get() = startAgainAction.isEnabled
+		set(value) {
+			startAgainAction.isEnabled = value
+		}
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -322,19 +333,25 @@ class MenuBar : JMenuBar() {
 							get()
 						} catch (ex: ExecutionException) {
 							logger.error(ex.cause ?: ex) { "Failed to load simulation context from $selectedFile" }
-							JOptionPane.showMessageDialog(
-								this@MenuBar,
-								"Failed to start simulation: ${(ex.cause ?: ex).message}\n\n" +
-									"Ensure the file is a valid railway network XML.",
-								"Cannot Start Simulation",
-								JOptionPane.ERROR_MESSAGE
-							)
+							showSimulationStartFailedDialog(this@MenuBar, ex.cause ?: ex)
 							return
 						}
 
-					startSimulationFromFile(getKoin().get<Frame>(), simContext, selectedFile)
+					startSimulationFromFile(getKoin().get<Frame>(), simContext, selectedFile) {
+						loadSimulationContext(selectedFile)
+					}
 				}
 			}.execute()
+		}
+	}
+
+	/**
+	 * Starts the stopped run again via [Frame.startAgain] (Issue #1585, ruling F4): `Frame.startSimulation` runs a
+	 * fresh context from the recipe kept at the first Start (owner ruling R43).
+	 */
+	private inner class StartAgainAction : AbstractAction("Start again") {
+		override fun actionPerformed(e: ActionEvent) {
+			getKoin().get<Frame>().startAgain()
 		}
 	}
 
@@ -418,6 +435,7 @@ class MenuBar : JMenuBar() {
 	private fun simulationMenu(): JMenu {
 		val menu = JMenu("Simulation")
 		menu.add(StartSimulationAction())
+		menu.add(startAgainAction)
 		menu.add(StopSimulationAction())
 		menu.addSeparator()
 
@@ -516,6 +534,7 @@ class MenuBar : JMenuBar() {
 					"- Right mouse: Popup menu<br>" +
 					"<br><b>Simulation:</b><br>" +
 					"- Simulation &gt; Start...: Load XML and start simulation<br>" +
+					"- Simulation &gt; Start again: Run the stopped simulation again, from the start<br>" +
 					"- Simulation &gt; Stop: Terminate running simulation<br>" +
 					"<br><b>Simulation Speed (Phase 3.1 global keyboard shortcuts):</b><br>" +
 					"- Key 1: 0.5x speed (half-time)<br>" +
@@ -548,11 +567,14 @@ class MenuBar : JMenuBar() {
 internal fun startSimulationFromFile(
 	frame: Frame,
 	simContext: SimulationContext,
-	sourceFile: File
+	sourceFile: File,
+	// Issue #1585 (owner ruling R43): loads the file again for a Start after Stop.
+	recipe: RunRecipe? = null
 ) {
 	val runName = DispatcherRunSummaries.fileRunName(sourceFile)
 	frame.modificationTracker.markClean()
 	frame.modificationTracker.setCurrentFile(null)
 	frame.setContext(simContext)
-	frame.startSimulation(runName)
+	// Issue #1586: setContext stops a running run, which ends only when its STOPPED is handled; start after it.
+	frame.startSimulationWhenStopped(runName, recipe)
 }

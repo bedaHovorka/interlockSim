@@ -9,7 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 
 /**
  * Exhaustive taxonomy of what happened on a single dispatcher tick, replacing the legacy two-way
@@ -42,6 +42,11 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
  * | [RULE_FALLBACK] | A deterministic planner originated the dispatching actions this tick | [TickClass.RUN_FAILURE] | no | yes |
  *
  * ## [LLM_SILENT_NONACTIONABLE] (Issue #927 — actionable-rate metric redesign)
+ *
+ * **History since Issue #1413:** the rule fallback, and with it the oracle this section describes,
+ * is gone from the LLM runtime. A silent answer on a non-idle station is now [TIMEOUT_NOOP] with
+ * `EMPTY_UNPARSEABLE`, and neither [LLM_SILENT_NONACTIONABLE] nor [RULE_FALLBACK] has a producer
+ * in an LLM run; the section is kept to read older run files.
  *
  * Before this outcome existed, a silent LLM cycle on a non-idle station always fell back to
  * [RULE_FALLBACK] — even when the fallback dispatcher itself found nothing legal to do
@@ -159,6 +164,9 @@ enum class TickOutcome {
 	 * independently confirmed there was nothing legal to do this tick. A correct-but-silent
 	 * outcome, not a fallback: see [TickOutcome]'s "LLM_SILENT_NONACTIONABLE" KDoc section
 	 * (Issue #927).
+	 *
+	 * **No producer since Issue #1413**, which removed the fallback and its oracle (such a cycle is
+	 * now [TIMEOUT_NOOP] with `EMPTY_UNPARSEABLE`); kept so older run files still decode.
 	 */
 	LLM_SILENT_NONACTIONABLE,
 
@@ -178,26 +186,35 @@ enum class TickOutcome {
 	TIMEOUT_NOOP,
 
 	/**
-	 * Non-cancellation throwable from the LLM path (network error, invalid tool call, etc.).
-	 *
-	 * **Not currently emitted by [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter]**
-	 * — that adapter maps its generic-exception catch block to [RULE_FALLBACK] (the fallback
-	 * dispatcher's decisions are actually posted, so they must be attributed as a fallback,
-	 * not a no-op). Issue #713 removed the legacy projection bridge that was its only other
-	 * source, so no code path produces it today; it is retained for future producers and as the
-	 * encoding of the legacy `EXCEPTION` reason when reading pre-#713 data. Its [toActionAuthor]
-	 * mapping to
-	 * [ActionAuthor.TIMEOUT_NOOP] is correct for attribution because, like [TIMEOUT_NOOP], it is
-	 * a no-dispatching-action degraded outcome — but no live producer pairs it with dispatching
-	 * actions, so the mapping is never exercised against a real tick (Issue #843 review).
+	 * Non-cancellation throwable from the LLM path, after
+	 * the one bounded retry, or a failure to create the agent. Produced by
+	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] since Issue #1413, which
+	 * removed the rule fallback those endings used to run: the cycle is silent, nothing acts, and it
+	 * is counted under `SilentCycleCause.EXCEPTION`. Since Issue #1635 it is the catch-all only: a transport
+	 * failure, exhausted iterations, an unparseable reply and a reply with neither text nor a tool call are
+	 * [TIMEOUT_NOOP] with their own [TimeoutNoOpCause] (`InferenceFailureClassifier`). Also the encoding of the
+	 * legacy `EXCEPTION` reason when reading pre-#713 data. Its [toActionAuthor] mapping to [ActionAuthor.TIMEOUT_NOOP]
+	 * fits because, like [TIMEOUT_NOOP], it is a no-dispatching-action degraded outcome. A cycle that
+	 * emitted before it failed is classified by its emissions, never as this outcome.
 	 */
 	LLM_EXCEPTION,
 
 	/** Terminal fallback engaged; the LLM arm is retired for the rest of the run. */
 	LLM_ABANDONED,
 
-	/** A deterministic planner originated the dispatching actions this tick. */
-	RULE_FALLBACK
+	/**
+	 * A deterministic planner originated the dispatching actions this tick. No producer in an LLM run
+	 * since Issue #1413 removed the rule fallback; kept so older run files still decode.
+	 */
+	RULE_FALLBACK,
+
+	/**
+	 * A cycle that hit its deadline after it had already posted an emergency command (Issue #1484; ADR part 1 §3.2,
+	 * `CleanRunRule`): never `TIMEOUT_NOOP` with `DEADLINE_MISS` and never a silent cycle; its emergency commands
+	 * count under `LLM`. Appended last, so the ordinals of the stored values do not move. No V1 producer: the tool that
+	 * posts an emergency command mid-cycle is SP11's.
+	 */
+	TIMEOUT_WITH_EMERGENCY
 }
 
 /**
@@ -211,7 +228,8 @@ val TickOutcome.tickClass: TickClass
 			TickOutcome.LLM_SILENT_ALL_MOVING
 			-> TickClass.SUCCESS
 			TickOutcome.LLM_SILENT_NONACTIONABLE -> TickClass.NONACTIONABLE
-			TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION -> TickClass.DEGRADED
+			// Issue #1484: a timed-out cycle stays degraded, though its emergency command was carried out.
+			TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION, TickOutcome.TIMEOUT_WITH_EMERGENCY -> TickClass.DEGRADED
 			TickOutcome.LLM_ABANDONED, TickOutcome.RULE_FALLBACK -> TickClass.RUN_FAILURE
 		}
 
@@ -260,7 +278,8 @@ val TickOutcome.toActionAuthor: ActionAuthor
 	get() =
 		when (this) {
 			TickOutcome.LLM_ACTIONS, TickOutcome.LLM_NO_OP, TickOutcome.LLM_REPAIRED,
-			TickOutcome.LLM_SILENT_NONACTIONABLE, TickOutcome.LLM_SILENT_ALL_MOVING
+			TickOutcome.LLM_SILENT_NONACTIONABLE, TickOutcome.LLM_SILENT_ALL_MOVING,
+			TickOutcome.TIMEOUT_WITH_EMERGENCY
 			-> ActionAuthor.LLM
 			TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION -> ActionAuthor.TIMEOUT_NOOP
 			TickOutcome.LLM_ABANDONED, TickOutcome.RULE_FALLBACK -> ActionAuthor.RULE_FALLBACK

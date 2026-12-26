@@ -54,7 +54,7 @@ class TickOutcomeTest {
 		}
 
 		@ParameterizedTest
-		@EnumSource(TickOutcome::class, names = ["TIMEOUT_NOOP", "LLM_EXCEPTION"])
+		@EnumSource(TickOutcome::class, names = ["TIMEOUT_NOOP", "LLM_EXCEPTION", "TIMEOUT_WITH_EMERGENCY"])
 		fun `degraded outcomes map to TickClass DEGRADED`(outcome: TickOutcome) {
 			assertThat(outcome.tickClass).isEqualTo(TickClass.DEGRADED)
 		}
@@ -66,17 +66,18 @@ class TickOutcomeTest {
 		}
 
 		@Test
-		fun `every TickOutcome is covered and buckets split 4-1-2-2 across the four classes`() {
+		fun `every TickOutcome is covered and buckets split 4-1-3-2 across the four classes`() {
 			// The `when` in tickClass is exhaustive, so a future TickOutcome value added
 			// without updating the mapping would fail to compile. This test additionally
-			// pins down the exact 4-SUCCESS / 1-NONACTIONABLE / 2-DEGRADED / 2-RUN_FAILURE
-			// split from the Issue #842/#927 taxonomy table, so a wrong (but still exhaustive)
-			// reassignment is still caught.
+			// pins down the exact 4-SUCCESS / 1-NONACTIONABLE / 3-DEGRADED / 2-RUN_FAILURE
+			// split from the Issue #842/#927 taxonomy table (TIMEOUT_WITH_EMERGENCY joined the
+			// degraded class with Issue #1484), so a wrong (but still exhaustive) reassignment is
+			// still caught.
 			val byClass = TickOutcome.entries.groupingBy { it.tickClass }.eachCount()
 
 			assertThat(byClass[TickClass.SUCCESS]).isEqualTo(4)
 			assertThat(byClass[TickClass.NONACTIONABLE]).isEqualTo(1)
-			assertThat(byClass[TickClass.DEGRADED]).isEqualTo(2)
+			assertThat(byClass[TickClass.DEGRADED]).isEqualTo(3)
 			assertThat(byClass[TickClass.RUN_FAILURE]).isEqualTo(2)
 		}
 	}

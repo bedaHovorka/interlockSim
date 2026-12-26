@@ -315,6 +315,8 @@ class DefaultCollisionDetectionService(
 				"unresolved at run end: ${warning.trainId} queued behind ${warning.conflictingTrainId} " +
 					"for block $block at t=${warning.time}"
 			}
+			is CollisionWarning.EmergencyAct -> warning.describe()
+			is CollisionWarning.RunNotice -> warning.text
 			else -> warning.toString()
 		}
 

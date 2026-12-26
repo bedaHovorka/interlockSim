@@ -10,13 +10,15 @@
 package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
 
 /**
- * Warms up [context]'s dynamic wrappers, builds a [ShuntingLoop] over [env], wires the synchronous
- * dispatcher onto it, makes it [context]'s main process, and runs [context] to completion.
+ * Warms up [context]'s dynamic wrappers, builds a [ShuntingLoop] over [env], wires a dispatcher onto
+ * it (the synchronous one, by default), makes it [context]'s main process, and runs [context] to
+ * completion.
  *
  * This five-step sequence is the standard way to drive `vyhybna.xml` from a test, and ~20 test
  * classes spelled it out line by line (Issue #955, clusters C2 and D3). The order matters and is
@@ -37,6 +39,11 @@ import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
  *   `null` keeps the topology value (2 on `vyhybna.xml`), which the dispatcher then inherits
  * @param maxTrains scenario override of how many trains the generator schedules, forwarded to
  *   [ShuntingLoop]; `null` keeps the scenario default
+ * @param plannedArrivals the planned entries for [ShuntingLoop]'s planned generator (Issue #1590);
+ *   `null` keeps the random generator
+ * @param wireDispatcher how the dispatcher is wired; the default is the synchronous dispatcher.
+ *   Planned-entry tests run dispatcher-less, so every train stays queued at its entry, and pass a
+ *   no-op here
  * @param beforeRun runs after the loop is wired and set as main process, but **before** `run()`.
  *   Use it for anything that must be live for the whole run — a property-change reporter, a
  *   conflict listener, a captured reference to the loop.
@@ -48,9 +55,11 @@ fun runShuntingLoop(
 	env: SimulationContext = context,
 	maxConcurrentTrains: Int? = null,
 	maxTrains: Int? = null,
+	plannedArrivals: PlannedArrivals? = null,
+	wireDispatcher: (SimulationContext, ShuntingLoop) -> Unit = { env, loop -> wireSynchronousDispatcher(env, loop) },
 	beforeRun: (ShuntingLoop) -> Unit = {}
 ): ShuntingLoop {
-	val loop = prepareShuntingLoop(context, endTime, env, maxConcurrentTrains, maxTrains)
+	val loop = prepareShuntingLoop(context, endTime, env, maxConcurrentTrains, maxTrains, plannedArrivals, wireDispatcher)
 	beforeRun(loop)
 	context.run()
 	return loop
@@ -67,13 +76,21 @@ fun prepareShuntingLoop(
 	endTime: Long,
 	env: SimulationContext = context,
 	maxConcurrentTrains: Int? = null,
-	maxTrains: Int? = null
+	maxTrains: Int? = null,
+	plannedArrivals: PlannedArrivals? = null,
+	wireDispatcher: (SimulationContext, ShuntingLoop) -> Unit = { env, loop -> wireSynchronousDispatcher(env, loop) }
 ): ShuntingLoop {
 	// Idempotent: initialises the dynamic wrapper map if the caller has not already done so.
 	context.getInOuts()
 	val loop =
-		ShuntingLoop(env, endTime, maxTrains = maxTrains, maxConcurrentTrains = maxConcurrentTrains)
-	wireSynchronousDispatcher(env, loop)
+		ShuntingLoop(
+			env,
+			endTime,
+			maxTrains = maxTrains,
+			maxConcurrentTrains = maxConcurrentTrains,
+			plannedArrivals = plannedArrivals
+		)
+	wireDispatcher(env, loop)
 	context.setMainProcess(loop)
 	return loop
 }

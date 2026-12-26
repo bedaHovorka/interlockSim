@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.sim.metrics
 
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
+import cz.vutbr.fit.interlockSim.sim.RefusedEntry
 
 /**
  * The record of one finished run (Issue #676, Goal 6 SP5): the one shape every harness produces --
@@ -61,6 +62,32 @@ import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
  * @property performance The performance row (Issue #1306, Goal 6 SP8): wall against simulated time,
  *   route-search budget stops and `reservePath` calls; `null` when [MetricGroup.PERFORMANCE] was off.
  *   [performanceLine] prints it.
+ * @property refusedEntriesAtRunEnd Trains still waiting at their InOut on a refused entry route when the
+ *   run ended, with the InOut, the reason and the time of the first refusal (Issue #1457): a train an
+ *   unresolved dispatcher error kept out of the network. Empty when none waited.
+ * @property wholeHoldingExpiryActs Expiry acts of whole holdings on the loop tick (row C1 of the #1475
+ *   counted automatics, author `EXPIRY`): one per act, on its first state-changing call, so unlike
+ *   [expiredHoldingCount] it includes a deferred expiry nothing completed (Issue #1476).
+ * @property tailExpiryActs Expiry acts of stalled tails on the loop tick (row C2), like
+ *   [wholeHoldingExpiryActs].
+ * @property requestExpiryActs Expiry acts at the top of another train's request (row C3), like
+ *   [wholeHoldingExpiryActs].
+ * @property stationTrackUses The planned stops of the run, per train the planned and the used station track
+ *   (Issue #1590); empty for a run without a timetable.
+ * @property entryAttemptsByTrain The entry attempts per train, keyed `T<n>` in queue order (Issue #1645).
+ * @property capHits The trains that reached a count bound, with the bound (Issue #1645); empty when none.
+ * @property throughRouteCapacityUsed The capacity per through route of each timetable pair the trains used (Issue
+ *   #1640), keyed `entry>exit`; `null` when none was recorded (`:fast-sim`).
+ * @property routeRenewals Route renewals carried out in the run (`RenewRoute`, Issue #1589); not a counted automatic.
+ * @property maxRenewalsOfOneRoute The largest number of renewals one route reached (Issue #1589).
+ * @property longestRenewedRouteUnenteredSeconds The longest time a renewed route stayed set while its train had not
+ *   entered it (Issue #1589, `RouteRenewalTotals`); 0 in a run without a renewal.
+ * @property refusedEntryWaits Refused-entry waits in the run (Issue #1627): a refused entry is a normal retry, so it
+ *   is counted here, once per wait, and in no error count.
+ * @property longestRefusedEntryWaitSeconds The longest refused-entry wait, in simulated seconds from its first refusal
+ *   to its end (a wait still open at the run end counts up to it); 0 in a run without one.
+ * @property conflictOverlaps The R40 count (Issue #1616): the episodes of not-enforced route pairs live at once and
+ *   of crossing section pairs occupied at once; `null` when the run recorded none (not recorded).
  * @since Issue #676 (Goal 6 SP5)
  */
 data class RunRecord(
@@ -87,8 +114,25 @@ data class RunRecord(
 	val endTime: Double,
 	val endTimeReached: Boolean,
 	val classification: RunEndClassification,
-	val performance: RunPerformance? = null
+	val performance: RunPerformance? = null,
+	val refusedEntriesAtRunEnd: List<RefusedEntry> = emptyList(),
+	val wholeHoldingExpiryActs: Int = 0,
+	val tailExpiryActs: Int = 0,
+	val requestExpiryActs: Int = 0,
+	val stationTrackUses: List<StationTrackUse> = emptyList(),
+	val entryAttemptsByTrain: Map<String, Int> = emptyMap(),
+	val capHits: List<CapHit> = emptyList(),
+	val throughRouteCapacityUsed: Map<String, ThroughRouteCapacityUse>? = null,
+	val routeRenewals: Int = 0,
+	val maxRenewalsOfOneRoute: Int = 0,
+	val longestRenewedRouteUnenteredSeconds: Double = 0.0,
+	val refusedEntryWaits: Int = 0,
+	val longestRefusedEntryWaitSeconds: Double = 0.0,
+	val conflictOverlaps: ConflictOverlapFigures? = null
 ) {
+	/** Planned stops made on another station track than the planned one (Issue #1590). */
+	val stationTrackDeviations: Int get() = stationTrackUses.count { it.isDeviation }
+
 	/**
 	 * The record as one console line, starting `Run record:` -- printed by the native CLI after its
 	 * `--- Simulation complete` summary, at run end and in its SIGINT partial summary. It does not
@@ -108,8 +152,18 @@ data class RunRecord(
 			"unresolved at run end $unresolvedAtRunEnd, entry failures $entryFailures $entryFailuresByKind, " +
 			"stall $stallText, expiries holding $expiredHoldingCount tail $expiredTailCount, " +
 			"sweeper releases stale $staleReleaseCount partial $partialReleaseCount, " +
-			"capacity shown ${capacityShownToDispatcher ?: NONE} of topology ${topologyCapacity ?: NONE}"
+			"capacity shown ${capacityShownToDispatcher ?: NONE} of topology ${topologyCapacity ?: NONE}, " +
+			"refused entries ${refusedEntriesAtRunEnd.size}${refusedEntriesText()}"
 	}
+
+	private fun refusedEntriesText(): String =
+		if (refusedEntriesAtRunEnd.isEmpty()) {
+			""
+		} else {
+			refusedEntriesAtRunEnd.joinToString(prefix = " [", postfix = "]") {
+				it.describe()
+			}
+		}
 
 	private companion object {
 		const val NONE = "none"
@@ -149,6 +203,20 @@ fun RunEndSummary.toRunRecord(): RunRecord? {
 		endTime = endedAt,
 		endTimeReached = endTimeReached,
 		classification = endedAs,
-		performance = performance
+		performance = performance,
+		refusedEntriesAtRunEnd = refusedEntriesAtRunEnd,
+		wholeHoldingExpiryActs = wholeHoldingExpiryActs,
+		tailExpiryActs = tailExpiryActs,
+		requestExpiryActs = requestExpiryActs,
+		stationTrackUses = stationTrackUses,
+		entryAttemptsByTrain = entryAttemptsByTrain,
+		capHits = capHits,
+		throughRouteCapacityUsed = throughRouteCapacityUsed,
+		routeRenewals = routeRenewals,
+		maxRenewalsOfOneRoute = maxRenewalsOfOneRoute,
+		longestRenewedRouteUnenteredSeconds = longestRenewedRouteUnenteredSeconds,
+		refusedEntryWaits = refusedEntryWaits,
+		longestRefusedEntryWaitSeconds = longestRefusedEntryWaitSeconds,
+		conflictOverlaps = conflictOverlaps
 	)
 }

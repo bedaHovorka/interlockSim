@@ -43,7 +43,9 @@ internal class WrongOutFallbackRecorder {
 	/** Updates the record keyed by [BlockInputObservation.ownerTrainId] from [input]'s facts, per the class KDoc. */
 	fun observe(input: BlockInputObservation) {
 		val train = input.ownerTrainId ?: return
-		val reachable = input.destinationReachableVia
+		// The too-short tracks are not real alternatives (issue #1640): a fixed-order pick that skipped them was a
+		// length exclusion, so the reachable set of usable tracks is what the record keeps.
+		val reachable = input.destinationReachableVia - input.tooShortVia
 		if (input.awaitingRouteExtension) {
 			busyTowardOwnExit.remove(train) // #1244: the set is forced empty there
 			return

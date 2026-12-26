@@ -18,7 +18,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  * | Metric | Definition |
  * |---|---|
  * | [validAt1] | `1 − invalidOutputRate`; `true` for a tick when the first LLM output parses and passes [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator] |
- * | [correctAt1] | Tick is valid **and** every applied action succeeded (no `APPLIED_THEN_FAILED` other than `ALL_PATHS_BLOCKED`) **and** the run reached natural completion with all trains exited |
+ * | [correctAt1] | Tick is valid **and** every applied action succeeded (no `APPLIED_THEN_FAILED` other than `ALL_PATHS_BLOCKED` and `RELEASE_REFUSED`) **and** the run reached natural completion with all trains exited |
  * | [oracleAgreementAt1] | Fraction of ticks where the normalised LLM action set equals `RuleBasedDispatcher.decide()` on the same observation |
  *
  * ## Honesty requirement (KDoc is mandatory — this caveat must survive refactoring)
@@ -44,8 +44,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.planner
  * @property totalTickCount  Total ticks observed (denominator for rate metrics).
  * @property invalidTickCount Number of ticks where the LLM output was invalid.
  * @property correctTickCount Number of valid ticks where all applied actions also succeeded
- *   (excluding `ALL_PATHS_BLOCKED`, which is ordinary contention) and (if the run has
- *   completed) the run reached natural completion.
+ *   (excluding `ALL_PATHS_BLOCKED`, which is ordinary contention, and `RELEASE_REFUSED`, which refuses no
+ *   command) and (if the run has completed) the run reached natural completion.
  * @property runCompletedNaturally Whether the owning run reached natural completion (all
  *   trains exited with no terminal fallback failure).  `null` while the run is still in
  *   progress.  [correctAt1] is `0.0` until this is `true`.

@@ -51,10 +51,18 @@ class RouteReleaserTest : PathReservationServiceTestBase() {
 	private fun recordingReleaser(): RouteReleaser =
 		RouteReleaser(
 			registry = registry,
-			resetSemaphoresForReleasedBlocks = { trainId, blocks -> calls += "resetBlocks($trainId,${blocks.size})" },
+			resetSemaphoresForReleasedBlocks = { trainId, blocks ->
+				calls += "resetBlocks($trainId,${blocks.size})"
+				0
+			},
 			resetClearedSemaphores = { trainId ->
 				val stillHeld = registry.getBlocks(trainId).size
 				calls += "resetCleared($trainId,held=$stillHeld)"
+				0
+			},
+			resetSemaphoreSet = { trainId, semaphores ->
+				calls += "resetSet($trainId,${semaphores.size})"
+				0
 			},
 			clearBlockedTracking = { trainId -> calls += "clearBlocked($trainId)" }
 		)
@@ -165,7 +173,7 @@ class RouteReleaserTest : PathReservationServiceTestBase() {
 	fun `rollbackBlock refuses a block owned by another train`() {
 		val block = assertReservationSuccess(service.reservePath("train1", inOut1, inOut2)).reservedBlocks.first()
 
-		assertThat((service as DefaultPathReservationService).rollbackBlock("train2", block)).isFalse()
+		assertThat((service as DefaultPathReservationService).blockRollbackStep.rollbackBlock("train2", block)).isFalse()
 
 		assertThat(block.getState()).isEqualTo(TrackFacility.State.RESERVED)
 		assertThat(registry.getOwner(block)).isEqualTo("train1")

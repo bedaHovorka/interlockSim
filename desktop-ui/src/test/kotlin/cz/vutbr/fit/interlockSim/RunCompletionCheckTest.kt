@@ -135,5 +135,8 @@ class RunCompletionCheckTest {
 		assertThat(RunOutcome.COMPLETED.toRunEndCause()).isEqualTo(RunEndCause.NATURAL_COMPLETION)
 		assertThat(RunOutcome.TERMINATED_EARLY.toRunEndCause()).isEqualTo(RunEndCause.TERMINATED_EARLY)
 		assertThat(RunOutcome.NOT_STARTED.toRunEndCause()).isEqualTo(RunEndCause.CRASH)
+		// Issue #1485: the run watchdog's engine-liveness trigger, with its own exit code 3.
+		assertThat(RunOutcome.ENGINE_STALLED.toRunEndCause()).isEqualTo(RunEndCause.ENGINE_STALLED)
+		assertThat(RunOutcome.ENGINE_STALLED.exitCode).isEqualTo(3)
 	}
 }

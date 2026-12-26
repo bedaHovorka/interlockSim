@@ -14,6 +14,7 @@ import assertk.assertions.isNotEmpty
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
+import cz.vutbr.fit.interlockSim.testutil.runWithItsDispatcher
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -60,7 +61,7 @@ class ExampleRegistryPerceptionPortWiringTest : KoinTestBase() {
 		// fix these were two different instances; only this call proves they're unified now.
 		val perceptionPort = context.scope.get<NetworkPerceptionPort>()
 
-		val simThread = Thread({ context.run() }, "perception-port-wiring-test-sim")
+		val simThread = Thread({ context.runWithItsDispatcher() }, "perception-port-wiring-test-sim")
 		simThread.isDaemon = true
 		simThread.start()
 		try {

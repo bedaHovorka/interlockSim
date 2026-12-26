@@ -47,13 +47,16 @@ import kotlin.math.roundToLong
  *
  * @param initialSpeedMultiplier Initial wall-clock speed multiplier (1.0 = real-time,
  *   2.0 = twice as fast). Must be in [[MIN_SPEED]..[MAX_SPEED]].
+ * @param sleeper Sleeps the given milliseconds; [platformSleep] by default, a test records instead (Issue #1618).
  * @throws IllegalArgumentException if [initialSpeedMultiplier] is outside the valid range.
  *
  * @since Issue #873 (SP2c.26 follow-up I2 — headless pacing controller)
  */
 class ThrottlingSimulationController(
-	initialSpeedMultiplier: Double = DEFAULT_SPEED
-) : SimulationController {
+	initialSpeedMultiplier: Double = DEFAULT_SPEED,
+	private val sleeper: (Long) -> Unit = ::platformSleep
+) : SimulationController,
+	RateThrottle {
 	@kotlin.concurrent.Volatile
 	private var speedMultiplierBacking: Double
 
@@ -87,10 +90,19 @@ class ThrottlingSimulationController(
 	 * Zero or negative deltas are a no-op.
 	 */
 	override fun throttle(simDeltaSeconds: Double) {
+		throttleAt(simDeltaSeconds, speedMultiplierBacking)
+	}
+
+	/** The throttle at [rate] instead of this controller's own [speedMultiplier] (Issue #1618, [RateThrottle]). */
+	override fun throttleAt(
+		simDeltaSeconds: Double,
+		rate: Double
+	) {
+		RateThrottle.requireThrottleRate(rate)
 		if (simDeltaSeconds <= 0.0) return
-		val sleepMs = (simDeltaSeconds / speedMultiplierBacking * MILLIS_PER_SECOND).roundToLong()
+		val sleepMs = (simDeltaSeconds / rate * MILLIS_PER_SECOND).roundToLong()
 		if (sleepMs > 0) {
-			platformSleep(sleepMs)
+			sleeper(sleepMs)
 		}
 	}
 
@@ -115,6 +127,9 @@ class ThrottlingSimulationController(
 
 	/** Returns the currently configured [speedMultiplier]. */
 	override fun currentSpeedMultiplier(): Double = speedMultiplierBacking
+
+	/** The wall seconds this controller sleeps per simulated second (Issue #1485, watchdog budget). */
+	override fun watchdogPace(): Double = 1.0 / speedMultiplierBacking
 
 	companion object {
 		/** Minimum valid speed multiplier. Alias of [SimulationPacing.MIN_SPEED]. */

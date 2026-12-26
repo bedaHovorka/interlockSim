@@ -14,6 +14,7 @@ import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.executor.ollama.client.ContextWindowStrategy
 import ai.koog.prompt.executor.ollama.client.OllamaClient
 import ai.koog.prompt.llm.LLMProvider
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
@@ -105,8 +106,8 @@ class OllamaSimpleExecutor(
 			// per application.
 			config.noOpSettingWarnings().forEach { logger.warn { it } }
 
-			// Validate that the model is tool-capable before constructing the executor
-			config.validateToolCapableModel()
+			// No model-name check here (Issue #1633): whether the model can call tools is read once, from its
+			// /api/show capabilities, by the LLM run preflight (LlmRunPreflight, #1626) before the first tick.
 
 			// Issue #1341: the Ollama client comes from the module-wide cancellable construction
 			// funnel, so the engine pin holds here too.
@@ -120,11 +121,16 @@ class OllamaSimpleExecutor(
 					baseUrl = config.ollamaEndpoint,
 					contextWindowStrategy = ContextWindowStrategy.Companion.Fixed(config.contextWindowTokens)
 				)
-			// Fold tool results into named, error-flagged user text before they reach the transport.
-			// They do reach the model without this, but Ollama's message DTO carries no tool_name and
-			// no is_error field, so the model cannot tell which of the four actuators answered or
-			// whether it was rejected. See ToolResultInliningPromptExecutor's KDoc.
-			ToolResultInliningPromptExecutor(MultiLLMPromptExecutor(LLMProvider.Ollama to client))
+			// Name each tool result and flag its error before it reaches the transport: Ollama's message DTO
+			// carries no tool_name and no is_error field, so without this the model cannot tell which of the
+			// actuators answered or whether it was rejected. The profile's tool mode picks the message that
+			// carries the text (Issue #1638): a user message (inlined) or a role=tool message (native).
+			val ollama = MultiLLMPromptExecutor(LLMProvider.Ollama to client)
+			when (config.toolMode) {
+				// A JSON-plan run (Issue #1632) sends no tool call through this executor; it keeps the inlined default.
+				ToolMode.INLINED_TOOL_CALLS, ToolMode.JSON_PLAN -> ToolResultInliningPromptExecutor(ollama)
+				ToolMode.NATIVE_TOOL_RESULTS -> NativeToolResultPromptExecutor(ollama)
+			}
 		}
 
 	/** Delegated accessor for [promptExecutorLazy]. */
@@ -143,8 +149,8 @@ class OllamaSimpleExecutor(
 	 *
 	 * - **Connection failure:** the underlying `OllamaClient` throws; propagates to caller
 	 * - **Model not pulled:** the underlying `OllamaClient` throws; propagates to caller
-	 * - **Model lacks tool support:** [OllamaExecutorConfig.validateToolCapableModel] throws;
-	 *   propagates to caller
+	 * - **Model lacks tool support:** not checked here; the LLM run preflight
+	 *   ([cz.vutbr.fit.interlockSim.dispatcher.LlmRunPreflight], Issue #1626) refuses the run before its first tick
 	 *
 	 * ### Usage
 	 *

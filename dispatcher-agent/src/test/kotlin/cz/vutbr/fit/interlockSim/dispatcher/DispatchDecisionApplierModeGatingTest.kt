@@ -12,11 +12,14 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
-import assertk.assertions.isEqualTo
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
+import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
+import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import io.mockk.every
@@ -38,7 +41,7 @@ import java.util.concurrent.TimeUnit
  * - [DispatcherMode.SEMI_AUTO] — call the approver; apply on `true`, drop on `false`;
  *   drop with a warning when no approver is wired.
  * - [DispatcherMode.MANUAL] — drop every actuating decision;
- *   [DispatchDecision.NoAction] still flows through as a no-op.
+ *   [HighLevelCommand.NoOp()] still flows through as a no-op.
  * - Mode changes take effect immediately for the next drained decision.
  *
  * @since Issue #559 (SP2b.4 — Goal 10)
@@ -56,15 +59,16 @@ class DispatchDecisionApplierModeGatingTest {
 		networkActuator = mockk(relaxed = true)
 		trainLifecyclePort = mockk(relaxed = true)
 		every { networkActuator.requestRoute(any(), any(), any()) } returns RouteRequestResult.Reserved("T1", 1)
-		every { trainLifecyclePort.holdTrain(any(), any()) } returns true
+		every { trainLifecyclePort.hold(any(), any()) } returns HoldOutcome.Accepted
 		approvedTrains.clear()
 	}
 
 	private fun makeApplier(
 		modeState: DispatcherModeState?,
-		semiAutoApprover: ((DispatchDecision) -> Boolean)? = null
-	): Pair<ActuatorCommandQueue, DispatchDecisionApplier> {
-		val queue = ActuatorCommandQueue()
+		semiAutoRows: SemiAutoRowHolder? = null,
+		rejections: MutableList<OperatorRejection> = mutableListOf()
+	): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
@@ -72,10 +76,20 @@ class DispatchDecisionApplierModeGatingTest {
 				onApproveTrain = onApproveTrain,
 				trainLifecyclePort = trainLifecyclePort,
 				modeState = modeState,
-				semiAutoApprover = semiAutoApprover
+				semiAutoRows = semiAutoRows,
+				operatorRejectionSink = { rejections += it },
+				routeTable = HoldCommandFixture.routeTable(),
+				snapshotSource = { HoldCommandFixture.snapshot("T1") }
 			)
 		return queue to applier
 	}
+
+	/**
+	 * The hold of T1 (Issue #1483): no decision any more, but the `hold_train` command, which the applier
+	 * translates into the low-level `Hold` that reaches [TrainLifecyclePort.hold].
+	 */
+	private fun DispatchDecisionApplier.holdT1() =
+		applyCommands(listOf(HoldCommandFixture.command("T1")), ActionAuthor.LLM, "", 1L)
 
 	// ── Default behaviour: no mode state → apply everything ───────────────────
 
@@ -85,18 +99,19 @@ class DispatchDecisionApplierModeGatingTest {
 		val (queue, applier) = makeApplier(modeState = null)
 		queue.postAll(
 			listOf(
-				DispatchDecision.ApproveTrain("T1"),
-				DispatchDecision.ReservePath("T1", "zA", "doA1"),
-				DispatchDecision.HoldTrain("T1", 10.0),
-				DispatchDecision.NoAction
-			)
+				HighLevelCommand.ApproveTrain("T1"),
+				HighLevelCommand.ReservePath("T1", "zA", "doA1"),
+				HighLevelCommand.NoOp()
+			),
+			ActionAuthor.LLM
 		)
 
 		applier.onControlStep()
+		applier.holdT1()
 
 		assertThat(approvedTrains).containsExactly("T1")
 		verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
-		verify(exactly = 1) { trainLifecyclePort.holdTrain("T1", 10.0) }
+		verify(exactly = 1) { trainLifecyclePort.hold("T1", HoldCommandFixture.release) }
 	}
 
 	// ── AUTO mode: apply everything ───────────────────────────────────────────
@@ -111,17 +126,18 @@ class DispatchDecisionApplierModeGatingTest {
 			val (queue, applier) = makeApplier(modeState = state)
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1"),
-					DispatchDecision.HoldTrain("T1", 5.0)
-				)
+					HighLevelCommand.ApproveTrain("T1"),
+					HighLevelCommand.ReservePath("T1", "zA", "doA1")
+				),
+				ActionAuthor.LLM
 			)
 
 			applier.onControlStep()
+			applier.holdT1()
 
 			assertThat(approvedTrains).containsExactly("T1")
 			verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
-			verify(exactly = 1) { trainLifecyclePort.holdTrain("T1", 5.0) }
+			verify(exactly = 1) { trainLifecyclePort.hold("T1", HoldCommandFixture.release) }
 		}
 
 		@Test
@@ -129,7 +145,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun auto_allowsNoAction() {
 			val state = DispatcherModeState() // defaults to AUTO
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 
 			// Must not throw and must not touch any actuator — NoAction is a no-op
 			// regardless of mode and bypasses the mode gate in all three modes.
@@ -137,7 +153,7 @@ class DispatchDecisionApplierModeGatingTest {
 
 			assertThat(approvedTrains).isEmpty()
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
-			verify(exactly = 0) { trainLifecyclePort.holdTrain(any(), any()) }
+			verify(exactly = 0) { trainLifecyclePort.hold(any(), any()) }
 		}
 	}
 
@@ -151,7 +167,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_dropsApproveTrain() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -163,7 +179,7 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_dropsReservePath() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.ReservePath("T1", "zA", "doA1")))
+			queue.postAll(listOf(HighLevelCommand.ReservePath("T1", "zA", "doA1")), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
@@ -171,15 +187,13 @@ class DispatchDecisionApplierModeGatingTest {
 		}
 
 		@Test
-		@DisplayName("MANUAL drops HoldTrain (no train-lifecycle port call)")
+		@DisplayName("MANUAL drops a hold (no train-lifecycle port call)")
 		fun manual_dropsHoldTrain() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
-			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.HoldTrain("T1", 5.0)))
+			val (_, applier) = makeApplier(modeState = state)
+			applier.holdT1()
 
-			applier.onControlStep()
-
-			verify(exactly = 0) { trainLifecyclePort.holdTrain(any(), any()) }
+			verify(exactly = 0) { trainLifecyclePort.hold(any(), any()) }
 		}
 
 		@Test
@@ -187,51 +201,97 @@ class DispatchDecisionApplierModeGatingTest {
 		fun manual_allowsNoAction() {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 
 			// Must not throw and must not touch any actuator.
 			applier.onControlStep()
 
 			assertThat(approvedTrains).isEmpty()
 			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
-			verify(exactly = 0) { trainLifecyclePort.holdTrain(any(), any()) }
+			verify(exactly = 0) { trainLifecyclePort.hold(any(), any()) }
 		}
 	}
 
-	// ── SEMI_AUTO mode: consult approver ──────────────────────────────────────
+	// ── SEMI_AUTO mode: a non-modal row (Issue #1619; converted from the blocking approver) ──
 
 	@Nested
 	@DisplayName("SEMI_AUTO mode")
 	inner class SemiAutoMode {
-		@Test
-		@DisplayName("SEMI_AUTO with approver returning true applies decisions")
-		fun semiAuto_approverTrue_applies() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = { true })
+		private val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
+		private val rows = SemiAutoRowHolder()
+
+		private fun postTwo(queue: DirectDecisionHandOff) =
 			queue.postAll(
 				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				)
+					HighLevelCommand.ApproveTrain("T1"),
+					HighLevelCommand.ReservePath("T1", "zA", "doA1")
+				),
+				ActionAuthor.LLM
 			)
+
+		@Test
+		@DisplayName("SEMI_AUTO holds each decision as a row and applies nothing until approval")
+		fun semiAuto_holdsRows() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
+			postTwo(queue)
+
+			applier.onControlStep()
+
+			assertThat(rows.views().map { it.state })
+				.containsExactly(SemiAutoRowState.WAITING, SemiAutoRowState.WAITING)
+			assertThat(approvedTrains).isEmpty()
+			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
+		}
+
+		@Test
+		@DisplayName("SEMI_AUTO rows the operator approved commit at the next drain")
+		fun semiAuto_approvedRowsCommit() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
+			postTwo(queue)
+			applier.onControlStep()
+			rows.views().forEach { rows.approve(it.id) }
 
 			applier.onControlStep()
 
 			assertThat(approvedTrains).containsExactly("T1")
 			verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
+			assertThat(rows.views().map { it.state })
+				.containsExactly(SemiAutoRowState.COMMITTED, SemiAutoRowState.COMMITTED)
 		}
 
 		@Test
-		@DisplayName("SEMI_AUTO with approver returning false drops decisions")
-		fun semiAuto_approverFalse_drops() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = { false })
-			queue.postAll(
-				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				)
-			)
+		@DisplayName("SEMI_AUTO rows the operator rejected are never applied and reach the rejection sink")
+		fun semiAuto_rejectedRowsDrop() {
+			val rejections = mutableListOf<OperatorRejection>()
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows, rejections = rejections)
+			postTwo(queue)
+			applier.onControlStep()
+			rows.views().forEach { rows.reject(it.id) }
+
+			applier.onControlStep()
+
+			assertThat(approvedTrains).isEmpty()
+			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
+			assertThat(rejections.map { it.trainId }).containsExactly("T1", "T1")
+		}
+
+		@Test
+		@DisplayName("SEMI_AUTO rows keep the decisions' order and name them in words")
+		fun semiAuto_rowsInOrder() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
+			postTwo(queue)
+
+			applier.onControlStep()
+
+			assertThat(rows.views().map { it.summary })
+				.containsExactly("admit train T1", "route for T1 from zA to doA1")
+		}
+
+		@Test
+		@DisplayName("SEMI_AUTO with no row holder wired drops actuating decisions")
+		fun semiAuto_noHolder_drops() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = null)
+			postTwo(queue)
 
 			applier.onControlStep()
 
@@ -240,59 +300,15 @@ class DispatchDecisionApplierModeGatingTest {
 		}
 
 		@Test
-		@DisplayName("SEMI_AUTO approver receives each decision in order")
-		fun semiAuto_approverSeesEachDecision() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val seen = mutableListOf<DispatchDecision>()
-			val approver: (DispatchDecision) -> Boolean = { d ->
-				seen.add(d)
-				true
-			}
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = approver)
-			val d1 = DispatchDecision.ApproveTrain("T1")
-			val d2 = DispatchDecision.ReservePath("T1", "zA", "doA1")
-			queue.postAll(listOf(d1, d2))
-
-			applier.onControlStep()
-
-			assertThat(seen).containsExactly(d1, d2)
-		}
-
-		@Test
-		@DisplayName("SEMI_AUTO with no approver wired drops actuating decisions")
-		fun semiAuto_noApprover_drops() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = null)
-			queue.postAll(
-				listOf(
-					DispatchDecision.ApproveTrain("T1"),
-					DispatchDecision.ReservePath("T1", "zA", "doA1")
-				)
-			)
+		@DisplayName("SEMI_AUTO holds no row for NoAction (bypass)")
+		fun semiAuto_noAction_holdsNoRow() {
+			val (queue, applier) = makeApplier(modeState = state, semiAutoRows = rows)
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 
 			applier.onControlStep()
 
 			assertThat(approvedTrains).isEmpty()
-			verify(exactly = 0) { networkActuator.requestRoute(any(), any(), any()) }
-		}
-
-		@Test
-		@DisplayName("SEMI_AUTO approver is not consulted for NoAction (bypass)")
-		fun semiAuto_noAction_bypassesApprover() {
-			val state = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) }
-			var calls = 0
-			val approver: (DispatchDecision) -> Boolean = {
-				calls++
-				false
-			}
-			val (queue, applier) = makeApplier(modeState = state, semiAutoApprover = approver)
-			queue.postAll(listOf(DispatchDecision.NoAction))
-
-			applier.onControlStep()
-
-			assertThat(approvedTrains).isEmpty()
-			// NoAction bypasses the approver — it is a no-op regardless of mode.
-			assertThat(calls).isEqualTo(0)
+			assertThat(rows.views()).isEmpty()
 		}
 	}
 
@@ -307,12 +323,12 @@ class DispatchDecisionApplierModeGatingTest {
 			val state = DispatcherModeState()
 			val (queue, applier) = makeApplier(modeState = state)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).containsExactly("T1")
 
 			state.setOverride(DispatcherMode.MANUAL)
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T2")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// T2 must be dropped; approved list still contains only T1.
@@ -325,12 +341,12 @@ class DispatchDecisionApplierModeGatingTest {
 			val state = DispatcherModeState().apply { setOverride(DispatcherMode.MANUAL) }
 			val (queue, applier) = makeApplier(modeState = state)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T1")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).isEmpty()
 
 			state.clearOverride()
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T2")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T2")), ActionAuthor.LLM)
 			applier.onControlStep()
 			assertThat(approvedTrains).containsExactly("T2")
 		}

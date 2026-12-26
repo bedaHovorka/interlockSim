@@ -84,6 +84,40 @@ class WarningPresenterTest {
 
 	@Test
 	@Timeout(value = 5, unit = TimeUnit.SECONDS)
+	@DisplayName("an emergency act (Issue #1484) is listed at WARNING and the Warnings tab does not take focus")
+	fun emergencyActDoesNotTakeFocus() {
+		val act = CollisionWarning.EmergencyAct("Train #3", "zB", "LLM", "emergency cancel of route R4", time = 12.0)
+		SwingUtilities.invokeAndWait {
+			bottomPane.bottomTabs.selectedIndex = BottomPane.TAB_TIMELINE
+			presenter.show(act, autoPause = true, sound = false)
+
+			assertThat(act.severity).isEqualTo(CollisionWarning.Severity.WARNING)
+			assertThat(warningPanel.listModel.size).isEqualTo(1)
+			assertThat(statusBar.isWarningIndicatorVisible()).isFalse()
+			assertThat(bottomPane.bottomTabs.selectedIndex).isEqualTo(BottomPane.TAB_TIMELINE)
+		}
+	}
+
+	@Test
+	@Timeout(value = 5, unit = TimeUnit.SECONDS)
+	@DisplayName("a run notice (Issue #1622) is listed at WARNING: no indicator, no focus, no resume")
+	fun runNoticeIsListedOnly() {
+		val notice =
+			CollisionWarning.RunNotice("Train #1", "EXPIRY", "EXPIRY_WHOLE_HOLDING", "Expiry (whole holding)", 61.0)
+		SwingUtilities.invokeAndWait {
+			bottomPane.bottomTabs.selectedIndex = BottomPane.TAB_TIMELINE
+			presenter.show(notice, autoPause = false, sound = false)
+
+			assertThat(notice.severity).isEqualTo(CollisionWarning.Severity.WARNING)
+			assertThat(warningPanel.listModel.size).isEqualTo(1)
+			assertThat(statusBar.isWarningIndicatorVisible()).isFalse()
+			assertThat(bottomPane.bottomTabs.selectedIndex).isEqualTo(BottomPane.TAB_TIMELINE)
+			assertThat(resumes.get(), name = "a notice never resumes the run").isEqualTo(0)
+		}
+	}
+
+	@Test
+	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a critical warning lights the indicator and reveals the Warnings tab")
 	fun criticalWarningLightsAndReveals() {
 		SwingUtilities.invokeAndWait {

@@ -9,6 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricGroup
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
@@ -178,9 +181,9 @@ internal data class DashboardText(
  * A [Timer] ticks on the EDT; each tick starts a [SwingWorker] that does the reads off the EDT and
  * hands the result to `done()` on the EDT (the pattern of `PathPreviewPanel`). At most one poll runs
  * at a time. [stop] makes one last poll that also reads the run record, set at `RunEnded`, and then
- * ends the polling. A manual stop reports STOPPED before the simulation thread delivers `RunEnded`,
- * so a final poll without a record reads it again from a one-shot [Timer], up to [RECORD_RETRIES]
- * times [RECORD_RETRY_MS] apart, before it gives up (Issue #1326).
+ * ends the polling. Since Issue #1586 STOPPED comes after the simulation thread ended, so `RunEnded` has come
+ * for a run that returned; a final poll without a record (an abandoned run) reads it again from a one-shot
+ * [Timer], up to [RECORD_RETRIES] times [RECORD_RETRY_MS] apart, before it gives up (Issue #1326).
  *
  * All public methods must be called from the EDT.
  *
@@ -200,6 +203,12 @@ class MetricsDashboardPanel : JPanel() {
 			OPEN_CONTENTIONS_NAME,
 			STALL_NAME,
 			END_CAUSE_NAME,
+			RUN_NAME,
+			FAILURE_NAME,
+			P95_DN_NAME,
+			P95_DO_NAME,
+			STALE_REFUSALS_NAME,
+			COMMIT_REFUSALS_NAME,
 			TIME_NAME
 		).associateWith { name -> JLabel().apply { this.name = name } }
 
@@ -247,6 +256,7 @@ class MetricsDashboardPanel : JPanel() {
 				}
 		add(scroll, BorderLayout.CENTER)
 		show(DashboardText.EMPTY)
+		showHealth(RunHealthText.RUNNING)
 	}
 
 	/**
@@ -261,6 +271,7 @@ class MetricsDashboardPanel : JPanel() {
 		trainWaitEnabled: Boolean = true
 	) {
 		detach()
+		showHealth(RunHealthText.RUNNING)
 		val started = Run(metrics, trainWaitEnabled)
 		run = started
 		timer.start()
@@ -297,6 +308,40 @@ class MetricsDashboardPanel : JPanel() {
 		run?.retryTimer?.stop()
 		run = null
 		show(DashboardText.EMPTY)
+		showHealth(RunHealthText.RUNNING)
+	}
+
+	/**
+	 * Show the run-health lines of an ended run (Issue #1622): [snapshot] is the run's frozen dispatcher snapshot
+	 * (`null` for a run with no dispatcher), [cause] the one end cause the run end recorded, [observed] the counted acts
+	 * the Warnings tab saw (a lower bound of the figures, see [RunHealthText.of]). Called at STOPPED, and again when a
+	 * manual stop's deferred write delivers the snapshot; nothing here reads the simulation.
+	 *
+	 * @since Issue #1622 (Goal 9B SP10.7)
+	 */
+	fun showRunEnd(
+		cause: RunEndCause?,
+		snapshot: DispatcherRunSnapshot?,
+		observed: Map<CountedAutomatic, Long> = emptyMap()
+	) {
+		showHealth(RunHealthText.of(snapshot, cause, observed))
+	}
+
+	/** Clear the run-health lines for a run about to start: dashes, no failure line. @since Issue #1622 */
+	fun clearRunEnd() {
+		showHealth(RunHealthText.RUNNING)
+	}
+
+	private fun showHealth(text: RunHealthText) {
+		labels.getValue(RUN_NAME).apply {
+			this.text = text.run
+			toolTipText = text.runDetail
+		}
+		labels.getValue(FAILURE_NAME).text = text.failure
+		labels.getValue(P95_DN_NAME).text = text.p95Dn
+		labels.getValue(P95_DO_NAME).text = text.p95Do
+		labels.getValue(STALE_REFUSALS_NAME).text = text.staleRefusals
+		labels.getValue(COMMIT_REFUSALS_NAME).text = text.commitRefusals
 	}
 
 	/** Whether the polling timer is running. @since Issue #675 (Goal 6 SP3) */
@@ -422,6 +467,24 @@ class MetricsDashboardPanel : JPanel() {
 		const val OPEN_CONTENTIONS_NAME = "dashboardOpenContentions"
 		const val STALL_NAME = "dashboardStall"
 		const val END_CAUSE_NAME = "dashboardEndCause"
+
+		/** The run line, "Run clean" or "Run not clean: ..." (Issue #1622). */
+		const val RUN_NAME = "dashboardRun"
+
+		/** The failure line of the run's end cause, empty when there is none (Issue #1622). */
+		const val FAILURE_NAME = "dashboardFailure"
+
+		/** p95 D−N (Issue #1622). */
+		const val P95_DN_NAME = "dashboardP95Dn"
+
+		/** p95 D−O (Issue #1622). */
+		const val P95_DO_NAME = "dashboardP95Do"
+
+		/** The stale refusal count (Issue #1622). */
+		const val STALE_REFUSALS_NAME = "dashboardStaleRefusals"
+
+		/** The commit refusal count (Issue #1622). */
+		const val COMMIT_REFUSALS_NAME = "dashboardCommitRefusals"
 		const val TIME_NAME = "dashboardTime"
 	}
 }

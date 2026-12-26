@@ -14,6 +14,7 @@ import assertk.assertThat
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.gui.Frame
+import cz.vutbr.fit.interlockSim.gui.stopSimulationAndAwaitStopped
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
@@ -52,7 +53,7 @@ fun <T> Frame.withStartedSimulation(
 		assertThat(started.await(startTimeoutSeconds, TimeUnit.SECONDS)).isTrue()
 		return body()
 	} finally {
-		SwingUtilities.invokeAndWait { stopSimulation() }
+		stopSimulationAndAwaitStopped()
 		context.close()
 	}
 }

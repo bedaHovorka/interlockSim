@@ -110,6 +110,12 @@ data class FatalExceptionScanResult(
  * scanning is therefore not a compromise chosen for convenience — every option that stays out of
  * `core/` has to observe the run from the outside, and the log is the only outside artifact this
  * driver already keeps per run.
+ *
+ * Since Issue #1625 the run also counts its FATALs from inside (`RunFatalCapture` of `:desktop-ui`, a run-scoped
+ * Logback appender over the same [FATAL_MARKER_PATTERN], persisted as
+ * `DispatcherRunSnapshot.capturedFatalSimExceptionCount`). This scan stays as the sweep's cross-check: Logback writes
+ * a logged throwable as `<class name>: <message>`, without the marker, so the scan finds a FATAL only where its text
+ * reached the message or standard error, and the sweep report lists every run whose two counts differ.
  */
 object FatalExceptionScanner {
 	/**
@@ -131,7 +137,7 @@ object FatalExceptionScanner {
 	 * text alone; see [FatalExceptionScanner]'s KDoc and
 	 * [DispatcherRunSnapshot.loggedFatalSimExceptionCount] for how that is documented.
 	 */
-	internal val FATAL_MARKER_PATTERN: Regex = Regex("""\[FATAL]:.*\bat time\b""")
+	val FATAL_MARKER_PATTERN: Regex = Regex("""\[FATAL]:.*\bat time\b""")
 
 	/**
 	 * Scans [logFile] line by line for [FATAL_MARKER_PATTERN].

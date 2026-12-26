@@ -17,6 +17,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.observation.DispatcherObservation
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainPhase
 import cz.vutbr.fit.interlockSim.dispatcher.observation.TrainView
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.CandidateTarget
 import cz.vutbr.fit.interlockSim.sim.SeparatorKind
@@ -27,8 +28,9 @@ import org.junit.jupiter.api.Test
 /**
  * Verifies the [RouteScope] discriminant on [DispatchAction.RequestRoute] (Issue #848 / #829).
  *
- * [RuleBasedEmissionStrategy] maps the rule dispatcher's per-block-boundary `ReservePath`
- * decision to a `RequestRoute` carrying [RouteScope.Section] — an intermediate hop, not the
+ * `RuleBasedEmissionStrategy` (removed by Issue #1620) mapped the rule dispatcher's per-block-boundary
+ * `ReservePath` decision to a `RequestRoute` carrying [RouteScope.Section], and the `request_route` tool gives a
+ * Signal target the same scope — an intermediate hop, not the
  * train's final destination. [ActionValidator] must **skip** the destination-match check
  * ([RejectionCode.TARGET_NOT_TRAIN_DESTINATION]) for section-scoped requests; only
  * [RouteScope.EndToEnd] requests are checked against the train's declared destination.
@@ -44,7 +46,8 @@ class ActionValidatorRouteScopeTest {
 	private val validator =
 		ActionValidator(
 			validEndpointNames = setOf("A", "B", "C"),
-			blockIds = setOf("kA", "kB")
+			blockIds = setOf("kA", "kB"),
+			routeTable = RouteTable.EMPTY
 		)
 
 	/** Train T1 is RUNNING and declared for destination B (in the trains list). */
@@ -140,7 +143,8 @@ class ActionValidatorRouteScopeTest {
 			ActionValidator(
 				validEndpointNames = setOf("A", "B", "C"),
 				blockIds = setOf("kA", "kB"),
-				inOutNames = setOf("B")
+				inOutNames = setOf("B"),
+				routeTable = RouteTable.EMPTY
 			)
 
 		/** T1's input facing A lists only B one section ahead. */
@@ -202,6 +206,59 @@ class ActionValidatorRouteScopeTest {
 			val action = DispatchAction.RequestRoute("T1", "A", "C", RouteScope.EndToEnd)
 
 			assertThat(validatorWithInOuts.validate(action, observation)).isEqualTo(ValidationVerdict.Valid)
+		}
+
+		/**
+		 * Issue #1590 (Copilot review round): the dwell gate runs before this rule's scope and target filters,
+		 * so the requests those filters skip — an EndToEnd InOut target above all — can no longer hide a
+		 * dwelling train's route from the planned dwell ([cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
+		 * .dwellingRefusal]).
+		 */
+		private fun observationOfDwellingTrain(): DispatcherObservation =
+			observationWithInputAheadOfA().let { obs ->
+				obs.copy(
+					innerBlockInputs =
+						obs.innerBlockInputs.map {
+							it.copy(ownerAwaitsPlannedDeparture = true, ownerReadySecond = 120.0)
+						}
+				)
+			}
+
+		@Test
+		@DisplayName("an end-to-end exit request from a dwelling train is TRAIN_DWELLING, not skipped")
+		fun endToEndExitRequestOfADwellingTrainIsRefused() {
+			val action = DispatchAction.RequestRoute("T1", "A", "B", RouteScope.EndToEnd)
+
+			val verdict = validatorWithInOuts.validate(action, observationOfDwellingTrain())
+
+			assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+			assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_DWELLING)
+		}
+
+		/**
+		 * The dwell gate is not part of the next-section rule that [inertWithoutInOutNames] shows inert: it needs
+		 * no InOut names, because it compares no target with a Signal, so it holds when the validator has none.
+		 */
+		@Test
+		@DisplayName("a dwelling train is refused TRAIN_DWELLING even without InOut names")
+		fun dwellingTrainIsRefusedWithoutInOutNames() {
+			val action = DispatchAction.RequestRoute("T1", "A", "C", RouteScope.Section)
+
+			val verdict = validator.validate(action, observationOfDwellingTrain())
+
+			assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+			assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_DWELLING)
+		}
+
+		@Test
+		@DisplayName("a section-scoped InOut target from a dwelling train is TRAIN_DWELLING, not skipped")
+		fun sectionInOutTargetOfADwellingTrainIsRefused() {
+			val action = DispatchAction.RequestRoute("T1", "A", "B", RouteScope.Section)
+
+			val verdict = validatorWithInOuts.validate(action, observationOfDwellingTrain())
+
+			assertThat(verdict).isInstanceOf(ValidationVerdict.Rejected::class)
+			assertThat((verdict as ValidationVerdict.Rejected).code).isEqualTo(RejectionCode.TRAIN_DWELLING)
 		}
 	}
 

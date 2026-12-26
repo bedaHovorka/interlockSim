@@ -11,7 +11,6 @@ package cz.vutbr.fit.interlockSim.dispatcher
 
 import assertk.assertThat
 import assertk.assertions.contains
-import assertk.assertions.doesNotContain
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
@@ -23,16 +22,20 @@ import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import ch.qos.logback.classic.Level
 import ch.qos.logback.core.read.ListAppender
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
-import cz.vutbr.fit.interlockSim.dispatcher.agents.AttributedAction
-import cz.vutbr.fit.interlockSim.dispatcher.agents.DispatcherPreferenceStore
-import cz.vutbr.fit.interlockSim.dispatcher.agents.TickRecord
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcomeSink
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultDispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TimeoutNoOpCause
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
@@ -45,6 +48,7 @@ import org.slf4j.Logger.ROOT_LOGGER_NAME
 import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 import ch.qos.logback.classic.Logger as LogbackLogger
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord as CycleRecord
 
 /**
  * Acceptance-criteria tests for SP2c.20 — action-level attribution, rejection codes, C7
@@ -53,11 +57,7 @@ import ch.qos.logback.classic.Logger as LogbackLogger
  * ## Acceptance criteria covered
  *
  * - `c7Clean = false` when [ActionAuthor.RULE_FALLBACK] or [ActionAuthor.SAFETY_NET] action
- *   is observed.
- * - `C7_VIOLATION` WARN fires **exactly once** per run (fire-once per log-capture test).
- * - `!! C7_VIOLATION !!` prefix appears in [DispatcherPreferenceStore.logFinalSummary] when
- *   `!c7Clean`.
- * - No prefix when `c7Clean = true`.
+ *   is observed; the final summary line says so.
  * - [ActionOutcomeSink.onActionOutcome] path produces no log output (sim-thread contract).
  * - [ActionPhase.APPLIED_THEN_FAILED] / [ApplyFailureCode.ALL_PATHS_BLOCKED] is distinct
  *   from [ActionPhase.REJECTED_BY_VALIDATOR] — [ALL_PATHS_BLOCKED] must not count toward the
@@ -68,6 +68,12 @@ import ch.qos.logback.classic.Logger as LogbackLogger
  *   old `CAP_EXCEEDED` name.
  * - [ActionAuthor.TIMEOUT_NOOP] dispatching action count is always zero (P3-style check).
  *
+ * Issue #1617 moved the C7 cases from the removed `DispatcherPreferenceStore` to the run record that holds
+ * `c7Clean` now ([DefaultDispatcherRunRecorder], `DispatcherRunSnapshot.c7Clean`, Issue #1476). Dropped with
+ * the store: its one-time `C7_VIOLATION` WARN and the `!! C7_VIOLATION !!` prefix of its summary line. No
+ * production run ever logged them (the store had no production user); a violation shows as `c7Clean=false`
+ * in the recorder's final summary and in the run JSON, and `CleanRunRule` judges every author.
+ *
  * @since Issue #843 (SP2c.20 — Goal 10 action attribution + C7 violation gate)
  */
 @DisplayName("SP2c.20 — action attribution, rejection codes, C7 violation gate (#843)")
@@ -75,210 +81,78 @@ import ch.qos.logback.classic.Logger as LogbackLogger
 class Sp2c20ActionAttributionTest {
 	// ── Test utilities ──────────────────────────────────────────────────────
 
-	private fun attributed(
-		author: ActionAuthor,
-		action: DispatchAction = DispatchAction.NoOp,
-		tick: Long = 1L,
-		reason: String = ""
-	) = AttributedAction(
-		commandId = CommandId(0L),
-		tick = tick,
-		action = action,
-		author = author,
-		reason = reason
-	)
+	private fun recorder() =
+		DefaultDispatcherRunRecorder(
+			runId = "sp2c20-test",
+			arm = DispatcherArm.LLM_TOOL_CALLING,
+			params =
+				RunParameters(
+					tickPeriodMs = 0L,
+					historyN = 0,
+					temperature = 0.0,
+					maxActionsPerTick = 3,
+					model = "",
+					seed = null
+				)
+		)
 
-	private fun record(
-		tick: Long = 1L,
-		simTime: Double = 10.0,
-		actions: List<AttributedAction> = emptyList()
-	) = TickRecord(
-		tick = tick,
-		simTime = simTime,
-		stateDigest = "digest",
-		actions = actions,
-		verdicts = actions.map { ValidationVerdict.Valid },
-		outcomes = emptyList()
-	)
+	private fun applied(author: ActionAuthor) =
+		ActionOutcome(
+			phase = ActionPhase.APPLIED,
+			rejection = null,
+			applyFailure = null,
+			authored = AuthoredAction(author = author, reason = "", decisionKind = "ApproveTrain", tickIndex = 0L)
+		)
 
-	// ── C7 gate: c7Clean latched flag ────────────────────────────────────────
+	private fun recorderOf(vararg authors: ActionAuthor): DefaultDispatcherRunRecorder =
+		recorder().also { recorder -> authors.forEach { recorder.onActionOutcome(applied(it)) } }
+
+	// ── C7 gate: c7Clean flag of the run record ──────────────────────────────
 
 	@Nested
-	@DisplayName("c7Clean latched flag (SP2c.20)")
+	@DisplayName("c7Clean flag of the run record (SP2c.20)")
 	inner class C7Clean {
 		@Test
 		@DisplayName("c7Clean is true when no actions have been observed")
-		fun freshStoreIsC7Clean() {
-			val store = DispatcherPreferenceStore()
-			assertThat(store.c7Clean).isTrue()
+		fun freshRecordIsC7Clean() {
+			assertThat(recorder().snapshot().c7Clean).isTrue()
 		}
 
 		@Test
 		@DisplayName("c7Clean is true with LLM-only actions")
 		fun llmOnlyActionsAreC7Clean() {
-			val store = DispatcherPreferenceStore()
-			store.observe(
-				record(
-					actions =
-						listOf(
-							attributed(ActionAuthor.LLM, DispatchAction.ApproveTrain("T-1")),
-							attributed(ActionAuthor.LLM, DispatchAction.NoOp)
-						)
-				)
-			)
-			assertThat(store.c7Clean).isTrue()
+			assertThat(recorderOf(ActionAuthor.LLM, ActionAuthor.LLM).snapshot().c7Clean).isTrue()
 		}
 
 		@Test
 		@DisplayName("c7Clean is true with RULE_BASED actions (intentional rule-based run, not a violation)")
 		fun ruleBasedActionsAreC7Clean() {
-			val store = DispatcherPreferenceStore()
-			store.observe(
-				record(actions = listOf(attributed(ActionAuthor.RULE_BASED, DispatchAction.ApproveTrain("T-1"))))
-			)
-			assertThat(store.c7Clean).isTrue()
+			assertThat(recorderOf(ActionAuthor.RULE_BASED).snapshot().c7Clean).isTrue()
 		}
 
 		@Test
-		@DisplayName("c7Clean is true with TIMEOUT_NOOP actions (safe no-op, not a violation)")
+		@DisplayName("c7Clean is true with TIMEOUT_NOOP cycles (safe no-op, not a violation)")
 		fun timeoutNoopIsC7Clean() {
-			val store = DispatcherPreferenceStore()
-			store.observe(record(actions = listOf(attributed(ActionAuthor.TIMEOUT_NOOP, DispatchAction.NoOp))))
-			assertThat(store.c7Clean).isTrue()
-		}
-
-		@Test
-		@DisplayName("c7Clean becomes false when a RULE_FALLBACK action is observed")
-		fun ruleFallbackSetsC7CleanFalse() {
-			val store = DispatcherPreferenceStore()
-			store.observe(
-				record(actions = listOf(attributed(ActionAuthor.RULE_FALLBACK, DispatchAction.ApproveTrain("T-1"))))
+			val recorder = recorder()
+			recorder.onTick(
+				CycleRecord(TickOutcome.TIMEOUT_NOOP, simTime = 1.0, timeoutNoOpCause = TimeoutNoOpCause.DEADLINE_MISS)
 			)
-			assertThat(store.c7Clean).isFalse()
+			assertThat(recorder.snapshot().c7Clean).isTrue()
 		}
 
 		@Test
-		@DisplayName("c7Clean becomes false when a SAFETY_NET action is observed")
-		fun safetyNetSetsC7CleanFalse() {
-			val store = DispatcherPreferenceStore()
-			store.observe(
-				record(actions = listOf(attributed(ActionAuthor.SAFETY_NET, DispatchAction.ApproveTrain("T-1"))))
-			)
-			assertThat(store.c7Clean).isFalse()
-		}
-
-		@Test
-		@DisplayName("c7Clean is false even if only one of many ticks has a RULE_FALLBACK action")
-		fun singleRuleFallbackTickSetsC7CleanFalseForRun() {
-			val store = DispatcherPreferenceStore()
-			store.observe(record(tick = 1L, actions = listOf(attributed(ActionAuthor.LLM))))
-			store.observe(record(tick = 2L, actions = listOf(attributed(ActionAuthor.RULE_FALLBACK))))
-			store.observe(record(tick = 3L, actions = listOf(attributed(ActionAuthor.LLM))))
-			assertThat(store.c7Clean).isFalse()
+		@DisplayName("c7Clean is false even if only one of many actions is a RULE_FALLBACK action")
+		fun singleRuleFallbackActionSetsC7CleanFalseForRun() {
+			val recorder = recorderOf(ActionAuthor.LLM, ActionAuthor.RULE_FALLBACK, ActionAuthor.LLM)
+			assertThat(recorder.finish(RunEndCause.NATURAL_COMPLETION).c7Clean).isFalse()
 		}
 	}
 
-	// ── C7 gate: one-time WARN ───────────────────────────────────────────────
+	// ── C7 gate: the final summary line ──────────────────────────────────────
 
 	@Nested
-	@DisplayName("C7_VIOLATION one-time WARN (SP2c.20)")
-	inner class C7ViolationWarn {
-		private lateinit var rootLogger: LogbackLogger
-		private lateinit var dispatcherLogger: LogbackLogger
-		private lateinit var appender: ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>
-		private var originalRootLevel: Level = Level.WARN
-		private var originalDispatcherLevel: Level = Level.WARN
-
-		@BeforeEach
-		fun attachAppender() {
-			rootLogger = LoggerFactory.getLogger(ROOT_LOGGER_NAME) as LogbackLogger
-			dispatcherLogger =
-				LoggerFactory.getLogger("cz.vutbr.fit.interlockSim.dispatcher") as LogbackLogger
-			originalRootLevel = rootLogger.level
-			originalDispatcherLevel = dispatcherLogger.level
-			rootLogger.level = Level.DEBUG
-			dispatcherLogger.level = Level.DEBUG
-			appender = ListAppender()
-			rootLogger.addAppender(appender)
-			appender.start()
-		}
-
-		@AfterEach
-		fun detachAppender() {
-			rootLogger.detachAppender(appender)
-			rootLogger.level = originalRootLevel
-			dispatcherLogger.level = originalDispatcherLevel
-		}
-
-		private fun c7ViolationWarns(): List<ch.qos.logback.classic.spi.ILoggingEvent> =
-			appender.list.filter {
-				it.level == Level.WARN && it.formattedMessage.contains("C7_VIOLATION")
-			}
-
-		@Test
-		@DisplayName("C7_VIOLATION WARN fires once when first RULE_FALLBACK action is observed")
-		fun c7ViolationWarnFiresOnceForRuleFallback() {
-			val store = DispatcherPreferenceStore()
-
-			store.observe(record(tick = 1L, actions = listOf(attributed(ActionAuthor.RULE_FALLBACK))))
-
-			val warns = c7ViolationWarns()
-			assertThat(warns).hasSize(1)
-			assertThat(warns.first().formattedMessage).contains("C7_VIOLATION")
-		}
-
-		@Test
-		@DisplayName("C7_VIOLATION WARN fires once when first SAFETY_NET action is observed")
-		fun c7ViolationWarnFiresOnceForSafetyNet() {
-			val store = DispatcherPreferenceStore()
-
-			store.observe(record(tick = 1L, actions = listOf(attributed(ActionAuthor.SAFETY_NET))))
-
-			val warns = c7ViolationWarns()
-			assertThat(warns).hasSize(1)
-		}
-
-		@Test
-		@DisplayName("C7_VIOLATION WARN fires exactly once even across multiple violating ticks")
-		fun c7ViolationWarnFiresExactlyOnceAcrossMultipleViolations() {
-			val store = DispatcherPreferenceStore()
-
-			// Three consecutive ticks each with a RULE_FALLBACK action — WARN must fire only on tick 1
-			store.observe(record(tick = 1L, actions = listOf(attributed(ActionAuthor.RULE_FALLBACK))))
-			store.observe(record(tick = 2L, actions = listOf(attributed(ActionAuthor.RULE_FALLBACK))))
-			store.observe(record(tick = 3L, actions = listOf(attributed(ActionAuthor.SAFETY_NET))))
-
-			// Exactly one WARN, not three
-			val warns = c7ViolationWarns()
-			assertThat(warns).hasSize(1)
-		}
-
-		@Test
-		@DisplayName("No C7_VIOLATION WARN fires when all actions are LLM-authored")
-		fun noC7WarnForLlmOnlyRun() {
-			val store = DispatcherPreferenceStore()
-
-			store.observe(
-				record(
-					actions =
-						listOf(
-							attributed(ActionAuthor.LLM),
-							attributed(ActionAuthor.TIMEOUT_NOOP, DispatchAction.NoOp)
-						)
-				)
-			)
-			store.observe(record(tick = 2L, actions = listOf(attributed(ActionAuthor.LLM))))
-
-			val warns = c7ViolationWarns()
-			assertThat(warns).hasSize(0)
-		}
-	}
-
-	// ── C7 gate: summary prefix ──────────────────────────────────────────────
-
-	@Nested
-	@DisplayName("logFinalSummary C7_VIOLATION prefix (SP2c.20)")
-	inner class SummaryPrefix {
+	@DisplayName("final summary carries c7Clean (SP2c.20)")
+	inner class SummaryC7Field {
 		private lateinit var rootLogger: LogbackLogger
 		private lateinit var dispatcherLogger: LogbackLogger
 		private lateinit var appender: ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>
@@ -306,51 +180,33 @@ class Sp2c20ActionAttributionTest {
 			dispatcherLogger.level = originalDispatcherLevel
 		}
 
-		private fun finalSummaryMessages(): List<String> =
+		private fun finalSummary(): String =
 			appender.list
 				.map { it.formattedMessage }
-				.filter { it.contains("[DispatcherPreferenceStore] final summary —") }
+				.single { it.contains("[DispatcherRunRecorder] final summary") }
 
 		@Test
-		@DisplayName("summary has no prefix when c7Clean is true (LLM-only run)")
-		fun noC7PrefixWhenC7Clean() {
-			val store = DispatcherPreferenceStore()
-			store.observe(record(actions = listOf(attributed(ActionAuthor.LLM))))
+		@DisplayName("summary says c7Clean=true for an LLM-only run")
+		fun summaryIsCleanForLlmOnlyRun() {
+			recorderOf(ActionAuthor.LLM).logFinalSummary()
 
-			store.logFinalSummary()
-
-			val line = finalSummaryMessages().first()
-			assertThat(line).doesNotContain("!! C7_VIOLATION !!")
-			assertThat(line).contains("[DispatcherPreferenceStore] final summary —")
+			assertThat(finalSummary()).contains("c7Clean=true")
 		}
 
 		@Test
-		@DisplayName("summary is prefixed '!! C7_VIOLATION !!' when c7Clean is false (RULE_FALLBACK)")
-		fun c7ViolationPrefixWhenRuleFallback() {
-			val store = DispatcherPreferenceStore()
-			store.observe(
-				record(actions = listOf(attributed(ActionAuthor.RULE_FALLBACK, DispatchAction.ApproveTrain("T-1"))))
-			)
+		@DisplayName("summary says c7Clean=false when a RULE_FALLBACK action was counted")
+		fun summaryIsNotCleanWhenRuleFallback() {
+			recorderOf(ActionAuthor.RULE_FALLBACK).logFinalSummary()
 
-			store.logFinalSummary()
-
-			val line = finalSummaryMessages().first()
-			assertThat(line).contains("!! C7_VIOLATION !!")
-			assertThat(line).contains("[DispatcherPreferenceStore] final summary —")
+			assertThat(finalSummary()).contains("c7Clean=false")
 		}
 
 		@Test
-		@DisplayName("summary is prefixed '!! C7_VIOLATION !!' when c7Clean is false (SAFETY_NET)")
-		fun c7ViolationPrefixWhenSafetyNet() {
-			val store = DispatcherPreferenceStore()
-			store.observe(
-				record(actions = listOf(attributed(ActionAuthor.SAFETY_NET, DispatchAction.ApproveTrain("T-1"))))
-			)
+		@DisplayName("summary says c7Clean=false when a SAFETY_NET action was counted")
+		fun summaryIsNotCleanWhenSafetyNet() {
+			recorderOf(ActionAuthor.SAFETY_NET).logFinalSummary()
 
-			store.logFinalSummary()
-
-			val line = finalSummaryMessages().first()
-			assertThat(line).contains("!! C7_VIOLATION !!")
+			assertThat(finalSummary()).contains("c7Clean=false")
 		}
 	}
 
@@ -393,20 +249,21 @@ class Sp2c20ActionAttributionTest {
 					// Deliberately no logging here — this is the correct contract
 				}
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = {},
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
 			// Clear any log events from setup
 			appender.list.clear()
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			// The sink was called exactly once (one ApproveTrain decision)
@@ -425,17 +282,18 @@ class Sp2c20ActionAttributionTest {
 			val outcomes = mutableListOf<ActionOutcome>()
 			val sink = ActionOutcomeSink { outcome -> outcomes.add(outcome) }
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = {},
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.NoAction))
+			queue.postAll(listOf(HighLevelCommand.NoOp()), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(0)
@@ -445,16 +303,17 @@ class Sp2c20ActionAttributionTest {
 		@DisplayName("ActionOutcomeSink is not called when null (backward-compat: no-op when not wired)")
 		fun nullSinkIsNoOp() {
 			// No assertion needed — just verify no NPE is thrown when sink is null (default)
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = mockk(relaxed = true),
-					onApproveTrain = {}
+					onApproveTrain = {},
 					// actionOutcomeSink = null (default)
+					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep() // must not throw
 		}
 
@@ -470,17 +329,18 @@ class Sp2c20ActionAttributionTest {
 			// The queue is NOT wired with correlationMap, so postAll below never registers this
 			// decision — simulating a decision that reaches the applier without a correlation
 			// entry (e.g. posted without going through the registration path).
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = mockk(relaxed = true),
 					onApproveTrain = {},
 					correlationMap = correlationMap,
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.ApproveTrain("T-1")))
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T-1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(1)
@@ -504,16 +364,17 @@ class Sp2c20ActionAttributionTest {
 			val networkActuator = mockk<NetworkActuatorPort>(relaxed = true)
 			every { networkActuator.requestRoute(any(), any(), any()) } throws
 				IllegalArgumentException("bad request argument")
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val applier =
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
 					onApproveTrain = {},
-					actionOutcomeSink = sink
+					actionOutcomeSink = sink,
+					routeTable = RouteTable.EMPTY
 				)
 
-			queue.postAll(listOf(DispatchDecision.RequestRoute("T1", "zA", "doA1")))
+			queue.postAll(listOf(HighLevelCommand.RequestRoute("T1", "zA", "doA1")), ActionAuthor.LLM)
 			applier.onControlStep()
 
 			assertThat(outcomes).hasSize(1)
@@ -601,7 +462,8 @@ class Sp2c20ActionAttributionTest {
 		 * `ORIGIN_NOT_CONTIGUOUS` is the one deliberate addition since SP2c.20 (Issue #893,
 		 * task A-R1): a route origin that is not contiguous with the train's own footprint is
 		 * an LLM-output error and must be counted apart from `ALL_PATHS_BLOCKED` contention.
-		 * The guard itself stands — every further entry still has to be argued for here.
+		 * The guard itself stands — every further entry still has to be argued for here. Issue #1464 deleted
+		 * `CONDITION_FAILED` (#1463 Q2); typed decoders skip that name in older run JSONs.
 		 */
 		@Test
 		@DisplayName("ApplyFailureCode has exactly the expected entries — no stray additions")
@@ -615,8 +477,6 @@ class Sp2c20ActionAttributionTest {
 					"APPROVE_REJECTED",
 					"CAP_EXCEEDED_APPLY",
 					"ORIGIN_NOT_CONTIGUOUS",
-					// Issue #834 review finding #2: four-condition interlocking refusal code.
-					"CONDITION_FAILED",
 					"DROPPED_INVALID",
 					// Issue #903: permanent geometric impossibility (rear-facing START or
 					// unconfigurable switch), excluded from ALL_PATHS_BLOCKED's contention bucket.
@@ -625,7 +485,7 @@ class Sp2c20ActionAttributionTest {
 					// not contention, so excluded from ALL_PATHS_BLOCKED.
 					"DIVERGES_FROM_HELD_ROUTE",
 					// Issue #973: a refusal that never reached pathfinding (unknown endpoint), split
-					// out of NO_ROUTE_EXISTS so that code means only "no topological path".
+					// out of NO_ROUTE_EXISTS so that code means only "no switch-legal route".
 					"UNRESOLVED_ENDPOINT"
 				)
 			)
@@ -680,39 +540,26 @@ class Sp2c20ActionAttributionTest {
 	@DisplayName("TIMEOUT_NOOP dispatching actions count (P3-style check)")
 	inner class TimeoutNoopDispatchingCount {
 		@Test
-		@DisplayName("TIMEOUT_NOOP always has zero dispatching (non-no_op) actions")
-		fun timeoutNoopHasZeroDispatchingActions() {
-			val store = DispatcherPreferenceStore()
-			// Simulate a run where TIMEOUT_NOOP fires several times (always with NoOp)
-			repeat(5) { i ->
-				store.observe(
-					record(
-						tick = i.toLong(),
-						actions = listOf(attributed(ActionAuthor.TIMEOUT_NOOP, DispatchAction.NoOp))
-					)
-				)
-			}
-			assertThat(store.getDispatchingActionCount(ActionAuthor.TIMEOUT_NOOP)).isZero()
-		}
-
-		@Test
 		@DisplayName(
-			"P3 (SP2c.20 follow-up): an all-fallback run dispatches zero actions for every author, " +
+			"P3 (SP2c.20 follow-up): an all-timeout run counts zero actions for every author, " +
 				"not just TIMEOUT_NOOP — the admission safety net is deleted (SP2c.8), so there is no " +
 				"author left that could originate a dispatching action outside LLM/RULE_BASED intent"
 		)
-		fun allFallbackRunHasZeroDispatchingActionsForEveryAuthor() {
-			val store = DispatcherPreferenceStore()
+		fun allTimeoutRunHasZeroActionsForEveryAuthor() {
+			val recorder = recorder()
 			repeat(5) { i ->
-				store.observe(
-					record(
-						tick = i.toLong(),
-						actions = listOf(attributed(ActionAuthor.TIMEOUT_NOOP, DispatchAction.NoOp))
+				recorder.onTick(
+					CycleRecord(
+						TickOutcome.TIMEOUT_NOOP,
+						simTime = i.toDouble(),
+						timeoutNoOpCause = TimeoutNoOpCause.DEADLINE_MISS
 					)
 				)
 			}
+
+			val counts = recorder.snapshot().actionsByAuthor
 			ActionAuthor.entries.forEach { author ->
-				assertThat(store.getDispatchingActionCount(author)).isZero()
+				assertThat(counts[author.name], name = author.name).isEqualTo(0L)
 			}
 		}
 	}
@@ -727,8 +574,8 @@ class Sp2c20ActionAttributionTest {
 		fun unattributedIsZeroWhenAllRegistered() {
 			val map = CommandCorrelationMap()
 			map.newCycle()
-			val decisions = listOf(DispatchDecision.ApproveTrain("T-1"))
-			map.register(decisions)
+			val decisions = listOf(HighLevelCommand.ApproveTrain("T-1"))
+			map.register(decisions, ActionAuthor.LLM)
 			map.correlate(decisions[0]) // evict
 			assertThat(map.unattributedApplies).isZero()
 		}
@@ -738,7 +585,7 @@ class Sp2c20ActionAttributionTest {
 		fun unattributedIncrementsOnMissingEntry() {
 			val map = CommandCorrelationMap()
 			// Correlate a decision that was never registered
-			val decision = DispatchDecision.ApproveTrain("T-orphan")
+			val decision = HighLevelCommand.ApproveTrain("T-orphan")
 			map.correlate(decision)
 			assertThat(map.unattributedApplies).isGreaterThanOrEqualTo(1L)
 		}
@@ -748,7 +595,7 @@ class Sp2c20ActionAttributionTest {
 		fun commandAndTickCarriesAuthorAndReason() {
 			val map = CommandCorrelationMap()
 			map.newCycle()
-			val decision = DispatchDecision.ApproveTrain("T-1")
+			val decision = HighLevelCommand.ApproveTrain("T-1")
 			map.register(listOf(decision), ActionAuthor.RULE_FALLBACK, "test reason")
 			val entry = map.correlate(decision)
 			assertThat(entry).isNotNull()

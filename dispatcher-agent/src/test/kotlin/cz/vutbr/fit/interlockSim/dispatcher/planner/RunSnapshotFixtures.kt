@@ -9,9 +9,9 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.planner
 
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
-import cz.vutbr.fit.interlockSim.dispatcher.agents.ActionAuthor
 
 /**
  * Builds a synthetic [DispatcherRunSnapshot] for report tests: one `LLM_ACTIONS` tick (plus
@@ -41,7 +41,7 @@ internal fun runSnapshot(
 	model: String = "",
 	seed: Long? = null,
 	temperature: Double = 0.0,
-	inferenceTimeoutSeconds: Long = KoogAgentPlanAdapter.DEFAULT_TIMEOUT_SECONDS,
+	inferenceTimeoutSeconds: Long = RunParameters.LEGACY_INFERENCE_TIMEOUT_SECONDS,
 	promptVariant: String = RunParameters.DEFAULT_PROMPT_VARIANT,
 	circuitBreakerFailureThreshold: Int = LlmCircuitBreaker.DEFAULT_FAILURE_THRESHOLD,
 	circuitBreakerCooldownSeconds: Double = LlmCircuitBreaker.DEFAULT_COOLDOWN_SECONDS,
@@ -115,3 +115,22 @@ internal fun runSnapshot(
 		processWallSeconds = processWallSeconds
 	)
 }
+
+/** A minimal command-stream record whose replay header names [seed] as the traffic seed (like the sweep does). */
+internal fun streamWithSeed(seed: Long) =
+	CommandStreamRecord(
+		header =
+			ReplayHeaderRecord(
+				schemaVersion = 1,
+				kdiscoVersion = "0.7.0",
+				seed = seed,
+				dtMax = 1.0,
+				networkFileHash = "hash",
+				controlStepSimSeconds = 1.0,
+				stalenessBound = 1
+			),
+		requestedEndTime = 60.0,
+		trains = emptyList(),
+		commands = emptyList(),
+		outcome = ReplayOutcomeRecord(emptyList(), emptyMap(), emptyList(), emptyMap())
+	)

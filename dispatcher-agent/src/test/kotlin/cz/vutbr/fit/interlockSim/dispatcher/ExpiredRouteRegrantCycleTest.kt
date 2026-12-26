@@ -22,6 +22,8 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isTrue
 import assertk.assertions.single
 import assertk.assertions.startsWith
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
@@ -36,8 +38,8 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
@@ -92,9 +94,9 @@ import java.util.concurrent.TimeUnit
  * (`no route extension at 'doB1' after 180 s of waiting`) ends the run at t = 372.7 s, the last control
  * step at t = 372 s = 192 s + 180 s; no conflict.
  *
- * The stack is the [cz.vutbr.fit.interlockSim.dispatcher.testutil.RuleBasedDispatcherDeterminismRunner]
- * stack minus its `DispatchTickLoop`: the dispatcher decides on the simulation thread inside the control
- * step, the decisions go through the [ActuatorCommandQueue] and the [DispatchDecisionApplier], whose
+ * The stack is the one of `RuleBasedDispatcherDeterminismRunner` (retired by #1620),
+ * minus its `DispatchTickLoop`: the dispatcher decides on the simulation thread inside the control
+ * step, the decisions go through a [DirectDecisionHandOff] and the [DispatchDecisionApplier], whose
  * duplicate-`ReservePath` guard is evicted on every block release exactly as
  * `ExampleRegistry.wireDispatcherAgent` evicts it. The loop runs on a [NavigationDecoratingContext] so
  * every `errorStop` (which stops the run without throwing) is recorded. Both arms run the same fixture
@@ -246,7 +248,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 	private class RunRecord {
 		var hold: Hold? = null
 		val events = mutableListOf<ReservationExpired>()
-		val appliedReservePaths = mutableListOf<Pair<Double, DispatchDecision.ReservePath>>()
+		val appliedReservePaths = mutableListOf<Pair<Double, HighLevelCommand.ReservePath>>()
 		val reservations = mutableListOf<Reservation>()
 		val holdingsAfterQuarantine = mutableListOf<List<String?>>()
 		val occupiedAtEvents = mutableListOf<List<String?>>()
@@ -266,7 +268,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		): List<Double> =
 			appliedReservePaths
 				.filter { (_, decision) ->
-					decision.trainId == trainId &&
+					decision.train == trainId &&
 						(fromSemaphoreName == null || decision.fromSemaphoreName == fromSemaphoreName)
 				}.map { it.first }
 
@@ -299,7 +301,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		val exitSignals: Map<String, DynamicRailSemaphore>
 	) {
 		/** Carries the dispatcher's decisions from the control step to the [DispatchDecisionApplier]. */
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 	}
 
 	/**
@@ -317,6 +319,8 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		recordConflicts(stack.context, record)
 		installControlStep(stack, dispatcher, scenario, applier, record)
 		stack.context.setMainProcess(stack.loop)
+		// Since Issue #1112 a process failure ends the run and propagates from run() as a ProcessFailedException;
+		// the recorder keeps catching whatever still reaches the uncaught-exception handler.
 		record.uncaught = UncaughtSimulationExceptions.record { stack.context.run() }.uncaught
 		record.hold = scenario.hold
 		return record
@@ -369,10 +373,11 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 			onBlockTransition = stack.loop::incrementBlockTransition,
 			onFailedReservation = stack.loop::incrementFailedReservation,
 			onDecisionApplied = { decision ->
-				if (decision is DispatchDecision.ReservePath) {
+				if (decision is HighLevelCommand.ReservePath) {
 					record.appliedReservePaths += currentSimulationTime() to decision
 				}
-			}
+			},
+			routeTable = RouteTable.EMPTY
 		)
 
 	/** Record every block reservation, and evict the applier's duplicate guard on every release. */
@@ -427,7 +432,10 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 						loop.getInnerBlockInputs(),
 						loop.getOuterBlockInputs()
 					)
-				stack.queue.postAll(dispatcher.decide(observation))
+				stack.queue.postAll(
+					dispatcher.decide(observation),
+					ActionAuthor.RULE_BASED
+				)
 				applier.onControlStep()
 				scenario.holdAfterTheDispatcher()
 				recordHeldTrain(scenario.hold, stack.registry, record)

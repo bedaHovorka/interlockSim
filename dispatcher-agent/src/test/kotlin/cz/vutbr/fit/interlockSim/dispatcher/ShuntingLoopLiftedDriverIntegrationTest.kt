@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.LiftedStackFixture
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -32,7 +33,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  *
  * Runs `vyhybna.xml` as a single simulation with the full lifted stack
  * ([AgentLoopDriver] + [DispatchDecisionApplier] + [RuleBasedDispatcher]) under the
- * same lock-step handshake used by [RuleBasedDispatcherDeterminismTest], and asserts:
+ * same lock-step handshake used by `RuleBasedDispatcherDeterminismTest`, and asserts:
  *
  * 1. **All trains exit** — the dispatcher keeps the loop running until all generated
  *    trains complete their journeys; no permanent deadlock.
@@ -47,7 +48,7 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * multiple ticks before the driver is scheduled, the driver can read a stale
  * observation in which [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.pathAlreadyExtendedBeyond]
  * is still `false` for a hop that was already successfully reserved. The driver then
- * issues a second [DispatchDecision.ReservePath] for the same hop. Even though
+ * issues a second [HighLevelCommand.ReservePath] for the same hop. Even though
  * [DispatchDecisionApplier]'s duplicate-suppression guard prevents re-applying the
  * same `(trainId, from, to)` triple, two *different* trains can legitimately arrive
  * at the same block in the same draining window, producing a [ConflictDetectedEvent].
@@ -63,15 +64,15 @@ private const val MAX_TOLERATED_CONFLICT_EVENTS = 1
  * [DispatcherCollisionValidationTest] so the two gates cannot drift apart in how they
  * drive the dispatcher.
  *
- * ## Relationship to [RuleBasedDispatcherDeterminismTest]
+ * ## Relationship to `RuleBasedDispatcherDeterminismTest`
  *
- * [RuleBasedDispatcherDeterminismTest] is the *before/after determinism harness* —
+ * `RuleBasedDispatcherDeterminismTest` is the *before/after determinism harness* —
  * it runs 10 consecutive lock-step runs and asserts identical outcomes.  This class
  * is a single-run **correctness gate** that closes the "Integration: shunting-loop
  * end-to-end via the lifted driver — all trains exit, no conflict events"
  * requirement from the SP0.12 acceptance criteria (Issue #734).
  *
- * @see RuleBasedDispatcherDeterminismTest for the 10-run cross-run A3 determinism gate
+ * @see cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedScriptedDeterminismTest for the 10-run P10 gate (#1620)
  * @see cz.vutbr.fit.interlockSim.dispatcher.testutil.LiftedStackFixture for the shared
  *   lifted-stack wiring and lock-step handshake
  * @see cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher for the synchronous
@@ -93,7 +94,7 @@ class ShuntingLoopLiftedDriverIntegrationTest : DispatcherKoinTestBase() {
 	 * when each decision is computed. This eliminates the OS-scheduling race that can
 	 * cause two trains to compete for the same block in a free-running headless run.
 	 *
-	 * All production components ([AgentLoopDriver], [ActuatorCommandQueue],
+	 * All production components ([AgentLoopDriver], the `DirectDecisionHandOff`,
 	 * [DispatchDecisionApplier]) run on their production threads; only the pacing
 	 * between the driver and the kDisco sim thread is pinned.
 	 */

@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.beans.PropertyChangeEvent
 import java.beans.PropertyChangeListener
 import java.util.concurrent.CountDownLatch
@@ -51,6 +52,14 @@ class SimulationRunnerTest {
 		assertThat(runner.stepTimeDelta).isEqualTo(1.0)
 		assertThat(runner.isPaused).isFalse()
 		assertThat(runner.isRunning()).isFalse()
+	}
+
+	@Test
+	@DisplayName("throttleAt rejects a rate that is not positive (Issue #1618)")
+	@Timeout(value = 10, unit = TimeUnit.SECONDS) // without the check a zero rate sleeps for ever
+	fun throttleAtRejectsNonPositiveRate() {
+		assertThrows(IllegalArgumentException::class.java) { runner.throttleAt(2.0, 0.0) }
+		assertThrows(IllegalArgumentException::class.java) { runner.throttleAt(2.0, -0.5) }
 	}
 
 	@Test

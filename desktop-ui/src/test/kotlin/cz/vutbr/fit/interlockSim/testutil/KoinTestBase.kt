@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.core.module.Module
+import org.koin.dsl.module
 import org.koin.test.KoinTest
 
 /**
@@ -120,10 +121,23 @@ abstract class KoinTestBase : KoinTest {
 	 */
 	protected open fun getTestModule(): Module = testModuleLightweight
 
+	/**
+	 * A module appended after everything else in [setUpKoin], so its definitions win the duplicate
+	 * bindings battle (the #1342 rule, one level up: a later module of the startKoin list overrides
+	 * what a test module's includes registered). Default: an empty module. Tests that must pin a
+	 * binding whatever the included modules bind (for example the closed Ollama endpoint of R51)
+	 * return theirs here instead of binding inside [getTestModule], where an included module's
+	 * duplicate wins the load order.
+	 */
+	protected open fun getOverrideModule(): Module = module { }
+
 	@BeforeEach
 	fun setUpKoin() {
 		startKoin {
-			modules(getTestModule())
+			// Issue #1342: the /api/show fake is loaded LAST, after whatever getTestModule() returns,
+			// so it overrides dispatcherAgentModule's Ollama-backed ModelfileHashSource in every
+			// KoinTestBase test without each test module having to remember it.
+			modules(getTestModule(), testModelfileHashSourceModule, getOverrideModule())
 		}
 	}
 

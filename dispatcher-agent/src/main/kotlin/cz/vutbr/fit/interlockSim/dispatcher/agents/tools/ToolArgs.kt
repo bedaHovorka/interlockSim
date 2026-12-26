@@ -11,10 +11,14 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents.tools
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameter
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DomainToolParameterType
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.ToolResult
+import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaCycleReplies
+import cz.vutbr.fit.interlockSim.ports.denial.Denial
+import kotlinx.coroutines.currentCoroutineContext
 
 // Argument-extraction helpers for DomainTool implementations (SP1.6, Issue #551).
 //
@@ -63,6 +67,45 @@ internal fun trainIdParameter(description: String): DomainToolParameter =
 internal fun Map<String, Any?>.stringParam(name: String): String? = (this[name] as? String)?.takeIf { it.isNotBlank() }
 
 /**
+ * The refusal of an actuator call carried by a cut reply (Issue #1342, the fix of review finding
+ * C1): the tool call reached the gate inside Koog's tool loop while the reply whose payload it was
+ * extracted from had itself ended with `done_reason == "length"` — the cap stopped that generation
+ * before the model finished reasoning. Such a call acts on nothing: the gate refuses it and
+ * [emitOrRejectForCap] and `NoOpTool` return the refusal without ever reaching [SinkHolder], so no
+ * emission is counted, no command is posted and the cycle records the cut ending.
+ *
+ * ## Where the seal ends
+ *
+ * The gate reads [OllamaCycleReplies.lastReplyCut], per reply — not the sticky any-reply-was-cut
+ * rule the adapter reports the ending with. A decision the model made in a *complete* reply of the
+ * same cycle (after the cut reply's calls were refused, or before that reply was cut at all) was
+ * fully generated and still acts; retrying or falling back on top of it could double-dispatch.
+ * `agents.tools.RejectionRecordingTool` sees a plain error without a code here: a cut is a
+ * generation fault, not an argument the model got wrong, so it must not inflate
+ * `rejectionsByCode`'s rejectable-argument rate — the cut's own trace is the run record's
+ * generation-cut counter.
+ *
+ * ## Accepted residue
+ *
+ * The refusal travels back to the model as a tool error, so the loop may still request another
+ * turn. Stopping before it would need the stop at the reply/parse boundary, outside what the
+ * pinned Koog 1.1.1 lets this repo reach; the follow-up traffic is accepted and the circuit
+ * breaker's failure (recorded by the adapter's cut ending) bounds the stall.
+ *
+ * @return `null` when no cycle replies ride the current context with the last one cut, or the
+ *   [ToolResult.Error] the calling tool returns verbatim instead of emitting.
+ */
+internal suspend fun cutReplyToolRefusal(): ToolResult.Error? {
+	val replies = currentCoroutineContext()[OllamaCycleReplies] ?: return null
+	if (!replies.lastReplyCut) return null
+	return ToolResult.Error(
+		"The reply that carried this call was cut by the output-token cap before the model finished " +
+			"answering, so the call is not applied. End your turn now.",
+		rejection = null
+	)
+}
+
+/**
  * Emits [action] through [sinkHolder], or returns the shared per-cycle-cap rejection.
  *
  * ## Why (Issue #847, SP2c.24)
@@ -79,12 +122,16 @@ internal fun Map<String, Any?>.stringParam(name: String): String? = (this[name] 
  * `no_op` is a first-class decision (C6) and is exempt from the cap, exactly as in
  * [cz.vutbr.fit.interlockSim.dispatcher.ActionValidator.validateBatch].
  *
+ * An actuator call a cut reply carried returns [cutReplyToolRefusal]'s refusal before the cap is
+ * even consulted: it never reaches [sinkHolder] (Issue #1342).
+ *
  * @return `null` when the action was emitted; a [ToolResult.Error] to return verbatim otherwise.
  */
-internal fun emitOrRejectForCap(
+internal suspend fun emitOrRejectForCap(
 	sinkHolder: SinkHolder,
 	action: DispatchAction
 ): ToolResult.Error? {
+	cutReplyToolRefusal()?.let { return it }
 	if (sinkHolder.tryEmit(action)) return null
 	return ToolResult.Error(
 		"Per-tick action limit (${sinkHolder.maxActionsPerTick}) reached — this action was not " +
@@ -96,8 +143,21 @@ internal fun emitOrRejectForCap(
 }
 
 /**
- * Resolves a model-supplied train id against the [known] ids, tolerating the one abbreviation
- * the LLM demonstrably produces, and returns `null` when it cannot be resolved unambiguously.
+ * The V2 refusal result of [denial] (ADR part 2 §2.3): the [CommandOutcomeText.refusal] line inside
+ * its cap, the `ToolResult.Error` carrying its [RejectionCode] and the [Denial] itself. One funnel
+ * for every V2 refusal keeps the shape all V2 tools share, and keeps code, text and denial welded
+ * on one call so they cannot drift apart.
+ */
+internal fun refused(denial: Denial): ToolResult.Error =
+	ToolResult.Error(
+		CommandOutcomeText.refusal(denial),
+		rejection = RejectionCode.of(denial.code),
+		denial = denial
+	)
+
+/** Resolves a model-supplied train id against the [known] ids, tolerating the two abbreviations
+ * the LLMs demonstrably produce (`1` and `#1` for `Train #1`), and returns `null` when it cannot be
+ * resolved unambiguously.
  *
  * ## Why tolerate anything at all (Issue #847 round 2)
  *
@@ -126,25 +186,31 @@ internal fun emitOrRejectForCap(
  * prompt-compliance gamble, and every failed cycle is a dispatch opportunity lost. Resolving a
  * single unambiguous abbreviation costs nothing and cannot mis-target.
  *
+ * The second form, `#1`, is Issue #1828: ThinkingCap first wrote it in 5 of 40 probe trials, and each
+ * refusal cost a further model request.
+ *
  * So this resolves the abbreviation, conservatively:
  * - exact match always wins;
- * - otherwise, an input matches a known id only if that id ends with `"#<input>"`, and only when
- *   **exactly one** known id does — an ambiguous or unrecognized input still returns `null` and
- *   the caller still rejects it.
+ * - otherwise, an input matches a known id only if that id ends with `"#<input>"` — or with the input itself
+ *   when that is `#` and digits only — and only when **exactly one** known id does; an ambiguous or
+ *   unrecognized input still returns `null` and the caller still rejects it.
  *
- * This is deliberately narrow. It does not accept prefixes, fuzzy matches, or anything that could
- * silently retarget an action onto the wrong train — the failure this whole round exists to
- * prevent. Callers must emit the returned canonical id, never the raw input, so nothing
- * downstream ever sees the abbreviated form.
+ * This is deliberately narrow. It does not trim or fold case, and it does not accept `##1`, prefixes,
+ * fuzzy matches, or anything that could silently retarget an action onto the wrong train — the failure
+ * this whole round exists to prevent. Callers must emit the returned canonical id, never the raw input, so
+ * nothing downstream ever sees the abbreviated form.
  */
 internal fun resolveTrainId(
 	raw: String,
 	known: Set<String>
 ): String? {
 	if (raw in known) return raw
-	val suffix = "#$raw"
+	val suffix = if (HASH_NUMBER.matches(raw)) raw else "#$raw"
 	return known.singleOrNull { it.endsWith(suffix) }
 }
+
+/** A train number written with its hash sign, `#1` for `Train #1` (Issue #1828). */
+private val HASH_NUMBER = Regex("""#\d+""")
 
 /**
  * Returns the enum value of [name] in this args map parsed case-insensitively against

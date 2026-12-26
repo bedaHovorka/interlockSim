@@ -13,6 +13,8 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EmittedActionSink
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
@@ -20,7 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -36,7 +38,7 @@ import java.util.concurrent.TimeUnit
  *
  * 1. **Actuator marshalling** — an actuator [DomainTool][cz.vutbr.fit.interlockSim.dispatcher.agents.DomainTool]
  *    invoked on a **background (non-sim) thread** emits a [DispatchAction] to an [EmittedActionSink]
- *    (SP2c.6) which converts it to a [DispatchDecision] and posts it to the [ActuatorCommandQueue]
+ *    (SP2c.6) which converts it to a [HighLevelCommand] and posts it to the hand-off (`DecisionPoster`)
  *    (fire-and-forget), mirroring the conversion [KoogAgentFactory][cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory]
  *    performs in production. The tool returns a queued-success [ToolResult.Success] *without*
  *    mutating live state. The live state only changes once [DispatchDecisionApplier.onControlStep]
@@ -70,14 +72,15 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 				activeTrains = { emptyList() }
 			)
 		val actuatorPort = DefaultNetworkActuatorPort(env = context)
-		val queue = ActuatorCommandQueue()
+		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = actuatorPort,
 				onApproveTrain = {},
 				onBlockTransition = {},
-				onFailedReservation = { _, _ -> }
+				onFailedReservation = { _, _ -> },
+				routeTable = RouteTable.EMPTY
 			)
 
 		// Publish a snapshot on the sim (test) thread so the projection has data.
@@ -89,15 +92,15 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 						when (action) {
 							is DispatchAction.RequestRoute ->
 								listOf(
-									DispatchDecision.RequestRoute(
-										trainName = action.trainId,
-										fromEndpointName = action.fromEndpointName,
-										toEndpointName = action.toEndpointName
+									HighLevelCommand.RequestRoute(
+										train = action.trainId,
+										fromName = action.fromEndpointName,
+										toName = action.toEndpointName
 									)
 								)
 							else -> error("Unexpected action in this test: $action")
 						}
-					queue.postAll(decisions)
+					queue.postAll(decisions, ActionAuthor.LLM)
 				}
 			)
 		val tools = ToolGroupRegistry().assembleAllTools(setOf("zA", "doB1"), sinkHolder)

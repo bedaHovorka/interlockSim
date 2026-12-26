@@ -9,16 +9,22 @@
  */
 package cz.vutbr.fit.interlockSim.ports
 
+import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.containsExactlyInAnyOrder
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNull
+import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.context.RailwayNetGrid
+import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.domain.ABSOLUTE_MAX_SPEED
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
+import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
+import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
@@ -35,6 +41,9 @@ import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.koin.core.qualifier.named
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 
 /**
  * Unit tests for [DefaultNetworkPerceptionPort].
@@ -356,10 +365,63 @@ class DefaultNetworkPerceptionPortTest {
 					velocity = 20.0,
 					acceleration = 1.5,
 					totalDistance = 300.0,
-					frontSectionName = null
+					frontSectionName = null,
+					length = 0.0,
+					state = TrainMotionState.NOT_ENTERED
 				)
 			)
 		}
+
+		@Test
+		@DisplayName("length is the train's length (Issue #1472)")
+		fun lengthIsTheTrainLength() {
+			val t = train("Train #1")
+			every { t.trainLength } returns 120.0
+			val port = DefaultNetworkPerceptionPort(env(), { listOf(t) })
+
+			assertThat(port.trainPosition("Train #1")?.length).isEqualTo(120.0)
+		}
+
+		@Test
+		@DisplayName("state is NOT_ENTERED while the front occupies no section, even when moving (Issue #1472)")
+		fun stateNotEnteredWithoutFrontSection() {
+			val t = train("Train #1", velocity = 5.0, frontSection = null, stationDwelling = true)
+			val port = DefaultNetworkPerceptionPort(env(), { listOf(t) })
+
+			assertThat(port.trainPosition("Train #1")?.state).isEqualTo(TrainMotionState.NOT_ENTERED)
+		}
+
+		@Test
+		@DisplayName("state is STATION_DWELL during a commanded station dwell (Issue #1472)")
+		fun stateStationDwell() {
+			val t = train("Train #1", velocity = 0.0, frontSection = onBlock(), stationDwelling = true)
+			val port = DefaultNetworkPerceptionPort(env(), { listOf(t) })
+
+			assertThat(port.trainPosition("Train #1")?.state).isEqualTo(TrainMotionState.STATION_DWELL)
+		}
+
+		@Test
+		@DisplayName("state is STANDING at velocity 0.0 outside a station dwell (Issue #1472)")
+		fun stateStanding() {
+			val t = train("Train #1", velocity = 0.0, frontSection = onBlock())
+			val port = DefaultNetworkPerceptionPort(env(), { listOf(t) })
+
+			assertThat(port.trainPosition("Train #1")?.state).isEqualTo(TrainMotionState.STANDING)
+		}
+
+		@Test
+		@DisplayName("state is MOVING at a positive velocity (Issue #1472)")
+		fun stateMoving() {
+			val t = train("Train #1", velocity = 0.5, frontSection = onBlock())
+			val port = DefaultNetworkPerceptionPort(env(), { listOf(t) })
+
+			assertThat(port.trainPosition("Train #1")?.state).isEqualTo(TrainMotionState.MOVING)
+		}
+
+		private fun onBlock(): TrackSection =
+			mockk<TrackSection>(relaxed = true).also {
+				every { it.getTrackBlock() } returns block(name = "k1")
+			}
 
 		@Test
 		@DisplayName("returns null for a train not in the active list")
@@ -906,5 +968,52 @@ class DefaultNetworkPerceptionPortTest {
 				SemaphoreReading("zA", Signal.FREE, authorizedFrom = "F", authorizedTo = "A")
 			)
 		}
+	}
+
+	// ── Switch readings (Issue #1468) ──────────────────────────────────────
+
+	@Nested
+	@DisplayName("switch readings")
+	inner class SwitchReadings {
+		private fun lockedUnnamedSwitch(): DynamicRailSwitch =
+			mockk<DynamicRailSwitch>(relaxed = true).also {
+				every { it.name } returns ""
+				every { it.conf } returns RailSwitch.Conf.BRANCH
+				every { it.locked } returns true
+			}
+
+		@Test
+		@DisplayName("a stub environment that is not a SimulationContext samples the switch with no owner")
+		fun stubEnvironmentReportsNoOwner() {
+			val stub = env(cells = mapOf((1 to 0) to lockedUnnamedSwitch()))
+			val port = DefaultNetworkPerceptionPort(stub, activeTrains = { emptyList() })
+
+			assertThat(port.captureSnapshot().switches).containsExactly(
+				SwitchReading(name = "SW_1_0", conf = RailSwitch.Conf.BRANCH, locked = true, ownerTrainId = null)
+			)
+		}
+
+		@Test
+		@DisplayName("a SimulationContext whose scope has no PathReservationRegistry fails the capture loudly")
+		fun contextWithoutRegistryFailsLoudly() {
+			val stub = env(cells = mapOf((1 to 0) to lockedUnnamedSwitch()))
+			// A real, empty Koin scope: get() throws, getOrNull() would return null.
+			val emptyScope =
+				koinApplication { modules(module { scope(named(EMPTY_SCOPE)) { } }) }
+					.koin
+					.createScope(EMPTY_SCOPE, named(EMPTY_SCOPE))
+			val context = mockk<SimulationContext>(relaxed = true)
+			every { context.getRailWayNetGrid() } returns stub.getRailWayNetGrid()
+			every { context.getGraph() } returns stub.getGraph()
+			every { context.scope } returns emptyScope
+			val port = DefaultNetworkPerceptionPort(context, activeTrains = { emptyList() })
+
+			// Koin's no-definition error names the missing type.
+			assertFailure { port.captureSnapshot() }.messageContains("PathReservationRegistry")
+		}
+	}
+
+	private companion object {
+		const val EMPTY_SCOPE = "noRegistry"
 	}
 }

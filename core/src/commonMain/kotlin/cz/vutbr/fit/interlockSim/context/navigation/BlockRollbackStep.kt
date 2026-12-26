@@ -17,8 +17,13 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
  * Internal to `:core` on purpose (PR #1115 review): a rollback publishes no release event and resets
  * no signal, so a caller outside the reservation machinery could free a block that was announced as
  * reserved and leave the event counters unbalanced (Issue #1081). The callers are the candidate
- * rollback in [CandidateCommitter] (through [RouteReleaser.rollbackBlock]), the bypass rollback that
- * stays in [DefaultPathReservationService] and the interlocking facade's rollback.
+ * rollback in [CandidateCommitter] (through [RouteReleaser.rollbackBlock]) and the bypass rollback that
+ * stays in [DefaultPathReservationService].
+ *
+ * [DefaultPathReservationService] does not implement it: it holds one as the internal
+ * [DefaultPathReservationService.blockRollbackStep], because an override of an internal interface member
+ * would stay public in that public class (Issue #1546, the same reason as [RunEndContentionFlush];
+ * `RollbackBlockReachTest` pins it).
  *
  * @since Issue #961
  */

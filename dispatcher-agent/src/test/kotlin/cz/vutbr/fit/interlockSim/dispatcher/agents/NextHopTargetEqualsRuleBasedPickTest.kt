@@ -13,11 +13,11 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isGreaterThanOrEqualTo
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.BlockInputObservation
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Tripwire for Issue #970: the LLM arm and the rule-based oracle must name the same hop target.
  *
- * [RuleBasedDispatcher] chooses its [DispatchDecision.ReservePath] target through
+ * [RuleBasedDispatcher] chooses its [HighLevelCommand.ReservePath] target through
  * `ReservationTargetPolicy` over [cz.vutbr.fit.interlockSim.sim.BlockInputObservation.candidateTargets];
  * since Issue #1152 [NextHopResolver] reads the very same list through the very same policy.
  * This test pins that the two arms agree on every tick of a live `vyhybna.xml` run — in both
@@ -169,8 +169,8 @@ class NextHopTargetEqualsRuleBasedPickTest : DispatcherKoinTestBase() {
 		observation: DispatchObservation
 	) = oracle
 		.decide(observation)
-		.filterIsInstance<DispatchDecision.ReservePath>()
-		.groupBy({ it.trainId }, { it.toTargetName })
+		.filterIsInstance<HighLevelCommand.ReservePath>()
+		.groupBy({ it.train }, { it.toTargetName })
 
 	/** The LLM arm's next hops per train for [observation]. */
 	private fun hopsOf(observation: DispatchObservation): Map<String, NextHopOutcome.Hop> {

@@ -12,14 +12,15 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.NextSectionTargets
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadNetworkContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
+import cz.vutbr.fit.interlockSim.sim.RouteRequestAdmission
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
@@ -33,14 +34,18 @@ import java.util.concurrent.TimeUnit
 
 /**
  * No-false-positive pin for the Issue #1378 next-section rule: on every control step of a live
- * `vyhybna.xml` run, every target the rule-based oracle reserves ([DispatchDecision.ReservePath]) and
+ * `vyhybna.xml` run, every target the rule-based oracle reserves ([HighLevelCommand.ReservePath]) and
  * every hop the prompt's NEXT SECTION line offers ([NextHopOutcome.Hop]) passes [NextSectionTargets].
  *
  * The rule refuses a Signal target that is not listed one section ahead of the train. Should it ever
  * refuse a target the dispatcher's own policy picks — the request the prompt tells the model to copy —
  * the LLM arm would be locked out of the very route it is told to request. Same wiring as
  * [NextHopTargetEqualsRuleBasedPickTest]: a real `ShuntingLoop`, with the oracle and the resolver
- * evaluated on the exact per-tick observation the synchronous production wiring sees. The vyhybna
+ * evaluated on the exact per-tick observation the synchronous production wiring sees.
+ *
+ * Since Issue #1461 the rule includes the destination guard, and the invariant reads "`admits`
+ * admits every pick": [RouteRequestAdmission.admits] is asserted directly next to the text adapter,
+ * so no rule-based pick and no NEXT SECTION hop ever gets a destination code. The vyhybna
  * run is a unit test (under a second); the Praha station run is tagged `integration-test`.
  *
  * @since Issue #1378
@@ -103,8 +108,8 @@ class NextSectionTargetsAcceptRuleBasedPicksTest : DispatcherKoinTestBase() {
 				val requests =
 					oracle
 						.decide(observation)
-						.filterIsInstance<DispatchDecision.ReservePath>()
-						.map { Triple(it.trainId, it.fromSemaphoreName, it.toTargetName) } +
+						.filterIsInstance<HighLevelCommand.ReservePath>()
+						.map { Triple(it.train, it.fromSemaphoreName, it.toTargetName) } +
 						hopsOf(observation).map { (trainId, hop) -> Triple(trainId, hop.fromSignalName, hop.toTargetName) }
 				for ((trainId, from, to) in requests) {
 					requestsChecked++
@@ -119,6 +124,9 @@ class NextSectionTargetsAcceptRuleBasedPicksTest : DispatcherKoinTestBase() {
 					if (refusal != null) {
 						violations += "t=${observation.snapshot.simTime} $trainId $from -> $to refused: $refusal"
 					}
+					RouteRequestAdmission
+						.admits(observation.innerBlockInputs, observation.outerBlockInputs, trainId, from, to)
+						?.let { violations += "t=${observation.snapshot.simTime} $trainId $from -> $to: ${it.denial.code}" }
 				}
 				wired?.onControlStep()
 			}

@@ -392,7 +392,7 @@ class ActuatorToolExecuteTest {
 	/** Minimal [DispatchLoopSensorPort] stub exposing only [getQueuedTrains]. */
 	private fun stubSensorPort(queuedTrainIds: List<String>): DispatchLoopSensorPort =
 		object : DispatchLoopSensorPort {
-			private val queued = queuedTrainIds.map { QueuedTrainObservation(it, "B") }
+			private val queued = queuedTrainIds.map { QueuedTrainObservation(it, "B", "A") }
 
 			override fun snapshot() = DispatchLoopSnapshot(queued, emptyList(), emptyList())
 

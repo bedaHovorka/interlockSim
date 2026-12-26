@@ -9,11 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryClockReading
+import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.BlockOccupancyReading
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.SweeperReleaseKind
 import cz.vutbr.fit.interlockSim.sim.emitRunAccountingEvent
@@ -163,7 +166,13 @@ class OrphanReservationSweeper(
 	 * (Issue #847 round 4, R4-3). `null` restores round 3's behaviour exactly: a train holding any
 	 * occupied block is skipped entirely.
 	 */
-	private val partialReleaser: PartialRouteReleaser? = null
+	private val partialReleaser: PartialRouteReleaser? = null,
+	/**
+	 * The context's expiry clocks seam (Issue #1484, ruling C1): while a hold is live on a train its holding clock
+	 * stands still (the holding is re-stamped at every sweep and never reclaimed), and after the hold the clock
+	 * counts from the end of the hold at the earliest. [ExpiryClockReading.NONE] restores the behaviour before it.
+	 */
+	private val expiryClocks: ExpiryClockReading = ExpiryClockReading.NONE
 ) {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -221,11 +230,113 @@ class OrphanReservationSweeper(
 
 	private val holdings = mutableMapOf<String, Holding>()
 
-	/** Routes cancelled because their owner matched no known train. */
+	/**
+	 * Per owner, the simulated second its C4 or C5 clock reaches [staleAfterSimSeconds], as the last [sweep] left the
+	 * clocks (Issue #1249). Replaced whole at the end of each sweep, so a reader on another thread (the LLM cycle
+	 * message) sees one sweep's values.
+	 */
+	@Volatile
+	private var deadlines: Map<String, Double> = emptyMap()
+
+	/**
+	 * The simulated second at which this sweeper acts on [owner]'s holding (C4 for an un-travelled route, C5 for the
+	 * tail ahead of a standing train) when nothing else happens, as the last [sweep] left its clock (Issue #1249,
+	 * agent-architect ruling D3). `null` when the sweeper tracks no holding of [owner]: a frozen owner (a live hold),
+	 * a standing train with no [partialReleaser], or an owner that holds nothing. A pure read; the value lags the
+	 * clocks by at most one sweep.
+	 */
+	fun deadlineOf(owner: String): Double? = deadlines[owner]
+
+	/**
+	 * A refused release of one owner (Issue #1258): its held set (block id and state) and the simulated time of
+	 * the refusal.
+	 */
+	private data class Refusal(
+		val heldSignature: List<Pair<String, TrackFacility.State>>,
+		val sinceSimTime: Double
+	)
+
+	/**
+	 * The last refused release of each owner (Issue #1258, `RouteRelease.refused`). A refused release changed
+	 * nothing and a repeat changes nothing until the train moves, so the sweeper does not call again while the
+	 * owner's held set is the same -- for at most [staleAfterSimSeconds] after the refusal: the kernel's refusal
+	 * also depends on what the snapshot does not show (an occupant on a block not yet OCCUPIED, signal aspects,
+	 * closing booking windows), so the skip is bounded in time. Any change of the held set allows the next call
+	 * at once. Forgotten when a release is not refused or the owner holds nothing any more.
+	 */
+	private val refusals = mutableMapOf<String, Refusal>()
+
+	/**
+	 * Owners whose refusal was already logged at INFO (Issue #1258): later refusals of the same owner log at
+	 * DEBUG, like `RouteReleaser.logOncePerTrain`. Cleared with [refusals]' owner.
+	 */
+	private val refusalLogged = mutableSetOf<String>()
+
+	/**
+	 * `true` when [owner]'s last release was refused, its held set [blocks] has not changed since, and the
+	 * refusal is younger than [staleAfterSimSeconds] at [simTime].
+	 */
+	private fun isUselessRepeat(
+		owner: String,
+		blocks: List<BlockOccupancyReading>,
+		simTime: Double
+	): Boolean {
+		val refusal = refusals[owner] ?: return false
+		return refusal.heldSignature == heldSignature(blocks) && simTime - refusal.sinceSimTime < staleAfterSimSeconds
+	}
+
+	/**
+	 * Records the refusal of [release] for [owner] holding [blocks] at [simTime], or forgets an earlier one when
+	 * [release] was not refused (Issue #1258). Logs a refusal at INFO once per owner, then at DEBUG.
+	 */
+	private fun noteRefusal(
+		owner: String,
+		blocks: List<BlockOccupancyReading>,
+		simTime: Double,
+		release: RouteRelease
+	) {
+		val denial = release.refused
+		if (denial == null) {
+			refusals.remove(owner)
+			refusalLogged.remove(owner)
+			return
+		}
+		refusals[owner] = Refusal(heldSignature(blocks), simTime)
+		val message = {
+			"OrphanReservationSweeper: release of '$owner' refused (${denial.code}): ${denial.detail}; " +
+				"not retried until its held blocks change or ${staleAfterSimSeconds}s have passed"
+		}
+		if (refusalLogged.add(owner)) logger.info(message) else logger.debug(message)
+	}
+
+	/**
+	 * R38 (Issue #1584): a release counts in [phantomReleaseCount] or [staleReleaseCount] only when it released
+	 * something and was not refused; a typed refusal (`RELEASE_REFUSED`) reports its kept route as deferred, which
+	 * alone would read as released.
+	 */
+	private fun RouteRelease.countsAsRelease(): Boolean = anyReleased && refused == null
+
+	private fun heldSignature(blocks: List<BlockOccupancyReading>) =
+		blocks
+			.map {
+				it.blockId to it.state
+			}.sortedBy { it.first }
+
+	/**
+	 * Routes cancelled because their owner matched no known train.
+	 *
+	 * R38 (ruling of the traffic-simulation-expert, 2026-12-12, Issue #1584): counts released routes only, a release
+	 * with `RouteRelease.anyReleased` and no `RouteRelease.refused` denial. A refused release changes no state, so it
+	 * counts in neither release counter nor in any act counter.
+	 */
 	var phantomReleaseCount: Int = 0
 		private set
 
-	/** Routes cancelled because they were held un-travelled past [staleAfterSimSeconds]. */
+	/**
+	 * Routes cancelled because they were held un-travelled past [staleAfterSimSeconds]. Counted like
+	 * [phantomReleaseCount] (R38): a refused release is not counted and emits no STALE
+	 * [RunAccountingEvent.SweeperReleased].
+	 */
 	var staleReleaseCount: Int = 0
 		private set
 
@@ -239,6 +350,79 @@ class OrphanReservationSweeper(
 	 */
 	var partialReleaseCount: Int = 0
 		private set
+
+	/**
+	 * Acts of the phantom branch (row C6 of the #1475 counted automatics, author `ORPHAN_SWEEP`, Issue
+	 * #1476): counted once per episode, on its first release call that changed railway state (a freed
+	 * block or a signal set to STOP, `RouteRelease.changedState`; a refused release changes
+	 * nothing, so under R38 it is no act either). Unlike [phantomReleaseCount], a
+	 * deferred release retried on the next sweep is not counted again. An episode ends when its release
+	 * completes or its owner holds nothing any more.
+	 */
+	var phantomActCount: Int = 0
+		private set
+
+	/** Acts of the stale branch (row C4), counted like [phantomActCount]; see [staleReleaseCount]. */
+	var staleActCount: Int = 0
+		private set
+
+	/** Acts of the partial branch (row C5), counted like [phantomActCount]; see [partialReleaseCount]. */
+	var partialActCount: Int = 0
+		private set
+
+	/**
+	 * Owners whose current episode was already counted as an act, per branch (Issue #1476). An episode
+	 * ends where its branch completes the release, restarts or forgets the holding, or hands the owner
+	 * to another branch, and when the owner holds nothing any more ([endEpisode]).
+	 */
+	private val countedEpisodes = mutableMapOf<SweepBranch, MutableSet<String>>()
+
+	/** The three branches that release, one act counter each, with their counted-automatic row. */
+	private enum class SweepBranch(
+		val row: CountedAutomatic
+	) {
+		PHANTOM(CountedAutomatic.SWEEP_PHANTOM),
+		STALE(CountedAutomatic.SWEEP_STALE),
+		PARTIAL(CountedAutomatic.SWEEP_PARTIAL)
+	}
+
+	/**
+	 * The act observer slot of this sweeper (Issue #1622): its observer, when the GUI installed one before the run,
+	 * sees each counted act right after its counter.
+	 */
+	val actObservers = SweepActObservers()
+
+	/** End the current [branch] episode of [owner]: its next state-changing call is a new act. */
+	private fun endEpisode(
+		branch: SweepBranch,
+		owner: String
+	) {
+		countedEpisodes[branch]?.remove(owner)
+	}
+
+	/**
+	 * Count one act of [branch] for [owner] if [changedState] and the episode is not yet counted; end the
+	 * episode when [completed]. A counted act goes to the [actObservers] observer with [simTime] (Issue #1622).
+	 */
+	private fun countAct(
+		branch: SweepBranch,
+		owner: String,
+		changedState: Boolean,
+		completed: Boolean,
+		simTime: Double
+	) {
+		val counted = countedEpisodes.getOrPut(branch) { mutableSetOf() }
+		if (changedState && counted.add(owner)) {
+			when (branch) {
+				SweepBranch.PHANTOM -> phantomActCount++
+				SweepBranch.STALE -> staleActCount++
+				SweepBranch.PARTIAL -> partialActCount++
+			}
+			// Issue #1622: the observer after the counter; with none installed nothing is evaluated.
+			actObservers.observerForRun()?.let { actObservers.notify(it, owner, branch.row, simTime) }
+		}
+		if (completed) counted.remove(owner)
+	}
 
 	/**
 	 * Times [sweep] has run. Gives the release counts their denominator in the end-of-run summary,
@@ -272,8 +456,9 @@ class OrphanReservationSweeper(
 
 		for ((owner, blocks) in heldByTrain) {
 			if (owner !in knownTrainIds) {
-				releasePhantom(owner, blocks)
+				releasePhantom(owner, blocks, snapshot.simTime)
 			} else {
+				endEpisode(SweepBranch.PHANTOM, owner)
 				evaluateKnownTrain(owner, blocks, snapshot.simTime)
 			}
 		}
@@ -281,25 +466,44 @@ class OrphanReservationSweeper(
 		// Forget trains that no longer hold anything, so a later route of theirs starts a fresh
 		// clock rather than inheriting a stale one.
 		holdings.keys.retainAll(heldByTrain.keys)
+		refusals.keys.retainAll(heldByTrain.keys)
+		refusalLogged.retainAll(heldByTrain.keys)
+		// An owner that holds nothing any more ended its episode, however it ended (Issue #1476).
+		countedEpisodes.values.forEach { it.retainAll(heldByTrain.keys) }
+		deadlines =
+			holdings
+				.filterKeys { !expiryClocks.isFrozen(it) }
+				.mapValues { (owner, holding) -> clockStart(owner, holding) + staleAfterSimSeconds }
 	}
 
 	private fun releasePhantom(
 		owner: String,
-		blocks: List<BlockOccupancyReading>
+		blocks: List<BlockOccupancyReading>,
+		simTime: Double
 	) {
+		if (isUselessRepeat(owner, blocks, simTime)) return
 		logger.warn {
 			"OrphanReservationSweeper: releasing route of unknown train '$owner' — no such train is " +
 				"active or queued, so nothing can ever consume or cancel it. " +
 				"Blocks: ${blocks.joinToString(", ") { it.blockId }}"
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
-		if (release.anyReleased) {
+		noteRefusal(owner, blocks, simTime, release)
+		if (release.countsAsRelease()) {
 			phantomReleaseCount++
 		}
+		countAct(SweepBranch.PHANTOM, owner, release.changedState, completed = !release.deferred, simTime)
 		// Issue #1050: a deferred release kept blocks reserved; the phantom is offered again next
-		// sweep like any unknown owner, so there is no clock to keep.
+		// sweep like any unknown owner, so there is no clock to keep -- until a refusal defers
+		// the next offer by staleAfterSimSeconds (Issue #1258).
 		holdings.remove(owner)
 	}
+
+	/** When [owner]'s holding clock started: its [previous] holding's time, or its clock floor if later (#1484). */
+	private fun clockStart(
+		owner: String,
+		previous: Holding
+	): Double = expiryClocks.floor(owner)?.let { maxOf(it, previous.sinceSimTime) } ?: previous.sinceSimTime
 
 	private fun evaluateKnownTrain(
 		owner: String,
@@ -310,26 +514,32 @@ class OrphanReservationSweeper(
 		// ahead of it. That case has its own path (Issue #847 round 4, R4-3) — it must never reach
 		// the whole-route release below, which would drop the occupied block too.
 		if (blocks.any { it.state == TrackFacility.State.OCCUPIED }) {
+			endEpisode(SweepBranch.STALE, owner)
 			evaluateOccupyingTrain(owner, blocks, simTime)
 			return
 		}
+		endEpisode(SweepBranch.PARTIAL, owner)
 
 		val blockIds = blocks.map { it.blockId }.sorted()
 		val previous = holdings[owner]
-		if (previous == null || previous.blockIds != blockIds) {
+		if (previous == null || previous.blockIds != blockIds || expiryClocks.isFrozen(owner)) {
+			// A new holding, or a changed one: a new clock and a new episode (Issue #1476 review).
+			endEpisode(SweepBranch.STALE, owner)
 			holdings[owner] = Holding(blockIds, simTime)
 			return
 		}
 
-		if (simTime - previous.sinceSimTime < staleAfterSimSeconds) return
+		if (simTime - clockStart(owner, previous) < staleAfterSimSeconds || isUselessRepeat(owner, blocks, simTime)) return
 
 		logger.warn {
 			"OrphanReservationSweeper: cancelling stale route of '$owner' — held un-travelled for " +
-				"${simTime - previous.sinceSimTime}s of simulated time (threshold " +
+				"${simTime - clockStart(owner, previous)}s of simulated time (threshold " +
 				"${staleAfterSimSeconds}s). Blocks: ${blockIds.joinToString(", ")}"
 		}
 		val release = actuatorPort.releaseRouteDetailed(owner)
-		if (release.anyReleased) {
+		noteRefusal(owner, blocks, simTime, release)
+		countAct(SweepBranch.STALE, owner, release.changedState, completed = !release.deferred, simTime)
+		if (release.countsAsRelease()) {
 			staleReleaseCount++
 			// Issue #1304: the same release for the metrics' run-end accounting; record only.
 			emitRunAccountingEvent(RunAccountingEvent.SweeperReleased(owner, SweeperReleaseKind.STALE, simTime))
@@ -369,6 +579,7 @@ class OrphanReservationSweeper(
 		val releaser = partialReleaser
 		if (releaser == null) {
 			holdings.remove(owner)
+			endEpisode(SweepBranch.PARTIAL, owner)
 			return
 		}
 
@@ -377,26 +588,35 @@ class OrphanReservationSweeper(
 		val tailIds = blocks.filter { it.state == TrackFacility.State.RESERVED }.map { it.blockId }.sorted()
 		if (tailIds.isEmpty()) {
 			holdings.remove(owner)
+			endEpisode(SweepBranch.PARTIAL, owner)
 			return
 		}
 
 		val previous = holdings[owner]
-		if (previous == null || previous.blockIds != tailIds) {
+		if (previous == null || previous.blockIds != tailIds || expiryClocks.isFrozen(owner)) {
+			endEpisode(SweepBranch.PARTIAL, owner)
 			// First sight, or the train advanced and now holds a different tail — restart the clock
 			// so a merely slow train is never mistaken for a stalled one.
 			holdings[owner] = Holding(tailIds, simTime)
 			return
 		}
 
-		if (simTime - previous.sinceSimTime < staleAfterSimSeconds) return
+		if (simTime - clockStart(owner, previous) < staleAfterSimSeconds) return
 
 		logger.warn {
 			"OrphanReservationSweeper: releasing un-travelled tail of '$owner' — held unchanged for " +
-				"${simTime - previous.sinceSimTime}s of simulated time (threshold " +
+				"${simTime - clockStart(owner, previous)}s of simulated time (threshold " +
 				"${staleAfterSimSeconds}s) while the train stands on the rest of its route. " +
 				"Tail: ${tailIds.joinToString(", ")}"
 		}
 		val outcome = releaser.releaseUntravelledTail(owner, tailIds)
+		countAct(
+			SweepBranch.PARTIAL,
+			owner,
+			outcome.deferred || outcome.released.isNotEmpty(),
+			completed = !outcome.deferred,
+			simTime
+		)
 		if (outcome.deferred) {
 			// Approach lock (Issue #1025): the signals are now at STOP but the tail is still held.
 			// Keep the holding so the next sweep retries at once instead of waiting another

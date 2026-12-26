@@ -177,9 +177,11 @@ interface TopologyNavigator {
 	 * - Editor features: Show all possible routes for user selection
 	 * - Not for reservation: [PathReservationService] enumerates its candidates with
 	 *   [findAllSwitchConstrainedPaths] (Issue #1385), which never lists a switch-illegal reversal
+	 * - Unbounded and uncached: no production code calls it since Issue #1466; every search over the
+	 *   topology goes through [findAllSwitchConstrainedPaths] (1B-SP4 D2), and the tripwire
+	 *   `SwitchBlindListingCallersTest` lists the callers left (a shared test utility)
 	 *
 	 * @see getNextTrackSection
-	 * @see findCandidatePaths
 	 */
 	fun findAllTopologicalPaths(
 		start: PathSeparator,
@@ -191,11 +193,12 @@ interface TopologyNavigator {
 	 * Length of the shortest route from [start] to [target] over the same switch-blind moves as
 	 * [findAllTopologicalPaths], or `null` when no route exists.
 	 *
-	 * The default body returns `findAllTopologicalPaths(start, target, maxDepth).minOfOrNull { it.sumOf(length) }`.
-	 * An implementation can compute the same value without listing every path; see
-	 * [DefaultTopologyNavigator.findShortestTopologicalDistance] for where its search may differ. Listing them grows
-	 * exponentially with the number of switches: on the Praha fixture (50 switches) one pair has
-	 * 912 paths and takes seconds on the JVM and about a minute on linuxX64 (Issue #1148).
+	 * The value is `findAllTopologicalPaths(start, target, maxDepth).minOfOrNull { it.sumOf(length) }`, computed
+	 * without listing every path; see [DefaultTopologyNavigator.findShortestTopologicalDistance] for where its
+	 * search may differ. Listing them grows exponentially with the number of switches: on the Praha fixture
+	 * (50 switches) one pair has 912 paths and takes seconds on the JVM and about a minute on linuxX64
+	 * (Issue #1148). No default body: the listing one was dead, and an implementation that fell back on it
+	 * would run the unbounded listing (Issue #1466).
 	 *
 	 * @param start    The starting path separator.
 	 * @param target   The target path separator to reach.
@@ -207,10 +210,7 @@ interface TopologyNavigator {
 		start: PathSeparator,
 		target: PathSeparator,
 		maxDepth: Int = 100
-	): Double? =
-		findAllTopologicalPaths(start, target, maxDepth).minOfOrNull { path ->
-			path.sumOf { section -> section.length() }
-		}
+	): Double?
 
 	/**
 	 * Find all routes from [start] to [target] that respect static switch constraints.
@@ -239,40 +239,75 @@ interface TopologyNavigator {
 		target: PathSeparator,
 		maxDepth: Int = 100
 	): List<List<TrackSection>>
+}
+
+/**
+ * Public read-only carrier of the internal [RouteSearch]: the visibility workaround for an interface
+ * capability, whose member a public implementor could not carry typed by the internal [RouteSearch]
+ * (Kotlin forbids `internal` members in an interface and a public member that names an internal type;
+ * the precedent is `Train`'s private `EngineHost` adapter and the held-not-implemented
+ * [RunEndContentionFlush], Issue #1460 review). Carried by [SwitchConstrainedRouteSearchProvider] and
+ * reconstructed into a [RouteSearch] by the `TopologyNavigator.routeSearch` extension, which binds the
+ * search's own `(start, target)` pair onto the carrier; [RouteSearch] itself stays internal (owner
+ * ruling P11 of PR #1552). Implementation is not offered outside :core.
+ *
+ * @since Issue #1464 (PR #1552 review round, Copilot thread PRRT_kwDOQyJ9Cc6-alO5)
+ */
+public sealed interface SwitchConstrainedSearchOutcome {
+	/**
+	 * The enumeration finished within its node budget. Mirrors [RouteSearch.Completed].
+	 *
+	 * @property paths every switch-legal route found, in enumeration order; empty when none exists
+	 * @property expandedNodes search nodes taken from the queue, the budget-limited quantity
+	 */
+	public data class Completed(
+		val paths: List<List<TrackSection>>,
+		val expandedNodes: Int
+	) : SwitchConstrainedSearchOutcome
 
 	/**
-	 * Find all topologically possible paths with a pre-computed cost breakdown.
+	 * The enumeration stopped at its node budget. Mirrors [RouteSearch.BudgetExceeded] without the
+	 * search's `(start, target)` pair, which the reading extension binds from its own parameters.
 	 *
-	 * Equivalent to [findAllTopologicalPaths] but wraps each result in a
-	 * [PathCandidate] that exposes:
-	 * - [PathCandidate.switchMovementCount] — number of [cz.vutbr.fit.interlockSim.objects.cells.RailSwitch]
-	 *   separators traversed (including start / target when they are switches).
-	 * - [PathCandidate.conflictRiskWeight] — hook for the dispatcher layer; always `0.0`
-	 *   at the static topology level; a dynamic layer (e.g. PathReservationService) can
-	 *   produce an updated copy via [PathCandidate.copy].
-	 *
-	 * ## Usage
-	 *
-	 * ```kotlin
-	 * val candidates = navigator.findCandidatePaths(entry, exit)
-	 *
-	 * // Rank by fewest switch movements, then by conflict risk
-	 * val ranked = candidates
-	 *     .sortedWith(compareBy({ it.switchMovementCount }, { it.conflictRiskWeight }))
-	 * ```
-	 *
-	 * @param start    The starting path separator (typically InOut or switch).
-	 * @param target   The target path separator to reach.
-	 * @param maxDepth Maximum search depth to prevent infinite loops.
-	 * @return List of [PathCandidate]; empty when no topological path exists.
-	 *
-	 * @see findAllTopologicalPaths
-	 * @see PathCandidate
-	 * @since Issue #567
+	 * @property nodeBudget the budget that was exhausted
+	 * @property expandedNodes nodes expanded before the stop; never more than [nodeBudget]
 	 */
-	fun findCandidatePaths(
+	public data class BudgetExceeded(
+		val nodeBudget: Int,
+		val expandedNodes: Int
+	) : SwitchConstrainedSearchOutcome
+}
+
+/**
+ * The switch-constrained route search a [TopologyNavigator] may additionally carry: the structured
+ * outcome of the bounded search, carried as the public [SwitchConstrainedSearchOutcome] because a
+ * public implementor can override no member typed by the internal [RouteSearch].
+ *
+ * Opt-in capability: a navigator that implements it answers the structured search itself, budget
+ * semantics included. [DefaultTopologyNavigator] is the production implementor, and a delegating
+ * navigator forwards the wrapped one's search by declaration (`TopologyNavigator by real,
+ * SwitchConstrainedRouteSearchProvider by real`). A navigator that does not carry it has no budget, and
+ * its [TopologyNavigator.findAllSwitchConstrainedPaths] list is the answer -- the documented fallback
+ * for test doubles, which never report budget exhaustion.
+ *
+ * @see SwitchConstrainedSearchOutcome
+ * @see DefaultTopologyNavigator.switchConstrainedSearchOutcome
+ * @see RouteSearch
+ * @since Issue #1464 (PR #1552 review round, Copilot thread PRRT_kwDOQyJ9Cc6-alO5)
+ */
+internal fun interface SwitchConstrainedRouteSearchProvider {
+	/**
+	 * The structured outcome of the switch-constrained search behind
+	 * [TopologyNavigator.findAllSwitchConstrainedPaths], from the same cache entry for an implementation
+	 * that caches one: [SwitchConstrainedSearchOutcome.Completed] with the routes when the enumeration
+	 * stayed within its node budget, [SwitchConstrainedSearchOutcome.BudgetExceeded] when it stopped.
+	 *
+	 * Read by `ReservationTargetDiscovery.probeRoutes` (the fail-fast availability probes) and by
+	 * `DefaultPathReservationService.classifyZeroCandidates` after zero candidates.
+	 */
+	fun switchConstrainedSearchOutcome(
 		start: PathSeparator,
 		target: PathSeparator,
-		maxDepth: Int = 100
-	): List<PathCandidate>
+		maxDepth: Int
+	): SwitchConstrainedSearchOutcome
 }

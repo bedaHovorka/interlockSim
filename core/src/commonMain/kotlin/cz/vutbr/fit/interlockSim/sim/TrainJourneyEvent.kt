@@ -72,6 +72,23 @@ sealed interface TrainJourneyEvent {
 	) : TrainJourneyEvent
 
 	/**
+	 * A planned train came to a stand on a station track for its planned stop (Issue #1590): the run lists per
+	 * train the planned and the used station track, and a use of another track is a deviation.
+	 *
+	 * @property number the train's running number in its timetable ([PlannedEntry.number])
+	 * @property plannedTrack the planned station track
+	 * @property usedTrack the station track it stood on
+	 * @since Issue #1590 (Goal 9B SP13.2)
+	 */
+	data class StoodOnStationTrack(
+		override val trainId: String,
+		val number: Int,
+		val plannedTrack: String,
+		val usedTrack: String,
+		override val time: Double
+	) : TrainJourneyEvent
+
+	/**
 	 * The train's front reached an InOut after travelling at least one block: it left the network.
 	 *
 	 * @property actualExitInOut Name of the InOut the train left through.

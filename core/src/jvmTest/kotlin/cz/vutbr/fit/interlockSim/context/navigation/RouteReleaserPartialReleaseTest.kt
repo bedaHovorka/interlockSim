@@ -82,23 +82,24 @@ class RouteReleaserPartialReleaseTest : PathReservationServiceTestBase() {
 	}
 
 	@Test
-	fun `a partial release survives one block's failed release event and frees the rest of the tail`() {
+	fun `a partial release reports the freed tail although one block's release event fails`() {
 		withReleaserLog { appender ->
 			val blocks = reserveWithSpannedHead()
-			// The funnel emits one BlockReleased per freed block; the first listener throw aborts
-			// only its own dropFreedBlock (caught per block, after that block's registry cleanup),
-			// so the block is freed physically but dropped from the release's result, while the
-			// release continues with the rest of the tail (Issue #1202).
+			// The funnel emits one BlockReleased per freed block; the first listener throw aborts only
+			// its own dropFreedBlock (caught per block, after that block's registry cleanup). The
+			// ownership change is already irreversible then: the block is FREE and unowned, so
+			// PathRelease.released reports it with the rest of the tail, and the release continues
+			// with the blocks after it (Issue #1202).
 			environment.addBlockOccupancyListener(ThrowingOnceReleaseListener())
 
 			val release = service.releasePathDetailed("train1")
 
-			val failedBlock = blocks[3]
-			assertThat(release.released, "the blocks freed after the throw").isEqualTo(blocks.drop(4))
-			assertThat(failedBlock.getState(), "state of the block whose event threw")
-				.isEqualTo(TrackFacility.State.FREE)
-			assertThat(registry.getOwner(failedBlock), "the registry cleanup still ran").isNull()
-			// ... but the INFO line (Issue #1254) still tells the truth: the block is FREE and
+			assertThat(release.released, "every freed block, announced or not").isEqualTo(blocks.drop(3))
+			blocks.drop(3).forEach { block ->
+				assertThat(block.getState(), "state of freed $block").isEqualTo(TrackFacility.State.FREE)
+				assertThat(registry.getOwner(block), "owner of the freed $block").isNull()
+			}
+			// ... and the INFO line (Issue #1254) tells the same truth: the block is FREE and
 			// unowned, so the line counts it as freed and does not report a failed drop.
 			val line = releasedLines(appender).single()
 			assertThat(line).contains("freed 3 block(s)")
@@ -266,6 +267,41 @@ class RouteReleaserPartialReleaseTest : PathReservationServiceTestBase() {
 			assertThat(releaserLines(appender, Level.INFO, RELEASER_REFUSED), "INFO refusal lines").hasSize(1)
 			assertNoBookingWindowArmedForK1(blocks, occupant)
 		}
+	}
+
+	@Test
+	fun `only the refused release is flagged refused, at the switch its occupied head ends at (Issue 1258 row 1)`() {
+		reserveWithUntrimmableHead()
+
+		val first = service.releasePathDetailed("train1")
+		val retry = service.releasePathDetailed("train1")
+
+		listOf(first, retry).forEach { release ->
+			assertThat(release.refused, "a refusal is flagged").isTrue()
+			assertThat(release.refusedAt, "where the route cannot be cut").isSameInstanceAs(findSwitchByName("swX"))
+		}
+	}
+
+	@Test
+	fun `an approach-lock deferral that cannot cut yet is not refused (Issue 1258 row 2)`() {
+		reserveStandingOnFirstBlock()
+
+		val release = service.releasePathDetailed("train1")
+
+		assertThat(release.deferred, "kept by the deferral").isNotEmpty()
+		assertThat(release.refused, "a deferral is not a refusal").isFalse()
+		assertThat(release.refusedAt, "no refusal point").isNull()
+	}
+
+	@Test
+	fun `a partial release is not refused (Issue 1258 row 3)`() {
+		val blocks = reserveWithSpannedHead()
+
+		val release = service.releasePathDetailed("train1")
+
+		assertThat(release.released, "the freed tail").isEqualTo(blocks.drop(3))
+		assertThat(release.refused, "a partial release is not a refusal").isFalse()
+		assertThat(release.refusedAt, "no refusal point").isNull()
 	}
 
 	/**

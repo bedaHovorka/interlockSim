@@ -14,6 +14,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import cz.vutbr.fit.interlockSim.testutil.inOutCandidate
@@ -66,7 +67,7 @@ class RuleBasedDispatcherTest {
 	private fun queued(
 		trainId: String,
 		destinationInOutName: String = "outA"
-	): QueuedTrainObservation = QueuedTrainObservation(trainId, destinationInOutName)
+	): QueuedTrainObservation = QueuedTrainObservation(trainId, destinationInOutName, entryInOutName = "inA")
 
 	/**
 	 * Builds an input. [candidateTargets] defaults to the one available semaphore named by
@@ -110,8 +111,8 @@ class RuleBasedDispatcherTest {
 		val decisions = dispatcher.decide(observation(unapprovedTrains = trains))
 
 		assertThat(decisions).containsExactly(
-			DispatchDecision.ApproveTrain("T1"),
-			DispatchDecision.ApproveTrain("T2")
+			HighLevelCommand.ApproveTrain("T1"),
+			HighLevelCommand.ApproveTrain("T2")
 		)
 	}
 
@@ -124,9 +125,9 @@ class RuleBasedDispatcherTest {
 		val decisions = dispatcher.decide(observation(unapprovedTrains = trains))
 
 		assertThat(decisions).containsExactly(
-			DispatchDecision.ApproveTrain("T1"),
-			DispatchDecision.ApproveTrain("T2"),
-			DispatchDecision.ApproveTrain("T3")
+			HighLevelCommand.ApproveTrain("T1"),
+			HighLevelCommand.ApproveTrain("T2"),
+			HighLevelCommand.ApproveTrain("T3")
 		)
 	}
 
@@ -138,7 +139,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observation(approvedTrainCount = 1, unapprovedTrains = trains))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ApproveTrain("T1"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ApproveTrain("T1"))
 	}
 
 	@Test
@@ -148,7 +149,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observation(unapprovedTrains = listOf(queued("only"))))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ApproveTrain("only"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ApproveTrain("only"))
 	}
 
 	@Test
@@ -158,7 +159,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observation())
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	// ── Path advancement — OCCUPIED branch ──────────────────────────────────
@@ -170,7 +171,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observation(outerBlockInputs = listOf(input(TrackFacility.State.FREE))))
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -185,7 +186,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -207,7 +208,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -232,7 +233,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T1", "zB", "doA1"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "zB", "doA1"))
 	}
 
 	// ── Same-target re-request guard (Issue #1244) ──────────────────────────
@@ -277,7 +278,7 @@ class RuleBasedDispatcherTest {
 	fun awaitingInputDoesNotReRequestTheRouteItHolds() {
 		val decisions = RuleBasedDispatcher().decide(awaitingT1HoldingDoA1ThenT2Picking("zb"))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T2", "za", "zb"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T2", "za", "zb"))
 	}
 
 	/**
@@ -289,7 +290,7 @@ class RuleBasedDispatcherTest {
 	fun skippedAwaitingInputDoesNotClaimItsHeldEnd() {
 		val decisions = RuleBasedDispatcher().decide(awaitingT1HoldingDoA1ThenT2Picking("doA1"))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T2", "za", "doA1"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T2", "za", "doA1"))
 	}
 
 	@Test
@@ -300,7 +301,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T1", "zB", "doA1"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "zB", "doA1"))
 	}
 
 	@Test
@@ -335,8 +336,8 @@ class RuleBasedDispatcherTest {
 		val decisions = dispatcher.decide(observed)
 
 		assertThat(decisions).containsExactly(
-			DispatchDecision.ReservePath("T1", "za", "zb"),
-			DispatchDecision.ReservePath("T2", "zc", "zd")
+			HighLevelCommand.ReservePath("T1", "za", "zb"),
+			HighLevelCommand.ReservePath("T2", "zc", "zd")
 		)
 	}
 
@@ -360,7 +361,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T1", "za", "zb"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "za", "zb"))
 	}
 
 	@Test
@@ -383,7 +384,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	// ── Path advancement — the target choice (Issue #970) ───────────────────
@@ -408,7 +409,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T1", "zA", "doB2"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "zA", "doB2"))
 	}
 
 	@Test
@@ -431,7 +432,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -454,7 +455,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T1", "doB1", "B"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "doB1", "B"))
 	}
 
 	@Test
@@ -471,10 +472,10 @@ class RuleBasedDispatcherTest {
 			).copy(destinationName = "east_exit_1", destinationWaitSeconds = 0.0)
 
 		assertThat(dispatcher.decide(observation(innerBlockInputs = listOf(waiting))))
-			.containsExactly(DispatchDecision.NoAction)
+			.containsExactly(HighLevelCommand.NoOp())
 		val atBound = waiting.copy(destinationWaitSeconds = ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS)
 		assertThat(dispatcher.decide(observation(innerBlockInputs = listOf(atBound))))
-			.containsExactly(DispatchDecision.ReservePath("T1", "e32", "east_exit_2"))
+			.containsExactly(HighLevelCommand.ReservePath("T1", "e32", "east_exit_2"))
 	}
 
 	@Test
@@ -497,7 +498,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T2", "zA", "doB2"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T2", "zA", "doB2"))
 	}
 
 	@Test
@@ -528,7 +529,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observation(innerBlockInputs = listOf(inputK1, inputK2)))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T1", "doB1", "zB"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "doB1", "zB"))
 	}
 
 	// ── Path advancement — RESERVED branch ──────────────────────────────────
@@ -545,7 +546,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -567,7 +568,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.NoAction)
+		assertThat(decisions).containsExactly(HighLevelCommand.NoOp())
 	}
 
 	@Test
@@ -590,7 +591,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observed)
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T2", "zb", "outB"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T2", "zb", "outB"))
 	}
 
 	// ── All inputs evaluated independently ──────────────────────────────────
@@ -626,7 +627,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observation(innerBlockInputs = listOf(eligibleInput, ineligibleInput)))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("TA", "semA", "nextA"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("TA", "semA", "nextA"))
 	}
 
 	@Test
@@ -660,8 +661,8 @@ class RuleBasedDispatcherTest {
 		val decisions = dispatcher.decide(observation(innerBlockInputs = listOf(inputK1, inputK2)))
 
 		assertThat(decisions).containsExactly(
-			DispatchDecision.ReservePath("T1", "doB1", "zB1"),
-			DispatchDecision.ReservePath("T2", "doB2", "zB2")
+			HighLevelCommand.ReservePath("T1", "doB1", "zB1"),
+			HighLevelCommand.ReservePath("T2", "doB2", "zB2")
 		)
 	}
 
@@ -705,7 +706,7 @@ class RuleBasedDispatcherTest {
 
 		val decisions = dispatcher.decide(observation(innerBlockInputs = listOf(inputK1, inputK2)))
 
-		assertThat(decisions).containsExactly(DispatchDecision.ReservePath("T1", "doB1", "zB"))
+		assertThat(decisions).containsExactly(HighLevelCommand.ReservePath("T1", "doB1", "zB"))
 	}
 
 	@Test
@@ -741,8 +742,8 @@ class RuleBasedDispatcherTest {
 		val decisions = dispatcher.decide(observation(innerBlockInputs = listOf(inputA, inputB)))
 
 		assertThat(decisions).containsExactly(
-			DispatchDecision.ReservePath("TA", "semA", "nextA"),
-			DispatchDecision.ReservePath("TB", "semB", "nextB")
+			HighLevelCommand.ReservePath("TA", "semA", "nextA"),
+			HighLevelCommand.ReservePath("TB", "semB", "nextB")
 		)
 	}
 

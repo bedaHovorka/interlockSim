@@ -22,7 +22,7 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EntryJourneyPicker.JourneyTarget
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -149,7 +149,7 @@ class StructuralWorkedExampleTest : DispatcherKoinTestBase() {
 					agentService = agentService,
 					perceptionPort =
 						mockk<NetworkPerceptionPort> { every { snapshot() } returns SimulationSnapshot.EMPTY },
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort =
 						mockk<DispatchLoopSensorPort> { every { getQueuedTrains() } returns emptyList() },
 					sinkHolder = SinkHolder(),

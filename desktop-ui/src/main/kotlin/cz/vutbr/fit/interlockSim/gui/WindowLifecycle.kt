@@ -35,7 +35,11 @@ internal class WindowLifecycle(
 	private val dialogParent: java.awt.Component?,
 	private val isDirty: () -> Boolean,
 	private val save: () -> Boolean,
-	private val teardown: () -> Unit
+	/**
+	 * Frame's stop and cleanup before the exit; it calls the `proceed` it is given -- the dispose and the [exit] --
+	 * once, at once or later (Issue #1586: after the STOPPED of a run in flight), so the EDT never blocks.
+	 */
+	private val teardown: (proceed: () -> Unit) -> Unit
 ) {
 	/** Last bounds while the window was neither maximized nor iconified; saved on exit. */
 	private var lastNormalBounds: Rectangle? = null
@@ -152,12 +156,14 @@ internal class WindowLifecycle(
 	}
 
 	/**
-	 * Exits the application without saving.
+	 * Exits the application without saving: the window state is saved first, while the window still shows, then the
+	 * teardown runs and continues with the dispose and the exit (Issue #1586: maybe after a stopped run ended).
 	 */
 	private fun exitWithoutSaving() {
-		teardown()
 		saveWindowState()
-		handle.dispose()
-		exit(0)
+		teardown {
+			handle.dispose()
+			exit(0)
+		}
 	}
 }

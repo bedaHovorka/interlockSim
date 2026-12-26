@@ -138,4 +138,54 @@ sealed class CollisionWarning {
 		override val time: Double,
 		override val severity: Severity = Severity.CRITICAL
 	) : CollisionWarning()
+
+	/**
+	 * The emergency channel acted (Issue #1484; command-model ADR part 2 §2.6): [signalName] was put to STOP for
+	 * [trainId], or [trainId] was held there, by [author]. Always [Severity.WARNING], never CRITICAL: a restricting
+	 * act is not a hazard, so it pauses nothing and the Warnings tab does not take focus.
+	 *
+	 * @property trainId The train the act restricts.
+	 * @property signalName The signal put to STOP, or the held train's hold signal.
+	 * @property author Who decided it (`LLM`, `EMERGENCY_SYSTEM`, ...); `null` for an unattributed command.
+	 * @property act What was done, in English (for example "emergency cancel of route R4").
+	 * @property time Simulation time of the act.
+	 */
+	data class EmergencyAct(
+		val trainId: String,
+		val signalName: String,
+		val author: String?,
+		val act: String,
+		override val time: Double
+	) : CollisionWarning() {
+		override val severity: Severity get() = Severity.WARNING
+
+		/** One English sentence naming the train and the signal. */
+		fun describe(): String =
+			"Emergency act by ${author ?: "an unattributed command"}: $act; train $trainId, " +
+				"signal $signalName at STOP"
+	}
+
+	/**
+	 * A run notice of the operator display (Issue #1622, Goal 9B SP10.7): a counted automatic that acted (rows C1-C6
+	 * of the #1475 table), an R9 latency breach, or the summary of a kind past its listing bound. Always
+	 * [Severity.WARNING]: it pauses nothing, lights no indicator, takes no focus and opens no dialog.
+	 *
+	 * Built only by the GUI and shown through its warning presenter; never sent through the collision service's
+	 * emit, so its listeners and counters never see it.
+	 *
+	 * @property trainId the train the notice is about; `null` for a summary or a command that names no train
+	 * @property author who acted (`EXPIRY`, `ORPHAN_SWEEP`, `LLM`, ...); `null` for a summary or an unattributed command
+	 * @property kind the notice's kind (a counted-automatic row name, or `R9_LATENCY_BREACH`)
+	 * @property text the entry's one English line
+	 * @property time simulation time of the act, or of the run end for a summary
+	 */
+	data class RunNotice(
+		val trainId: String?,
+		val author: String?,
+		val kind: String,
+		val text: String,
+		override val time: Double
+	) : CollisionWarning() {
+		override val severity: Severity get() = Severity.WARNING
+	}
 }

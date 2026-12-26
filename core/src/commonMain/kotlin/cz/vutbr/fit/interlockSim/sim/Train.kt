@@ -373,6 +373,25 @@ class Train :
 		private var ownershipConflictWarned = false
 
 		/**
+		 * The next re-check of a wait deferred at the 180 s horizon (Issue #1675), or `null` when the current wait is
+		 * not deferred. Cleared with the rest of the wait bookkeeping.
+		 */
+		private var ownershipConflictRecheckAt: Double? = null
+
+		/**
+		 * Marks why the front stands (Issue #1675; [FrontStand]), or that it runs again (`null`). Only the [Front]
+		 * marks; the stall deferral reads the mark through [frontStand] and [pathWaitAt].
+		 */
+		protected fun markStand(
+			stand: FrontStand?,
+			at: DynamicPathSeparator? = null
+		) {
+			if (!isFront) return
+			frontStand = stand
+			pathWaitAt = at
+		}
+
+		/**
 		 * Waits before the next path query at the origin `InOut`, or stops the simulation when the
 		 * network offers no topological continuation from it at all (Issue #905, AC2).
 		 *
@@ -384,11 +403,16 @@ class Train :
 		 * @return `true` when the caller must return (the simulation has been stopped).
 		 */
 		private suspend fun holdOrStopAtOriginWithoutPath(where: DynamicInOut): Boolean {
+			markStand(FrontStand.NO_PATH_RETRY)
 			// Navigation answered with a topology verdict, not an ownership conflict, so an earlier
 			// wait no longer counts: the stall horizon measures *consecutive* conflicts.
 			resetOwnershipConflictWait()
 			originNoPathRetries++
 			if (originNoPathRetries >= MAX_ORIGIN_NO_PATH_RETRIES) {
+				// Issue #1645: a cap hit is never silent; the run record names the train with the bound.
+				emitRunAccountingEvent(
+					RunAccountingEvent.RetryCapReached(name, RetryCap.MAX_ORIGIN_NO_PATH_RETRIES, time())
+				)
 				env.errorStop(
 					SimulationException(
 						"Train $name: No topological path from origin InOut '${where.name}' " +
@@ -402,11 +426,54 @@ class Train :
 		}
 
 		/**
+		 * The planned stop of Issue #1590 (traffic-simulation-expert ruling, decision 7): when this is the [Front],
+		 * the train has a planned stop not yet made, the front is leaving a station track ([PlannedStop.stationTracks])
+		 * and [where] is a signal of that track, the train comes to a stand here, whatever the signal shows and before
+		 * the path is checked. It records the used track and the stand second, and stands until the ready second,
+		 * max(planned departure, stand + minimum dwell), through the existing [StationDwellProcess] and the
+		 * [isStationDwelling] flag. Then the wait bookkeeping starts over, so both stall horizons count from the ready
+		 * second. A train without a planned stop takes no branch.
+		 *
+		 * @return `true` when the train stood (the caller queries its path afresh).
+		 */
+		private suspend fun standForPlannedStop(where: DynamicPathSeparator): Boolean {
+			val stop = plannedStop ?: return false
+			if (!isFront || plannedStopState != PlannedStopState.PENDING) return false
+			val track = stop.stationTracks[current ?: return false] ?: return false
+			if (track.signals.none { it === where }) return false
+			engine.cancelAccelerating()
+			this@Train.stop()
+			// The commanded dwell of holdAtStation and the planned dwell exclude each other through the flag.
+			if (stationDwelling) waitUntil { !stationDwelling }
+			val stand = time()
+			val ready = maxOf(stop.plannedDepartureSecond, stand + stop.minimumDwellSeconds)
+			usedStationTrack = track.name
+			plannedReadySecond = ready
+			plannedStopState = PlannedStopState.DWELLING
+			emitTrainJourneyEvent(
+				TrainJourneyEvent.StoodOnStationTrack(this@Train.name, stop.number, stop.plannedTrack, track.name, stand)
+			)
+			logger.info {
+				"Train $number: planned stop on station track ${track.name} (planned ${stop.plannedTrack}) " +
+					"at $stand s; ready to depart at $ready s"
+			}
+			if (ready > stand) {
+				stationDwelling = true
+				Process.activate(StationDwellProcess(ready - stand))
+				waitUntil { !stationDwelling }
+			}
+			plannedStopState = PlannedStopState.DONE
+			resetOwnershipConflictWait()
+			return true
+		}
+
+		/**
 		 * Clears the wait bookkeeping, so a later stall is measured from its own beginning.
 		 */
 		private fun resetOwnershipConflictWait() {
 			ownershipConflictWaitSince = null
 			ownershipConflictWarned = false
+			ownershipConflictRecheckAt = null
 		}
 
 		/**
@@ -426,23 +493,31 @@ class Train :
 		 * `InOut` (`current == null`, holds no track) from one under way (holds a block that every
 		 * train behind it needs).
 		 *
+		 * Hold-aware (Issue #1580, owner ruling R31; ADR part 2 §2.5): while a hold is live on this
+		 * train neither horizon runs, and after the hold ends both are measured from the later of the
+		 * wait start and the hold end, with the WARN of the earlier wait forgotten
+		 * ([resetOwnershipConflictWait]). Only the held train is exempt: a train that waits behind it
+		 * keeps both horizons. The same single wait serves: the hold terms only enter its condition,
+		 * which kDisco re-tests after every event, so the hold's end at a control step is seen there.
+		 *
 		 * @return `true` when the caller must return (the simulation has been stopped).
 		 */
 		private suspend fun waitForPathOrReportStall(where: DynamicPathSeparator): Boolean {
-			val since = ownershipConflictWaitSince ?: time().also { ownershipConflictWaitSince = it }
+			markStand(FrontStand.PATH_WAIT, where)
+			val start = ownershipConflictWaitSince ?: time().also { ownershipConflictWaitSince = it }
 			val available = env.createPathAvailableCondition(name, where)
-			val horizon =
-				if (ownershipConflictWarned) {
-					OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS
-				} else {
-					OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS
-				}
-			val deadline = since + horizon
-			waitUntil(Condition { available.test() || time() >= deadline })
+			waitUntil(Condition { available.test() || stallHorizonReached(start) })
 			if (available.test()) {
 				resetOwnershipConflictWait()
 				return false
 			}
+			val holdEnd = holdEndAfter(start)
+			if (holdEnd != null) {
+				// A hold ended during this wait: the wait counts from its end, the earlier WARN included.
+				resetOwnershipConflictWait()
+				ownershipConflictWaitSince = holdEnd
+			}
+			val since = checkNotNull(ownershipConflictWaitSince)
 			val waited = (time() - since).toInt() // truncates to whole seconds; the log reads "N s" intentionally
 			val atOrigin = current == null
 			if (!ownershipConflictWarned) {
@@ -460,17 +535,54 @@ class Train :
 				}
 				return false
 			}
+			val deferral = stallDeferralSource()
+			val decision = deferral?.verdict(name)?.decideAtHorizon(since, time(), deferral.hardBoundSeconds)
+			if (decision is StallDecision.Defer) {
+				if (ownershipConflictRecheckAt == null) {
+					logger.info {
+						"$name: waits at '$where' past ${OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS.toInt()} s, backed by " +
+							"${decision.backedBy}, which progresses on its own; the run stops if the wait passes " +
+							"${deferral.hardBoundSeconds.toInt()} s."
+					}
+				}
+				ownershipConflictRecheckAt = decision.recheckAt
+				return false
+			}
+			val reason = (decision as? StallDecision.Stop)?.reason?.let { " $it" }.orEmpty()
 			env.errorStop(
 				SimulationException(
 					if (atOrigin) {
-						"$name: no entry route reserved at InOut '$where' after $waited s of waiting."
+						"$name: no entry route reserved at InOut '$where' after $waited s of waiting.$reason"
 					} else {
 						"$name: no route extension at '$where' after $waited s of waiting. " +
-							"The train holds track it cannot leave."
+							"The train holds track it cannot leave.$reason"
 					}
 				)
 			)
 			return true
+		}
+
+		/**
+		 * The end of this train's latest hold when it ended after [start], else `null` (Issue #1580).
+		 */
+		private fun holdEndAfter(start: Double): Double? = holdEvaluatorSource()?.holdEndedAt(name)?.takeIf { it > start }
+
+		/**
+		 * Whether the stall horizon of the wait that began at [start] has been reached (Issue #1580): never
+		 * while a hold is live on this train; after a hold that ended during the wait, measured from the hold end
+		 * with the WARN horizon first, else from [start] with the horizon of [ownershipConflictWarned].
+		 * Reads only; called from the wait's condition.
+		 */
+		private fun stallHorizonReached(start: Double): Boolean {
+			val holds = holdEvaluatorSource()
+			if (holds?.isHeld(name) == true) return false
+			val holdEnd = holdEndAfter(start)
+			val from = holdEnd ?: start
+			if (ownershipConflictWarned && holdEnd == null) {
+				// Issue #1675: a deferred wait is next asked at its re-check.
+				return time() >= (ownershipConflictRecheckAt ?: (from + OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS))
+			}
+			return time() >= from + OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS
 		}
 
 		/**
@@ -495,12 +607,17 @@ class Train :
 			pathResult: PathResult,
 			where: DynamicPathSeparator
 		): Boolean {
+			markStand(FrontStand.NO_PATH_RETRY)
 			// Navigation served this train with something other than an ownership conflict, so an
 			// earlier wait no longer counts: the stall horizon measures *consecutive* conflicts.
 			resetOwnershipConflictWait()
 			if (pathResult is PathResult.NoTopologicalPath) {
 				midJourneyNoPathRetries++
 				if (midJourneyNoPathRetries >= MAX_MID_JOURNEY_NO_PATH_RETRIES) {
+					// Issue #1645: a cap hit is never silent; the run record names the train with the bound.
+					emitRunAccountingEvent(
+						RunAccountingEvent.RetryCapReached(name, RetryCap.MAX_MID_JOURNEY_NO_PATH_RETRIES, time())
+					)
 					env.errorStop(
 						SimulationException(
 							"Train $name: navigation reports no usable path from '$where' after " +
@@ -569,6 +686,11 @@ class Train :
 					if (isFront) emitTrainJourneyEvent(TrainJourneyEvent.Exited(this@Train.name, where.name, time()))
 					break
 				}
+
+				// Issue #1590: the planned stop comes before the path query, so a dwell never sits in
+				// waitForPathOrReportStall and both stall horizons start at the ready second. The path
+				// carried from before the stand is stale after it and is queried again.
+				if (standForPlannedStop(where)) carriedPathResult = null
 
 				/**
 				 * PathResult Pattern Matching (Issue #291, PR #358)
@@ -683,6 +805,7 @@ class Train :
 								holdOrStopAtOriginWithoutPath(where)
 							else -> holdOrStopAfterNoUsablePath(pathResult, where)
 						}
+					markStand(null) // Issue #1675: each of the three branches marked its stand
 					if (stopped) return
 					continue // Restart loop to retry path request
 				}
@@ -1036,7 +1159,9 @@ class Train :
 				env.report(semaphore.signal.toString(), this@Train, ReportType.TRAIN_EVENTS)
 
 				// freePath(separator, next); // (the train sets up the path to the next semaphore itself on stopping)
+				markStand(FrontStand.SIGNAL)
 				waitUntil(allowingSignal(semaphore, separator))
+				markStand(null)
 				logger.debug { "Train $number received allowing signal from semaphore, resuming movement" }
 				env.report("OK " + semaphore.signal, this@Train, ReportType.TRAIN_EVENTS)
 
@@ -1257,7 +1382,9 @@ class Train :
 			// suspends here — every command the resume issues therefore lands on a passivated
 			// Engine, the kdisco#73-safe shape. A future reordering of those checks is the one
 			// edit that could reintroduce the double-command hazard.
+			markStand(FrontStand.SIGNAL)
 			waitUntil { clearanceHoldOver(semaphore) }
+			markStand(null)
 			// Route lost wins over aspect cleared: an allowing aspect without a route must never
 			// move a train into unreserved blocks. The check re-queries instead of reusing the
 			// wait condition's last evaluation on purpose: an event in the same instant can land
@@ -2030,6 +2157,31 @@ class Train :
 	var exitName: String? = null
 		private set
 
+	/**
+	 * The hold table of the loop that runs this train (Issue #1580): `ShuntingLoop` sets it when it queues the
+	 * train. The stall horizon of [Site.waitForPathOrReportStall] reads it; it answers `null` (no hold table, so
+	 * the horizon is not hold-aware) for a train of any other harness.
+	 */
+	internal var holdEvaluatorSource: () -> TrainHoldEvaluator? = { null }
+
+	/**
+	 * The stall deferral of the loop that runs this train (Issue #1675): `ShuntingLoop` sets it when it runs planned
+	 * entries with a planned dwell. [Site.waitForPathOrReportStall] asks it at the 180 s horizon and at each re-check;
+	 * it answers `null` (no deferral: the 180 s stop of Issue #943) for a train of any other run.
+	 */
+	internal var stallDeferralSource: () -> StallDeferral? = { null }
+
+	/**
+	 * Why the front stands for another train or for the dispatcher (Issue #1675), or `null` while it runs or dwells.
+	 * Read by the stall deferral only. Simulation thread only.
+	 */
+	internal var frontStand: FrontStand? = null
+		private set
+
+	/** The separator of a [FrontStand.PATH_WAIT] stand (Issue #1675), else `null`. */
+	internal var pathWaitAt: DynamicPathSeparator? = null
+		private set
+
 	/** @see timetableOriginName */
 	val scheduledDepartureTime: Double
 		get() = timetable.getInTime().value
@@ -2204,10 +2356,45 @@ class Train :
 		get() = getVelocity() == 0.0
 
 	/**
-	 * Backing flag for [isStationDwelling]; set by [holdAtStation] and cleared by
-	 * [StationDwellProcess] when the dwell expires.
+	 * Backing flag for [isStationDwelling]; set by [holdAtStation] and by a planned stop (Issue #1590) and cleared
+	 * by [StationDwellProcess] when the dwell expires.
 	 */
 	private var stationDwelling: Boolean = false
+
+	/**
+	 * The planned stop of this train (Issue #1590): `ShuntingLoop` sets it when it queues a planned train; `null`
+	 * (every other train) takes no planned-stop branch.
+	 */
+	internal var plannedStop: PlannedStop? = null
+
+	/** Where this train is in its [plannedStop]. */
+	private var plannedStopState: PlannedStopState = PlannedStopState.PENDING
+
+	/** The station track this train stood on for its [plannedStop]; `null` before it stood (Issue #1590). */
+	var usedStationTrack: String? = null
+		private set
+
+	/**
+	 * The second this train is ready to depart from its planned stop, max(planned departure, stand + minimum dwell);
+	 * `null` before it stood (Issue #1590).
+	 */
+	var plannedReadySecond: Double? = null
+		private set
+
+	/**
+	 * Whether this train still awaits its planned departure (Issue #1590): it has a [plannedStop] it has not
+	 * stood out yet, from its queueing until the ready second. Read with a station-track input it says "no route
+	 * beyond this departure signal now" (`BlockInputObservation.ownerAwaitsPlannedDeparture`). `false` for a train
+	 * without a planned stop. Simulation thread only.
+	 */
+	val awaitsPlannedDeparture: Boolean
+		get() =
+			plannedStop != null &&
+				when (plannedStopState) {
+					PlannedStopState.PENDING -> true
+					PlannedStopState.DWELLING -> time() < checkNotNull(plannedReadySecond)
+					PlannedStopState.DONE -> false
+				}
 
 	/**
 	 * Whether a station dwell ([holdAtStation]) is currently in progress.

@@ -18,6 +18,13 @@ import kotlinx.serialization.Serializable
  * [KoogAgentPlanAdapter.inferenceTimeout] stall, before probing once to see if the LLM has
  * recovered.
  *
+ * ## Which failures feed it (Issue #1714)
+ *
+ * Only server failures: a missed deadline (with or without a partial emission), a transport failure and the
+ * catch-all exception (`SilentCycleCause.SERVER_FAILURES`) call [recordFailure]. A cycle that failed although the
+ * server answered — iterations exhausted, a parse error, an answer with no tool call — calls [recordSuccess]
+ * (F1 of the #1630 findings ruling); a generation cut by `num_predict` stays a failure (#1342).
+ *
  * ## Why simulation time, not wall-clock
  *
  * [shouldAttempt] and [recordFailure] take `simTime` from the same [cz.vutbr.fit.interlockSim.sim.DispatchObservation]
@@ -43,6 +50,17 @@ import kotlinx.serialization.Serializable
  * earlier's. A probe caller cancelled before it can record either verdict must call
  * [abandonProbe] (KoogAgentPlanAdapter does this in a `try/finally`), or the breaker grants no
  * probe ever again while stuck in HALF_OPEN.
+ *
+ * ## Agent-creation failures (Issue #1635, open point of the #1413 ruling, decision 5)
+ *
+ * Decided in #1635: a **transport** failure at agent creation (a refused or reset connection, an HTTP
+ * error status — `SilentCycleCause.TRANSPORT` by `InferenceFailureClassifier`) calls [recordFailure],
+ * so a down Ollama opens the breaker; any other creation failure does not, because it says nothing
+ * about the model's server. To make an open breaker spare the creation too, `KoogAgentPlanAdapter`
+ * asks [shouldAttempt] before it creates the agent, and its `try/finally` [abandonProbe] covers a
+ * creation failure that records no verdict. The model warm-up itself never fails a creation:
+ * `OllamaModelPrewarmer.warmUp` is non-fatal, so a down or hanging Ollama is met once at warm-up and
+ * then by the first inferences, whose transport failures or deadline misses feed the breaker as usual.
  *
  * Not thread-safe beyond [Synchronized] on the mutating methods ([shouldAttempt], [recordSuccess],
  * [recordFailure], [abandonProbe]) and on [metricsSnapshot] — cheap insurance against the same

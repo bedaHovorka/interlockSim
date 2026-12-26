@@ -13,22 +13,21 @@ import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.CorrelationCycleCounter
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogDispatchAgent
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
-import cz.vutbr.fit.interlockSim.sim.Dispatcher
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
@@ -66,7 +65,6 @@ class CompositeTickListenerTest {
 
 	private fun koogAdapter(
 		koogAgent: KoogDispatchAgent,
-		fallback: Dispatcher,
 		inferenceTimeout: Duration = Duration.ofSeconds(30),
 		cycleHistory: CycleHistory = CycleHistory(capacity = 0)
 	): KoogAgentPlanAdapter {
@@ -76,9 +74,8 @@ class CompositeTickListenerTest {
 		return KoogAgentPlanAdapter(
 			agentFactory,
 			context,
-			fallback,
 			inferenceTimeout,
-			ActuatorCommandQueue(),
+			CorrelationCycleCounter(),
 			SinkHolder(),
 			cycleHistory
 		)
@@ -88,9 +85,8 @@ class CompositeTickListenerTest {
 	@DisplayName("two listeners on one adapter both receive every tick")
 	fun `two listeners on one adapter both receive every tick`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		val adapter = koogAdapter(koogAgent, fallback)
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
+		val adapter = koogAdapter(koogAgent)
 
 		val seenByA = mutableListOf<TickOutcome>()
 		val seenByB = mutableListOf<TickOutcome>()
@@ -110,9 +106,8 @@ class CompositeTickListenerTest {
 	@DisplayName("a listener registered before AgentLoopDriver still receives ticks")
 	fun `a listener registered before AgentLoopDriver still receives ticks`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
-		val adapter = koogAdapter(koogAgent, fallback)
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
+		val adapter = koogAdapter(koogAgent)
 
 		val seenByEarly = mutableListOf<TickOutcome>()
 		// Registered BEFORE AgentLoopDriver is constructed — this is the production wiring
@@ -128,7 +123,7 @@ class CompositeTickListenerTest {
 			AgentLoopDriver(
 				perceptionPort = perceptionPort,
 				planner = adapter,
-				commandQueue = ActuatorCommandQueue(),
+				commandQueue = DirectDecisionHandOff(),
 				controller = mockk<SimulationController>(relaxed = true),
 				plannerTickSource = adapter
 			)
@@ -168,10 +163,9 @@ class CompositeTickListenerTest {
 	@DisplayName("a throwing listener cannot break plan(): it returns, history records, outcome is unaffected")
 	fun `a throwing listener cannot break plan`() {
 		val koogAgent = mockk<KoogDispatchAgent>()
-		coEvery { koogAgent.decideAsync(any()) } returns listOf(DispatchDecision.NoAction)
-		val fallback = mockk<Dispatcher>()
+		coEvery { koogAgent.decideAsync(any()) } returns listOf(HighLevelCommand.NoOp())
 		val history = CycleHistory(capacity = 5)
-		val adapter = koogAdapter(koogAgent, fallback, cycleHistory = history)
+		val adapter = koogAdapter(koogAgent, cycleHistory = history)
 
 		val seenAfter = mutableListOf<TickOutcome>()
 		adapter.addTickListener(PlannerTickListener { error("listener failure") })
@@ -181,6 +175,5 @@ class CompositeTickListenerTest {
 
 		assertThat(history.snapshot().map { it.outcome }).isEqualTo(listOf(TickOutcome.LLM_ACTIONS))
 		assertThat(seenAfter).isEqualTo(listOf(TickOutcome.LLM_ACTIONS))
-		coVerify(exactly = 0) { fallback.decide(any()) }
 	}
 }

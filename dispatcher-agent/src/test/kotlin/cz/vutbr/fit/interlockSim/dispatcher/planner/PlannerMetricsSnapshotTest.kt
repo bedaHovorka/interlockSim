@@ -67,8 +67,47 @@ class PlannerMetricsSnapshotTest {
 		}.isInstanceOf(IllegalArgumentException::class)
 			.hasMessage(
 				"ollamaSuccessCount=3 must equal the outcomeCounts sum over " +
-					"LLM-success outcomes (2); see the success/fallback partition on " +
-					"PlannerMetricsSnapshot"
+					"LLM-success outcomes (2) minus failedAfterEmissionSuccessCount (0); see the " +
+					"success/fallback partition on PlannerMetricsSnapshot"
 			)
+	}
+
+	@Test
+	fun `a success-outcome tick that failed after an emission is not credited to the LLM`() {
+		val snapshot =
+			PlannerMetricsSnapshot(
+				ollamaSuccessCount = 1L,
+				outcomeCounts = mapOf(TickOutcome.LLM_ACTIONS to 2L, TickOutcome.RULE_FALLBACK to 2L),
+				failedAfterEmissionSuccessCount = 1L
+			)
+
+		assertThat(snapshot.fallbackCount).isEqualTo(3L)
+		assertThat(snapshot.ollamaSuccessRate).isEqualTo(0.25)
+	}
+
+	@Test
+	fun `constructor rejects a failed-after-emission count above the success-outcome sum`() {
+		assertFailure {
+			PlannerMetricsSnapshot(
+				ollamaSuccessCount = -1L,
+				outcomeCounts = mapOf(TickOutcome.LLM_ACTIONS to 2L),
+				failedAfterEmissionSuccessCount = 3L
+			)
+		}.isInstanceOf(IllegalArgumentException::class)
+			.hasMessage(
+				"failedAfterEmissionSuccessCount=3 must be between 0 and the outcomeCounts sum over " +
+					"LLM-success outcomes (2)"
+			)
+	}
+
+	@Test
+	fun `constructor rejects a negative failed-after-emission count`() {
+		assertFailure {
+			PlannerMetricsSnapshot(
+				ollamaSuccessCount = 3L,
+				outcomeCounts = mapOf(TickOutcome.LLM_ACTIONS to 2L),
+				failedAfterEmissionSuccessCount = -1L
+			)
+		}.isInstanceOf(IllegalArgumentException::class)
 	}
 }

@@ -34,12 +34,11 @@ enum class DispatcherArm(
 	/**
 	 * LLM dispatcher using constrained-JSON output mode.
 	 *
-	 * Retired unmeasured (Issue #991, 2026-09-25): no sweep campaign ever exercised it. Kept for
-	 * the arm taxonomy only — [DispatcherRunSnapshot] serialization and cross-run aggregation
-	 * still group runs by arm. Nothing constructs it, and the non-production reference loop's
-	 * constrained-JSON occupant is the
-	 * [ConstrainedJsonEmissionStrategy][cz.vutbr.fit.interlockSim.dispatcher.ConstrainedJsonEmissionStrategy]
-	 * *type*, not this enum value — `DispatchTickLoop` has no arm parameter.
+	 * Retired unmeasured (Issue #991, 2026-09-25): no sweep campaign ever exercised it. Kept for the arm taxonomy
+	 * only — [DispatcherRunSnapshot] serialization and cross-run aggregation still group runs by arm. Nothing
+	 * constructs it: the JSON-plan mode of Issue #1632 (`ToolMode.JSON_PLAN`) is a tool mode of the LLM arm, so its
+	 * runs record [LLM_TOOL_CALLING] with the tool mode `JSON_PLAN` in `modelProfile.toolMode` and the sampling seed in
+	 * `params.seed`. (The retired reference class `ConstrainedJsonEmissionStrategy` was deleted by #1632.)
 	 */
 	LLM_CONSTRAINED_JSON,
 

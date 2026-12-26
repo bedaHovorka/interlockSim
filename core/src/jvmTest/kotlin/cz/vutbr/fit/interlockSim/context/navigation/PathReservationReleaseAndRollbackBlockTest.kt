@@ -39,8 +39,8 @@ import org.junit.jupiter.params.provider.ValueSource
  */
 @Tag("integration-test")
 class PathReservationReleaseAndRollbackBlockTest : PathReservationServiceTestBase() {
-	/** The rollback step is internal to `:core`, so it is reached through the implementation type. */
-	private fun rollbackStep(): DefaultPathReservationService = service as DefaultPathReservationService
+	/** The rollback step is internal to `:core`, held by the implementation type (Issue #1546). */
+	private fun rollbackStep(): BlockRollbackStep = (service as DefaultPathReservationService).blockRollbackStep
 
 	private fun releasedEventsFor(
 		listener: RecordingBlockOccupancyListener,

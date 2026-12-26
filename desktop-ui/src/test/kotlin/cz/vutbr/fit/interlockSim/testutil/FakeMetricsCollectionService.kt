@@ -11,6 +11,7 @@
 package cz.vutbr.fit.interlockSim.testutil
 
 import cz.vutbr.fit.interlockSim.context.navigation.OpenContention
+import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsHistory
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
@@ -149,6 +150,8 @@ class FakeMetricsCollectionService(
 		shownToDispatcher: Int,
 		topologyCapacity: Int
 	) = Unit
+
+	override fun recordThroughRouteCapacity(capacity: ThroughRouteCapacity) = Unit
 
 	/** What [latestOpenContentions] returns; none by default (Issue #1305). */
 	@Volatile

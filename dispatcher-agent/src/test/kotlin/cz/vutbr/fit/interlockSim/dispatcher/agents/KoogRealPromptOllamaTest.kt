@@ -12,8 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 import assertk.assertThat
 import assertk.assertions.isEmpty
 import assertk.assertions.isNotEmpty
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.RejectionCode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -115,7 +115,7 @@ import org.junit.jupiter.api.extension.ExtendWith
  * | Candidate property | Probe | Verdict |
  * |---|---|---|
  * | The unconditional `no_op` catch-all bullet | narrowed to the empty-station case, then deleted outright | **invalid probe** — `NoOpTool.description` independently tells the model "Call this when you have examined the current state and determined there is nothing to do", every cycle, through the tool schema. The model called `no_op` in every probe run. No system-prompt edit can remove this property from what the model sees. |
- * | Turn termination ("only a plain-text reply ends the tick") | delete the clause from the system prompt | **invalid probe, by inspection** — [KoogDispatchAgentImpl.buildUserPrompt]'s deliberately-last line says "When your actions for this tick are done, finish with one short plain-text sentence and no further tool calls" on every cycle, unconditionally. Same structural problem as the Signals row above; not run. |
+ * | Turn termination ("only a plain-text reply ends the tick") | delete the clause from the system prompt | **invalid probe, by inspection** — [CycleMessageRenderer.render]'s deliberately-last line says "When your actions for this tick are done, finish with one short plain-text sentence and no further tool calls" on every cycle, unconditionally. Same structural problem as the Signals row above; not run. |
  * | The per-tick action budget being stated at all | 3 cycles, three queued trains, `SinkHolder(maxActionsPerTick = 1)` | **not assertable** — the assertion fails against the *correct* prompt. `qwen2.5:7b-instruct` exceeded the cap in every cycle, producing 5 `ACTION_LIMIT_EXCEEDED` rejections; [PromptVariant.BASELINE], which states the budget three times, produced **the same 5**. Stating the budget more often does not help, and what actually stops the model is [SinkHolder]'s own terminal rejection message. |
  *
  * The third row is the useful measurement of the three, and it is the reason SP2c.11's compression
@@ -262,7 +262,8 @@ class KoogRealPromptOllamaTest : DispatcherKoinTestBase() {
 			systemPrompt: String?,
 			cycleHistory: CycleHistory,
 			outcomeFeed: AppliedOutcomeFeed?,
-			stationCapacity: Int
+			stationCapacity: Int,
+			messageParts: CycleMessageParts
 		): KoogDispatchAgent =
 			delegate.createDispatchAgent(
 				modelName = modelName,
@@ -332,7 +333,7 @@ class KoogRealPromptOllamaTest : DispatcherKoinTestBase() {
 				// a model copying an id from an earlier turn is wrong on the next one.
 				queued =
 					if (cycle % 2 == 0) {
-						listOf(QueuedTrainObservation(trainId = thirdTrainId, destinationInOutName = "B"))
+						listOf(QueuedTrainObservation(trainId = thirdTrainId, destinationInOutName = "B", entryInOutName = "A"))
 					} else {
 						emptyList()
 					}
@@ -378,7 +379,7 @@ class KoogRealPromptOllamaTest : DispatcherKoinTestBase() {
 					ollamaConfig = config,
 					agentService = RecordingAgentService(DefaultAgentService(OllamaSimpleExecutor(config), config), recorder),
 					perceptionPort = perceptionPort,
-					commandQueue = ActuatorCommandQueue(),
+					emissionPoster = DirectDecisionHandOff(),
 					dispatchLoopSensorPort = sensorPort,
 					sinkHolder = SinkHolder()
 				)

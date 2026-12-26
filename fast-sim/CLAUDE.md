@@ -42,7 +42,8 @@ filed under the JVM example it equals (`NativeExampleRegistry.jvmTwinOf`: `shunt
 `shuntingLoopSync`, `cervenyUjezd` → `cervenyUjezdSync`), because the plain JVM names run the
 dispatcher-agent stack. The flag is one token (`--runs-root <dir>` is rejected), removed from the
 positional arguments like the other flags; stdout stays as it is without it, and the written
-path goes to stderr. `sim` mode rejects the flag (the JVM `sim` mode persists nothing either).
+path goes to stderr. `sim` mode accepts the flag too (Issue #1485) and files its run under
+`sim-<file base name>`, a completed run and a failed one alike.
 A run that received SIGINT is not persisted.
 
 Tests use `kotlin.test` only — no JUnit, no test tags. Benchmarking:

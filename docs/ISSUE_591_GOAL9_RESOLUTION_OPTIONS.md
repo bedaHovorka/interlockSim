@@ -6,6 +6,12 @@
 **Parent analysis:** [`ISSUE_591_SCALE_LIVELOCK_ANALYSIS.md`](ISSUE_591_SCALE_LIVELOCK_ANALYSIS.md) (root cause and missing model behaviour)
 **Scope:** Research only — no implementation. Catalogues **options**, their mechanisms, trade-offs, gaps, and recommended combinations.
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** Section 3 and Options B-G describe Goal 9 as it
+> shipped. Goal 9B removed `AutoConflictResolutionService` (#1453), `StrategyPreferenceStore` and
+> `DispatcherPreferenceStore` (#1454) and `TemporalConflictDetector` (#1455), so Options E, F and G cannot be built
+> as written. `ConflictResolver`, `ConflictResolutionRanker` and `ConflictResolutionPanel` still exist; their
+> suggestions are advisory and "Apply" is disabled. Making them real is Goal 9C (#1443).
+
 > **⚠️ Owner decision (2026-07-11, PR #631 review):** Goal 9 as shipped is judged
 > **not realistic**; a more realistic **Goal 9B** update will be prepared in the
 > future, **after Goal 1B** (whose paramount example is the Praha hlavní nádraží
@@ -14,7 +20,7 @@
 > from — not as machinery to wire into the dispatcher as-is.
 
 > **⚠️ Premise correction (recorded 2026-11-06):** the Goal 1B SP4 ruling of
-> 2026-10-11 (`docs/goal9b-demands/SP4-bounded-route-search.md`, ruling comment on
+> 2026-10-11 ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md), ruling comment on
 > [#591](https://github.com/bedaHovorka/interlockSim/issues/591#issuecomment-6107334402))
 > withdrew the parent doc's cost model: the ~2.7 s per-pair figure measured the
 > **switch-blind** `findAllTopologicalPaths` listing, not the switch-constrained
@@ -23,7 +29,7 @@
 > cached search (#1190). SP11 additionally recorded 20/20 completions at a 3,600 s
 > horizon with full-path reservation and no incremental reservation, which withdraws
 > the "completion requires incremental reservation" premise
-> (`docs/goal9b-demands/SP11-exit-calibration.md`). Passage-level notes below carry
+> ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)). Passage-level notes below carry
 > the same date; the Goal 9B inventory value of the options is unchanged.
 
 ---
@@ -42,9 +48,9 @@ that loop has a Goal 9 counterpart designed to replace it:
 | Polling retry every sim-second at full search cost | Event-driven wake-up: conflict + `BlockEvent.BlockReleased` subscriptions (SP1 + #569) |
 | No backoff / no alternative strategy on `AllPathsBlocked` | `ConflictResolution.HoldTrain` / `Reroute` / `SpeedAdjust` candidates (SP3) |
 | No prioritisation between competing blocked trains | `ConflictResolutionRanker` impact scoring (SP4) |
-| No headless decision-maker | `AutoConflictResolutionService.applyTopRanked` (SP5) — currently inert by design |
+| No headless decision-maker | `AutoConflictResolutionService.applyTopRanked` (SP5) — currently inert by design (removed by #1453) |
 | Conflicts only become visible as a CI timeout | Contention tracking (`blockedSince`, `flushUnresolvedConflicts`) is watchdog-ready telemetry |
-| No prediction — conflicts detected only on collision course | `TemporalConflictDetector` lookahead (SP2) — currently inert (no projection provider) |
+| No prediction — conflicts detected only on collision course | `TemporalConflictDetector` lookahead (SP2) — currently inert, no projection provider (removed by #1455; its provider contract, overlap and dedup rules are kept in #1497) |
 
 **Headline findings:**
 
@@ -64,7 +70,7 @@ that loop has a Goal 9 counterpart designed to replace it:
    *Corrected 2026-11-06:* the ~2.7 s figure is the parent doc's §2.3 switch-blind
    listing, not the search `findRoutes` runs. SP4 measured all 110 pairs at 121 ms
    uncached (slowest pair 2.6 ms) and shipped the bounded, cached search
-   (`docs/goal9b-demands/SP4-bounded-route-search.md`). Pair-scoping the resolver
+   ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)). Pair-scoping the resolver
    call to the blocked train's `(inIo, outIo)` remains a latency nicety, not a
    prerequisite.
 4. **Goal 9 does not remove the need for the P0 hot-loop fix** (parent doc §3) or the
@@ -104,12 +110,12 @@ All items below exist on `develop` today (Goal 9 marked ✅ COMPLETE 2026-07-06 
 |---|---|---|---|
 | SP1 | `ConflictDetectedEvent(block, trainId, conflictingTrainId, time)` | `sim/conflict/ConflictDetectedEvent.kt` | **Live.** Emitted by `DefaultPathReservationService` at reservation time — on registry `Conflict` (line ~455) and on the **first** observation of a blocked-path contention (`recordContentionAndEmitIfNew`, deduplicated per `(trainId, block)`) |
 | SP1 | `SimulationEnvironment.onConflictDetectedEvent(listener)` | `context/SimulationEnvironment.kt:508`, impl `DefaultSimulationContext.kt:1211` | **Live**, no production subscriber |
-| SP2 | `TemporalConflictDetector` + `ProjectedOccupancy` + `TemporalConflictEvent` | `sim/conflict/TemporalConflictDetector.kt` | **Wired but inert** — its own KDoc: "no production code path calls `registerProjectionProvider` yet … it never emits a `TemporalConflictEvent` in a real simulation run" |
+| SP2 | `TemporalConflictDetector` + `ProjectedOccupancy` + `TemporalConflictEvent` | `sim/conflict/TemporalConflictDetector.kt` | **Wired but inert** — its own KDoc: "no production code path calls `registerProjectionProvider` yet … it never emits a `TemporalConflictEvent` in a real simulation run" (removed by #1455; its provider contract, overlap and dedup rules are kept in #1497) |
 | SP3 | `ConflictResolution` sealed hierarchy: `HoldTrain`, `Reroute`, `SpeedAdjust`, each with `EstimatedImpact` | `sim/conflict/ConflictResolution.kt` | Model only — advisory, nothing enacts them |
 | SP3 | `DefaultConflictResolver.generateResolutions` (hold always; reroutes via `RouteFinder` over all InOut pairs, deduped, cost-sorted, capped; speed-adjust always) | `sim/conflict/DefaultConflictResolver.kt` | Live for the UI path; **position-agnostic** (its KDoc: actionability deferred to SP4/#568) |
-| SP4 | `ConflictResolutionRanker` — deterministic impact scoring, plus preference-weighted overload | `sim/conflict/ConflictResolutionRanker.kt` | Live |
-| SP5 | `AutoConflictResolutionService.applyTopRanked(event)` — headless top-choice picker | `sim/conflict/AutoConflictResolutionService.kt`, `DefaultAutoConflictResolutionService.kt` | **Intentionally inert** — documented as "the headless wiring point for Goal 10's deliberative dispatcher" |
-| SP6/SC4 | `StrategyPreferenceStore` + `DispatcherPreferenceStore` — per-conflict-type strategy learning | `sim/conflict/StrategyPreferenceStore.kt`, `DispatcherPreferenceStore.kt` | Live (operator Apply path) |
+| SP4 | `ConflictResolutionRanker` — deterministic impact scoring, plus preference-weighted overload | `sim/conflict/ConflictResolutionRanker.kt` | **Live** (the preference-weighted overload was removed by #1454) |
+| SP5 | `AutoConflictResolutionService.applyTopRanked(event)` — headless top-choice picker | `sim/conflict/AutoConflictResolutionService.kt`, `DefaultAutoConflictResolutionService.kt` | **Intentionally inert** — documented as "the headless wiring point for Goal 10's deliberative dispatcher" (removed by #1453) |
+| SP6/SC4 | `StrategyPreferenceStore` + `DispatcherPreferenceStore` — per-conflict-type strategy learning | `sim/conflict/StrategyPreferenceStore.kt`, `DispatcherPreferenceStore.kt` | Removed by #1454 (the operator Apply path is now advisory-only) |
 | SP7 | `ConflictResolutionPanel` operator UI | `desktop-ui/.../gui/conflict/` | Live (GUI only; irrelevant to headless scale test) |
 | — | Contention telemetry: `blockedSince` map, `clearBlockedTracking`, `flushUnresolvedConflicts` | `context/navigation/DefaultPathReservationService.kt` | Live |
 
@@ -251,7 +257,7 @@ retries starve the dispatch queue.
 *Corrected 2026-11-06: the completion argument is withdrawn.* A cap on block-disjoint
 routes is a concurrency bound, not a completion bound — released routes are reused by
 later trains, and SP11 measured 20/20 completions on full-path reservation without
-rerouting (`docs/goal9b-demands/SP11-exit-calibration.md`). Rerouting raises
+rerouting ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)). Rerouting raises
 throughput and removes head-of-line blocking; it is not what makes completion
 reachable.
 
@@ -269,7 +275,7 @@ reachable.
 
   *Corrected 2026-11-06: the "minutes" estimate rests on the withdrawn 2.7 s figure.
   SP4 measured a full 110-pair scan at 121 ms uncached and shipped the bounded, cached
-  search (`docs/goal9b-demands/SP4-bounded-route-search.md`, SP4 = #1190). Calling the
+  search ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md), SP4 = #1190). Calling the
   resolver from the dispatcher hot path is no longer prohibited on cost grounds.*
 - Reroute equality relies on dynamic-block identity (`route.segments.none { it ==
 - Reroute equality relies on dynamic-block identity (`route.segments.none { it ==
@@ -501,7 +507,7 @@ To keep expectations honest, four things remain outside Goal 9's reach:
    simultaneous disjoint routes does not set a completion ceiling — released routes
    are reused by later trains. SP11 measured 20/20 completions at a 3,600 s horizon
    with full-path reservation and no incremental reservation
-   (`docs/goal9b-demands/SP11-exit-calibration.md`); the shorter 1,200 s horizon is
+   ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)); the shorter 1,200 s horizon is
    unproven in either direction without a transit-time bound. Incremental reservation
    remains a concurrency/headway improvement case, not a completion prerequisite.
 4. **Enactment plumbing.** SP3 resolutions are advisory data classes; `holdTrain()`,

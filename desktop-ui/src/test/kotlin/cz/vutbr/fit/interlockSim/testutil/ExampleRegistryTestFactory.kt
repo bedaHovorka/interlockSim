@@ -40,19 +40,34 @@ fun createExampleContext(
 	exampleName: String,
 	endTime: String = "60"
 ): DefaultSimulationContext {
-	val createMethod =
-		ExampleRegistry::class.java.getDeclaredMethod(
-			factoryMethod,
-			SimulationContextFactory::class.java,
-			Array<String>::class.java
-		)
-	createMethod.isAccessible = true
-	return createMethod.invoke(
-		registry,
-		contextFactory,
-		arrayOf("example", exampleName, endTime)
-	) as DefaultSimulationContext
+	val args = arrayOf("example", exampleName, endTime)
+	val member =
+		ExampleRegistry::class.java.declaredMethods.firstOrNull {
+			it.name == factoryMethod && it.parameterTypes.contentEquals(FACTORY_PARAMETERS)
+		}
+	if (member != null) {
+		member.isAccessible = true
+		return member.invoke(registry, contextFactory, args) as DefaultSimulationContext
+	}
+	// Issues #1590, #1642: the Praha timetable factories are extensions of ExampleRegistry in their own files
+	// (LargeClass).
+	val extension =
+		PRAHA_EXAMPLES_CLASSES
+			.map { Class.forName(it) }
+			.flatMap { it.declaredMethods.asList() }
+			.single {
+				it.name == factoryMethod &&
+					it.parameterTypes.contentEquals(arrayOf(ExampleRegistry::class.java, *FACTORY_PARAMETERS))
+			}
+	extension.isAccessible = true
+	return extension.invoke(null, registry, contextFactory, args) as DefaultSimulationContext
 }
+
+private val FACTORY_PARAMETERS: Array<Class<*>> =
+	arrayOf(SimulationContextFactory::class.java, Array<String>::class.java)
+
+private val PRAHA_EXAMPLES_CLASSES =
+	listOf("cz.vutbr.fit.interlockSim.PrahaPeakExamplesKt", "cz.vutbr.fit.interlockSim.PrahaLateBunchedExamplesKt")
 
 /**
  * Builds the [DefaultSimulationContext] an example would run on by resolving [exampleName] through

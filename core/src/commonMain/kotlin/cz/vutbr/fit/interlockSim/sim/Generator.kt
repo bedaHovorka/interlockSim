@@ -45,11 +45,17 @@ open class Generator(
 		private val logger = KotlinLogging.logger {}
 
 		/**
+		 * The length of every generated train, in metres (Issue #1640: named so the wiring builds the capacity per
+		 * through route for the same length).
+		 */
+		const val TRAIN_LENGTH_METRES: Double = 40.0
+
+		/**
 		 * The one global integration step cap, in simulated seconds: kDisco's `dtMax` for every
 		 * scenario run. [startAction] is its only production use, and every loop that starts a
 		 * generator (`MultiTrainLoop`, `ShuntingLoop`, …) runs with it; there is no per-scenario
 		 * override (Goal 1B SP13, Issue #1160; `DtMaxSingleSiteTripwireTest` pins this). The value
-		 * and its accuracy bound are recorded in `docs/goal9b-demands/SP13-dtmax.md`.
+		 * and its accuracy bound are recorded in `SP13-dtmax.md` (demand index).
 		 */
 		const val DT_MAX: Double = 1e-3
 	}
@@ -98,7 +104,7 @@ open class Generator(
 				"arrival at $timeIn, departure at $timeOut"
 		}
 
-		return Timetable(from, to, Time(timeIn), Time(timeOut), 40.0)
+		return Timetable(from, to, Time(timeIn), Time(timeOut), TRAIN_LENGTH_METRES)
 	}
 
 	override suspend fun iteration() {

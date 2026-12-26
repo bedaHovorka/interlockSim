@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.sim.metrics
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.containsOnly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -18,9 +19,19 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
+import cz.vutbr.fit.interlockSim.command.replay.RailwayEventLog
 import cz.vutbr.fit.interlockSim.context.navigation.ExpiryTotalsQuery
+import cz.vutbr.fit.interlockSim.context.navigation.HeldRoute
+import cz.vutbr.fit.interlockSim.context.navigation.RouteRenewalStep
+import cz.vutbr.fit.interlockSim.context.navigation.RouteRenewalTotals
+import cz.vutbr.fit.interlockSim.ports.RoutePair
+import cz.vutbr.fit.interlockSim.ports.StationTrackLength
+import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
+import cz.vutbr.fit.interlockSim.sim.EntryRefusalKind
 import cz.vutbr.fit.interlockSim.sim.FailedReservationKind
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
+import cz.vutbr.fit.interlockSim.sim.RefusedEntry
+import cz.vutbr.fit.interlockSim.sim.RetryCap
 import cz.vutbr.fit.interlockSim.sim.RunAccountingEvent
 import cz.vutbr.fit.interlockSim.sim.RunEnded
 import cz.vutbr.fit.interlockSim.sim.SweeperReleaseKind
@@ -39,10 +50,25 @@ class RunEndAccountingTest {
 	private class FakeExpiryTotals : ExpiryTotalsQuery {
 		override var expiredHoldingCount: Int = 0
 		override var expiredTailCount: Int = 0
+		override var wholeHoldingExpiryActs: Int = 0
+		override var tailExpiryActs: Int = 0
+		override var requestExpiryActs: Int = 0
 	}
 
 	private val expiryTotals = FakeExpiryTotals()
-	private val accounting = RunEndAccounting { expiryTotals }
+
+	/** The renewal figures the route records report, and the live-route sample times they were asked for. */
+	private val renewalsAskedAt = mutableListOf<Double?>()
+	private val renewals =
+		object : RouteRenewalStep {
+			override fun renewRoute(routeId: Long): HeldRoute? = null
+
+			override fun routeRenewalTotals(liveRoutesAt: Double?): RouteRenewalTotals {
+				renewalsAskedAt += liveRoutesAt
+				return RouteRenewalTotals(4, 3, liveRoutesAt ?: 12.5)
+			}
+		}
+	private val accounting = RunEndAccounting(expiryTotals = { expiryTotals })
 
 	private fun summary(): RunEndSummary = accounting.summary(EMPTY)
 
@@ -179,11 +205,50 @@ class RunEndAccountingTest {
 	}
 
 	@Test
+	fun `the expiry acts of the counted automatics come from the view by row - Issue 1476`() {
+		expiryTotals.wholeHoldingExpiryActs = 3
+		expiryTotals.tailExpiryActs = 2
+		expiryTotals.requestExpiryActs = 1
+
+		val s = summary()
+		assertThat(s.wholeHoldingExpiryActs).isEqualTo(3)
+		assertThat(s.tailExpiryActs).isEqualTo(2)
+		assertThat(s.requestExpiryActs).isEqualTo(1)
+	}
+
+	@Test
 	fun `without an expiry view the expiry totals read zero`() {
 		val s = RunEndAccounting().summary(EMPTY)
 
 		assertThat(s.expiredHoldingCount).isZero()
 		assertThat(s.expiredTailCount).isZero()
+		assertThat(s.wholeHoldingExpiryActs).isZero()
+		assertThat(s.tailExpiryActs).isZero()
+		assertThat(s.requestExpiryActs).isZero()
+	}
+
+	@Test
+	fun `the renewal figures come from the route records and live routes are sampled only at the run end - Issue 1589`() {
+		val withRecords = RunEndAccounting(routeRenewals = { renewals })
+		val running = withRecords.summary(EMPTY)
+		withRecords.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0))
+		val ended = withRecords.summary(EMPTY)
+
+		assertThat(renewalsAskedAt, name = "live routes sampled at").containsExactly(null, 601.0)
+		assertThat(running.routeRenewals, name = "renewals").isEqualTo(4)
+		assertThat(running.maxRenewalsOfOneRoute, name = "max for one route").isEqualTo(3)
+		assertThat(running.longestRenewedRouteUnenteredSeconds, name = "longest unentered, running").isEqualTo(12.5)
+		assertThat(ended.longestRenewedRouteUnenteredSeconds, name = "longest unentered, ended").isEqualTo(601.0)
+		assertThat(ended.toRunRecord()?.routeRenewals, name = "in the run record").isEqualTo(4)
+	}
+
+	@Test
+	fun `without route records the renewal figures read zero`() {
+		val bare = RunEndAccounting().summary(EMPTY)
+
+		assertThat(bare.routeRenewals).isEqualTo(0)
+		assertThat(bare.maxRenewalsOfOneRoute).isEqualTo(0)
+		assertThat(bare.longestRenewedRouteUnenteredSeconds).isEqualTo(0.0)
 	}
 
 	@Test
@@ -212,6 +277,46 @@ class RunEndAccountingTest {
 	}
 
 	@Test
+	fun `no through-route capacity is written when none was recorded - Issue 1640`() {
+		queue("T1", entry = "A", plannedExit = "B")
+
+		assertThat(summary().throughRouteCapacityUsed).isNull()
+	}
+
+	@Test
+	fun `the through-route capacity of every timetable pair the trains used is kept once by pair - Issue 1640`() {
+		accounting.recordThroughRouteCapacity(
+			ThroughRouteCapacity.of(
+				trainLengthMetres = 40.0,
+				stationTracks =
+					listOf(StationTrackLength("k1", 100.0, true), StationTrackLength("k2", 100.0, false)),
+				reach =
+					mapOf(
+						RoutePair("B", "A") to listOf("k1"),
+						RoutePair("A", "B") to listOf("k1", "k2"),
+						RoutePair("A", "A2") to emptyList()
+					)
+			)
+		)
+		queue("T1", entry = "B", plannedExit = "A")
+		queue("T2", entry = "A", plannedExit = "B")
+		queue("T3", entry = "A", plannedExit = "B")
+		queue("T4", entry = "A", plannedExit = "A2")
+		queue("T5", entry = "X", plannedExit = "Y")
+
+		assertThat(summary().throughRouteCapacityUsed).isEqualTo(
+			mapOf(
+				"A>A2" to ThroughRouteCapacityUse(passengerStopCapacity = 0, usableCapacity = 0),
+				"A>B" to ThroughRouteCapacityUse(passengerStopCapacity = 1, usableCapacity = 2),
+				"B>A" to ThroughRouteCapacityUse(passengerStopCapacity = 1, usableCapacity = 1),
+				"X>Y" to ThroughRouteCapacityUse(passengerStopCapacity = 0, usableCapacity = 0)
+			)
+		)
+		assertThat(summary().throughRouteCapacityUsed!!.keys.toList(), name = "sorted by key")
+			.containsExactly("A>A2", "A>B", "B>A", "X>Y")
+	}
+
+	@Test
 	fun `the snapshot supplies journeys conflicts and unresolved contentions`() {
 		val s =
 			accounting.summary(
@@ -221,6 +326,66 @@ class RunEndAccountingTest {
 		assertThat(s.journeysCompleted).isEqualTo(7)
 		assertThat(s.conflicts).isEqualTo(1)
 		assertThat(s.unresolvedAtRunEnd).isEqualTo(3)
+	}
+
+	/** Issue #1457: the refused entries of the run end reach the summary; none before the run ended. */
+	@Test
+	fun `the refused entries of the run end are carried into the summary`() {
+		val refused = RefusedEntry("T1", "west_entry_1", EntryRefusalKind.NON_CONTIGUOUS, since = 4.0)
+		assertThat(summary().refusedEntriesAtRunEnd, "before the run ended").isEmpty()
+
+		accounting.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0, refusedEntries = listOf(refused)))
+
+		assertThat(summary().refusedEntriesAtRunEnd).isEqualTo(listOf(refused))
+	}
+
+	/**
+	 * Issue #1627: a refused entry is a retry, not an error. The run end counts each refused-entry wait once,
+	 * from its first refusal, and keeps the longest one; a wait still open at the run end counts up to it.
+	 */
+	@Test
+	fun `refused-entry waits are counted once each with the longest wait`() {
+		wait("T1", startedAt = 10.0, endedAt = 25.0)
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted("T2", 30.0))
+		// A second refusal of the same running wait starts nothing new.
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted("T2", 40.0))
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitEnded("T2", 50.0))
+		// The wait of T2 ended; its refusals have no failed-reservation count of their own.
+		assertThat(summary().failedReservations, "a wait is no failed reservation").isEqualTo(0)
+
+		assertThat(summary().refusedEntryWaits).isEqualTo(2)
+		assertThat(summary().longestRefusedEntryWaitSeconds).isEqualTo(20.0)
+	}
+
+	@Test
+	fun `a refused-entry wait still open at the run end counts up to the run end`() {
+		wait("T1", startedAt = 0.0, endedAt = 5.0)
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted("T2", 500.0))
+		assertThat(summary().longestRefusedEntryWaitSeconds, "an open wait is not sampled before the run end")
+			.isEqualTo(5.0)
+
+		accounting.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0))
+
+		assertThat(summary().refusedEntryWaits).isEqualTo(2)
+		assertThat(summary().longestRefusedEntryWaitSeconds).isEqualTo(101.0)
+	}
+
+	@Test
+	fun `a run without a refused entry records no wait`() {
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitEnded("T1", 5.0))
+		accounting.onRunEnded(RunEnded(601.0, endTimeReached = true, wallSeconds = 1.0))
+
+		assertThat(summary().refusedEntryWaits).isEqualTo(0)
+		assertThat(summary().longestRefusedEntryWaitSeconds).isEqualTo(0.0)
+	}
+
+	private fun wait(
+		train: String,
+		startedAt: Double,
+		endedAt: Double
+	) {
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitStarted(train, startedAt))
+		accounting.onAccounting(RunAccountingEvent.RefusedEntryWaitEnded(train, endedAt))
 	}
 
 	@Test
@@ -300,5 +465,69 @@ class RunEndAccountingTest {
 		admit("T1", time = 3.0)
 
 		assertThat(summary().maxConcurrentTrains).isEqualTo(1)
+	}
+
+	// ---- Issue #1645: entry attempts per train and cap hits, keyed by the run-local ordinal ----
+
+	private fun attempt(
+		train: String,
+		time: Double = 1.0
+	) = accounting.onAccounting(RunAccountingEvent.EntryAttempted(train, time))
+
+	@Test
+	fun `entry attempts are keyed by the queue ordinal in ordinal order`() {
+		val names = (1..11).map { "Train #${it + 700}" }
+		names.forEach { queue(it) }
+		attempt(names[1])
+		attempt(names[1])
+		attempt(names[10])
+		attempt(names[0])
+
+		val attempts = summary().entryAttemptsByTrain
+
+		assertThat(attempts.keys.toList(), name = "keys").isEqualTo((1..11).map { "T$it" })
+		assertThat(attempts["T1"]).isEqualTo(1)
+		assertThat(attempts["T2"]).isEqualTo(2)
+		assertThat(attempts["T11"]).isEqualTo(1)
+		assertThat(attempts["T3"], name = "a queued train never tried").isEqualTo(0)
+		assertThat(RunEndAccounting.TRAIN_PREFIX, name = "the event log's prefix").isEqualTo(RailwayEventLog.TRAIN_PREFIX)
+	}
+
+	@Test
+	fun `a clean run has no cap hits`() {
+		queue("A")
+		attempt("A")
+
+		assertThat(summary().capHits).isEmpty()
+	}
+
+	@Test
+	fun `cap hits name the train ordinal and the cap in ordinal then cap order`() {
+		queue("first")
+		queue("second")
+		accounting.onAccounting(
+			RunAccountingEvent.EntryFailed(
+				MultiTrainLoop.EntryFailure(
+					"second",
+					"A",
+					"B",
+					MultiTrainLoop.EntryFailureKind.ATTEMPTS_EXHAUSTED,
+					2,
+					null,
+					3.0
+				)
+			)
+		)
+		accounting.onAccounting(
+			RunAccountingEvent.RetryCapReached("second", RetryCap.MAX_MID_JOURNEY_NO_PATH_RETRIES, 4.0)
+		)
+		accounting.onAccounting(RunAccountingEvent.RetryCapReached("first", RetryCap.MAX_ORIGIN_NO_PATH_RETRIES, 5.0))
+		accounting.onAccounting(entryFailure(MultiTrainLoop.EntryFailureKind.NO_ROUTE))
+
+		assertThat(summary().capHits).containsExactly(
+			CapHit("T1", RetryCap.MAX_ORIGIN_NO_PATH_RETRIES),
+			CapHit("T2", RetryCap.MAX_ENTRY_ATTEMPTS),
+			CapHit("T2", RetryCap.MAX_MID_JOURNEY_NO_PATH_RETRIES)
+		)
 	}
 }

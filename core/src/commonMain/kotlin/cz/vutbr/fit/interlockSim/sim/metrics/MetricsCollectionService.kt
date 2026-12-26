@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.sim.metrics
 
 import cz.vutbr.fit.interlockSim.context.navigation.OpenContention
+import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 
 /**
  * Service for collecting and querying simulation performance metrics.
@@ -171,6 +172,25 @@ interface MetricsCollectionService : RunRecordSource {
 		shownToDispatcher: Int,
 		topologyCapacity: Int
 	)
+
+	/**
+	 * Record, once at wiring time (before `run()`), the capacity per through route of the run (Issue #1640). The run
+	 * end reports the figures of the timetable pairs the trains used ([RunEndSummary.throughRouteCapacityUsed]);
+	 * without this call they are `null`.
+	 *
+	 * @param capacity the value built at wiring by `context.navigation.throughRouteCapacityOf`
+	 */
+	fun recordThroughRouteCapacity(capacity: ThroughRouteCapacity)
+
+	/**
+	 * Record, once at wiring time (before `run()`), the R40 count of the run (Issue #1616; `wireConflictOverlapCount`
+	 * builds it). The run end reads its figures ([RunEndSummary.conflictOverlaps]); without this call they are `null`
+	 * (not recorded). The default records nothing.
+	 */
+	fun recordConflictOverlaps(source: ConflictOverlapSource) = Unit
+
+	/** Whether [recordConflictOverlaps] has recorded a count; `false` by default. */
+	fun hasConflictOverlaps(): Boolean = false
 
 	/**
 	 * The open blocked-path contentions (train, block, owner, since) as last published by the

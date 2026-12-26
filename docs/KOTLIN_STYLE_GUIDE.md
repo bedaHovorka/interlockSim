@@ -2224,7 +2224,7 @@ dynamicInOut.lastTrain = train  // Mutable operation (OK in simulation)
 The five services behind the `RoutingServices` facade (`SimulationEnvironment.getRoutingServices()`),
 the internal SP12 units of `DefaultPathReservationService`, and the ownership registry are listed
 in [core/CLAUDE.md](../core/CLAUDE.md) ("Navigation services"); the SP12 seam list is in
-[SP12-routing-decomposition.md](goal9b-demands/SP12-routing-decomposition.md). Only the
+[SP12-routing-decomposition.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12-routing-decomposition.md). Only the
 DI-relevant facts are kept here:
 
 - All of them live in `context/navigation` and are bound `scoped` in `navigationModule`

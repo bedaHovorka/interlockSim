@@ -12,6 +12,10 @@ description across its three sources, and a concrete proposal for how to change 
 under the explicit constraint stated by the project owner: **limited resources, small
 examples only for now, and the first example is the paramount of all future effort.**
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** `AutoConflictResolutionService` (#1453) and
+> `DispatcherPreferenceStore` (#1454), named below as machinery to reuse, are removed. The SEMI_AUTO mode does not
+> reuse `ConflictResolutionPanel`; it shows non-modal rows (`SemiAutoRowHolder`, #1619).
+
 > **⚠️ Owner decisions (2026-07-11, PR #631 review) — supersede the recommendations
 > below where they differ:**
 >
@@ -27,9 +31,9 @@ examples only for now, and the first example is the paramount of all future effo
 >    2026-10-11 and the SP11 calibration: the "~2.7 s per route search" figure in
 >    this document measured the **switch-blind** `findAllTopologicalPaths` listing,
 >    not the switch-constrained search — the search is milliseconds per pair,
->    bounded and cached since SP4 (#1190; `docs/goal9b-demands/SP4-bounded-route-search.md`).
+>    bounded and cached since SP4 (#1190; [SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)).
 >    SP11 additionally recorded 20/20 completions at a 3,600 s horizon without
->    incremental reservation (`docs/goal9b-demands/SP11-exit-calibration.md`).
+>    incremental reservation ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)).
 >    Notes at the affected passages carry the same date; C3's real-time-ratio
 >    (DES mis-typing) argument is unaffected.
 >
@@ -184,7 +188,7 @@ met today.
 measured the switch-blind `findAllTopologicalPaths` listing, not `findRoutes`'s
 switch-constrained search. SP4 measured the search itself in milliseconds — all
 110 InOut pairs in 121 ms uncached — and shipped the bounded, cached search
-(`docs/goal9b-demands/SP4-bounded-route-search.md`). A conflict-aware decision
+([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)). A conflict-aware decision
 costs ~0.1 s before any cache, so the 500 ms criterion is *not* falsified by
 search cost today. Drop the "conditioned on route-cache work" conclusion. The
 next paragraph below (criterion conceptually mis-typed for a discrete-event

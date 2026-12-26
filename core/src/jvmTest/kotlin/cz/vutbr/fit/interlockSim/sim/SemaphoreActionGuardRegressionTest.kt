@@ -11,9 +11,10 @@ package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
-import assertk.assertions.single
+import assertk.assertions.isNotNull
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -21,6 +22,7 @@ import cz.vutbr.fit.interlockSim.context.JvmEditingContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
+import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
@@ -66,11 +68,13 @@ import java.util.concurrent.TimeUnit
  *
  * ## How the throw is observed
  *
- * The guards throw from inside the train's kDisco process, which kDisco runs under a
- * `SupervisorJob`: the throw neither stops the run nor leaves `context.run()`, it reaches the
- * thread's `UncaughtExceptionHandler` and the train process is gone. That is the known gap
- * [UncaughtSimulationExceptions] exists for (Issue #1025), not a contract this class endorses;
- * the rungs record the escape with it and also pin that no train exits.
+ * The guards throw from inside the train's kDisco process. Until Issue #1112 the throw neither
+ * stopped the run nor left `context.run()`: it reached the thread's `UncaughtExceptionHandler`, the
+ * train process was gone and the run went on (the known gap this class documented). Since #1112 the
+ * context records the failure and ends the run in the train's turn, so `context.run()` throws a
+ * [ProcessFailedException] whose cause is the guard's exception; the rungs pin that, that nothing
+ * reached the uncaught-exception handler any more ([UncaughtSimulationExceptions]), and that no train
+ * exits.
  */
 @Tag("integration-test")
 @DisplayName("The semaphoreAction logic-error guards fail loudly (Issue #1006)")
@@ -123,8 +127,9 @@ class SemaphoreActionGuardRegressionTest : KoinTestBase() {
 	}
 
 	private class GuardOutcome(
+		val failure: Throwable?,
 		val uncaught: List<Throwable>,
-		val trainsExited: Int,
+		val trainsExited: Int?,
 		val trainNumber: Int
 	)
 
@@ -167,13 +172,17 @@ class SemaphoreActionGuardRegressionTest : KoinTestBase() {
 
 	// ── Shared ────────────────────────────────────────────────────────────────────
 
-	/** Exactly one exception escaped, it is the guard's with [expectedMessage], and the train died. */
+	/** The run ended on the guard's exception with [expectedMessage] (Issue #1112), and no train exited. */
 	private fun assertGuardFired(
 		outcome: GuardOutcome,
 		expectedMessage: String
 	) {
-		assertThat(outcome.uncaught).single().transform { it.message }.isEqualTo(expectedMessage)
-		assertThat(outcome.uncaught.single()).isInstanceOf<SimulationException>()
+		assertThat(outcome.failure).isNotNull().isInstanceOf<ProcessFailedException>()
+		val failure = outcome.failure as ProcessFailedException
+		assertThat(failure.cause).isNotNull().isInstanceOf<SimulationException>()
+		assertThat(failure.cause?.message).isEqualTo(expectedMessage)
+		assertThat(failure.processFailure.message).isEqualTo(expectedMessage)
+		assertThat(outcome.uncaught, name = "exceptions that reached the uncaught-exception handler").isEmpty()
 		assertThat(outcome.trainsExited).isEqualTo(0)
 	}
 
@@ -219,42 +228,51 @@ class SemaphoreActionGuardRegressionTest : KoinTestBase() {
 
 		val run =
 			UncaughtSimulationExceptions.record {
-				runHoldAtSeparatorScenario(
-					context,
-					holdSignal = HOLD_SIGNAL,
-					standThreshold = DISTANCE_TO_ZB / 2,
-					endTime = END_TIME,
-					trainLength = TRAIN_LENGTH,
-					standHoldSeconds = STAND_HOLD_SECONDS,
-					holding = { holding },
-					answerAfterLift = { realNav, trainId, separator ->
-						val failNow =
-							if (stopBranch) resumedFromStop else ++queriesAfterLift > REAL_ANSWERS_AT_A_STAND
-						// The real Available carries the reserved path the loop and semaphoreAction
-						// act on, not only the verdict.
-						if (failNow) injectedFailure else realNav.findReservedPathForTrain(trainId, separator)
-					},
-					onStand = { observation ->
-						trainNumber = observation.train.trainNumber
-						if (stopBranch) {
-							zB.signal = Signal.STOP
+				runCatching {
+					runHoldAtSeparatorScenario(
+						context,
+						holdSignal = HOLD_SIGNAL,
+						standThreshold = DISTANCE_TO_ZB / 2,
+						endTime = END_TIME,
+						trainLength = TRAIN_LENGTH,
+						standHoldSeconds = STAND_HOLD_SECONDS,
+						holding = { holding },
+						answerAfterLift = { realNav, trainId, separator ->
+							val failNow =
+								if (stopBranch) resumedFromStop else ++queriesAfterLift > REAL_ANSWERS_AT_A_STAND
+							// The real Available carries the reserved path the loop and semaphoreAction
+							// act on, not only the verdict.
+							if (failNow) injectedFailure else realNav.findReservedPathForTrain(trainId, separator)
+						},
+						onStand = { observation ->
+							trainNumber = observation.train.trainNumber
+							if (stopBranch) {
+								zB.signal = Signal.STOP
+							}
+						},
+						onHoldElapsed = { holding = false },
+						onSample = {
+							// Only once the train is parked in the STOP branch's wait may zB turn
+							// allowing — an earlier flip would take the stand branch instead.
+							// onHoldElapsed runs after onSample of its own sample, so the first sample
+							// seen here after the lift is one period later.
+							if (stopBranch && !holding && zB.signal == Signal.STOP) {
+								zB.signal = Signal.FREE
+							}
 						}
-					},
-					onHoldElapsed = { holding = false },
-					onSample = {
-						// Only once the train is parked in the STOP branch's wait may zB turn
-						// allowing — an earlier flip would take the stand branch instead.
-						// onHoldElapsed runs after onSample of its own sample, so the first sample
-						// seen here after the lift is one period later.
-						if (stopBranch && !holding && zB.signal == Signal.STOP) {
-							zB.signal = Signal.FREE
-						}
-					}
-				)
+					)
+				}.exceptionOrNull()
 			}
 		return GuardOutcome(
+			failure = run.value,
 			uncaught = run.uncaught,
-			trainsExited = run.value.process.getTrainsExited(),
+			// The run threw, so its process is not returned: the run record holds the exits (Issue #1112).
+			trainsExited =
+				context
+					.getMetricsServices()
+					.getRunRecordSource()
+					.runRecord()
+					?.trainsExited,
 			trainNumber = trainNumber
 		)
 	}

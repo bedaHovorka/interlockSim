@@ -100,6 +100,33 @@ class ControlPanelTest {
 	}
 
 	@Test
+	@DisplayName("a paused run reads 'Paused' and a resumed run reads 'Running' again (Issue #1729 F5)")
+	fun pausedStateIsShownWhileRunning() {
+		SwingUtilities.invokeAndWait {
+			panel.updateStatus(ControlPanel.SimulationStatus.RUNNING)
+
+			panel.showPaused(true)
+			assertThat(findStatusLabel()!!.text).isEqualTo("Status: Paused")
+
+			panel.showPaused(false)
+			assertThat(findStatusLabel()!!.text).isEqualTo("Status: Running")
+		}
+	}
+
+	@Test
+	@DisplayName("a pause event after the run stopped does not bring the label back to Paused or Running")
+	fun pausedStateIsIgnoredOutsideARun() {
+		SwingUtilities.invokeAndWait {
+			panel.updateStatus(ControlPanel.SimulationStatus.STOPPED)
+
+			panel.showPaused(true)
+			panel.showPaused(false)
+
+			assertThat(findStatusLabel()!!.text).isEqualTo("Status: Stopped")
+		}
+	}
+
+	@Test
 	@DisplayName("updateStatus to Stopped reflects in label")
 	fun updateStatusToStopped() {
 		SwingUtilities.invokeAndWait {

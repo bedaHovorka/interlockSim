@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.BlockEvent
 import cz.vutbr.fit.interlockSim.context.navigation.OpenContention
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.sim.TrainJourneyEvent
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.sim.onTrainJourneyEvent
@@ -201,7 +202,12 @@ class DefaultMetricsCollectionService(
 	 * subscribes to the journey events itself, so it works with [MetricGroup.JOURNEYS] off. The expiry
 	 * totals it reads from the expiry's own counters (Issue #1360).
 	 */
-	internal val runEndAccounting = RunEndAccounting { env?.getRoutingServices()?.getExpiryTotalsQuery() }
+	internal val runEndAccounting =
+		RunEndAccounting(
+			expiryTotals = { env?.getRoutingServices()?.getExpiryTotalsQuery() },
+			// Issue #1589: the route records' renewal figures, from the same reservation service.
+			routeRenewals = { env?.getRoutingServices()?.getRouteRenewalStep() }
+		)
 
 	/** Per-train wait figures and capacity pressure (Issue #1305): exists only with [MetricGroup.TRAIN_WAIT] on. */
 	internal val trainWait: TrainWaitAccounting? =
@@ -318,6 +324,13 @@ class DefaultMetricsCollectionService(
 		shownToDispatcher: Int,
 		topologyCapacity: Int
 	) = runEndAccounting.recordCapacity(shownToDispatcher, topologyCapacity)
+
+	override fun recordThroughRouteCapacity(capacity: ThroughRouteCapacity) =
+		runEndAccounting.recordThroughRouteCapacity(capacity)
+
+	override fun recordConflictOverlaps(source: ConflictOverlapSource) = runEndAccounting.recordConflictOverlaps(source)
+
+	override fun hasConflictOverlaps(): Boolean = runEndAccounting.hasConflictOverlaps()
 
 	// ── Internal event handler (internal for test access) ────────────────────
 

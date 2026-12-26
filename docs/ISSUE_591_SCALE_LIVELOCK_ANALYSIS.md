@@ -6,6 +6,10 @@
 **Branch:** `feat/issue-591-scale-validation` (PR #631)
 **Status of CI:** `Run unit tests` times out after 10 minutes on both runs
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** `TemporalConflictDetector` (#1455),
+> `AutoConflictResolutionService` (#1453) and the preference learning (#1454), named below as shipped Goal 9
+> features, are removed.
+
 > **Corrections recorded 2026-11-06** (from the Goal 1B SP4 ruling of 2026-10-11 on
 > [#591](https://github.com/bedaHovorka/interlockSim/issues/591#issuecomment-6107334402)
 > and the SP11 calibration evidence):
@@ -14,7 +18,7 @@
 >    **switch-blind** `findAllTopologicalPaths` listing (§2.3), not the switch-constrained
 >    search that `reservePath` runs. That search costs milliseconds: all 110 Praha InOut
 >    pairs enumerate in 121 ms uncached, the slowest pair in 2.6 ms
->    (`docs/goal9b-demands/SP4-bounded-route-search.md`, "Cost of a failing `reservePath`
+>    ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md), "Cost of a failing `reservePath`
 >    today"). Every derived "34-minute" figure below is superseded. What this document got
 >    right — the path-independent `reservePath` hot loop in `MultiTrainLoop.reserveEntryPath`
 >    (§3) — was real, and SP1 (#1148) removed the switch-blind enumeration from the hot path.
@@ -22,7 +26,7 @@
 >    does not cap *throughput*, because a released route is reusable by the next train.
 >    SP11 recorded 20/20 completions inside the horizon under high traffic with full-path
 >    reservation and without incremental reservation
->    (`docs/goal9b-demands/SP11-exit-calibration.md`, the "20-train high traffic" row).
+>    ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md), the "20-train high traffic" row).
 >
 > Individual corrections at the affected passages below carry the same date.
 
@@ -141,7 +145,7 @@ route length across the ladder.
 *Scope of this table (corrected 2026-11-06):* these times measure the switch-blind
 topological listing. §1, §2.4 and §3 reused them as the per-call cost of
 `reservePath`, which was a conflation — see the note under the title and
-`docs/goal9b-demands/SP4-bounded-route-search.md`.
+[SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md).
 
 ### 2.4 Cost model of the hang
 
@@ -247,7 +251,7 @@ Consequences on a station-scale topology:
   *Corrected 2026-11-06:* SP4 measured the switch-constrained search itself at
   milliseconds per call — B5 (≤ 10 s on a Praha pair) was already met on the
   migration base, with 25 calls in 0.61 s
-  (`docs/goal9b-demands/SP4-bounded-route-search.md`). The enumeration-breadth
+  ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)). The enumeration-breadth
   concern stands only for the switch-blind listing, which SP1 removed. The static
   route cache below landed in Goal 1B SP4 (#1190).
 - The topology is **static and frozen** (`BaseContext.freeze()`), yet the
@@ -301,7 +305,7 @@ not throughput: a route is released when its train finishes, so later trains
 reuse it and 20 trains can still finish inside the horizon on far fewer than 20
 simultaneous routes. SP11 measured 20/20 completions at a 3,600 s horizon under
 high traffic with full-path reservation and no incremental reservation
-(`docs/goal9b-demands/SP11-exit-calibration.md`). The §5.1 capacity problem is
+([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)). The §5.1 capacity problem is
 entry serialization and admission timing, not a completion prerequisite.
 
 The infrastructure for incremental reservation already half-exists:
@@ -432,7 +436,7 @@ the switch-blind listing.
    first-free-candidate short-circuit. Targets the ≥ 1× real-time ratio.
 
    *Landed 2026-11:* SP4 (#1190) shipped the bounded, cached switch-constrained
-   search, measured in milliseconds (`docs/goal9b-demands/SP4-bounded-route-search.md`).
+   search, measured in milliseconds ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)).
    The real-time-ratio worry that motivated this item is withdrawn.
 4. **P2 – incremental reservation + deadlock avoidance** (§5.1, §5.2): the
    actual capacity unlock needed for 20 trains to *complete* on Praha. This is
@@ -453,7 +457,7 @@ item 4, which is a scope decision for the issue).
 
 *Corrected 2026-11-06, after items 1 and 3 landed:* the flip that carries this
 document runs the low-traffic exit test in the `integrationTest` gate
-(`docs/goal9b-demands/SP11-exit-calibration.md`, section "B8"). The 20-train case
+([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md), section "B8"). The 20-train case
 is a measurement; SP11 already recorded 20/20 completions at a 3,600 s horizon
 without item 4.
 

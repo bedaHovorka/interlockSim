@@ -83,7 +83,9 @@ internal object Issue1025CommittedTrainReleaseScenario {
 		installInjectorActivation(loop, committedFrontInjector(injection, perception, registry, releaser))
 
 		// Before the fix the train's process dies with SimulationException[FATAL]
-		// "Wrong state: FREE , expected : RESERVED" while the run goes on without it.
+		// "Wrong state: FREE , expected : RESERVED". Until Issue #1112 the run went on without it and the
+		// FATAL reached the uncaught-exception handler; since #1112 it ends the run and run() throws it as a
+		// ProcessFailedException, so a regression fails this test from run() itself.
 		val run = UncaughtSimulationExceptions.record { context.run() }
 
 		assertThat(run.uncaught, "exceptions that escaped a train process (the #1025 FATAL)").isEmpty()

@@ -20,7 +20,6 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.InterlockingFacade
 import cz.vutbr.fit.interlockSim.testutil.commonCoreTestModule
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -71,13 +70,8 @@ val dispatcherAgentTestModule: Module =
 				val context =
 					getSource<DefaultSimulationContext>()
 						?: throw IllegalStateException("DefaultSimulationContext source not found in scope")
-				// SP3.5 (Issue #573): wire InterlockingFacade as the single chokepoint.
-				// The facade is scoped by sharedSimulationTestScopesModule (same binding as
-				// production CoreModule) so it is guaranteed to exist here.
-				DefaultNetworkActuatorPort(
-					env = context,
-					interlockingFacade = context.scope.get<InterlockingFacade>()
-				)
+				// Issue #1459: the same construction as dispatcherAgentModule (no facade).
+				DefaultNetworkActuatorPort(env = context)
 			}
 
 			// SP4.2 (Issue #564): Late-bound pacing controller — kept in sync with

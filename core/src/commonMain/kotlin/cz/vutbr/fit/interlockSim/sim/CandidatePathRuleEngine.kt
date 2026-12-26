@@ -20,12 +20,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * **Dormant pipeline stage (Issue #978).** This engine has no production caller today; the
  * owner ruled it dormant, not dead (2026-09-25). It remains the intended design for
  * rule-based multi-route selection in [RuleBasedDispatcher] — SP2b.5 (Issue #560) shipped
- * only the rationale API ([selectWithRationale], [DispatchDecision.rationale]), and wiring
- * this engine into [RuleBasedDispatcher]'s per-tick multi-route selection never landed.
- * Downstream, [PathCommandTranslator] is likewise unwired: none of
- * `DispatchDecision.HoldTrain`, `SetSignalAspect`, or `SetSwitchPosition` has a live producer
- * in production (`docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md`), and the production
- * ESA-11 switch-before-signal ordering is enforced instead by
+ * only the rationale API ([selectWithRationale]; the decision-side list retired with the decision type,
+ * #1634), and wiring this engine into [RuleBasedDispatcher]'s per-tick multi-route selection never landed.
+ * Downstream, the SP2b.3 path-command translator was likewise unwired and is deleted (Issue #1480), and the
+ * signal and switch decisions it would have fed had no live producer in production
+ * (`docs/GOAL_10_SP2C25_DECISION_VOCABULARY_AUDIT.md`) and retired with the decision type (Issue #1634; the
+ * hold decision was retired in #1483), and the production ESA-11 switch-before-signal ordering is enforced instead by
  * [cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService]'s
  * `configureAndRegisterSwitches`, not here. Its only observers are its own unit tests
  * (`CandidatePathRuleEngineTest`, `DispatchDecisionSp2b5Test`); no golden/heavy/parity gate
@@ -34,18 +34,19 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * ## Pipeline position
  *
- * The dispatcher pipeline described by Issue #557 is:
+ * The dispatcher pipeline described by Issue #557 is dormant (Issue #978): no production step
+ * enumerates candidates for it. The navigator's `findCandidatePaths` that once did was removed in
+ * Issue #1466 (no production caller, and its switch-blind listing was unbounded); the tests build
+ * their [PathCandidate]s from switch-constrained routes themselves.
  *
  * ```
- * PathFinder (Goal 2)          →  ConflictResolver (Goal 9)      →  this engine
- * enumerate candidate paths       conflict-aware selection          score & rank
- * (TopologyNavigator                (attach conflictRiskWeight        (priority rules)
- *  .findCandidatePaths)              via assignConflictRisk)
+ * (no enumeration step)        →  ConflictResolver (Goal 9)      →  this engine
+ * candidate paths                 conflict-aware selection          score & rank
+ *                                 (attach conflictRiskWeight        (priority rules)
+ *                                  via assignConflictRisk)
  * ```
  *
- * 1. **Enumerate** — Goal 2 pathfinding
- *    ([cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator.findCandidatePaths])
- *    produces the [PathCandidate]s, each carrying a pre-computed
+ * 1. **Candidates** — a [PathCandidate] carries a pre-computed
  *    [PathCandidate.switchMovementCount] and a [PathCandidate.conflictRiskWeight] hook
  *    (initially `0.0` at the static topology layer).
  * 2. **Consult conflict awareness** — a dynamic layer attaches a conflict-risk score to

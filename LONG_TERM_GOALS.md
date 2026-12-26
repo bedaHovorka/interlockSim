@@ -32,22 +32,31 @@ This document defines 20 prioritized functional goals for extending the Interloc
 
 Goals can have stages, and a stage of one goal can depend on a stage of another goal.
 
-The **first stage has no letter — there is no A** — and is mostly the simplest solution. The
-next stages have a letter, **from B onward**, and each one extends the stage before it.
+The **first stage** is mostly the simplest solution and is usually written without a letter. When a
+later stage must be told apart from it, the first stage is **stage A**: Goal 9 as shipped is
+**stage 9A** (owner ruling R1 of 2026-11-26, #1434). The next stages have a letter **from B onward**
+(a goal can also get a stage C), and each one extends the stage before it.
 
 The next stages are **established ad hoc**. It depends on how tough the work actually turns out
 to be. This document therefore names a later stage only after somebody decided it is needed.
 
-**Next planned after Goal 10 (first stage):**
+**Next planned after Goal 10 (first stage)** *(updated 2026-12-25)*:
 
 | Order | Stage | Why now |
 |---|---|---|
 | 1 | ~~**Goal 1B**~~ ✅ complete 2026-11-21 | Closed Goal 1's unverified scale bar |
-| 2 | **Goal 9B** — now first | Specified *during* Goal 1B, built after it, from Goal 1B's findings |
-| 3 | **Goal 12** | New goal — inter-station tracks and several dispatcher agents |
-| 4 | **Goal 3B** | Collision detection on a separate thread, feeding the dispatcher |
+| 2 | ~~**Goal 9B**~~ closed with a limited exit (replan of 2026-12-25) | Specified *during* Goal 1B, built after it, from Goal 1B's findings |
+| 3 | **Goal 5** | Save and restore the simulation state |
+| 4 | **Goal 4** | Interlocking validation; it also holds work moved from Goal 9B (#660) |
+| 5 | **Goal 3B** | Collision detection on a separate thread, feeding the dispatcher |
+| 6 | **Goal 2B** | Incremental route reservation, always after Goal 3B |
+| 7 | **Goal 12** | Inter-station tracks and several dispatcher agents |
+| open | **Goal 9C** | What Goal 9B did not deliver; its start is not decided (see Goal 9C) |
 
 ## Goals Summary Table
+
+**Updated 2026-12-25:** Goal 9B is closed with a limited exit. Goal 9 is **stage 9A**. Two new
+stages are listed: **Goal 2B** and **Goal 9C** (#1841). The 2026-08-23 text below is history.
 
 **Re-scoped 2026-08-23:** Goal 10's first stage is **complete**, so the 2026-07-01 critical path is
 closed. **Goal 1B is now the top-priority work**, followed by Goal 9B, the new Goal 12, and
@@ -62,6 +71,7 @@ several dispatcher agents. See "Goal Stages" above and "Implementation Strategy"
 | 1 | — | Multi-Train Simulation | E: Advanced Simulation | Critical | ✅ Complete | 6 months |
 | 1 | **B** | Scale and Routing Test Scenarios | E: Advanced Simulation | Critical | ✅ Complete (#1147) | 4 months |
 | 2 | — | Automatic Path Finding | E: Advanced Simulation | Critical | ✅ Complete | 3 months |
+| 2 | **B** | Incremental Route Reservation | E: Advanced Simulation | Not set | 🆕 Planned, after Goal 3B (#1499) | Not estimated |
 | 3 | — | Collision Detection and Warning | J: Safety & Compliance | Critical | ✅ Complete | 2 months |
 | 3 | **B** | Snapshot Collision Detection on a Separate Thread | J: Safety & Compliance | High | 🆕 Planned | 2 months |
 | 4 | — | Interlocking Validation and Generation | J: Safety & Compliance | High | 🆕 Open (#660) | 4 months |
@@ -69,8 +79,9 @@ several dispatcher agents. See "Goal Stages" above and "Implementation Strategy"
 | 6 | — | Performance Metrics Collection | F: Research & Analysis | High | ✅ Complete (#659) | 2 months |
 | 7 | — | Simulation Speed Control | I: System Operations | High | ✅ Complete | 1 month |
 | 8 | — | Pause and Single-Step Simulation | I: System Operations | High | ✅ Complete | 1 month |
-| 9 | — | Automatic Conflict Detection and Resolution | A: Intelligent Automation | Critical | ✅ Complete | 4 months |
-| 9 | **B** | Realistic Conflict Resolution and Command Threading | A: Intelligent Automation | **High (next)** | 🆕 Planned (unblocked by Goal 1B) | 4 months |
+| 9 | **A** | Automatic Conflict Detection and Resolution | A: Intelligent Automation | Critical | ✅ Complete (#531) | 4 months |
+| 9 | **B** | Realistic Conflict Resolution and Command Threading | A: Intelligent Automation | High | ✅ Closed with a limited exit (#1434) | 4 months |
+| 9 | **C** | LLM Dispatching after Goal 9B | A: Intelligent Automation | Not set | 🆕 Not planned yet (#1841) | Not estimated |
 | 10 | **A** | AI Dispatcher Routing | A: Intelligent Automation | **Critical** | ✅ Complete (#532) | 6 months |
 | 11 | — | Track Physics: Gradients and Curves *(redefined — old Goal 12 folded in)* | E: Advanced Simulation | **Very Low** | 🆕 Open (#664, #665) | 3 months |
 | 12 | — | Inter-station Tracks and Multiple Dispatcher Agents *(new goal)* | A: Intelligent Automation | High | 🆕 Open (#821) | 5 months |
@@ -84,6 +95,9 @@ several dispatcher agents. See "Goal Stages" above and "Implementation Strategy"
 | 20 | — | Comprehensive Accessibility | B: User Experience | Medium | 🆕 Open (#671) | 3 months |
 
 **Total Development Estimate: 71 months (29 months complete — Goals 1, 1B, 2, 3, 6, 7, 8, 9, and Goal 10's first stage; 42 months remaining, including the named stages 9B and 3B and the new Goal 12)**
+
+*Note (2026-12-25):* the totals were not recalculated. They still count Goal 9B's 4 months as
+remaining, and they hold no estimate for Goals 2B and 9C.
 
 ---
 
@@ -137,6 +151,18 @@ Users can request automatic route calculation from any entry point to any exit p
 - Build on existing track topology graph structure
 - Consider weighted paths (by distance, time, or preference)
 - Foundation for Goals 4, 9, and 10
+
+**Record (2026-12-25, Goal 9B close-out).** The Dijkstra search of this goal is in
+`DefaultAutomaticPathFindingService`, but the running program does not use it:
+
+- `findAllPaths` has no caller in any main source set.
+- `findShortestPath` is called only by the default method `isPathAvailable` of
+  `AutomaticPathFindingService`, and that method has no caller in any main source set either.
+
+The program searches routes through `RouteFinder` (`DefaultRouteFinder`, since #1462). It lists the
+navigator's bounded switch-constrained paths, costs them and sorts them; it is not a Dijkstra
+search. Its users include `DefaultPathReservationService`, `MultiTrainLoop` and the editor's
+`PathPreviewPanel`, which shows the alternative routes.
 
 ---
 
@@ -337,33 +363,31 @@ Users receive automatic detection of routing conflicts when multiple trains requ
 - Consider temporal conflicts (future resource contention)
 - Foundation for Goal 10 (AI dispatcher) — now the critical link on the path to the project's top-priority goal
 
-**Completion notes (2026-07-06):**
-- SP1–SP7 delivered: `ConflictDetectedEvent` (spatial, at reservation time),
-  `TemporalConflictDetector` (predictive lookahead, projection-provider seam),
-  `ConflictResolution` model + `DefaultConflictResolver` candidate generation,
-  `ConflictResolutionRanker` (with preference-weighted overload),
-  `AutoConflictResolutionService` (headless picker, Goal 10 wiring point),
-  `StrategyPreferenceStore` + `DispatcherPreferenceStore` (preference learning),
-  and the `ConflictResolutionPanel` operator-selection UI wired into `Frame`.
-- SC3 + SC4 are wired end-to-end: the operator's **Apply** choice is recorded in the
-  scoped `DispatcherPreferenceStore` (source = `OPERATOR`) and feeds
-  `StrategyPreferenceStore.recordChoice`; the scoped `ConflictResolver` uses the
-  preference-aware ranker overload so learned choices shift subsequent rankings.
-- `AutoConflictResolutionService` (SP5) is intentionally inert in production — it is
-  the headless wiring point for Goal 10's deliberative dispatcher and remains
-  documented-deferred (see its KDoc "Usage (SP2b pattern)").
-- **SP2c.4 ruling (#827, 2026-07-30):** `AutoConflictResolutionService` is **demoted to an
-  information source and frozen there by test**. It has zero production call sites and is not
-  reachable in `shuntingLoopAI`, so it does not violate Goal 10's "no deterministic policy
-  component may originate a dispatching action" non-goal. Goal 9's `ConflictDetectedEvent` now
-  feeds **affordance-line text** only (`ConflictHintLatch` → `AffordanceAnnotator`); the LLM
-  dispatcher stays the only actor. This also delivers Goal 10's B2 amendment.
-- **2026-09-25 correction (#990, #993):** neither `ConflictHintLatch` nor `AffordanceAnnotator` is
-  wired in production. Both belong to the non-production `DispatchTickLoop` reference
-  implementation (see the dated correction under Goal 10's completion notes below); the
-  affordance-line feed described in the previous bullet exists only on that reference path. The
-  production LLM loop is `AgentLoopDriver`, which does not construct or read either class. This
-  also amends Goal 10's B2 entry in the acceptance-contract table below.
+**Completion notes (2026-07-06, revised 2026-12-25):**
+
+This goal is **stage 9A** (owner ruling R1, #1434): only what was done and worked stays in it.
+Goal 9B revised the rest. The success criteria above are the original ones; learning from user
+choices is not delivered and moved to Goal 9C (#1490).
+
+- SP1–SP7 delivered: `ConflictDetectedEvent` (spatial, at reservation time), a predictive temporal
+  detector, the `ConflictResolution` model with `DefaultConflictResolver` candidate generation,
+  `ConflictResolutionRanker`, a headless picker, in-memory preference learning and the
+  `ConflictResolutionPanel` operator UI wired into `Frame`.
+- **Today:** `ConflictDetectedEvent`, `DefaultConflictResolver`, `ConflictResolutionRanker` and
+  `ConflictResolutionPanel` exist. The suggestions are advisory and "Apply" is disabled; it never
+  moved a train. Real suggestions and a working "Apply" are Goal 9C (#1443), which also removes
+  the old resolver and ranker (#1757).
+- **The headless picker was removed** (Goal 9B SP2.1, #1453, 2026-11-28, owner ruling R1).
+  `AutoConflictResolutionService` was meant to be Goal 10's wiring point. The SP2c.4 ruling (#827,
+  2026-07-30) had demoted it to an information source and frozen it by test; that freeze was
+  reversed and the service was deleted. The affordance-line feed of the same ruling
+  (`ConflictHintLatch`, `AffordanceAnnotator`) existed only on the non-production reference loop
+  (#990, #993) and was removed with it.
+- **Preference learning was removed** (Goal 9B SP2.2, #1454, owner rulings R1 and R14):
+  `StrategyPreferenceStore` and the `sim.conflict` `DispatcherPreferenceStore` were deleted.
+- **The temporal detector was removed** (Goal 9B SP2.3, #1455): `TemporalConflictDetector` was
+  deleted. Its successor is Goal 3B (#1497). Speed advice moved to Goal 9C (#1493).
+- `Goal9ARemovedSymbolsTripwireTest` (`:core`) pins the absence of the removed classes.
 
 ---
 
@@ -403,44 +427,40 @@ Users can enable an AI-powered dispatcher that automatically routes trains throu
 **What shipped:**
 - The `Dispatcher` seam plus the deterministic `RuleBasedDispatcher`
   (`core/src/commonMain/.../sim/`), refactored out of `ShuntingLoop`.
-- An LLM dispatcher on Koog + a local Ollama model, in the `:dispatcher-agent` module:
-  `DispatchTickLoop`, four actuator tools, `ActionValidator`, `AffordanceAnnotator`,
-  `DispatchDecisionApplier`.
-- Authority: `DispatcherMode` AUTO / SEMI_AUTO / MANUAL with a persistent override,
-  `SemiAutoApprovalGateway`, and `DispatcherControlPanel` in `:desktop-ui`.
-- Explainability: recorded rationale per decision, plus the affordance annotation shown at that
-  tick, so "why this route?" also answers "what else was available?".
+- An LLM dispatcher on Koog + a local Ollama model, in the `:dispatcher-agent` module: four
+  actuator tools and `DispatchDecisionApplier`. It also shipped a tick loop (`DispatchTickLoop`)
+  with `ActionValidator` and `AffordanceAnnotator`, which was never the production loop (see the
+  correction below).
+- Authority: `DispatcherMode` AUTO / SEMI_AUTO / MANUAL with a persistent override and
+  `DispatcherControlPanel` in `:desktop-ui`. SEMI_AUTO used a modal approval dialog; Goal 9B
+  replaced it with non-modal rows (`SemiAutoRowHolder`, #1619).
+- Explainability: designed as a recorded rationale per decision plus the affordance annotation
+  shown at that tick. Neither was produced on the production path (see below).
 - A measurement layer: per-run JSON records, a cross-run aggregator, and a headless sweep driver
   (`aiSweep`, manual only — never in CI).
 
-**2026-09-25 correction (#990):** of the classes named in the LLM dispatcher bullet above,
-`DispatchTickLoop`, `ActionValidator`, and `AffordanceAnnotator` — plus the rest of the SP2c
-tick-loop island (`RuleBasedEmissionStrategy`, `ConstrainedJsonEmissionStrategy`,
-`EmissionStrategy`, `TerminalFallbackGuard`, `TickBudget`, `ConflictHintLatch`) — shipped as a
-**non-production reference implementation**, not the production loop; they remain in
-`:dispatcher-agent`, now documented in their own KDoc as non-production, and no promotion is
-planned (owner decision, option c). The bullet's four actuator tools and `DispatchDecisionApplier`
-are production. The production LLM loop is `AgentLoopDriver` (added in SP0.10), wired in
-`desktop-ui`'s `ExampleRegistry.wireDispatcherAgent` since SP0.11 (Issue #733); SP2c.24 only made
-`tickPeriodMs`/`historyN`/`maxActionsPerTick` live on that path. This also corrects the
-Explainability bullet above: the affordance-annotation half of "why this route? / what else was
-available?" is produced only on the non-production reference path — the production path records
-no per-decision rationale at all (`DispatchDecision.rationale` stays at its `emptyList()` default
-on every production construction site); the only explanation captured anywhere on the production
-path is `no_op`'s optional `reason`, logged at DEBUG and not persisted to any run record (see the
-B2 amendment below).
+**2026-09-25 correction (#990), revised 2026-12-25:** of the classes named above,
+`DispatchTickLoop`, `ActionValidator` and `AffordanceAnnotator`, with the rest of the SP2c tick-loop
+island, were a **non-production reference implementation**, not the production loop. Goal 9B SP6
+removed that loop (#1617, #1620); `ActionValidator` still exists and has no production
+construction site. The four actuator tools and `DispatchDecisionApplier` are production. The
+production LLM loop is `AgentLoopDriver` (added in SP0.10), wired in `desktop-ui`'s
+`ExampleRegistry.wireDispatcherAgent` since SP0.11 (Issue #733); Goal 9B moved it to its own
+dispatcher thread and added a second tool surface (V2). The production path records no
+per-decision rationale; the only explanation on it is `no_op`'s optional `reason`, logged at DEBUG
+and not kept in the run record (see the B2 row below).
 
 **Amended acceptance contract** (owner-decided 2026-07-30, recorded in #822 §7; #532's body is
 the governing text):
 
 | ID | What it says now |
 |---|---|
-| **A4** | A **measured** success rate: N ≥ 10 runs, gate at **≥ 8/10**, with zero `RULE_FALLBACK` and zero `SAFETY_NET` action attributions in any run. A per-run author breakdown is mandatory. One non-`c7Clean` run fails the whole arm. |
+| **A4** | A **measured** success rate: N ≥ 10 runs, gate at **≥ 8/10**. A per-run author breakdown is mandatory. *Changed by Goal 9B (#1619):* a run passes by the rule of `RunReportAggregator` (natural completion, no terminal fallback, a clean term, the actionable-rate term and the exit bar of its example). For an LLM or scripted run the clean term is `CleanRunRule`: only `LLM` and `TIMEOUT_NOOP` may act (an operator, rule, safety-net, expiry, orphan-sweep, emergency-system or watchdog action fails it), no action without an author, complete counters, natural completion, a run file new enough to hold the counters, and no rejected SEMI_AUTO row. One such run that completed naturally and fails the clean term fails the whole arm; a run that ended early costs only its own pass. A rule-based arm keeps the old term `c7Clean` (no `RULE_FALLBACK` and no `SAFETY_NET` action) over every run. |
 | **A5** | Demoted and reframed. At ShuntingLoop scale, report **reliability**, not optimality. The optimality comparison moves to Praha (#591) and must there meet an **OR/MILP** yardstick, not only `RuleBasedDispatcher`. |
-| **A6** | Split. Real-time ratio ≥ 1× gates the `RuleBasedDispatcher` only (unchanged). The LLM arm was to run acceptance with a **paused clock** (ratio not applicable) — *superseded, see the correction below*. *Correction 2026-09-25 (#990):* the paused clock (`PausedClockTickBudget`) exists only on the non-production `DispatchTickLoop` reference path and has no production construction site. Production **headless** LLM runs are instead paced by `ThrottlingSimulationController` *initialized at* `PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER` (2×) — the numeric cap itself is unenforced open work (see `PlannerCapabilities.assertPlannerPacingCompatible`) — while the AI GUI example paces through `DelegatingSimulationController` (an async planner is accepted there but not speed-capped). *Amended 2026-09-25 (#995):* for the LLM arm the wall-clock report actually produced is the per-decision latency percentiles `latencyP50Ms` / `latencyP95Ms` / `latencyMaxMs` recorded in `DispatcherRunSnapshot` (schema v7); the real-time ratio itself is not recorded for the LLM arm — it appears only as a DEBUG log on the non-production `DispatchTickLoop` reference path. |
-| **B2** | *Amended 2026-09-25 (#993):* production records no per-decision rationale — `DispatchDecision.rationale` stays at its `emptyList()` default on every production construction site. The only explanation captured on the production path is `no_op`'s optional `reason`, logged at DEBUG and not persisted. The affordance annotation is likewise not produced on the production path — it exists only on the non-production `DispatchTickLoop` reference implementation (#990). |
+| **A6** | Split. Real-time ratio ≥ 1× gates the `RuleBasedDispatcher` only (unchanged). The LLM arm was to run acceptance with a **paused clock** (ratio not applicable) — *superseded:* the paused clock (`PausedClockTickBudget`) existed only on the non-production `DispatchTickLoop` reference path, and both were removed (#1620). Since Goal 9B (#1618) a production LLM run is paced by `PacingSimulationController`: the simulation runs at the smaller of the user's speed and a rate that follows the p95 cycle latency (`DispatcherPacing`), and it never waits or pauses for one decision. A headless run starts from a user speed of `PlannerCapabilities.AGENT_MAX_SPEED_MULTIPLIER` (2×); the GUI example does not enforce that cap. The LLM arm records the latency percentiles `latencyP50Ms` / `latencyP95Ms` / `latencyMaxMs`, not the real-time ratio. |
+| **B2** | *Amended 2026-09-25 (#993):* production records no per-decision rationale. The only explanation on the production path is `no_op`'s optional `reason`, logged at DEBUG and not persisted. The "Why this route?" button of `DispatcherControlPanel` shows an empty rationale; the decision type that had a rationale list was removed (#1634). The affordance annotation was never produced on the production path, and the reference loop that produced it was removed (#1620). |
 | **Non-goal** | The LLM is not responsible for action legality and is **not inside the safety envelope**. The interlocking shields all actions. |
-| **Non-goal** | **No deterministic policy component may originate a dispatching action during an LLM run.** |
+| **Non-goal** | **No deterministic policy component may originate a dispatching action during an LLM run.** *Read since Goal 9B with its pass-bar rule (#1434):* the LLM writes every high-level command and no rule fallback acts. Translating an LLM command into low-level commands is allowed. Route expiry and the orphan sweep stay as a safety net; each time one acts it is counted and the run is not clean. |
 | **Paramount example** | `vyhybna.xml` proves **reliability under autonomy**, not optimality. Praha is where a non-deterministic policy has something to win. |
 | **Determinism (P8)** | What is delivered is **prompt determinism**: the same recorded snapshot sequence produces a byte-identical prompt sequence. A sampling **seed cannot reach Ollama through Koog 1.1.1 (as of 2026-08)**, so decode determinism is not available on the tool-calling path. It is reachable only on a future JSON-only decision mode. |
 
@@ -524,7 +544,7 @@ Users can model track gradients and curves that realistically affect train accel
 ### Goal 12: Inter-station Tracks and Multiple Dispatcher Agents
 
 **Category:** A: Intelligent Automation
-**Priority:** High *(new goal, defined 2026-08-23 — fourth in the next-stage order)*
+**Priority:** High *(new goal, defined 2026-08-23; seventh in the next-stage order of 2026-12-25)*
 **Development Estimate:** 5 months
 **Status:** 🆕 OPEN — absorbs #821 (milestone *AI2 Protocol*: #575, #577, #578)
 
@@ -571,7 +591,7 @@ Users can connect two stations with a real inter-station track and give each sta
 - A `MainDispatcher` above the station dispatchers. It enforces safety and the timetable and
   judges the negotiation between dispatchers. It talks **only** to subordinate dispatchers and
   never uses the tools that control a station directly. Trains can complain to it, for example
-  when one waits too long in a station, and it can resolve collision detections (Goal 9B).
+  when one waits too long in a station, and it can resolve collision detections (Goal 9C, #1443).
   No micromanagement. It needs a different model from the station dispatcher — bigger context,
   smaller memory, faster; try gemma4. Its context is a simple chain or graph of stations and
   inter-station tracks with current and maximum capacity, plus the number of trains inside and
@@ -585,7 +605,7 @@ Users can connect two stations with a real inter-station track and give each sta
 
 ## Planned Next Stages
 
-These three sections describe the stages planned after Goal 10's first stage. They sit together, in the
+These sections describe the stages planned after Goal 10's first stage. They sit together, in the
 order they will be worked, rather than beside their first stages. See "Goal Stages" above.
 
 ### Goal 1B: Scale and Routing Test Scenarios
@@ -602,10 +622,11 @@ here.
 **User Value:**
 The scale bar that Goal 1 left unverified is finally closed, with routing tested on real station layouts instead of a two-switch loop.
 
-**Completed 2026-11-21.** Goal 1B is marked done. Goal 9B is now the next stage. The demands that
-Goal 1B wrote for Goal 9B stay in [docs/goal9b-demands/](docs/goal9b-demands/).
+**Completed 2026-11-21.** Goal 1B is marked done. The demands that Goal 1B wrote for Goal 9B are
+indexed in [docs/goal9b-demands/README.md](docs/goal9b-demands/README.md), which says what became
+of each one. The demand documents themselves are deleted (2026-12-25).
 
-**Progress (2026-10-29, historical).** The plan is written and tracked in #1147 (sub-issues SP1-SP13, #1148-#1160). ✅ Done: SP1 fail-fast harness (#1148), SP2 station abstraction (#1149), SP4 bounded route search (#1151), SP5 one target-selection path (#1152), SP9 kDisco review (#1156), SP12 routing decomposition (#1159). 🆕 Open: SP3 Červený Újezd (#1150), SP6 (#1153), SP7 (#1154), SP8 (#1155), SP10 (#1157), SP11 (#1158), SP13 (#1160), and #591 last. Per-task Goal 9B demands: [docs/goal9b-demands/](docs/goal9b-demands/).
+**Progress (2026-10-29, historical).** The plan is written and tracked in #1147 (sub-issues SP1-SP13, #1148-#1160). ✅ Done: SP1 fail-fast harness (#1148), SP2 station abstraction (#1149), SP4 bounded route search (#1151), SP5 one target-selection path (#1152), SP9 kDisco review (#1156), SP12 routing decomposition (#1159). 🆕 Open: SP3 Červený Újezd (#1150), SP6 (#1153), SP7 (#1154), SP8 (#1155), SP10 (#1157), SP11 (#1158), SP13 (#1160), and #591 last. Per-task Goal 9B demands: [index](docs/goal9b-demands/README.md).
 
 **Scope (as planned).** Build a fresh task plan out of #591's test expectations, its `.md` documents, its code
 comments, and the current state of the code. Note that **#591 is an issue, not a pull request**;
@@ -619,7 +640,8 @@ the 20-train stress case livelocks. The plan must cover:
 - The refactors this needs
 - Tuning of prompts and tool descriptions
 - Routing cleanup: smaller classes as simpler testable units, duplicate checks, facades (Goal 10
-  already ships `DefaultInterlockingFacade`), and other design patterns
+  shipped a four-condition facade until its deletion by #1460; the kernel entry is `reservePath`),
+  and other design patterns
 - A large review of kDisco for deadlocks, race conditions, and weak points, including research
   into existing scanners — this produces **new kDisco issues that become prerequisites of this
   goal**
@@ -629,7 +651,7 @@ the 20-train stress case livelocks. The plan must cover:
 kDisco prerequisites known today: the package rename (kdisco#53) is consumed. kdisco#42/#43/#44 block
 Goal 5, not this goal. kdisco#83 (filed from #1112: unhandled process exceptions are absorbed instead of
 reaching the embedder) was classified by SP9 (#1156); see section 4 of
-[docs/goal9b-demands/SP9-kdisco-review.md](docs/goal9b-demands/SP9-kdisco-review.md).
+[SP9-kdisco-review.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP9-kdisco-review.md).
 
 **Exit condition:** #591's failing tests are green at the end of the whole plan. That issue is
 therefore created **last** in the plan. It runs with low traffic — long lambda times in the
@@ -649,44 +671,100 @@ parameters, and a low maximum of concurrent trains.
 **Category:** A: Intelligent Automation
 **Priority:** High — second in the next-stage order
 **Development Estimate:** 4 months
-**Status:** 🆕 PLANNED — **specified during Goal 1B, built after it**
+**Status:** ✅ **CLOSED WITH A LIMITED EXIT (December 2026)** — parent issue #1434, whose body is the
+canonical description
 
-**Why.** Goal 9 as shipped is judged **not realistic** (owner decision 2026-07-11). Goal 9B
-rebuilds conflict resolution so that the suggestions are realistic and are actually carried out,
+**Why.** Goal 9 as shipped is judged **not realistic** (owner decision 2026-07-11). Goal 9B was to
+rebuild conflict resolution so that the suggestions are realistic and are actually carried out,
 using Goal 10's dispatcher, the Czech railway rules, and the findings written down during Goal 1B.
 
-**Scope:**
-- The **dispatcher runs on its own thread**, because a non-deterministic decision needs its own
-  compute time. This means refactoring Goal 10's SB0.
-- A **queue of high-level commands** — routes, and Goal 9B conflict-resolution commands.
-- A **routing and command-resolving thread**. It also reads snapshots of the simulation thread.
-  It makes **deterministic decisions only**, turning high-level commands into low-level ones.
-  This needs Goal 1B's routing cleanup first.
-- A **queue of low-level commands**. In an emergency the dispatcher may write into it directly.
-- The **simulation thread**, with coroutines inside it, because their overhead is small.
-- Open question to settle during the work: can the design also optimise unusual and emergency
-  situations?
+**How it ended.** The owner closed the goal early (replan of 2026-12-25, rulings R120–R134): it
+ends with a documentation close-out and no further live run. **The paramount example is not
+proven:** Praha hlavní nádraží on the 16-train level, driven by the LLM alone, with every run
+clean.
 
-**Target scenario:** Praha hlavní nádraží at full traffic, with the maximum number of concurrent
-trains.
+**Scope, beside what was built:**
 
-**Dependencies:** Goal 9 (✅ complete), Goal 10 first stage (✅ complete), Goal 1B
+| Planned | At the close |
+|---|---|
+| The **dispatcher on its own thread** (a rebuild of Goal 10 **SP0**: `AgentLoopDriver` and its wiring) | Built |
+| A **queue of high-level commands**: routes, and conflict-resolution commands | The queue is built; conflict-resolution commands are not (Goal 9C) |
+| A deterministic **routing and command-resolving thread** that reads snapshots | Built; the knot report that the LLM reads moved to Goal 9C (#1441) |
+| A **queue of low-level commands**, with a restricting emergency path | Built |
+| The **simulation thread** with coroutines | Built |
+| Realistic suggestions and an "Apply" that moves a train | Not built (Goal 9C, #1443); "Apply" is disabled and `DispatcherMode.MANUAL` is monitor-only |
+| A model that passes the acceptance test on the V2 tools | Not reached (Goal 9C, #1445 and #1446) |
+| The exit campaign on the Praha peak-hour timetable | Not run (Goal 9C, #1756) |
+
+The 8 GB VRAM rule of Goal 10 ended for this goal (ruling R11): the budget is the whole 24 GB card.
+
+**Moved out:** the LLM work goes to **Goal 9C** (#1841). The translator and kernel part of the
+routing subproject (#1741–#1744) and the bug #1808 go to **Goal 4** (#660). Incremental reservation
+is **Goal 2B** (#1499).
+
+**Known limits:** no model passed the V2 acceptance test. The shipped `qwen2.5` profile runs on the
+V1 tools. Koog 1.1.1 drops a tool call that comes beside text after a tool result (#1830) and drops
+earlier reasoning (#1831). The other limits are in
+[docs/GOAL_9C_DEMANDS.md](docs/GOAL_9C_DEMANDS.md).
+
+**Dependencies:** Goal 9 (✅ complete), Goal 10 first stage (✅ complete), Goal 1B (✅ complete)
 
 ---
 
 ### Goal 3B: Snapshot Collision Detection on a Separate Thread
 
 **Category:** J: Safety & Compliance
-**Priority:** High — fourth in the next-stage order
+**Priority:** High — fifth in the next-stage order (owner ruling of 2026-12-25)
 **Development Estimate:** 2 months
 **Status:** 🆕 PLANNED
 
 **Scope:**
 - Detect collisions from a **simulation snapshot**, on a separate thread
 - The result is also an **input for the dispatcher**, not only a warning for the user
-- Extends Goal 9B's resolution suggestions
+- Is the successor of the temporal detector that Goal 9B removed (#1497)
+- Extends the resolution suggestions, which are rebuilt in Goal 9C (#1443)
 
-**Dependencies:** Goal 3 (✅ complete), Goal 9B
+**Dependencies:** Goal 3 (✅ complete), Goal 9B (closed; its snapshots and command threads are built)
+
+---
+
+### Goal 2B: Incremental Route Reservation
+
+**Category:** E: Advanced Simulation
+**Priority:** Not set
+**Development Estimate:** Not estimated
+**Status:** 🆕 PLANNED — #1499
+
+**Scope:**
+- Reserve a route step by step, with a global block order, instead of the whole route at once
+- It is always built **after Goal 3B** (owner ruling R12, #1434)
+
+**Dependencies:** Goal 2 (✅ complete), Goal 3B
+
+---
+
+### Goal 9C: LLM Dispatching after Goal 9B
+
+**Category:** A: Intelligent Automation
+**Priority:** Not set
+**Development Estimate:** Not estimated
+**Status:** 🆕 NOT PLANNED YET — parent issue #1841
+
+**Scope known today** (#1841 and [docs/GOAL_9C_DEMANDS.md](docs/GOAL_9C_DEMANDS.md)):
+- The Koog gaps #1830 and #1831
+- An accepted model on the V2 tools, and `qwen2.5` on those tools (#1445, #1446)
+- The LLM arm, the late-and-bunched arm and the exit campaign on Praha (#1447, #1756, #1836)
+- Realistic suggestions, the operator panel and a working "Apply" (#1443)
+- The knot report that the LLM reads (#1441)
+- A track closure, a switch failure and a train that stops on its route (#1491, #1492)
+- Learning from run records (#1490) and research on more than one simulation thread (#1494)
+
+**Start (open, owner ruling R133).** Two statements exist, and the owner decides when the goal is
+planned:
+- Goal 9C is planned after Goals 5, 3B and 12 (drift list of #1434);
+- Goal 9C comes after #1823, the move to JDK 25 and a new Koog version (owner, 2026-12-24).
+
+**Dependencies:** Goal 9B (closed)
 
 ---
 
@@ -879,6 +957,10 @@ Users with disabilities can fully use InterlockSim through comprehensive accessi
 
 ## Implementation Strategy
 
+**Order of the next goals, owner ruling of 2026-12-25:** Goal 5, then Goal 4, Goal 3B, Goal 2B and
+Goal 12. The place of Goal 9C is open. This order wins over the older order in this document.
+Goal 5 is still blocked upstream (kdisco#42, kdisco#43, kdisco#44; see the Goal 5 section).
+
 **Re-planned 2026-08-23.** Phase 0 is **finished**: Goal 3, Goal 9, and Goal 10's first stage are all
 complete. The new highest-priority block is **Next Stages** below — Goal 1B, then Goal 9B, then
 Goal 12, then Goal 3B. Phases 1-2 hold the remaining High/Medium work and can proceed in parallel
@@ -917,18 +999,23 @@ only critical path. That path is now closed.
 
 ### Next Stages (highest priority — strictly sequential)
 
-**Objective:** close Goal 1's unverified scale bar, then rebuild conflict resolution on realistic
+**Objective (2026-08-23 wording; the current order of 2026-12-25 stands in the table below):** close Goal 1's unverified scale bar, then rebuild conflict resolution on realistic
 demands, then connect stations to each other. Nothing in Phases 1-2 should take developer time
 away from this phase.
 
 | Order | Goal | Title | Months | Rationale | Tracking |
 |-------|------|-------|--------|-----------|----------|
 | 1 | 1B | Scale and Routing Test Scenarios | 4 | ✅ **Complete 2026-11-21.** Closed #591; produced the routing cleanup and the kDisco review everything else needs | #1147 (parent), #591 (exit condition), milestone *Goal 1B* |
-| 2 | 9B | Realistic Conflict Resolution and Command Threading | 4 | Specified during Goal 1B, built from its findings | — |
-| 3 | 12 | Inter-station Tracks and Multiple Dispatcher Agents | 5 | Needs the Goal 10 dispatcher seam and Goal 1B's routing cleanup | #821 |
-| 4 | 3B | Snapshot Collision Detection on a Separate Thread | 2 | Feeds Goal 9B's resolution suggestions | — |
+| 2 | 9B | Realistic Conflict Resolution and Command Threading | 4 | Closed with a limited exit (replan of 2026-12-25) | #1434 |
+| 3 | 5 | Save and Restore Simulation State | 3 | Blocked upstream (kdisco#42, kdisco#43, kdisco#44) | #666 |
+| 4 | 4 | Interlocking Validation and Generation | 4 | Also holds #1741–#1744 and #1808 from Goal 9B | #660 |
+| 5 | 3B | Snapshot Collision Detection on a Separate Thread | 2 | Feeds the resolution suggestions of Goal 9C | #1497 |
+| 6 | 2B | Incremental Route Reservation | Not estimated | Always after Goal 3B | #1499 |
+| 7 | 12 | Inter-station Tracks and Multiple Dispatcher Agents | 5 | Needs the Goal 10 dispatcher seam and Goal 1B's routing cleanup | #821 |
+| open | 9C | LLM Dispatching after Goal 9B | Not estimated | Start not decided (see Goal 9C) | #1841 |
 
-**Next Stages Total: 15 months sequential** (each step depends on the one before it).
+**Next Stages totals** were not recalculated after the new order of 2026-12-25. The older total of
+15 months counted Goals 1B, 9B, 12 and 3B only.
 
 ### Phase 1: High-Priority Enhancement (parallel to Phase 0, non-blocking)
 
@@ -937,8 +1024,8 @@ away from this phase.
 | Goal | Title | Months | Rationale | Tracking |
 |------|-------|--------|-----------|----------|
 | 6 | Performance Metrics | 2 | ✅ **Complete 2026-11-25.** Replanned 2026-10-31: parallel with Goal 1B (branch `goal-6` on `goal-1B`, #1180), no kDisco changes, SP2+SP4 -> SP6+SP5 -> SP7+SP8 -> SP3, critical path SP2 -> SP6 -> SP5 -> SP8; SP2, SP4, SP5, SP6, SP7, SP8 must merge before Goal 9B starts; foundation for Goals 13, 17, 18 | #659 |
-| 5 | Save/Restore State | 3 | Dependencies (Goals 7, 8) complete; **blocked upstream** on kdisco#42/#43/#44 (SP1 #677); foundation for Goals 15, 18 | #666 |
-| 4 | Interlocking Validation | 4 | Depends on Goal 2 (done) + Goal 3 (Phase 0) | #660 |
+| 5 | Save/Restore State | 3 | **Now row 3 of the Next Stages order (ruling of 2026-12-25), out of this parallel table.** Dependencies (Goals 7, 8) complete; **blocked upstream** on kdisco#42/#43/#44 (SP1 #677); foundation for Goals 15, 18 | #666 |
+| 4 | Interlocking Validation | 4 | **Now row 4 of the Next Stages order (ruling of 2026-12-25), out of this parallel table.** Depends on Goal 2 (done) + Goal 3 (Phase 0) | #660 |
 | 11 | Track Physics: Gradients and Curves | 3 | No dependencies. **Very Low priority** — kept because the differential-equation solver must stay in the application | #664, #665 |
 | 14 | Custom Train Types | 2 | No dependencies | #667 |
 | 16 | Signal Explanation | 2 | No dependencies | #669 |
@@ -966,7 +1053,7 @@ away from this phase.
 |-------|------------|-------------------|
 | ✅ Complete (Goals 1, 2, 7, 8) | 11 months | — (done) |
 | ✅ Phase 0: Critical Path to Goal 10 (Goals 3, 9, and Goal 10's first stage) | 12 months | — (done) |
-| Next Stages (1B → 9B → 12 → 3B) | 15 months | 15 months *(no parallelization — strictly sequential)* |
+| Next Stages *(estimate of 2026-08-23: 1B → 9B → 12 → 3B; totals not recalculated after the 2026-12-25 order)* | 15 months | 15 months *(no parallelization — strictly sequential)* |
 | Phase 1: High-Priority Enhancement | 30 months | ~16-18 months |
 | Phase 2: Medium-Priority Polish | 3 months | ~2 months (absorbed) |
 | **Total (all goals and named stages)** | **71 months** | **~46 months** |
@@ -974,7 +1061,7 @@ away from this phase.
 
 **Resource Options:**
 - 1 developer: Next Stages alone is a ~1.3-year commitment; full remaining scope ~4 years.
-- 2 developers: 1 dedicated to Next Stages (1B → 9B → 12 → 3B, cannot be parallelized further), 1 covering Phase 1/2 in the background.
+- 2 developers: 1 dedicated to Next Stages (5 → 4 → 3B → 2B → 12, owner ruling of 2026-12-25), 1 covering Phase 1/2 in the background.
 - Phased funding: fund Next Stages to completion first (Goal 1B unblocks everything after it); revisit Phase 1/2 scope afterward.
 
 ---
@@ -982,8 +1069,9 @@ away from this phase.
 ## Risk Assessment
 
 **Re-scoped 2026-08-23:** Goal 10's critical path is closed, so risk priority now follows
-**Next Stages**: Goal 1B → Goal 9B → Goal 12 → Goal 3B. Goal 1B inherits the highest schedule risk,
-because it owns the kDisco deadlock and race-condition review that everything after it depends on.
+**Next Stages** (estimate of 2026-08-23): Goal 1B → Goal 9B → Goal 12 → Goal 3B; the order of 2026-12-25
+(Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12) replaces it, and the schedule risk now lives first in Goal 5's upstream block (kdisco#42/#43/#44). Goal 1B inherited the highest
+schedule risk, because it owns the kDisco deadlock and race-condition review that everything after it depends on.
 Goal 11 is Very Low priority and carries no schedule risk.
 
 **Re-scoped 2026-07-01 (historical):** risk priority followed Goal 10's critical path (Goal 3 → Goal 9 → Goal 10). Goal 1's risk is resolved (complete). Goal 9 is promoted out of Medium-Risk into High-Risk, since it now sits directly on the only path to the top-priority goal. Goal 4's demotion to High priority does not reduce its underlying technical risk (still formal-verification-heavy) — it stays Medium-Risk, just no longer schedule-critical.
@@ -995,9 +1083,9 @@ Goal 11 is Very Low priority and carries no schedule risk.
 - **Outcome:** Complete. No DSOL migration was needed; kDisco's atomic block reservation approach (see #601/#603) held up. Kept here for historical record only — no longer an active risk.
 
 **Goal 9: Automatic Conflict Detection and Resolution** *(promoted from Medium-Risk 2026-07-01 — now on Goal 10's critical path)*
-- **Risk:** Algorithm complexity for temporal conflicts (future resource contention, configurable lookahead); ranking-and-learning loop (`DispatcherPreferenceStore`) is new design surface with no prior art in this codebase.
-- **Impact (historical):** Critical — it directly blocked Goal 10. Both are now complete; the open risk moved to Goal 9B, which rebuilds this machinery on realistic demands.
-- **Mitigation:**
+- **Risk (historical):** Algorithm complexity for temporal conflicts (future resource contention, configurable lookahead); the ranking-and-learning loop was new design surface with no prior art in this codebase.
+- **Impact (historical):** Critical — it directly blocked Goal 10. Both are complete. Goal 9B removed the temporal detector and the preference learning; the open risk, realistic suggestions, is now in Goal 9C (#1443).
+- **Mitigation (historical):**
   - Start with simple spatial-conflict detection (#580) before temporal (#583), enhance iteratively — sequencing already reflected in #531's sub-task order
   - Keep preference learning (#592) as the last sub-task, behind a working rule-based ranking engine (#588)
 
@@ -1007,7 +1095,8 @@ Goal 11 is Very Low priority and carries no schedule risk.
   first and passes A4 at 10/10, the seam kept the LLM swappable, and SEMI_AUTO exists as a
   fallback. **One risk was realised:** the LLM arm's measured success rate is below the ≥ 8/10
   gate in every configuration, on a route-extension stall. That is now a Goal 12 and Goal 1B
-  concern, not a Goal 10 blocker, because the interlocking — not the LLM — carries safety.
+  concern (Goal 1B since complete; the LLM-arm continuation is Goal 9C, #1753),
+  not a Goal 10 blocker, because the interlocking — not the LLM — carries safety.
 
 **Goal 1B: Scale and Routing Test Scenarios** *(new highest schedule risk 2026-08-23)*
 - **Risk:** the 20-train Praha stress case livelocks today; the kDisco deadlock and race-condition
@@ -1051,6 +1140,8 @@ Critical Path B (the ONLY schedule-critical path as of 2026-08-23): Scale -> Rea
   Risk: a delay in Goal 1B delays all three stages behind it, with no other goal absorbing the
   slack. Goal 1B also owns an unbounded piece of work — the kDisco deadlock and race-condition
   review — whose findings become its own prerequisites.
+  Update 2026-12-25: Goal 1B is complete and Goal 9B is closed with a limited exit. The owner set a
+  new order: Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12. The place of Goal 9C is open.
 
 Critical Path 1: Safety Chain (re-scoped to High priority, no longer schedule-critical)
   Goal 1 (multi-train, done) -> Goal 3 (collision, shared with Path A) -> Goal 4 (interlocking)
@@ -1166,7 +1257,8 @@ The following categories of goals were deferred for future consideration:
 
 **Document Version:** 1.2
 **Created:** 2026-01-09
-**Last Updated:** 2026-11-25 (#659) — Goal 6 marked complete.
+**Last Updated:** 2026-12-25 (#1764, #1734) — Goal 9B closed with a limited exit; Goal 9 named stage 9A; Goals 2B and 9C added; the A4, A6 and B2 rows and the text about removed classes brought up to date; the Goal 2 record added; the owner's order of the next goals (Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12; Goal 9C open) set into both tables and the strategy, resource, risk and totals texts.
+**Previously Updated:** 2026-11-25 (#659) — Goal 6 marked complete.
 **Previously Updated:** 2026-10-31 (#659) — Goal 6 replanned: parallel with Goal 1B on branch `goal-6`, finishes before Goal 9B, no kDisco changes, measuring demands moved from `docs/goal9b-demands/` into Goal 6.
 **Last Revised:** 2026-08-24 (#839, SP2c.16) — restated the **Goal Stages** convention in the owner's own wording (the first stage carries no letter, so "Goal 10 stage A" is now "Goal 10, first stage" throughout); marked **Goal 10's first stage complete** and recorded the amended acceptance contract (#822 §7) together with SP2c.14's measured A4 result, including the LLM arm's failure to reach the ≥ 8/10 gate; corrected the P8 determinism claim (a sampling seed cannot reach Ollama through Koog 1.1.1 — prompt determinism only); **redefined Goal 11** to cover gradients *and* curves at Very Low priority, folding in the old Goal 12; **created a new Goal 12** for inter-station tracks and multiple dispatcher agents, absorbing #821; added brief **Goal 1B, 9B, 3B** sections and the new **Next Stages** block (1B → 9B → 12 → 3B); restructured Implementation Strategy, Total Development Effort, and Risk Assessment accordingly; renamed the "Phase 0B" block to **Next Stages** and the two live dependency chains to **Critical Path A** (closed) and **Critical Path B** (the schedule-critical one), per review on PR #954
 **Previously Revised:** 2026-07-01 — re-prioritized around Goal 10 as the top-priority goal; only its dependency chain (Goal 1 → 2 → 3 → 9 → 10) remained Critical; Goal 9/Goal 10 dependency lines reconciled with the GitHub issue tracker (#531, #532) to include Goal 3

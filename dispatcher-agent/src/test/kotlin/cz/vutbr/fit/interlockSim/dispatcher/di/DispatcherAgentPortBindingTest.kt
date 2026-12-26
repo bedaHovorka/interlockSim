@@ -17,11 +17,13 @@ import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
-import cz.vutbr.fit.interlockSim.dispatcher.ActuatorCommandQueue
 import cz.vutbr.fit.interlockSim.dispatcher.AgentLoopDriver
+import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.runWithDispatcher
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
@@ -31,6 +33,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TimetableReading
 import cz.vutbr.fit.interlockSim.ports.TrainPositionReading
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
@@ -132,7 +135,7 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 			val perceptionPort = context.scope.get<NetworkPerceptionPort>()
 			val actuatorPort = context.scope.get<NetworkActuatorPort>()
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val dispatcher = RuleBasedDispatcher()
 			val planner = RuleBasedPlanAdapter(dispatcher)
 			val applier =
@@ -141,7 +144,8 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 					networkActuator = actuatorPort,
 					onApproveTrain = loop::approveQueuedTrain,
 					onBlockTransition = loop::incrementBlockTransition,
-					onFailedReservation = loop::incrementFailedReservation
+					onFailedReservation = loop::incrementFailedReservation,
+					routeTable = RouteTable.EMPTY
 				)
 			val driver =
 				AgentLoopDriver(
@@ -177,8 +181,9 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 						}
 					}
 				}
-			loop.agentDriverAction = {
-				while (loop.isSimActive()) {
+			val runtime = DispatcherRuntime()
+			runtime.install {
+				while (runtime.isActive) {
 					if (driverTurn.tryAcquire(100, TimeUnit.MILLISECONDS)) {
 						try {
 							driver.runCycle()
@@ -190,7 +195,7 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 			}
 
 			context.setMainProcess(loop)
-			context.run()
+			runWithDispatcher(runtime) { context.run() }
 
 			assertThat(capturedPositions.get()).isNotNull()
 			assertThat(requireNotNull(capturedPositions.get())).isNotEmpty()
@@ -219,7 +224,7 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 			val actuatorPort = context.scope.get<NetworkActuatorPort>()
 			val sensorPort = context.scope.get<DispatchLoopSensorPort>()
 
-			val queue = ActuatorCommandQueue()
+			val queue = DirectDecisionHandOff()
 			val dispatcher = RuleBasedDispatcher()
 			val planner = RuleBasedPlanAdapter(dispatcher)
 			val applier =
@@ -228,7 +233,8 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 					networkActuator = actuatorPort,
 					onApproveTrain = loop::approveQueuedTrain,
 					onBlockTransition = loop::incrementBlockTransition,
-					onFailedReservation = loop::incrementFailedReservation
+					onFailedReservation = loop::incrementFailedReservation,
+					routeTable = RouteTable.EMPTY
 				)
 			val driver =
 				AgentLoopDriver(
@@ -259,8 +265,9 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 						}
 					}
 				}
-			loop.agentDriverAction = {
-				while (loop.isSimActive()) {
+			val runtime = DispatcherRuntime()
+			runtime.install {
+				while (runtime.isActive) {
 					if (driverTurn.tryAcquire(100, TimeUnit.MILLISECONDS)) {
 						try {
 							driver.runCycle()
@@ -272,7 +279,7 @@ class DispatcherAgentPortBindingTest : DispatcherKoinTestBase() {
 			}
 
 			context.setMainProcess(loop)
-			context.run()
+			runWithDispatcher(runtime) { context.run() }
 
 			assertThat(capturedSnapshot.get()).isNotNull()
 			assertThat(requireNotNull(capturedSnapshot.get()).innerBlockInputs).isNotEmpty()

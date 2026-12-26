@@ -12,10 +12,10 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThan
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
-import cz.vutbr.fit.interlockSim.sim.DispatchDecision
 import cz.vutbr.fit.interlockSim.testutil.emptySnapshot
 import io.mockk.coEvery
 import io.mockk.every
@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * (SP2c.24, Issue #847).
  *
  * Before this, `tickPeriodMs` was written into every run JSON as the `-1` "not applicable"
- * sentinel: its only consumer was [DispatchTickLoop], which production never constructs.
+ * sentinel: its only consumer was `DispatchTickLoop`, which production never constructed (removed by Issue #1620).
  *
  * @since Issue #847 (SP2c.24 — parameter grid)
  */
@@ -52,7 +52,7 @@ class AgentLoopDriverTickPeriodTest {
 			}
 		}
 	private val planner: DispatcherPlanner =
-		mockk(relaxed = true) { coEvery { plan(any()) } returns listOf(DispatchDecision.NoAction) }
+		mockk(relaxed = true) { coEvery { plan(any()) } returns listOf(HighLevelCommand.NoOp()) }
 
 	// #926: pin currentSpeedMultiplier() to 1.0 — a relaxed mock defaults Double to 0.0, which
 	// would zero out the wall-time subtraction in the throttle delta and mask the fix.
@@ -63,7 +63,7 @@ class AgentLoopDriverTickPeriodTest {
 		AgentLoopDriver(
 			perceptionPort = perceptionPort,
 			planner = planner,
-			commandQueue = ActuatorCommandQueue(),
+			commandQueue = DirectDecisionHandOff(),
 			controller = controller,
 			tickPeriodMs = tickPeriodMs
 		)

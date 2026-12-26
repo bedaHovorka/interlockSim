@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -63,6 +64,9 @@ interface AgentService {
 	 *   ("Active (approved) trains right now: n / cap"). [KoogAgentFactory] always passes the value
 	 *   of the station it runs on (Issue #1155); the default, vyhybna's 2, serves only agents built
 	 *   outside a run (tests, tooling), like the two defaults above.
+	 * @param messageParts The cycle message's parts (Issue #1249): the prompt budget (Issue #1588, #1637), the V2
+	 *   YOUR ROUTES block, and the V2 tool inputs it reads to name the `via` of an ambiguous NEXT SECTION (ruling D2
+	 *   on #1639). The default is the default surface's budget, a block that flags nothing and no V2 inputs.
 	 *
 	 * @return A configured Koog agent, ready for dispatch decisions
 	 *
@@ -76,7 +80,8 @@ interface AgentService {
 		systemPrompt: String? = null,
 		cycleHistory: CycleHistory = CycleHistory(capacity = 0),
 		outcomeFeed: AppliedOutcomeFeed? = null,
-		stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS
+		stationCapacity: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,
+		messageParts: CycleMessageParts = CycleMessageParts()
 	): KoogDispatchAgent
 }
 
@@ -88,14 +93,15 @@ interface AgentService {
  * Represents a single agent instance capable of deciding dispatch actions:
  * - Analyzes a [DispatchObservation] (network state, train positions, signals)
  * - Invokes domain tools to query the network or propose actuations
- * - Returns a list of [DispatchDecision]s for the simulation applier
+ * - Returns a list of [HighLevelCommand]s for the simulation applier
  *
  * ## Lifecycle
  *
  * 1. Created via [AgentService.createDispatchAgent]
  * 2. Passed to [AgentLoopDriver] via constructor injection
  * 3. [AgentLoopDriver] calls [decideAsync] in its DECIDE phase
- * 4. Results are posted to [ActuatorCommandQueue] for sim-thread application
+ * 4. Results are posted to the arm's hand-off ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]) for
+ *    sim-thread application
  * 5. Issue #1072: callers invoke [close] when the run ends so the underlying Koog
  *    [ai.koog.agents.core.agent.AIAgent] (and its coroutine workers) do not outlive the run.
  *    The shared Ollama executor is deliberately **not** closed here — it outlives individual
@@ -125,7 +131,7 @@ fun interface KoogDispatchAgent {
 	 *
 	 * @since Issue #547 (SP1.2 — skeleton); full implementation in Issue #551 (SP1.6)
 	 */
-	suspend fun decideAsync(observation: DispatchObservation): List<DispatchDecision>
+	suspend fun decideAsync(observation: DispatchObservation): List<HighLevelCommand>
 
 	/**
 	 * Release resources held by this agent instance (Issue #1072).
@@ -148,4 +154,11 @@ fun interface KoogDispatchAgent {
 
 // Re-export domain types for convenience (defined in :core)
 typealias DispatchObservation = cz.vutbr.fit.interlockSim.sim.DispatchObservation
-typealias DispatchDecision = cz.vutbr.fit.interlockSim.sim.DispatchDecision
+
+/**
+ * A [KoogDispatchAgent] whose failed cycle `KoogAgentPlanAdapter` does not run again (Issue #1632): the adapter's
+ * bounded retry (Issue #1058) is for the tool-calling agent only. The JSON-plan agent declares it: its mode has no
+ * repair call, so a failed answer is the cycle's silent ending and a second request must not run in the same cycle.
+ * A marker on the seam, not a member with a default, so strict test doubles of [KoogDispatchAgent] stay unchanged.
+ */
+interface SingleAttemptDispatchAgent : KoogDispatchAgent

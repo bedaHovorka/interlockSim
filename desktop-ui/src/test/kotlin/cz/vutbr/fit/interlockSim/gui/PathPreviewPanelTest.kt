@@ -16,10 +16,14 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.RouteFinder
+import cz.vutbr.fit.interlockSim.objects.cells.CellUtilities
 import cz.vutbr.fit.interlockSim.objects.cells.InOut
 import cz.vutbr.fit.interlockSim.objects.core.Cell
+import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.paths.Route
+import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
 import cz.vutbr.fit.interlockSim.testutil.findAllComponents
 import io.mockk.every
@@ -179,6 +183,60 @@ class PathPreviewPanelTest : KoinTestBase() {
 		}
 	}
 
+	// ── Find: alternatives through the real RouteFinder (Issue #1462) ────────
+
+	@Test
+	@DisplayName("Find lists the RouteFinder's alternatives of a real fixture, cheapest first")
+	fun find_realFixture_listsTheBoundedSearchAlternativesInOrder() {
+		CommonTestFixtures.parseEditingContext(NetworkResources.CERVENY_UJEZD_XML).use { ctx ->
+			val from = ctx.getInOuts().single { it.getName() == CU_FROM }
+			val to = ctx.getInOuts().single { it.getName() == CU_TO }
+			val selected = CountDownLatch(1)
+			var shown: List<Route> = emptyList()
+
+			onEdt {
+				panel.setEditingContext(ctx)
+				val (fromCombo, toCombo) = combos()
+				fromCombo.selectedItem = from
+				toCombo.selectedItem = to
+				panel.onRouteSelected = { routes, _ ->
+					shown = routes
+					selected.countDown()
+				}
+				findButton("Find").doClick()
+			}
+
+			assertThat(selected.await(5, TimeUnit.SECONDS)).isTrue()
+			awaitOnEdt { statusLabel().text != "Searching…" }
+
+			val expected = ctx.getRouteFinder().findRoutes(from, to, ctx)
+			assertThat(shown.map { it.segments to it.cost }, name = "shown alternatives")
+				.isEqualTo(expected.map { it.segments to it.cost })
+			assertThat(shown.map { it.nodeNames() }, name = "shown alternatives by node").isEqualTo(CU_ALTERNATIVES)
+			assertThat(shown.map { it.cost }, name = "shown costs").isEqualTo(List(CU_ALTERNATIVES.size) { CU_COST })
+			onEdt {
+				assertThat(statusLabel().text).isEqualTo("${CU_ALTERNATIVES.size} route(s) found.")
+				val labels = (0 until routeList().model.size).map { routeList().model.getElementAt(it) as String }
+				assertThat(labels.size).isEqualTo(CU_ALTERNATIVES.size)
+				labels.forEachIndexed { index, label ->
+					assertThat(label).contains("Route ${index + 1} ")
+					assertThat(label).contains("$CU_ELEMENTS elements")
+				}
+			}
+		}
+	}
+
+	/** The names of the nodes [Route] passes, its start and target included. */
+	private fun Route.nodeNames(): String {
+		var separator: PathSeparator = start
+		val names = mutableListOf(CellUtilities.assertNodeCell(separator).getName())
+		for (section in segments) {
+			separator = section.getSecondEnd(separator)
+			names += CellUtilities.assertNodeCell(separator).getName()
+		}
+		return names.joinToString(">")
+	}
+
 	// ── Find: empty result ────────────────────────────────────────────────────
 
 	@Test
@@ -278,5 +336,22 @@ class PathPreviewPanelTest : KoinTestBase() {
 
 	companion object {
 		private const val POLL_INTERVAL_MS = 20L
+
+		private const val CU_FROM = "west_entry_1"
+		private const val CU_TO = "east_exit_1"
+		private const val CU_ELEMENTS = 11
+		private const val CU_COST = 11.0
+
+		/**
+		 * The four Červený Újezd alternatives of [CU_FROM] to [CU_TO], in the order
+		 * `InOutCandidateOrderPinTest` pins for the simulation-scope finder (all cost 11).
+		 */
+		private val CU_ALTERNATIVES =
+			listOf(
+				"west_entry_1>homeW1>vW1>vW3>vW5>w31>e31>vE5>vE3>vE1>homeE1>east_exit_1",
+				"west_entry_1>homeW1>vW1>vW3>vW5>w30>e30>vE5>vE3>vE1>homeE1>east_exit_1",
+				"west_entry_1>homeW1>vW1>vW4>vW6>w32>e32>vE6>vE4>vE1>homeE1>east_exit_1",
+				"west_entry_1>homeW1>vW1>vW4>vW6>w33>e33>vE6>vE4>vE1>homeE1>east_exit_1"
+			)
 	}
 }

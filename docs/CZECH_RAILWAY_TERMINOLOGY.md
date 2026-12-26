@@ -33,7 +33,7 @@ The interlockSim project uses Czech railway terminology primarily in:
 | Filename (ASCII) | Czech Name (with diacritics) | English Translation | Usage |
 |------------------|-------------------------------|---------------------|-------|
 | **vyhybna.xml** | výhybna | "shunting loop.xml" | Main example railway network configuration |
-| **praha-hlavni-nadrazi.xml** | Praha Hlavní Nádraží | "Prague Main Station.xml" | Complex station network with 4 entry + 6 exit points |
+| **praha-hlavni-nadrazi.xml** | Praha Hlavní Nádraží | "Prague Main Station.xml" | Complex station network with 11 InOuts, each usable for entry and exit |
 | **cerveny_ujezd.xml** | Červený Újezd | "Red Settlement.xml" (fictional) | Test network configuration |
 
 **Filename Convention:**
@@ -55,21 +55,24 @@ InOut elements use abbreviated Czech geographical terms in `praha-hlavni-nadrazi
 
 | Czech Name | English Translation | Location | Technical Meaning |
 |------------|---------------------|----------|------------------|
-| **N-Lib-1** | North-Libeň-1 | North entry point | District of Prague (Libeň) |
-| **N-Lib-2** | North-Libeň-2 | North entry point | District of Prague (Libeň) |
-| **N-Vys-1** | North-Vysočany-1 | North entry point | District of Prague (Vysočany) |
-| **N-Vys-2** | North-Vysočany-2 | North entry point | District of Prague (Vysočany) |
-| **S-Vin-1** | South-Vinohrady-1 | South exit point | District of Prague (Vinohrady) |
-| **S-Vin-2** | South-Vinohrady-2 | South exit point | District of Prague (Vinohrady) |
-| **S-Vrs-1** | South-Vršovice-1 | South exit point | District of Prague (Vršovice) |
-| **S-Vrs-2** | South-Vršovice-2 | South exit point | District of Prague (Vršovice) |
-| **S-Vrs-3** | South-Vršovice-3 | South exit point | District of Prague (Vršovice) |
-| **S-Bypass** | South-Bypass | South exit point | Bypass line (English term) |
+| **N-Lib-1** | North-Libeň-1 | North side | District of Prague (Libeň) |
+| **N-Lib-2** | North-Libeň-2 | North side | District of Prague (Libeň) |
+| **N-Vys-1** | North-Vysočany-1 | North side | District of Prague (Vysočany) |
+| **N-Vys-2** | North-Vysočany-2 | North side | District of Prague (Vysočany) |
+| **N-Bypass** | North-Bypass | North side | Bypass line (English term) |
+| **S-Vin-1** | South-Vinohrady-1 | South side | District of Prague (Vinohrady) |
+| **S-Vin-2** | South-Vinohrady-2 | South side | District of Prague (Vinohrady) |
+| **S-Vrs-1** | South-Vršovice-1 | South side | District of Prague (Vršovice) |
+| **S-Vrs-2** | South-Vršovice-2 | South side | District of Prague (Vršovice) |
+| **S-Vrs-3** | South-Vršovice-3 | South side | District of Prague (Vršovice) |
+| **S-Bypass** | South-Bypass | South side | Bypass line (English term) |
+
+All 11 InOuts are bidirectional: a train can enter or leave at each of them.
 
 **Verification:**
 - ✅ All Prague district names correctly spelled (Libeň, Vysočany, Vinohrady, Vršovice)
 - ✅ Diacritics used correctly (ř in Vršovice, š in Vysočany)
-- ✅ Geographically accurate (north entry from Libeň/Vysočany, south exit to Vinohrady/Vršovice)
+- ✅ Geographically accurate (north side towards Libeň/Vysočany, south side towards Vinohrady/Vršovice)
 - ✅ Matches real Praha Hlavní Nádraží (Prague Main Station) topology
 
 ---

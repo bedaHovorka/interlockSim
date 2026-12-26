@@ -29,7 +29,9 @@ import javax.swing.Timer
  */
 internal class SimulationClock(
 	private val controlPanel: ControlPanel,
-	private val pacedTime: () -> Double
+	private val pacedTime: () -> Double,
+	/** Runs after each [refresh] on the EDT: [Frame] refreshes the pacing indicator with it (Issue #1618). */
+	private val onRefresh: () -> Unit = {}
 ) {
 	/**
 	 * The tracker that reads the current run's time from its context's event stream. The clock
@@ -46,6 +48,9 @@ internal class SimulationClock(
 	private var shown: Double = 0.0
 
 	private var updateTimer: Timer? = null
+
+	/** Whether the 10 Hz update timer runs (between [startUpdates] and [stopUpdates]). */
+	val updating: Boolean get() = updateTimer != null
 
 	/**
 	 * Replaces [tracker] with a fresh one on [context], or with none when [context] is `null`
@@ -97,6 +102,7 @@ internal class SimulationClock(
 		val reported = tracker?.lastSimTime ?: 0.0
 		shown = maxOf(shown, finalPacedTime, pacedTime(), reported)
 		controlPanel.updateTime(shown)
+		onRefresh()
 	}
 
 	/**

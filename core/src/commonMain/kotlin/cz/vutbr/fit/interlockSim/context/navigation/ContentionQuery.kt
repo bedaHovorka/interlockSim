@@ -14,7 +14,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 /**
  * One blocked-path contention that is still open: [trainId] asked for a route, every candidate was
  * blocked, and the train has not been granted a route since (Issue #1305, Goal 6 SP7; Goal 9B
- * demand D1 of `docs/goal9b-demands/SP12.1-contention-tracking.md`).
+ * demand D1 of `SP12.1-contention-tracking.md` (demand index)).
  *
  * An immutable value. [block] is the live domain object: off the simulation thread use only its
  * identity (`equals`/`hashCode` follow its static block), never its dynamic state.
@@ -44,7 +44,7 @@ data class OpenContention(
  * A contention opens when [PathReservationService.reservePath] refuses a train with
  * [PathReservationService.ReservationResult.AllPathsBlocked], and closes for the whole train at once
  * on that train's next reservation `Success`, on its whole-route release, or in the end-of-run
- * [PathReservationService.flushUnresolvedConflicts]. A release of a train that holds no block does
+ * [RunEndContentionFlush.flushUnresolvedConflicts]. A release of a train that holds no block does
  * not close it (the SP12.1 quirk, pinned): such a train stays blocked to the run end.
  *
  * **Thread rules:** like the service, single-threaded: call it on the simulation thread or after the

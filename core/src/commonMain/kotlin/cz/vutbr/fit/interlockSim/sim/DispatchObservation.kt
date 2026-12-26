@@ -105,10 +105,14 @@ data class DispatchObservation(
  * @property trainId The train's name/identifier.
  * @property destinationInOutName Name of the InOut this train is timetabled to exit
  *   through.
+ * @property entryInOutName Name of the InOut this train waits at and enters through: its
+ *   `Train.timetableOriginName`, fixed while it is queued (a queued train's timetable is never
+ *   reversed). Required on purpose (Issue #1415): the queued train's route can start only here.
  */
 data class QueuedTrainObservation(
 	val trainId: String,
-	val destinationInOutName: String
+	val destinationInOutName: String,
+	val entryInOutName: String
 )
 
 /**
@@ -177,9 +181,10 @@ data class QueuedTrainObservation(
  *   An empty list (or one with no available candidate) therefore means *"no
  *   forward-reservation target applies"*, not *"the search found nothing"* — the two are
  *   indistinguishable to a dispatcher, and both call for the same response (no reservation
- *   for this input on this tick), namely [DispatchDecision.NoAction]: the train waits and is
- *   reconsidered next tick. Dispatcher implementations — including future LLM-backed ones —
- *   must not read an empty list as evidence that the track ahead is occupied.
+ *   for this input on this tick), namely
+ *   [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp]: the train waits and is reconsidered next tick.
+ *   Dispatcher implementations — including future LLM-backed ones — must not read an empty list as evidence
+ *   that the track ahead is occupied.
  */
 data class BlockInputObservation(
 	val blockId: String,
@@ -195,9 +200,10 @@ data class BlockInputObservation(
 	 * The name of the separator at which [ownerTrainId]'s stored route currently ends, resolved only when
 	 * [awaitingRouteExtension] (Issue #1244); `null` otherwise, `null` when [ownerTrainId] has no stored route
 	 * (no PathInfo), and `null` when the end has no route-endpoint name. A `null` never matches a pick, so the
-	 * guard it feeds stays silent. A [DispatchDecision.ReservePath] to this very name re-grants the route the
-	 * train already holds: the kernel changes no block and only re-clears the start signal, which fights the
-	 * reservation expiry's deferral (STOP) every tick. A dispatcher must not request it.
+	 * guard it feeds stays silent. A [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ReservePath] to this
+	 * very name re-grants the route the train already holds: the kernel changes no block and only re-clears the
+	 * start signal, which fights the reservation expiry's deferral (STOP) every tick. A dispatcher must not
+	 * request it.
 	 */
 	val heldRouteEndName: String? = null,
 	/**
@@ -215,6 +221,8 @@ data class BlockInputObservation(
 	 * since it — and `null` otherwise. The shell keeps the clock, so every dispatcher arm reads the
 	 * same wait. [ReservationTargetPolicy.pick] holds out for the own exit while the wait is below
 	 * [ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS]; `null` keeps the immediate fallback.
+	 * Never set while [ownerAwaitsPlannedDeparture] (Issue #1590): the dwell does not count as a wait,
+	 * so the clock starts at the ready second and a blocked own exit cannot steal the ready tick's pick.
 	 */
 	val destinationWaitSeconds: Double? = null,
 	/**
@@ -225,7 +233,34 @@ data class BlockInputObservation(
 	 * [destinationName] is `null`, when it is itself a station-exit candidate (the #1278/#1299 rules
 	 * apply unchanged), and while [awaitingRouteExtension] (the #1244 guard sees the old pick).
 	 */
-	val destinationReachableVia: Set<String> = emptySet()
+	val destinationReachableVia: Set<String> = emptySet(),
+	/**
+	 * The signal candidates of [destinationReachableVia] that are signals of [ownerTrainId]'s planned station
+	 * track (Issue #1590; traffic-simulation-expert ruling, decision 4): [ReservationTargetPolicy.pick] takes the
+	 * first available one before any other signal toward the own exit, and never waits for one. Empty for a train
+	 * without a planned station track, and whenever [destinationReachableVia] is.
+	 */
+	val plannedVia: Set<String> = emptySet(),
+	/**
+	 * `true` when this input is a station-track input and [ownerTrainId] still awaits its planned departure
+	 * (`Train.awaitsPlannedDeparture`, Issue #1590; ruling decision 6): no route is set beyond this departure signal
+	 * before the ready second. [ReservationTargetPolicy.eligibleTarget] returns `null` while it holds, and
+	 * [RouteRequestAdmission.admits] refuses a request with `TRAIN_DWELLING`. Defaults to `false`.
+	 */
+	val ownerAwaitsPlannedDeparture: Boolean = false,
+	/**
+	 * The second [ownerTrainId] is ready to depart from its planned stop (`Train.plannedReadySecond`), once it is
+	 * known (the train stands); `null` otherwise. Read only for the `TRAIN_DWELLING` refusal text (Issue #1590).
+	 */
+	val ownerReadySecond: Double? = null,
+	/**
+	 * The names of the signal ([SeparatorKind.SEMAPHORE]) candidates in [candidateTargets] that lead onto a station
+	 * track whose usable length (`Station.StationBlock.usableLengthMetres`) is less than [ownerTrainId]'s length
+	 * (Issue #1640; traffic-simulation-expert ruling, fork B): standing on it would foul the clearance point.
+	 * [ReservationTargetPolicy] drops them before every step, so such a track is never picked, preferred or waited
+	 * for. Empty (the default) on every shipped network: every station track is 100 m and every train 40 m.
+	 */
+	val tooShortVia: Set<String> = emptySet()
 )
 
 /**
@@ -286,7 +321,8 @@ internal fun ReservationTargetCandidate.toCandidateTarget(): CandidateTarget =
 			)
 	}
 
-/** The route-endpoint name of a separator, as [CandidateTarget.name] and [DispatchDecision.ReservePath] spell it. */
+/** The route-endpoint name of a separator, as [CandidateTarget.name] and
+ * [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ReservePath] spell it. */
 internal fun DynamicPathSeparator.routeEndpointName(): String? =
 	when (this) {
 		is DynamicInOut -> name
