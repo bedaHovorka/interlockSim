@@ -16,7 +16,7 @@ Thank you for your interest in contributing to InterlockSim! This guide will hel
 
 ### Prerequisites
 
-- **Java 21 LTS** or later
+- **Java 25 LTS**
 - **Gradle** (wrapper included)
 - **Git**
 - **Docker** (optional, for containerized builds)
@@ -136,9 +136,9 @@ After running tests, review the JaCoCo coverage report:
 
 Our CI/CD pipeline includes two main workflows:
 
-#### 1. Gradle Build (Java 21)
+#### 1. Gradle Build
 
-**File:** `.github/workflows/gradle-java21.yml`
+**File:** `.github/workflows/gradle-build.yml`
 
 **Triggers:** Push to any branch
 

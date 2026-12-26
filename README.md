@@ -1,6 +1,6 @@
 # Railway Interlocking Simulator
 
-[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 [![SonarQube Analysis](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml)
 
 A discrete-event/continuous combined simulation system for railway interlocking 
@@ -59,7 +59,7 @@ Since 2026 it is rewritten in Kotlin. kDisco, the jDisco-based engine of this pr
 
 ### Option 2: Native Build
 
-- **Java**: JDK 21 or later (Java 21 LTS minimum)
+- **Java**: JDK 25 (LTS)
 - **Build Tool**: Gradle (wrapper included)
 - **Dependencies**: Automatically managed via Gradle (versions in `gradle.properties`)
   - `cz.ksimulantenbande.kdisco:kdisco-core` (from GitHub Packages, or `mavenLocal()`; version comes from `kdiscoVersion` in `gradle.properties`)
@@ -533,7 +533,7 @@ Built on **kDisco** (Java framework for combined discrete and continuous simulat
 
 ## Docker Setup (Detailed)
 
-The project includes Docker support for both the Java application and LaTeX thesis compilation, eliminating the need to install Java 21, Gradle, or LaTeX tools on the host machine.
+The project includes Docker support for both the Java application and LaTeX thesis compilation, eliminating the need to install Java 25, Gradle, or LaTeX tools on the host machine.
 
 ### Docker Services
 
@@ -585,13 +585,13 @@ docker compose build app
 ### Docker Architecture
 
 **Root Dockerfile (multi-stage build):**
-1. **Builder stage** - Uses Eclipse Temurin 21 JDK
+1. **Builder stage** - Uses Eclipse Temurin 25 JDK
    - Builds kDisco dependency (Maven install, Java 6 compatibility)
    - Resolves dependencies via Gradle (automatic download)
-   - Compiles Java sources (Java 21 target)
+   - Compiles Java sources (Java 25 target)
    - Runs all tests (build fails if tests fail)
    - Creates uber JAR with all dependencies
-2. **Runner stage** - Eclipse Temurin 21 JRE with X11 libraries
+2. **Runner stage** - Eclipse Temurin 25 JRE with X11 libraries
    - Minimal runtime environment
    - X11 forwarding for GUI support
    - No build tools in final image
@@ -808,7 +808,7 @@ This repository includes:
 
 The project uses GitHub Actions for continuous integration and quality assurance:
 
-- **Gradle Build (Java 21)** - Compiles, tests, and creates JAR artifacts
+- **Gradle Build** - Compiles, tests, and creates JAR artifacts
 - **SonarQube Analysis** - Code quality analysis and coverage reporting
 
 View workflow status: [GitHub Actions](https://github.com/bedaHovorka/interlockSim/actions)

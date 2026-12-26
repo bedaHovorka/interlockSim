@@ -85,7 +85,7 @@ This checklist ensures all PRs properly document CI status and test coverage imp
   - Wait for completion (~15-20 minutes)
 
 - [ ] **Verify all checks pass**
-  - Gradle Build (Java 21) - ✓ green
+  - Gradle Build - ✓ green
   - SonarQube Analysis - ✓ green
 
 - [ ] **Download and review coverage report**
@@ -224,7 +224,7 @@ gh run watch
 
 ### CI Workflow Links
 
-- Gradle Build: https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml
+- Gradle Build: https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml
 - SonarQube: https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml
 
 ---

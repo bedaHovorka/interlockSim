@@ -13,13 +13,13 @@
 #
 #      Multi-stage build for interlockSim with GUI support
 #      Dependency management: Gradle with Kotlin DSL
-#      Build system: Java 21 LTS with Eclipse Temurin
+#      Build system: Java 25 LTS with Eclipse Temurin
 #
 
 # ============================================
 # Stage 1: Build interlockSim with Gradle
 # ============================================
-FROM eclipse-temurin:21-jdk-noble AS builder
+FROM eclipse-temurin:25-jdk-noble AS builder
 
 # GitHub Packages authentication is provided at build time via BuildKit secrets
 # (see docker-compose.yml secrets: github_actor / github_token). The credentials
@@ -171,10 +171,10 @@ RUN --mount=type=cache,target=/home/builder/.gradle/caches,id=app-gradle-v2,uid=
 # ============================================
 # Stage 2: Runtime with JRE and X11 support
 # ============================================
-FROM eclipse-temurin:21-jre-noble AS runner
+FROM eclipse-temurin:25-jre-noble AS runner
 
 # Install X11 libraries for GUI support
-# Eclipse Temurin already includes Java 21 JRE
+# Eclipse Temurin already includes Java 25 JRE
 RUN apt-get update && apt-get upgrade -y && apt-get install -y \
     libxext6 \
     libxrender1 \
@@ -206,7 +206,7 @@ ARG RUNTIME_GID=1000
 
 # Create a non-root 'app' group and user with the target UID/GID.
 # Guards handle the case where the base image already has an entry at that
-# UID/GID (e.g. the 'ubuntu' user at UID 1000 in eclipse-temurin:21-jre-noble).
+# UID/GID (e.g. the 'ubuntu' user at UID 1000 in eclipse-temurin:25-jre-noble).
 RUN (getent group ${RUNTIME_GID} || groupadd --gid ${RUNTIME_GID} app) \
     && (getent passwd ${RUNTIME_UID} || useradd --uid ${RUNTIME_UID} --gid ${RUNTIME_GID} \
         --no-create-home --home-dir /app --shell /bin/sh app)

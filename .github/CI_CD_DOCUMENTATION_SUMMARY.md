@@ -40,7 +40,7 @@ We've created comprehensive documentation to address all three requirements:
 - Documentation standards
 
 **CI/CD Pipeline Documentation:**
-- **Gradle Build (Java 21)** - 9 steps, ~15-20 min, produces JAR and test results
+- **Gradle Build** - 9 steps, ~15-20 min, produces JAR and test results
 - **SonarQube Analysis** - Coverage reporting, ~15-20 min, produces coverage reports
 
 ### 3. CI/CD Quick Reference
@@ -116,7 +116,7 @@ README.md                          # Updated with CI badges and section
 
 **CI Status Badges in README:**
 ```markdown
-[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 [![SonarQube Analysis](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml)
 ```
 

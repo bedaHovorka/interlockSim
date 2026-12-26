@@ -50,7 +50,7 @@
 
 <!-- Before submitting, verify all CI checks are passing -->
 
-- [ ] ✓ Gradle Build (Java 21) - [View Workflow](.github/workflows/gradle-java21.yml)
+- [ ] ✓ Gradle Build - [View Workflow](.github/workflows/gradle-build.yml)
   - [ ] Compilation successful
   - [ ] Unit tests passing
   - [ ] Integration tests passing
