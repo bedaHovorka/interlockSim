@@ -357,8 +357,8 @@ val dispatcherAgentModule: Module =
 
 			// AgentDriverLoopHolder (Issue #1317) — one empty slot per context; the wiring layer
 			// (ExampleRegistry.wireDispatcherAgent) installs the loop it builds. Bound here, not
-			// published with Scope.declare: a declared instance is served to every later context
-			// that declares none, so a dispatcher-free run would see an earlier run's loop.
+			// published with Scope.declare: in Koin 3.5 a declared instance was served to every later context
+			// that declared none, so a dispatcher-free run saw an earlier run's loop.
 			scoped<AgentDriverLoopHolder> { AgentDriverLoopHolder() }
 
 			// DispatcherRuntime (Issue #1585) — the lifecycle of the context's dispatcher thread. The wiring layer
@@ -373,7 +373,7 @@ val dispatcherAgentModule: Module =
 			// starts it (ExampleRegistry.declareLlmToolCallingRecorder) without waiting; the driver
 			// loop awaits it before its first cycle and the recorder at every snapshot. A rule-based
 			// run never starts it, so it makes no /api/show call. Scoped for the same reason as
-			// AgentDriverLoopHolder above: a declared instance would leak to later contexts.
+			// AgentDriverLoopHolder above: in Koin 3.5 a declared instance leaked to later contexts.
 			scoped<ModelProfileHolder> { ModelProfileHolder() }
 
 			// ContextSlots (Issue #1348) — the same per-context fix for every other instance a wiring

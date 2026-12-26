@@ -60,8 +60,8 @@ import java.util.concurrent.TimeUnit
  *   dispatch thread, so the stop can freeze the window for the rest of the bound.
  *
  * Bound `scoped` on the `DefaultSimulationContext` scope in `dispatcherAgentModule`, like
- * [AgentDriverLoopHolder]: never `Scope.declare` it (a declared instance leaks to later contexts,
- * Issue #1317).
+ * [AgentDriverLoopHolder]: never `Scope.declare` it (in Koin 3.5 a declared instance leaked to later
+ * contexts, Issue #1317; see [ContextSlots]).
  *
  * @param awaitBound Upper bound of the read as seen by its readers. Above
  *   `OllamaModelfileHashSource.DEFAULT_TIMEOUT` (5 s), so that bound normally ends the read first;

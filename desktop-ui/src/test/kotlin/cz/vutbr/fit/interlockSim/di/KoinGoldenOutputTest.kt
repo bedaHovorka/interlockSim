@@ -325,7 +325,7 @@ class KoinGoldenOutputTest : IntegrationKoinTestBase() {
 		context3.close()
 		
 		// Attempting to get service from closed scope should fail
-		// Koin 3.5.6 throws org.koin.core.error.ClosedScopeException
+		// Koin throws org.koin.core.error.ClosedScopeException
 		assertFailure {
 			scope3.get<cz.vutbr.fit.interlockSim.context.navigation.PathReservationService>()
 		}.isInstanceOf(org.koin.core.error.ClosedScopeException::class)

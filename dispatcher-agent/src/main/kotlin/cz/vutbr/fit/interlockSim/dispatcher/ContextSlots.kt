@@ -25,6 +25,10 @@ import kotlin.reflect.KClass
  * later context that never declared the type therefore resolved the first context's instance —
  * even after that context was closed (the leak #1317 fixed for the agent driver loop alone).
  *
+ * Koin 4 keeps a declared instance in its own scope (`KoinScopeDeclareTest` in `:desktop-ui` pins it). The slots
+ * stay, because a second publish of one type fails here, while a second `declare` silently replaces the first.
+ * `declare(holdInstance = true)` brings the old leak back: never use it.
+ *
  * This class is bound `scoped` on the `DefaultSimulationContext` scope in `dispatcherAgentModule`,
  * so Koin builds a fresh, empty one for every context. Wiring layers call [Scope.publish]; readers
  * call [Scope.publishedOrNull]. Never `Scope.declare` a type that has no `scoped` definition.
