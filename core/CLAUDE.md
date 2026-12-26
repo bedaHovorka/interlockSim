@@ -133,7 +133,7 @@ which has five getters:
 `DefaultPathReservationService` is composed of internal SP12 units (`RouteReleaser`,
 `SwitchConfigurator`, `RouteSignalConfigurator`, `ReservationTargetDiscovery`,
 `RouteCandidateScreen`, `CandidateCommitter`, `DefaultReservationExpiry`, and others); the seam list
-and sizes are in [../docs/goal9b-demands/SP12-routing-decomposition.md](../docs/goal9b-demands/SP12-routing-decomposition.md).
+and sizes are in [SP12-routing-decomposition.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP12-routing-decomposition.md).
 `PathReservationRegistry` (O(1) train↔block ownership, one per context) is a facade over
 `BlockOwnershipTable`, `SwitchOwnershipTable`, `PathInfoStore` and `PathInfoMerger`.
 Target selection policy lives in `sim/ReservationTargetPolicy`; the station abstraction in `sim/Station`.
@@ -211,7 +211,7 @@ core/src/
 - **SIM-004:** ✅ resolved by SP2 (#1149): the `Station` abstraction replaced the hardcoded
   `vyhybna.xml` topology. `ShuntingLoop.compatibilityIssues` limits the scenario to stations with
   InOuts of both orientations, a platform track and home signals; Červený Újezd runs since SP3
-  (#1150), Praha does not (see `docs/goal9b-demands/SP3-cerveny-ujezd-scenario.md`).
+  (#1150), Praha does not (see [SP3-cerveny-ujezd-scenario.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP3-cerveny-ujezd-scenario.md)).
   Minor simulation issues SIM-001 to SIM-006 are documented in code comments.
 - Train-physics passivation fix (Issue #291) is documented in
   [../docs/TRAIN_PASSIVATION_FIX.md](../docs/TRAIN_PASSIVATION_FIX.md) — a

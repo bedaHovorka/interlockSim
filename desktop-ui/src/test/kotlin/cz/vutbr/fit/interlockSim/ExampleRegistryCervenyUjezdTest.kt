@@ -75,7 +75,7 @@ class ExampleRegistryCervenyUjezdTest : KoinTestBase() {
 	 * same value the apply-time admission gate takes since Issue #1155. Until Issue #1303 the
 	 * planner's `RuleBasedDispatcher` was a Koin singleton at the vyhybna default
 	 * [RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS] (2), so the arm never ran more than 2
-	 * trains at a time (SP3 demand D5 in `docs/goal9b-demands/SP3-cerveny-ujezd-scenario.md`).
+	 * trains at a time (SP3 demand D5 in `SP3-cerveny-ujezd-scenario.md` (demand index)).
 	 */
 	@Test
 	fun `agent-stack arm wirings plan with the four-track station capacity`() {

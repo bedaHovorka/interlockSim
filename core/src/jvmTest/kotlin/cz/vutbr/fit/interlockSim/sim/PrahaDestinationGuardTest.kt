@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test
 import org.koin.core.component.get
 
 /**
- * The SP10 Praha seed 1 Train #8 case (Issue #1461 R1 (b); `SP10-praha-llm-dispatcher.md` "What the
+ * The SP10 Praha seed 1 Train #8 case (Issue #1461 R1 (b); `SP10-praha-llm-dispatcher.md` (demand index) "What the
  * numbers say" item 3): the train runs to `N-Lib-2` and is routed at the home signal `S_60_4`, whose
  * candidates hold both `S3` (toward `N-Lib-1` only) and the platform signals `S6`/`S7` (toward
  * `N-Lib-2`). The LLM held a route to `S3`; the guard must refuse it while a platform toward the

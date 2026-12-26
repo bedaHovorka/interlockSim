@@ -52,7 +52,7 @@ import java.util.concurrent.TimeUnit
  * - trains entered, trains exited, block transitions, failed reservations: the persisted
  *   [cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome];
  * - exits by the own (timetable) InOut: trains exited minus wrong exits, as `ExitPassBars` counts them;
- * - class A blind, class A fallback, class B: the wrong-out classes of `SP10-praha-llm-dispatcher.md`,
+ * - class A blind, class A fallback, class B: the wrong-out classes of `SP10-praha-llm-dispatcher.md` (demand index),
  *   from the loop's [ShuntingLoop.getWrongOutClassA], [ShuntingLoop.getWrongOutClassAFallback] and
  *   [ShuntingLoop.getWrongOutClassB] (blind = class A minus fallback);
  * - end cause: the persisted [RunEndCause].
@@ -66,7 +66,7 @@ import java.util.concurrent.TimeUnit
  * a stale table: explain the moved figure, get the ruling, then edit the row.
  *
  * Recorded on `develop` 9b63f780 (the base of the Goal 9B stack). Cross-checked against the demand
- * files: `shuntingLoop` and `cervenyUjezd` against the #895 bracket in `SP10-praha-llm-dispatcher.md`
+ * files: `shuntingLoop` and `cervenyUjezd` against the #895 bracket in `SP10-praha-llm-dispatcher.md` (demand index)
  * (15 / 15 and 30 transitions; 19 / 19, 38 transitions and 1 failed reservation per run), the Praha
  * seeds against its per-seed table (8 exited on every seed, the own-InOut exits and fallback A per seed).
  *

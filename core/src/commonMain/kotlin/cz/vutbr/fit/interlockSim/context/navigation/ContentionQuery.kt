@@ -14,7 +14,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 /**
  * One blocked-path contention that is still open: [trainId] asked for a route, every candidate was
  * blocked, and the train has not been granted a route since (Issue #1305, Goal 6 SP7; Goal 9B
- * demand D1 of `docs/goal9b-demands/SP12.1-contention-tracking.md`).
+ * demand D1 of `SP12.1-contention-tracking.md` (demand index)).
  *
  * An immutable value. [block] is the live domain object: off the simulation thread use only its
  * identity (`equals`/`hashCode` follow its static block), never its dynamic state.

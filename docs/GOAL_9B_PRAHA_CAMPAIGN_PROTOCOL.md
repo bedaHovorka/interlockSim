@@ -135,7 +135,7 @@ situations, and the 2 runs per seed sample the LLM's own variance (Koog has no s
 **Seeds.**
 
 1. Candidates in the order 0, 1, 2, ….
-2. Each candidate is validated by the Goal 1B seed rule (`docs/goal9b-demands/SP10-praha-llm-dispatcher.md`, narrowed
+2. Each candidate is validated by the Goal 1B seed rule ([SP10-praha-llm-dispatcher.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP10-praha-llm-dispatcher.md), narrowed
    rule): the control arm completes the seed's traffic (`NATURAL_COMPLETION`, every train entered has exited), and its
    blind class-A count is 0. The classes are read from the `WRONG_OUT` log lines of `ShuntingLoop`. Fallback class A
    and class B are recorded, not judged.
@@ -439,7 +439,7 @@ after each run, and each run's command stream (#1482), so a failed run can be re
 The same leaf records the prompt parts it cut per cycle (`promptPartCuts`, by part). A run with a `TRAINS` cut hid
 trains from the model in at least one cycle: it is reported apart, beside the verdict.
 
-No measurement layer stands between the dispatcher and Ollama (`docs/goal9b-demands/SP10-praha-llm-dispatcher.md`,
+No measurement layer stands between the dispatcher and Ollama ([SP10-praha-llm-dispatcher.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP10-praha-llm-dispatcher.md),
 "Rule for later campaigns").
 
 ---
@@ -534,7 +534,7 @@ time, and then both reviewers sign off ([section 2](#2-the-freeze-rule)).
   census comment of 2026-11-27.
 - #1587 (PR #1662): `DispatcherModelProfile`, `dispatcher-model-profiles.properties`, the Order 10 measurement list in
   `dispatcher-agent/CLAUDE.md`.
-- `docs/PRAHA_PEAK_TIMETABLE.md` (sections 4 and 6), `docs/goal9b-demands/SP10-praha-llm-dispatcher.md`,
+- `docs/PRAHA_PEAK_TIMETABLE.md` (sections 4 and 6), [SP10-praha-llm-dispatcher.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP10-praha-llm-dispatcher.md),
   `docs/INTERLOCKING_SCOPE_LIMITATIONS.md`, `docs/GOAL_9B_COMMAND_MODEL_ADR.md`.
 - Symbols: `DispatcherPacing`, `PacingSimulationController`, `ThrottlingSimulationController`, `RateThrottle`,
   `CycleLatencyWindow`, `LowLevelDrain.STALENESS_BOUND_STEPS`, `ReplayHeader.CONTROL_STEP_SIM_SECONDS`,

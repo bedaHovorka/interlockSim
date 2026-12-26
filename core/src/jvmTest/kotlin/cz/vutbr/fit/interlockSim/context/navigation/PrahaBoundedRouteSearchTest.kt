@@ -34,7 +34,7 @@ import kotlin.test.Test
  *
  * The scenario already met both caps on the Goal 1B base 9953beb4, before the route cache (25
  * calls, 0.61 s): a Praha pair was never expensive on the switch-constrained search, see
- * `docs/goal9b-demands/SP4-bounded-route-search.md`. This class is a regression guard. The
+ * `SP4-bounded-route-search.md` (demand index). This class is a regression guard. The
  * entry-attempt cap is [ENTRY_ATTEMPT_CAP], far above [MAX_RESERVE_PATH_CALLS], so the call-count
  * assertion fails on its own when waiting gets slower, instead of being satisfied by the cap.
  */

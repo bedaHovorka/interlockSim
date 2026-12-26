@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Measurement rows of the Goal 1B exit calibration (#591 part 1, Issue #1346): heavier traffic on
- * the same Praha stress path, logged per run for `docs/goal9b-demands/SP11-exit-calibration.md`.
+ * the same Praha stress path, logged per run for `SP11-exit-calibration.md` (demand index).
  *
  * **Log-only.** Neither row asserts anything: no functional assertion, no wall-time budget, no
  * real-time ratio. Each run logs entered, exited, max concurrent, the wall time and the

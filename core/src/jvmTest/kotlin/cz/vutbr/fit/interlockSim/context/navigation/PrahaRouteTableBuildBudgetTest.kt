@@ -27,7 +27,7 @@ import kotlin.test.Test
 /**
  * The Praha hl.n. route table (Issue #1471): records the build time, the entry and section counts
  * and the simulation thread's allocated bytes for the PR (reference: 110 InOut pairs searched in
- * 121 ms, `SP4-bounded-route-search.md`). Each round builds on a fresh context, so the navigator's
+ * 121 ms, `SP4-bounded-route-search.md` (demand index)). Each round builds on a fresh context, so the navigator's
  * route cache starts cold, as it does for a consumer.
  *
  * **Tripwire, not a benchmark:** a build must stay at or below [BUILD_TRIPWIRE_MILLIS] (about 16 times
