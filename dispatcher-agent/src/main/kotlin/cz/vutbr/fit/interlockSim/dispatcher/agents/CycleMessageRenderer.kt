@@ -331,18 +331,23 @@ class CycleMessageRenderer(
 
 	private fun renderV1NextHopClause(outcome: NextHopOutcome): String =
 		when (outcome) {
-			is NextHopOutcome.Hop ->
+			is NextHopOutcome.Hop -> {
 				"NEXT SECTION to reserve: from \"${outcome.fromSignalName}\" to \"${outcome.toTargetName}\" " +
 					"— the one route request that helps this train now."
+			}
 
-			NextHopOutcome.RouteAlreadySet -> "route already set — needs nothing this cycle."
+			NextHopOutcome.RouteAlreadySet -> {
+				"route already set — needs nothing this cycle."
+			}
 
-			NextHopOutcome.NoSectionReservable ->
+			NextHopOutcome.NoSectionReservable -> {
 				"no section ahead is reservable this cycle — make no route request for this train; it waits."
+			}
 
-			is NextHopOutcome.ClaimedByAnotherTrain ->
+			is NextHopOutcome.ClaimedByAnotherTrain -> {
 				"section to \"${outcome.toTargetName}\" is going to another train this cycle — make no route " +
 					"request for this train; it is re-evaluated next cycle."
+			}
 		}
 
 	/**
@@ -415,54 +420,63 @@ class CycleMessageRenderer(
 	 */
 	private fun renderAppliedOutcome(outcome: AppliedOutcome): String =
 		when (outcome) {
-			is AppliedOutcome.Reserved ->
+			is AppliedOutcome.Reserved -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"applied — ${outcome.blocksCount} block(s) reserved."
+			}
 
-			is AppliedOutcome.Blocked ->
+			is AppliedOutcome.Blocked -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — all paths blocked (${outcome.attemptedPaths} path(s) attempted)."
+			}
 
-			is AppliedOutcome.Conflicted ->
+			is AppliedOutcome.Conflicted -> {
 				// Deliberately omits outcome.blockName — see this method's caller KDoc.
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — conflict: block held by ${outcome.existingOwner}."
+			}
 
-			is AppliedOutcome.NoRoute ->
+			is AppliedOutcome.NoRoute -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — no route exists between these endpoints."
+			}
 
 			// Issue #973: refused before pathfinding -- the topology was never searched, so name the
 			// endpoint the model has to correct instead of claiming no route exists.
-			is AppliedOutcome.UnresolvedEndpoint ->
+			is AppliedOutcome.UnresolvedEndpoint -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — endpoint '${outcome.endpointName}' does not exist on this network."
+			}
 
 			// The kernel's reason already names the offending origin and every legal alternative
 			// for this train, so it is carried through verbatim rather than paraphrased.
-			is AppliedOutcome.OriginNotContiguous ->
+			is AppliedOutcome.OriginNotContiguous -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — ${outcome.reason}"
+			}
 
 			// Issue #903: a permanent impossibility, not ordinary contention (classes: see
 			// ReservationResult.GeometricallyImpossible). The kernel's reason is carried through verbatim.
-			is AppliedOutcome.GeometricallyImpossible ->
+			is AppliedOutcome.GeometricallyImpossible -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — geometrically impossible, this origin can never reach that target: ${outcome.reason}"
+			}
 
 			// Issue #1066: no block was busy -- the model must not retry the identical request. Tell
 			// it what to do instead of "all paths blocked".
-			is AppliedOutcome.DivergesFromHeldRoute ->
+			is AppliedOutcome.DivergesFromHeldRoute -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — the train's route already continues toward ${outcome.heldTarget} on " +
 					"another track; extend from ${outcome.heldTarget} or cancel the route first."
+			}
 
 			// Issue #1465: the plan is stale; the kernel's reason names what changed between N and D.
-			is AppliedOutcome.PreconditionChanged ->
+			is AppliedOutcome.PreconditionChanged -> {
 				requestRouteHeader(outcome.trainId, outcome.fromEndpointName, outcome.toEndpointName) +
 					"REFUSED — the state changed since this route was planned: ${outcome.reason}"
+			}
 
-			is AppliedOutcome.Released ->
+			is AppliedOutcome.Released -> {
 				if (outcome.deferredBlockIds.isNotEmpty()) {
 					"cancel_route for \"${outcome.trainId}\": not fully applied — every other block was freed; " +
 						"these stay reserved (${outcome.deferredBlockIds.joinToString(", ")}): the train stands " +
@@ -474,31 +488,41 @@ class CycleMessageRenderer(
 				} else {
 					"cancel_route for \"${outcome.trainId}\": applied — no reservation was held."
 				}
+			}
 
-			is AppliedOutcome.Approved ->
+			is AppliedOutcome.Approved -> {
 				if (outcome.admitted) {
 					"approve_train for \"${outcome.trainId}\": applied."
 				} else {
 					"approve_train for \"${outcome.trainId}\": REFUSED — station is at capacity."
 				}
+			}
 
-			is AppliedOutcome.DroppedInvalid ->
+			is AppliedOutcome.DroppedInvalid -> {
 				"${outcome.commandType} for \"${outcome.trainId}\": REFUSED — ${outcome.message}"
+			}
 
 			// Issue #1481: refused at the drain as too old (ADR part 1 §3.2: code and class, never N, D or K).
-			is AppliedOutcome.Stale ->
+			is AppliedOutcome.Stale -> {
 				"${outcome.commandType} for \"${outcome.trainId}\": REFUSED (${outcome.denial.code.name}, " +
 					"${outcome.denial.denialClass.name}) — planned on an older state of the station than the one " +
 					"it reached; plan it again on this observation."
+			}
 
 			// Issue #1572: one line per parent of several low-level commands; no V1 command produces it.
-			is AppliedOutcome.ParentOutcome -> renderParentOutcome(outcome)
+			is AppliedOutcome.ParentOutcome -> {
+				renderParentOutcome(outcome)
+			}
 
 			// Issue #1588: the one line of a V2 tool call, headed by the call as the model made it.
-			is AppliedOutcome.CommandOutcome -> "${outcome.call}: ${CommandOutcomeText.of(outcome)}"
+			is AppliedOutcome.CommandOutcome -> {
+				"${outcome.call}: ${CommandOutcomeText.of(outcome)}"
+			}
 
 			// Issue #1630: a V2 call the operator rejected in its SEMI_AUTO row; not a denial.
-			is AppliedOutcome.OperatorRejected -> CommandOutcomeText.lineOf(outcome)
+			is AppliedOutcome.OperatorRejected -> {
+				CommandOutcomeText.lineOf(outcome)
+			}
 		}
 
 	/** The line of a parent of several low-level commands (Issue #1572): applied, or its first refusal. */

@@ -142,18 +142,23 @@ object V2SystemPrompt {
 		via: String? = null
 	): String =
 		when (outcome) {
-			is NextHopOutcome.Hop ->
+			is NextHopOutcome.Hop -> {
 				"NEXT SECTION: set_route target \"${outcome.toTargetName}\"${via?.let { " via \"$it\"" }.orEmpty()} " +
 					"— the one route that helps this train now."
+			}
 
-			NextHopOutcome.RouteAlreadySet -> "route already set — needs nothing this cycle."
+			NextHopOutcome.RouteAlreadySet -> {
+				"route already set — needs nothing this cycle."
+			}
 
-			NextHopOutcome.NoSectionReservable ->
+			NextHopOutcome.NoSectionReservable -> {
 				"no section ahead can be set this cycle — call no set_route for this train; it waits."
+			}
 
-			is NextHopOutcome.ClaimedByAnotherTrain ->
+			is NextHopOutcome.ClaimedByAnotherTrain -> {
 				"section to \"${outcome.toTargetName}\" is going to another train this cycle — call no set_route " +
 					"for this train; it is re-evaluated next cycle."
+			}
 		}
 
 	private fun quoted(names: List<String>): String =

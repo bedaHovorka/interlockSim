@@ -1117,12 +1117,14 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+
 				is PathReservationService.ReservationResult.AllPathsBlocked -> {
 					// This semaphore blocked, try next one
 					logger.trace { "reservePathToAnyNextSemaphore: Path to $semaphore blocked, trying next" }
 					lastResult = recordBlocked(lastResult, attemptCount)
 					continue
 				}
+
 				is PathReservationService.ReservationResult.Conflict, is PreconditionChanged -> {
 					// Conflict indicates serious error, don't try other paths
 					logger.warn {
@@ -1130,6 +1132,7 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+
 				// Issue #1385: as permanent as a geometric target (counted for classifyExhaustedSemaphores) and
 				// logged like one, at TRACE: reservePath already WARNs once, and InOutWorker retries repeat it.
 				// Issue #1464: an over-budget search is as permanent, and its own value is recorded.
@@ -1140,6 +1143,7 @@ class DefaultPathReservationService(
 					lastResult = recordAttemptResult(lastResult, result)
 					continue
 				}
+
 				is PathReservationService.ReservationResult.NonContiguousStart -> {
 					// The start itself is unusable for this train (Issue #893). Every remaining
 					// candidate shares that same start, so trying them would produce the identical
@@ -1155,6 +1159,7 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+
 				// Issue #903: candidate-specific (unlike NonContiguousStart, which is about
 				// `start`), so keep trying; recordAttemptResult preserves the geometric reason
 				// over a later AllPathsBlocked if every candidate exhausts.
@@ -1166,6 +1171,7 @@ class DefaultPathReservationService(
 					permanentAttempts++
 					lastResult = recordAttemptResult(lastResult, result)
 				}
+
 				// Issue #1066: counted because recordAttemptResult keeps only the LAST result, so
 				// classifyExhaustedSemaphores needs the count to spot a mix with a busy semaphore.
 				is PathReservationService.ReservationResult.DivergesFromHeldRoute -> {
@@ -1408,6 +1414,7 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+
 				is PathReservationService.ReservationResult.Conflict -> {
 					// Conflict indicates serious error (race condition or registry corruption)
 					// Abort immediately - don't try other targets
@@ -1416,8 +1423,12 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+
 				// Issue #1465: unreachable, this loop passes no precondition (only reservePlannedPath does).
-				is PreconditionChanged -> return result
+				is PreconditionChanged -> {
+					return result
+				}
+
 				is PathReservationService.ReservationResult.NonContiguousStart -> {
 					// The start is unusable for this train (Issue #893); every remaining target
 					// shares it, so continuing would repeat the same rejection once per target
@@ -1427,12 +1438,14 @@ class DefaultPathReservationService(
 					}
 					return result
 				}
+
 				is PathReservationService.ReservationResult.AllPathsBlocked -> {
 					// Contention: this target can clear, try the next one
 					// The race-condition pins in PathReservationMultiTrainRaceConditionsTest match this wording.
 					logger.trace { "reservePathToAny: Path to $target blocked, trying next target" }
 					lastResult = result
 				}
+
 				// Issue #1401: a permanent refusal of this target only (not of `start`), so keep trying;
 				// counted so the gate below can tell an all-permanent set from a mix with a blocked target.
 				is PathReservationService.ReservationResult.GeometricallyImpossible,

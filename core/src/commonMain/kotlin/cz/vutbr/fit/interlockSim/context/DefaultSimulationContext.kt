@@ -967,8 +967,14 @@ open class DefaultSimulationContext(
 		// Dynamic* wrappers always have getFollowingSegment, static may not (only OrientedNodeCell does)
 		val followingSegment =
 			when {
-				nodeCell is DynamicPathSeparator -> nodeCell.getFollowingSegment(segment)
-				staticNodeCell is OrientedNodeCell -> staticNodeCell.getFollowingSegment(segment)
+				nodeCell is DynamicPathSeparator -> {
+					nodeCell.getFollowingSegment(segment)
+				}
+
+				staticNodeCell is OrientedNodeCell -> {
+					staticNodeCell.getFollowingSegment(segment)
+				}
+
 				else -> {
 					// Fall back to possibleFollowers for non-oriented NodeCells (like RailSwitch)
 					val followers = staticNodeCell.possibleFollowers(segment ?: return null)
@@ -1034,12 +1040,14 @@ open class DefaultSimulationContext(
 						mappedCount++
 						logger.trace { "Mapped InOut at ($x,$y) to dynamic wrapper (with semaphores)" }
 					}
+
 					is RailSemaphore -> {
 						val dynamic = createDynamicInstance(cell)
 						staticToDynamicMap[cell] = dynamic
 						mappedCount++
 						logger.trace { "Mapped RailSemaphore at ($x,$y) to dynamic wrapper" }
 					}
+
 					is RailSwitch -> {
 						val dynamic = DynamicRailSwitch(cell)
 						staticToDynamicMap[cell] = dynamic
@@ -1191,13 +1199,17 @@ open class DefaultSimulationContext(
 			for (y in 0 until grid.rows) {
 				val cell = grid.getCellAt(x, y) ?: continue
 				when {
-					cell !is PathSeparator -> continue
+					cell !is PathSeparator -> {
+						continue
+					}
+
 					cell is DynamicPathSeparator -> {
 						val staticRef = staticRefOf(cell)
 						if (staticRef !in staticToDynamicMap) {
 							unmappedSeparators.add("${cell::class.simpleName ?: "unknown"} at ($x,$y) - staticRef not mapped")
 						}
 					}
+
 					else -> {
 						if (cell !in staticToDynamicMap) {
 							unmappedSeparators.add("${cell::class.simpleName ?: "unknown"} at ($x,$y)")

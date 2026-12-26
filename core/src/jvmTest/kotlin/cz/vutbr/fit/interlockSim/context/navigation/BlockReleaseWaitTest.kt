@@ -91,7 +91,9 @@ class BlockReleaseWaitTest : PathReservationServiceTestBase() {
 										events.add("B-ENTER:${time()}")
 									}
 
-									else -> error("Expected Train B's first reservation attempt to conflict, got $firstAttempt")
+									else -> {
+										error("Expected Train B's first reservation attempt to conflict, got $firstAttempt")
+									}
 								}
 							}
 						}

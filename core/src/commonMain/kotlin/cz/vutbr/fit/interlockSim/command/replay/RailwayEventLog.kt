@@ -217,30 +217,49 @@ class RailwayEventLog(
 
 	private fun onJourney(event: TrainJourneyEvent) {
 		when (event) {
-			is TrainJourneyEvent.Queued ->
+			is TrainJourneyEvent.Queued -> {
 				ordinals.getOrPut(event.trainId) {
 					namesByOrdinal += event.trainId
 					namesByOrdinal.size
 				}
-			is TrainJourneyEvent.Admitted -> add(event.time, RailwayEventKind.ENTER, train(event.trainId), "", "")
-			is TrainJourneyEvent.Exited ->
+			}
+
+			is TrainJourneyEvent.Admitted -> {
+				add(event.time, RailwayEventKind.ENTER, train(event.trainId), "", "")
+			}
+
+			is TrainJourneyEvent.Exited -> {
 				add(event.time, RailwayEventKind.EXIT, train(event.trainId), event.actualExitInOut, "")
+			}
+
 			// Issue #1590: the planned stop is a state of the train, not a railway event of the canonical log.
-			is TrainJourneyEvent.StoodOnStationTrack -> Unit
+			is TrainJourneyEvent.StoodOnStationTrack -> {
+				Unit
+			}
 		}
 	}
 
 	private fun onBlock(event: BlockEvent) {
 		when (event) {
-			is BlockEvent.BlockReserved ->
+			is BlockEvent.BlockReserved -> {
 				add(event.time, RailwayEventKind.RESERVE, train(event.trainId), section(event.block), "")
-			is BlockEvent.BlockReleased ->
+			}
+
+			is BlockEvent.BlockReleased -> {
 				add(event.time, RailwayEventKind.RELEASE, train(event.trainId), section(event.block), "")
-			is BlockEvent.OccupancySet ->
+			}
+
+			is BlockEvent.OccupancySet -> {
 				add(event.time, RailwayEventKind.SECTION_ENTER, train(event.occupant.name), section(event.block), "")
-			is BlockEvent.OccupancyCleared ->
+			}
+
+			is BlockEvent.OccupancyCleared -> {
 				add(event.time, RailwayEventKind.SECTION_CLEAR, "", section(event.block), "")
-			else -> Unit
+			}
+
+			else -> {
+				Unit
+			}
 		}
 	}
 
@@ -287,19 +306,34 @@ class RailwayEventLog(
 		 */
 		fun refusalCode(result: CommitResult): String? =
 			when (result) {
-				is CommitResult.Refused -> result.denial.code.name
-				is CommitResult.NotCarried ->
+				is CommitResult.Refused -> {
+					result.denial.code.name
+				}
+
+				is CommitResult.NotCarried -> {
 					result.denial.code
 						.takeIf { it in NOT_CARRIED_DENIALS }
 						?.name
-				is CommitResult.RouteRequested -> (result.result as? RouteRequestResult.Denied)?.denial?.code?.name
-				is CommitResult.RouteReleased ->
+				}
+
+				is CommitResult.RouteRequested -> {
+					(result.result as? RouteRequestResult.Denied)?.denial?.code?.name
+				}
+
+				is CommitResult.RouteReleased -> {
 					result.release.refused
 						?.code
 						?.name
+				}
+
 				// Ruling E3 on #1484: an emergency stop of an entered route keeps the refused release as its code.
-				is CommitResult.EmergencyStopped -> result.releaseDenial.code.name
-				else -> null
+				is CommitResult.EmergencyStopped -> {
+					result.releaseDenial.code.name
+				}
+
+				else -> {
+					null
+				}
 			}
 
 		/** What came of a carried-out [result], as a result word. */
@@ -316,12 +350,19 @@ class RailwayEventLog(
 internal fun LowLevelCommand.trainName(): String? =
 	when (this) {
 		is LowLevelCommand.SetRoute -> train
+
 		is LowLevelCommand.ReleaseTrainRoutes -> train
+
 		is LowLevelCommand.RequestTrainRoute -> train
+
 		is LowLevelCommand.AdmitTrain -> train
+
 		is LowLevelCommand.Hold -> train
+
 		is LowLevelCommand.ReleaseHold -> train
+
 		is LowLevelCommand.EmergencyHold -> train
+
 		is LowLevelCommand.ReleaseRoute,
 		is LowLevelCommand.RenewRoute,
 		is LowLevelCommand.SetSwitch,
@@ -332,12 +373,19 @@ internal fun LowLevelCommand.trainName(): String? =
 internal fun LowLevelCommand.elementName(train: (String) -> String): String =
 	when (this) {
 		is LowLevelCommand.SetRoute -> "$fromName>$toName"
+
 		is LowLevelCommand.RequestTrainRoute -> "$fromName>$toName"
+
 		is LowLevelCommand.ReleaseRoute -> routeId
+
 		is LowLevelCommand.RenewRoute -> routeId
+
 		is LowLevelCommand.EmergencyCancel -> routeId
+
 		is LowLevelCommand.SetSwitch -> "$switchName=${conf.name}"
+
 		is LowLevelCommand.Hold -> release.describe(train)
+
 		is LowLevelCommand.ReleaseTrainRoutes,
 		is LowLevelCommand.AdmitTrain,
 		is LowLevelCommand.ReleaseHold,

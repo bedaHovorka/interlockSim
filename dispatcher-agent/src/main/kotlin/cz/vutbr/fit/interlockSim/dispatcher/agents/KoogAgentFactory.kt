@@ -248,10 +248,17 @@ class KoogAgentFactory(
 			stationCapacity: Int
 		): String =
 			when (variant) {
-				PromptVariant.BASELINE -> buildBaselineSystemPrompt(maxActions, stationCapacity)
-				PromptVariant.REVISED, PromptVariant.REVISED_STRUCTURAL ->
+				PromptVariant.BASELINE -> {
+					buildBaselineSystemPrompt(maxActions, stationCapacity)
+				}
+
+				PromptVariant.REVISED, PromptVariant.REVISED_STRUCTURAL -> {
 					buildRevisedSystemPrompt(maxActions, stationCapacity)
-				PromptVariant.V2 -> V2SystemPrompt.build(maxActions, stationCapacity)
+				}
+
+				PromptVariant.V2 -> {
+					V2SystemPrompt.build(maxActions, stationCapacity)
+				}
 			}
 
 		/**
@@ -665,9 +672,11 @@ class KoogAgentFactory(
 				EmittedActionSink { action ->
 					val decisions: List<HighLevelCommand> =
 						when (action) {
-							is DispatchAction.ApproveTrain ->
+							is DispatchAction.ApproveTrain -> {
 								listOf(HighLevelCommand.ApproveTrain(train = action.trainId))
-							is DispatchAction.RequestRoute ->
+							}
+
+							is DispatchAction.RequestRoute -> {
 								listOf(
 									HighLevelCommand.RequestRoute(
 										train = action.trainId,
@@ -675,9 +684,15 @@ class KoogAgentFactory(
 										toName = action.toEndpointName
 									)
 								)
-							is DispatchAction.CancelRoute ->
+							}
+
+							is DispatchAction.CancelRoute -> {
 								listOf(HighLevelCommand.CancelTrainRoutes(train = action.trainId))
-							is DispatchAction.NoOp -> emptyList()
+							}
+
+							is DispatchAction.NoOp -> {
+								emptyList()
+							}
 						}
 					// Issue #1477: every command an actuator tool emits is the LLM's (a scripted
 					// test planner calling the tools is LLM too; the run's command source tells
@@ -754,7 +769,7 @@ class KoogAgentFactory(
 		val surface = promptVariant.toolSurface
 		val tools =
 			when (surface) {
-				ToolSurface.V1 ->
+				ToolSurface.V1 -> {
 					toolRegistry.assembleAllTools(
 						validEndpointNames,
 						sinkHolder,
@@ -763,7 +778,11 @@ class KoogAgentFactory(
 						topology.blocks.map { it.name }.toSet(),
 						topology.inOuts.toSet()
 					)
-				ToolSurface.V2 -> toolRegistry.assembleV2Tools(v2Inputs(), sinkHolder, perceptionPort, dispatchLoopSensorPort)
+				}
+
+				ToolSurface.V2 -> {
+					toolRegistry.assembleV2Tools(v2Inputs(), sinkHolder, perceptionPort, dispatchLoopSensorPort)
+				}
 			}
 		// Assert the surface on the REAL tools, before decoration — the decorator is transparent
 		// (it forwards name/description/parameters) but asserting first keeps the surface's contract
@@ -773,9 +792,13 @@ class KoogAgentFactory(
 		// Serialize static topology into the system prompt once.
 		val topologyPrompt =
 			when (surface) {
-				ToolSurface.V1 -> StationTopologySerializer.toPromptText(topology, examples, promptBudget)
-				ToolSurface.V2 ->
+				ToolSurface.V1 -> {
+					StationTopologySerializer.toPromptText(topology, examples, promptBudget)
+				}
+
+				ToolSurface.V2 -> {
 					V2SystemPrompt.topologyText(topology, V2SystemPrompt.stationTrackNames(v2Inputs().routeTable))
+				}
 			}
 		val workedExamples =
 			when (surface) {
@@ -794,9 +817,13 @@ class KoogAgentFactory(
 		// stays in STATION_TOPOLOGY. V2 renders no route block.
 		val routeLines =
 			when (surface) {
-				ToolSurface.V1 ->
+				ToolSurface.V1 -> {
 					topology.routes.takeIf { it.isNotEmpty() }?.let { StationTopologySerializer.routeSection(it, promptBudget) }
-				ToolSurface.V2 -> null
+				}
+
+				ToolSurface.V2 -> {
+					null
+				}
 			}
 		val topologyWithoutExamples = topologyPrompt.removeSuffix(workedExamples)
 		val staticParts =

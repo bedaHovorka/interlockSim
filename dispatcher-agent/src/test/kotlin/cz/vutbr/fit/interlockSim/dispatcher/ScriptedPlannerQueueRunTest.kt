@@ -378,14 +378,21 @@ class ScriptedPlannerQueueRunTest : DispatcherKoinTestBase() {
 			ScriptedPlanner.ruleDriven("emergency-cancel") { observation, trains ->
 				val commands = mutableListOf<HighLevelCommand>()
 				when {
-					emergencyWritten -> Unit
-					!approved ->
+					emergencyWritten -> {
+						Unit
+					}
+
+					!approved -> {
 						if (trains.count >= 1) {
 							approved = true
 							commands += HighLevelCommand.ApproveTrain(trains.nameOf(1))
 						}
-					observation.snapshot.routes.isEmpty() ->
+					}
+
+					observation.snapshot.routes.isEmpty() -> {
 						commands += HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1")
+					}
+
 					else -> {
 						emergencyWritten = true
 						val liveRouteId =

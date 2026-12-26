@@ -104,7 +104,10 @@ internal class SwitchConfigurator(
 				element is DynamicPathSeparator && element.isSwitch() && element is DynamicRailSwitch -> {
 					if (seen.add(element)) element else null
 				}
-				else -> null
+
+				else -> {
+					null
+				}
 			}
 		}
 	}

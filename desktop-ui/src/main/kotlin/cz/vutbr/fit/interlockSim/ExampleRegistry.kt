@@ -1344,6 +1344,7 @@ class ExampleRegistry {
 		when (routed) {
 			// Issue #1585 (#1571 path 4): one per context, published so a test reaches it.
 			null -> DirectDecisionHandOff(correlationMap).also { context.scope.publish(it) }
+
 			else -> NoDecisionChannel
 		}
 
@@ -1506,18 +1507,34 @@ class ExampleRegistry {
 		seed: Long
 	): Pair<String, LoopTraffic>? =
 		when (example) {
-			ExampleNames.SHUNTING_LOOP_AI -> BuiltinNetworks.VYHYBNA_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
-			ExampleNames.CERVENY_UJEZD_AI -> BuiltinNetworks.CERVENY_UJEZD_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI ->
+			ExampleNames.SHUNTING_LOOP_AI -> {
+				BuiltinNetworks.VYHYBNA_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			}
+
+			ExampleNames.CERVENY_UJEZD_AI -> {
+				BuiltinNetworks.CERVENY_UJEZD_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to
 					prahaTraffic(arrayOf("example", example, "0", seed.toString()))
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI ->
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaPeakTraffic(seed, ArrivalDisturbance.Normal(seed))
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI ->
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16Traffic(seed, ArrivalDisturbance.Normal(seed))
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI ->
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16LateBunchedTraffic(seed)
-			else -> null
+			}
+
+			else -> {
+				null
+			}
 		}
 
 	/**

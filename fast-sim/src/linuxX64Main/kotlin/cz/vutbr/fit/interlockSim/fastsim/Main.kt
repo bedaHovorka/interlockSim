@@ -175,9 +175,18 @@ private fun parseVerbosity(args: Array<String>): Verbosity =
 			eprintln("Warning: both --quiet and --verbose specified; --quiet takes precedence")
 			Verbosity.QUIET
 		}
-		CMD_QUIET in args -> Verbosity.QUIET
-		CMD_VERBOSE in args -> Verbosity.VERBOSE
-		else -> Verbosity.DEFAULT
+
+		CMD_QUIET in args -> {
+			Verbosity.QUIET
+		}
+
+		CMD_VERBOSE in args -> {
+			Verbosity.VERBOSE
+		}
+
+		else -> {
+			Verbosity.DEFAULT
+		}
 	}
 
 /**
@@ -204,8 +213,8 @@ fun main(args: Array<String>) {
 	handleEarlyExitArgs(args)
 
 	installSignalHandler()
-	val debug = CMD_DEBUG in args
-	configureLogging(debug)
+	val isDebug = CMD_DEBUG in args
+	configureLogging(isDebug)
 	startKoin { modules(coreModule) }
 
 	val verbosity = parseVerbosity(args)
@@ -220,8 +229,14 @@ fun main(args: Array<String>) {
 				2
 			} else {
 				when (positionalArgs[0]) {
-					CMD_EXAMPLE -> runExample(positionalArgs, factory, verbosity, runsRoot)
-					CMD_SIM -> runSim(positionalArgs, factory, verbosity, runsRoot)
+					CMD_EXAMPLE -> {
+						runExample(args = positionalArgs, factory = factory, verbosity = verbosity, runsRoot = runsRoot)
+					}
+
+					CMD_SIM -> {
+						runSim(args = positionalArgs, factory = factory, verbosity = verbosity, runsRoot = runsRoot)
+					}
+
 					else -> {
 						printUsage()
 						2
@@ -229,10 +244,10 @@ fun main(args: Array<String>) {
 				}
 			}
 		} catch (e: IllegalArgumentException) {
-			eprintln("Error: ${e.message}")
+			eprintln("Error: ${e.message ?: e::class.simpleName}")
 			2
 		} catch (e: Exception) {
-			eprintln("Error: ${e.message}")
+			eprintln("Error: ${e.message ?: e::class.simpleName}")
 			1
 		} finally {
 			stopKoin()
@@ -308,7 +323,13 @@ private fun runSim(
 		return 2
 	}
 	val persistence = runsRoot?.let { RunRecordPersistence(it, simRunName(path), endTime) }
-	return runSimContext(ctx, endTime, verbosity, persistence, NATIVE_PROCESS_EXIT)
+	return runSimContext(
+		ctx = ctx,
+		endTime = endTime,
+		verbosity = verbosity,
+		persistence = persistence,
+		exitAction = NATIVE_PROCESS_EXIT
+	)
 }
 
 /**
@@ -416,9 +437,14 @@ private fun persistAndReport(
 ): PersistOutcome? {
 	val outcome =
 		try {
-			persistence.persist(env, processFailure, engineRetryBound, watchdogStop)
+			persistence.persist(
+				env = env,
+				processFailure = processFailure,
+				engineRetryBound = engineRetryBound,
+				watchdogStop = watchdogStop
+			)
 		} catch (e: IllegalStateException) {
-			eprintln("Error: run record not written: ${e.message}")
+			eprintln("Error: run record not written: ${e.message ?: e::class.simpleName}")
 			return null
 		}
 	eprintln(

@@ -51,14 +51,18 @@ fun throughRouteCapacityOf(
 						// finder would otherwise answer the empty list of an inconclusive search and the pair would be
 						// published as a definite 0/0. The probe warms the same cache entry the finder reads.
 						when (val search = navigator.routeSearch(from.staticRef, to.staticRef, DEFAULT_MAX_PATH_DEPTH)) {
-							is RouteSearch.Completed -> Unit
-							is RouteSearch.BudgetExceeded ->
+							is RouteSearch.Completed -> {
+								Unit
+							}
+
+							is RouteSearch.BudgetExceeded -> {
 								throw RouteSearchBudgetExceededException(
 									start = from.name,
 									target = to.name,
 									nodeBudget = search.nodeBudget,
 									expandedNodes = search.expandedNodes
 								)
+							}
 						}
 						val routes = finder.findRoutes(from.staticRef, to.staticRef, environment, maxRoutes = Int.MAX_VALUE)
 						platformTracks

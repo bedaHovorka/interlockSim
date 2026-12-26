@@ -132,19 +132,28 @@ class HoldingOllamaServer(
 				while (readRequest(input)) {
 					val index = requestCount.incrementAndGet()
 					when {
-						heldRequest == null ->
+						heldRequest == null -> {
 							if (index <= 1) {
 								answer(socket)
 							} else {
 								hold(socket, input)
 								return
 							}
-						index < heldRequest -> answer(socket)
+						}
+
+						index < heldRequest -> {
+							answer(socket)
+						}
+
 						index == heldRequest -> {
 							hold(socket, input)
 							return
 						}
-						awaitSlot() -> answer(socket)
+
+						awaitSlot() -> {
+							answer(socket)
+						}
+
 						else -> {
 							// The slot never freed: the queued request stays unanswered too, but it is
 							// not the held one, so its close is not measured.

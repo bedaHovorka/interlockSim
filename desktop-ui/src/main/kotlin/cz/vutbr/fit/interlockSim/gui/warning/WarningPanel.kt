@@ -187,30 +187,36 @@ class WarningPanel : JPanel() {
 		private fun formatWarning(warning: CollisionWarning): String {
 			val time = String.format(Locale.ROOT, "T=%05.2fs", warning.time)
 			return when (warning) {
-				is CollisionWarning.ReservationConflict ->
+				is CollisionWarning.ReservationConflict -> {
 					if (warning.severity == CollisionWarning.Severity.CRITICAL) {
 						"⚠ $time  [${warning.trainId} vs ${warning.conflictingTrainId}]  ReservationConflict"
 					} else {
 						"ℹ $time  [${warning.trainId} queued behind ${warning.conflictingTrainId}]  Unresolved at run end"
 					}
+				}
 
-				is CollisionWarning.BlockEntryViolation ->
+				is CollisionWarning.BlockEntryViolation -> {
 					"⚠ $time  [${warning.trainId}]  BlockEntryViolation" +
 						(warning.reservedForAtDetection?.let { "  (reserved for $it)" } ?: "")
+				}
 
-				is CollisionWarning.PredictiveCollision ->
+				is CollisionWarning.PredictiveCollision -> {
 					"⚠ $time  [${warning.trainId} vs ${warning.targetTrainId}]  PredictiveCollision"
+				}
 
-				is CollisionWarning.EmergencyAct ->
+				is CollisionWarning.EmergencyAct -> {
 					"⚠ $time  [${warning.trainId}]  Emergency STOP at ${warning.signalName}"
+				}
 
-				is CollisionWarning.RunNotice -> "ℹ $time  ${warning.text}"
+				is CollisionWarning.RunNotice -> {
+					"ℹ $time  ${warning.text}"
+				}
 			}
 		}
 
 		private fun formatTooltip(warning: CollisionWarning): String =
 			when (warning) {
-				is CollisionWarning.ReservationConflict ->
+				is CollisionWarning.ReservationConflict -> {
 					if (warning.severity == CollisionWarning.Severity.CRITICAL) {
 						"<html><b>Reservation Conflict</b><br>" +
 							"Train <b>${warning.trainId}</b> tried to reserve a block already held " +
@@ -224,6 +230,7 @@ class WarningPanel : JPanel() {
 							(warning.conflictingBlock?.let { "<br>Block: ${it.name}" } ?: "") +
 							"</html>"
 					}
+				}
 
 				is CollisionWarning.BlockEntryViolation -> {
 					val reservation =
@@ -236,15 +243,19 @@ class WarningPanel : JPanel() {
 						".</html>"
 				}
 
-				is CollisionWarning.PredictiveCollision ->
+				is CollisionWarning.PredictiveCollision -> {
 					"<html><b>Predictive Collision</b><br>" +
 						"Train <b>${warning.trainId}</b> and <b>${warning.targetTrainId}</b> " +
 						"are on a collision course.</html>"
+				}
 
-				is CollisionWarning.EmergencyAct ->
+				is CollisionWarning.EmergencyAct -> {
 					"<html><b>Emergency act</b><br>${warning.describe()}</html>"
+				}
 
-				is CollisionWarning.RunNotice -> "<html><b>Run notice</b> (${warning.kind})<br>${warning.text}</html>"
+				is CollisionWarning.RunNotice -> {
+					"<html><b>Run notice</b> (${warning.kind})<br>${warning.text}</html>"
+				}
 			}
 	}
 

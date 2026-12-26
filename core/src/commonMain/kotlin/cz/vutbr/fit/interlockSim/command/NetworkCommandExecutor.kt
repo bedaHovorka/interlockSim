@@ -88,7 +88,7 @@ class NetworkCommandExecutor(
 		drainTick: Long
 	): CommitResult =
 		when (command) {
-			is LowLevelCommand.SetRoute ->
+			is LowLevelCommand.SetRoute -> {
 				routeFrom(command.fromName, drainTick) {
 					val precondition = command.precondition
 					if (precondition == null) {
@@ -102,29 +102,51 @@ class NetworkCommandExecutor(
 						)
 					}
 				}
-			is LowLevelCommand.RequestTrainRoute ->
+			}
+
+			is LowLevelCommand.RequestTrainRoute -> {
 				routeFrom(command.fromName, drainTick) {
 					actuator.requestRoute(command.train, command.fromName, command.toName)
 				}
+			}
+
 			is LowLevelCommand.ReleaseTrainRoutes -> {
 				val release = actuator.releaseRouteDetailed(command.train)
 				if (release.isDeferral()) actuator.registerDeferredTrainCancel(command.train, command.author)
 				CommitResult.RouteReleased(release)
 			}
-			is LowLevelCommand.ReleaseRoute -> releaseById(command, snapshotTick, drainTick)
+
+			is LowLevelCommand.ReleaseRoute -> {
+				releaseById(command, snapshotTick, drainTick)
+			}
+
 			is LowLevelCommand.AdmitTrain -> {
 				admitTrain(command.train)
 				CommitResult.Admitted
 			}
-			is LowLevelCommand.Hold -> hold(command)
-			is LowLevelCommand.ReleaseHold -> releaseHold(command)
-			is LowLevelCommand.RenewRoute -> renewById(command.routeId, snapshotTick, drainTick)
-			is LowLevelCommand.SetSwitch -> setSwitch(command)
-			is LowLevelCommand.Restricting ->
+
+			is LowLevelCommand.Hold -> {
+				hold(command)
+			}
+
+			is LowLevelCommand.ReleaseHold -> {
+				releaseHold(command)
+			}
+
+			is LowLevelCommand.RenewRoute -> {
+				renewById(command.routeId, snapshotTick, drainTick)
+			}
+
+			is LowLevelCommand.SetSwitch -> {
+				setSwitch(command)
+			}
+
+			is LowLevelCommand.Restricting -> {
 				refused(
 					DenialCode.DROPPED_INVALID,
 					"${command::class.simpleName} belongs on the emergency channel, not in a routing batch"
 				)
+			}
 		}
 
 	override fun executeEmergency(
@@ -132,14 +154,21 @@ class NetworkCommandExecutor(
 		drainTick: Long
 	): CommitResult =
 		when (command) {
-			is LowLevelCommand.EmergencyCancel -> emergencyCancel(command, drainTick)
-			is LowLevelCommand.EmergencyHold -> emergencyHold(command)
-			else ->
+			is LowLevelCommand.EmergencyCancel -> {
+				emergencyCancel(command, drainTick)
+			}
+
+			is LowLevelCommand.EmergencyHold -> {
+				emergencyHold(command)
+			}
+
+			else -> {
 				refused(
 					DenialCode.DROPPED_INVALID,
 					"${command::class.simpleName} cannot travel on the emergency channel: it carries only " +
 						"EmergencyCancel and EmergencyHold; nothing changed"
 				)
+			}
 		}
 
 	/**
@@ -222,7 +251,10 @@ class NetworkCommandExecutor(
 				}
 				CommitResult.Held
 			}
-			is HoldOutcome.Refused -> CommitResult.Refused(outcome.denial)
+
+			is HoldOutcome.Refused -> {
+				CommitResult.Refused(outcome.denial)
+			}
 		}
 	}
 
@@ -239,8 +271,14 @@ class NetworkCommandExecutor(
 					if (release.isDeferral()) actuator.registerDeferredRouteCancel(routeId, command.author)
 					return CommitResult.RouteReleased(release)
 				}
-				ReleasedRouteState.UNKNOWN -> "is no longer live"
-				ReleasedRouteState.ENTERED -> "has been entered"
+
+				ReleasedRouteState.UNKNOWN -> {
+					"is no longer live"
+				}
+
+				ReleasedRouteState.ENTERED -> {
+					"has been entered"
+				}
 			}
 		return CommitResult.Refused(
 			Denial.PreconditionChanged(
@@ -303,12 +341,25 @@ class NetworkCommandExecutor(
 				)
 		val reason =
 			when (reader.conditionOf(command.switchName)) {
-				SwitchCondition.FREE -> null
-				SwitchCondition.UNKNOWN ->
+				SwitchCondition.FREE -> {
+					null
+				}
+
+				SwitchCondition.UNKNOWN -> {
 					return refused(DenialCode.UNRESOLVED_ENDPOINT, "Unknown switch '${command.switchName}'")
-				SwitchCondition.LOCKED_IN_ROUTE -> "is locked in a route"
-				SwitchCondition.OCCUPIED -> "is occupied"
-				SwitchCondition.FLANK_PROTECTED -> "is held as flank protection"
+				}
+
+				SwitchCondition.LOCKED_IN_ROUTE -> {
+					"is locked in a route"
+				}
+
+				SwitchCondition.OCCUPIED -> {
+					"is occupied"
+				}
+
+				SwitchCondition.FLANK_PROTECTED -> {
+					"is held as flank protection"
+				}
 			}
 		if (reason == null && actuator.setSwitchPosition(command.switchName, command.conf)) return CommitResult.Done
 		// Two truthful refusals, not one: the reader names the live condition that held the switch, and the

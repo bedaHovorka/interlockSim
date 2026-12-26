@@ -295,6 +295,7 @@ class DefaultTrainNavigationService(
 							}
 							nextElement
 						}
+
 						is PathSeparator -> {
 							// Target separator reached - this is the end of the reserved path
 							logger.debug {
@@ -303,6 +304,7 @@ class DefaultTrainNavigationService(
 							}
 							null // Expected: train has reached destination
 						}
+
 						else -> {
 							// Unexpected element type - path structure error
 							logger.warn {

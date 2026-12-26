@@ -287,7 +287,7 @@ The project uses a **dual-level approach** for Kotlin code quality:
 - Configuration: `detekt-strict.yml`
 - Strict rules (enforces `val`, immutability, Kotlin idioms)
 - Place code in: `src/main/kotlin/cz/vutbr/fit/interlockSim/new/`
-- Run: `./gradlew detektStrict`
+- Run: `./gradlew :fast-sim:detekt` (the only module on this file today)
 
 **Code Formatting:**
 ```bash

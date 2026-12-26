@@ -225,6 +225,7 @@ class DefaultTopologyNavigator(
 								else -> staticNodeCell.joins().firstOrNull()
 							}
 						}
+
 						else -> {
 							// Known incoming direction - get deterministic exit
 							// May return null at dead ends (e.g., InOut exit points)
@@ -232,6 +233,7 @@ class DefaultTopologyNavigator(
 						}
 					}
 				}
+
 				else -> {
 					// Non-oriented (switches) may have multiple branches
 					// For topology navigation, return ALL possible exit segments regardless of switch configuration
@@ -556,9 +558,13 @@ class DefaultTopologyNavigator(
 		maxDepth: Int
 	): SwitchConstrainedSearchOutcome =
 		when (val search = switchConstrainedRouteSearch(start, target, maxDepth)) {
-			is RouteSearch.Completed -> SwitchConstrainedSearchOutcome.Completed(search.paths, search.expandedNodes)
-			is RouteSearch.BudgetExceeded ->
+			is RouteSearch.Completed -> {
+				SwitchConstrainedSearchOutcome.Completed(search.paths, search.expandedNodes)
+			}
+
+			is RouteSearch.BudgetExceeded -> {
 				SwitchConstrainedSearchOutcome.BudgetExceeded(search.nodeBudget, search.expandedNodes)
+			}
 		}
 
 	/**
@@ -776,6 +782,7 @@ class DefaultTopologyNavigator(
 							// Avoids IllegalStateException from getFollowingSegment(null)
 							staticNodeCell.joins()
 						}
+
 						else -> {
 							// Known incoming direction - find deterministic exit
 							// May return null at dead ends (e.g., InOut exit points)
@@ -784,6 +791,7 @@ class DefaultTopologyNavigator(
 						}
 					}
 				}
+
 				else -> {
 					// Non-oriented (switches) may have multiple branches
 					// For topology navigation, return ALL possible exit segments regardless of switch configuration
@@ -903,9 +911,16 @@ internal fun TopologyNavigator.routeSearch(
 	val outcome =
 		(this as? SwitchConstrainedRouteSearchProvider)?.switchConstrainedSearchOutcome(start, target, maxDepth)
 	return when (outcome) {
-		null -> RouteSearch.Completed(findAllSwitchConstrainedPaths(start, target, maxDepth), expandedNodes = 0)
-		is SwitchConstrainedSearchOutcome.Completed -> RouteSearch.Completed(outcome.paths, outcome.expandedNodes)
-		is SwitchConstrainedSearchOutcome.BudgetExceeded ->
+		null -> {
+			RouteSearch.Completed(findAllSwitchConstrainedPaths(start, target, maxDepth), expandedNodes = 0)
+		}
+
+		is SwitchConstrainedSearchOutcome.Completed -> {
+			RouteSearch.Completed(outcome.paths, outcome.expandedNodes)
+		}
+
+		is SwitchConstrainedSearchOutcome.BudgetExceeded -> {
 			RouteSearch.BudgetExceeded(start, target, outcome.nodeBudget, outcome.expandedNodes)
+		}
 	}
 }

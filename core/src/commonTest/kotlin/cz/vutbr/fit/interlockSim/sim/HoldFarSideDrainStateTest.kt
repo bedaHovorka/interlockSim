@@ -135,18 +135,34 @@ class HoldFarSideDrainStateTest : CommonKoinTestBase() {
 		val routes = planning.snapshot.routes
 		val ofT = routes.filter { it.trainId == t }
 		return when (stage) {
-			0 -> listOf(admit(t))
-			1 -> if (ofT.isNotEmpty()) listOf(setRoute(t, "zA", "doB2")) else emptyList()
+			0 -> {
+				listOf(admit(t))
+			}
+
+			1 -> {
+				if (ofT.isNotEmpty()) listOf(setRoute(t, "zA", "doB2")) else emptyList()
+			}
+
 			// T stands on station track 2: only its last route is left, with no point behind its head.
-			2 ->
+			2 -> {
 				if (ofT.size == 1 && ofT.single().fromName == "zA" && ofT.single().innerPointNames.isEmpty()) {
 					listOf(admit(x))
 				} else {
 					emptyList()
 				}
-			3 -> if (routes.any { it.trainId == x }) whenXEntered(planning, t, x) else emptyList()
-			4 -> nextTick(planning, t, x)
-			else -> emptyList()
+			}
+
+			3 -> {
+				if (routes.any { it.trainId == x }) whenXEntered(planning, t, x) else emptyList()
+			}
+
+			4 -> {
+				nextTick(planning, t, x)
+			}
+
+			else -> {
+				emptyList()
+			}
 		}
 	}
 

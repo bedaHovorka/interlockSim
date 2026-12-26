@@ -36,10 +36,11 @@ import kotlin.reflect.KClass
  * flush. A raw `onSimulationEvent` subscriber registered first throws on the payload; the scenario's outcome
  * is the one without it, and a raw and a typed subscriber registered after it still get the event.
  *
+ * The timeout uses a separate thread, so a regression that keeps the run spinning fails instead of hanging.
+ *
  * @since Issue #1361
  */
 @DisplayName("Delivery guard at the emit sites of the block and reservation events (Issue #1361)")
-// A separate thread, so a regression that keeps the run spinning fails instead of hanging.
 @Timeout(30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class EmitSiteGuardTest : EmitSiteScenarios() {
 	/** What a scenario run in a context left behind. */

@@ -41,63 +41,73 @@ fun logRequestRouteResult(
 	// trains navigate the reserved route via PathReservationRegistry, not the counter.
 	// See the RequestRoute branch of DispatchDecisionApplier.applyCommand for the full rationale.
 	when (result) {
-		is RouteRequestResult.Reserved ->
+		is RouteRequestResult.Reserved -> {
 			toolDrivenLogger.debug {
 				"$logPrefix: RequestRoute reserved ${result.blocksCount} block(s) for $trainName"
 			}
+		}
 
-		is RouteRequestResult.AllPathsBlocked ->
+		is RouteRequestResult.AllPathsBlocked -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute all paths blocked for $trainName " +
 					"($fromEndpointName → $toEndpointName); attempted: ${result.attemptedPaths}"
 			}
+		}
 
-		is RouteRequestResult.Conflict ->
+		is RouteRequestResult.Conflict -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute conflict for $trainName — " +
 					"block '${result.blockName ?: "unnamed"}' owned by '${result.existingOwner}'"
 			}
+		}
 
 		// Issue #1464: an over-budget search has the outcome of no route.
 		is RouteRequestResult.NoRouteExists,
-		is RouteRequestResult.RouteSearchInconclusive ->
+		is RouteRequestResult.RouteSearchInconclusive -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute no route exists $fromEndpointName → $toEndpointName for $trainName"
 			}
+		}
 
-		is RouteRequestResult.UnresolvedEndpoint ->
+		is RouteRequestResult.UnresolvedEndpoint -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute unresolved endpoint '${result.endpointName}' for $trainName " +
 					"($fromEndpointName → $toEndpointName)"
 			}
+		}
 
-		is RouteRequestResult.OriginNotContiguous ->
+		is RouteRequestResult.OriginNotContiguous -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute origin not contiguous for $trainName — ${result.reason}"
 			}
+		}
 
-		is RouteRequestResult.GeometricallyImpossible ->
+		is RouteRequestResult.GeometricallyImpossible -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute geometrically impossible for $trainName — ${result.reason}"
 			}
+		}
 
-		is RouteRequestResult.DivergesFromHeldRoute ->
+		is RouteRequestResult.DivergesFromHeldRoute -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute diverges from the held route for $trainName " +
 					"(held target ${result.heldTarget}) — ${result.reason}"
 			}
+		}
 
-		is RouteRequestResult.UnknownTrain ->
+		is RouteRequestResult.UnknownTrain -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute for unknown train '${result.trainName}' " +
 					"($fromEndpointName → $toEndpointName): neither approved nor queued"
 			}
+		}
 
 		// Issue #1465: a stale plan; this applier passes no precondition today.
-		is RouteRequestResult.PreconditionChanged ->
+		is RouteRequestResult.PreconditionChanged -> {
 			toolDrivenLogger.warn {
 				"$logPrefix: RequestRoute precondition changed for $trainName — ${result.denial.detail}"
 			}
+		}
 	}
 }
 

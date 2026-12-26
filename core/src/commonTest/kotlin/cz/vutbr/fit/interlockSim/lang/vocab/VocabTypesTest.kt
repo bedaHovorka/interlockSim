@@ -3,7 +3,6 @@ package cz.vutbr.fit.interlockSim.lang.vocab
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.lang.LangSerialization
-import kotlinx.serialization.encodeToString
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 

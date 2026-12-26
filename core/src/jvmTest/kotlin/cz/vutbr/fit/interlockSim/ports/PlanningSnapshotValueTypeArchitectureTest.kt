@@ -95,9 +95,15 @@ class PlanningSnapshotValueTypeArchitectureTest {
 	) {
 		val cls = type.classifier as? KClass<*>
 		when {
-			cls == null -> walk.violations += "$path: type $type has no class classifier"
-			cls in VALUE_CLASSES || cls in ALLOWED_ENUMS -> Unit
-			cls in COLLECTION_CLASSES ->
+			cls == null -> {
+				walk.violations += "$path: type $type has no class classifier"
+			}
+
+			cls in VALUE_CLASSES || cls in ALLOWED_ENUMS -> {
+				Unit
+			}
+
+			cls in COLLECTION_CLASSES -> {
 				type.arguments.forEach { argument ->
 					val argumentType = argument.type
 					if (argumentType == null) {
@@ -106,11 +112,20 @@ class PlanningSnapshotValueTypeArchitectureTest {
 						visitType(argumentType, "$path<>", walk)
 					}
 				}
-			cls.isData && cls.java.packageName in READING_PACKAGES -> visitClass(cls, path, walk)
+			}
+
+			cls.isData && cls.java.packageName in READING_PACKAGES -> {
+				visitClass(cls, path, walk)
+			}
+
 			// A sealed reading (Issue #1471, RouteLookup) is walked through every subtype.
-			cls.isSealed && cls.java.packageName in READING_PACKAGES ->
+			cls.isSealed && cls.java.packageName in READING_PACKAGES -> {
 				cls.sealedSubclasses.forEach { visitType(it.createType(), "$path:${it.simpleName}", walk) }
-			else -> walk.violations += "$path: ${cls.qualifiedName} is not a value type"
+			}
+
+			else -> {
+				walk.violations += "$path: ${cls.qualifiedName} is not a value type"
+			}
 		}
 	}
 

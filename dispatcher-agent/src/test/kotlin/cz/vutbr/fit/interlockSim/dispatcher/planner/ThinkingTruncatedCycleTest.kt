@@ -188,9 +188,11 @@ class ThinkingTruncatedCycleTest {
 					EmittedActionSink { action ->
 						val decisions: List<HighLevelCommand> =
 							when (action) {
-								is DispatchAction.ApproveTrain ->
+								is DispatchAction.ApproveTrain -> {
 									listOf(HighLevelCommand.ApproveTrain(train = action.trainId))
-								is DispatchAction.RequestRoute ->
+								}
+
+								is DispatchAction.RequestRoute -> {
 									listOf(
 										HighLevelCommand.RequestRoute(
 											action.trainId,
@@ -198,9 +200,15 @@ class ThinkingTruncatedCycleTest {
 											action.toEndpointName
 										)
 									)
-								is DispatchAction.CancelRoute ->
+								}
+
+								is DispatchAction.CancelRoute -> {
 									listOf(HighLevelCommand.CancelTrainRoutes(train = action.trainId))
-								is DispatchAction.NoOp -> emptyList()
+								}
+
+								is DispatchAction.NoOp -> {
+									emptyList()
+								}
 							}
 						queue.postAll(decisions, ActionAuthor.LLM)
 					}

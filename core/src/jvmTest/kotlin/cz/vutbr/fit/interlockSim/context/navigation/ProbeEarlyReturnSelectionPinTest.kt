@@ -163,19 +163,35 @@ class ProbeEarlyReturnSelectionPinTest : PathReservationServiceTestBase() {
 		val doB1 = findSemaphoreByName("doB1")
 		val doB2 = findSemaphoreByName("doB2")
 		when (ownership) {
-			Ownership.TRAIN_HOLDS_MAIN_LEG -> reserve(trainId, zA, inOutB)
+			Ownership.TRAIN_HOLDS_MAIN_LEG -> {
+				reserve(trainId, zA, inOutB)
+			}
+
 			Ownership.TRAIN_HOLDS_BRANCH_LEG -> {
 				reserve(trainId, zA, doB2)
 				reserve(trainId, doB2, inOutB)
 			}
-			Ownership.TRAIN_HOLDS_PREFIX_REST_FREE -> reserve(trainId, zA, doB1)
+
+			Ownership.TRAIN_HOLDS_PREFIX_REST_FREE -> {
+				reserve(trainId, zA, doB1)
+			}
+
 			Ownership.TRAIN_HOLDS_PREFIX_OTHER_HOLDS_TAIL -> {
 				reserve(trainId, zA, doB1)
 				reserve(otherId, doB1, inOutB)
 			}
-			Ownership.OTHER_HOLDS_MAIN_LEG -> reserve(otherId, zA, inOutB)
-			Ownership.ALL_FREE -> Unit
-			Ownership.TRAIN_STANDS_UNREGISTERED -> occupy(blockBetween("B", "zB"), trainId)
+
+			Ownership.OTHER_HOLDS_MAIN_LEG -> {
+				reserve(otherId, zA, inOutB)
+			}
+
+			Ownership.ALL_FREE -> {
+				Unit
+			}
+
+			Ownership.TRAIN_STANDS_UNREGISTERED -> {
+				occupy(blockBetween("B", "zB"), trainId)
+			}
 		}
 	}
 

@@ -55,8 +55,14 @@ class QueuedRouteRenewalScript(
 				setAtSimTime = observation.snapshot.simTime
 				listOf(HighLevelCommand.ReservePath(trains.nameOf(WAITING_TRAIN), "A", "doB1"))
 			}
-			isRenewalTick(tick) -> renewal(observation, trains)
-			else -> firstTrain(tick, trains)
+
+			isRenewalTick(tick) -> {
+				renewal(observation, trains)
+			}
+
+			else -> {
+				firstTrain(tick, trains)
+			}
 		}
 	}
 

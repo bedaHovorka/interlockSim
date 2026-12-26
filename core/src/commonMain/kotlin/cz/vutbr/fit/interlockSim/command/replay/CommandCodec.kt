@@ -31,18 +31,49 @@ object CommandCodec {
 	/** The tokens of [command]. */
 	fun encode(command: HighLevelCommand): List<String?> =
 		when (command) {
-			is HighLevelCommand.ApproveTrain -> listOf("ApproveTrain", command.train)
-			is HighLevelCommand.SetRoute -> listOf("SetRoute", command.train, command.target, command.via)
-			is HighLevelCommand.Reroute -> listOf("Reroute", command.train, command.target, command.via)
-			is HighLevelCommand.CancelRoute -> listOf("CancelRoute", command.routeId, command.emergency.toString())
-			is HighLevelCommand.RenewRoute -> listOf("RenewRoute", command.routeId)
-			is HighLevelCommand.HoldTrain -> listOf("HoldTrain", command.train, command.forTrain, command.clearOf)
-			is HighLevelCommand.ReleaseHold -> listOf("ReleaseHold", command.train)
-			is HighLevelCommand.NoOp -> listOf("NoOp", command.reason)
-			is HighLevelCommand.RequestRoute -> listOf("RequestRoute", command.train, command.fromName, command.toName)
-			is HighLevelCommand.CancelTrainRoutes -> listOf("CancelTrainRoutes", command.train)
-			is HighLevelCommand.ReservePath ->
+			is HighLevelCommand.ApproveTrain -> {
+				listOf("ApproveTrain", command.train)
+			}
+
+			is HighLevelCommand.SetRoute -> {
+				listOf("SetRoute", command.train, command.target, command.via)
+			}
+
+			is HighLevelCommand.Reroute -> {
+				listOf("Reroute", command.train, command.target, command.via)
+			}
+
+			is HighLevelCommand.CancelRoute -> {
+				listOf("CancelRoute", command.routeId, command.emergency.toString())
+			}
+
+			is HighLevelCommand.RenewRoute -> {
+				listOf("RenewRoute", command.routeId)
+			}
+
+			is HighLevelCommand.HoldTrain -> {
+				listOf("HoldTrain", command.train, command.forTrain, command.clearOf)
+			}
+
+			is HighLevelCommand.ReleaseHold -> {
+				listOf("ReleaseHold", command.train)
+			}
+
+			is HighLevelCommand.NoOp -> {
+				listOf("NoOp", command.reason)
+			}
+
+			is HighLevelCommand.RequestRoute -> {
+				listOf("RequestRoute", command.train, command.fromName, command.toName)
+			}
+
+			is HighLevelCommand.CancelTrainRoutes -> {
+				listOf("CancelTrainRoutes", command.train)
+			}
+
+			is HighLevelCommand.ReservePath -> {
 				listOf("ReservePath", command.train, command.fromSemaphoreName, command.toTargetName)
+			}
 		}
 
 	/**
@@ -73,7 +104,7 @@ object CommandCodec {
 	/** The tokens of [command], without its author and parent position. */
 	fun encode(command: LowLevelCommand): List<String?> =
 		when (command) {
-			is LowLevelCommand.SetRoute ->
+			is LowLevelCommand.SetRoute -> {
 				listOf(
 					"SetRoute",
 					command.train,
@@ -84,17 +115,47 @@ object CommandCodec {
 					command.afterReleaseOf,
 					command.afterSetRouteOf
 				) + encode(command.precondition)
-			is LowLevelCommand.ReleaseRoute -> listOf("ReleaseRoute", command.routeId)
-			is LowLevelCommand.ReleaseTrainRoutes -> listOf("ReleaseTrainRoutes", command.train)
-			is LowLevelCommand.RequestTrainRoute ->
+			}
+
+			is LowLevelCommand.ReleaseRoute -> {
+				listOf("ReleaseRoute", command.routeId)
+			}
+
+			is LowLevelCommand.ReleaseTrainRoutes -> {
+				listOf("ReleaseTrainRoutes", command.train)
+			}
+
+			is LowLevelCommand.RequestTrainRoute -> {
 				listOf("RequestTrainRoute", command.train, command.fromName, command.toName)
-			is LowLevelCommand.RenewRoute -> listOf("RenewRoute", command.routeId)
-			is LowLevelCommand.AdmitTrain -> listOf("AdmitTrain", command.train)
-			is LowLevelCommand.Hold -> listOf("Hold", command.train) + encode(command.release)
-			is LowLevelCommand.ReleaseHold -> listOf("ReleaseHold", command.train)
-			is LowLevelCommand.SetSwitch -> listOf("SetSwitch", command.switchName, command.conf.name)
-			is LowLevelCommand.EmergencyCancel -> listOf("EmergencyCancel", command.routeId)
-			is LowLevelCommand.EmergencyHold -> listOf("EmergencyHold", command.train)
+			}
+
+			is LowLevelCommand.RenewRoute -> {
+				listOf("RenewRoute", command.routeId)
+			}
+
+			is LowLevelCommand.AdmitTrain -> {
+				listOf("AdmitTrain", command.train)
+			}
+
+			is LowLevelCommand.Hold -> {
+				listOf("Hold", command.train) + encode(command.release)
+			}
+
+			is LowLevelCommand.ReleaseHold -> {
+				listOf("ReleaseHold", command.train)
+			}
+
+			is LowLevelCommand.SetSwitch -> {
+				listOf("SetSwitch", command.switchName, command.conf.name)
+			}
+
+			is LowLevelCommand.EmergencyCancel -> {
+				listOf("EmergencyCancel", command.routeId)
+			}
+
+			is LowLevelCommand.EmergencyHold -> {
+				listOf("EmergencyHold", command.train)
+			}
 		}
 
 	/**

@@ -141,8 +141,14 @@ class CellTest {
 		vararg objects: Any
 	): OrientedNodeCell =
 		when {
-			clazz == RailSemaphore::class.java -> RailSemaphore(o, t) as OrientedNodeCell
-			clazz == InOut::class.java -> InOut("xx", o, t) as OrientedNodeCell
+			clazz == RailSemaphore::class.java -> {
+				RailSemaphore(o, t) as OrientedNodeCell
+			}
+
+			clazz == InOut::class.java -> {
+				InOut("xx", o, t) as OrientedNodeCell
+			}
+
 			else -> {
 				fail("Unexpected cell class: $clazz, objects: ${objects.contentToString()}")
 			}

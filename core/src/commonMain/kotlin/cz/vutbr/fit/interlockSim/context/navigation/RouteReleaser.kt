@@ -622,11 +622,18 @@ internal class RouteReleaser(
 			}
 		val outcome =
 			when {
-				locked.isNotEmpty() || windowed.isNotEmpty() ->
+				locked.isNotEmpty() || windowed.isNotEmpty() -> {
 					"signals are at STOP; a later call frees the block(s) still in their booking window once it " +
 						"closes, unless the train books them first (then they stay occupied and leave with the train)"
-				incomplete -> "the kept block(s) leave with the train"
-				else -> "the release is complete, the kept block(s) leave with the train"
+				}
+
+				incomplete -> {
+					"the kept block(s) leave with the train"
+				}
+
+				else -> {
+					"the release is complete, the kept block(s) leave with the train"
+				}
 			}
 		return "releasePath: released for '$trainId' -- freed $freedCount block(s), kept ${kept.size}: " +
 			"$groups; $failure$outcome (Issue #1050, #1254)"

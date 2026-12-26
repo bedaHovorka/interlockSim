@@ -116,7 +116,5 @@ class RouteCommandLogsRequestRouteTest {
 					"for unknown train 'T-1082' (zA → doB1): neither approved nor queued"
 				)
 			)
-
-		/** The result column of [resultsAndExpectedFragments], for the callback test. */
 	}
 }

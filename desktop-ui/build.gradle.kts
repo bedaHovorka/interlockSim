@@ -592,11 +592,10 @@ detekt {
     )
 }
 
-tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+tasks.named<dev.detekt.gradle.Detekt>("detekt") {
     reports {
-        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.html"))
-        xml.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.xml"))
-        txt.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.txt"))
+        html.outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.html"))
+        checkstyle.outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.xml"))
     }
 }
 

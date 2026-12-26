@@ -212,6 +212,7 @@ class SemiAutoRowHolder(
 					entry.state = SemiAutoRowState.POSTED
 					toPost += entry.row
 				}
+
 				entry.state == SemiAutoRowState.REJECTED && entry.outcome == null -> {
 					entry.outcome = OUTCOME_REJECTED
 					rejected += entry.row
