@@ -17,15 +17,20 @@ class TextReporter(
 ) : ContextPropertyChangeListener {
 	private val allowedTypes: Set<ReportType> =
 		when (verbosity) {
-			Verbosity.QUIET -> emptySet()
-			Verbosity.DEFAULT ->
+			Verbosity.QUIET -> {
+				emptySet()
+			}
+
+			Verbosity.DEFAULT -> {
 				setOf(
 					ReportType.TRAIN_EVENTS,
 					ReportType.TRAIN_APPROVED,
 					ReportType.NODE_EVENTS,
 					ReportType.PATH_SETTING
 				)
-			Verbosity.VERBOSE ->
+			}
+
+			Verbosity.VERBOSE -> {
 				setOf(
 					ReportType.TRAIN_EVENTS,
 					ReportType.TRAIN_APPROVED,
@@ -33,6 +38,7 @@ class TextReporter(
 					ReportType.PATH_SETTING,
 					ReportType.TRAIN_CONTINUOUS
 				)
+			}
 		}
 
 	private val trainNames = mutableSetOf<String>()

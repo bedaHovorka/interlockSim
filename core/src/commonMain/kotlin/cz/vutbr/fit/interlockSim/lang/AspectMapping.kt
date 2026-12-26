@@ -46,9 +46,15 @@ fun Signal.toAspect(): Aspect =
  */
 fun Aspect.toSignal(): Signal? =
 	when (this) {
-		is Aspect.Stuj -> Signal.STOP
-		is Aspect.Volno -> Signal.FREE
-		is Aspect.Rychlost ->
+		is Aspect.Stuj -> {
+			Signal.STOP
+		}
+
+		is Aspect.Volno -> {
+			Signal.FREE
+		}
+
+		is Aspect.Rychlost -> {
 			when (kmh) {
 				30 -> Signal.S30
 				40 -> Signal.S40
@@ -57,9 +63,25 @@ fun Aspect.toSignal(): Signal? =
 				100 -> Signal.S100
 				else -> null
 			}
-		is Aspect.Vystraha -> null
-		is Aspect.Ocekavejte -> null
-		is Aspect.PrivolavaciNavest -> null
-		is Aspect.PosunDovolen -> null
-		is Aspect.PosunZakazan -> null
+		}
+
+		is Aspect.Vystraha -> {
+			null
+		}
+
+		is Aspect.Ocekavejte -> {
+			null
+		}
+
+		is Aspect.PrivolavaciNavest -> {
+			null
+		}
+
+		is Aspect.PosunDovolen -> {
+			null
+		}
+
+		is Aspect.PosunZakazan -> {
+			null
+		}
 	}

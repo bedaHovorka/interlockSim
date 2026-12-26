@@ -597,10 +597,17 @@ object TrialJudge {
 			}
 		val extra =
 			when (tool) {
-				"approve_train" ->
+				"approve_train" -> {
 					resolved["trainId"] in approvable && snapshot.queuedTrains.any { it.trainId == resolved["trainId"] }
-				"release_hold" -> resolved["train"] in held
-				else -> true
+				}
+
+				"release_hold" -> {
+					resolved["train"] in held
+				}
+
+				else -> {
+					true
+				}
 			}
 		return Judged(tool, arguments, true, true, code, code == null && extra, result)
 	}

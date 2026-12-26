@@ -128,6 +128,7 @@ class OllamaSimpleExecutor(
 			when (config.toolMode) {
 				// A JSON-plan run (Issue #1632) sends no tool call through this executor; it keeps the inlined default.
 				ToolMode.INLINED_TOOL_CALLS, ToolMode.JSON_PLAN -> ToolResultInliningPromptExecutor(ollama)
+
 				ToolMode.NATIVE_TOOL_RESULTS -> NativeToolResultPromptExecutor(ollama)
 			}
 		}

@@ -94,11 +94,15 @@ internal object RouteTableBuilder {
 		naming: Naming
 	): RouteLookup? =
 		when (val search = pair.search) {
-			is RouteSearch.BudgetExceeded -> RouteLookup.BudgetExceeded(search.nodeBudget)
-			is RouteSearch.Completed ->
+			is RouteSearch.BudgetExceeded -> {
+				RouteLookup.BudgetExceeded(search.nodeBudget)
+			}
+
+			is RouteSearch.Completed -> {
 				pair.routes
 					.takeIf { it.isNotEmpty() }
 					?.let { routes -> RouteLookup.Found(routes.map { naming.entryOf(it, elementary = true) }) }
+			}
 		}
 
 	/** The through routes of every ordered InOut pair with `from !== to`. */
@@ -127,13 +131,17 @@ internal object RouteTableBuilder {
 		to: DynamicPathSeparator
 	): RouteLookup =
 		when (val search = enumerator.search(from, to)) {
-			is RouteSearch.BudgetExceeded -> RouteLookup.BudgetExceeded(search.nodeBudget)
-			is RouteSearch.Completed ->
+			is RouteSearch.BudgetExceeded -> {
+				RouteLookup.BudgetExceeded(search.nodeBudget)
+			}
+
+			is RouteSearch.Completed -> {
 				if (search.paths.isEmpty()) {
 					RouteLookup.NoRoute
 				} else {
 					RouteLookup.Found(search.paths.map { naming.entryOf(enumerator.describe(from, to, it), elementary = false) })
 				}
+			}
 		}
 
 	/** A copy of this map in `(fromName, toName)` order. */

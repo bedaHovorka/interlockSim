@@ -148,12 +148,19 @@ object ReservationTargetPolicy {
 				filtered.firstOrNull { it.kind == SeparatorKind.IN_OUT && it.name == destination && it.available }
 			}
 		return when {
-			ownExit != null -> ownExit
-			holdsOutForOwnExit(filtered, destinationName, destinationWaitSeconds) -> null
-			else ->
+			ownExit != null -> {
+				ownExit
+			}
+
+			holdsOutForOwnExit(filtered, destinationName, destinationWaitSeconds) -> {
+				null
+			}
+
+			else -> {
 				towardPlannedTrack(filtered, plannedVia)
 					?: towardOwnExit(filtered, destinationName, destinationReachableVia)
 					?: fixedOrderUnlessHoldingOut(filtered, destinationName, destinationReachableVia, plannedVia)
+			}
 		}
 	}
 
@@ -270,10 +277,17 @@ object ReservationTargetPolicy {
 		if (input.ownerAwaitsPlannedDeparture) return null
 		val live =
 			when (input.state) {
-				TrackFacility.State.FREE -> false
-				TrackFacility.State.OCCUPIED ->
+				TrackFacility.State.FREE -> {
+					false
+				}
+
+				TrackFacility.State.OCCUPIED -> {
 					input.isApproachingThisInput && (!input.pathAlreadyExtendedBeyond || input.awaitingRouteExtension)
-				TrackFacility.State.RESERVED -> input.pathSetUpTowardThisInput && !input.pathAlreadyExtendedBeyond
+				}
+
+				TrackFacility.State.RESERVED -> {
+					input.pathSetUpTowardThisInput && !input.pathAlreadyExtendedBeyond
+				}
 			}
 		if (!live) return null
 		val pick = input.chosenTargetName() ?: return null

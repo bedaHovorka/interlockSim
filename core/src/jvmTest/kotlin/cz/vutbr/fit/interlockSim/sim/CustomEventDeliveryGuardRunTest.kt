@@ -179,17 +179,17 @@ class CustomEventDeliveryGuardRunTest : KoinTestBase() {
 		assertThat(withThrower, "run outcome with the throwing subscriber").isEqualTo(plain)
 	}
 
+	// A separate thread, so a regression that keeps the run spinning fails instead of hanging.
 	@ParameterizedTest(name = "ShuntingLoop, a first raw subscriber throwing on {0}")
 	@MethodSource("shuntingLoopPayloads")
-	// A separate thread, so a regression that keeps the run spinning fails instead of hanging.
 	@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	fun `a raw subscriber throwing on a payload does not change a ShuntingLoop run`(payload: KClass<*>) =
 		assertRunUnchanged(payload, ::shuntingLoop)
 
+	// A separate thread: a run whose main process died does not end (Issue #1361 step (e)), and only a
+// timeout on another thread can fail it.
 	@ParameterizedTest(name = "MultiTrainLoop, a first raw subscriber throwing on {0}")
 	@MethodSource("multiTrainLoopPayloads")
-	// A separate thread: a run whose main process died does not end (Issue #1361 step (e)), and only a
-	// timeout on another thread can fail it.
 	@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	fun `a raw subscriber throwing on a payload does not change a MultiTrainLoop run`(payload: KClass<*>) =
 		assertRunUnchanged(payload, ::multiTrainLoop)

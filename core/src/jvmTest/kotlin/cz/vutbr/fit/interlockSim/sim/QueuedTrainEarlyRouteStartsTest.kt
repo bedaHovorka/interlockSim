@@ -101,17 +101,34 @@ class QueuedTrainEarlyRouteStartsTest : CommonKoinTestBase() {
 							?.frontSectionName
 				}
 				when (observation.tick) {
-					2L -> listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
-					3L -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
-					7L -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
+					2L -> {
+						listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
+					}
+
+					3L -> {
+						listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
+					}
+
+					7L -> {
+						listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
+					}
+
 					EARLY_TICK -> {
 						waiting = trains.nameOf(2)
 						listOf(HighLevelCommand.ReservePath(waiting, from, to))
 					}
-					approveTick -> listOf(HighLevelCommand.ApproveTrain(waiting))
-					EARLY_TICK + 1 ->
+
+					approveTick -> {
+						listOf(HighLevelCommand.ApproveTrain(waiting))
+					}
+
+					EARLY_TICK + 1 -> {
 						listOfNotNull(nextHop?.let { (from2, to2) -> HighLevelCommand.ReservePath(waiting, from2, to2) })
-					else -> emptyList()
+					}
+
+					else -> {
+						emptyList()
+					}
 				}
 			}
 		val commits = runPlanner(planner)
@@ -181,16 +198,34 @@ class QueuedTrainEarlyRouteStartsTest : CommonKoinTestBase() {
 								?.frontSectionName
 					}
 					when {
-						tick == 2L -> listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
-						generatedAt < 0 -> emptyList()
-						tick == generatedAt -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
-						tick == generatedAt + 4 -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
+						tick == 2L -> {
+							listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
+						}
+
+						generatedAt < 0 -> {
+							emptyList()
+						}
+
+						tick == generatedAt -> {
+							listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
+						}
+
+						tick == generatedAt + 4 -> {
+							listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
+						}
+
 						tick == generatedAt + 6 -> {
 							waiting = trains.nameOf(2)
 							listOf(HighLevelCommand.ApproveTrain(waiting))
 						}
-						tick == generatedAt + 7 -> listOf(HighLevelCommand.ReservePath(waiting, "zA", "doB1"))
-						else -> emptyList()
+
+						tick == generatedAt + 7 -> {
+							listOf(HighLevelCommand.ReservePath(waiting, "zA", "doB1"))
+						}
+
+						else -> {
+							emptyList()
+						}
 					}
 				}
 			)

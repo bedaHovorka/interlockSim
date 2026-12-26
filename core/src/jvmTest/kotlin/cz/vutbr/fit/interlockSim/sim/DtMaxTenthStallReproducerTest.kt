@@ -223,12 +223,19 @@ class DtMaxTenthStallReproducerTest : KoinTestBase() {
 				firstHoldAt = now
 			}
 			return when {
-				trainId != heldTrainId || separator is DynamicInOut -> realNav.findReservedPathForTrain(trainId, separator)
-				now < firstHoldAt + Train.OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS -> PathResult.OwnershipConflict
+				trainId != heldTrainId || separator is DynamicInOut -> {
+					realNav.findReservedPathForTrain(trainId, separator)
+				}
+
+				now < firstHoldAt + Train.OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS -> {
+					PathResult.OwnershipConflict
+				}
+
 				separator === firstSeparator -> {
 					if (freedAt == null) freedAt = now
 					realNav.findReservedPathForTrain(trainId, separator)
 				}
+
 				else -> {
 					if (secondHoldAt == null) secondHoldAt = now
 					PathResult.OwnershipConflict

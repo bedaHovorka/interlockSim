@@ -42,7 +42,7 @@ internal class PlayerIcon(
 			g2.translate(x, y)
 			val s = size.toDouble()
 			when (symbol) {
-				Symbol.PLAY ->
+				Symbol.PLAY -> {
 					g2.fill(
 						Path2D.Double().apply {
 							moveTo(s * EDGE_LEFT, s * EDGE_TOP)
@@ -51,12 +51,15 @@ internal class PlayerIcon(
 							closePath()
 						}
 					)
+				}
+
 				Symbol.PAUSE -> {
 					val barWidth = s * BAR_WIDTH
 					val barHeight = s * (EDGE_BOTTOM - EDGE_TOP)
 					g2.fill(Rectangle2D.Double(s * EDGE_LEFT, s * EDGE_TOP, barWidth, barHeight))
 					g2.fill(Rectangle2D.Double(s * EDGE_RIGHT - barWidth, s * EDGE_TOP, barWidth, barHeight))
 				}
+
 				Symbol.STOP -> {
 					val side = s * (EDGE_BOTTOM - EDGE_TOP)
 					g2.fill(Rectangle2D.Double(s * EDGE_TOP, s * EDGE_TOP, side, side))

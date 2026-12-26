@@ -341,12 +341,25 @@ class V2TrialRunner(
 			object : ModelBackend {
 				override fun chat(turn: ChatTurn): String =
 					when {
-						turn.tick < entry.step -> script.value.chat(turn)
-						turn.tick == entry.step && injectDenial && (jsonPlan || turn.turnInCycle == 0) ->
+						turn.tick < entry.step -> {
+							script.value.chat(turn)
+						}
+
+						turn.tick == entry.step && injectDenial && (jsonPlan || turn.turnInCycle == 0) -> {
 							injectedReply(turn.cycleMessage)
-						turn.tick in entry.step..judgeTick -> model.chat(NamedTurn(turn, names))
-						jsonPlan -> JsonPlanReplies.EMPTY_PLAN_REPLY
-						else -> CorpusScript.DONE_REPLY
+						}
+
+						turn.tick in entry.step..judgeTick -> {
+							model.chat(NamedTurn(turn, names))
+						}
+
+						jsonPlan -> {
+							JsonPlanReplies.EMPTY_PLAN_REPLY
+						}
+
+						else -> {
+							CorpusScript.DONE_REPLY
+						}
 					}
 
 				override fun other(

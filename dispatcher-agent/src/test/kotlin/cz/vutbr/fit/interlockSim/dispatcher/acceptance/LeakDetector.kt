@@ -87,11 +87,26 @@ object LeakDetector {
 		for (i in from until text.length) {
 			val c = text[i]
 			when {
-				escaped -> escaped = false
-				c == '\\' && inString -> escaped = true
-				c == '"' -> inString = !inString
-				inString -> Unit
-				c == '{' -> depth++
+				escaped -> {
+					escaped = false
+				}
+
+				c == '\\' && inString -> {
+					escaped = true
+				}
+
+				c == '"' -> {
+					inString = !inString
+				}
+
+				inString -> {
+					Unit
+				}
+
+				c == '{' -> {
+					depth++
+				}
+
 				c == '}' -> {
 					depth--
 					if (depth == 0) {

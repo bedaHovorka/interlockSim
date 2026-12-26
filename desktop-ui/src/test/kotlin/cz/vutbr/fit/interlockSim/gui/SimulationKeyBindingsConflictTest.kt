@@ -111,8 +111,14 @@ class SimulationKeyBindingsConflictTest {
 
 			for (i in 0 until menu.itemCount) {
 				when (val item = menu.getItem(i)) {
-					is JMenu -> queue.add(item)
-					is JMenuItem -> action(item)
+					is JMenu -> {
+						queue.add(item)
+					}
+
+					is JMenuItem -> {
+						action(item)
+					}
+
 					else -> { /* separators or null items are ignored */ }
 				}
 			}

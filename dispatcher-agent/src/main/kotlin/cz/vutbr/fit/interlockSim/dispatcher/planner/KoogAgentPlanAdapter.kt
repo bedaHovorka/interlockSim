@@ -550,7 +550,7 @@ class KoogAgentPlanAdapter(
 				handleSuccess(result.decisions, result.latencyMs, observation)
 			}
 
-			is InferenceAttempt.TimedOut ->
+			is InferenceAttempt.TimedOut -> {
 				recordFailureAndEndCycle(
 					latencyMs = result.latencyMs,
 					observation = observation,
@@ -560,8 +560,9 @@ class KoogAgentPlanAdapter(
 					"KoogAgentPlanAdapter: LLM timed out after ${inferenceTimeout.toSeconds()}s — " +
 						"the cycle is silent, nothing acts (simTime=${observation.snapshot.simTime})"
 				}
+			}
 
-			is InferenceAttempt.Failed ->
+			is InferenceAttempt.Failed -> {
 				recordFailureAndEndCycle(
 					latencyMs = result.latencyMs,
 					observation = observation,
@@ -572,6 +573,7 @@ class KoogAgentPlanAdapter(
 					"KoogAgentPlanAdapter: LLM call failed — the cycle is silent, nothing acts " +
 						"(simTime=${observation.snapshot.simTime})"
 				}
+			}
 		}
 	}
 
@@ -593,17 +595,21 @@ class KoogAgentPlanAdapter(
 	): List<HighLevelCommand> =
 		when {
 			// KTL B2: an emergency post of the cycle is an action, as on the failure paths.
-			sinkHolder.actedThisCycle() || decisions.isNotEmpty() || postedEmergencyThisCycle() ->
+			sinkHolder.actedThisCycle() || decisions.isNotEmpty() || postedEmergencyThisCycle() -> {
 				reportActedCycle(decisions, latencyMs, observation)
+			}
 
-			isIdleStation(observation) ->
+			isIdleStation(observation) -> {
 				reportIdleStationNoOp(latencyMs, observation)
+			}
 
-			allTrainsMovingWithPathAhead(observation) ->
+			allTrainsMovingWithPathAhead(observation) -> {
 				reportAllMovingSilent(latencyMs, observation)
+			}
 
-			else ->
+			else -> {
 				reportNoToolCallCycle(latencyMs, observation)
+			}
 		}
 
 	/**
@@ -1031,10 +1037,17 @@ class KoogAgentPlanAdapter(
 	 */
 	private fun needsPathExtension(input: BlockInputObservation): Boolean =
 		when (input.state) {
-			TrackFacility.State.FREE -> false
-			TrackFacility.State.OCCUPIED ->
+			TrackFacility.State.FREE -> {
+				false
+			}
+
+			TrackFacility.State.OCCUPIED -> {
 				input.isApproachingThisInput && (!input.pathAlreadyExtendedBeyond || input.awaitingRouteExtension)
-			TrackFacility.State.RESERVED -> input.pathSetUpTowardThisInput && !input.pathAlreadyExtendedBeyond
+			}
+
+			TrackFacility.State.RESERVED -> {
+				input.pathSetUpTowardThisInput && !input.pathAlreadyExtendedBeyond
+			}
 		}
 
 	/**
@@ -1138,8 +1151,11 @@ class KoogAgentPlanAdapter(
 	 */
 	private fun countNextSectionOffers(observation: DispatchObservation?): Pair<NextSectionOfferCount?, Boolean> =
 		when (observation) {
-			null -> null to false
-			else ->
+			null -> {
+				null to false
+			}
+
+			else -> {
 				try {
 					nextSectionOfferCounter.count(observation, emittedForOfferCount()) to false
 				} catch (e: Exception) {
@@ -1149,6 +1165,7 @@ class KoogAgentPlanAdapter(
 					}
 					null to true
 				}
+			}
 		}
 
 	/**

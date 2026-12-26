@@ -175,9 +175,18 @@ private fun parseVerbosity(args: Array<String>): Verbosity =
 			eprintln("Warning: both --quiet and --verbose specified; --quiet takes precedence")
 			Verbosity.QUIET
 		}
-		CMD_QUIET in args -> Verbosity.QUIET
-		CMD_VERBOSE in args -> Verbosity.VERBOSE
-		else -> Verbosity.DEFAULT
+
+		CMD_QUIET in args -> {
+			Verbosity.QUIET
+		}
+
+		CMD_VERBOSE in args -> {
+			Verbosity.VERBOSE
+		}
+
+		else -> {
+			Verbosity.DEFAULT
+		}
 	}
 
 /**
@@ -220,8 +229,14 @@ fun main(args: Array<String>) {
 				2
 			} else {
 				when (positionalArgs[0]) {
-					CMD_EXAMPLE -> runExample(positionalArgs, factory, verbosity, runsRoot)
-					CMD_SIM -> runSim(positionalArgs, factory, verbosity, runsRoot)
+					CMD_EXAMPLE -> {
+						runExample(positionalArgs, factory, verbosity, runsRoot)
+					}
+
+					CMD_SIM -> {
+						runSim(positionalArgs, factory, verbosity, runsRoot)
+					}
+
 					else -> {
 						printUsage()
 						2

@@ -211,16 +211,24 @@ object ScriptedAcceptance {
 	) : CommandRunner {
 		override fun run(command: List<String>): CommandResult =
 			when (command.joinToString(" ")) {
-				"ollama ps" -> CommandResult(0, if (withQwen) PS_TWO_MODELS else ps)
-				"ollama --version" -> CommandResult(0, "ollama version is 0.40.9")
-				"ollama list" ->
+				"ollama ps" -> {
+					CommandResult(0, if (withQwen) PS_TWO_MODELS else ps)
+				}
+
+				"ollama --version" -> {
+					CommandResult(0, "ollama version is 0.40.9")
+				}
+
+				"ollama list" -> {
 					CommandResult(
 						0,
 						"NAME                                  ID              SIZE      MODIFIED\n" +
 							"$TAG    $digest    17 GB     2 days ago\n" +
 							(if (withQwen) "$QWEN_TAG    $digest    5 GB      2 days ago\n" else "")
 					)
-				else ->
+				}
+
+				else -> {
 					if (command.firstOrNull() ==
 						"nvidia-smi"
 					) {
@@ -228,6 +236,7 @@ object ScriptedAcceptance {
 					} else {
 						CommandResult(127, "unknown")
 					}
+				}
 			}
 	}
 
@@ -296,16 +305,26 @@ object ScriptedAcceptance {
 				object : MockDispatcher() {
 					override fun dispatch(request: RecordedRequest): MockResponse =
 						when (request.path) {
-							"/api/show" ->
+							"/api/show" -> {
 								json(
 									"""{"modelfile":"FROM x\n","parameters":"${
 										// qwen2.5 has no num_predict cap (its profile sets none); ThinkingCap has one.
 										if (QWEN_TAG in request.body.peek().readUtf8()) "" else "num_predict $numPredict"
 									}","capabilities":["completion","tools","thinking"]}"""
 								)
-							"/api/chat" -> chatReply?.let(::json) ?: MockResponse().setResponseCode(404)
-							"/api/generate" -> json(generateReply)
-							else -> MockResponse().setResponseCode(404)
+							}
+
+							"/api/chat" -> {
+								chatReply?.let(::json) ?: MockResponse().setResponseCode(404)
+							}
+
+							"/api/generate" -> {
+								json(generateReply)
+							}
+
+							else -> {
+								MockResponse().setResponseCode(404)
+							}
 						}
 				}
 			start()

@@ -89,10 +89,13 @@ internal object TwoTrainConcurrencyScenarios {
 			ctx.addPropertyChangeListener(
 				ContextPropertyChangeListener { event ->
 					when (event.propertyName) {
-						ReportType.TRAIN_APPROVED.name ->
+						ReportType.TRAIN_APPROVED.name -> {
 							log.add(LogEntry(ReportType.TRAIN_APPROVED, event.newValue?.toString() ?: ""))
-						ReportType.TRAIN_EVENTS.name ->
+						}
+
+						ReportType.TRAIN_EVENTS.name -> {
 							log.add(LogEntry(ReportType.TRAIN_EVENTS, event.newValue?.toString() ?: ""))
+						}
 					}
 				}
 			)

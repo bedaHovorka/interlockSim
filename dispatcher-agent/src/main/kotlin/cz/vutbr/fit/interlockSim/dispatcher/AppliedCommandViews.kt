@@ -34,22 +34,50 @@ internal const val RENEW_ROUTE_COMMAND: String = "renew_route"
  */
 internal fun HighLevelCommand.recordedAs(): Pair<String, ActionSubject>? =
 	when (this) {
-		is HighLevelCommand.NoOp -> null
-		is HighLevelCommand.ApproveTrain ->
+		is HighLevelCommand.NoOp -> {
+			null
+		}
+
+		is HighLevelCommand.ApproveTrain -> {
 			"ApproveTrain" to ActionSubject("approve_train", train)
-		is HighLevelCommand.ReservePath ->
+		}
+
+		is HighLevelCommand.ReservePath -> {
 			"ReservePath" to
 				ActionSubject("reserve_path", train, fromSemaphoreName, toTargetName)
-		is HighLevelCommand.RequestRoute ->
+		}
+
+		is HighLevelCommand.RequestRoute -> {
 			"RequestRoute" to ActionSubject("request_route", train, fromName, toName)
-		is HighLevelCommand.CancelTrainRoutes ->
+		}
+
+		is HighLevelCommand.CancelTrainRoutes -> {
 			"ReleaseRoute" to ActionSubject("cancel_route", train)
-		is HighLevelCommand.SetRoute -> "SetRoute" to ActionSubject("set_route", train, via.orEmpty(), target)
-		is HighLevelCommand.Reroute -> "Reroute" to ActionSubject("reroute", train, via.orEmpty(), target)
-		is HighLevelCommand.CancelRoute -> "CancelRoute" to ActionSubject("cancel_route", "", to = routeId)
-		is HighLevelCommand.RenewRoute -> "RenewRoute" to ActionSubject(RENEW_ROUTE_COMMAND, "", to = routeId)
-		is HighLevelCommand.HoldTrain -> "HoldTrain" to ActionSubject("hold_train", train)
-		is HighLevelCommand.ReleaseHold -> "ReleaseHold" to ActionSubject("release_hold", train)
+		}
+
+		is HighLevelCommand.SetRoute -> {
+			"SetRoute" to ActionSubject("set_route", train, via.orEmpty(), target)
+		}
+
+		is HighLevelCommand.Reroute -> {
+			"Reroute" to ActionSubject("reroute", train, via.orEmpty(), target)
+		}
+
+		is HighLevelCommand.CancelRoute -> {
+			"CancelRoute" to ActionSubject("cancel_route", "", to = routeId)
+		}
+
+		is HighLevelCommand.RenewRoute -> {
+			"RenewRoute" to ActionSubject(RENEW_ROUTE_COMMAND, "", to = routeId)
+		}
+
+		is HighLevelCommand.HoldTrain -> {
+			"HoldTrain" to ActionSubject("hold_train", train)
+		}
+
+		is HighLevelCommand.ReleaseHold -> {
+			"ReleaseHold" to ActionSubject("release_hold", train)
+		}
 	}
 
 /**
@@ -68,23 +96,42 @@ internal fun requestRouteOutcome(
 	val from = command.fromName
 	val to = command.toName
 	return when (result) {
-		is RouteRequestResult.Reserved -> AppliedOutcome.Reserved(train, from, to, result.blocksCount, id, tickIndex)
-		is RouteRequestResult.AllPathsBlocked -> AppliedOutcome.Blocked(train, from, to, result.attemptedPaths, id, tickIndex)
-		is RouteRequestResult.Conflict ->
+		is RouteRequestResult.Reserved -> {
+			AppliedOutcome.Reserved(train, from, to, result.blocksCount, id, tickIndex)
+		}
+
+		is RouteRequestResult.AllPathsBlocked -> {
+			AppliedOutcome.Blocked(train, from, to, result.attemptedPaths, id, tickIndex)
+		}
+
+		is RouteRequestResult.Conflict -> {
 			AppliedOutcome.Conflicted(train, from, to, result.blockName, result.existingOwner, id, tickIndex)
+		}
+
 		// Issue #1464: an over-budget search publishes the outcome of no route (text unchanged).
 		is RouteRequestResult.NoRouteExists,
-		is RouteRequestResult.RouteSearchInconclusive -> AppliedOutcome.NoRoute(train, from, to, id, tickIndex)
-		is RouteRequestResult.UnresolvedEndpoint ->
+		is RouteRequestResult.RouteSearchInconclusive -> {
+			AppliedOutcome.NoRoute(train, from, to, id, tickIndex)
+		}
+
+		is RouteRequestResult.UnresolvedEndpoint -> {
 			AppliedOutcome.UnresolvedEndpoint(train, from, to, result.endpointName, id, tickIndex)
-		is RouteRequestResult.OriginNotContiguous ->
+		}
+
+		is RouteRequestResult.OriginNotContiguous -> {
 			AppliedOutcome.OriginNotContiguous(train, from, to, result.reason, id, tickIndex)
-		is RouteRequestResult.GeometricallyImpossible ->
+		}
+
+		is RouteRequestResult.GeometricallyImpossible -> {
 			AppliedOutcome.GeometricallyImpossible(train, from, to, result.reason, id, tickIndex)
-		is RouteRequestResult.DivergesFromHeldRoute ->
+		}
+
+		is RouteRequestResult.DivergesFromHeldRoute -> {
 			AppliedOutcome.DivergesFromHeldRoute(train, from, to, result.heldTarget, result.reason, id, tickIndex)
+		}
+
 		// Issue #1459: the command is one the validator should have refused; the message names the train.
-		is RouteRequestResult.UnknownTrain ->
+		is RouteRequestResult.UnknownTrain -> {
 			AppliedOutcome.DroppedInvalid(
 				commandType = "request_route",
 				trainId = train,
@@ -92,8 +139,10 @@ internal fun requestRouteOutcome(
 				id = id,
 				tickIndex = tickIndex
 			)
+		}
+
 		// Issue #1465: the leaf's init guarantees the typed subtype.
-		is RouteRequestResult.PreconditionChanged ->
+		is RouteRequestResult.PreconditionChanged -> {
 			AppliedOutcome.PreconditionChanged(
 				train,
 				from,
@@ -102,6 +151,7 @@ internal fun requestRouteOutcome(
 				id,
 				tickIndex
 			)
+		}
 	}
 }
 
@@ -141,6 +191,7 @@ fun HighLevelCommand.isDecisionFamily(): Boolean =
 		is HighLevelCommand.RequestRoute,
 		is HighLevelCommand.CancelTrainRoutes,
 		is HighLevelCommand.NoOp -> true
+
 		is HighLevelCommand.SetRoute,
 		is HighLevelCommand.Reroute,
 		is HighLevelCommand.CancelRoute,

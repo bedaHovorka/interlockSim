@@ -136,9 +136,18 @@ internal class RunRecordPersistence(
 	): PersistOutcome {
 		val record = env.getMetricsServices().getRunRecordSource().runRecord()
 		return when {
-			interrupted() -> PersistOutcome.Interrupted
-			record == null -> PersistOutcome.NoRecord
-			!claim.compareAndSet(CLAIM_FREE, CLAIM_RUN) && claim.value != CLAIM_RUN -> PersistOutcome.AlreadyWritten
+			interrupted() -> {
+				PersistOutcome.Interrupted
+			}
+
+			record == null -> {
+				PersistOutcome.NoRecord
+			}
+
+			!claim.compareAndSet(CLAIM_FREE, CLAIM_RUN) && claim.value != CLAIM_RUN -> {
+				PersistOutcome.AlreadyWritten
+			}
+
 			else -> {
 				val twin = NativeExampleRegistry.jvmTwinOf(example)
 				val run =

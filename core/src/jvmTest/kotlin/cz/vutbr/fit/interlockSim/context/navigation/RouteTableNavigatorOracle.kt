@@ -78,8 +78,11 @@ internal object RouteTableNavigatorOracle {
 
 	private fun copyOf(lookup: RouteLookup?): RouteLookup =
 		when (lookup) {
-			null -> error("a tabled pair looked up as null")
-			is RouteLookup.Found ->
+			null -> {
+				error("a tabled pair looked up as null")
+			}
+
+			is RouteLookup.Found -> {
 				RouteLookup.Found(
 					lookup.routes.map {
 						it.copy(
@@ -90,7 +93,11 @@ internal object RouteTableNavigatorOracle {
 						)
 					}
 				)
-			else -> lookup
+			}
+
+			else -> {
+				lookup
+			}
 		}
 
 	private fun nameOf(separator: PathSeparator): String =

@@ -205,7 +205,7 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 		val signal = longestFirst(topology.signals.map { it.name }).first()
 		return (1..WORST_OUTCOME_LINES).map { index ->
 			when (surface) {
-				ToolSurface.V1 ->
+				ToolSurface.V1 -> {
 					AppliedOutcome.OriginNotContiguous(
 						trainId = "Train #${1000 + index}",
 						fromEndpointName = signal,
@@ -217,7 +217,9 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 						id = CommandId(index.toLong()),
 						tickIndex = 1L
 					)
-				ToolSurface.V2 ->
+				}
+
+				ToolSurface.V2 -> {
 					AppliedOutcome.CommandOutcome(
 						call =
 							checkNotNull(
@@ -233,6 +235,7 @@ class PromptPeakCheckTest : DispatcherKoinTestBase() {
 						id = CommandId(index.toLong()),
 						tickIndex = 1L
 					)
+				}
 			}
 		}
 	}

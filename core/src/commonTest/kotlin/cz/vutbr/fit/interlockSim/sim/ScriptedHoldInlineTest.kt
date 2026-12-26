@@ -77,9 +77,14 @@ class ScriptedHoldInlineTest : CommonKoinTestBase() {
 						val first = planner.generatedTrains.nameOf(1)
 						scripted + HighLevelCommand.HoldTrain(first, forTrain = planner.generatedTrains.nameOf(2), clearOf = "doB2")
 					}
-					hold != null && observation.tick == hold + RELEASE_AFTER_TICKS ->
+
+					hold != null && observation.tick == hold + RELEASE_AFTER_TICKS -> {
 						scripted + HighLevelCommand.ReleaseHold(planner.generatedTrains.nameOf(1))
-					else -> scripted
+					}
+
+					else -> {
+						scripted
+					}
 				}
 			}
 		wireInlineCommandSource(context, loop, source, routeTable = RouteTableBuilder.build(context)) { commit ->
@@ -93,12 +98,16 @@ class ScriptedHoldInlineTest : CommonKoinTestBase() {
 					seen.aspectAfterHold = seen.holdSignal?.signal
 					seen.heldAfterHold = port?.isHeld(command.train) == true
 				}
+
 				is LowLevelCommand.ReleaseHold -> {
 					seen.releaseResult = commit.result
 					seen.aspectAfterRelease = seen.holdSignal?.signal
 					seen.heldAfterRelease = port?.isHeld(command.train) != false
 				}
-				else -> Unit
+
+				else -> {
+					Unit
+				}
 			}
 		}
 		context.setMainProcess(loop)

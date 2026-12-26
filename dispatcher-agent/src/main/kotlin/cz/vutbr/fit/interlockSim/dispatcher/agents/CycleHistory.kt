@@ -177,11 +177,20 @@ class CycleHistory(
 
 	private fun renderAction(action: DispatchAction): String =
 		when (action) {
-			is DispatchAction.ApproveTrain -> "${action.kind}(${action.trainId})"
-			is DispatchAction.RequestRoute ->
-				"${action.kind}(${action.trainId}, ${action.fromEndpointName} -> ${action.toEndpointName})"
+			is DispatchAction.ApproveTrain -> {
+				"${action.kind}(${action.trainId})"
+			}
 
-			is DispatchAction.CancelRoute -> "${action.kind}(${action.trainId})"
-			DispatchAction.NoOp -> action.kind
+			is DispatchAction.RequestRoute -> {
+				"${action.kind}(${action.trainId}, ${action.fromEndpointName} -> ${action.toEndpointName})"
+			}
+
+			is DispatchAction.CancelRoute -> {
+				"${action.kind}(${action.trainId})"
+			}
+
+			DispatchAction.NoOp -> {
+				action.kind
+			}
 		}
 }

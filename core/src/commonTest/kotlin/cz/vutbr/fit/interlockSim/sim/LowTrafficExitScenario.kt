@@ -375,12 +375,25 @@ internal data class MultiTrainRun(
 	val failureCause: ExitFailureCause
 		get() =
 			when {
-				meetsFunctionalAssertions -> ExitFailureCause.NONE
-				stallReport != null -> ExitFailureCause.WATCHDOG_FIRED
-				entryFailures.any { it.kind == MultiTrainLoop.EntryFailureKind.ATTEMPTS_EXHAUSTED } ->
+				meetsFunctionalAssertions -> {
+					ExitFailureCause.NONE
+				}
+
+				stallReport != null -> {
+					ExitFailureCause.WATCHDOG_FIRED
+				}
+
+				entryFailures.any { it.kind == MultiTrainLoop.EntryFailureKind.ATTEMPTS_EXHAUSTED } -> {
 					ExitFailureCause.ENTRY_ATTEMPTS_USED_UP
-				heldByCapAtEnd > 0 -> ExitFailureCause.MAX_CONCURRENCY_REACHED
-				else -> ExitFailureCause.OTHER
+				}
+
+				heldByCapAtEnd > 0 -> {
+					ExitFailureCause.MAX_CONCURRENCY_REACHED
+				}
+
+				else -> {
+					ExitFailureCause.OTHER
+				}
 			}
 
 	/**

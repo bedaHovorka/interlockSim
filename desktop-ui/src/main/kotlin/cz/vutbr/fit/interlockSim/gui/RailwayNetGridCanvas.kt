@@ -199,6 +199,7 @@ class RailwayNetGridCanvas :
 									logger.debug { "InOut: After withName(), getName() returns: '${result.getName()}'" }
 									result
 								}
+
 								is RailSemaphore, is RailSwitch -> {
 									// Auto-generate sequential names for semaphores and switches
 									val autoName =
@@ -213,8 +214,11 @@ class RailwayNetGridCanvas :
 									}
 									result
 								}
+
 								// Other NodeCell types could be added here in the future
-								else -> newCell
+								else -> {
+									newCell
+								}
 							}
 
 						editingContext.putCell(clickKey, namedCell)
@@ -224,6 +228,7 @@ class RailwayNetGridCanvas :
 						error("Failed to create cell: $e1")
 					}
 				}
+
 				selectedKey != null -> {
 					// Cell is selected - connect if different cell clicked
 					if (selectedKey == clickKey) return
@@ -245,6 +250,7 @@ class RailwayNetGridCanvas :
 						}
 					}
 				}
+
 				cellAtClick is NodeCell -> {
 					// Select cell for future connection
 					selectedKey = clickKey
@@ -367,11 +373,13 @@ class RailwayNetGridCanvas :
 				// Create and start animation infrastructure (Issue #202)
 				startAnimation(newContext)
 			}
+
 			is EditingContext -> {
 				// Handle EditingContext (base editing functionality)
 				state = State.EDITING
 				changeListeners(simulationControlListener, editListener)
 			}
+
 			else -> {
 				// Future context types default to simulation mode (read-only)
 				// This provides safe fallback behavior for unknown context types

@@ -89,16 +89,23 @@ object NextSectionTargets {
 		val refused = RouteRequestAdmission.admits(inner, outer, trainId, from, to) ?: return null
 		val text =
 			when (refused.denial.code) {
-				DenialCode.HOLDING_FOR_OWN_EXIT ->
+				DenialCode.HOLDING_FOR_OWN_EXIT -> {
 					if (refused.heldForReachingTrack) {
 						// Issue #1655: a planned train waits for a station track toward its exit (the alternatives).
 						reachingTrackMessage(trainId, from, to, refused.denial.alternatives)
 					} else {
 						holdingMessage(trainId, from, to, refused.denial.alternatives.firstOrNull())
 					}
+				}
+
 				// Issue #1590: the planned dwell; the core detail names the ready second once known.
-				DenialCode.TRAIN_DWELLING -> dwellingMessage(trainId, from, to, refused.denial.detail)
-				else -> message(trainId, from, to, pick = refused.pick, ahead = refused.ahead)
+				DenialCode.TRAIN_DWELLING -> {
+					dwellingMessage(trainId, from, to, refused.denial.detail)
+				}
+
+				else -> {
+					message(trainId, from, to, pick = refused.pick, ahead = refused.ahead)
+				}
 			}
 		return refused.denial.copy(detail = text)
 	}

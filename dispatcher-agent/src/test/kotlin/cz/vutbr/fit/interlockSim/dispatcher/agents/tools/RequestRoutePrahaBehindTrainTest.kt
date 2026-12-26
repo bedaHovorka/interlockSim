@@ -94,10 +94,17 @@ class RequestRoutePrahaBehindTrainTest : DispatcherKoinTestBase() {
 					.findReservationTargetCandidates(semaphores.single { it.name == signal } as OrientedPathSeparator, TRAIN)
 					.map { candidate ->
 						when (val separator = candidate.separator) {
-							is DynamicInOut -> CandidateTarget(separator.name, SeparatorKind.IN_OUT, candidate.available)
-							is DynamicRailSemaphore ->
+							is DynamicInOut -> {
+								CandidateTarget(separator.name, SeparatorKind.IN_OUT, candidate.available)
+							}
+
+							is DynamicRailSemaphore -> {
 								CandidateTarget(separator.name, SeparatorKind.SEMAPHORE, candidate.available)
-							else -> error("Unexpected candidate separator $separator")
+							}
+
+							else -> {
+								error("Unexpected candidate separator $separator")
+							}
 						}
 					}
 			val (hopStart, aheadOfHopStart) =

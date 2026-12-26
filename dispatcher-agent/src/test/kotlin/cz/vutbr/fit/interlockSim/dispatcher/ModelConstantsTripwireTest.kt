@@ -141,12 +141,19 @@ class ModelConstantsTripwireTest {
 							if (line.contains("*/")) inComment = false
 							null
 						}
+
 						line.startsWith("/*") -> {
 							inComment = !line.contains("*/")
 							null
 						}
-						line.startsWith("//") || line.startsWith("*") -> null
-						else -> line.substringBefore(" //")
+
+						line.startsWith("//") || line.startsWith("*") -> {
+							null
+						}
+
+						else -> {
+							line.substringBefore(" //")
+						}
 					}
 				code?.let { (index + 1) to it }
 			}

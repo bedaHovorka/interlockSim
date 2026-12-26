@@ -353,10 +353,17 @@ class CervenyUjezdReachabilityProofTest : DispatcherKoinTestBase() {
 		/** This command as a fixed-list [ScriptedCommand] that names its train by generation ordinal. */
 		fun HighLevelCommand.byOrdinal(trains: GeneratedTrains): ScriptedCommand =
 			when (this) {
-				is HighLevelCommand.ApproveTrain -> ScriptedCommand.ApproveTrain(trains.ordinalOrFail(train))
-				is HighLevelCommand.ReservePath ->
+				is HighLevelCommand.ApproveTrain -> {
+					ScriptedCommand.ApproveTrain(trains.ordinalOrFail(train))
+				}
+
+				is HighLevelCommand.ReservePath -> {
 					ScriptedCommand.ReservePath(trains.ordinalOrFail(train), fromSemaphoreName, toTargetName)
-				else -> error("The perfect script writes only admissions and reservations; got $this")
+				}
+
+				else -> {
+					error("The perfect script writes only admissions and reservations; got $this")
+				}
 			}
 
 		fun GeneratedTrains.ordinalOrFail(name: String): Int =

@@ -170,12 +170,16 @@ class TrainHeadingResolver(
 				pendingFlipLocations[trainNumber] = currentLocation
 				previousHeading
 			}
+
 			currentLocation.distanceTo(flipOrigin) > MOVEMENT_EPSILON -> {
 				// The front moved while the flipped heading persisted: genuine reversal.
 				pendingFlipLocations.remove(trainNumber)
 				authoritative
 			}
-			else -> previousHeading
+
+			else -> {
+				previousHeading
+			}
 		}
 	}
 

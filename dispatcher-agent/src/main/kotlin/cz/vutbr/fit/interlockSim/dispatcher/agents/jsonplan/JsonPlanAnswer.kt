@@ -101,13 +101,29 @@ internal class JsonPlanAnswer(
 			val bare = primitive?.takeUnless { it.isString }
 			val accepted: Any? =
 				when (val type = parameter.type) {
-					DomainToolParameterType.String -> primitive?.takeIf { it.isString }?.content
-					is DomainToolParameterType.Enum ->
+					DomainToolParameterType.String -> {
+						primitive?.takeIf { it.isString }?.content
+					}
+
+					is DomainToolParameterType.Enum -> {
 						primitive?.takeIf { it.isString && it.content in type.entries }?.content
-					DomainToolParameterType.Boolean -> bare?.booleanOrNull
-					DomainToolParameterType.Integer -> bare?.takeIf { it.longOrNull != null }?.content
-					DomainToolParameterType.Float -> bare?.takeIf { it.doubleOrNull != null }?.content
-					is DomainToolParameterType.List -> null
+					}
+
+					DomainToolParameterType.Boolean -> {
+						bare?.booleanOrNull
+					}
+
+					DomainToolParameterType.Integer -> {
+						bare?.takeIf { it.longOrNull != null }?.content
+					}
+
+					DomainToolParameterType.Float -> {
+						bare?.takeIf { it.doubleOrNull != null }?.content
+					}
+
+					is DomainToolParameterType.List -> {
+						null
+					}
 				}
 			return accepted
 				?: unparseable("'$name' argument '${parameter.name}' does not match ${JsonPlanSchema.typeOf(parameter.type)}")
