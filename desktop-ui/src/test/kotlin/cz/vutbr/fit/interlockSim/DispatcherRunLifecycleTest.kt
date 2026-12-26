@@ -25,7 +25,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.koin.dsl.module
-import org.koin.mp.KoinPlatform.getKoin
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 

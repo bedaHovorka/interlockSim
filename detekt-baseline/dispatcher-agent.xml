@@ -1,0 +1,37 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$DEFERRED</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$EMERGENCY_ARG</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$EMERGENCY_RELEASE_REFUSED</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$FACING_SIGNAL_CODES</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$FACING_SIGNAL_LABEL</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$NO_SWITCH_LEGAL_ROUTE</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$REJECTED_BY_OPERATOR</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$RELEASED</ID>
+    <ID>PropertyUsedBeforeDeclaration:CommandOutcomeText.kt:CommandOutcomeText$TRY_LABEL</ID>
+    <ID>PropertyUsedBeforeDeclaration:DispatchDecisionApplier.kt:DispatchDecisionApplier$heldRowActions</ID>
+    <ID>PropertyUsedBeforeDeclaration:DispatcherModelProfiles.kt:DispatcherModelProfiles.Companion$DEFAULT_MAX_AGENT_ITERATIONS</ID>
+    <ID>PropertyUsedBeforeDeclaration:DispatcherModelProfiles.kt:DispatcherModelProfiles.Companion$DEFAULT_NUM_CTX</ID>
+    <ID>PropertyUsedBeforeDeclaration:DispatcherModelProfiles.kt:DispatcherModelProfiles.Companion$DEFAULT_TEMPERATURE</ID>
+    <ID>PropertyUsedBeforeDeclaration:InferenceFailureClassifier.kt:InferenceFailureClassifier$KOTLINX_SERIALIZATION</ID>
+    <ID>PropertyUsedBeforeDeclaration:InferenceFailureClassifier.kt:InferenceFailureClassifier$MAX_CHAIN</ID>
+    <ID>PropertyUsedBeforeDeclaration:KoogAgentPlanAdapter.kt:KoogAgentPlanAdapter$cycleCapture</ID>
+    <ID>PropertyUsedBeforeDeclaration:KoogAgentPlanAdapter.kt:KoogAgentPlanAdapter$cyclePromptCuts</ID>
+    <ID>PropertyUsedBeforeDeclaration:KoogAgentPlanAdapter.kt:KoogAgentPlanAdapter$cycleReplies</ID>
+    <ID>PropertyUsedBeforeDeclaration:KoogAgentPlanAdapter.kt:KoogAgentPlanAdapter$emergencyPostMark</ID>
+    <ID>PropertyUsedBeforeDeclaration:ModelfileHashSource.kt:OllamaModelfileHashSource.Companion$PARAMETER_KEY</ID>
+    <ID>PropertyUsedBeforeDeclaration:ModelfileHashSource.kt:OllamaModelfileHashSource.Companion$QUOTE_OPENING</ID>
+    <ID>PropertyUsedBeforeDeclaration:OllamaReplyStats.kt:ReplyFigureDistribution.Companion$MAX</ID>
+    <ID>PropertyUsedBeforeDeclaration:OllamaReplyStats.kt:ReplyFigureDistribution.Companion$P50</ID>
+    <ID>PropertyUsedBeforeDeclaration:OllamaReplyStats.kt:ReplyFigureDistribution.Companion$P95</ID>
+    <ID>PropertyUsedBeforeDeclaration:OrphanReservationSweeper.kt:OrphanReservationSweeper$partialReleaseCount</ID>
+    <ID>PropertyUsedBeforeDeclaration:OrphanReservationSweeper.kt:OrphanReservationSweeper$phantomReleaseCount</ID>
+    <ID>PropertyUsedBeforeDeclaration:OrphanReservationSweeper.kt:OrphanReservationSweeper$staleReleaseCount</ID>
+    <ID>PropertyUsedBeforeDeclaration:OrphanReservationSweeper.kt:OrphanReservationSweeper$sweepCount</ID>
+    <ID>PropertyUsedBeforeDeclaration:SeededOllamaJsonClient.kt:SeededOllamaJsonClient$CHAT_PATH</ID>
+    <ID>PropertyUsedBeforeDeclaration:SeededOllamaJsonClient.kt:SeededOllamaJsonClient$CHAT_TIMEOUT_MARGIN</ID>
+    <ID>PropertyUsedBeforeDeclaration:SeededOllamaJsonClient.kt:SeededOllamaJsonClient$HTTP_OK</ID>
+  </CurrentIssues>
+</SmellBaseline>

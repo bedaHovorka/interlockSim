@@ -627,7 +627,7 @@ open class DefaultEditingContext(
 			return
 		}
 
-		val mapSize = (lineParts as? MutableMap<Point, TrackBlockPart>)?.size ?: 0
+		val mapSize = lineParts.size
 		logger.debug {
 			"Created track join (${key1.x},${key1.y})->(${key2.x},${key2.y}) with $mapSize intermediate cells"
 		}

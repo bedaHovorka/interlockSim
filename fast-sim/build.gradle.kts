@@ -118,8 +118,13 @@ detekt {
     source.setFrom("src/linuxX64Main/kotlin")
 }
 
+dependencies {
+    // Only for detekt, see interlocksim.detekt: the native classpath of this module is of no use to it.
+    "nativeModuleClasspath"(project(":core"))
+}
+
 // CI uploads this report to GitHub code scanning (#1017); the convention plugin turns SARIF off.
-tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
     reports.sarif.required.set(true)
 }
 

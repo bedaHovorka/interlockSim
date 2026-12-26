@@ -5,11 +5,11 @@
  * roots differ per module. :fast-sim overrides `config` with detekt-strict.yml.
  */
 
-import io.gitlab.arturbosch.detekt.Detekt
-import io.gitlab.arturbosch.detekt.DetektCreateBaselineTask
+import dev.detekt.gradle.Detekt
+import dev.detekt.gradle.DetektCreateBaselineTask
 
 plugins {
-	id("io.gitlab.arturbosch.detekt")
+	id("dev.detekt")
 }
 
 detekt {
@@ -17,27 +17,54 @@ detekt {
 	allRules = false
 	ignoreFailures = false
 	config.setFrom(rootProject.file("detekt.yml"))
-	baseline = rootProject.file("detekt-baseline.xml")
+	// Old findings of rules that could not run before detekt 2 (#1823). Do not add new ones by hand.
+	baseline.set(rootProject.file("detekt-baseline/${project.name}.xml"))
 	parallel = true
-	basePath = rootProject.projectDir.absolutePath
+	basePath.set(rootProject.projectDir)
 }
 
 tasks.withType<Detekt>().configureEach {
-	jvmTarget = "21"
+	jvmTarget.set("21")
 	reports {
 		html.required.set(true)
-		xml.required.set(true)
-		txt.required.set(true)
+		checkstyle.required.set(true)
 		sarif.required.set(false)
-		md.required.set(false)
+		markdown.required.set(false)
 	}
 }
 
+// detekt 2 skips every rule that needs code analysis when its task has no classpath, and it says so
+// only with --debug (LongParameterList, UnusedParameter, UseRequire and others). So the plain task gets
+// the compile classpaths of the module's main code and tests. A native module has no JVM classpath: it
+// gets the JVM classes of :core and the standard library.
+val nativeModuleClasspath by configurations.creating {
+	isCanBeConsumed = false
+	attributes {
+		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+		attribute(Attribute.of("org.jetbrains.kotlin.platform.type", String::class.java), "jvm")
+	}
+}
+
+val analysisClasspath =
+	provider {
+		listOf("compileClasspath", "testCompileClasspath", "jvmCompileClasspath", "jvmTestCompileClasspath")
+			.mapNotNull { configurations.findByName(it) }
+			.ifEmpty { listOf(nativeModuleClasspath) }
+	}
+
+tasks.named<Detekt>("detekt") {
+	libraries.from(analysisClasspath)
+}
+
+tasks.named<DetektCreateBaselineTask>("detektBaseline") {
+	classpath.from(analysisClasspath)
+}
+
 tasks.withType<DetektCreateBaselineTask>().configureEach {
-	jvmTarget = "21"
+	jvmTarget.set("21")
 }
 
 dependencies {
 	// Same version as the detekt plugin itself: the formatting rules must match the engine.
-	"detektPlugins"("io.gitlab.arturbosch.detekt:detekt-formatting:${property("detektPluginVersion")}")
+	"detektPlugins"("dev.detekt:detekt-rules-ktlint-wrapper:${property("detektPluginVersion")}")
 }

@@ -69,6 +69,7 @@ COPY --chown=builder:builder gradle.properties /build/interlockSim/
 COPY --chown=builder:builder build.gradle.kts /build/interlockSim/
 COPY --chown=builder:builder detekt.yml /build/interlockSim/
 COPY --chown=builder:builder detekt-strict.yml /build/interlockSim/
+COPY --chown=builder:builder detekt-baseline/ /build/interlockSim/detekt-baseline/
 COPY --chown=builder:builder .editorconfig /build/interlockSim/
 COPY --chown=builder:builder core/build.gradle.kts /build/interlockSim/core/
 COPY --chown=builder:builder core-test/build.gradle.kts /build/interlockSim/core-test/

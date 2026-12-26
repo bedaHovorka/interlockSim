@@ -230,11 +230,11 @@ fun main(args: Array<String>) {
 			} else {
 				when (positionalArgs[0]) {
 					CMD_EXAMPLE -> {
-						runExample(positionalArgs, factory, verbosity, runsRoot)
+						runExample(args = positionalArgs, factory = factory, verbosity = verbosity, runsRoot = runsRoot)
 					}
 
 					CMD_SIM -> {
-						runSim(positionalArgs, factory, verbosity, runsRoot)
+						runSim(args = positionalArgs, factory = factory, verbosity = verbosity, runsRoot = runsRoot)
 					}
 
 					else -> {
@@ -244,10 +244,10 @@ fun main(args: Array<String>) {
 				}
 			}
 		} catch (e: IllegalArgumentException) {
-			eprintln("Error: ${e.message}")
+			eprintln("Error: ${e.message ?: e::class.simpleName}")
 			2
 		} catch (e: Exception) {
-			eprintln("Error: ${e.message}")
+			eprintln("Error: ${e.message ?: e::class.simpleName}")
 			1
 		} finally {
 			stopKoin()
@@ -323,7 +323,13 @@ private fun runSim(
 		return 2
 	}
 	val persistence = runsRoot?.let { RunRecordPersistence(it, simRunName(path), endTime) }
-	return runSimContext(ctx, endTime, verbosity, persistence, NATIVE_PROCESS_EXIT)
+	return runSimContext(
+		ctx = ctx,
+		endTime = endTime,
+		verbosity = verbosity,
+		persistence = persistence,
+		exitAction = NATIVE_PROCESS_EXIT
+	)
 }
 
 /**
@@ -431,9 +437,14 @@ private fun persistAndReport(
 ): PersistOutcome? {
 	val outcome =
 		try {
-			persistence.persist(env, processFailure, engineRetryBound, watchdogStop)
+			persistence.persist(
+				env = env,
+				processFailure = processFailure,
+				engineRetryBound = engineRetryBound,
+				watchdogStop = watchdogStop
+			)
 		} catch (e: IllegalStateException) {
-			eprintln("Error: run record not written: ${e.message}")
+			eprintln("Error: run record not written: ${e.message ?: e::class.simpleName}")
 			return null
 		}
 	eprintln(

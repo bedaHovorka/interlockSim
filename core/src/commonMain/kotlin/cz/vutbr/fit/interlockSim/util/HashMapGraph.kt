@@ -55,7 +55,7 @@ class HashMapGraph<N, E, X> :
 			private var currentPair: MutableIterator<N>? = null
 			private var current: N? = null
 
-			/**
+			/*
 			 * Construct iterator for iterating over nodes
 			 */
 			init {

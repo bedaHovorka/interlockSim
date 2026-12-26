@@ -11,7 +11,6 @@
 package cz.vutbr.fit.interlockSim.util
 
 import assertk.assertThat
-import assertk.assertions.isEmpty
 import assertk.assertions.isTrue
 import assertk.assertions.isZero
 import kotlin.test.BeforeTest

@@ -559,7 +559,7 @@ Detekt performs static code analysis configured in `detekt.yml`.
 ./gradlew detekt
 ```
 
-**Generate baseline** (ignore existing issues):
+**Generate baseline** (old findings, one file per module in `detekt-baseline/`; fix new findings instead):
 ```bash
 ./gradlew detektBaseline
 ```
@@ -567,8 +567,7 @@ Detekt performs static code analysis configured in `detekt.yml`.
 **Output**: Reports in multiple formats
 - Console output
 - `build/reports/detekt/detekt.html` - HTML report
-- `build/reports/detekt/detekt.xml` - XML report
-- `build/reports/detekt/detekt.txt` - Text report
+- `build/reports/detekt/detekt.xml` - Checkstyle XML report
 
 ### Configuration Summary
 
@@ -578,10 +577,8 @@ Detekt performs static code analysis configured in `detekt.yml`.
 - No Android-specific rules
 
 #### Detekt Settings (Conservative)
-- **Complexity**: Increased thresholds for legacy code
-  - CyclomaticComplexMethod: 20 (default 15)
-  - LongMethod: 100 lines (default 60)
-  - LargeClass: 800 lines (default 600)
+- **Complexity**: Higher limits for legacy code (`CyclomaticComplexMethod`, `LongMethod`, `LargeClass`);
+  the values are in `detekt.yml`
 - **Style**: Minimal enforcement
   - Allow tabs (NoTabs: false)
   - Allow both var and val during conversion
@@ -1331,7 +1328,7 @@ The interlockSim project uses a dual-level approach to code quality enforcement,
 
 **Run:**
 ```bash
-./gradlew detektStrict
+./gradlew :fast-sim:detekt
 ```
 
 **Enforced Rules:**
@@ -1383,7 +1380,7 @@ As the codebase matures:
 ./gradlew detekt
 
 # Check new Kotlin code (strict rules)
-./gradlew detektStrict
+./gradlew :fast-sim:detekt
 
 # Check code formatting (preserves tabs)
 ./gradlew ktlintCheck

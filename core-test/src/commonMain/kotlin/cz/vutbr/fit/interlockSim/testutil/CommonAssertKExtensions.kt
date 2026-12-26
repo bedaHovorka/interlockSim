@@ -23,9 +23,7 @@ import assertk.assertions.support.show
  * The message parameter is effectively ignored here.
  * For proper message support, use: assertThat(value, name = "message").assertion()
  */
-fun <T> Assert<T>.withMessage(message: String): Assert<T> {
-	return this
-}
+fun <T> Assert<T>.withMessage(message: String): Assert<T> = this
 
 /**
  * Extension function to assert on a lambda/block - compatible with both Unit and non-Unit returns.

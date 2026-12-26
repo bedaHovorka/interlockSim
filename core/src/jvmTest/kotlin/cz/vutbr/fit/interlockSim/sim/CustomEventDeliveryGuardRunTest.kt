@@ -187,7 +187,7 @@ class CustomEventDeliveryGuardRunTest : KoinTestBase() {
 		assertRunUnchanged(payload, ::shuntingLoop)
 
 	// A separate thread: a run whose main process died does not end (Issue #1361 step (e)), and only a
-// timeout on another thread can fail it.
+	// timeout on another thread can fail it.
 	@ParameterizedTest(name = "MultiTrainLoop, a first raw subscriber throwing on {0}")
 	@MethodSource("multiTrainLoopPayloads")
 	@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
