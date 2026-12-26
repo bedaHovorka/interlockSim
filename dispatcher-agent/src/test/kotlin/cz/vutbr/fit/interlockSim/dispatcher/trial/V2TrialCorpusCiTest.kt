@@ -25,6 +25,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,6 +42,17 @@ import java.util.concurrent.atomic.AtomicInteger
 class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	private val corpus = V2TrialCorpus.load()
 
+	/**
+	 * Every cycle of [network], rebuilt by the first case that asks for it and read by the others: a rebuild takes
+	 * seconds, and these cases differ only in what they assert (Issue #1821). A rebuild that throws is not kept, so
+	 * every case that reads it fails, each with the cause.
+	 */
+	private fun rebuiltCycles(network: TrialNetwork): List<V2TrialCorpus.Cycle> =
+		sharedCycles.getOrPut(network) { V2TrialCorpus.rebuildAll(network) { it.tracked() } }
+
+	private fun rebuiltCyclesByStep(network: TrialNetwork): Map<Pair<Long, Long>, V2TrialCorpus.Cycle> =
+		rebuiltCycles(network).associateBy { it.seed to it.tick }
+
 	@Test
 	fun `the corpus loads with 20 entries per V2 tool`() {
 		assertThat(corpus.groupingBy { it.targetTool }.eachCount())
@@ -53,8 +65,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `every corpus message is rebuilt from its script step with the recorded hash`() {
-		val cycles =
-			V2TrialCorpus.rebuildAll(TrialNetwork.CERVENY_UJEZD) { it.tracked() }.associateBy { it.seed to it.tick }
+		val cycles = rebuiltCyclesByStep(TrialNetwork.CERVENY_UJEZD)
 
 		corpus.forEach { entry ->
 			val cycle = cycles[entry.seed to entry.step]
@@ -74,11 +85,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	@Test
 	fun `the Praha low-traffic corpus loads with 20 entries per V2 tool and every message is rebuilt with its hash`() {
 		val praha = V2TrialCorpus.load(TrialNetwork.PRAHA_LOW_TRAFFIC)
-		val cycles =
-			V2TrialCorpus.rebuildAll(TrialNetwork.PRAHA_LOW_TRAFFIC) { it.tracked() }.associateBy {
-				it.seed to
-					it.tick
-			}
+		val cycles = rebuiltCyclesByStep(TrialNetwork.PRAHA_LOW_TRAFFIC)
 
 		assertThat(praha.groupingBy { it.targetTool }.eachCount())
 			.isEqualTo(V2TrialCorpus.TOOLS.associateWith { V2TrialCorpus.PER_TOOL })
@@ -99,7 +106,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	fun `the vyhybna corpus has up to 20 entries per V2 tool and every message is rebuilt with its hash`() {
 		val network = TrialNetwork.SHUNTING_LOOP_AI
 		val vyhybna = V2TrialCorpus.load(network)
-		val cycles = V2TrialCorpus.rebuildAll(network) { it.tracked() }.associateBy { it.seed to it.tick }
+		val cycles = rebuiltCyclesByStep(network)
 
 		val counts = vyhybna.groupingBy { it.targetTool }.eachCount()
 		assertThat(counts.values.max(), name = "entries of a tool").isLessThanOrEqualTo(V2TrialCorpus.PER_TOOL)
@@ -127,7 +134,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	fun `no rebuilt message of any station reports an applied set_route and offers the same again`() {
 		val contradictions =
 			TrialNetwork.entries.flatMap { network ->
-				V2TrialCorpus.rebuildAll(network) { it.tracked() }.flatMap { cycle ->
+				rebuiltCycles(network).flatMap { cycle ->
 					val message = cycle.canonicalMessage
 					val applied =
 						APPLIED_SET_ROUTE.findAll(message).map { it.groupValues[1] to it.groupValues[2] }.toSet()
@@ -147,7 +154,7 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	fun `every committed approve_train entry rebuilds to a message that asks for an approval`() {
 		val withoutRow =
 			TrialNetwork.entries.flatMap { network ->
-				val cycles = V2TrialCorpus.rebuildAll(network) { it.tracked() }.associateBy { it.seed to it.tick }
+				val cycles = rebuiltCyclesByStep(network)
 				V2TrialCorpus
 					.load(network)
 					.filter { it.targetTool == "approve_train" }
@@ -308,6 +315,13 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 	}
 
 	private companion object {
+		private val sharedCycles = mutableMapOf<TrialNetwork, List<V2TrialCorpus.Cycle>>()
+
+		/** Do not keep the rebuilt messages for the life of the test JVM. */
+		@AfterAll
+		@JvmStatic
+		fun dropSharedCycles() = sharedCycles.clear()
+
 		const val APPROVE_ROW = "(queued) -> needs approve_train only"
 
 		/** An outcome line of an applied `set_route`: the train and the target of the call. */
