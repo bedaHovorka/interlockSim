@@ -246,7 +246,7 @@ This file defines specialized agent roles for the interlockSim project. When Cla
 **Learning Focus:**
 1. **Railway Domain Knowledge** - Interlocking, signaling, train operations, civil engineering concepts
 2. **Kotlin Best Practices** - Idioms, null safety, immutability, modern patterns
-3. **Testing Skills** - JUnit 5, AssertJ, test architecture, coverage strategies
+3. **Testing Skills** - JUnit 6, AssertK, test architecture, coverage strategies
 4. **Design Patterns** - Factory, Builder, Observer/PropertyChange, Strategy
 5. **Code Quality Tools** - Fix ktlint, detekt, SonarQube issues independently first
 

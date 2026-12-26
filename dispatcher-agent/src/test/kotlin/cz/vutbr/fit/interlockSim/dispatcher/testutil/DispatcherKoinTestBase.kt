@@ -33,7 +33,7 @@ import org.koin.core.module.Module
  * `:core` and `:desktop-ui`'s `KoinTestBase` and `CommonKoinTestBase` (Issue #1042).
  *
  * A subclass may keep its own `@AfterEach` for extra teardown that is not a context close — for
- * example, detaching a log appender. JUnit 5 runs a subclass `@AfterEach` **before** [tearDownKoin],
+ * example, detaching a log appender. JUnit runs a subclass `@AfterEach` **before** [tearDownKoin],
  * so such teardown still sees a live Koin container and open contexts. Prefer [tracked] over a
  * manual `context.close()` in a subclass `@AfterEach`: it survives an early test failure and is
  * closed in a deterministic order alongside every other tracked context.

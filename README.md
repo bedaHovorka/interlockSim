@@ -65,7 +65,7 @@ Since 2026 it is rewritten in Kotlin. kDisco, the jDisco-based engine of this pr
   - `cz.ksimulantenbande.kdisco:kdisco-core` (from GitHub Packages, or `mavenLocal()`; version comes from `kdiscoVersion` in `gradle.properties`)
   - Koin - dependency injection (version comes from `koinVersion` in `gradle.properties`)
   - Koog - LLM agent framework, used by `:dispatcher-agent` (version comes from `koogVersion` in `gradle.properties`)
-  - JUnit 5 (from Maven Central; version comes from `junitJupiterVersion` in `gradle.properties`)
+  - JUnit 6 (from Maven Central; version comes from `junitJupiterVersion` in `gradle.properties`)
   - assertk - assertions (version comes from `assertkVersion` in `gradle.properties`)
   - MockK - Kotlin-native mocking for sealed classes (version comes from `mockkVersion` in `gradle.properties`)
   - Burst and Mokkery - multiplatform test parameterization and mocking (version comes from `burstVersion` and `mokkeryVersion` in `gradle.properties`)
@@ -678,7 +678,7 @@ The following loggers are pre-configured in `logback.xml`:
 
 ## Testing
 
-Comprehensive JUnit 5 test suite with assertk assertions (JUnit version comes from `junitJupiterVersion` in `gradle.properties`; assertk version comes from `assertkVersion` in `gradle.properties`). Tests live in each
+Comprehensive JUnit 6 test suite with assertk assertions (JUnit version comes from `junitJupiterVersion` in `gradle.properties`; assertk version comes from `assertkVersion` in `gradle.properties`). Tests live in each
 subproject: `core/src/{commonTest,jvmTest}/kotlin/`, `desktop-ui/src/test/kotlin/`,
 `dispatcher-agent/src/test/kotlin/` and `fast-sim/src/linuxX64Test/kotlin/`.
 
@@ -793,7 +793,7 @@ This repository includes:
 
 - Complete Kotlin source code (multi-module; kDisco is an external dependency)
 - Gradle build system with Kotlin DSL
-- Comprehensive JUnit 5 test suite
+- Comprehensive JUnit 6 test suite
 - XML schemas and example configurations
 - Docker support for containerized builds
 - GitHub Actions CI/CD workflows

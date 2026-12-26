@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-baseline the JUnit 5 @Timeout values of the interlockSim test suites from measured runtimes.
+"""Re-baseline the JUnit @Timeout values of the interlockSim test suites from measured runtimes.
 
 Purpose
     A @Timeout is a hang detector: it should fire soon after a test stops making progress. This
