@@ -642,7 +642,7 @@ class ExampleRegistry {
 	 * and a [cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder] cap respectively), so they
 	 * are now recorded as what the run was given.
 	 *
-	 * `seed` stays `null`, and that is not an oversight: Koog 1.1.1 has no path from
+	 * `seed` stays `null`, and that is not an oversight: Koog 1.5.0 has no path from
 	 * [OllamaExecutorConfig] to Ollama's `seed` option, so pinning one is impossible here and
 	 * recording a value would claim a reproducibility guarantee the run does not have.
 	 *

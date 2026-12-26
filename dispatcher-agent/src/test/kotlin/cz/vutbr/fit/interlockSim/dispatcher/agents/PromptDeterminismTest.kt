@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  * paused-clock ruling's constraints C1-C4 are held by the tests its historical note names.
  *
  * **Decode determinism is NOT delivered** on the production tool-calling path. SP2c.27 (Issue
- * #850) established that Koog 1.1.1's `OllamaClient` is `final` with `internal` DTOs and that
+ * #850) established that Koog's `OllamaClient` (1.1.1, unchanged in 1.5.0) is `final` with `internal` DTOs and that
  * `LLMParams.additionalProperties` flattens into the request root rather than inside `options` —
  * so no path exists to seed the Ollama sampler from the production tool-calling dispatcher (Issue
  * #894, settled). P8's guarantee covers only the **prompt half**: a recorded snapshot sequence

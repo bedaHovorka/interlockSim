@@ -105,7 +105,7 @@ class AgentBuildContractTest {
 		val agent =
 			runBlocking { service.createDispatchAgent(config.modelName, emptyList(), null) }
 
-		// Drives the real GraphAIAgent suspend close. Koog 1.1.1's AIAgentBase.close() is an
+		// Drives the real GraphAIAgent suspend close. Koog 1.5.0's AIAgentBase.close() is an
 		// upstream no-op that never touches the executor — this test pins that contract so a
 		// future Koog upgrade that starts closing the shared executor fails here instead of
 		// breaking the second run.

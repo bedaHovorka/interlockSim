@@ -89,7 +89,7 @@ internal fun Map<String, Any?>.stringParam(name: String): String? = (this[name] 
  *
  * The refusal travels back to the model as a tool error, so the loop may still request another
  * turn. Stopping before it would need the stop at the reply/parse boundary, outside what the
- * pinned Koog 1.1.1 lets this repo reach; the follow-up traffic is accepted and the circuit
+ * pinned Koog 1.5.0 lets this repo reach; the follow-up traffic is accepted and the circuit
  * breaker's failure (recorded by the adapter's cut ending) bounds the stall.
  *
  * @return `null` when no cycle replies ride the current context with the last one cut, or the

@@ -72,7 +72,7 @@ class NativeToolResultPromptExecutorTest {
 	}
 
 	/**
-	 * A delegate shaped like Koog 1.1.1's `MultiLLMPromptExecutor`: the [ResolvedModel] overloads are the real calls,
+	 * A delegate shaped like Koog 1.5.0's `MultiLLMPromptExecutor`: the [ResolvedModel] overloads are the real calls,
 	 * and the [LLModel] overloads only forward to them. Koog's agent calls the [ResolvedModel] overloads, which are
 	 * interface defaults: `PromptExecutorAPI by delegate` would forward them straight here and skip the rewrite, so the
 	 * wrapper overrides all four explicitly, and each one captures the prompt it receives. [models] and [close] record

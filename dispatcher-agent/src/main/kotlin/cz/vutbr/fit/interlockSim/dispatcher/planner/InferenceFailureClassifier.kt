@@ -20,7 +20,7 @@ import java.io.IOException
 /**
  * Names the [SilentCycleCause] of a failed inference or a failed agent creation from its exception (Issue #1635,
  * decision 6 of the #1413 ruling). [SilentCycleCause.EXCEPTION] stays the catch-all; the rules, first match wins,
- * read the exception and its cause chain as Koog 1.1.1 reports them (pinned on the wire by
+ * read the exception and its cause chain as Koog 1.5.0 reports them (pinned on the wire by
  * `SilentCycleCauseScriptedTest`):
  *
  * | Rule | Cause |

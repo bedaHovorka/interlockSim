@@ -441,7 +441,7 @@ class V2TrialRunner(
 		/**
 		 * Whether Koog dropped the tool calls of the last reply of [cycle], the exchanges of one tool-calling cycle in
 		 * order, without running them (Issue #1828; the defect itself is #1830, Goal 9C). In `singleRunStrategy` of Koog
-		 * 1.1.1 a reply to a tool result that holds text ends the cycle at the text, so its calls get no result and leave
+		 * 1.5.0 a reply to a tool result that holds text ends the cycle at the text, so its calls get no result and leave
 		 * no trace. The signal, all of:
 		 * - it is the cycle's last reply, so no later request carries a result;
 		 * - it answers a tool result (`turnInCycle > 0`): the calls beside text in a cycle's first reply do run;
