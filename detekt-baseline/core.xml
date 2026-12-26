@@ -77,8 +77,5 @@
     <ID>PropertyUsedBeforeDeclaration:SynchronousDispatcherWiringTest.kt:SynchronousDispatcherWiringTest$pipelines</ID>
     <ID>PropertyUsedBeforeDeclaration:Train.kt:Train.Site$current</ID>
     <ID>PropertyUsedBeforeDeclaration:Train.kt:Train.Site$isFront</ID>
-    <ID>UnreachableCode:SimulationErrorHandlingTest.kt:SimulationErrorHandlingTest.InOutWorkerErrorConditionsTests$InOutWorker(null!!, inOut)</ID>
-    <ID>UnreachableCode:SimulationErrorHandlingTest.kt:SimulationErrorHandlingTest.InOutWorkerErrorConditionsTests$InOutWorker(validContext, null!!)</ID>
-    <ID>UnreachableCode:SimulationErrorHandlingTest.kt:SimulationErrorHandlingTest.ShuntingLoopErrorConditionsTests$ShuntingLoop(null!!, 60L)</ID>
   </CurrentIssues>
 </SmellBaseline>

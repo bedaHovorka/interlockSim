@@ -3,5 +3,8 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>CanBeNonNullable:EngineWatchdogWiring.kt:persistence: RunRecordPersistence?</ID>
+    <ID>ExitOutsideMain:EngineWatchdogWiring.kt:exitProcess(code)</ID>
+    <ID>ExitOutsideMain:Main.kt:exitProcess(0)</ID>
+    <ID>ExitOutsideMain:Main.kt:exitProcess(2)</ID>
   </CurrentIssues>
 </SmellBaseline>

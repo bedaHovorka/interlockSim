@@ -213,8 +213,8 @@ fun main(args: Array<String>) {
 	handleEarlyExitArgs(args)
 
 	installSignalHandler()
-	val debug = CMD_DEBUG in args
-	configureLogging(debug)
+	val isDebug = CMD_DEBUG in args
+	configureLogging(isDebug)
 	startKoin { modules(coreModule) }
 
 	val verbosity = parseVerbosity(args)

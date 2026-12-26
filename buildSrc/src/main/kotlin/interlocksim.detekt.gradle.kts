@@ -36,11 +36,15 @@ tasks.withType<Detekt>().configureEach {
 // detekt 2 skips every rule that needs code analysis when its task has no classpath, and it says so
 // only with --debug (LongParameterList, UnusedParameter, UseRequire and others). So the plain task gets
 // the compile classpaths of the module's main code and tests. A native module has no JVM classpath: it
-// gets the JVM classes of :core and the standard library.
+// gets the JVM RUNTIME libraries of :core, so the :core types and the implementation dependencies
+// inside them (Koin, kDisco) resolve too. Only the platform.posix cinterop types stay unresolved.
+// The JAVA_RUNTIME usage is deliberate (Copilot review of #1858): the JAVA_API variant hides
+// :core's implementation dependencies from the type analysis.
 val nativeModuleClasspath by configurations.creating {
 	isCanBeConsumed = false
+	isCanBeResolved = true
 	attributes {
-		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
 		attribute(Attribute.of("org.jetbrains.kotlin.platform.type", String::class.java), "jvm")
 	}
 }
