@@ -99,9 +99,7 @@ object LeakDetector {
 					inString = !inString
 				}
 
-				inString -> {
-					Unit
-				}
+				inString -> {}
 
 				c == '{' -> {
 					depth++

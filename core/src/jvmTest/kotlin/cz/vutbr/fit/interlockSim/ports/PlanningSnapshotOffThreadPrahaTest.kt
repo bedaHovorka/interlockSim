@@ -338,7 +338,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 			)
 		readProblems(read, Recorded(empty.snapshot, empty.queuedTrains, Facets.of(empty)))
 		// Warms the recorded-map lookup the pairing scan performs.
-		recorded[0L]
+		val _ = recorded[0L]
 	}
 
 	private fun assertCoverage(

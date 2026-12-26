@@ -99,9 +99,7 @@ class PlanningSnapshotValueTypeArchitectureTest {
 				walk.violations += "$path: type $type has no class classifier"
 			}
 
-			cls in VALUE_CLASSES || cls in ALLOWED_ENUMS -> {
-				Unit
-			}
+			cls in VALUE_CLASSES || cls in ALLOWED_ENUMS -> {}
 
 			cls in COLLECTION_CLASSES -> {
 				type.arguments.forEach { argument ->

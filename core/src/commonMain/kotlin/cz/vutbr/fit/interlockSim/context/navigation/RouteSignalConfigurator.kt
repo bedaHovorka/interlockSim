@@ -93,7 +93,7 @@ internal class RouteSignalConfigurator(
 			}
 
 			start is DynamicRailSemaphore && ledger.withholdProceed(start, trainId) -> {
-				Unit
+				// The ledger withheld the proceed aspect, so the signal is not cleared here.
 			}
 
 			start is DynamicRailSemaphore -> {

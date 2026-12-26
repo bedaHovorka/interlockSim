@@ -362,9 +362,7 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 					announceRouteRequest(command.train, result.result)
 				}
 
-				else -> {
-					Unit
-				}
+				else -> {}
 			}
 		}
 
@@ -394,7 +392,7 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 		}
 
 		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> {
-			Unit
+			// Carried commands need no log line.
 		}
 	}
 }

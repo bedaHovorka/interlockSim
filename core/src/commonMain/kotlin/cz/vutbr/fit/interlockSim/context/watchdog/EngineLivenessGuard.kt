@@ -103,7 +103,7 @@ class EngineLivenessGuard private constructor(
 			}
 
 			EngineLivenessWatchdog.Verdict.RUNNING -> {
-				Unit
+				// A running engine needs no action.
 			}
 		}
 		return verdict

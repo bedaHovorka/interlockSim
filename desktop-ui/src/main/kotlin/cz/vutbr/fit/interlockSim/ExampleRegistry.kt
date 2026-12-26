@@ -1136,7 +1136,7 @@ class ExampleRegistry {
 		// Fan out to both instead of choosing.
 		val runRecorder = context.scope.getOrNull<DispatcherRunRecorder>()
 		val actionOutcomeSink =
-			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
+			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { ActionOutcomeSink(it::onActionOutcome) })
 		val replay = stream?.replay
 		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context, stream) else null
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the old command queue. Its cycles go

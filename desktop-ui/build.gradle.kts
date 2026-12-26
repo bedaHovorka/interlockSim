@@ -335,7 +335,7 @@ tasks.shadowJar {
     // Shadow 9 drops duplicates before the transformers see them, so mergeServiceFiles() needs
     // every copy of a service file. Without this, entries are lost with only a warning.
     // Do not add META-INF/*.kotlin_module here: nothing merges those files, so the last copy would
-    // win and core.kotlin_module of :core would be lost. Shadow warns about them, which is harmless.
+    // win: two libraries (xmlutil and OpenTelemetry) ship a core.kotlin_module. Shadow's warning is harmless.
     filesMatching("META-INF/services/**") {
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
     }

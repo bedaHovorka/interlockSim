@@ -982,7 +982,7 @@ open class MultiTrainLoop(
 	) {
 		when (result) {
 			is PathReservationService.ReservationResult.Success -> {
-				Unit
+				// A success is no failure to log.
 			}
 
 			is PathReservationService.ReservationResult.NoPathExists -> {

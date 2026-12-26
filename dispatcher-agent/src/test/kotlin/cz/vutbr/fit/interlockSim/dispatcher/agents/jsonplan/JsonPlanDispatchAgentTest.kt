@@ -213,7 +213,7 @@ class JsonPlanDispatchAgentTest {
 		val agent = agent()
 
 		decide(agent)
-		runCatching { decide(agent) }
+		val _ = runCatching { decide(agent) }
 		decide(agent)
 
 		requestBody()

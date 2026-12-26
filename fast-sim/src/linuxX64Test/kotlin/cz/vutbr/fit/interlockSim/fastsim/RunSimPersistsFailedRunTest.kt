@@ -160,7 +160,9 @@ class RunSimPersistsFailedRunTest {
 				clock = { fakeNanos.value },
 				ticker = {
 					delay(1L)
-					if (stuck.stalled) fakeNanos.addAndGet(STEP_NANOS)
+					if (stuck.stalled) {
+						val _ = fakeNanos.addAndGet(STEP_NANOS)
+					}
 				}
 			)
 

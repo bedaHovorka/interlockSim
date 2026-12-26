@@ -30,7 +30,7 @@ class ContextTrackerTest : CommonKoinTestBase() {
 
 	@AfterTest
 	fun closeTracker() {
-		runCatching { tracker.closeAll() }.getOrNull()
+		val _ = runCatching { tracker.closeAll() }
 	}
 
 	@Test

@@ -606,21 +606,15 @@ class ExcludedAutomaticsRecorder(
 					grants[change.train to change.section] = ref
 				}
 
-				change is Change.ClaimTaken && reservation && change.train == train -> {
-					Unit
-				}
+				change is Change.ClaimTaken && reservation && change.train == train -> {}
 
-				change is Change.SignalCleared && reservation -> {
-					Unit
-				}
+				change is Change.SignalCleared && reservation -> {}
 
 				change is Change.SectionFreed && release -> {
 					grants.remove(change.train to change.section)
 				}
 
-				change is Change.ClaimDropped && release -> {
-					Unit
-				}
+				change is Change.ClaimDropped && release -> {}
 
 				change is Change.ClaimDropped && reservation && change.train != train -> {
 					val earlier = lastRelease[change.train]

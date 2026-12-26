@@ -105,9 +105,7 @@ class ScriptedHoldInlineTest : CommonKoinTestBase() {
 					seen.heldAfterRelease = port?.isHeld(command.train) != false
 				}
 
-				else -> {
-					Unit
-				}
+				else -> {}
 			}
 		}
 		context.setMainProcess(loop)

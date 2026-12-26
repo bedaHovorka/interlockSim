@@ -222,7 +222,7 @@ class TailStallTrackerTest {
 	@Test
 	fun `without keepClock the shorter tail restarts the clock`() {
 		at(0.0)
-		at(TTL).single()
+		val _ = at(TTL).single()
 		holding(reserved = tail.drop(1))
 		assertThat(at(TTL + STEP_GAP)).isEmpty()
 	}
@@ -296,7 +296,7 @@ class TailStallTrackerTest {
 	@Test
 	fun `forget drops the clock`() {
 		at(0.0)
-		at(TTL).single()
+		val _ = at(TTL).single()
 		tracker.forget(TRAIN)
 		assertThat(at(TTL + STEP_GAP)).isEmpty()
 		assertThat(at(2 * TTL)).isEmpty()

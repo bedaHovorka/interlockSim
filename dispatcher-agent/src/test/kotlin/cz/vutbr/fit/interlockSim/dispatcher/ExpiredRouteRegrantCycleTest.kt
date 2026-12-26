@@ -397,9 +397,7 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 					event.trainId?.let { record.reservations += Reservation(currentSimulationTime(), it, event.block) }
 				}
 
-				else -> {
-					Unit
-				}
+				else -> {}
 			}
 		}
 	}

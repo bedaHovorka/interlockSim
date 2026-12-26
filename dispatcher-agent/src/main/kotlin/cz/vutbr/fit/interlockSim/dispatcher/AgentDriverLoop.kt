@@ -119,7 +119,7 @@ class AgentDriverLoop(
 		while (isActive()) {
 			cycleCount++
 			try {
-				runCycle()
+				val _ = runCycle()
 				consecutiveFailures = 0
 			} catch (e: CancellationException) {
 				throw e
