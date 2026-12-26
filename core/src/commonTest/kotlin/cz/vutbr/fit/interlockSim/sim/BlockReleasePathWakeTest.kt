@@ -40,7 +40,7 @@ import kotlin.test.Test
  * instant of the waiter's grant: a path that frees the route without an event leaves the waiter
  * queued to the run end, with no activation at all.
  *
- * The path table these tests belong to is in `docs/goal9b-demands/SP7-retry-and-watchdog.md`
+ * The path table these tests belong to is in `SP7-retry-and-watchdog.md` (demand index)
  * ("Release-path audit"). The switch paths are in [SwitchReleasePathWakeTest].
  */
 class BlockReleasePathWakeTest : CommonKoinTestBase() {

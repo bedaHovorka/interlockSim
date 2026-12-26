@@ -62,7 +62,7 @@ internal class ReservationContentionTracker(
 	/**
 	 * The open contentions, keyed by (train, blocked block), valued by the simulation time the contention was first
 	 * observed: the "since" column of [openContentions] (Issue #1305; the Goal 9B demand D1, section 2.3 of
-	 * `docs/goal9b-demands/SP12-routing-decomposition.md`, Issue #1221). The same value stamps the one-shot
+	 * `SP12-routing-decomposition.md` (demand index), Issue #1221). The same value stamps the one-shot
 	 * [ConflictDetectedEvent] in [recordContentionAndEmitIfNew].
 	 */
 	private val blockedSince: MutableMap<Pair<String, DynamicTrackBlock>, Double> = mutableMapOf()

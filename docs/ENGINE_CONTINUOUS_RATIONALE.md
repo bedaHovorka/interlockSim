@@ -158,7 +158,7 @@ decided in Goal 1B SP13 (#1160). The #760 ladder (1e-2, 1e-1, 1.0; table in
 the PR #1133 description) was walked before #1126; its 1e-1 failure came from
 the integration order above and no longer reproduces. The cause, the recorded
 runs and the accuracy bound are in
-[goal9b-demands/SP13-dtmax.md](goal9b-demands/SP13-dtmax.md).
+[SP13-dtmax.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP13-dtmax.md).
 
 ## Non-goals
 

@@ -14,7 +14,7 @@
 > from — not as machinery to wire into the dispatcher as-is.
 
 > **⚠️ Premise correction (recorded 2026-11-06):** the Goal 1B SP4 ruling of
-> 2026-10-11 (`docs/goal9b-demands/SP4-bounded-route-search.md`, ruling comment on
+> 2026-10-11 ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md), ruling comment on
 > [#591](https://github.com/bedaHovorka/interlockSim/issues/591#issuecomment-6107334402))
 > withdrew the parent doc's cost model: the ~2.7 s per-pair figure measured the
 > **switch-blind** `findAllTopologicalPaths` listing, not the switch-constrained
@@ -23,7 +23,7 @@
 > cached search (#1190). SP11 additionally recorded 20/20 completions at a 3,600 s
 > horizon with full-path reservation and no incremental reservation, which withdraws
 > the "completion requires incremental reservation" premise
-> (`docs/goal9b-demands/SP11-exit-calibration.md`). Passage-level notes below carry
+> ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)). Passage-level notes below carry
 > the same date; the Goal 9B inventory value of the options is unchanged.
 
 ---
@@ -64,7 +64,7 @@ that loop has a Goal 9 counterpart designed to replace it:
    *Corrected 2026-11-06:* the ~2.7 s figure is the parent doc's §2.3 switch-blind
    listing, not the search `findRoutes` runs. SP4 measured all 110 pairs at 121 ms
    uncached (slowest pair 2.6 ms) and shipped the bounded, cached search
-   (`docs/goal9b-demands/SP4-bounded-route-search.md`). Pair-scoping the resolver
+   ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md)). Pair-scoping the resolver
    call to the blocked train's `(inIo, outIo)` remains a latency nicety, not a
    prerequisite.
 4. **Goal 9 does not remove the need for the P0 hot-loop fix** (parent doc §3) or the
@@ -251,7 +251,7 @@ retries starve the dispatch queue.
 *Corrected 2026-11-06: the completion argument is withdrawn.* A cap on block-disjoint
 routes is a concurrency bound, not a completion bound — released routes are reused by
 later trains, and SP11 measured 20/20 completions on full-path reservation without
-rerouting (`docs/goal9b-demands/SP11-exit-calibration.md`). Rerouting raises
+rerouting ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)). Rerouting raises
 throughput and removes head-of-line blocking; it is not what makes completion
 reachable.
 
@@ -269,7 +269,7 @@ reachable.
 
   *Corrected 2026-11-06: the "minutes" estimate rests on the withdrawn 2.7 s figure.
   SP4 measured a full 110-pair scan at 121 ms uncached and shipped the bounded, cached
-  search (`docs/goal9b-demands/SP4-bounded-route-search.md`, SP4 = #1190). Calling the
+  search ([SP4-bounded-route-search.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP4-bounded-route-search.md), SP4 = #1190). Calling the
   resolver from the dispatcher hot path is no longer prohibited on cost grounds.*
 - Reroute equality relies on dynamic-block identity (`route.segments.none { it ==
 - Reroute equality relies on dynamic-block identity (`route.segments.none { it ==
@@ -501,7 +501,7 @@ To keep expectations honest, four things remain outside Goal 9's reach:
    simultaneous disjoint routes does not set a completion ceiling — released routes
    are reused by later trains. SP11 measured 20/20 completions at a 3,600 s horizon
    with full-path reservation and no incremental reservation
-   (`docs/goal9b-demands/SP11-exit-calibration.md`); the shorter 1,200 s horizon is
+   ([SP11-exit-calibration.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP11-exit-calibration.md)); the shorter 1,200 s horizon is
    unproven in either direction without a transit-time bound. Incremental reservation
    remains a concurrency/headway improvement case, not a completion prerequisite.
 4. **Enactment plumbing.** SP3 resolutions are advisory data classes; `holdTrain()`,

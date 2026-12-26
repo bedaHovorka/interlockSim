@@ -26,7 +26,7 @@ import kotlin.test.Test
  * The Dijkstra search must give the same value for every ordered InOut pair, including pairs
  * whose only routes reverse through a switch (switch-blind "phantom" routes) and pairs with no
  * route at all. The Praha fixture is too big to list in full here (its 110 pairs take 98.7 s of
- * JVM listing, see `docs/goal9b-demands/SP1-fail-fast-harness.md`); the full sweep equality was
+ * JVM listing, see `SP1-fail-fast-harness.md` (demand index)); the full sweep equality was
  * checked once when the search was added, and [matchesPinnedListingDistancesOnPraha] keeps the
  * listing values of the 28 cheap pairs (at most 100 topological paths each, measured 2026-10-10)
  * pinned permanently.

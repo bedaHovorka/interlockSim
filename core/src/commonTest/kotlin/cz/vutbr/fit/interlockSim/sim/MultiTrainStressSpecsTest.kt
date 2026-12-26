@@ -34,7 +34,7 @@ import kotlin.test.Test
  * directly instead of listing routes the guard never looks at.
  *
  * It is fast because the switch-constrained path enumeration of these Praha pairs is small
- * (measured 1-22 ms per pair, see `docs/goal9b-demands/SP1-fail-fast-harness.md`), not because
+ * (measured 1-22 ms per pair, see `SP1-fail-fast-harness.md` (demand index)), not because
  * an existence check stops the search early: [cz.vutbr.fit.interlockSim.context.RouteFinder]
  * walks every switch-constrained path up to its depth cap whether the pair has a route or not,
  * and `maxRoutes` bounds only the returned list. A pair without a route answers with an empty
