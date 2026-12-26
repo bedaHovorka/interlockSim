@@ -141,7 +141,7 @@ when the owner is neither active nor queued. The V1 cycle message has no such bl
 The open work is Goal 9C (#1841); the state is in [GOAL_9C_DEMANDS.md](../docs/GOAL_9C_DEMANDS.md).
 
 - No model passed the acceptance test on the V2 tools. Order 12 failed item L3; Order 14 has no verdict.
-- Koog 1.1.1 drops a tool call that comes beside text after a tool result (#1830), and drops earlier reasoning
+- Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result (#1830), and drops earlier reasoning
   (#1831).
 - The default `qwen2.5:7b-instruct` runs on the V1 tools. Its first round on V2 failed.
 - The prompt token factor of ThinkingCap ships as 1.0. Measured values go up to 1.194.

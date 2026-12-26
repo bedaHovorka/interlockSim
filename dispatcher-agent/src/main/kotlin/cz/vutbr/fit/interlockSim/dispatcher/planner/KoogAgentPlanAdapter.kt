@@ -155,7 +155,7 @@ import kotlin.time.TimeSource
  * same cycle — before the cut reply or after the cut reply's calls were refused — was fully
  * generated and still stands. The refusal carries no rejection code (a cut is a generation fault, not an
  * argument error) and the loop may still send the refusal back as tool traffic under the pinned
- * Koog 1.1.1; the breaker failure below bounds that overhead.
+ * Koog 1.5.0; the breaker failure below bounds that overhead.
  *
  * ## How "the LLM acted via tools" is detected
  *

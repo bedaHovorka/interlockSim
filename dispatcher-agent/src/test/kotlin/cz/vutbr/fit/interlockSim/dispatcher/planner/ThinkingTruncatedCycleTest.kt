@@ -123,7 +123,7 @@ class ThinkingTruncatedCycleTest {
 
 	/**
 	 * A cut reply is a thinking model whose budget went into thinking: empty content, no tool call
-	 * (Koog 1.1.1 fails on that reply, so without the cut ending the adapter would retry it and
+	 * (Koog 1.5.0 fails on that reply, so without the cut ending the adapter would retry it and
 	 * then fall back). The finished twin is an ordinary silent answer: plain text, no tool call.
 	 */
 	private fun chatReply(doneReason: String): String =

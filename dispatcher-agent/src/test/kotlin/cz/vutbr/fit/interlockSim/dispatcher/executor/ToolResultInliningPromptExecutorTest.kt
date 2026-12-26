@@ -43,7 +43,7 @@ import kotlin.time.Instant
  *
  * ## What this class exists to fix
  *
- * Koog 1.1.1 does forward tool results to Ollama — `Prompt.toOllamaChatMessages` emits each
+ * Koog 1.5.0 does forward tool results to Ollama — `Prompt.toOllamaChatMessages` emits each
  * [MessagePart.Tool.Result] as its own `OllamaChatMessageDTO(role = "tool", …)`, and
  * `KoogRealOllamaToolCallingTest.a rejected tool argument is corrected on a later call` proves
  * empirically that a real model reads and acts on them. (PR #891's round-2 comment claimed the
@@ -102,7 +102,7 @@ class ToolResultInliningPromptExecutorTest {
 	}
 
 	/**
-	 * A delegate shaped like Koog 1.1.1's `MultiLLMPromptExecutor`: the [ResolvedModel] overloads are the real calls,
+	 * A delegate shaped like Koog 1.5.0's `MultiLLMPromptExecutor`: the [ResolvedModel] overloads are the real calls,
 	 * and the [LLModel] overloads only forward to them. Koog's agent calls the [ResolvedModel] overloads, which are
 	 * interface defaults: `PromptExecutorAPI by delegate` would forward them straight here and skip the rewrite, so the
 	 * wrapper overrides all four explicitly, and each one captures the prompt it receives. [models] and [close] record

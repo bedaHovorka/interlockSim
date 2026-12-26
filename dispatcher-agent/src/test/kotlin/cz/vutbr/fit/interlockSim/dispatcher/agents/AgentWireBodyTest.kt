@@ -58,7 +58,7 @@ import okhttp3.mockwebserver.Dispatcher as MockDispatcher
  * `vyhybna.xml` and one fixed observation; the model is a scripted [MockWebServer], so no Ollama is needed.
  *
  * Each profile pins two bodies: the first request of a cycle, and the request that carries the model's
- * `approve_train` call and its result. The V2 model thinks, so its scripted reply carries `thinking`. Koog 1.1.1 sends
+ * `approve_train` call and its result. The V2 model thinks, so its scripted reply carries `thinking`. Koog 1.5.0 sends
  * a line feed back in its place (the known gap #1831), and the golden body pins that: a Koog version that sends the
  * text back changes the tested agent, which is a decision of its own. The golden files were recorded on Koog 1.1.1,
  * Kotlin 2.3.20 and JDK 21, with one line feed added at the end of the file.
@@ -242,7 +242,7 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 
 	/**
 	 * Two calls in one reply, the second refused, with a boolean and a Czech argument; the next reply has a call beside
-	 * text, which Koog 1.1.1 drops after a tool result (the known gap #1830), so the cycle ends with two requests.
+	 * text, which Koog 1.5.0 drops after a tool result (the known gap #1830), so the cycle ends with two requests.
 	 */
 	@Test
 	fun `an accepted and a refused call of one reply reach the V2 model as the golden body`() {
