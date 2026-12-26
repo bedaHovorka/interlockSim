@@ -164,7 +164,12 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 						emissionPoster = RoutingHandOff(),
 						promptVariant = profile.promptVariant,
 						v2InputsProvider = { inputs },
-						promptTokenFactor = profile.promptTokenFactor
+						promptTokenFactor = profile.promptTokenFactor,
+						// The profile's value reaches the pin even when a future change renders the YOUR ROUTES
+						// block: the fixed observation holds no live route, so the bytes stay as recorded. The
+						// other defaults are safe here on purpose: the prompt states the topology capacity, and
+						// the refused emergency call is refused at pre-check before the emergency poster matters.
+						routeWarningLeadSimSeconds = profile.warningLeadTimeSimSeconds
 					)
 				runBlocking { factory.createAgent(context).decideAsync(observation) }
 			} finally {
@@ -187,7 +192,9 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 		if (actual != goldens) {
 			val folder = File("build/wire-actual").apply { mkdirs() }
 			actual.forEachIndexed { index, body ->
-				folder.resolve(names.getOrElse(index) { "extra_${index}_${names.first()}" }).writeText(body)
+				folder
+					.resolve(names.getOrElse(index) { "extra_${index}_${names.firstOrNull() ?: "bodies"}" })
+					.writeText(body)
 			}
 		}
 		assertAll {
@@ -225,6 +232,12 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 
 		val prefix = "agent_wire_${surface.name.lowercase()}"
 		assertGoldens(listOf("${prefix}_first_golden.json", "${prefix}_after_tool_result_golden.json"), bodies)
+	}
+
+	/** Pin of the surface list itself: a new surface must get its own wire-check case or a deliberate edit here. */
+	@Test
+	fun `every tool surface of the pin is covered`() {
+		assertThat(ToolSurface.entries.map { it.name }, name = "tool surfaces").isEqualTo(listOf("V1", "V2"))
 	}
 
 	/**

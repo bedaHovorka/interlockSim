@@ -1,6 +1,6 @@
 # CLAUDE.md — :dispatcher-agent
 
-**Last Updated:** 2026-12-17
+**Last Updated:** 2026-12-26
 
 Guidance for Claude Code when working in `:dispatcher-agent`. Repo-wide rules
 (English-only output, heavy-test policy, Koin rules, code quality) live in the
@@ -76,6 +76,15 @@ and spells every key and the schema number as strings. `RunRecordJsonReadBackTes
 `:desktop-ui` fails until the writer matches the JVM file again.
 Schema 56 (Issue #1823) added `javaRuntimeVersion`, the `java.runtime.version` of the JVM that ran the run: `null` for a
 native run and in the snapshot the sweep writes for a stopped child. It is run identity, not a parameter.
+
+## Wire check (agent request bodies)
+
+`AgentWireBodyTest` pins the raw `/api/chat` request bodies of the production agent as golden files
+(`agent_wire_*_golden.json` under the `:dispatcher-agent` test resources; their `-text` attribute in `.gitattributes`
+keeps them byte-stable). The goldens were recorded on Koog 1.1.1, Kotlin 2.3.20 and JDK 21. A version upgrade must
+keep them byte-equal: a difference means the model gets another input — stop, name the cause and ask the owner.
+Re-record a golden only for a deliberate change of the prompt, the tools or the profile, in that change's own PR;
+on a mismatch the test writes its actual bodies below `build/wire-actual/`.
 
 ## The settled-observation gate (Issue #1833, V2 only)
 
