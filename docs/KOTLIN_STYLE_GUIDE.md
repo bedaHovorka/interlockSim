@@ -1423,7 +1423,7 @@ is `new = min(current, round_up(max(3 × p95, 10 s)))`, rounded up to the grid 1
 from the JUnit XML `<testcase time>` of at least 4 complete gate runs (`build detekt ktlintCheck test
 integrationTest`). A method-level `@Timeout` uses its per-invocation times (each repetition or
 parameter set counts); a class-level `@Timeout` takes the highest per-method p95 among the methods it
-governs (a method's samples are its slowest invocation per run). Per the JUnit 5 javadoc, a
+governs (a method's samples are its slowest invocation per run). Per the JUnit javadoc, a
 class-level `@Timeout` applies to every testable method (`@Test`, `@TestFactory`, `@TestTemplate`)
 but not to lifecycle methods (`@BeforeEach`, `@AfterEach`, `@BeforeAll`, `@AfterAll`). The
 testcase time still includes the `@BeforeEach`/`@AfterEach` time, and the class-level samples also
@@ -1448,7 +1448,7 @@ times run higher than a development machine, so a re-baseline that only uses loc
 underestimates CI. New tests should follow the same rule: start at 10 s unless a measured run
 needs more.
 
-## Parameterized Tests (JUnit 5)
+## Parameterized Tests (JUnit)
 
 **Status:** Adopted February 2026. Parameterized tests reduce duplication and improve coverage by running the same assertion logic across multiple inputs.
 
@@ -1626,7 +1626,7 @@ Dependencies are managed via Gradle with fallback strategy:
   - Published to GitHub Packages: `https://maven.pkg.github.com/bedaHovorka/kdisco`
   - Fallback order: `mavenLocal()` (local cache) → GitHub Packages → build fails
   - Requires GitHub authentication for package download unless installed locally (see below)
-- **JUnit 5** - Testing framework (JUnit Jupiter API and Engine; version comes from `junitJupiterVersion` in `gradle.properties`)
+- **JUnit 6** - Testing framework (JUnit Jupiter API and Engine; version comes from `junitJupiterVersion` in `gradle.properties`)
 - **AssertK** - Fluent Kotlin assertion library (version comes from `assertkVersion` in `gradle.properties`)
 - **MockK** - Kotlin-native mocking framework (supports sealed classes, coroutines; version comes from `mockkVersion` in `gradle.properties`)
 - **kotlin-logging-jvm** - Kotlin logging wrapper (lambda-based lazy evaluation; version comes from `kotlinLoggingVersion` in `gradle.properties`)

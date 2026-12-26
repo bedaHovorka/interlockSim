@@ -382,7 +382,8 @@ class DefaultNetworkActuatorPortTest {
 			@Suppress("UNCHECKED_CAST")
 			val samples =
 				reservationResultSamples().map {
-					(it.get()[1] as () -> Pair<PathReservationService.ReservationResult, RouteRequestResult>)().first
+					val sample = checkNotNull(it.get()[1])
+					(sample as () -> Pair<PathReservationService.ReservationResult, RouteRequestResult>)().first
 				}
 			assertThat(samples)
 				.coversEverySealedSubclassOf(PathReservationService.ReservationResult::class)
