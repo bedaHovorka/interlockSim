@@ -427,6 +427,13 @@ jobs:
           ELAPSED_MS=$(( (END_TIME - START_TIME) / 1000000 ))
           ELAPSED_SEC=$(awk "BEGIN {printf \"%.2f\", $ELAPSED_MS / 1000}")
 
+          # stdout carries only simulation results: no startup line of the logging library
+          if echo "$OUTPUT" | grep -q '^kotlin-logging:'; then
+            echo "✗ Native smoke test: the logging library wrote to the output"
+            echo "$OUTPUT"
+            exit 1
+          fi
+
           # Verify output contains simulation summary with at least 1 train
           if echo "$OUTPUT" | grep -qP -- '--- Simulation complete: [1-9]\d* trains'; then
             echo "✓ Native smoke test passed (${ELAPSED_SEC}s)"

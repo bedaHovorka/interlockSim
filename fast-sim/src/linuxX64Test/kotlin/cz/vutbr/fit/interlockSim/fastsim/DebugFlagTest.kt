@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.fastsim
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
+import assertk.assertions.isFalse
 import assertk.assertions.isSameInstanceAs
 import io.github.oshai.kotlinlogging.Appender
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
@@ -35,14 +36,14 @@ class DebugFlagTest {
 
 	@BeforeTest
 	fun saveLoggingConfig() {
-		savedLevel = KotlinLoggingConfiguration.logLevel
-		savedAppender = KotlinLoggingConfiguration.appender
+		savedLevel = KotlinLoggingConfiguration.direct.logLevel
+		savedAppender = KotlinLoggingConfiguration.direct.appender
 	}
 
 	@AfterTest
 	fun restoreLoggingConfig() {
-		KotlinLoggingConfiguration.logLevel = savedLevel
-		KotlinLoggingConfiguration.appender = savedAppender
+		KotlinLoggingConfiguration.direct.logLevel = savedLevel
+		KotlinLoggingConfiguration.direct.appender = savedAppender
 	}
 
 	// ---- CMD_DEBUG constant ----
@@ -57,39 +58,46 @@ class DebugFlagTest {
 	@Test
 	fun `configureLogging with debug false sets log level to OFF`() {
 		configureLogging(false)
-		assertThat(KotlinLoggingConfiguration.logLevel).isEqualTo(Level.OFF)
+		assertThat(KotlinLoggingConfiguration.direct.logLevel).isEqualTo(Level.OFF)
+	}
+
+	@Test
+	fun `configureLogging turns off the kotlin-logging startup line`() {
+		KotlinLoggingConfiguration.logStartupMessage = true
+		configureLogging(false)
+		assertThat(KotlinLoggingConfiguration.logStartupMessage).isFalse()
 	}
 
 	@Test
 	fun `configureLogging with debug false restores default appender`() {
 		configureLogging(false)
-		assertThat(KotlinLoggingConfiguration.appender).isSameInstanceAs(DEFAULT_APPENDER)
+		assertThat(KotlinLoggingConfiguration.direct.appender).isSameInstanceAs(DEFAULT_APPENDER)
 	}
 
 	@Test
 	fun `configureLogging with debug true sets log level to DEBUG`() {
 		configureLogging(true)
-		assertThat(KotlinLoggingConfiguration.logLevel).isEqualTo(Level.DEBUG)
+		assertThat(KotlinLoggingConfiguration.direct.logLevel).isEqualTo(Level.DEBUG)
 	}
 
 	@Test
 	fun `configureLogging with debug true installs StderrAppender`() {
 		configureLogging(true)
-		assertThat(KotlinLoggingConfiguration.appender).isSameInstanceAs(StderrAppender)
+		assertThat(KotlinLoggingConfiguration.direct.appender).isSameInstanceAs(StderrAppender)
 	}
 
 	@Test
 	fun `configureLogging with debug true then false restores OFF level`() {
 		configureLogging(true)
 		configureLogging(false)
-		assertThat(KotlinLoggingConfiguration.logLevel).isEqualTo(Level.OFF)
+		assertThat(KotlinLoggingConfiguration.direct.logLevel).isEqualTo(Level.OFF)
 	}
 
 	@Test
 	fun `configureLogging with debug true then false restores default appender`() {
 		configureLogging(true)
 		configureLogging(false)
-		assertThat(KotlinLoggingConfiguration.appender).isSameInstanceAs(DEFAULT_APPENDER)
+		assertThat(KotlinLoggingConfiguration.direct.appender).isSameInstanceAs(DEFAULT_APPENDER)
 	}
 
 	// ---- filterPositionalArgs ----
