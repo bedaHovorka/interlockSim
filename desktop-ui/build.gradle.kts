@@ -761,3 +761,15 @@ configurations {
 tasks.named("jmhCompileGeneratedClasses") {
     dependsOn("compileTestKotlin")
 }
+
+// The benchmark jar (jmhJar) is a shadow jar like the app jar: its runtime set overlaps the fat
+// jar's libraries, so its META-INF/services files duplicate too. Same handling as shadowJar above
+// (Shadow 9 drops duplicates before the transformers see them, so service entries would be lost
+// with only a warning). Do not run the benchmark jar with "java -jar": JMH nests the dependency
+// jars inside it, so the classloader cannot reach them — run benchmarks via ":desktop-ui:jmh".
+tasks.jmhJar {
+    filesMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+    mergeServiceFiles()
+}
