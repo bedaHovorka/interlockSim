@@ -600,7 +600,8 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the first request that follows a model reply is kept once per item and named in the transport line`() {
-		val result = harness(runFile(), { ScriptedAcceptance.GoodModel() }).runAll().single()
+		val shared = goodRun()
+		val result = shared.results.single()
 
 		val inlined = result.transport.single { it.cell.contains("INLINED_TOOL_CALLS") }
 		assertThat(inlined.laterRequestFiles.map { it.substringAfterLast('/') }).isEqualTo(
@@ -609,7 +610,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		inlined.laterRequestFiles.forEach { file ->
 			val assistant =
 				Json
-					.parseToJsonElement(out.resolve(PROFILE).resolve(file).readText())
+					.parseToJsonElement(shared.profileFile(file).readText())
 					.jsonObject
 					.getValue("messages")
 					.jsonArray
@@ -618,9 +619,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 			// An L2 cycle leads with the harness's injected call: its kept request also carries the model's own reply.
 			assertThat(assistant.size, name = "assistant messages of $file").isEqualTo(if ("L2" in file) 2 else 1)
 		}
-		assertThat(
-			out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_MD).readText()
-		).contains("later-request-L1.json")
+		assertThat(shared.profileFile(ModelAcceptanceHarness.RESULT_MD).readText()).contains("later-request-L1.json")
 		// A JSON-plan cycle is one request: no request of it follows a reply.
 		assertThat(result.transport.single { it.cell.contains("JSON_PLAN") }.laterRequestFiles).isEmpty()
 	}
