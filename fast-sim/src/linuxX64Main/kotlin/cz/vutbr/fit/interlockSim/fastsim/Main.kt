@@ -109,21 +109,25 @@ internal object StderrAppender : FormattingAppender() {
  * Restored when debug mode is disabled so that repeated calls to [configureLogging]
  * do not permanently leak [StderrAppender] into the global configuration.
  */
-internal val DEFAULT_APPENDER = KotlinLoggingConfiguration.appender
+internal val DEFAULT_APPENDER = KotlinLoggingConfiguration.direct.appender
 
 /**
  * Configures the kotlin-logging global log level.
  *
  * - [debug] = `true`: enables [Level.DEBUG] output routed to stderr via [StderrAppender].
  * - [debug] = `false`: suppresses all log output ([Level.OFF]) and restores the [DEFAULT_APPENDER].
+ *
+ * It also turns off the line that kotlin-logging 8 prints to stdout when the first logger is created: stdout
+ * carries only simulation results. So [main] must call it before it creates any logger.
  */
 internal fun configureLogging(debug: Boolean) {
+	KotlinLoggingConfiguration.logStartupMessage = false
 	if (debug) {
-		KotlinLoggingConfiguration.appender = StderrAppender
-		KotlinLoggingConfiguration.logLevel = Level.DEBUG
+		KotlinLoggingConfiguration.direct.appender = StderrAppender
+		KotlinLoggingConfiguration.direct.logLevel = Level.DEBUG
 	} else {
-		KotlinLoggingConfiguration.appender = DEFAULT_APPENDER
-		KotlinLoggingConfiguration.logLevel = Level.OFF
+		KotlinLoggingConfiguration.direct.appender = DEFAULT_APPENDER
+		KotlinLoggingConfiguration.direct.logLevel = Level.OFF
 	}
 }
 

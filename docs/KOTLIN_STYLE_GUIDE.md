@@ -1084,7 +1084,7 @@ abstract class SimpleTrack(
 	}
 
 	fun enter(occupant: TrackOccupant) {
-		if (logger.isInfoEnabled) {
+		if (logger.isInfoEnabled()) {
 			logger.info("Block {} ENTRY: occupant={}, state={}->OCCUPIED",
 				this, occupant, state)
 		}
@@ -1095,7 +1095,7 @@ abstract class SimpleTrack(
 
 	fun isFreeFrom(seg: PathSeparator): Boolean {
 		val isFree = state == State.FREE
-		if (logger.isDebugEnabled) {
+		if (logger.isDebugEnabled()) {
 			logger.debug("Track {} isFreeFrom: from={}, state={}, result={}",
 				this, seg, state, isFree)
 		}

@@ -39,14 +39,14 @@ import kotlin.test.Test
 class ErrorStopReportNativeTest {
 	@Test
 	fun `logErrorStop writes the stack trace to stderr with logging off`() {
-		val savedLevel = KotlinLoggingConfiguration.logLevel
-		KotlinLoggingConfiguration.logLevel = Level.OFF
+		val savedLevel = KotlinLoggingConfiguration.direct.logLevel
+		KotlinLoggingConfiguration.direct.logLevel = Level.OFF
 		val path = "${tempDirectory()}/error-stop-stderr-${getpid()}.txt"
 		try {
 			val captured = captureStderr(path) { logErrorStop(IllegalStateException("native errorStop probe")) }
 			assertThat(captured).contains("IllegalStateException: native errorStop probe")
 		} finally {
-			KotlinLoggingConfiguration.logLevel = savedLevel
+			KotlinLoggingConfiguration.direct.logLevel = savedLevel
 			deleteFile(path)
 		}
 	}

@@ -76,22 +76,22 @@ class ShuntingLoopDeterminismTest {
 		val PER_RUN_TIMEOUT = 120.seconds
 	}
 
-	private var previousLogLevel: Level = KotlinLoggingConfiguration.logLevel
+	private var previousLogLevel: Level = KotlinLoggingConfiguration.direct.logLevel
 
 	@BeforeTest
 	fun setUp() {
 		// Silence per-event INFO logging (kotlin-logging native defaults to INFO -> stdout).
 		// Repeated 1024s runs otherwise flood Gradle's test-output reader with enough
 		// stdout to exhaust its heap (observed as OutOfMemoryError in CI).
-		previousLogLevel = KotlinLoggingConfiguration.logLevel
-		KotlinLoggingConfiguration.logLevel = Level.WARN
+		previousLogLevel = KotlinLoggingConfiguration.direct.logLevel
+		KotlinLoggingConfiguration.direct.logLevel = Level.WARN
 		startKoin { modules(coreModule) }
 	}
 
 	@AfterTest
 	fun tearDown() {
 		stopKoin()
-		KotlinLoggingConfiguration.logLevel = previousLogLevel
+		KotlinLoggingConfiguration.direct.logLevel = previousLogLevel
 	}
 
 	@Test
