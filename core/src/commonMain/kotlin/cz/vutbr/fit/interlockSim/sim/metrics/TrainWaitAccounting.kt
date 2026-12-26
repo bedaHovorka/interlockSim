@@ -145,8 +145,9 @@ internal class TrainWaitAccounting(
 				onNetwork -= event.trainId
 			}
 
-			// Issue #1590: a planned stop is no wait for the dispatcher.
-			is TrainJourneyEvent.StoodOnStationTrack -> {}
+			is TrainJourneyEvent.StoodOnStationTrack -> {
+				// Issue #1590: a planned stop is no wait for the dispatcher.
+			}
 		}
 	}
 

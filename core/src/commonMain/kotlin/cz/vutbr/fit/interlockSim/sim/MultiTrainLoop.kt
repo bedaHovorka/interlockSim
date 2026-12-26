@@ -981,7 +981,9 @@ open class MultiTrainLoop(
 		result: PathReservationService.ReservationResult
 	) {
 		when (result) {
-			is PathReservationService.ReservationResult.Success -> {}
+			is PathReservationService.ReservationResult.Success -> {
+				// A success is no failure to log.
+			}
 
 			is PathReservationService.ReservationResult.NoPathExists -> {
 				logger.warn { "MultiTrainLoop: no path ${inIo.name} -> ${outIo.name} for ${train.name}" }

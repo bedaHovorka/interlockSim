@@ -54,8 +54,9 @@ internal class ParentOutcomeTally {
 		report.seen++
 		val denial = denialOf(commit.result)
 		when {
-			// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
-			report.gateOpen == false -> {}
+			report.gateOpen == false -> {
+				// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
+			}
 
 			denial == null -> {
 				report.carried++

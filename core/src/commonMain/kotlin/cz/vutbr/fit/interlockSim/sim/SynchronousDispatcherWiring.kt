@@ -391,7 +391,9 @@ fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 			logger.debug { "$SYNC_LOG_PREFIX: $command stopped ${result.signal}: ${result.releaseDenial.detail}" }
 		}
 
-		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> {}
+		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> {
+			// Carried commands need no log line.
+		}
 	}
 }
 

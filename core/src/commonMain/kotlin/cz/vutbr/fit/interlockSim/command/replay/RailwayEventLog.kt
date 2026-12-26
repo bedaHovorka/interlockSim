@@ -233,8 +233,9 @@ class RailwayEventLog(
 				add(event.time, RailwayEventKind.EXIT, train(event.trainId), event.actualExitInOut, "")
 			}
 
-			// Issue #1590: the planned stop is a state of the train, not a railway event of the canonical log.
-			is TrainJourneyEvent.StoodOnStationTrack -> {}
+			is TrainJourneyEvent.StoodOnStationTrack -> {
+				// Issue #1590: the planned stop is a state of the train, not a railway event of the canonical log.
+			}
 		}
 	}
 

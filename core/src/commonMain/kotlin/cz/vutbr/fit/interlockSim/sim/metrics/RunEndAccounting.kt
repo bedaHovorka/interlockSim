@@ -174,11 +174,13 @@ internal class RunEndAccounting(
 				}
 			}
 
-			// Carried to the run end by RunEnded.endTimeReached, which the context derives from it.
-			is RunAccountingEvent.EndTimeReached -> {}
+			is RunAccountingEvent.EndTimeReached -> {
+				// Carried to the run end by RunEnded.endTimeReached, which the context derives from it.
+			}
 
-			// Performance facts (Issue #1306): counted by RunPerformanceAccounting, not run-end figures.
-			is RunAccountingEvent.ReservePathCalled, is RunAccountingEvent.RouteSearchBudgetExceeded -> {}
+			is RunAccountingEvent.ReservePathCalled, is RunAccountingEvent.RouteSearchBudgetExceeded -> {
+				// Performance facts (Issue #1306): counted by RunPerformanceAccounting, not run-end figures.
+			}
 		}
 	}
 
