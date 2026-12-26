@@ -323,6 +323,19 @@ if (isLinuxHost) {
     }
 }
 
+// The combined HTML report of allTests reads the captured output of every test task. The race
+// described above damages that output for linuxX64Test, and the Gradle 9 reader fails on it ("Index
+// 101 out of bounds for length 2"). So the report covers the JVM tests only. allTests still runs
+// linuxX64Test, and a failed native test fails that task itself: kotlin.tests.individualTaskReports
+// in gradle.properties sees to that. Without it only allTests would fail, and allTests counts as up
+// to date when just the native results change (they are no longer its input), so a native failure
+// would pass unnoticed.
+if (isLinuxHost) {
+    tasks.named<org.jetbrains.kotlin.gradle.testing.internal.KotlinTestReport>("allTests") {
+        testResults.setFrom(tasks.named<AbstractTestTask>("jvmTest").flatMap { it.binaryResultsDirectory })
+    }
+}
+
 // ===========================================
 // Integration Test Task
 // ===========================================
