@@ -7,11 +7,14 @@ name: SonarQube Analysis
 # scan is skipped for it rather than falling back to the default branch's analysis.
 
 on:
-  # The trigger couples by workflow NAME: renaming "Gradle Build with Kotlin 2.0 and
-  # Java 21" in gradle-java21.yml silently breaks this trigger. The name's "2.0" is
-  # stale, but renaming it is a deliberate change, not a drive-by.
+  # The trigger couples by workflow NAME, and GitHub reads this file from the default
+  # branch only. So both names are listed while #1823 renames the build workflow: the
+  # java25 branches run under the new name before the rename reaches develop. A name missing
+  # from this list silently stops the analysis. Remove the old name once no open branch uses it.
   workflow_run:
-    workflows: [ "Gradle Build with Kotlin 2.0 and Java 21" ]
+    workflows:
+      - "Gradle Build with Kotlin 2.0 and Java 21"
+      - "Gradle Build with Kotlin 2.5 and Java 25"
     types: [ completed ]
   workflow_dispatch:  # Allow manual trigger
 
@@ -29,7 +32,6 @@ concurrency:
   cancel-in-progress: ${{ github.event.workflow_run.head_branch != 'develop' }}
 
 env:
-  JAVA_VERSION: '21'
   MAVEN_OPTS: '-Xmx512m'
   GRADLE_OPTS: '-Xmx512m -XX:MaxMetaspaceSize=512m'
 
@@ -68,11 +70,23 @@ jobs:
         # Fetch full history for better analysis (blame information, issue assignment)
         fetch-depth: 0
 
-    - name: Set up JDK ${{ env.JAVA_VERSION }}
+    # This file always comes from the default branch, but the analysed commit can need another
+    # JDK (#1823: java25 branches while develop is on 21), so the version comes from the commit.
+    - name: Read the Java version of the analysed commit
+      id: java
+      run: |
+        VERSION=$(sed -n 's/^javaVersion=\([0-9][0-9]*\)$/\1/p' gradle.properties)
+        if [ -z "$VERSION" ]; then
+          echo "::error::no numeric javaVersion=NN line in gradle.properties (needed to pick the analysis JDK)"
+          exit 1
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+    - name: Set up JDK ${{ steps.java.outputs.version }}
       uses: actions/setup-java@v4
       with:
         distribution: 'temurin'
-        java-version: ${{ env.JAVA_VERSION }}
+        java-version: ${{ steps.java.outputs.version }}
 
     - name: Cache SonarQube packages
       uses: actions/cache@v4
