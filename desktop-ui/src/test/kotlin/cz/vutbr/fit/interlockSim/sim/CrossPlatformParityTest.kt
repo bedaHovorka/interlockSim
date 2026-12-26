@@ -370,6 +370,9 @@ class CrossPlatformParityTest {
 		// Issue #1625: the JVM measured its in-run FATAL count, the native run did not (null, never 0).
 		assertThat(jvmSnapshots.single().capturedFatalSimExceptionCount, name = "JVM FATAL count").isEqualTo(0L)
 		assertThat(native.capturedFatalSimExceptionCount, name = "native FATAL count").isNull()
+		// Issue #1823: the JVM run names its Java runtime, the native run has none.
+		assertThat(jvmSnapshots.single().javaRuntimeVersion.orEmpty(), name = "JVM runtime version").isNotEmpty()
+		assertThat(native.javaRuntimeVersion, name = "native runtime version").isNull()
 	}
 
 	/**
@@ -397,6 +400,8 @@ class CrossPlatformParityTest {
 			railwayOutcome = snapshot.railwayOutcome.copy(wallSeconds = null, realTimeRatio = null),
 			// Issue #1625: only the JVM counts its FATALs in the run; the native run writes them as not measured.
 			capturedFatalSimExceptionCount = null,
-			capturedFatalSimExceptionFirstMessage = null
+			capturedFatalSimExceptionFirstMessage = null,
+			// Issue #1823: a native run has no Java runtime.
+			javaRuntimeVersion = null
 		)
 }

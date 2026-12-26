@@ -139,6 +139,7 @@ class RunFatalRecordTest : KoinTestBase() {
 		assertThat(snapshot.commandSource?.kind, name = "command source").isEqualTo(CommandSourceKind.NONE)
 		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count").isEqualTo(0L)
 		assertThat(snapshot.schemaVersion, name = "schema").isEqualTo(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
+		assertThat(snapshot.javaRuntimeVersion, name = "JVM version").isEqualTo(System.getProperty("java.runtime.version"))
 		assertThat(CleanRunRule.violations(snapshot), name = "violations")
 			.contains(CleanRunRule.Violation.NO_COMMAND_SOURCE)
 	}
@@ -239,6 +240,7 @@ class RunFatalRecordTest : KoinTestBase() {
 		assertThat(snapshot.runId, name = "run id").isEqualTo(RUN_ID)
 		assertThat(snapshot.example, name = "example").isEqualTo(SIM_RUN_NAME)
 		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count, measured").isNotNull()
+		assertThat(snapshot.javaRuntimeVersion, name = "JVM version").isEqualTo(System.getProperty("java.runtime.version"))
 	}
 
 	@Test
