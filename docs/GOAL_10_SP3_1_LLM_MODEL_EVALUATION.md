@@ -7,6 +7,11 @@ subproject of [#532](https://github.com/bedaHovorka/interlockSim/issues/532) (Go
 **Status:** ✅ Final — SP3.1 deliverable (comparison in `.md` only, no implementation;
 measured benchmarks are produced later by [§7](#7-benchmark-protocol-to-execute-in-sp35--sp2b9))
 **Last Updated:** 2026-07-06
+
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** `AutoConflictResolutionService` (#1453) and
+> `DispatcherPreferenceStore` (#1454), named in section 6 as mandatory reuse, are removed. The 8 GB VRAM limit ended
+> for Goal 9B (owner ruling R11). The shipped model profiles are in `dispatcher-model-profiles.properties`.
+
 **Authoring scope:** finalized against the **rewritten #532 issue body + superseding
 companion-plan comment of 2026-07-06**, which are the canonical description of Goal 10.
 Per that body, this evaluation is **DISPATCHER-only**: LLM train agents were ruled out

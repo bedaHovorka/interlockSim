@@ -95,8 +95,8 @@ object ExampleNames {
 	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED = "prahaHlavniNadraziLevel16LateBunched"
 
 	/**
-	 * The LLM arm of [PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED] (Issue #1642; its campaign is Order 10); JVM only.
-	 * R51: no live model drives it before the #1593 sign-off; not in the GUI map, no `aiSweep` cell, no `ollama-test`.
+	 * The LLM arm of [PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED] (Issue #1642; its campaign is Goal 9C, #1753);
+	 * JVM only. R51: no live model drives it before the sign-off (#1836); not in the GUI map, no `ollama-test`.
 	 */
 	const val PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI = "prahaHlavniNadraziLevel16LateBunchedAI"
 }

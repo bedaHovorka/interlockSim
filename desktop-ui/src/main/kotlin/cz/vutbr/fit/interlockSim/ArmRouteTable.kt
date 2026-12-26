@@ -25,7 +25,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
  *   is built, so no route cache is warmed in a control arm.
  *
  * `EmptyRouteTableTripwireTest` pins this function as the only place of `:desktop-ui` that names the empty table.
- * When #1443 part (b) gives the operator a V2 producer, that leaf passes the built table to the GUI arms and moves
+ * If Goal 9C (#1443) gives the operator a V2 producer, that leaf passes the built table to the GUI arms and moves
  * the pin.
  */
 internal fun armRouteTableOf(

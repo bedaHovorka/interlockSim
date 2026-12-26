@@ -187,8 +187,7 @@ interface SimulationController {
 
 	/**
 	 * Whether the run is exempt from the engine-liveness watchdog's wall clock at this moment (Issue #1485, ruling
-	 * R6): paused time does not count. The default is [isPaused]; the GUI also counts an open SEMI_AUTO approval
-	 * modal, which blocks the simulation thread.
+	 * R6): paused time does not count. The default is [isPaused].
 	 *
 	 * Read from the watchdog's thread, so an implementation must be safe to call there.
 	 *

@@ -38,8 +38,8 @@ import javax.swing.SwingUtilities
  * 2. Selects a candidate in the list (the tooltip shows the affected trains).
  * 3. Clicks **Dismiss** to discard the conflict.
  *
- * The suggestions are advisory. **Apply** is disabled, with [APPLY_DISABLED_TOOLTIP], until
- * Goal 9B SP9 gives it its real meaning: until Issue #1454 it only fed the operator's choice to
+ * The suggestions are advisory. **Apply** is disabled, with [APPLY_DISABLED_TOOLTIP]; its real meaning is Goal 9C
+ * (Issue #1443; the tooltip text is Issue #1842). Until Issue #1454 it only fed the operator's choice to
  * the in-run preference learning of Goal 9 SC3 + SC4, which changed nothing in the simulation.
  *
  * ## Layout
@@ -53,7 +53,7 @@ import javax.swing.SwingUtilities
  * │  2. SPEED_ADJUST — Reduce Train-A speed 50%  │
  * │  3. REROUTE  — Reroute Train-A via 3-segment │
  * ├──────────────────────────────────────────────┤
- * │  [Apply] (disabled until Goal 9B SP9)        │
+ * │  [Apply] (disabled, see Issue #1443)         │
  * └──────────────────────────────────────────────┘
  * ```
  *
@@ -72,7 +72,7 @@ class ConflictResolutionPanel : JPanel() {
 	private val resolutionList = JList(listModel)
 	private val conflictLabel = JLabel(" ")
 
-	/** The **Apply** button: disabled, with [APPLY_DISABLED_TOOLTIP], until Goal 9B SP9. */
+	/** The **Apply** button: disabled, with [APPLY_DISABLED_TOOLTIP], until Goal 9C (Issue #1443). */
 	internal val applyButton = JButton("Apply")
 
 	/**

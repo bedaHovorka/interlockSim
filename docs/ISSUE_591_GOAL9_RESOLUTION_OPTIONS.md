@@ -6,6 +6,12 @@
 **Parent analysis:** [`ISSUE_591_SCALE_LIVELOCK_ANALYSIS.md`](ISSUE_591_SCALE_LIVELOCK_ANALYSIS.md) (root cause and missing model behaviour)
 **Scope:** Research only — no implementation. Catalogues **options**, their mechanisms, trade-offs, gaps, and recommended combinations.
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** Section 3 and Options B-G describe Goal 9 as it
+> shipped. Goal 9B removed `AutoConflictResolutionService` (#1453), `StrategyPreferenceStore` and
+> `DispatcherPreferenceStore` (#1454) and `TemporalConflictDetector` (#1455), so Options E, F and G cannot be built
+> as written. `ConflictResolver`, `ConflictResolutionRanker` and `ConflictResolutionPanel` still exist; their
+> suggestions are advisory and "Apply" is disabled. Making them real is Goal 9C (#1443).
+
 > **⚠️ Owner decision (2026-07-11, PR #631 review):** Goal 9 as shipped is judged
 > **not realistic**; a more realistic **Goal 9B** update will be prepared in the
 > future, **after Goal 1B** (whose paramount example is the Praha hlavní nádraží

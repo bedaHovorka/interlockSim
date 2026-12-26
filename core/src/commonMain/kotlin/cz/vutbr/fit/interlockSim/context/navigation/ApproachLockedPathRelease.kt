@@ -194,7 +194,7 @@ fun interface ApproachLockedPathRelease {
 	 *
 	 * The signals of the routes the train keeps are never touched. When the chain is the whole holding, every
 	 * other signal still recorded as cleared for the train goes to STOP too (after the chain's), as in
-	 * [releasePathDetailed]. No production caller yet (#1480, #1484).
+	 * [releasePathDetailed]. Its production caller is `DefaultNetworkActuatorPort.releaseRouteById`.
 	 *
 	 * A default member here rather than an abstract one on [PathReservationService], whose interface is at its
 	 * detekt function budget (the reason this interface exists). The default throws:

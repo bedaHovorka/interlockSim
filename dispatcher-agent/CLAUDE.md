@@ -125,6 +125,19 @@ earlier of the owner's kernel deadline `RouteReading.expiresAtSimTime` and the o
 ordered soonest first, flagged `EXPIRES SOON` inside the profile's `warningLeadTimeSimSeconds` and `ORPHAN`
 when the owner is neither active nor queued. The V1 cycle message has no such block and stays byte-equal.
 
+## Known limits at the close of Goal 9B
+
+The open work is Goal 9C (#1841); the state is in [GOAL_9C_DEMANDS.md](../docs/GOAL_9C_DEMANDS.md).
+
+- No model passed the acceptance test on the V2 tools. Order 12 failed item L3; Order 14 has no verdict.
+- Koog 1.1.1 drops a tool call that comes beside text after a tool result (#1830), and drops earlier reasoning
+  (#1831).
+- The default `qwen2.5:7b-instruct` runs on the V1 tools. Its first round on V2 failed.
+- The prompt token factor of ThinkingCap ships as 1.0. Measured values go up to 1.194.
+- `expectedModelfileSha256` is not set in a shipped profile, so `profileMatch` proves no identity.
+- `DispatcherMode.MANUAL` is monitor-only, and the Goal 9A conflict-resolution classes still exist.
+- Known limit (#1808, Goal 4): in the low-traffic Praha examples (`prahaHlavniNadrazi`, `prahaHlavniNadraziAI`) a train without a planned station track can be sent to a station track that does not reach its own exit, when every track toward that exit is busy. The rule-based arm and the V2 tools then let it leave by another exit (`wrongExits`, `WRONG_OUT`). The V1 tools (the shipped `qwen2.5` default) refuse that exit and the run ends at the 180 s stop; seen on traffic seeds 5, 7 and 8, not on 0 to 4. The timetabled Praha examples are not affected. It is a wrong exit or a recorded failed run, never an unsafe route.
+
 ## Configuration
 
 `src/main/resources/cz/vutbr/fit/interlockSim/dispatcher/dispatcher-defaults.properties`
@@ -163,7 +176,7 @@ effective values, `modelProfile` the rest, with `profileMatch` against the
 measured `/api/show` read and `profileOverrides`), and the GUI dispatcher dock
 shows the tag and profile id (R52). `ModelProfileHolder` stays the measured read.
 Shipped: `qwen25-7b-instruct` (the default, today's values) and
-`thinkingcap-qwen-dispatcher` (the V2 prompt variant, Issue #1639; provisional until the Order 10 acceptance test;
+`thinkingcap-qwen-dispatcher` (the V2 prompt variant, Issue #1639; provisional, because no model passed the V2 acceptance test;
 ruling F2 of #1587). Its `inferenceTimeoutSeconds` (330 s) bounds a whole cycle
 of 2-3 requests: the per-request rule `num_predict / decode rate < timeout`
 (8192 / 26.7 = 307 s) is necessary, not sufficient. Its pacing of 0.417 sim s
@@ -224,9 +237,9 @@ on the tool-calling path, and `format` must never be combined with `tools`
 Details and evidence:
 [../docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md](../docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md).
 
-**Timing regime:** the standing F1 paused-clock ruling (#849) — the simulation
-clock freezes only during the LLM emission window, with binding constraints on
-any implementation — is recorded in
+**Timing regime:** the simulation never waits for the LLM. The routed pipeline commits at one point (the
+low-level queue), and `DispatcherPacing` sets the pace of an LLM run (#1618). The F1 paused-clock ruling (#849)
+is history since #1620:
 [../docs/GOAL_10_SP2C26_F1_PAUSED_CLOCK_RULING.md](../docs/GOAL_10_SP2C26_F1_PAUSED_CLOCK_RULING.md).
 
 ## Manual-only dispatcher sweep (`aiSweep`) — never in CI

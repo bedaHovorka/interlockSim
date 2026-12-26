@@ -68,7 +68,7 @@ enum class PromptVariant {
 	 * procedure. It names no `request_route` and no `from` argument; the NEXT SECTION of an active train is
 	 * offered as a `set_route` target. Its surface is [ToolSurface.V2], the ADR's eight tools (Issue #1639). The one
 	 * V2 variant (agent-architect ruling, 2026-12-13): `-Dinterlocksim.dispatcher.promptVariant=V2` selects it, and
-	 * the provisional ThinkingCap profile ships it; the default profile stays V1 through Order 9 (R35).
+	 * the provisional ThinkingCap profile ships it; the default profile stays V1 (V2 for `qwen2.5` is Goal 9C).
 	 */
 	V2;
 

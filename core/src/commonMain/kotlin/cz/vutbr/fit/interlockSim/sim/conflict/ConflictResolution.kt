@@ -16,7 +16,7 @@ import cz.vutbr.fit.interlockSim.objects.paths.Route
  *
  * Each subclass represents a distinct mitigation strategy.  Resolutions are generated
  * by [ConflictResolver.generateResolutions] and are purely advisory — this layer does
- * **not** apply them; they stay advisory until Goal 9B SP9 (b) (Issue #1443).
+ * **not** apply them; they stay advisory, and carrying them out is Goal 9C (Issue #1443).
  *
  * All subclasses carry:
  * - [strategy]        — which mitigation type was chosen

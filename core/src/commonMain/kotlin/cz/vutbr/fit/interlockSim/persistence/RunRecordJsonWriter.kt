@@ -187,7 +187,7 @@ object RunRecordJsonWriter {
 	const val REPLAYABLE_OLDER_SCHEMA_VERSION: Int = 52
 
 	/**
-	 * The timetable keys of the traffic identity (Issue #1641, schema 37, provisional), null for a run without a
+	 * The timetable keys of the traffic identity (Issue #1641, schema 37), null for a run without a
 	 * timetable; `trafficSeed` is the fourth key of the identity. The JVM `DispatcherRunSnapshot` spells them alike.
 	 */
 	val TIMETABLE_KEYS: List<String> = listOf("timetableRevision", "timetableLevel", "disturbanceRange")
@@ -526,7 +526,7 @@ object RunRecordJsonWriter {
 	}
 
 	/**
-	 * The traffic identity of a run (Issue #1641, schema 37, provisional): `trafficSeed` and [TIMETABLE_KEYS], each
+	 * The traffic identity of a run (Issue #1641, schema 37): `trafficSeed` and [TIMETABLE_KEYS], each
 	 * `null` when the run did not record it.
 	 */
 	private fun JsonObjectBuilder.putTraffic(traffic: TrafficIdentity?) {
@@ -790,12 +790,12 @@ object RunRecordJsonWriter {
 			// Schema 40 (Issue #1627): the refused-entry waits, as RunRecord.toRailwayOutcome maps them.
 			put("refusedEntryWaits", record.refusedEntryWaits.toLong())
 			put("longestRefusedEntryWaitSeconds", record.longestRefusedEntryWaitSeconds)
-			// Schema 53 (Issue #1616, provisional): the R40 count, as RunRecord.toRailwayOutcome maps it.
+			// Schema 53 (Issue #1616): the R40 count, as RunRecord.toRailwayOutcome maps it.
 			put(CONFLICT_OVERLAPS_KEY, conflictOverlapsJson(record.conflictOverlaps))
 		}
 
 	/**
-	 * Issue #1640 (schema version 38, provisional), as RunRecordOutcomes maps it: the capacity per through route of
+	 * Issue #1640 (schema version 38), as RunRecordOutcomes maps it: the capacity per through route of
 	 * each timetable pair the trains used, keyed `entry>exit` in key order; `null` when none was recorded (a native
 	 * run builds no value).
 	 */
@@ -822,7 +822,7 @@ object RunRecordJsonWriter {
 	}
 
 	/**
-	 * Issue #1645 (schema version 36, provisional), as RunRecordOutcomes maps it: the entry attempts per train, keyed
+	 * Issue #1645 (schema version 36), as RunRecordOutcomes maps it: the entry attempts per train, keyed
 	 * `T<n>` in ordinal order, and the cap hits, ordered by train ordinal then cap; an empty list when there is none.
 	 */
 	private fun JsonObjectBuilder.putRetryCaps(record: RunRecord) {

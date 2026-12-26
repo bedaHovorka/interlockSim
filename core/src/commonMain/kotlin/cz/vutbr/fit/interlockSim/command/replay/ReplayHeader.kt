@@ -30,17 +30,17 @@ import cz.vutbr.fit.interlockSim.util.DEVELOPMENT_BUILD
  * refused the same way. Schema 25 (Issue #1590) added the planned stops to the run record; a schema-24 recording is
  * refused the same way. Schema 26 (Issue #1587) added the declared model profile's values; a schema-25 recording is
  * refused the same way.
- * Schema 36 (Issue #1645, provisional) added the entry attempts per train and the cap hits; a schema-26 recording
+ * Schema 36 (Issue #1645) added the entry attempts per train and the cap hits; a schema-26 recording
  * is refused the same way.
- * Schema 37 (Issue #1641, provisional) added the traffic identity (`trafficSeed`, `timetableRevision`,
+ * Schema 37 (Issue #1641) added the traffic identity (`trafficSeed`, `timetableRevision`,
  * `timetableLevel`, `disturbanceRange`); a schema-36 recording is refused the same way.
- * Schema 38 (Issue #1640, provisional) added the capacity per through route the trains used; a schema-37 recording
+ * Schema 38 (Issue #1640) added the capacity per through route the trains used; a schema-37 recording
  * is refused the same way.
  * Schema 39 (Issue #1589, renumbered from the provisional 27 by the chain-Y join) added the route renewal figures; a
  * schema-38 recording is refused the same way.
  * Schema 40 (Issue #1627, renumbered from the provisional 28 by the chain-Y join) added the refused-entry waits; a
  * schema-39 recording is refused the same way.
- * Schema 53 (Issue #1616, provisional) added the R40 count and nothing else, so a schema-52 recording is NOT refused:
+ * Schema 53 (Issue #1616) added the R40 count and nothing else, so a schema-52 recording is NOT refused:
  * the replay comparison takes its missing count as not recorded (`ReplayComparator`). Schema 54 (Issue #1714) added
  * only run-JSON counters the replay does not compare, so a schema-53 (or 52) recording is not refused either.
  * Schema 55 (Issue #1729) added only the operator row counts, so a schema-54 recording is accepted too.

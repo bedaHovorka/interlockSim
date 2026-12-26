@@ -942,7 +942,7 @@ hold ends (#1486 §2.5).
 | C8 | `KoogAgentPlanAdapter` rule fallback (`runFallback`, `fallbackDispatcher`). Triggers: timeout, exception, agent-creation failure, open breaker (`circuitBreaker.shouldAttempt` false), and the silent non-idle cycle (oracle). `TickOutcome.RULE_FALLBACK` and `LLM_ABANDONED` map to it. | `RULE_FALLBACK` | A rule policy originates a dispatching action (#1413: `c7Clean` false in 20/20 Červený Újezd runs). | Any LLM command in the cycle. #1413 removes the fallback by construction, and an architecture tripwire guards it. |
 | C9 | Admission safety net. `maybeForceAdmission` is deleted (`KoogAgentPlanAdapterTest` KDoc; SP2c.25 audit §3). No production code emits `ActionAuthor.SAFETY_NET`. `TerminalFallbackGuard` still treats it as an engage trigger. | `SAFETY_NET` | Kept as a detectable author. | `approve_train`. |
 | C10 | Route-target choice made by the interlocking's own order when no target is named: `ReservationTargetPolicy.pick` (through `chosenTargetName`), `reservePathToAnyNextSemaphore`, `reservePathToAnyTargets`. | `SAFETY_NET` (confirmed) | The dispatcher always chooses the start and the end of a route (R5). An order the kernel picks is a choice the dispatcher did not make. | `request_route` with an explicit `toEndpointName`. The translator passes a named target through unchanged. |
-| C11 | `InOutWorker` entry reservation **when an InOut has more than one entry target** (`ReservationTargetDiscovery.findNextSemaphoresVia` returns more than one; `EntryProbeSingleTargetTest` fails). | `SAFETY_NET` | #1456 Q1: the kernel's order then picks, as in C10. This holds until the translator names entry targets (SP7). | `approve_train` with a named entry target (SP7). |
+| C11 | `InOutWorker` entry reservation **when an InOut has more than one entry target** (`ReservationTargetDiscovery.findNextSemaphoresVia` returns more than one; `EntryProbeSingleTargetTest` fails). | `SAFETY_NET` | #1456 Q1: the kernel's order then picks, as in C10. This holds until the translator names entry targets (not built; Goal 9C, #1747). | `approve_train` with a named entry target (not built). |
 | C12 | SEMI_AUTO operator approval. | `OPERATOR` | Legal, but the run is not autonomous (`ActionAuthor.OPERATOR` KDoc). | — (mode choice) |
 | C13 | A restricting command the R9 emergency path issues by itself: a hold (`EmergencyHold`, #1486 §2.6). No producer today. | `EMERGENCY_SYSTEM` | The system, not the dispatcher, acted. | The LLM's own restricting command (author `LLM`). |
 | C14 | Watchdog stop (§1b.5). | `WATCHDOG` | It ends the run; the run is never clean. | Any command carried out within the trigger-2 bound. |
@@ -1182,8 +1182,8 @@ questions. Each such case is marked.
   carried out all or nothing.
 - The **emergency channel** accepts only restricting commands and reads no snapshot. An emergency on an entered
   route still puts a signal to STOP.
-- Two denial codes are new: `AMBIGUOUS_TARGET` (an amendment to #1463) and the candidate
-  `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` (owner ruling 2026-11-28, pending #1463 / #1464).
+- Three denial codes are new: `AMBIGUOUS_TARGET` (an amendment to #1463), `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN`
+  (owner ruling 2026-11-28) and `HOLD_CONFLICTS_WITH_ROUTE`.
 
 ---
 
@@ -1256,9 +1256,9 @@ questions. Each such case is marked.
 
 **Result rules for every tool:**
 - A tool result is a pre-check against the cycle's snapshot.
-- A success is one line of at most about 25 tokens.
-- A refusal follows the #1463 Q5 line shape, at most about 35 tokens, with at most 3 alternatives. The token
-  limits are estimates.
+- A success is one line of at most 25 tokens.
+- A refusal follows the #1463 Q5 line shape, its body at most 35 tokens, with at most 3 alternatives. An outcome
+  line adds the echoed call (amendments of 2026-12-14 below). `ToolResultSizeTripwireTest` pins these limits.
 - A result never lists all valid names, as `RequestRouteTool` does today.
 - A refusal at commit time reaches the LLM in the next observation.
 
@@ -1271,7 +1271,7 @@ Class letters: N = NEVER, R = REPLAN, W = WAIT.
 | `reroute(train, target)` | **Changed**: adds `via` | `reroute(train, target, via?)` | The train holds a live route it has **not entered**, and the target differs from the held one. The cancel half is the §2.4 chain cancel. The result lists every id released. | `NO_ROUTE_HELD` R, `TRAIN_ON_RESERVED_BLOCK` R (entered), `ROUTE_ALREADY_HELD_TO_SAME_TARGET` R, every `set_route` denial. Commit: `RELEASE_REFUSED` W, on the whole chain. |
 | `cancel_route(route id)` | **Changed**: adds `emergency` | `cancel_route(route, emergency?)` | The id is live. Any owner phase is accepted (#1475 O1). For an active owner, the route is not entered. With `emergency`, an entered route is accepted for the STOP half only (§2.6). | `NO_ROUTE_HELD` R (unknown or freed id), `TRAIN_ON_RESERVED_BLOCK` R (entered; with `emergency`, the release half only). Commit: `RELEASE_REFUSED` W on the whole chain, `PRECONDITION_CHANGED` R. |
 | `renew_route(route id)` | **Kept** | `renew_route(route)` | The id is live, the owner is active or queued, and the command is not on the emergency channel. The description says: "keeps the route set against the simulator's expiry. Real routes do not expire." | `NO_ROUTE_HELD` R (checked first), `TRAIN_ALREADY_EXITED` N ("Train 'X' is no longer in the run"), `UNKNOWN_TRAIN` N: reserved and unreachable. Every route producer checks its owner at set time (set_route at O and N, the port at commit (#1459 O2), the kernel loops for their own trains). The snapshot cannot tell an exited owner from a phantom one, so any owner that is neither active nor queued gets `TRAIN_ALREADY_EXITED` (traffic-simulation-expert ruling on #1589, 2026-12-12). Accepted residue: an owner that exits between N and D gets the renewal once, which delays the safety net by at most one TTL; its next renewal is refused at N. At commit, an id that died between N and D: `PRECONDITION_CHANGED` (#1589). On the emergency channel: `DROPPED_INVALID` N. |
-| `hold_train(train, until = after_train X clears P \| sim time T)` | **Changed**: the give-way form only, with arguments renamed | `hold_train(train, for_train, clear_of)` | `train` is active and not held. `for_train` ≠ `train`, and is queued or active. `clear_of` names a signal, switch or InOut. A route-table chain from the position of `for_train` (the block of its tail, or its entry InOut when queued) to its exit passes `clear_of` (owner ruling 2026-11-28); a `for_train` whose tail has already passed `clear_of` (far side, §2.5) is refused. No set route of `train` conflicts (#1487 row) with a live route of `for_train`, or with a route-table route of `for_train` that passes `clear_of`. | `UNKNOWN_TRAIN` N, `TRAIN_NOT_ADMITTED` R, `UNKNOWN_ENDPOINT` N, `BLANK_ARGUMENT` N (`for_train` = `train`), **`CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` R** (*#1463 denial candidate*: no chain of `for_train` passes `clear_of`; raised at O and again at N, recorded as `PRE_CHECK` with `tick` = N, as `AMBIGUOUS_TARGET` is), **`CONFLICT` W** (`conflictAt` = the route; alternative = `cancel_route <id>`). Commit: `DROPPED_INVALID` N (no signal left ahead, or no chain of `for_train` from its live position passes `clear_of` at D). |
+| `hold_train(train, until = after_train X clears P \| sim time T)` | **Changed**: the give-way form only, with arguments renamed | `hold_train(train, for_train, clear_of)` | `train` is active and not held. `for_train` ≠ `train`, and is queued or active. `clear_of` names a signal, switch or InOut. A route-table chain from the position of `for_train` (the block of its tail, or its entry InOut when queued) to its exit passes `clear_of` (owner ruling 2026-11-28); a `for_train` whose tail has already passed `clear_of` (far side, §2.5) is refused. No set route of `train` conflicts (#1487 row) with a live route of `for_train`, or with a route-table route of `for_train` that passes `clear_of`. | `UNKNOWN_TRAIN` N, `TRAIN_NOT_ADMITTED` R, `UNKNOWN_ENDPOINT` N, `BLANK_ARGUMENT` N (`for_train` = `train`), **`CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` R** (*#1463 denial candidate*: no chain of `for_train` passes `clear_of`; raised at O and again at N, recorded as `PRE_CHECK` with `tick` = N, as `AMBIGUOUS_TARGET` is), **`HOLD_CONFLICTS_WITH_ROUTE` R** (`conflictAt` = the route; alternative = `cancel_route <id>`). Commit: `DROPPED_INVALID` N (no signal left ahead, or no chain of `for_train` from its live position passes `clear_of` at D). |
 | `release_hold(train)` | **Kept** | same | The train holds a hold, and the command is not on the emergency channel. | `NO_ROUTE_HELD` R (`detail`: "no hold to release"). On the emergency channel: `DROPPED_INVALID` N. |
 | `no_op(reason)` | **Changed**: `reason` optional, at most 8 words | `no_op(reason?)` | Always legal. It is counted as a silent cycle (`TickOutcome.LLM_NO_OP`). | — |
 
@@ -1284,7 +1284,7 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
 - **`emergency`** puts a cancel onto the R9 channel (§2.6).
 - **`for_train` / `clear_of`** (RCE 7). In railway English "points" means a switch, so `point` would be
   ambiguous for a signal or an InOut. The call now reads "hold Train 5 for Train 3, clear of S12".
-- **The `CONFLICT` refusal on `hold_train`** (RCE 1a). A held train whose route is already set can lock the
+- **The `HOLD_CONFLICTS_WITH_ROUTE` refusal on `hold_train`** (RCE 1a). A held train whose route is already set can lock the
   switches the other train needs. That gives a mutual block that only #1485 would catch. Real *křižování* holds
   the train at a STOP signal **before** its route is set. The LLM therefore cancels first.
 - **The time form of `hold_train` is dropped.** It would duplicate the timetable dwell, or ask a model that sees
@@ -1417,7 +1417,7 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
       the children commit in travel order; at the first refused child the later ones are `NotCarried`, the earlier
       granted routes are kept, and the one outcome line names the route refused and the signal where the train
       stands (`MultiRouteSetRouteChainTest`, `ChainParentOutcomeTest`).
-    - *Profiles:* the provisional ThinkingCap profile runs `V2`; the default profile stays V1 through Order 9.
+    - *Profiles:* the provisional ThinkingCap profile runs `V2`; the default profile stays V1.
     - *Run JSON (schema 46):* `maxLlmRenewalsInOneCycle` and `actionLimitCyclesWithRenewal`, the
       per-cycle figures the action cap is sized from at the acceptance test (ruling (b)).
   - **Built (#1637, SP11.6): prompt tokens and the prompt budget.** Each `/api/chat` reply's `prompt_eval_count`
@@ -1863,14 +1863,16 @@ field.
 ### Open points
 
 - **P1 → #1475:** the C5 "LLM first" cell, now in part 1b (§1b.2).
-- **P2 → #1463 / #1464:** the `AMBIGUOUS_TARGET` row and the `NO_ROUTE_HELD` reuse for `release_hold` with no hold (§2.3); the candidate row `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` (PRE_CHECK, REPLAN, PLAIN; owner ruling 2026-11-28, §2.3, §2.5). Also check the pre-check use of `CONFLICT` in the `hold_train` row against the #1463 table, where `CONFLICT` is a commit code.
+- **P2 → closed (#1463, #1464):** `AMBIGUOUS_TARGET` and `CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN` are codes of
+  `DenialCode`, and `release_hold` with no hold reuses `NO_ROUTE_HELD` (§2.3). The `hold_train` pre-check does not use
+  the commit code `CONFLICT`; it has its own code `HOLD_CONFLICTS_WITH_ROUTE` (REPLAN, PRE_CHECK).
 - **P3 → #1476:** the new author values; the surface-version key; the operator-rejected key; the R9
   latency-breach key; the `emergencyPostedTick` key.
 - **P4 → #1469:** the per-route block sets, the per-registry id counter and the per-route approach-locked
   release.
 - **P5 → closed by owner ruling R19:** the LLM keeps the give-way form of `hold_train` only; the time form does not
   return, and no V3 surface is planned for it (corrected in #1588 PR 2).
-- **P6 → future leaf (OPERATOR, MANUAL only):** *nouzové rušení závěru* as a low-level command, done only after a
+- **P6 → #1767 (Goal 9C; OPERATOR, MANUAL only):** *nouzové rušení závěru* as a low-level command, done only after a
   person has checked that the track is free, with one count per act on a *počítadlo nouzových obsluh* counter.
   It is never an LLM tool.
 - **P7 → #1478 / #1480:** `RequestTrainRoute` (V1 only) in the low-level vocabulary (§2.4, §2.7).
