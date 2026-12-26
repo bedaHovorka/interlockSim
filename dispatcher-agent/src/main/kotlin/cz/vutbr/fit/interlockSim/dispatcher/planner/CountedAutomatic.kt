@@ -30,7 +30,7 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
  *
  * C9, C10 and C11 share one key, `actionsByAuthor.SAFETY_NET`, so the run JSON cannot tell them apart;
  * none has a producer today. The leaf that adds a C10 producer (#1486 decision layer, #1456 Q2) or a C11
- * producer (SP7) also adds its own row key here, with a schema bump.
+ * producer (not built; Goal 9C, #1747) also adds its own row key here, with a schema bump.
  *
  * @property author The author the #1475 row names.
  * @property sinceSchema The run JSON schema that introduced the row: a file of that schema or later must

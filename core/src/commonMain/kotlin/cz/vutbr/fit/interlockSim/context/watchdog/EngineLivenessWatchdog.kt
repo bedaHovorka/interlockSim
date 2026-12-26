@@ -14,8 +14,7 @@ package cz.vutbr.fit.interlockSim.context.watchdog
  * reads no clock and starts no thread. [EngineLivenessGuard] feeds it the time of each check.
  *
  * At each [check] it
- * 1. does not count the wall time since the previous check while the run is exempt ([exempt]: paused, or an open
- *    SEMI_AUTO approval modal);
+ * 1. does not count the wall time since the previous check while the run is exempt ([exempt]: paused);
  * 2. adds the simulated time advanced since the previous check, Δsim, to the budget, at
  *    `floorSecondsPerSimSecond + margin × pace` wall seconds per simulated second, with the [pace] in force at that
  *    check;

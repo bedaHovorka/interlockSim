@@ -48,7 +48,7 @@ internal class SimulationRunWiring(
 	private val dispatcherControlPanel: DispatcherControlPanel,
 	private val dashboardPanel: MetricsDashboardPanel,
 	private val conflictResolutionPanel: ConflictResolutionPanel,
-	/** Owner for the modal dialogs; today [Frame] itself (SemiAutoApprovalDialog needs it). */
+	/** Owner for the modal "Why this route?" dialog; today [Frame] itself. */
 	private val dialogOwner: Frame?,
 	/** The operator display of the run's counted acts and its end (Issue #1622); `null` shows nothing. */
 	private val runEndDisplay: RunEndDisplay? = null
@@ -375,7 +375,7 @@ internal class SimulationRunWiring(
 	 * Registers the conflict-detected listener to drive [ConflictResolutionPanel] (Goal 9 SP5).
 	 * The listener is delivered on the simulation thread; UI updates are dispatched to the EDT.
 	 * The resolver comes from the context's Koin scope. The suggestions are advisory: nothing
-	 * records the operator's choice, and the panel's Apply stays disabled until Goal 9B SP9
+	 * records the operator's choice, and the panel's Apply stays disabled until Goal 9C (Issue #1443)
 	 * (the in-run preference learning of Goal 9 SC3 + SC4 was removed by Issue #1454).
 	 */
 	fun wireConflictResolution(context: SimulationContext) {

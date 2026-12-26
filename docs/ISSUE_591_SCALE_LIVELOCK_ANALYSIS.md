@@ -6,6 +6,10 @@
 **Branch:** `feat/issue-591-scale-validation` (PR #631)
 **Status of CI:** `Run unit tests` times out after 10 minutes on both runs
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** `TemporalConflictDetector` (#1455),
+> `AutoConflictResolutionService` (#1453) and the preference learning (#1454), named below as shipped Goal 9
+> features, are removed.
+
 > **Corrections recorded 2026-11-06** (from the Goal 1B SP4 ruling of 2026-10-11 on
 > [#591](https://github.com/bedaHovorka/interlockSim/issues/591#issuecomment-6107334402)
 > and the SP11 calibration evidence):

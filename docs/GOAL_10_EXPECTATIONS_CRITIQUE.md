@@ -12,6 +12,10 @@ description across its three sources, and a concrete proposal for how to change 
 under the explicit constraint stated by the project owner: **limited resources, small
 examples only for now, and the first example is the paramount of all future effort.**
 
+> **Note of 2026-12-25 (Goal 9B close-out, #1764): history.** `AutoConflictResolutionService` (#1453) and
+> `DispatcherPreferenceStore` (#1454), named below as machinery to reuse, are removed. The SEMI_AUTO mode does not
+> reuse `ConflictResolutionPanel`; it shows non-modal rows (`SemiAutoRowHolder`, #1619).
+
 > **⚠️ Owner decisions (2026-07-11, PR #631 review) — supersede the recommendations
 > below where they differ:**
 >

@@ -1048,7 +1048,7 @@ class ExampleRegistry {
 	 *   (e.g. to an LLM-backed planner, SP3.6) takes effect here too (Goal 10 seam)
 	 * - creates [DispatchDecisionApplier] (with ShuntingLoop counter callbacks, the scoped
 	 *   [DispatcherModeState] for applier-mode enforcement, and the scoped
-	 *   [SemiAutoApprovalGateway] as the SEMI_AUTO approver) and registers it as
+	 *   [SemiAutoRowHolder] for the SEMI_AUTO rows) and registers it as
 	 *   [ShuntingLoop.controlStepListener]
 	 * - creates [AgentLoopDriver] (with ShuntingLoop observation providers) and registers its
 	 *   run-loop on the context's [DispatcherRuntime] (Issue #1585), which the host starts before the run and stops
@@ -1072,7 +1072,7 @@ class ExampleRegistry {
 	 * (falls back to the Koin [DispatcherPlanner] factory, given [loop]'s capacity — Issue #1303).
 	 *
 	 * @since Issue #733 (SP0.11 — Goal 10); SimulationRunner pacing wired in SP4.2 (Issue #564);
-	 *   [DispatcherModeState] + [SemiAutoApprovalGateway] passed to applier in Issue #806 (SP2b.6 follow-up);
+	 *   [DispatcherModeState] passed to the applier in Issue #806; the SEMI_AUTO rows replaced its approver in #1619;
 	 *   [plannerOverride] added in Issue #566 (SP2b.9)
 	 */
 	internal fun wireDispatcherAgent(

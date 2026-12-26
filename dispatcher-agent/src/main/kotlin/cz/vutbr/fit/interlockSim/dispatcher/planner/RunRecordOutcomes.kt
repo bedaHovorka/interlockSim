@@ -54,8 +54,8 @@ data class RefusedEntryOutcome(
 )
 
 /**
- * A train that reached a count bound, as the run JSON persists it (`RunRecord.capHits`, schema version 36
- * provisional, Issue #1645): the train's run ordinal `T<n>` and the bound's name (`RetryCap`).
+ * A train that reached a count bound, as the run JSON persists it (`RunRecord.capHits`, schema version 36,
+ * Issue #1645): the train's run ordinal `T<n>` and the bound's name (`RetryCap`).
  *
  * @since Issue #1645 (Goal 9B SP13.7)
  */
@@ -67,7 +67,7 @@ data class CapHitOutcome(
 
 /**
  * The capacity of one through route the run's trains used, as the run JSON persists it
- * (`RunRecord.throughRouteCapacityUsed`, schema version 38 provisional, Issue #1640).
+ * (`RunRecord.throughRouteCapacityUsed`, schema version 38, Issue #1640).
  *
  * @since Issue #1640 (Goal 9B SP13.8)
  */

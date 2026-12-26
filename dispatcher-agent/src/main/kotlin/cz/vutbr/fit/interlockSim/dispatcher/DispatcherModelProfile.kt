@@ -77,7 +77,8 @@ enum class ToolMode {
  *   `null` = not set for this model yet.
  * @property minimumPacedSpeed The lowest rate the R10 pacing controller paces an LLM run at (Issue #1618), simulated
  *   seconds per wall second; provisional 0.1x ([DEFAULT_MINIMUM_PACED_SPEED]).
- * @property provisional `true` while the profile has not passed its acceptance test.
+ * @property provisional `true` marks a profile as not accepted yet. `false` does not say that the profile passed an
+ *   acceptance test: `qwen25-7b-instruct` is `false` and runs on the V1 tools, which the acceptance harness refuses.
  * @property promptTokenFactor The calibration factor of the prompt budget (Issue #1637): measured
  *   `prompt_eval_count` per `PromptTokenEstimate` token, one per profile, measured once.
  * @property promptTokenFactorSource Where [promptTokenFactor] comes from (the measurement, or the tokenizer family

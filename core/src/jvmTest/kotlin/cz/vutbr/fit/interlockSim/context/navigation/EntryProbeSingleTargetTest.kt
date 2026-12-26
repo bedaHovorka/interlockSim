@@ -35,7 +35,7 @@ import org.koin.core.component.get
  * `:fast-sim` guard (`NativeExampleRegistry`).
  *
  * If an InOut ever has more than one target, the kernel's order makes the choice and its entry
- * reservation counts as `SAFETY_NET` until the translator names the entry target (SP7). That is a
+ * reservation counts as `SAFETY_NET` until the translator names the entry target (Goal 9C, #1747). That is a
  * traffic-simulation-expert decision: do not widen this test to let it pass.
  */
 @DisplayName("Every InOut of every arm network has exactly one entry target (#1456 Q1, Issue #1459)")

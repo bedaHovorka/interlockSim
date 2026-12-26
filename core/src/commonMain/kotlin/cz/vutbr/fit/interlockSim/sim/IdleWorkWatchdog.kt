@@ -32,11 +32,9 @@ import kotlin.math.max
  * that ended at t=0 is not detected, which is harmless (a fire needs `simTime > bound > 0` and every carried
  * time is 0).
  *
- * SEMI_AUTO is intended to count as activity: its approval blocks the simulation thread with a modal dialog today
- * (ADR section 4), so simulated time and the idle clock stand still while the operator reads, and an approval
- * commits as an APPLIED outcome and resets the clock. MANUAL differs because the operator acts outside the drain,
- * where the sink cannot see it. After #1440 the flow is pause, approve, resume, and a pause also freezes
- * simulated time.
+ * SEMI_AUTO (Issue #1619): a row the operator approved commits as an APPLIED outcome and resets the clock. The
+ * simulation never waits for the operator, so simulated time and the idle clock run on while a row waits; a GUI
+ * pause freezes both. MANUAL differs because the operator acts outside the drain, where the sink cannot see it.
  *
  * @property boundSimSeconds The idle bound in simulated seconds ([boundFor]).
  * @since Issue #1485 (Goal 9B SP5.12)

@@ -667,32 +667,32 @@ data class DispatcherRunSnapshot(
 		 *   `profileOverrides`. All default to `null`, so every version 1-25 file still decodes; a replay refuses a
 		 *   version 25 recording (`ReplayHeader`, schema mismatch).
 		 *
-		 * - Version 36 (Issue #1645; provisional, the join of chains X and Y renumbers it), the retry caps:
+		 * - Version 36 (Issue #1645), the retry caps:
 		 *   [RailwayOutcome] gained [RailwayOutcome.entryAttemptsByTrain] (the entry attempts each train used, keyed
 		 *   by its run ordinal `T<n>`) and [RailwayOutcome.capHits] (the trains that reached a count bound, with the
 		 *   bound). Both default to `null`, so an older file decodes and reads them as not recorded; a replay refuses
 		 *   a version 26 recording (`ReplayHeader`, schema mismatch).
-		 * - Version 37 (Issue #1641; provisional, the join of chains X and Y renumbers it, chain Y after chain X), the
+		 * - Version 37 (Issue #1641), the
 		 *   traffic identity: [trafficSeed], [timetableRevision], [timetableLevel] and [disturbanceRange]. All four
 		 *   default to `null`, so an older file decodes and reads them as not recorded; a replay refuses a version 36
 		 *   recording (`ReplayHeader`, schema mismatch).
-		 * - Version 38 (Issue #1640; provisional, the join renumbers it, after #1641), the capacity per through route:
+		 * - Version 38 (Issue #1640), the capacity per through route:
 		 *   [RailwayOutcome] gained [RailwayOutcome.throughRouteCapacityUsed] (per timetable pair `entry>exit` the
 		 *   trains used, the usable and the passenger-stop capacity). It defaults to `null`, so an older file decodes
 		 *   and reads it as not recorded; a replay refuses a version 37 recording (`ReplayHeader`, schema mismatch).
-		 * - Version 39 (Issue #1589; provisional 27, the join of chains X and Y renumbers it, chain X after chain Y),
+		 * - Version 39 (Issue #1589),
 		 *   the route renewal: [RailwayOutcome] gained [RailwayOutcome.routeRenewals],
 		 *   [RailwayOutcome.maxRenewalsOfOneRoute] and [RailwayOutcome.longestRenewedRouteUnenteredSeconds]. They
 		 *   default to `null`, so an older file decodes and reads them as not recorded; a replay refuses a version 38
 		 *   recording (`ReplayHeader`, schema mismatch).
 		 *
-		 * - Version 40 (Issue #1627; provisional 28, the chain-Y join renumbers it), the refused-entry waits:
+		 * - Version 40 (Issue #1627), the refused-entry waits:
 		 *   [RailwayOutcome] gained [RailwayOutcome.refusedEntryWaits] and
 		 *   [RailwayOutcome.longestRefusedEntryWaitSeconds]. They default to `null`, so every version 1-39 file
 		 *   still decodes, with them absent; a replay refuses a version 39 recording
 		 *   (`ReplayHeader`, schema mismatch).
 		 *
-		 * - Version 41 (Issue #1413; provisional 29, the chain-Y join renumbers it), no rule fallback in the LLM
+		 * - Version 41 (Issue #1413), no rule fallback in the LLM
 		 *   runtime: [silentCyclesByCause] gained the keys
 		 *   `EXCEPTION` and `BREAKER_OPEN` (`SilentCycleCause`), and [timeoutNoOpByCause] the key `CIRCUIT_OPEN`
 		 *   (`TimeoutNoOpCause.CIRCUIT_OPEN`, an open-breaker skip). `RULE_FALLBACK` and `LLM_SILENT_NONACTIONABLE`
@@ -750,26 +750,26 @@ data class DispatcherRunSnapshot(
 		 *   otherwise (every rule-based and native run). Nullable fields with defaults, so every version 1-50 file still
 		 *   decodes; a replay refuses a version 50 recording (`ReplayHeader`, schema mismatch).
 		 *
-		 * - Version 52 (Issue #1619; provisional, the join renumbers), the SEMI_AUTO row: added [operatorRejected],
+		 * - Version 52 (Issue #1619), the SEMI_AUTO row: added [operatorRejected],
 		 *   the rows the operator rejected, written for every run (0 without a SEMI_AUTO reject); the `OPERATOR` part
 		 *   of [staleRefusalsByAuthor] gains its producer (a row refused `STALE_SNAPSHOT`). A nullable field with a
 		 *   default, so every version 1-51 file still decodes; a replay refuses a version 51 recording (`ReplayHeader`,
 		 *   schema mismatch).
 		 *
-		 * - Version 53 (Issue #1616; provisional, the join renumbers), the R40 count: [RailwayOutcome] gained
+		 * - Version 53 (Issue #1616), the R40 count: [RailwayOutcome] gained
 		 *   [RailwayOutcome.conflictOverlaps], written by every run that wired the count (every arm that writes a run
 		 *   JSON, the native `fast-sim` run included) and `null` otherwise. A nullable field with a default, so every
 		 *   version 1-52 file still decodes. A replay accepts a version 52 recording (from
 		 *   `RunRecordJsonWriter.REPLAYABLE_OLDER_SCHEMA_VERSION` on, `ReplayHeader`), because this bump only adds the
 		 *   figure, and the replay comparison takes a recording without the figure as not recorded.
 		 *
-		 * - Version 54 (Issue #1714; provisional, the join renumbers), failures after a partial emission: added
+		 * - Version 54 (Issue #1714), failures after a partial emission: added
 		 *   [cyclesFailedAfterEmissionByCause], filled for an LLM arm and `null` otherwise; [cyclesTimedOut] now counts
 		 *   the deadline misses after a partial emission too, and [llmSuccessRate] and [actionableTickRate] no longer
 		 *   count those cycles as successes. A nullable field with a default, so every version 1-53 file still decodes;
 		 *   a replay accepts a version 53 (and 52) recording, since none of these is a figure the replay compares.
 		 *
-		 * - Version 55 (Issue #1729, F6; provisional, the join renumbers), the operator row counts: added
+		 * - Version 55 (Issue #1729, F6), the operator row counts: added
 		 *   [operatorApproved], [operatorExpired], [operatorApprovedStale] and [operatorExpiredStale], written for every
 		 *   run (0 without a SEMI_AUTO row). Author `OPERATOR` covers a row the operator approved and one a drain took
 		 *   past K unapproved, so `actionsByAuthor` and `staleRefusalsByAuthor` cannot judge one step of the QA script;
@@ -782,19 +782,19 @@ data class DispatcherRunSnapshot(
 		const val CURRENT_SCHEMA_VERSION: Int = 55
 
 		/**
-		 * Schema version that introduced [operatorApproved] and its three companions (Issue #1729; provisional).
+		 * Schema version that introduced [operatorApproved] and its three companions (Issue #1729).
 		 * Pinned: the renumbering recipe of the #1485 ruling.
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS: Int = 55
 
 		/**
-		 * Schema version that introduced [cyclesFailedAfterEmissionByCause] (Issue #1714; provisional). Pinned: the
+		 * Schema version that introduced [cyclesFailedAfterEmissionByCause] (Issue #1714). Pinned: the
 		 * renumbering recipe of the #1485 ruling.
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_FAILED_AFTER_EMISSION: Int = 54
 
 		/**
-		 * Schema version that introduced [RailwayOutcome.conflictOverlaps], the R40 count (Issue #1616; provisional).
+		 * Schema version that introduced [RailwayOutcome.conflictOverlaps], the R40 count (Issue #1616).
 		 * Pinned: the renumbering recipe of the #1485 ruling.
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS: Int = 53
@@ -867,14 +867,14 @@ data class DispatcherRunSnapshot(
 
 		/**
 		 * Schema version that introduced the silent-cycle causes `EXCEPTION` and `BREAKER_OPEN` and the
-		 * `CIRCUIT_OPEN` timeout cause (Issue #1413; provisional 29, the chain-Y join renumbers it). Pinned, in the
+		 * `CIRCUIT_OPEN` timeout cause (Issue #1413). Pinned, in the
 		 * style of [SCHEMA_VERSION_INTRODUCING_EMERGENCY_CHANNEL], so a later bump does not move it.
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_SILENT_FAILURE_CAUSES: Int = 41
 
 		/**
-		 * Schema version that introduced the refused-entry waits of [RailwayOutcome] (Issue #1627; provisional 28, the
-		 * chain-Y join renumbers it). Pinned, in the style of [SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS].
+		 * Schema version that introduced the refused-entry waits of [RailwayOutcome] (Issue #1627). Pinned, in
+		 * the style of [SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS].
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_REFUSED_ENTRY_WAITS: Int = 40
 
@@ -897,8 +897,7 @@ data class DispatcherRunSnapshot(
 		const val SCHEMA_VERSION_INTRODUCING_RETRY_CAPS: Int = 36
 
 		/**
-		 * Schema version that introduced the renewal figures of [RailwayOutcome] (Issue #1589; provisional 27, the join
-		 * of chains X and Y renumbers it). Pinned, in the style of
+		 * Schema version that introduced the renewal figures of [RailwayOutcome] (Issue #1589). Pinned, in the style of
 		 * [SCHEMA_VERSION_INTRODUCING_THROUGH_ROUTE_CAPACITY].
 		 */
 		const val SCHEMA_VERSION_INTRODUCING_ROUTE_RENEWALS: Int = 39

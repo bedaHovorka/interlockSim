@@ -55,11 +55,9 @@ import javax.swing.JPanel
  *
  * **SEMI_AUTO approval:**
  * Selecting SEMI_AUTO records the operator's choice in [DispatcherModeState] via
- * [onModeChanged]. When a decision arrives in SEMI_AUTO mode, the sim thread calls the
- * [cz.vutbr.fit.interlockSim.sim.SemiAutoApprovalGateway] approver (wired by
- * [cz.vutbr.fit.interlockSim.gui.SimulationRunWiring.wireDispatcherControlPanel] on sim start) which
- * shows a [SemiAutoApprovalDialog] to the operator. The operator clicks Approve or Dismiss
- * before the simulation resumes (Issue #806, SP2b.6 follow-up).
+ * [onModeChanged]. In SEMI_AUTO mode each decision waits as a non-modal row in [semiAutoRows] (Issue #1619),
+ * bound by [cz.vutbr.fit.interlockSim.gui.SimulationRunWiring.wireDispatcherControlPanel] on sim start. The
+ * operator clicks Approve or Reject on the row; the simulation never waits.
  *
  * **Thread Safety:**
  * All Swing operations must be called from the Event Dispatch Thread (EDT).

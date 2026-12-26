@@ -141,7 +141,7 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [DispatcherObservationSource] | per [DefaultSimulationContext] | [DispatcherObservationProjector] |
  * | [DispatcherModeState] | per [DefaultSimulationContext] | new instance |
  * | [DispatchDecisionListenerHub] | per [DefaultSimulationContext] | new instance |
- * | [SemiAutoApprovalGateway] | per [DefaultSimulationContext] | new instance |
+ * | [SemiAutoRowHolder] | per [DefaultSimulationContext] | new instance |
  * | [DelegatingSimulationController] | per [DefaultSimulationContext] | new instance |
  * | [AgentDriverLoopHolder] | per [DefaultSimulationContext] | new, empty instance |
  * | [ModelProfileHolder] | per [DefaultSimulationContext] | new, empty instance |
