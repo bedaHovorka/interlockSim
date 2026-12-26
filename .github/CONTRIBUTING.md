@@ -159,24 +159,24 @@ Our CI/CD pipeline includes two main workflows:
 - `fast-sim` builds, tests and smoke-tests the native CLI binary, after `build`
 - `compare-outputs` compares the JVM and the native smoke test output, after both
 
-**Duration** in minutes, for an ETA. Measured on 21 green runs of `goal-9B` (13-24 December 2026), which has more
-tests than `develop`. It varies a lot with the runner.
+**Duration** in minutes, for an ETA. Measured on the last 5 green runs of `goal-9B` (24-26 December 2026), which has
+more tests than `develop`. It varies a lot with the runner.
 
 | Job | Part | Range | Typical |
 |---|---|---|---|
-| `build` | **whole job** | **15-30** | **22** |
-| | Compile | 2-3 | 2 |
+| `build` | **whole job** | **24-36** | **27** |
+| | Compile | 2-3 | 2.5 |
 | | ktlint | ~1 | 1 |
-| | Unit tests | 4-10 | 7 |
-| | Integration tests | 6-12 | 10 |
+| | Unit tests | 9-15 | 11 |
+| | Integration tests | 10-15 | 10 |
 | | Coverage, Koin check, JAR, uploads, smoke test | 1-2 | 1.5 |
-| `core-native` | **whole job**, in parallel with `build` | **8-15** | **13** |
-| `fast-sim` | **whole job**, after `build` | **7-12** | **10** |
-| | ktlint and detekt | 1-2 | 1 |
-| | Build the native binary | 2-3 | 2.5 |
-| | Native tests | 4-7 | 5.5 |
+| `core-native` | **whole job**, in parallel with `build` | **9-16** | **10.5** |
+| `fast-sim` | **whole job**, after `build` | **8-11** | **9** |
+| | ktlint and detekt | ~1 | 1 |
+| | Build the native binary | 2-3 | 2 |
+| | Native tests | 3.5-6.5 | 5 |
 | `compare-outputs` | **whole job**, after both | < 1 | < 1 |
-| **Whole workflow** | `build`, then `fast-sim`, then `compare-outputs` | **25-40** | **30** |
+| **Whole workflow** | `build`, then `fast-sim`, then `compare-outputs` | **32-45** | **38** |
 
 Time in the runner queue is not included.
 

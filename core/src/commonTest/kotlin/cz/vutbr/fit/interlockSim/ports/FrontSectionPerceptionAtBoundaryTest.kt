@@ -16,17 +16,14 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.testutil.ArrivalTally
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestContextBuilder
 import cz.vutbr.fit.interlockSim.testutil.multiTrainSpecs
 import cz.vutbr.fit.interlockSim.testutil.runSampled
 import cz.vutbr.fit.interlockSim.testutil.separatorLabel
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
-import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.test.Test
 
 /**
  * Regression test for the #788 design decision — **fix the published `(entry, position)`
@@ -45,8 +42,7 @@ import kotlin.math.abs
  *
  * @since Issue #788
  */
-@DisplayName("Dispatcher perception of frontSection at section boundaries (Issue #788)")
-class FrontSectionPerceptionAtBoundaryTest : KoinTestBase() {
+class FrontSectionPerceptionAtBoundaryTest : CommonKoinTestBase() {
 	private companion object {
 		const val MULTI_TRAIN_END_TIME: Long = 600L
 		const val TRAIN_LENGTH: Double = 40.0
@@ -65,9 +61,8 @@ class FrontSectionPerceptionAtBoundaryTest : KoinTestBase() {
 	private val boundarySamples = mutableSetOf<Int>()
 	private val perceptionViolations = mutableListOf<String>()
 
+	/** frontSectionName still reports the traversed block at the boundary */
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
-	@DisplayName("frontSectionName still reports the traversed block at the boundary")
 	fun `frontSectionName keeps reporting the traversed block while the front stands at the boundary`() {
 		// 4-block linear topology: A -> Sem1 -> Sem2 -> Sem3 -> B (4 x 100 m), same as
 		// TrainFrontBoundaryStateTest's arrival scenario.

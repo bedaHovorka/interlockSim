@@ -13,14 +13,14 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.testutil.CLOSED_OLLAMA_ENDPOINT
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.PACED_LLM_HORIZON
 import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
+import cz.vutbr.fit.interlockSim.testutil.runExampleAndReadJson
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.ArrivalDisturbance
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
@@ -56,9 +56,6 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 	private companion object {
 		/** The horizon of the peak runs (#1591). */
 		const val PEAK_HORIZON = "5400"
-
-		/** A short horizon for the LLM run: only its recorded end cause is asserted. */
-		const val SHORT_HORIZON = "60"
 	}
 
 	override fun getTestModule(): Module = module { includes(testModuleFull) }
@@ -76,18 +73,7 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		// R51 tripwire: no run of this class may reach a live model (Issue #1643 review round).
 		assertThat(get<OllamaExecutorConfig>().ollamaEndpoint, name = "closed ollama endpoint")
 			.isEqualTo(CLOSED_OLLAMA_ENDPOINT)
-		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
-		try {
-			get<Main>().runExampleContext(build(), endTime.toDouble(), example)
-		} finally {
-			if (previous == null) {
-				System.clearProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-			} else {
-				System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, previous)
-			}
-		}
-		return DefaultRunSnapshotStore(runsRoot).readAll(runsRoot).single()
+		return runExampleAndReadJson(runsRoot, example, endTime, build)
 	}
 
 	@Test
@@ -130,8 +116,8 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
 		val snapshot =
-			runAndRead(runsRoot, example, SHORT_HORIZON) {
-				factory(get(), arrayOf("example", example, SHORT_HORIZON)) as DefaultSimulationContext
+			runAndRead(runsRoot, example, PACED_LLM_HORIZON) {
+				factory(get(), arrayOf("example", example, PACED_LLM_HORIZON)) as DefaultSimulationContext
 			}
 		println("#1590 peak LLM run without Ollama: end cause ${snapshot.endCause}, ${snapshot.railwayOutcome}")
 
@@ -179,8 +165,8 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
 		val snapshot =
-			runAndRead(runsRoot, example, SHORT_HORIZON) {
-				factory(get(), arrayOf("example", example, SHORT_HORIZON)) as DefaultSimulationContext
+			runAndRead(runsRoot, example, PACED_LLM_HORIZON) {
+				factory(get(), arrayOf("example", example, PACED_LLM_HORIZON)) as DefaultSimulationContext
 			}
 		println("#1643 level-16 LLM run without Ollama: end cause ${snapshot.endCause}, ${snapshot.railwayOutcome}")
 
@@ -196,8 +182,8 @@ class PrahaPeakArmsRunTest : KoinTestBase() {
 		val example = ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI
 		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
 		val snapshot =
-			runAndRead(runsRoot, example, SHORT_HORIZON) {
-				factory(get(), arrayOf("example", example, SHORT_HORIZON)) as DefaultSimulationContext
+			runAndRead(runsRoot, example, PACED_LLM_HORIZON) {
+				factory(get(), arrayOf("example", example, PACED_LLM_HORIZON)) as DefaultSimulationContext
 			}
 		println(
 			"#1642 level-16 late-and-bunched LLM run without Ollama: end cause ${snapshot.endCause}, " +

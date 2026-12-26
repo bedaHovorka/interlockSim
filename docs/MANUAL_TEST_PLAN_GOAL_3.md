@@ -138,8 +138,8 @@ in safe (non-colliding) multi-train scenarios.
 
 ### 4.2 Measurement
 
-`PredictiveTtcFalsePositiveSuite` runs two safe scenario types **100 times each**
-(`@RepeatedTest(100)`):
+`PredictiveTtcFalsePositiveHeavyTest` runs two safe scenario types **50 times each**
+(`./gradlew :core:heavyTest`); `PredictiveTtcFalsePositiveSuite` runs each once in the CI gate:
 
 | Scenario | Description | Expected FP warnings |
 |---|---|---|

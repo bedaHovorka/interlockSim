@@ -20,18 +20,15 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.RouteTable
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
+import kotlin.test.Test
 
 /**
  * `ShuntingLoop.hasActionableWork`, the predicate of the watchdog's idle-work trigger (Issue #1485, ruling R3),
  * evaluated on the simulation thread at real control steps of `shuntingLoop` (`vyhybna.xml`). The loop runs
  * with a station capacity of one and no dispatcher; each test's control step plays the dispatcher itself.
  */
-@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class ShuntingLoopActionableWorkTest : KoinTestBase() {
+class ShuntingLoopActionableWorkTest : CommonKoinTestBase() {
 	private fun singleTrackLoop(context: DefaultSimulationContext): ShuntingLoop =
 		ShuntingLoop(context, endTime = END_TIME, maxConcurrentTrains = 1).also { context.setMainProcess(it) }
 
@@ -60,7 +57,7 @@ class ShuntingLoopActionableWorkTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `a train standing at a STOP signal with no route ahead is actionable work, a running or dwelling one is not`() {
+	fun `a train standing at a STOP signal with no route ahead is actionable work but a running or dwelling one is not`() {
 		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
 		val loop = singleTrackLoop(context)
 		val reservations = context.getRoutingServices().getPathReservationService()

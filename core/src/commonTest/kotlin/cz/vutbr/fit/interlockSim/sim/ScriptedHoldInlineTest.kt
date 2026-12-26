@@ -15,15 +15,12 @@ import cz.vutbr.fit.interlockSim.command.CommitResult
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HighLevelCommandSource
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
-import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.navigation.RouteTableBuilder
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
-import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
-import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.ScriptedCommand
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlanner
 import cz.vutbr.fit.interlockSim.testutil.ScriptedPlannerScripts
@@ -55,9 +52,7 @@ class ScriptedHoldInlineTest : CommonKoinTestBase() {
 
 	@Test
 	fun `a scripted hold_train is held at STOP and release_hold clears the signal for the set route`() {
-		val context: DefaultSimulationContext =
-			CommonTestFixtures.parseSimulationContext(NetworkResources.VYHYBNA_XML, get()).tracked()
-		context.getInOuts()
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
 		val loop = ShuntingLoop(context, ScriptedPlannerScripts.SHUNTING_LOOP_END_TIME)
 		val planner =
 			ScriptedPlanner.fixedList(

@@ -20,12 +20,12 @@ import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService.Reser
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.util.cellsOfType
-import org.junit.jupiter.api.Test
 import org.koin.core.component.get
+import kotlin.test.Test
 
 /**
  * The SP10 Praha seed 1 Train #8 case (Issue #1461 R1 (b); `SP10-praha-llm-dispatcher.md` (demand index) "What the
@@ -46,7 +46,7 @@ import org.koin.core.component.get
  * to `N-Lib-2` too and comes before `S7`, so the case "toward candidate available, pick `S7`" is
  * built with `S6` held by a blocker; with all platforms free the pick is `S6`.
  */
-class PrahaDestinationGuardTest : KoinTestBase() {
+class PrahaDestinationGuardTest : CommonKoinTestBase() {
 	private companion object {
 		const val TRAIN = "Train #8"
 		const val X = "S_60_4"
@@ -142,7 +142,7 @@ class PrahaDestinationGuardTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `S3 is refused toward a free platform to the own exit (case 1)`() {
+	fun `case 1 - S3 is refused toward a free platform to the own exit`() {
 		parse()
 		block("Blocker S6", "S_4_8", "S12")
 		val input = train8Input()
@@ -158,7 +158,7 @@ class PrahaDestinationGuardTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `with every platform toward the own exit busy S3 is admitted (case 2)`() {
+	fun `case 2 - with every platform toward the own exit busy S3 is admitted`() {
 		parse()
 		block("Blocker S7", "S_4_8", "S13")
 		block("Blocker S6", "S_60_8", "S6")

@@ -24,18 +24,15 @@ import cz.vutbr.fit.interlockSim.sim.RunEnded
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
+import kotlin.test.Test
 
 /**
  * The same-thread end of a run by the run watchdog (Issue #1485): `SimulationEnvironment.endRunByWatchdog`,
  * called on the simulation thread at a control step, stops the kernel there, the run end is delivered as an
  * early stop, and `run()` then throws the [WatchdogStopException] of its cause.
  */
-@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class WatchdogStopRunEndTest : KoinTestBase() {
+class WatchdogStopRunEndTest : CommonKoinTestBase() {
 	private fun loopStoppedAt(
 		context: DefaultSimulationContext,
 		stopAt: Double,
@@ -51,7 +48,7 @@ class WatchdogStopRunEndTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `a watchdog stop at a control step ends the run there and run() throws its exception after the run end`() {
+	fun `a watchdog stop at a control step ends the run there and run throws its exception after the run end`() {
 		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
 		val loop = loopStoppedAt(context, STOP_AT, WatchdogStopCause.DISPATCHER_IDLE)
 		val ended = mutableListOf<RunEnded>()

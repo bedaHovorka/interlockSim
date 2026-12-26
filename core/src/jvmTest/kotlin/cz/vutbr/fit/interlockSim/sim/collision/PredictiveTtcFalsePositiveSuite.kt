@@ -11,79 +11,46 @@ package cz.vutbr.fit.interlockSim.sim.collision
 
 import assertk.assertThat
 import assertk.assertions.isEmpty
-import assertk.assertions.isEqualTo
-import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.sim.MultiTrainLoop
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
+import cz.vutbr.fit.interlockSim.testutil.multiTrainSpecs
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The safe scenarios shared by [PredictiveTtcFalsePositiveSuite] (one run each) and
  * [PredictiveTtcFalsePositiveHeavyTest] (50 runs each).
  */
 internal object PredictiveTtcScenarios {
-	private fun newContext(): DefaultSimulationContext =
-		TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false)
-
 	/**
 	 * Train 1 travels A→B from t=0 and train 2 starts at t=200, after train 1 has long exited. The
 	 * TTC algorithm evaluates train pairs that share a reserved block; these trains never share one,
 	 * so a warning here is a false positive.
 	 */
 	fun safeSequentialTwoTrainRunEmitsZeroPredictiveCollisionWarnings() {
-		newContext().use { ctx ->
-			val predictiveWarningCount = AtomicInteger(0)
-			ctx.getCollisionServices().onCollisionWarning { warning ->
-				if (warning is CollisionWarning.PredictiveCollision) {
-					predictiveWarningCount.incrementAndGet()
-				}
-			}
-
-			val process =
-				MultiTrainLoop(
-					ctx,
-					endTime = 400L,
-					trainSpecs =
-						listOf(
-							MultiTrainLoop.TrainSpec("A", "B", inTime = 0.0, length = 20.0),
-							MultiTrainLoop.TrainSpec("A", "B", inTime = 200.0, length = 20.0)
-						),
-					maxConcurrentTrains = 10
-				)
-
-			val detectionService =
-				ctx.getCollisionServices().getCollisionDetectionService() as DefaultCollisionDetectionService
-			detectionService.registerTrainSnapshotProvider(process::getTrainSnapshot)
-			detectionService.autoPauseOnCritical = false
-
-			ctx.setMainProcess(process)
-			ctx.run()
-
-			assertThat(predictiveWarningCount.get()).isEqualTo(0)
-		}
+		assertThat(predictiveWarningsOf(endTime = 400L, multiTrainSpecs(2, interval = 200.0, length = 20.0))).isEmpty()
 	}
 
 	/** One train is never compared with itself: TTC needs a (leading, trailing) pair. The baseline case. */
 	fun safeSingleTrainRunEmitsZeroPredictiveCollisionWarnings() {
-		newContext().use { ctx ->
+		assertThat(predictiveWarningsOf(endTime = 200L, multiTrainSpecs(1, interval = 0.0, length = 20.0))).isEmpty()
+	}
+
+	/** Runs [trainSpecs] with the snapshot provider registered, so the TTC evaluation path is exercised. */
+	private fun predictiveWarningsOf(
+		endTime: Long,
+		trainSpecs: List<MultiTrainLoop.TrainSpec>
+	): List<CollisionWarning.PredictiveCollision> =
+		TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = false).use { ctx ->
 			val allWarnings = mutableListOf<CollisionWarning>()
 			ctx.getCollisionServices().onCollisionWarning { warning -> allWarnings.add(warning) }
 
-			val process =
-				MultiTrainLoop(
-					ctx,
-					endTime = 200L,
-					trainSpecs = listOf(MultiTrainLoop.TrainSpec("A", "B", inTime = 0.0, length = 20.0)),
-					maxConcurrentTrains = 10
-				)
-
+			val process = MultiTrainLoop(ctx, endTime = endTime, trainSpecs = trainSpecs, maxConcurrentTrains = 10)
 			val detectionService =
 				ctx.getCollisionServices().getCollisionDetectionService() as DefaultCollisionDetectionService
 			detectionService.registerTrainSnapshotProvider(process::getTrainSnapshot)
@@ -92,9 +59,8 @@ internal object PredictiveTtcScenarios {
 			ctx.setMainProcess(process)
 			ctx.run()
 
-			assertThat(allWarnings.filterIsInstance<CollisionWarning.PredictiveCollision>()).isEmpty()
+			allWarnings.filterIsInstance<CollisionWarning.PredictiveCollision>()
 		}
-	}
 }
 
 /**

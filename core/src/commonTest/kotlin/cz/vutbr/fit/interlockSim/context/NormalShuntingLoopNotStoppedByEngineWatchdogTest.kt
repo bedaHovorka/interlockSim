@@ -17,18 +17,15 @@ import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
+import kotlin.test.Test
 
 /**
  * A normal rule-based `shuntingLoop` run is not stopped by the engine-liveness trigger of the run watchdog
  * (Issue #1485, trigger 1): with the default run harness the guard is armed on the real clock, the run reaches its
  * end time and its outcome equals that of the same run with the trigger switched off.
  */
-@Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class NormalShuntingLoopNotStoppedByEngineWatchdogTest : KoinTestBase() {
+class NormalShuntingLoopNotStoppedByEngineWatchdogTest : CommonKoinTestBase() {
 	/** The railway outcome of a run, without its wall-clock figures. */
 	private data class Outcome(
 		val endTime: Double?,

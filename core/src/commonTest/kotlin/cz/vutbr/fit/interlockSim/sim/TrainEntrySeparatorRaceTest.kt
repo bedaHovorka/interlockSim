@@ -15,13 +15,10 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.sim.events.BlockEvent
 import cz.vutbr.fit.interlockSim.sim.events.BlockEventListener
-import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestContextBuilder
 import cz.vutbr.fit.interlockSim.util.DynamicWrapperUtils
-import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
+import kotlin.test.Test
 
 /**
  * Regression test for the animation `entrySeparator` race fixed in PR #633.
@@ -51,8 +48,7 @@ import java.util.concurrent.TimeUnit
  *
  * @since PR #633 — animation entrySeparator race regression test
  */
-@DisplayName("Train entrySeparator tracks the front's section (PR #633 race regression)")
-class TrainEntrySeparatorRaceTest : KoinTestBase() {
+class TrainEntrySeparatorRaceTest : CommonKoinTestBase() {
 	private companion object {
 		/** Long enough that the front gets ≥2 blocks ahead of the tail. */
 		const val TRAIN_LENGTH: Double = 150.0
@@ -76,9 +72,8 @@ class TrainEntrySeparatorRaceTest : KoinTestBase() {
 		return ends.any { DynamicWrapperUtils.unwrapToStatic(it) === entryStatic }
 	}
 
+	/** trainEntrySeparator is always an end of frontSection while the train is running */
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
-	@DisplayName("trainEntrySeparator is always an end of frontSection while the train is running")
 	fun `trainEntrySeparator always matches an end of the front section`() {
 		val violations = mutableListOf<String>()
 

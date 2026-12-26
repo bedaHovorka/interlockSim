@@ -41,6 +41,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -90,10 +91,11 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		commands: CommandRunner = ScriptedAcceptance.Commands(),
 		sweep: WiredRunner = ScriptedAcceptance.Sweep(),
 		waitBoundSeconds: Long = WAIT_BOUND_SECONDS,
-		provenance: Provenance = Provenance("commit-under-test", "jar-sha256-under-test")
+		provenance: Provenance = Provenance("commit-under-test", "jar-sha256-under-test"),
+		outRoot: File = out
 	) = ModelAcceptanceHarness(
 		run = run,
-		outRoot = out,
+		outRoot = outRoot,
 		endpoint = endpoint,
 		provenance = provenance,
 		wiredRunner = sweep,
@@ -102,6 +104,47 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		track = spy,
 		waitBoundSeconds = { waitBoundSeconds }
 	)
+
+	/** A finished whole run of the harness on the good model, and what its cases read of it. */
+	private class SharedRun(
+		val out: File,
+		val results: List<AcceptanceResult>,
+		val grids: List<SweepGrid>,
+		val trackedContexts: Int
+	) {
+		fun profileFile(path: String): File = out.resolve(PROFILE).resolve(path)
+	}
+
+	/**
+	 * The whole run [name], made by the first case that asks for it and read by the others: a whole run takes tens
+	 * of seconds, and these cases differ only in what they assert (Issue #1821). A run that throws or leaves a
+	 * context open is not kept, so every case that reads it fails, each with the cause.
+	 */
+	private fun sharedRun(
+		name: String,
+		run: AcceptanceRunFile,
+		commands: CommandRunner = ScriptedAcceptance.Commands()
+	): SharedRun =
+		sharedRuns.getOrPut(name) {
+			val folder = sharedOut.resolve(name)
+			val grids = mutableListOf<SweepGrid>()
+			val sweep =
+				WiredRunner { gridFile, out ->
+					grids += SweepGrid.load(gridFile.toPath())
+					ScriptedAcceptance.Sweep().run(gridFile, out)
+				}
+			val good = ScriptedAcceptance.GoodModel()
+			val results = harness(run, { good }, commands, sweep, outRoot = folder).runAll()
+			// Issue #1807: every context of every stage was closed by its creator before the next one opened. Checked
+			// here, not in a case: the teardown of the first case closes every scope, so a later check cannot fail.
+			spy.assertReleased()
+			SharedRun(folder, results, grids, trackedContextCount)
+		}
+
+	private fun goodRun(): SharedRun = sharedRun("good", runFile())
+
+	private fun threeStationsRun(): SharedRun =
+		sharedRun("three-stations", threeStationRun(), ScriptedAcceptance.Commands(withQwen = true))
 
 	/** The preflight of a run against an Ollama that answers the prewarm with [generateReply]. */
 	private fun preflightAgainst(generateReply: String): List<PreflightReport> {
@@ -127,13 +170,10 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `a good model passes every item in both tool modes and the result file holds every line`() {
-		val good = ScriptedAcceptance.GoodModel()
+		val shared = goodRun()
+		val result = shared.results.single()
 
-		val result = harness(runFile(), { good }).runAll().single()
-
-		// Issue #1807: every context of every stage was closed by its creator before the next one opened.
-		spy.assertReleased()
-		assertThat(trackedContextCount, name = "contexts the test base tracks").isEqualTo(0)
+		assertThat(shared.trackedContexts, name = "contexts the test base tracks").isEqualTo(0)
 		assertThat(verdicts(result)).isEqualTo(
 			listOf("1", "L1", "L2", "L3", "6", "7", "8").associateWith {
 				setOf(Verdict.PASS)
@@ -165,10 +205,17 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.thinkKeptWithFormat
 				.orEmpty()
 		).contains("kept")
-		val md = out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_MD).readText()
+		val md =
+			shared
+				.profileFile(ModelAcceptanceHarness.RESULT_MD)
+				.readText()
 		assertThat(md).contains("ollama ps")
 		assertThat(md).contains("nvidia-smi")
-		assertThat(out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_JSON).exists()).isTrue()
+		assertThat(
+			shared
+				.profileFile(ModelAcceptanceHarness.RESULT_JSON)
+				.exists()
+		).isTrue()
 	}
 
 	@Test
@@ -525,12 +572,18 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the first request of each cell and item is kept and named in the transport line`() {
-		val result = harness(runFile(), { ScriptedAcceptance.GoodModel() }).runAll().single()
+		val shared = goodRun()
+		val result = shared.results.single()
 
 		result.transport.forEach { line ->
 			assertThat(line.firstRequestFiles.size, name = "${line.cell} files ${line.firstRequestFiles}").isEqualTo(4)
 			line.firstRequestFiles.forEach {
-				assertThat(out.resolve(PROFILE).resolve(it).readText(), name = it).contains("\"messages\"")
+				assertThat(
+					shared
+						.profileFile(it)
+						.readText(),
+					name = it
+				).contains("\"messages\"")
 			}
 		}
 		val jsonPlan =
@@ -538,12 +591,17 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.single { it.cell.contains("JSON_PLAN") }
 				.firstRequestFiles
 				.first()
-		assertThat(out.resolve(PROFILE).resolve(jsonPlan).readText()).contains("\"format\"")
+		assertThat(
+			shared
+				.profileFile(jsonPlan)
+				.readText()
+		).contains("\"format\"")
 	}
 
 	@Test
 	fun `the first request that follows a model reply is kept once per item and named in the transport line`() {
-		val result = harness(runFile(), { ScriptedAcceptance.GoodModel() }).runAll().single()
+		val shared = goodRun()
+		val result = shared.results.single()
 
 		val inlined = result.transport.single { it.cell.contains("INLINED_TOOL_CALLS") }
 		assertThat(inlined.laterRequestFiles.map { it.substringAfterLast('/') }).isEqualTo(
@@ -552,7 +610,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		inlined.laterRequestFiles.forEach { file ->
 			val assistant =
 				Json
-					.parseToJsonElement(out.resolve(PROFILE).resolve(file).readText())
+					.parseToJsonElement(shared.profileFile(file).readText())
 					.jsonObject
 					.getValue("messages")
 					.jsonArray
@@ -561,9 +619,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 			// An L2 cycle leads with the harness's injected call: its kept request also carries the model's own reply.
 			assertThat(assistant.size, name = "assistant messages of $file").isEqualTo(if ("L2" in file) 2 else 1)
 		}
-		assertThat(
-			out.resolve(PROFILE).resolve(ModelAcceptanceHarness.RESULT_MD).readText()
-		).contains("later-request-L1.json")
+		assertThat(shared.profileFile(ModelAcceptanceHarness.RESULT_MD).readText()).contains("later-request-L1.json")
 		// A JSON-plan cycle is one request: no request of it follows a reply.
 		assertThat(result.transport.single { it.cell.contains("JSON_PLAN") }.laterRequestFiles).isEmpty()
 	}
@@ -676,10 +732,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `the three station cells run on scripted models and each passes every item on its own station`() {
-		val results =
-			harness(threeStationRun(), {
-				ScriptedAcceptance.GoodModel()
-			}, commands = ScriptedAcceptance.Commands(withQwen = true)).runAll()
+		val results = threeStationsRun().results
 
 		assertThat(results.map { it.profile.id }).isEqualTo(listOf(QWEN, PROFILE))
 		val qwen = results.first { it.profile.id == QWEN }
@@ -728,16 +781,7 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 
 	@Test
 	fun `each station cell runs its own wired grid with the station's example and the qwen2_5 variant override`() {
-		val grids = mutableListOf<SweepGrid>()
-		val sweep =
-			WiredRunner { gridFile, out ->
-				grids += SweepGrid.load(gridFile.toPath())
-				ScriptedAcceptance.Sweep().run(gridFile, out)
-			}
-
-		harness(threeStationRun(), {
-			ScriptedAcceptance.GoodModel()
-		}, ScriptedAcceptance.Commands(withQwen = true), sweep).runAll()
+		val grids = threeStationsRun().grids
 
 		assertThat(grids.map { it.axes.example.single() }.toSet()).isEqualTo(
 			setOf(
@@ -777,6 +821,18 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	private val wiredOnly = ItemPlan(CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.NONE, CellScope.ALL)
 
 	private companion object {
+		/** The folder of the shared runs: it lives as long as the class, unlike [out]. */
+		@TempDir
+		@JvmStatic
+		lateinit var sharedOut: File
+
+		val sharedRuns = mutableMapOf<String, SharedRun>()
+
+		/** A [ReleaseSpy] holds its last context: do not keep it for the life of the test JVM. */
+		@AfterAll
+		@JvmStatic
+		fun dropSharedRuns() = sharedRuns.clear()
+
 		const val PROFILE = "thinkingcap-qwen-dispatcher"
 		const val QWEN = "qwen25-7b-instruct"
 		const val RESERVE_NUM_CTX = 20_480L

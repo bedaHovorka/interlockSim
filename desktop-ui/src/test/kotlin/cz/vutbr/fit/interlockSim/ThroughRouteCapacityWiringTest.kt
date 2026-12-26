@@ -12,8 +12,6 @@ package cz.vutbr.fit.interlockSim
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
-import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ThroughRouteCapacityUseOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
@@ -22,6 +20,7 @@ import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.closedOllamaEndpointModule
 import cz.vutbr.fit.interlockSim.testutil.createExampleContextFromMap
+import cz.vutbr.fit.interlockSim.testutil.runExampleAndReadJson
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
 import org.junit.jupiter.api.DisplayName
@@ -122,19 +121,9 @@ class ThroughRouteCapacityWiringTest : KoinTestBase() {
 		runsRoot: Path,
 		example: String
 	): DispatcherRunSnapshot {
-		val previous = System.getProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-		System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
-		try {
-			val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
-			val context = factory(get(), arrayOf("example", example, HORIZON)) as DefaultSimulationContext
-			get<Main>().runExampleContext(context, HORIZON.toDouble(), example)
-		} finally {
-			if (previous == null) {
-				System.clearProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
-			} else {
-				System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, previous)
-			}
+		val factory = checkNotNull(get<ExampleRegistry>().examples[example]) { "$example is not registered" }
+		return runExampleAndReadJson(runsRoot, example, HORIZON) {
+			factory(get(), arrayOf("example", example, HORIZON)) as DefaultSimulationContext
 		}
-		return DefaultRunSnapshotStore(runsRoot).readAll(runsRoot).single()
 	}
 }
