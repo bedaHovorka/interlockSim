@@ -65,9 +65,8 @@ import okhttp3.mockwebserver.Dispatcher as MockDispatcher
  * a line feed back in its place (the known gap #1831), and the golden body pins that: a Koog version that sends the
  * text back changes the tested agent, which is a decision of its own. The golden files were recorded on Koog 1.1.1,
  * Kotlin 2.3.20 and JDK 21, with one line feed added at the end of the file, and re-proven byte-equal on Koog 1.5.0
- * (2026-12-26, the CI run of this stack's #1855). The bodies of the JSON-plan mode and of
- * the unknown tool were recorded later, before the kotlinx upgrade: Koog 1.5.0, kotlinx.serialization 1.10.0,
- * Kotlin 2.5.0 and JDK 21.
+ * (2026-12-26, the CI run of this stack's #1855). The bodies of the JSON-plan mode and of the unknown tool were
+ * recorded later, before the kotlinx upgrade: Koog 1.5.0, kotlinx.serialization 1.10.0, Kotlin 2.5.0 and JDK 21.
  *
  * Record them again only for a deliberate change of the prompt, the tools or the profile, in that change's own PR;
  * never in a version upgrade: there a difference means that the model gets another input, so find the cause first. A
