@@ -259,7 +259,8 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 					watchdogStop = mainProcess.watchdogStop,
 					traffic = traffic,
 					capturedFatalSimExceptionCount = jvmCapture.capturedFatalSimExceptionCount,
-					capturedFatalSimExceptionFirstMessage = jvmCapture.capturedFatalSimExceptionFirstMessage
+					capturedFatalSimExceptionFirstMessage = jvmCapture.capturedFatalSimExceptionFirstMessage,
+					javaRuntimeVersion = jvmCapture.javaRuntimeVersion
 				),
 				TIMESTAMP
 			)
@@ -277,6 +278,7 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 		assertThat(jvm.processFailure, name = "JVM process failure").isEqualTo(mainProcess.expectedFailure)
 		assertThat(jvm.arm, name = "JVM arm").isEqualTo(expectedArm)
 		assertThat(jvm.capturedFatalSimExceptionCount, name = "JVM in-run FATAL count, measured").isNotNull()
+		assertThat(jvm.javaRuntimeVersion, name = "JVM version").isEqualTo(System.getProperty("java.runtime.version"))
 		if (mainProcess.watchdogStop != null) {
 			// The run is not clean for the watchdog's own two reasons (a run without a dispatcher has a third).
 			assertThat(CleanRunRule.violations(jvm), name = "a watchdog stop is never clean")
@@ -418,7 +420,8 @@ class RunRecordJsonReadBackTest : KoinTestBase() {
 				STALLED_AT,
 				metrics.latestSnapshot(),
 				metrics.capacityShownToDispatcher(),
-				context.scope.publishedOrNull<TrafficIdentity>()
+				context.scope.publishedOrNull<TrafficIdentity>(),
+				javaRuntimeVersion = System.getProperty("java.runtime.version")
 			),
 			TIMESTAMP
 		)

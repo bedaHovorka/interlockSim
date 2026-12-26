@@ -440,7 +440,8 @@ class CleanRunRuleTest {
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_PACING).isEqualTo(SCHEMA_OF_1618)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FATAL_CAPTURE).isEqualTo(SCHEMA_OF_1625)
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CONFLICT_OVERLAPS).isEqualTo(SCHEMA_OF_1616)
-		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1729)
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS).isEqualTo(SCHEMA_OF_1729)
+		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION).isEqualTo(SCHEMA_OF_1823)
 	}
 
 	@ParameterizedTest(name = "{0} has the schema it was introduced in")
@@ -605,7 +606,7 @@ class CleanRunRuleTest {
 
 		val snapshot = recorder.finish(RunEndCause.NATURAL_COMPLETION)
 
-		assertThat(snapshot.schemaVersion).isEqualTo(SCHEMA_OF_1729)
+		assertThat(snapshot.schemaVersion).isEqualTo(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
 		assertThat(snapshot.operatorApproved).isEqualTo(2L)
 		assertThat(snapshot.operatorExpired).isEqualTo(1L)
 		assertThat(snapshot.operatorApprovedStale).isEqualTo(1L)
@@ -690,6 +691,9 @@ class CleanRunRuleTest {
 
 		/** Issue #1729: the operator row counts (provisional; the join renumbers). */
 		const val SCHEMA_OF_1729 = 55
+
+		/** Issue #1823: the Java runtime version. */
+		const val SCHEMA_OF_1823 = 56
 
 		/** Every cause of the current schema at zero, with [counts] laid over it. */
 		fun causes(vararg counts: Pair<SilentCycleCause, Long>): Map<String, Long> =

@@ -74,6 +74,8 @@ and the `:core` writer: `RunRecordJsonWriter` (`:core` `commonMain`, package `pe
 the same JSON for a run without an LLM dispatcher (the native `fast-sim --runs-root`, Issue #1327)
 and spells every key and the schema number as strings. `RunRecordJsonReadBackTest` in
 `:desktop-ui` fails until the writer matches the JVM file again.
+Schema 56 (Issue #1823) added `javaRuntimeVersion`, the `java.runtime.version` of the JVM that ran the run: `null` for a
+native run and in the snapshot the sweep writes for a stopped child. It is run identity, not a parameter.
 
 ## The settled-observation gate (Issue #1833, V2 only)
 

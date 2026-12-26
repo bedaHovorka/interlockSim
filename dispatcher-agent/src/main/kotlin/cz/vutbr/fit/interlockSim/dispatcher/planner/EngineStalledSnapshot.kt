@@ -18,7 +18,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.sweep.abortedSnapshot
  * the simulation thread still spins, so it carries only what is safe to read there.
  *
  * - the end cause [RunEndCause.ENGINE_STALLED];
- * - the run identity: [runId], [arm], [params], [commandSource];
+ * - the run identity: [runId], [arm], [params], [commandSource] and the running JVM's version (Issue #1823);
  * - the railway figures of the latest metrics snapshot ([railwayOutcome], partial), with the simulated time at
  *   which simulated time stopped, [simTime], as its end time (end time not reached);
  * - the watchdog's one act: `actionsByAuthor[WATCHDOG] = 1` and `countedAutomatics[WATCHDOG_STOP] = 1`, the same
@@ -41,6 +41,7 @@ fun engineStalledSnapshot(
 		countedAutomatics = mapOf(CountedAutomatic.WATCHDOG_STOP.name to 1L),
 		railwayOutcome =
 			railwayOutcome.copy(endTime = simTime, endTimeReached = false, simulationSeconds = simTime),
-		commandSource = commandSource ?: aborted.commandSource
+		commandSource = commandSource ?: aborted.commandSource,
+		javaRuntimeVersion = currentJavaRuntimeVersion()
 	)
 }
