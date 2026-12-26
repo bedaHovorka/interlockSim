@@ -121,7 +121,10 @@ class JsonPlanAnswerTest {
 		assertRejected("""{"actions":[{"action":"typed","side":$value}]}""")
 	}
 
-	/** kotlinx.serialization stops at 400 levels; without that limit this answer ends in a StackOverflowError. */
+	/**
+	 * By default, kotlinx.serialization stops at 400 levels. Without that limit this answer ends in a
+	 * StackOverflowError.
+	 */
 	@Test
 	fun `a very deeply nested answer is rejected and does not overflow the stack`() {
 		val depth = 100_000

@@ -1555,7 +1555,11 @@ Use for complex matrices reusable across test files. Provider lives in `testutil
 ```kotlin
 // In testutil/providers/SwitchActiveSegmentsProvider.kt
 class SwitchActiveSegmentsProvider : ArgumentsProvider {
-	override fun provideArguments(context: ExtensionContext): Stream<Arguments> = Stream.of(
+	// JUnit 6 added the first parameter: org.junit.jupiter.params.support.ParameterDeclarations
+	override fun provideArguments(
+		parameters: ParameterDeclarations,
+		context: ExtensionContext
+	): Stream<Arguments> = Stream.of(
 		Arguments.of(Type.SIMPLE_LEFT_FALSE, SpatialType.HORIZONTAL, Segment.A, Segment.F, Segment.A, Segment.E),
 		Arguments.of(Type.SIMPLE_RIGHT_FALSE, SpatialType.HORIZONTAL, Segment.A, Segment.F, Segment.A, Segment.G),
 		// ... more combinations
@@ -1843,7 +1847,7 @@ docker compose build app
 
 **Docker Architecture:**
 
-Multi-stage Dockerfile: Builder stage (Temurin 21 JDK, compiles, tests, creates uber JAR) → Runner stage (Temurin 21 JRE, X11 support). `text/Dockerfile` for LaTeX thesis compilation (Debian Bookworm, TeX Live).
+Multi-stage Dockerfile: Builder stage (Temurin 25 JDK, compiles, creates the uber JAR, no tests) → `test-runner` stage (tests and quality gates, only with `--profile test`) → Runner stage (Temurin 25 JRE, X11 support). `text/Dockerfile` for LaTeX thesis compilation (Debian Bookworm, TeX Live).
 
 ### Local Ollama for dispatcher-agent Tests
 

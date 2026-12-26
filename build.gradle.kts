@@ -195,7 +195,7 @@ sonar {
         // Read lazily through a provider: the v7 plugin fails on eager gradle-property reads
         // inside this block (component2(...) must not be null). See issue #1000.
         // major.minor only — the analyzer does not know patch versions and warns
-        // "Failed to find Kotlin version '2.3.20'. Defaulting to 2.4" if given the full one.
+        // "Failed to find Kotlin version ..." and falls back to its own default if given the full one.
         property(
             "sonar.kotlin.source.version",
             providers.gradleProperty("kotlinVersion").get().substringBeforeLast('.'),

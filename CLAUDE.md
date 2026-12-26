@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-**Last Updated:** 2026-11-01
+**Last Updated:** 2026-12-26
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this
 repository. It holds repo-wide rules only; module-specific guidance lives in the per-subproject
@@ -73,8 +73,9 @@ and rules. Claude Code loads them automatically when working with files in that 
 ## Build System
 
 Gradle with Kotlin DSL. Java 25 LTS is required — on this machine use
-`JAVA_HOME=/usr/lib/jvm/java-25-openjdk`. The January 2026 migrations (Ant→Gradle,
-Java 11→21, Java→Kotlin, kDisco extraction) are history; see
+`JAVA_HOME=/usr/lib/jvm/java-25-openjdk`. `javaVersion` in `gradle.properties` sets the
+JDK of every JVM module; the move to JDK 25 is in [docs/JDK25-MIGRATION.md](docs/JDK25-MIGRATION.md). The January
+2026 migrations (Ant→Gradle, Java 11→21, Java→Kotlin, kDisco extraction) are history; see
 [docs/JAVA21-MIGRATION-SUMMARY.md](docs/JAVA21-MIGRATION-SUMMARY.md).
 
 ### Common Build Commands

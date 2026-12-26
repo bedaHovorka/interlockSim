@@ -20,6 +20,7 @@ Directories covered as a single history entry (their files are not listed one by
 - [PATH_DISCOVERY_MIGRATION_GUIDE.md](PATH_DISCOVERY_MIGRATION_GUIDE.md) - migrating from the deprecated mixed-concern path APIs to the path discovery services.
 - [MANUAL_TEST_PLAN_GOAL_3.md](MANUAL_TEST_PLAN_GOAL_3.md) - manual test plan for Goal 3 (collision detection).
 - [KOIN_SCOPE_LIFECYCLE_TESTS.md](KOIN_SCOPE_LIFECYCLE_TESTS.md) - what the Koin scope lifecycle tests cover and how they work.
+- [JDK25-MIGRATION.md](JDK25-MIGRATION.md) - move to JDK 25, Kotlin 2.5 and Gradle 9.8, issue #1823: setup, changed tools, how to raise a version (2026-12).
 
 ## Architecture
 
@@ -92,6 +93,7 @@ Dated summaries, retrospectives, decisions, and reports. Kept for context; do no
 - [IMPLEMENTATION_SUMMARY_ISSUE_220.md](IMPLEMENTATION_SUMMARY_ISSUE_220.md) - Koin scope lifecycle tests, issue #220 (history, 2026-02).
 - [ISSUE_219_IMPLEMENTATION.md](ISSUE_219_IMPLEMENTATION.md) - migrating the Koin performance test to JMH, issue #219 (history).
 - [MOCKK_MIGRATION_PHASE4_RETROSPECTIVE.md](MOCKK_MIGRATION_PHASE4_RETROSPECTIVE.md) - MockK migration phase 4 retrospective, issue #332 (history, 2026-02).
+- [JDK25_KOTLIN25_LIBRARY_SUMMARY.md](JDK25_KOTLIN25_LIBRARY_SUMMARY.md) - what is new in the libraries of that move and what it means for open issues and goals (history, 2026-12).
 - [JAVA21-MIGRATION-SUMMARY.md](JAVA21-MIGRATION-SUMMARY.md) - Java 11 to Java 21 migration summary (history, 2026-01).
 
 ### Fixes, tests, and implementation summaries

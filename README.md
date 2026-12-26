@@ -586,10 +586,9 @@ docker compose build app
 
 **Root Dockerfile (multi-stage build):**
 1. **Builder stage** - Uses Eclipse Temurin 25 JDK
-   - Builds kDisco dependency (Maven install, Java 6 compatibility)
-   - Resolves dependencies via Gradle (automatic download)
-   - Compiles Java sources (Java 25 target)
-   - Runs all tests (build fails if tests fail)
+   - Resolves dependencies via Gradle (kDisco from GitHub Packages)
+   - Compiles the Kotlin sources (Java 25 target)
+   - Runs no tests: they run in the `test-runner` stage (`docker compose --profile test build test`)
    - Creates uber JAR with all dependencies
 2. **Runner stage** - Eclipse Temurin 25 JRE with X11 libraries
    - Minimal runtime environment

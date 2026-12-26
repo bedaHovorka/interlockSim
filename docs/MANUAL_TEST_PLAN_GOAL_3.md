@@ -38,7 +38,7 @@ The layer is implemented across seven sub-phases (SP1–SP7); this plan covers a
 
 | Test class | Location | Run with |
 |---|---|---|
-| `CollisionWarningSubscriptionTest` | `jvmTest` | `./gradlew :core:test` |
+| `CollisionWarningSubscriptionTest` | `jvmTest` | `./gradlew :core:jvmTest` |
 
 **Scenarios:**
 - Listener registered before run receives warnings.
@@ -83,7 +83,7 @@ The layer is implemented across seven sub-phases (SP1–SP7); this plan covers a
 
 | Test class | Location | Run with |
 |---|---|---|
-| `PredictiveTtcTest` (commonTest) | `commonTest` | `./gradlew :core:test` |
+| `PredictiveTtcTest` (commonTest) | `commonTest` | `./gradlew :core:jvmTest` |
 | `PredictiveTtcFalsePositiveSuite` | `jvmTest` | `./gradlew :core:integrationTest` |
 
 **Scenarios:**
@@ -99,7 +99,7 @@ The layer is implemented across seven sub-phases (SP1–SP7); this plan covers a
 
 | Test class | Location | Run with |
 |---|---|---|
-| `AutoPauseOnCriticalPolicyTest` | `commonTest` | `./gradlew :core:test` |
+| `AutoPauseOnCriticalPolicyTest` | `commonTest` | `./gradlew :core:jvmTest` |
 | `AutoPauseHaltTest` | `jvmTest` | `./gradlew :core:integrationTest` |
 
 **Scenarios:**
@@ -124,7 +124,7 @@ The layer is implemented across seven sub-phases (SP1–SP7); this plan covers a
 All SP7 tests are tagged `@Tag("integration-test")` and run via:
 
 ```bash
-JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64 ./gradlew :core:integrationTest
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew :core:integrationTest
 ```
 
 ---
@@ -237,13 +237,13 @@ train faster than the leading train.
 All Goal 3 tests must pass before merging any SP7 PR:
 
 ```bash
-JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64 \
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk \
   ./gradlew clean build detekt ktlintCheck \
-    :core:test :core:integrationTest :desktop-ui:test
+    :core:jvmTest :core:integrationTest :desktop-ui:test
 ```
 
 Key checks:
-- `./gradlew :core:test` — SP1–SP5 unit tests (commonTest), fast.
+- `./gradlew :core:jvmTest` — SP1–SP5 unit tests (commonTest), fast.
 - `./gradlew :core:integrationTest` — SP7 integration tests (jvmTest), `@Tag("integration-test")`.
 - `./gradlew detekt` — legacy Detekt rules (must not regress).
 - `./gradlew ktlintCheck` — formatting (tabs, line length).
