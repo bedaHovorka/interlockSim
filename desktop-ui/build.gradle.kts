@@ -332,6 +332,13 @@ tasks.shadowJar {
             "Build-Commit" to buildCommit,
         )
     }
+    // Shadow 9 drops duplicates before the transformers see them, so mergeServiceFiles() needs
+    // every copy of a service file. Without this, entries are lost with only a warning.
+    // Do not add META-INF/*.kotlin_module here: nothing merges those files, so the last copy would
+    // win and core.kotlin_module of :core would be lost. Shadow warns about them, which is harmless.
+    filesMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
     mergeServiceFiles()
     exclude("META-INF/*.SF")
     exclude("META-INF/*.DSA")
@@ -753,4 +760,16 @@ configurations {
 
 tasks.named("jmhCompileGeneratedClasses") {
     dependsOn("compileTestKotlin")
+}
+
+// The benchmark jar (jmhJar) is a shadow jar like the app jar: its runtime set overlaps the fat
+// jar's libraries, so its META-INF/services files duplicate too. Same handling as shadowJar above
+// (Shadow 9 drops duplicates before the transformers see them, so service entries would be lost
+// with only a warning). Do not run the benchmark jar with "java -jar": JMH nests the dependency
+// jars inside it, so the classloader cannot reach them — run benchmarks via ":desktop-ui:jmh".
+tasks.jmhJar {
+    filesMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+    mergeServiceFiles()
 }

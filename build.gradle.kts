@@ -14,8 +14,8 @@ plugins {
     // plugin is on that classpath too, at the same kotlinVersion (see buildSrc/build.gradle.kts).
     kotlin("jvm") apply false
     kotlin("multiplatform") apply false
-    id("com.gradleup.shadow") version "8.3.8" apply false
-    id("me.champeau.jmh") version "0.7.2" apply false
+    id("com.gradleup.shadow") version "9.6.1" apply false
+    id("me.champeau.jmh") version "0.7.4" apply false
     id("app.cash.burst") apply false
     id("dev.mokkery") apply false
 
@@ -105,9 +105,8 @@ subprojects {
 // `clean<Task>` rule tasks, so ordering any of them after `clean` forms a task-graph cycle.
 //
 // The list is resolved late, with a Callable, and keeps only the `clean` tasks that exist. A
-// partial Docker context (the fast-sim image copies no build script for `:dispatcher-agent`)
-// leaves some included projects without a `clean` task, and a fixed path to one of them fails
-// with "Task with path ':dispatcher-agent:clean' not found".
+// partial build context (an included project without its build script) leaves a project without a
+// `clean` task, and a fixed path to one fails with "Task with path ':<project>:clean' not found".
 subprojects {
     tasks.configureEach {
         if (!name.startsWith("clean")) {
