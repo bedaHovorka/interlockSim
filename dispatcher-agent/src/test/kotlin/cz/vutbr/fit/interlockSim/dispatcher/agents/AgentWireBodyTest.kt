@@ -17,6 +17,8 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan.agentServiceFor
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
@@ -35,7 +37,8 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -62,7 +65,9 @@ import okhttp3.mockwebserver.Dispatcher as MockDispatcher
  * a line feed back in its place (the known gap #1831), and the golden body pins that: a Koog version that sends the
  * text back changes the tested agent, which is a decision of its own. The golden files were recorded on Koog 1.1.1,
  * Kotlin 2.3.20 and JDK 21, with one line feed added at the end of the file, and re-proven byte-equal on Koog 1.5.0
- * (2026-12-26, the CI run of this stack's #1855).
+ * (2026-12-26, the CI run of this stack's #1855). The bodies of the JSON-plan mode and of
+ * the unknown tool were recorded later, before the kotlinx upgrade: Koog 1.5.0, kotlinx.serialization 1.10.0,
+ * Kotlin 2.5.0 and JDK 21.
  *
  * Record them again only for a deliberate change of the prompt, the tools or the profile, in that change's own PR;
  * never in a version upgrade: there a difference means that the model gets another input, so find the cause first. A
@@ -81,6 +86,11 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 
 		const val REFUSED_CANCEL =
 			"""{"function":{"name":"cancel_route","arguments":{"route":"Červený Újezd","emergency":true}}}"""
+
+		const val UNKNOWN_TOOL = """{"function":{"name":"set_points","arguments":{"points":"V1"}}}"""
+
+		/** The sampling seed that the JSON-plan mode sends in `options`. */
+		const val SEED = 42L
 
 		/** An `/api/chat` reply with the given JSON parts. */
 		fun reply(
@@ -135,8 +145,11 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 	private fun json(body: String): MockResponse =
 		MockResponse().setResponseCode(200).setBody(body).setHeader("Content-Type", "application/json")
 
-	/** Runs one cycle of [profile]'s agent and returns its `/api/chat` bodies in order. */
-	private fun bodiesOfOneCycle(profile: DispatcherModelProfile): List<String> =
+	/** Runs [cycles] cycles of one agent of [profile] and returns their `/api/chat` bodies in order. */
+	private fun bodiesOf(
+		profile: DispatcherModelProfile,
+		cycles: Int = 1
+	): List<String> =
 		loadShuntingLoopContext().use { context ->
 			// The first call fixes the order of the entries and exits, and so of the route lines in the V1 prompt.
 			context.getInOuts()
@@ -156,7 +169,7 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 					KoogAgentFactory(
 						toolRegistry = ToolGroupRegistry(),
 						ollamaConfig = config,
-						agentService = DefaultAgentService(executor, config),
+						agentService = agentServiceFor(profile, config, SEED) { DefaultAgentService(executor, config) },
 						perceptionPort =
 							mockk<NetworkPerceptionPort> { every { snapshot() } returns observation.snapshot },
 						dispatchLoopSensorPort =
@@ -172,7 +185,10 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 						// the refused emergency call is refused at pre-check before the emergency poster matters.
 						routeWarningLeadSimSeconds = profile.warningLeadTimeSimSeconds
 					)
-				runBlocking { factory.createAgent(context).decideAsync(observation) }
+				runBlocking {
+					val agent = factory.createAgent(context)
+					repeat(cycles) { agent.decideAsync(observation) }
+				}
 			} finally {
 				executor.close()
 			}
@@ -182,11 +198,12 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 	/**
 	 * Writes the actual [bodies] of a cycle below `build/wire-actual/` when they differ from the golden files of
 	 * [names], before anything is checked, so that every failure below leaves them; then checks the number of requests,
-	 * the tools and every body.
+	 * every body, and that each body has a filled [carries] part: the tools, or the `format` of the JSON-plan mode.
 	 */
 	private fun assertGoldens(
 		names: List<String>,
-		bodies: List<String>
+		bodies: List<String>,
+		carries: String = "tools"
 	) {
 		val actual = bodies.map { "$it\n" }
 		val goldens = names.map { javaClass.getResource("/$it")?.readText() }
@@ -204,8 +221,13 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 				val (name, expected) = golden
 				assertThat(expected != null, name = "golden file $name is on the test classpath").isTrue()
 				if (expected != null) assertThat(body, name = name).isEqualTo(expected)
-				val tools = Json.parseToJsonElement(body).jsonObject["tools"]
-				assertThat(tools?.jsonArray?.size ?: 0, name = "tools in $name").isGreaterThan(0)
+				val size =
+					when (val part = Json.parseToJsonElement(body).jsonObject[carries]) {
+						is JsonArray -> part.size
+						is JsonObject -> part.size
+						else -> 0
+					}
+				assertThat(size, name = "$carries in $name").isGreaterThan(0)
 			}
 		}
 	}
@@ -229,7 +251,7 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 		assertThat(thinks, name = "$profileId thinks").isEqualTo(surface == ToolSurface.V2)
 		script += reply(toolCalls = APPROVE, thinking = if (thinks) THINKING_JSON else null)
 
-		val bodies = bodiesOfOneCycle(profile)
+		val bodies = bodiesOf(profile)
 
 		val prefix = "agent_wire_${surface.name.lowercase()}"
 		assertGoldens(listOf("${prefix}_first_golden.json", "${prefix}_after_tool_result_golden.json"), bodies)
@@ -250,8 +272,39 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 		script += reply(toolCalls = "$APPROVE,$REFUSED_CANCEL", thinking = THINKING_JSON)
 		script += reply(toolCalls = REFUSED_CANCEL, content = "One more call.")
 
-		val bodies = bodiesOfOneCycle(profileOf("thinkingcap-qwen-dispatcher", PromptVariant.V2))
+		val bodies = bodiesOf(profileOf("thinkingcap-qwen-dispatcher", PromptVariant.V2))
 
 		assertGoldens(listOf("agent_wire_v2_first_golden.json", "agent_wire_v2_after_two_results_golden.json"), bodies)
+	}
+
+	/** The model calls a tool that does not exist: the next request says so, and the cycle goes on. */
+	@Test
+	fun `a call of an unknown tool reaches the V2 model as the golden body`() {
+		script += reply(toolCalls = UNKNOWN_TOOL, thinking = THINKING_JSON)
+
+		val bodies = bodiesOf(profileOf("thinkingcap-qwen-dispatcher", PromptVariant.V2))
+
+		assertGoldens(listOf("agent_wire_v2_first_golden.json", "agent_wire_v2_after_unknown_tool_golden.json"), bodies)
+	}
+
+	/** The JSON-plan mode sends one request per cycle; the second one carries the results of the first answer. */
+	@Test
+	fun `the JSON-plan requests of two cycles are byte-equal to the golden bodies`() {
+		script +=
+			reply(
+				content =
+					"""{\"actions\":[{\"action\":\"approve_train\",\"trainId\":\"$TRAIN\"},""" +
+						"""{\"action\":\"cancel_route\",\"route\":\"Červený Újezd\"}]}"""
+			)
+		script += reply(content = """{\"actions\":[]}""")
+
+		val bodies =
+			bodiesOf(profileOf("thinkingcap-qwen-dispatcher", PromptVariant.V2).copy(toolMode = ToolMode.JSON_PLAN), cycles = 2)
+
+		assertGoldens(
+			listOf("agent_wire_json_plan_first_golden.json", "agent_wire_json_plan_second_golden.json"),
+			bodies,
+			carries = "format"
+		)
 	}
 }
