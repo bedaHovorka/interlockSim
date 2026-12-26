@@ -59,6 +59,10 @@ val koogVersion: String by project
 val serializationVersion: String by project
 val mockwebserverVersion: String by project
 val ktorVersion: String by project
+val jacksonVersion: String by project
+val opentelemetryVersion: String by project
+val httpclient5Version: String by project
+val httpcore5Version: String by project
 
 group = "cz.vutbr.fit"
 version = "1.0"
@@ -94,6 +98,26 @@ dependencies {
 
     // Koog: LLM agent framework for SP1 (Goal 10 dispatcher agent runtime, Issue #547)
     implementation("ai.koog:koog-agents:$koogVersion")
+
+    // koog-agents 1.5.0 brings these libraries in versions with known vulnerabilities, and they are
+    // in the shipped jar (#1823). The project code does not call them. The platforms raise a whole
+    // library family to one version; :desktop-ui inherits everything through its project dependency.
+    // jackson-core CVE-2026-89425, CVE-2026-89407 and CVE-2026-68494; jackson-databind CVE-2026-91777,
+    // CVE-2026-91776, CVE-2026-68497, CVE-2026-54512, CVE-2026-54513 and moderate ones (all fixed by 2.21.7)
+    implementation(platform("com.fasterxml.jackson:jackson-bom:$jacksonVersion"))
+    // opentelemetry-api CVE-2026-118259 and CVE-2026-45292 (fixed by 1.67.0)
+    implementation(platform("io.opentelemetry:opentelemetry-bom:$opentelemetryVersion"))
+    constraints {
+        implementation("org.apache.httpcomponents.client5:httpclient5:$httpclient5Version") {
+            because("CVE-2026-71290 (critical) and CVE-2026-64607, fixed by 5.6.4")
+        }
+        implementation("org.apache.httpcomponents.core5:httpcore5:$httpcore5Version") {
+            because("CVE-2026-54399, fixed in 5.4.3")
+        }
+        implementation("org.apache.httpcomponents.core5:httpcore5-h2:$httpcore5Version") {
+            because("CVE-2026-54428, fixed in 5.4.3")
+        }
+    }
 
     // kotlinx.serialization: SP3.2 vocab and SP3.3 proto packages use @Serializable
     // The core and json libs are also available transitively through koog-agents,
