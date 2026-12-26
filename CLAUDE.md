@@ -51,7 +51,7 @@ Technology that simulates railway interlocking systems with a graphical editor a
 event simulation engine. In 2026 the project was rewritten to Kotlin and gained an LLM
 dispatcher (Goal 10), building on ideas from the original thesis work 20 years earlier.
 
-[![Gradle Build with Java 21](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 [![SonarQube Analysis](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml)
 
 ## Module Guides
@@ -72,8 +72,8 @@ and rules. Claude Code loads them automatically when working with files in that 
 
 ## Build System
 
-Gradle with Kotlin DSL. Java 21 LTS is required — on this machine use
-`JAVA_HOME=/usr/lib/jvm/java-21-openjdk`. The January 2026 migrations (Ant→Gradle,
+Gradle with Kotlin DSL. Java 25 LTS is required — on this machine use
+`JAVA_HOME=/usr/lib/jvm/java-25-openjdk`. The January 2026 migrations (Ant→Gradle,
 Java 11→21, Java→Kotlin, kDisco extraction) are history; see
 [docs/JAVA21-MIGRATION-SUMMARY.md](docs/JAVA21-MIGRATION-SUMMARY.md).
 
@@ -281,8 +281,8 @@ under "Logging Configuration".
 
 ## Continuous Integration
 
-GitHub Actions (`.github/workflows/gradle-java21.yml`) runs on every push, on any branch —
-there is no pull_request trigger, so each commit runs CI exactly once: Java 21 compile,
+GitHub Actions (`.github/workflows/gradle-build.yml`) runs on every push, on any branch —
+there is no pull_request trigger, so each commit runs CI exactly once: Java 25 compile,
 tests, `ktlintCheck`, JAR packaging (90-day artifact retention), dependency caching, and
 the `sonar-inputs` artifact that the SonarCloud workflow
 (`.github/workflows/sonarqube.yml`) reuses to enforce the quality gate on PRs.

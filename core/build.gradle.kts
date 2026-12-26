@@ -33,6 +33,7 @@
  * target is enabled, nothing in commonMain has to move.
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.time.Duration
 
 plugins {
@@ -62,6 +63,7 @@ val xmlutilVersion: String by project
 val serializationVersion: String by project
 val kotlinxIoVersion: String by project
 val atomicfuVersion: String by project
+val javaVersion: String by project
 
 group = "cz.vutbr.fit"
 version = "1.0"
@@ -73,11 +75,8 @@ val isLinuxHost: Boolean by gradle.extra
 // linuxX64 target added for native compilation verification.
 @OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
 kotlin {
-    // Pin the :core KMP JVM compile to JDK 21 (project's Java 21 LTS toolchain and CI)
-    // for reproducible security-patched builds. Consistent with :desktop-ui's
-    // JavaLanguageVersion.of(21) toolchain; grouped with the Logback/Docker security
-    // fixes so the whole branch yields a clean, JDK-21-pinned patched build.
-    jvmToolchain(21)
+    // The same JDK as every other module: javaVersion in gradle.properties.
+    jvmToolchain(javaVersion.toInt())
     applyDefaultHierarchyTemplate()
 
     // Applies to every compilation (metadata, jvm, linuxX64). expect/actual classes are
@@ -95,7 +94,7 @@ kotlin {
         compilations.all {
             compileTaskProvider.configure {
                 compilerOptions {
-                    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+                    jvmTarget.set(JvmTarget.fromTarget(javaVersion))
                 }
             }
         }

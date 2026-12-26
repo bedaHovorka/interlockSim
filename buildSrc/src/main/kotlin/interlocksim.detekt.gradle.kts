@@ -12,6 +12,8 @@ plugins {
 	id("dev.detekt")
 }
 
+val javaVersion = property("javaVersion") as String
+
 detekt {
 	buildUponDefaultConfig = true
 	allRules = false
@@ -24,7 +26,7 @@ detekt {
 }
 
 tasks.withType<Detekt>().configureEach {
-	jvmTarget.set("21")
+	jvmTarget.set(javaVersion)
 	reports {
 		html.required.set(true)
 		checkstyle.required.set(true)
@@ -65,7 +67,7 @@ tasks.named<DetektCreateBaselineTask>("detektBaseline") {
 }
 
 tasks.withType<DetektCreateBaselineTask>().configureEach {
-	jvmTarget.set("21")
+	jvmTarget.set(javaVersion)
 }
 
 dependencies {

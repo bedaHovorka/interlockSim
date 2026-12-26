@@ -6,6 +6,8 @@
  * Moved from root src/ as part of multi-module restructuring.
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     java
     kotlin("jvm")
@@ -42,7 +44,7 @@ version = "1.0"
 
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
+        languageVersion.set(JavaLanguageVersion.of(javaVersion))
     }
 }
 
@@ -113,14 +115,14 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 
 tasks.compileKotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(JvmTarget.fromTarget(javaVersion))
     }
     dependsOn(rootProject.tasks.named("checkKdisco"))
 }
 
 tasks.compileTestKotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(JvmTarget.fromTarget(javaVersion))
     }
 }
 
@@ -373,7 +375,7 @@ tasks.javadoc {
         encoding = "UTF-8"
         charSet = "UTF-8"
         docEncoding = "UTF-8"
-        links("https://docs.oracle.com/en/java/javase/21/docs/api/")
+        links("https://docs.oracle.com/en/java/javase/$javaVersion/docs/api/")
         addStringOption("sourcepath", "src/main/java")
     }
 }
@@ -632,7 +634,7 @@ tasks.register("verifyKoinConfiguration") {
             |Build Configuration:
             |  ✓ Koin Version: $koinVersion
             |  ✓ Kotlin Version: $kotlinVersion
-            |  ✓ Java Target: 21 LTS
+            |  ✓ Java Target: $javaVersion LTS
             |  ✓ Compilation: OK
             |
             |Validation Status:

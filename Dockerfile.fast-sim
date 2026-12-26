@@ -18,12 +18,12 @@
 # ============================================
 # Stage 1: Build native binary with Gradle
 # ============================================
-# Eclipse Temurin provides JDK 21 on Ubuntu 24.04 LTS (Noble).
-# We pin to the -noble tag instead of the rolling 21-jdk tag because the
+# Eclipse Temurin provides JDK 25 on Ubuntu 24.04 LTS (Noble).
+# We pin to the -noble tag instead of the rolling 25-jdk tag because the
 # rolling tag now resolves to Ubuntu 26.04 (Resolute), whose libxml2 has
 # SONAME libxml2.so.16 — incompatible with debian:12-slim's libxml2.so.2
 # at runtime (the kexe records the SONAME of the libxml2 it was linked against).
-FROM --platform=linux/amd64 eclipse-temurin:21-jdk-noble AS builder
+FROM --platform=linux/amd64 eclipse-temurin:25-jdk-noble AS builder
 
 # GitHub Packages authentication is provided at build time via BuildKit secrets
 # (see docker-compose.yml secrets: github_actor / github_token). The credentials

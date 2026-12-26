@@ -83,6 +83,9 @@ class CrossPlatformParityTest {
 		private val JAR_PATH = File("build/libs/interlockSim.jar")
 		private val NATIVE_PATH = File("../fast-sim/build/bin/linuxX64/releaseExecutable/fast-sim.kexe")
 
+		/** The Java that runs this test: a `java` from the `PATH` can be too old for the class files of the jar. */
+		private val JAVA = File(System.getProperty("java.home"), "bin/java").path
+
 		/**
 		 * Anchored to line start so that logger lines whose text merely contains
 		 * `t=<digits>` mid-line (e.g. `endTime=60`) are not miscounted as events.
@@ -207,7 +210,7 @@ class CrossPlatformParityTest {
 		// seed 0, no maxTrains: the constructions are identical on both sides of the pair.
 		val jvmResult =
 			runProcess(
-				listOf("java", "-jar", JAR_PATH.absolutePath, "example", jvmExampleName, "60")
+				listOf(JAVA, "-jar", JAR_PATH.absolutePath, "example", jvmExampleName, "60")
 			)
 		val nativeResult =
 			runProcess(
@@ -331,7 +334,7 @@ class CrossPlatformParityTest {
 		val jvmResult =
 			runProcess(
 				listOf(
-					"java",
+					JAVA,
 					"-D${DispatcherRunConfig.PROP_RUNS_ROOT}=$jvmRoot",
 					"-jar",
 					JAR_PATH.absolutePath,
